@@ -3653,7 +3653,12 @@ impl Sessions {
                 entry,
                 name,
                 words,
-                session: session.and_then(|session| self.link_to(session)),
+                session: session.and_then(|id| {
+                    Some(crate::world::SceneSession {
+                        id,
+                        link: self.link_to(id)?,
+                    })
+                }),
             });
             return;
         }

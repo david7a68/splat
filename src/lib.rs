@@ -758,6 +758,8 @@ impl Splat {
             ctx.request_repaint_after(std::time::Duration::from_millis(500));
         }
         let played = self.sessions.current_link();
+        self.sessions
+            .relink_log_sessions([&mut self.world_page.reader, &mut self.lookup.reader]);
         let day = timeline::day_now(self.timeline.events());
         let start_blocked = self.encounters.plan_blocked();
         // A Log line whose entry is gone waits for no one; the footer says its words.

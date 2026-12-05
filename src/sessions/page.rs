@@ -589,15 +589,20 @@ struct WaitingWords {
     words: String,
 }
 
+/// A session note's link as a Log line names it, `[[Session 1]]`, from its link text.
+fn log_link(link: &str) -> String {
+    format!("[[{link}]]")
+}
+
 /// A done scene's `Add to Log`: the entry to open in Lookup, its name, the scene's words outside
-/// its link, and the link to the scene's own session. The Log line names that session, not the
-/// one being played when the DM presses the button.
+/// its link, and the scene's own session. The Log line names that session, not the one being
+/// played when the DM presses the button.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SceneLog {
     pub entry: Uuid,
     pub name: String,
     pub words: String,
-    pub session: Option<String>,
+    pub session: Option<crate::world::SceneSession>,
 }
 
 #[derive(Default)]
@@ -707,6 +712,8 @@ pub struct Sessions {
     played: Option<(PlayedInputs, Played, Option<String>)>,
     /// The notes' revision the Timeline's session links were made from.
     links_of: Option<crate::design::memo::Revision>,
+    /// The listing (`notes_revision`) the open Log fields' session links were last taken from.
+    log_links_of: Option<u64>,
     /// The folder as last read: the one source of `notes`, `unreadable` and the notes' links
     /// on disk (`mentions_of`).
     folder_read: super::folder_read::SessionFolder,
@@ -2383,9 +2390,24 @@ impl Sessions {
     /// The link to a session's note, `[[Session 1]]`, as a Log line's stamp names it.
     pub(super) fn link_to(&self, session: Uuid) -> Option<String> {
         let note = self.notes.iter().find(|note| note.id == session)?;
-        note.path
-            .file_stem()
-            .map(|stem| format!("[[{}]]", stem.to_string_lossy()))
+        Some(log_link(&note.link()))
+    }
+
+    /// Each open Log field's scene session takes its note's name now, once for each listing of
+    /// the notes that found a change (`notes_revision`), never on an unchanged frame.
+    pub fn relink_log_sessions(&mut self, readers: [&mut crate::world::Reader; 2]) {
+        if self.log_links_of == Some(self.notes_revision) {
+            return;
+        }
+        self.log_links_of = Some(self.notes_revision);
+        let links: std::collections::HashMap<Uuid, String> = self
+            .notes
+            .iter()
+            .map(|note| (note.id, log_link(&note.link())))
+            .collect();
+        for reader in readers {
+            reader.relink_log_sessions(|id| links.get(&id).cloned());
+        }
     }
 
     /// The session being played (W14): a fight is open, a recording is live, or the current

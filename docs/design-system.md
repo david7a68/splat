@@ -3514,8 +3514,10 @@ when its words link exactly one World entry of the campaign, it holds a quiet `A
 (accessible name `Add to Log: <words>`; its menu line and the reader's header keep the icon) while the words keep their lines beside it; else `Add to Log` is a
 line of the scene's menu, so the row keeps its words and its height. It opens Lookup on that entry with
 the Log field open, filled with the scene's words outside its link and selected, so typing replaces them and
-Enter keeps them; a field that already holds typed words keeps them. The Log line names the scene's own
-session, also when the DM adds it while a later session is played (then with no day). Once that entry's Log
+Enter keeps them; a field that already holds typed words keeps them, and the session they came with. The Log
+line names the scene's own session, also when the DM adds it while a later session is played (then with no
+day). The field shows the stamp its Enter writes (one function), and a rename of that session's note while the
+field is open renames both. Once that entry's Log
 holds a line that links this session's note, the row says `Logged` (`icons::OK`, the saved colour) in the
 action place, and `Add to Log` moves to the menu for another line. The menu holds, for a scene that links
 exactly one NPC or creature while no run is open, `Start fight` first (`icons::RUN`, accessible name `Start a
