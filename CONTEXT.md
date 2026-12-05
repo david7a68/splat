@@ -151,8 +151,7 @@ including participants that enter during a later phase.
 
 **Encounter side**:
 A group of participants assigned to the same side of an encounter, independently
-of their creature type or membership in a campaign's party. Only the party side and
-the enemies side count for encounter difficulty and XP; any other side is neutral.
+of their creature type or membership in a campaign's party.
 
 **Encounter difficulty**:
 The word that compares an encounter's XP with the party's XP budget from the campaign's

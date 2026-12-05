@@ -106,7 +106,7 @@ pub fn note_lines<C>(state: &State<C>, holder: &Holder) -> Vec<(String, bool)> {
 /// What an ended fight gives its session note (F7), read from its saved run: the creatures
 /// against the party at 0 HP, also one marked absent, and what still stood, each with its XP
 /// when Splat knows it; the characters who were there; and the fight's loot
-/// (`reward_holders`). Only the foes' side counts for XP (`SideRole`).
+/// (`reward_holders`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Rewards {
     pub downed: Vec<(String, Option<u64>)>,
@@ -131,16 +131,13 @@ impl Rewards {
         let mut out = Rewards::default();
         for p in &state.participants {
             let xp = crate::difficulty::creature_xp(&p.definition);
-            match crate::difficulty::SideRole::of(&p.side) {
-                crate::difficulty::SideRole::Party => {
-                    let character = crate::difficulty::character_level(&p.definition).is_some();
-                    out.characters += usize::from(character && p.present);
-                }
-                crate::difficulty::SideRole::Foes if p.hp == Some(0) => {
-                    out.downed.push((p.name.clone(), xp));
-                }
-                crate::difficulty::SideRole::Foes if p.present => out.standing.push(xp),
-                crate::difficulty::SideRole::Foes | crate::difficulty::SideRole::Neutral => {}
+            if p.side.trim() == "party" {
+                let character = crate::difficulty::character_level(&p.definition).is_some();
+                out.characters += usize::from(character && p.present);
+            } else if p.hp == Some(0) {
+                out.downed.push((p.name.clone(), xp));
+            } else if p.present {
+                out.standing.push(xp);
             }
         }
         for holder in &reward_holders(holders(name, prep, state), state) {

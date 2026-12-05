@@ -1827,8 +1827,7 @@ fn roster_difficulty(
             .and_then(|reference| catalogue.resolve_ref(reference).ok())
             .and_then(|id| catalogue.entries.get(&id))
             .map(|entry| &entry.entry);
-        let role = crate::difficulty::SideRole::of(side);
-        if role == crate::difficulty::SideRole::Party {
+        if side.trim() == "party" {
             match entry {
                 Some(entry) => {
                     if let Some(level) = crate::difficulty::character_level(entry) {
@@ -1850,7 +1849,7 @@ fn roster_difficulty(
                     );
                 }
             }
-        } else if role == crate::difficulty::SideRole::Foes {
+        } else {
             foes.push(entry.and_then(crate::difficulty::creature_xp));
             foe_names.push(roster_name(slot, entry, known));
         }
@@ -1890,11 +1889,9 @@ fn roster_summary(
             .get("side")
             .and_then(Value::as_str)
             .unwrap_or(&slot.side);
-        // As `roster_difficulty` weighs them: a neutral side is in neither.
-        let role = crate::difficulty::SideRole::of(side);
-        if role == crate::difficulty::SideRole::Party {
+        if side.trim() == "party" {
             party += 1;
-        } else if role == crate::difficulty::SideRole::Foes {
+        } else {
             let entry = slot
                 .creature
                 .as_ref()
@@ -9217,31 +9214,13 @@ mod tests {
             .text()
         };
         assert_eq!(summary(&d), "1 party · Changed");
-        // R19: a side named with `Other…` fights no one: its creature is neither the party's
-        // nor a foe, so no XP of its is weighed or summed.
-        slot_override(&mut d, 0, "{side: bystanders}");
-        let snapshot = Snapshot::load(&campaign, &[]).unwrap();
-        let weighed = roster_difficulty(
-            &d.setup,
-            &snapshot.catalogue,
-            &snapshot.known_creature_names,
-            &crate::difficulty::Scale::default(),
-        );
-        assert_eq!(
-            (weighed.xp, weighed.unknown),
-            (0, 0),
-            "a bystander is not a foe"
-        );
-        assert!(!summary(&d).contains("Rival"), "{}", summary(&d));
-        // Review of PR 1080: a roster whose one creature is on such a side has no summary
-        // words, but it has a participant: Start fight is open in Ready and in History.
-        // The side as the row's own side, with no change: the summary has no words then.
+        // Review of PR 1080: Start fight asks the roster's count of rows, in Ready and in
+        // History alike: one creature, on a side the DM named, is enough.
         d.setup.roster[0].overrides = Mapping::new();
         d.setup.roster[0].side = "rivals".into();
         // Keep in Ready, so the played encounter is in both lists.
         d.setup.repeatable = true;
         d.keep_sides();
-        assert_eq!(summary(&d), "", "no party, no enemies: no words");
         d.save(&campaign, &[]).unwrap();
         let mut page = Encounters {
             active: Some(campaign.clone()),
@@ -9270,15 +9249,14 @@ mod tests {
         };
         let ready = &ledger.ready[0];
         assert_eq!(
-            (ready.start_blocked, ready.detail.as_str()),
-            (None, "No party or enemies: other sides only"),
-            "Ready starts a fight whose roster is on another side"
+            ready.start_blocked, None,
+            "Ready starts a fight whose roster has one row"
         );
         let past = &ledger.history.sessions[0].1[0];
         assert_eq!(
             past.template.as_ref().map(|(_, blocked)| *blocked),
             Some(None),
-            "History starts a fight whose roster is on another side"
+            "History starts a fight whose roster has one row"
         );
         slot_override(&mut d, 0, "{side: ' party '}");
         assert_eq!(summary(&d), "1 party · Changed");
@@ -9306,8 +9284,7 @@ mod tests {
             .iter()
             .filter(|slot| {
                 let side = slot.overrides.get("side").and_then(Value::as_str);
-                crate::difficulty::SideRole::of(side.unwrap_or(&slot.side))
-                    == crate::difficulty::SideRole::Foes
+                side.unwrap_or(&slot.side).trim() != "party"
             })
             .map(|slot| {
                 let entry = slot

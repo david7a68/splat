@@ -9666,16 +9666,6 @@ mod tests {
             rewards.loot, copied_lines,
             "Copy loot and Add rewards hold the same lines"
         );
-        // R19: a side the DM named, as bystanders, counts for no XP: what still stood is the
-        // other foe alone.
-        let mut bystander = run.state.clone();
-        bystander.participants[2].side = "bystanders".into();
-        let known = loot::Rewards::of("Ambush", "", &bystander);
-        assert_eq!(
-            known.standing.len(),
-            1,
-            "a bystander still standing is not a foe: {known:?}"
-        );
         assert_eq!(run.state.loot[&loot::place("encounter", 1)].len(), 2);
         // The other line on the same table has no result of its own yet.
         assert!(!run.state.loot.contains_key(&loot::place("encounter", 2)));

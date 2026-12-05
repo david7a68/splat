@@ -2258,8 +2258,7 @@ encounter back. In the editor, a muted line below the option says what it does. 
 including these repeatable fights. A Ready row's name opens the encounter on one click, as `Edit` does, in the text
 colour with an underline under the pointer. Its menu always holds `Remove`; while a saved run names the encounter it
 is blocked with `Its saved runs keep it. Delete them first.`. Ready rows name creatures; an empty roster blocks Start
-with `Add participants first.`, in Ready and in History, by the roster's count of rows, never by its words. A roster
-whose rows are all on sides that count for neither says `No party or enemies: other sides only` and starts. The open-run block appears once under READY TO RUN. A Ready row whose run is open says why
+with `Add participants first.`, in Ready and in History, by the roster's count of rows, never by its words. The open-run block appears once under READY TO RUN. A Ready row whose run is open says why
 Start is blocked, `This fight is open.`, with the link `Go to the run`; one whose run is unfinished says `This fight is
 unfinished.`. Start's hover keeps the long form. Every blocked reason that is a sentence ends with a full stop. When the header cannot hold every word, as beside Lookup at 960x640, the counts go first. Then Reload from
 disk keeps its icon, with its name, hint and blocked reason on hover. New encounter and New group stay whole.
@@ -2381,10 +2380,7 @@ before the menu's right edge: the menu asks for its width with
 both, so a long note keeps the right margin and wraps before it. A row menu opens below or above its button
 inside the pane that holds the button, never beside it over a splitter or scroll bar; while it is open, the pane
 keeps its button in view, also after the window shrinks. Side
-pickers offer Party, Enemies and Other…; only Other opens a name field and replaces the value. Only Party and
-Enemies count for XP and difficulty: the party's levels make the budget, the enemies' XP is the fight's, and a side
-named with Other… (bystanders, a rival band) counts for neither, in prep, in Arrivals and in a fight's rewards
-(`difficulty::SideRole`, which reads the side's name, as a run keeps only that). A roster row's `Remove` says `Removed <name>.` with
+pickers offer Party, Enemies and Other…; only Other opens a name field and replaces the value. A roster row's `Remove` says `Removed <name>.` with
 `Undo remove <name>`, as a group member's does; the row comes back at its place. Each removed row owns its
 result by its own key, so removing another row keeps it, until a Save or Discard of the draft. Changed stays
 at the end of the second line as one collapsed link. Shorten muted detail first; keep `as <base creature>` and
