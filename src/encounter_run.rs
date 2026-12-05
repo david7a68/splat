@@ -9119,7 +9119,7 @@ mod tests {
         let path = run.storage.as_ref().unwrap().path.to_path_buf();
         let reopened = Run::open(&path, campaign).unwrap();
         assert_eq!(hp(&reopened), hp(&run), "the rolled HP stays rolled");
-        assert_eq!(rows(&reopened), rows(&run));
+        assert_eq!(rows(&reopened), rows(&run), "the choices are saved");
         // A copy, so this run's own file stays its own: Roll NPCs keeps the saved score.
         let copy = path.with_file_name("Copy.json");
         fs::copy(&path, &copy).unwrap();
