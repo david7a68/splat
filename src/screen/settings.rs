@@ -2,7 +2,7 @@
 //! (it follows the monitor), and the grid shown, kept for this window and campaign. Both are in
 //! the UI state ([`Kept`]); callers read them through [`settings`] and [`Kept::shown`], so the
 //! place they are kept can change without a change to a caller.
-use super::{GridId, PinRef, Screen, TileId};
+use super::{GridId, PinRef, Screen, TabId, TileId};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use uuid::Uuid;
@@ -45,18 +45,46 @@ pub struct Kept {
     /// mode), and a saved one comes back whole through serde at startup.
     #[serde(default)]
     shown: BTreeMap<Uuid, String>,
-    /// The tab shown in each entry tile, by campaign.
+    /// The tab shown in each tile, by campaign.
     #[serde(default)]
     pub tabs: BTreeMap<Uuid, Vec<ShownTab>>,
 }
 
-/// The tab shown in one entry tile: the tile's grid and id (a tile's id is its own only in its
-/// grid), and the shown pin's reference, never its place among the tabs.
+/// The tab shown in one tile, by its grid, tile and tab IDs.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(from = "StoredTab")]
 pub struct ShownTab {
     pub grid: String,
     pub tile: String,
-    pub pin: PinRef,
+    pub tab: TabId,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum StoredTab {
+    Current {
+        grid: String,
+        tile: String,
+        tab: TabId,
+    },
+    Legacy {
+        grid: String,
+        tile: String,
+        pin: PinRef,
+    },
+}
+
+impl From<StoredTab> for ShownTab {
+    fn from(value: StoredTab) -> Self {
+        match value {
+            StoredTab::Current { grid, tile, tab } => Self { grid, tile, tab },
+            StoredTab::Legacy { grid, tile, pin } => Self {
+                grid,
+                tile,
+                tab: TabId::legacy_entry(&pin),
+            },
+        }
+    }
 }
 
 impl Kept {
@@ -109,28 +137,35 @@ impl Kept {
         mode.shows(grid, screen);
     }
 
-    /// The pin shown in the entry tile `tile` of `grid`, by its reference: the tile shows it
-    /// while it is pinned there (`Pins::shown`).
-    pub fn tab(&self, campaign: Uuid, grid: &GridId, tile: &TileId) -> Option<&PinRef> {
+    /// The remembered tab. The current tab list resolves it before use.
+    pub fn tab(&self, campaign: Uuid, grid: &GridId, tile: &TileId) -> Option<&TabId> {
         self.tabs
             .get(&campaign)?
             .iter()
             .find(|tab| tab.grid == grid.0 && tab.tile == tile.0)
-            .map(|tab| &tab.pin)
+            .map(|tab| &tab.tab)
     }
 
-    /// Show `pin` in the entry tile `tile` of `grid`.
-    pub fn show_tab(&mut self, campaign: Uuid, grid: &GridId, tile: &TileId, pin: PinRef) {
+    pub fn select_tab(&mut self, campaign: Uuid, grid: &GridId, tile: &TileId, id: Option<TabId>) {
+        if let Some(id) = id {
+            self.show_tab(campaign, grid, tile, id);
+        } else if let Some(tabs) = self.tabs.get_mut(&campaign) {
+            tabs.retain(|tab| tab.grid != grid.0 || tab.tile != tile.0);
+        }
+    }
+
+    /// Remember one tab for this tile.
+    pub fn show_tab(&mut self, campaign: Uuid, grid: &GridId, tile: &TileId, id: TabId) {
         let tabs = self.tabs.entry(campaign).or_default();
         match tabs
             .iter_mut()
             .find(|tab| tab.grid == grid.0 && tab.tile == tile.0)
         {
-            Some(tab) => tab.pin = pin,
+            Some(tab) => tab.tab = id,
             None => tabs.push(ShownTab {
                 grid: grid.0.clone(),
                 tile: tile.0.clone(),
-                pin,
+                tab: id,
             }),
         }
     }

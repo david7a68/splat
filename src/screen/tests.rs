@@ -25,6 +25,13 @@ impl Dice {
     }
 }
 
+fn only_kind(tile: &Tile) -> &Kind {
+    let [tab] = tile.tabs().as_slice() else {
+        panic!("one tab in {}", tile.id.0);
+    };
+    tab.kind()
+}
+
 /// Every cell of `grid`, counted: a cell held by two tiles counts 2.
 fn cells(grid: &Grid) -> std::collections::HashMap<(u16, u32), usize> {
     let mut cells = std::collections::HashMap::new();
@@ -70,7 +77,7 @@ fn a_grid_never_holds_two_tiles_on_one_cell() {
             let (change, kind, moving) = match dice.roll(3) {
                 0 | 1 if !ids.is_empty() && dice.roll(2) == 0 => {
                     let id = ids[dice.roll(ids.len() as u64) as usize].clone();
-                    let kind = grid.tile(&id).unwrap().kind.clone();
+                    let kind = only_kind(grid.tile(&id).unwrap()).clone();
                     (
                         Change::Place {
                             tile: id.clone(),
@@ -127,7 +134,7 @@ fn a_grid_never_holds_two_tiles_on_one_cell() {
             assert!(
                 grid.tiles()
                     .iter()
-                    .filter(|tile| tile.kind.is_lookup())
+                    .filter(|tile| tile.tabs().has_lookup())
                     .count()
                     <= 1,
                 "seed {seed}: at most one Lookup tile"
@@ -283,7 +290,7 @@ fn a_commit_changes_only_its_target_as_it_was_held() {
         let made = screen
             .commit(held, act.clone())
             .map_err(|refused| refused.reason);
-        if made == Ok(Committed::Written) {
+        if matches!(made, Ok(Committed::Written | Committed::TabsChanged(_))) {
             let after = read(&fs::read(path).unwrap()).unwrap();
             assert_eq!(
                 target.find(&before).as_ref(),
@@ -302,6 +309,7 @@ fn a_commit_changes_only_its_target_as_it_was_held() {
         made
     }
     let mut written = 0;
+    let mut closed = 0;
     let mut refused_changed = 0;
     let mut ended_with_a_drag = 0;
     // Releases of a resize that moved, and of those the ones whose pointer was over another
@@ -348,6 +356,7 @@ fn a_commit_changes_only_its_target_as_it_was_held() {
         // An outside change Splat has not read yet: a commit then finds other bytes.
         let mut unread = false;
         let mut tiles: Vec<Held<TileKey>> = Vec::new();
+        let mut tabs: Vec<Held<TabKey>> = Vec::new();
         let mut grids: Vec<Held<GridKey>> = Vec::new();
         let mut seen = screen.revision();
         for step in 0..120 {
@@ -374,8 +383,11 @@ fn a_commit_changes_only_its_target_as_it_was_held() {
                 0 | 1 => {
                     let order = shown.tiles();
                     if !order.is_empty() {
-                        let (key, _) = &order[dice.roll(order.len() as u64) as usize];
+                        let (key, tile) = &order[dice.roll(order.len() as u64) as usize];
                         tiles.extend(screen.hold(key.clone()));
+                        if let Some(tab) = tile.tabs().as_slice().last() {
+                            tabs.extend(screen.hold(key.tab_key(tab)));
+                        }
                     }
                     grids.extend(screen.hold(shown.grid_key()));
                 }
@@ -440,7 +452,7 @@ fn a_commit_changes_only_its_target_as_it_was_held() {
                             rows: 1 + dice.roll(4) as u32,
                         }),
                         2 => OnTile::Remove,
-                        _ => OnTile::Settings(held.was().kind.clone()),
+                        _ => OnTile::add_tab(Kind::Due, None),
                     };
                     let changed = !screen.still_as_held(&held);
                     let made = checked(&mut screen, &path, held, act, seed);
@@ -448,7 +460,22 @@ fn a_commit_changes_only_its_target_as_it_was_held() {
                         assert!(made.is_err(), "seed {seed}: a changed target is refused");
                         refused_changed += 1;
                     }
-                    if made == Ok(Committed::Written) {
+                    if matches!(made, Ok(Committed::Written | Committed::TabsChanged(_))) {
+                        written += 1;
+                        unread = false;
+                    }
+                }
+                // Close a tab held on an earlier step.
+                7 if step % 2 == 0 && !tabs.is_empty() => {
+                    let held = tabs.swap_remove(dice.roll(tabs.len() as u64) as usize);
+                    let changed = !screen.still_as_held(&held);
+                    let made = checked(&mut screen, &path, held, OnTab::Close, seed);
+                    if changed {
+                        assert!(made.is_err(), "seed {seed}: a changed tab is refused");
+                        refused_changed += 1;
+                    }
+                    if matches!(made, Ok(Committed::TabsChanged(_))) {
+                        closed += 1;
                         written += 1;
                         unread = false;
                     }
@@ -686,6 +713,7 @@ fn a_commit_changes_only_its_target_as_it_was_held() {
         }
     }
     assert!(written > 150, "the sequences write: {written}");
+    assert!(closed > 0, "the sequences close tabs");
     assert!(
         ended_with_a_drag > 4,
         "Done and a stacked grid meet drags: {ended_with_a_drag}"
@@ -747,22 +775,22 @@ fn the_file_loads_leniently() {
     );
     // The second `a` keeps its place and gets an id of its own.
     assert_eq!(place("a-2").col(), 0);
-    let Kind::Unknown(unknown) = &grid.tile(&TileId("c".into())).unwrap().kind else {
+    let Kind::Unknown(unknown) = only_kind(grid.tile(&TileId("c".into())).unwrap()) else {
         panic!("a kind this Splat does not know");
     };
     assert_eq!(unknown.word(), Some("dice_tray"));
     assert_eq!(
         serde_json::to_string(unknown.raw()).unwrap(),
-        r#"{"id":"c","col":0,"row":5,"cols":3,"rows":2,"kind":"dice_tray","faces":[6,20],"shown":null}"#,
+        r#"{"kind":"dice_tray","faces":[6,20],"shown":null}"#,
         "its fields are kept as the file holds them"
     );
     assert_eq!(
-        grid.tile(&TileId("c".into())).unwrap().kind.title(),
+        grid.tile(&TileId("c".into())).unwrap().title(),
         crate::screen::Title::Kind("Dice tray".into())
     );
     // A section tile: a note's heading by its path, or this session's heading; its title is
     // the heading's words, and its settings go back to the file as they came.
-    let kind = |id: &str| grid.tile(&TileId(id.into())).unwrap().kind.clone();
+    let kind = |id: &str| only_kind(grid.tile(&TileId(id.into())).unwrap()).clone();
     let Kind::Section(note) = kind("d") else {
         panic!("a section tile");
     };
@@ -798,10 +826,10 @@ fn the_file_loads_leniently() {
         Kind::Unknown(unknown) if matches!(unknown.why(), CannotShow::Unreadable(_))
     ));
     assert_eq!(
-        grid.tile(&TileId("look".into())).unwrap().kind,
-        Kind::Lookup
+        only_kind(grid.tile(&TileId("look".into())).unwrap()),
+        &Kind::Lookup
     );
-    let Kind::Unknown(second) = &grid.tile(&TileId("look-2".into())).unwrap().kind else {
+    let Kind::Unknown(second) = only_kind(grid.tile(&TileId("look-2".into())).unwrap()) else {
         panic!("a second Lookup tile is not a Lookup");
     };
     assert_eq!(
@@ -830,9 +858,9 @@ fn a_file_that_does_not_parse_says_where() {
     );
     assert!(error.reason.contains("“3”"), "curly quotes: {error:?}");
     assert!(error.words().starts_with("DM screen.json · line 3: "));
-    let newer = read(br#"{ "version": 2, "grids": [] }"#).unwrap_err();
+    let newer = read(br#"{ "version": 3, "grids": [] }"#).unwrap_err();
     assert_eq!(newer.line, None);
-    assert!(newer.reason.contains("version 2"));
+    assert!(newer.reason.contains("version 3"));
     // No grid at all: one empty grid.
     let empty = read(br#"{ "version": 1, "grids": [] }"#).unwrap();
     assert_eq!(empty.grids().len(), 1);
@@ -863,7 +891,7 @@ fn the_built_in_screen() {
         "the built-in kinds at their first free places"
     );
     for tile in grid.tiles() {
-        assert_eq!(tile.place.span(), tile.kind.spec().default);
+        assert_eq!(tile.place.span(), only_kind(tile).spec().default);
     }
     // The design's list (`docs/design-system.md`, The file), made from the built-in kinds in
     // their order: a kind added to or taken from the built-in screen, or a change of the
@@ -871,7 +899,7 @@ fn the_built_in_screen() {
     let named: Vec<&str> = grid
         .reading_order()
         .into_iter()
-        .map(|tile| match &tile.kind {
+        .map(|tile| match only_kind(tile) {
             Kind::Party => "a party tile",
             Kind::Encounters => "an encounter tile",
             Kind::Section(section)
@@ -1015,14 +1043,23 @@ fn pins_keep_their_order_and_the_tab_shown() {
     )
     .unwrap();
     let grid = &screen.grids()[0];
-    let kind = |id: &str| grid.tile(&TileId(id.into())).unwrap().kind.clone();
-    let Kind::Entries(mut pins) = kind("e") else {
-        panic!("an entry tile");
-    };
-    let names: Vec<&str> = pins.iter().map(|pin| pin.name.as_str()).collect();
-    assert_eq!(names, ["Goblin", "Old Mill"], "an entry is pinned once");
-    assert_eq!(kind("none"), Kind::Entries(Pins::default()));
-    let Kind::Unknown(bad) = kind("bad") else {
+    let tile = |id: &str| grid.tile(&TileId(id.into())).unwrap();
+    let entries = tile("e").tabs();
+    let names: Vec<_> = entries
+        .as_slice()
+        .iter()
+        .map(|tab| tab.kind().title().to_string())
+        .collect();
+    assert_eq!(
+        names,
+        ["Goblin", "Old Mill"],
+        "legacy pins migrate once in their original order"
+    );
+    assert!(
+        tile("none").tabs().as_slice().is_empty(),
+        "absent legacy pins leave an empty container"
+    );
+    let Kind::Unknown(bad) = only_kind(tile("bad")) else {
         panic!("pins that do not read keep the tile whole");
     };
     assert!(
@@ -1041,52 +1078,78 @@ fn pins_keep_their_order_and_the_tab_shown() {
         (Some(&"entries".into()), Some(&3.into())),
         "pins that do not read: the tile is kept whole"
     );
-    assert_eq!(kind("e").title(), Title::Kind("Entries".into()));
-    let goblin = pins.get(0).unwrap().clone();
-    let mill = pins.get(1).unwrap().clone();
-    assert_eq!(pins.shown(None), Some(0), "the first tab with none kept");
-    assert_eq!(pins.shown(Some(&mill.entry)), Some(1), "the kept tab");
-    assert_eq!(pins.len(), 2);
+    assert_eq!(tile("e").title(), Title::Kind("Entries".into()));
+    let [goblin, mill] = entries.as_slice() else {
+        panic!("two pins");
+    };
     assert_eq!(
-        pins.to_value(),
-        serde_json::json!([ { "entry": "srd:creature/goblin", "name": "Goblin" },
-                            { "entry": "6a1b54c4-7f73-4c51-9d3b-6c0b8f5b2f10", "name": "Old Mill" } ])
+        entries.selected(None).unwrap().tab().id(),
+        goblin.id(),
+        "first tab with none remembered"
     );
     assert_eq!(
-        pins.step(1, 1).unwrap().name,
-        "Goblin",
-        "Ctrl+Tab goes round"
-    );
-    assert_eq!(pins.step(0, -1).unwrap().name, "Old Mill", "and back round");
-    assert_eq!(pins.close(&mill.entry), Some((1, mill.clone())));
-    assert_eq!(
-        pins.shown(Some(&mill.entry)),
-        Some(0),
-        "a closed tab's reference shows the first tab"
+        entries.selected(Some(mill.id())).unwrap().tab().id(),
+        mill.id(),
+        "remembered tab by ID"
     );
     assert_eq!(
-        pins.after_close(1).unwrap().name,
-        "Goblin",
-        "the one before it"
+        entries.selected(Some(mill.id())).unwrap().step(1).id(),
+        goblin.id(),
+        "forward wraps at the last tab"
     );
-    assert_eq!(pins.close(&mill.entry), None);
-    assert_eq!(pins.close(&goblin.entry).map(|(at, _)| at), Some(0));
-    assert_eq!(pins.shown(Some(&goblin.entry)), None, "no tab");
-    assert_eq!(pins.step(0, 1), None);
-    // The tab shown is kept by campaign, grid and tile: a tile id is its own only in its grid.
+    assert_eq!(
+        entries.selected(Some(goblin.id())).unwrap().step(-1).id(),
+        mill.id(),
+        "backward wraps at the first tab"
+    );
+    let mut closed = entries.clone();
+    let (removed, next) = closed.close(mill.id()).expect("a current tab can close");
+    assert_eq!(removed.id(), mill.id(), "close removes the requested ID");
+    assert_eq!(
+        next.as_ref(),
+        Some(goblin.id()),
+        "close at the end chooses the predecessor"
+    );
+    assert_eq!(
+        closed.selected(Some(mill.id())).map(|tab| tab.tab().id()),
+        Some(goblin.id()),
+        "an absent remembered ID falls back"
+    );
+    closed.close(goblin.id()).expect("the last tab can close");
+    assert!(
+        closed.selected(Some(goblin.id())).is_none(),
+        "closing the last tab leaves an empty selection"
+    );
     let campaign = uuid::Uuid::from_u128(1);
-    let mut kept = Kept::default();
     let (a, b) = (GridId("a".into()), GridId("b".into()));
     let tile = TileId("e".into());
-    kept.show_tab(campaign, &a, &tile, goblin.entry.clone());
-    kept.show_tab(campaign, &b, &tile, mill.entry.clone());
-    assert_eq!(kept.tab(campaign, &a, &tile), Some(&goblin.entry));
-    assert_eq!(kept.tab(campaign, &b, &tile), Some(&mill.entry));
-    kept.show_tab(campaign, &a, &tile, mill.entry.clone());
-    assert_eq!(kept.tab(campaign, &a, &tile), Some(&mill.entry));
-    assert_eq!(kept.tab(uuid::Uuid::from_u128(2), &a, &tile), None);
+    let previous = serde_json::json!({ "tabs": { (campaign.to_string()): [
+        {"grid": "a", "tile": "e", "pin": "6a1b54c4-7f73-4c51-9d3b-6c0b8f5b2f10"}
+    ] }});
+    let mut kept: Kept = serde_json::from_value(previous).unwrap();
+    assert_eq!(
+        kept.tab(campaign, &a, &tile),
+        Some(mill.id()),
+        "the saved legacy pin selects its migrated tab"
+    );
+    kept.show_tab(campaign, &b, &tile, goblin.id().clone());
+    assert_eq!(
+        kept.tab(campaign, &a, &tile),
+        Some(mill.id()),
+        "changing grid B's selection leaves grid A's selection"
+    );
+    assert_eq!(
+        kept.tab(campaign, &b, &tile),
+        Some(goblin.id()),
+        "grid B stores the new selection"
+    );
+    assert_eq!(
+        kept.tab(uuid::Uuid::from_u128(2), &a, &tile),
+        None,
+        "another campaign has no saved selection"
+    );
     let saved: Kept = serde_json::from_str(&serde_json::to_string(&kept).unwrap()).unwrap();
-    assert_eq!(saved, kept, "it is saved with the UI state");
+    assert_eq!(saved, kept, "new IDs round-trip through the UI state");
     // One function resolves a reference: it counts the FILES that have the key or the id. A
     // key that two files have, or an id that two files have (a sync conflict's copy with other
     // numbers), names none of them; a pin of the entry is then by its own id while that is one
@@ -1149,10 +1212,7 @@ fn pins_keep_their_order_and_the_tab_shown() {
     };
     let reference =
         |words: &str| -> PinRef { serde_json::from_value(serde_json::json!(words)).unwrap() };
-    let mut pins = Pins::default();
-    let first = pins.fresh(&index, one("First")).expect("not pinned yet");
-    pins.pin(first);
-    let first = pins.get(0).unwrap().entry.clone();
+    let first = Pin::of(&index, one("First")).entry;
     assert_eq!(
         first.as_str(),
         index.items[at("First")].entry.id.to_string(),
@@ -1164,20 +1224,24 @@ fn pins_keep_their_order_and_the_tab_shown() {
         "a kept key that two files have names neither: never a guess"
     );
     let bear = one("Bear");
-    pins.pin(pins.fresh(&index, bear).expect("not pinned yet"));
     assert_eq!(
-        pins.get(1).unwrap().entry.as_str(),
+        Pin::of(&index, bear).entry.as_str(),
         "test:bear",
         "one file: its key"
     );
     // Membership is by the resolved entry: a pin saved by id and the entry found by its key are
     // one tab.
-    let by_id = Pins::read(Some(&serde_json::json!([
-        { "entry": index.items[at("Bear")].entry.id.to_string(), "name": "Bear" }
-    ])))
-    .unwrap();
-    assert_eq!(by_id.fresh(&index, bear), Err(0), "shown, not pinned twice");
-    assert_eq!(by_id.tab_of(&index, bear), Some(0));
+    let by_id = Pin {
+        entry: reference(&index.items[at("Bear")].entry.id.to_string()),
+        name: "Bear".into(),
+        ..Pin::of(&index, bear)
+    };
+    let by_id = Tabs::single(Kind::Entry(by_id));
+    assert_eq!(
+        by_id.entry(&index, bear).map(|tab| tab.id()),
+        Some(by_id.as_slice()[0].id()),
+        "membership uses the resolved entry across different reference spellings"
+    );
     // Two files with one id and one key: none is shown, none can be pinned.
     let owl_id = index.items[at("Owl")].entry.id;
     assert!(
@@ -1718,17 +1782,37 @@ fn a_write_keeps_every_field_this_splat_does_not_know() {
             for tile in grid["tiles"].as_array().unwrap() {
                 let kept = tiles
                     .iter()
-                    .find(|kept| kept["later_tile"] == tile["later_tile"])
+                    .find(|kept| {
+                        kept["later_tile"] == tile["later_tile"]
+                            || kept["tabs"][0]["later_tile"] == tile["later_tile"]
+                    })
                     .unwrap_or_else(|| {
                         panic!("seed {seed}: the tile's field {}", tile["later_tile"])
                     });
-                for field in ["kind", "heading", "later_list", "actions", "pins"] {
+                let tabs = kept["tabs"]
+                    .as_array()
+                    .expect("the converted tile has a tab list");
+                let [content] = tabs.as_slice() else {
+                    panic!("seed {seed}: one converted tab");
+                };
+                if tile["kind"] == "entries" {
                     assert_eq!(
-                        kept.get(field),
-                        tile.get(field),
-                        "seed {seed}: the field {field} of {}",
-                        tile["later_tile"]
+                        content["kind"], "entry",
+                        "each legacy pin has its own Entry tab"
                     );
+                    assert_eq!(
+                        content["pin"], tile["pins"][0],
+                        "seed {seed}: the whole pin is preserved"
+                    );
+                } else {
+                    for field in ["kind", "heading", "later_list", "actions"] {
+                        assert_eq!(
+                            content.get(field),
+                            tile.get(field),
+                            "seed {seed}: preserved {field} of {}",
+                            tile["later_tile"]
+                        );
+                    }
                 }
             }
         }
@@ -1742,25 +1826,27 @@ fn a_write_keeps_every_field_this_splat_does_not_know() {
 fn a_settings_draft_writes_only_over_what_it_saw() {
     let (dir, mut screen) = following();
     let path = dir.path().join(FILE);
-    let fight = tile_key(&screen, "fights-and-groups");
+    let tile = tile_key(&screen, "what-happened");
+    let fight = tile.tab_key(&screen.tile(&tile).unwrap().tabs().as_slice()[0]);
+    let unchanged = || Section::this_session(crate::sessions::WHAT_HAPPENED);
     let mut draft = screen
-        .pending(fight.clone(), |_| Some(()))
+        .tab_settings::<Section, _>(fight.clone(), |_| ())
         .expect("a draft");
     // Unchanged: the same settings write nothing and the draft is done.
     assert_eq!(
-        screen.commit_pending(&mut draft, OnTile::Settings(Kind::Encounters)),
+        screen.commit_pending(&mut draft, unchanged()),
         Ok(Committed::Unchanged)
     );
     assert!(!path.exists(), "the same settings write nothing");
     // A sync changes the tile's fields after the draft began.
     let mut draft = screen
-        .pending(fight.clone(), |_| Some(()))
+        .tab_settings::<Section, _>(fight.clone(), |_| ())
         .expect("a draft");
     fs::write(
         &path,
         br#"{ "version": 1, "grids": [ { "id": "table", "name": "Table", "tiles": [
           { "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 3, "kind": "party" },
-          { "id": "fights-and-groups", "col": 4, "row": 0, "cols": 4, "rows": 4, "kind": "encounters", "later": 1 }
+          { "id": "what-happened", "col": 4, "row": 0, "cols": 4, "rows": 4, "kind": "section", "heading": "What happened", "later": 1 }
         ] } ] }"#,
     )
     .unwrap();
@@ -1772,22 +1858,18 @@ fn a_settings_draft_writes_only_over_what_it_saw() {
     );
     let held = fs::read(&path).unwrap();
     assert_eq!(
-        screen.commit_pending(&mut draft, OnTile::Settings(Kind::Encounters)),
+        screen.commit_pending(&mut draft, unchanged()),
         Err(Reason::Changed),
         "a draft over a change it did not see is refused, and says so"
     );
     assert_eq!(fs::read(&path).unwrap(), held, "and nothing was written");
     // Kept on, it holds the change: a second Save is the DM's knowing choice.
     assert!(draft.target_here());
-    assert!(
-        screen
-            .commit_pending(&mut draft, OnTile::Settings(Kind::Encounters))
-            .is_ok()
-    );
+    assert!(screen.commit_pending(&mut draft, unchanged()).is_ok());
     // A hand edit that the lenient load repairs to the same tile (a row of `-1` loads at row 0)
     // is still a change of what the file said: a draft begun before it is refused.
     let mut draft = screen
-        .pending(fight.clone(), |_| Some(()))
+        .tab_settings::<Section, _>(fight.clone(), |_| ())
         .expect("a draft");
     let before = screen.screen().unwrap().grids()[0].tiles().to_vec();
     // The second Save above was the same settings, so the file is still the sync's text.
@@ -1817,7 +1899,7 @@ fn a_settings_draft_writes_only_over_what_it_saw() {
         "the load repairs the row to where it was"
     );
     assert_eq!(
-        screen.commit_pending(&mut draft, OnTile::Settings(Kind::Encounters)),
+        screen.commit_pending(&mut draft, unchanged()),
         Err(Reason::Changed),
         "a draft begun before a repaired hand edit is refused"
     );
@@ -1829,7 +1911,7 @@ fn a_settings_draft_writes_only_over_what_it_saw() {
     // Splat's own write of the whole file puts the repaired tile in its own form: a draft of it
     // begun before is not refused for that.
     let mut draft = screen
-        .pending(fight.clone(), |_| Some(()))
+        .tab_settings::<Section, _>(fight.clone(), |_| ())
         .expect("a draft");
     let party = screen.hold(tile_key(&screen, "party")).expect("the party");
     assert_eq!(
@@ -1838,14 +1920,14 @@ fn a_settings_draft_writes_only_over_what_it_saw() {
     );
     assert!(!fs::read_to_string(&path).unwrap().contains(r#""row": -1"#));
     assert_eq!(
-        screen.commit_pending(&mut draft, OnTile::Settings(Kind::Encounters)),
+        screen.commit_pending(&mut draft, unchanged()),
         Ok(Committed::Unchanged),
         "a draft is not refused for Splat's own write of its tile"
     );
     // A draft begun after that write, and a sync that puts the hand edit back before its Save:
     // the file said other words for the tile, so the Save is refused and the edit stays.
     let mut draft = screen
-        .pending(fight.clone(), |_| Some(()))
+        .tab_settings::<Section, _>(fight.clone(), |_| ())
         .expect("a draft");
     let synced = fs::read_to_string(&path)
         .unwrap()
@@ -1859,7 +1941,7 @@ fn a_settings_draft_writes_only_over_what_it_saw() {
         &crate::state_context::StateContext::new(),
     );
     assert_eq!(
-        screen.commit_pending(&mut draft, OnTile::Settings(Kind::Encounters)),
+        screen.commit_pending(&mut draft, unchanged()),
         Err(Reason::Changed),
         "a draft over words the file said again is refused"
     );
@@ -1870,11 +1952,13 @@ fn a_settings_draft_writes_only_over_what_it_saw() {
     );
     // Settings of another kind are refused; a tile that is gone ends the draft's hold.
     let mut draft = screen
-        .pending(fight.clone(), |_| Some(()))
+        .tab_settings::<Section, _>(fight.clone(), |_| ())
         .expect("a draft");
-    assert_eq!(
-        screen.commit_pending(&mut draft, OnTile::Settings(Kind::Party)),
-        Err(Reason::Rule(Why::OtherKind))
+    assert!(
+        screen
+            .tab_settings::<QuickActions, _>(fight.clone(), |_| ())
+            .is_none(),
+        "a Section tab cannot issue a Quick actions hold"
     );
     fs::write(
         &path,
@@ -1888,13 +1972,17 @@ fn a_settings_draft_writes_only_over_what_it_saw() {
         &crate::state_context::StateContext::new(),
     );
     assert_eq!(
-        screen.commit_pending(&mut draft, OnTile::Settings(Kind::Encounters)),
+        screen.commit_pending(&mut draft, unchanged()),
         Err(Reason::Gone)
     );
     assert!(!draft.target_here(), "only Discard is left");
     // Another campaign's DM screen issues no draft for this tile.
     let (_other, elsewhere) = following();
-    assert!(elsewhere.pending(fight, |_| Some(())).is_none());
+    assert!(
+        elsewhere
+            .tab_settings::<Section, _>(fight, |_| ())
+            .is_none()
+    );
 }
 
 /// An Undo belongs to its campaign's DM screen: after a switch to another campaign whose file
@@ -2015,5 +2103,92 @@ fn an_answer_shows_where_its_place_is_drawn_now() {
         footer_drawn(&screen, &Footer::Page, false).0,
         said,
         "on the page while its tile does not draw its footer"
+    );
+}
+
+#[test]
+fn opening_a_legacy_screen_advances_to_tab_ids() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(FILE);
+    fs::write(
+        &path,
+        br#"{"version":1,"grids":[{"id":"table","name":"Table","tiles":[
+        {"id":"pins","col":0,"row":0,"cols":4,"rows":4,"kind":"entries","pins":[
+            {"entry":"srd:creature/goblin","name":"Goblin"},
+            {"entry":"srd:creature/owl","name":"Owl"}]},
+        {"id":"bad","col":4,"row":0,"cols":4,"rows":4,"kind":"entries","pins":3,
+            "later":{"check":true}}]}]}"#,
+    )
+    .unwrap();
+    let mut screen = DmScreen::default();
+    screen.follow(
+        Some(dir.path()),
+        false,
+        false,
+        &crate::state_context::StateContext::new(),
+    );
+    let mut written: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(
+        written["version"], 2,
+        "opening the campaign advances its legacy file"
+    );
+    let ids: Vec<_> = written["grids"][0]["tiles"][0]["tabs"]
+        .as_array()
+        .expect("the converted tab list")
+        .iter()
+        .map(|tab| tab["id"].as_str().expect("a saved tab ID"))
+        .collect();
+    assert_eq!(
+        ids,
+        ["entry:srd:creature/goblin", "entry:srd:creature/owl"],
+        "legacy IDs encode the pin references in file order"
+    );
+    assert!(
+        matches!(
+            only_kind(screen.screen().unwrap().grids()[0].tile(&TileId("bad".into())).unwrap()),
+            Kind::Unknown(bad) if matches!(bad.why(), CannotShow::Unreadable(_))
+        ),
+        "a converted unreadable pin list keeps its parse error"
+    );
+    written["grids"][0]["tiles"][1]["tabs"][0]["pins"] = serde_json::json!([
+        {"entry":"srd:creature/wolf","name":"Wolf"}
+    ]);
+    fs::write(&path, serde_json::to_vec(&written).unwrap()).unwrap();
+    screen.read_file();
+    let repaired = screen.screen().unwrap().grids()[0]
+        .tile(&TileId("bad".into()))
+        .unwrap();
+    assert!(
+        matches!(only_kind(repaired), Kind::Entry(pin) if pin.name == "Wolf"),
+        "a corrected legacy pin list opens as entry tabs"
+    );
+    assert_eq!(
+        repaired.extra.get("later"),
+        Some(&serde_json::json!({"check":true})),
+        "a repaired entry tile keeps its other fields"
+    );
+}
+
+#[test]
+fn a_tab_that_does_not_fit_is_refused_before_writing() {
+    let (dir, mut screen) = following();
+    let path = dir.path().join(FILE);
+    let before = br#"{"version":2,"grids":[{"id":"table","name":"Table","tiles":[
+        {"id":"short","col":0,"row":0,"cols":4,"rows":3,"tabs":[{"id":"party","kind":"party"}]}]}]}"#;
+    fs::write(&path, before).unwrap();
+    screen.read_file();
+    assert_eq!(
+        act(
+            &mut screen,
+            |screen| tile_key(screen, "short"),
+            OnTile::add_tab(Kind::Lookup, None)
+        ),
+        Err(Reason::Rule(Why::Grid(Refused::UnderLeast))),
+        "a background tab must fit before it is written"
+    );
+    assert_eq!(
+        fs::read(path).unwrap(),
+        before,
+        "refusing the oversized tab preserves the original bytes"
     );
 }

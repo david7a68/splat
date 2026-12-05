@@ -3,33 +3,31 @@
 //!
 //! ```json
 //! {
-//!   "version": 1,
+//!   "version": 2,
 //!   "grids": [
 //!     {
 //!       "id": "table",
 //!       "name": "Table",
 //!       "tiles": [
-//!         {"id":"party","col":0,"row":0,"cols":4,"rows":3,"kind":"party"}
+//!         {"id":"party","col":0,"row":0,"cols":4,"rows":3,"tabs":[{"id":"view","kind":"party"}]}
 //!       ]
 //!     }
 //!   ]
 //! }
 //! ```
 //!
-//! A tile's `kind` and that kind's settings are its other fields. Every level keeps the fields
-//! this Splat does not know (a newer Splat on another computer wrote them): the file's, a
-//! grid's, a tile's; a tile of a kind this Splat does not know is kept whole
-//! ([`super::Unknown`]), and only its id and place are written anew. Key order and whitespace
-//! of what Splat writes are not words: Splat writes the file whole, two spaces deep, one line
-//! for each tile.
-use super::{Change, Grid, GridId, Kind, Place, Screen, Tile, TileId, Unreadable};
+//! Tiles hold geometry and ordered tabs. A tab holds its kind and settings. Unknown fields
+//! survive a checked write, including the content of a tab this Splat cannot show.
+use super::{
+    CannotShow, Change, Grid, GridId, Kind, Place, Screen, TabId, Tabs, Tile, TileId, Unreadable,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 use std::collections::HashMap;
 
 /// The version of the file this Splat reads and writes.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 /// The file, read for its faults: a field of the wrong type stops the read with its line.
 #[derive(Debug, Deserialize)]
@@ -112,7 +110,7 @@ pub fn built_in() -> Screen {
 /// grid's and its own id (after the load made them unique): what [`FileSaid::read`] compares.
 pub(super) fn read_said(bytes: &[u8]) -> Result<(Screen, Objects), Unreadable> {
     let file: File = serde_json::from_slice(bytes).map_err(|error| Unreadable::of(&error))?;
-    if file.version != VERSION {
+    if !matches!(file.version, 1 | VERSION) {
         return Err(Unreadable::version(file.version));
     }
     let raw: RawFile = serde_json::from_slice(bytes).map_err(|error| Unreadable::of(&error))?;
@@ -124,26 +122,16 @@ pub(super) fn read_said(bytes: &[u8]) -> Result<(Screen, Objects), Unreadable> {
         laid.extra = grid.extra;
         for (number, (tile, whole)) in grid.tiles.into_iter().zip(raw.tiles).enumerate() {
             let said = whole.clone();
-            let (mut kind, mut extra) = Kind::read(whole.clone());
-            if kind.is_lookup() && laid.has_lookup() {
-                (kind, extra) = (
-                    Kind::kept(whole, super::CannotShow::SecondLookup),
-                    Map::new(),
-                );
-            }
-            let place = Place::inside(tile.col, tile.row, tile.cols, tile.rows, kind.spec().least);
+            let (tabs, extra) = read_tabs(file.version, whole, laid.has_lookup());
+            let place = Place::inside(tile.col, tile.row, tile.cols, tile.rows, tabs.least());
             let place = laid.free_below(place);
             let id = unique(tile.id, number, |id| {
                 laid.tile(&TileId(id.to_owned())).is_some()
             });
-            objects.insert((laid.id.clone(), TileId(id.clone())), said);
-            laid.apply(Change::Add(Tile {
-                id: TileId(id),
-                place,
-                kind,
-                extra,
-            }))
-            .expect("the first free rows under a place are free, and its id is new");
+            let id = TileId(id);
+            objects.insert((laid.id.clone(), id.clone()), said);
+            laid.apply(Change::Add(Tile::with_tabs(id, place, tabs, extra)))
+                .expect("the first free rows under a place are free, and its id is new");
         }
         grids.push(laid);
     }
@@ -153,6 +141,99 @@ pub(super) fn read_said(bytes: &[u8]) -> Result<(Screen, Objects), Unreadable> {
     let mut screen = Screen::new(grids);
     screen.extra = file.extra;
     Ok((screen, objects))
+}
+
+pub(super) fn is_legacy(bytes: &[u8]) -> bool {
+    #[derive(Deserialize)]
+    struct Version {
+        version: u32,
+    }
+    serde_json::from_slice::<Version>(bytes).is_ok_and(|file| file.version == 1)
+}
+
+/// Import v1 directly into the tab model. The next checked write advances the file to v2.
+fn read_tabs(
+    version: u32,
+    mut fields: Map<String, Value>,
+    mut has_lookup: bool,
+) -> (Tabs, Map<String, Value>) {
+    for key in ["id", "col", "row", "cols", "rows"] {
+        fields.shift_remove(key);
+    }
+    if version == 1 {
+        if fields.get("kind").and_then(Value::as_str) == Some("entries") {
+            let kind = fields.remove("kind").expect("checked entries");
+            let mut entries = Map::from_iter([("kind".to_owned(), kind)]);
+            if let Some(pins) = fields.remove("pins") {
+                entries.insert("pins".to_owned(), pins);
+            }
+            return (
+                Tabs::from_fields(read_entries("view".to_owned(), entries)),
+                fields,
+            );
+        }
+        let (kind, extra) = read_kind(fields, &mut has_lookup);
+        return (
+            Tabs::from_fields([("view".to_owned(), kind, extra)]),
+            Map::new(),
+        );
+    }
+
+    if !fields.get("tabs").is_some_and(Value::is_array) {
+        let why = CannotShow::Unreadable("The tabs field must be a list.".to_owned());
+        return (Tabs::single(Kind::kept(fields, why)), Map::new());
+    }
+    let Some(Value::Array(raw_tabs)) = fields.remove("tabs") else {
+        unreachable!("checked list")
+    };
+    let tabs = Tabs::from_fields(raw_tabs.into_iter().flat_map(|tab| {
+        let mut fields = match tab {
+            Value::Object(fields) => fields,
+            value => Map::from_iter([("value".to_owned(), value)]),
+        };
+        let id = fields
+            .remove("id")
+            .and_then(|id| id.as_str().map(str::to_owned))
+            .unwrap_or_default();
+        // Only migration writes this recovery record. A hand edit can make its pins readable.
+        if fields.get("kind").and_then(Value::as_str) == Some("entries")
+            && fields
+                .keys()
+                .all(|key| matches!(key.as_str(), "kind" | "pins"))
+        {
+            read_entries(id, fields)
+        } else {
+            let (kind, extra) = read_kind(fields, &mut has_lookup);
+            vec![(id, kind, extra)]
+        }
+    }));
+    (tabs, fields)
+}
+
+fn read_entries(id: String, fields: Map<String, Value>) -> Vec<(String, Kind, Map<String, Value>)> {
+    match super::pins::read_legacy(fields.get("pins")) {
+        Ok(pins) => pins
+            .into_iter()
+            .map(|pin| {
+                let id = TabId::legacy_entry(&pin.entry).as_str().to_owned();
+                (id, Kind::Entry(pin), Map::new())
+            })
+            .collect(),
+        Err(reason) => {
+            let why = CannotShow::Unreadable(super::kind::sentence(&reason));
+            vec![(id, Kind::kept(fields, why), Map::new())]
+        }
+    }
+}
+
+fn read_kind(fields: Map<String, Value>, has_lookup: &mut bool) -> (Kind, Map<String, Value>) {
+    if fields.get("kind").and_then(Value::as_str) == Some("lookup") {
+        if *has_lookup {
+            return (Kind::kept(fields, CannotShow::SecondLookup), Map::new());
+        }
+        *has_lookup = true;
+    }
+    Kind::read(fields)
 }
 
 /// Tests only: [`read_said`]'s DM screen.
@@ -288,26 +369,27 @@ fn tile_text(tile: &Tile) -> Box<RawValue> {
 /// One tile's fields, as [`tile_text`] writes them.
 fn tile_fields(tile: &Tile) -> Map<String, Value> {
     let place = tile.place;
-    let mut fields = match &tile.kind {
-        Kind::Unknown(unknown) => unknown.raw().clone(),
-        _ => Map::new(),
-    };
+    let mut fields = tile.extra.clone();
     fields.insert("id".to_owned(), Value::from(tile.id.0.clone()));
     fields.insert("col".to_owned(), Value::from(place.col()));
     fields.insert("row".to_owned(), Value::from(place.row()));
     fields.insert("cols".to_owned(), Value::from(place.span().cols));
     fields.insert("rows".to_owned(), Value::from(place.span().rows));
-    if !matches!(tile.kind, Kind::Unknown(_)) {
-        fields.extend(tile.kind.fields());
-        for (key, value) in &tile.extra {
-            fields.entry(key.clone()).or_insert_with(|| value.clone());
-        }
-    }
+    fields.insert(
+        "tabs".to_owned(),
+        Value::Array(
+            tile.tabs()
+                .as_slice()
+                .iter()
+                .map(|tab| Value::Object(tab.fields()))
+                .collect(),
+        ),
+    );
     fields
 }
 
 /// `id`, or, when it is blank or `taken`, a new one from it and its place in the file.
-fn unique(id: String, at: usize, taken: impl Fn(&str) -> bool) -> String {
+pub(super) fn unique(id: String, at: usize, taken: impl Fn(&str) -> bool) -> String {
     let id = if id.trim().is_empty() {
         format!("{}", at + 1)
     } else {

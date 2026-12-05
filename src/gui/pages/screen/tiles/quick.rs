@@ -34,7 +34,7 @@ use crate::gui::pages::trackers::measure;
 use crate::gui::theme::{Density, S, Type, XS, colors};
 use crate::gui::{SplatRoot, kit};
 use crate::screen::resolved::Resolved;
-use crate::screen::{Kind, Nine, QUICK_FULL, QuickActions, TileKey};
+use crate::screen::{Nine, QUICK_FULL, QuickActions, TabKey};
 use crate::trackers::ActionRef;
 use crate::trackers::view::{ActOn, QuickAction};
 use gpui::{AnyElement, Context, ElementId, IntoElement, ParentElement, Styled, Window, div};
@@ -74,15 +74,15 @@ pub(crate) struct Draft {
 }
 
 impl Draft {
-    pub(super) fn of(quick: &QuickActions) -> Self {
+    pub(in crate::gui::pages::screen) fn of(quick: &QuickActions) -> Self {
         Self {
             chosen: quick.held().clone(),
             beyond: quick.beyond().to_vec(),
         }
     }
 
-    pub(super) fn kind(&self) -> Kind {
-        Kind::QuickActions(QuickActions::new(self.chosen.clone(), self.beyond.clone()))
+    pub(in crate::gui::pages::screen) fn settings(&self) -> crate::screen::QuickActions {
+        QuickActions::new(self.chosen.clone(), self.beyond.clone())
     }
 
     /// Tick or untick `action`: a ticked one goes last. A tenth is not taken (its box is
@@ -104,14 +104,14 @@ fn more_line(more: usize) -> Option<String> {
 fn chosen(
     root: &mut SplatRoot,
     quick: &QuickActions,
-    key: &TileKey,
+    key: &TabKey,
     cx: &mut Context<SplatRoot>,
 ) -> Arc<Chosen> {
     let revisions = (root.app.trackers.revision(), root.app.screen.revision());
     let trackers = &root.app.trackers;
     root.pages
         .screen
-        .tile(key, cx)
+        .tab(key, cx)
         .kind
         .quick
         .chosen
@@ -198,7 +198,7 @@ thread_local! {
 pub(super) fn owns_newest(
     root: &mut SplatRoot,
     quick: &QuickActions,
-    key: &TileKey,
+    key: &TabKey,
     cx: &mut Context<SplatRoot>,
 ) -> bool {
     chosen(root, quick, key, cx).owns_newest
@@ -239,10 +239,10 @@ pub(super) fn view(
     let from = super::asked_in(&room.key);
     // Each button's press carries the owner the tile was drawn for (`trackers::view::Asker`).
     let asker = root.app.trackers.asker(from.clone());
-    let tile_focus = root.pages.screen.tile(&room.key, cx).focus.clone();
+    let tile_focus = root.pages.screen.tab(&room.key, cx).focus.clone();
     // The digits press while the tile holds the keyboard: then each button shows its own.
     let digits = tile_focus.contains_focused(window, cx);
-    let name = format!("{}-{}", room.key.grid().0, room.key.tile().0);
+    let name = room.key.element_name();
     let asking = root
         .app
         .trackers
@@ -272,6 +272,7 @@ pub(super) fn view(
                 .width(measure::amount_width(window))
                 .focus(focus)
                 .on_change(super::super::tile::on(
+                    root,
                     &room.key,
                     cx,
                     move |root, words: &str, _, cx| {
@@ -280,6 +281,7 @@ pub(super) fn view(
                     },
                 ))
                 .on_enter(super::super::tile::on_act(
+                    root,
                     &room.key,
                     cx,
                     move |root, _, cx| {
@@ -288,6 +290,7 @@ pub(super) fn view(
                     },
                 ))
                 .on_escape(super::super::tile::on_act(
+                    root,
                     &room.key,
                     cx,
                     move |root, _, cx| {
@@ -296,6 +299,7 @@ pub(super) fn view(
                     },
                 ))
                 .on_blur(super::super::tile::on_act(
+                    root,
                     &room.key,
                     cx,
                     move |root, _, cx| {
@@ -333,6 +337,7 @@ pub(super) fn view(
                 .hint(hint)
                 .density(Density::Read)
                 .on_click(super::super::tile::on(
+                    root,
                     &room.key,
                     cx,
                     move |root, _, _, cx| {
@@ -383,7 +388,7 @@ pub(super) fn view(
 /// amount field is open in any view.
 pub(super) fn key(
     root: &mut SplatRoot,
-    held: &TileKey,
+    held: &TabKey,
     quick: &QuickActions,
     key: &str,
     cx: &mut Context<SplatRoot>,
@@ -474,11 +479,15 @@ pub(super) fn form(root: &SplatRoot, draft: &Draft, cx: &mut Context<SplatRoot>)
             place.is_some(),
         )
         .blocked((place.is_none() && draft.chosen.is_full()).then_some(QUICK_FULL))
-        .on_click(super::super::settings::on_draft(cx, move |draft, _| {
-            if let super::Draft::QuickActions(draft) = draft {
-                draft.toggle(&toggled);
-            }
-        }));
+        .on_click(super::super::settings::on_draft(
+            root,
+            cx,
+            move |draft, _| {
+                if let super::super::settings::DraftMut::QuickActions(draft) = draft {
+                    draft.toggle(&toggled);
+                }
+            },
+        ));
         column = column.child(
             div()
                 .flex()

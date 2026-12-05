@@ -36,8 +36,6 @@ pub enum Why {
     BlankName,
     /// The act would leave the file as it is.
     NoChange,
-    /// Settings of another kind than the tile's.
-    OtherKind,
 }
 
 /// What a written act says in its footer, typed: `Removed “NPCs”.` with `Undo remove “NPCs”`.
@@ -46,6 +44,7 @@ pub struct Told {
     pub verb: Verb,
     /// The object as the line names it, quotes and all: `“NPCs”`.
     pub object: String,
+    pub(super) selection: Option<super::TabSelection>,
 }
 
 impl Told {
@@ -54,7 +53,12 @@ impl Told {
         Self {
             verb,
             object: format!("“{name}”"),
+            selection: None,
         }
+    }
+    pub(super) fn select(mut self, tile: super::TileKey, preferred: Option<super::TabId>) -> Self {
+        self.selection = Some(super::TabSelection { tile, preferred });
+        self
     }
 }
 
@@ -104,7 +108,7 @@ pub(super) enum Said {
 /// [`DmScreen::end_refusal`] alone.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TileRefusal {
-    key: super::TileKey,
+    key: super::TabKey,
     said: TileAnswer,
 }
 
@@ -310,11 +314,10 @@ pub(super) fn write_checked(
 pub enum Shows {
     /// Nothing more than the file's bytes.
     Nothing,
-    /// The tab of `pin` in the entry tile `tile`: a closed tab comes back shown.
-    Tab {
-        tile: super::TileKey,
-        pin: super::PinRef,
-    },
+    /// The tile shows the tab put back by Undo.
+    Tab(super::TabSelection),
+    /// If Undo removes the selected tab, the tile shows its earlier selection.
+    TabAdded(super::TabSelection),
 }
 
 /// What an Undo did.
@@ -362,7 +365,7 @@ impl DmScreen {
 
     /// The owner's refusal of the act pressed in tile `key`, typed or in its words: said in
     /// that tile's footer, and in no other, until it ends (`end_refusal`).
-    pub fn refused(&mut self, key: &super::TileKey, said: impl Into<TileAnswer>) {
+    pub fn refused(&mut self, key: &super::TabKey, said: impl Into<TileAnswer>) {
         self.refusal = Some(TileRefusal {
             key: key.clone(),
             said: said.into(),
@@ -374,6 +377,16 @@ impl DmScreen {
     /// (`follow` makes a new DM screen).
     pub fn end_refusal(&mut self) {
         self.refusal = None;
+    }
+
+    pub fn end_tab_refusal(&mut self, key: &super::TabKey) {
+        if self
+            .refusal
+            .as_ref()
+            .is_some_and(|refusal| &refusal.key == key)
+        {
+            self.end_refusal();
+        }
     }
 
     /// Once a frame, before the page draws: a refusal stands only in Play on the grid it was
@@ -406,6 +419,13 @@ impl DmScreen {
             read,
             bytes,
         );
+    }
+
+    pub fn undo_tab(&self, ticket: &Ticket) -> Option<&super::TabSelection> {
+        match &self.undos.get_by(ticket)?.value().shows {
+            Shows::Tab(key) | Shows::TabAdded(key) => Some(key),
+            Shows::Nothing => None,
+        }
     }
 
     /// The Undo its line's press names, in this DM screen's file only (a campaign switch drops
@@ -477,12 +497,16 @@ impl DmScreen {
         {
             messages.outcome(FaultMessage::new(&WriteFault(&answer.said)));
         }
-        // A refusal is its tile's only: drawn there, and nowhere else.
+    }
+
+    /// The domain refusal follows the active tab that owns it.
+    pub fn tab_refusal<A: Clone + 'static>(
+        &self,
+        tab: &super::TabKey,
+        messages: &mut Messages<'_, A>,
+    ) {
         if let Some(refusal) = &self.refusal
-            && let Footer::Tile { grid, tile } = footer
-            && refusal.key.grid() == grid
-            && refusal.key.tile() == tile
-            && drawn(grid, tile)
+            && &refusal.key == tab
         {
             messages.outcome(FaultMessage::new(&RefusalFault(&refusal.said)));
         }

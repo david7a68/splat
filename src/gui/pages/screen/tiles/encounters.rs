@@ -33,7 +33,7 @@ use crate::encounter_run::JoinRefused;
 use crate::gui::pages::sessions::{plan_act, with_plan};
 use crate::gui::theme::{MIN_TARGET, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
-use crate::screen::{FreeWords, TileAnswer, TileKey};
+use crate::screen::{FreeWords, TabKey, TileAnswer};
 use crate::sessions::page::gpui_facade::{Coming, ComingRow, PlanAct, SecondLine};
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, Window, div,
@@ -77,7 +77,7 @@ pub(super) fn view(
         // rows).
         root.pages
             .screen
-            .tile(&room.key, cx)
+            .tab(&room.key, cx)
             .kind
             .encounters
             .list
@@ -126,11 +126,11 @@ fn empty() -> View {
 /// one (one revision compared), so the contract does no work for an unchanged list.
 fn rows_of(
     root: &mut SplatRoot,
-    key: &TileKey,
+    key: &TabKey,
     coming: &Revised<Arc<Coming>>,
     cx: &mut Context<SplatRoot>,
 ) -> RowList {
-    let kept = &mut root.pages.screen.tile(key, cx).kind.encounters.list;
+    let kept = &mut root.pages.screen.tab(key, cx).kind.encounters.list;
     kept.get_or(coming.revision(), || {
         RowList::new(coming.rows.iter().map(|item| {
             (
@@ -226,7 +226,7 @@ enum Outcome {
 
 /// The one way an act leaves the tile (a row's press and Enter, and its name link): an earlier
 /// refusal ends, the act runs ([`act`]), and its outcome lands where the DM looks.
-fn run_act(root: &mut SplatRoot, key: &TileKey, act: &Act, held: Option<&str>) {
+fn run_act(root: &mut SplatRoot, key: &TabKey, act: &Act, held: Option<&str>) {
     root.app.screen.end_refusal();
     match outcome(root, key, act, held) {
         Outcome::Here | Outcome::Asked => {}
@@ -236,7 +236,7 @@ fn run_act(root: &mut SplatRoot, key: &TileKey, act: &Act, held: Option<&str>) {
 }
 
 /// Run `act` (unless `held` refuses it) and say where its result is.
-fn outcome(root: &mut SplatRoot, key: &TileKey, act: &Act, held: Option<&str>) -> Outcome {
+fn outcome(root: &mut SplatRoot, key: &TabKey, act: &Act, held: Option<&str>) -> Outcome {
     if let Some(reason) = held {
         // The plan's blocked reason.
         return Outcome::NotDone(FreeWords::of(reason).into());
@@ -389,7 +389,7 @@ fn line(row: &ComingRow) -> Line {
 fn row(
     root: &mut SplatRoot,
     (coming, blocked): (&Coming, Option<&str>),
-    (key, narrow): (&TileKey, bool),
+    (key, narrow): (&TabKey, bool),
     at: usize,
     controls: &RowControls,
     window: &mut Window,
@@ -406,7 +406,7 @@ fn row(
             aside: None,
         };
     };
-    let chosen = root.pages.screen.tile(key, cx).row_focus.held(window, cx) == Some(at);
+    let chosen = root.pages.screen.tab(key, cx).row_focus.held(window, cx) == Some(at);
     let Line {
         second,
         act,
@@ -542,7 +542,7 @@ pub(super) fn footer<'f>(root: &SplatRoot, frame: &'f PaneFrame, lines: &mut Til
 
 /// A press of the footer's `Undo`: back to the run, by its ticket. A refusal (the run file
 /// changed since) is said in this tile.
-pub(super) fn press(root: &mut SplatRoot, key: &TileKey, press: Press<TileAct>) {
+pub(super) fn press(root: &mut SplatRoot, key: &TabKey, press: Press<TileAct>) {
     if press.id == TileAct::Undo
         && let Some(ticket) = press.ticket
         && let Some(run) = root.app.encounters.run_mut()

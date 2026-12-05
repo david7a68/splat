@@ -216,9 +216,17 @@ fn tile_key(
         return false;
     };
     let (held, tile) = &tiles[at];
+    if super::tabs::key(root, held, tile, key, window, cx) {
+        return true;
+    }
+    let Some(selected) = super::selected(root, held, tile) else {
+        return false;
+    };
+    let tab = selected.tab();
+    let tab_key = held.tab_key(tab);
     match key {
-        "up" => return tile::step_rows(root, held, -1, window, cx),
-        "down" => return tile::step_rows(root, held, 1, window, cx),
+        "up" => return tile::step_rows(root, &tab_key, -1, window, cx),
+        "down" => return tile::step_rows(root, &tab_key, 1, window, cx),
         _ => {}
     }
     let own = root
@@ -226,5 +234,5 @@ fn tile_key(
         .screen
         .tile_if(held)
         .is_some_and(|state| state.focus.is_focused(window));
-    tiles::key(root, held, tile, key, own, window, cx)
+    tiles::key(root, &tab_key, tab.kind(), key, own, window, cx)
 }

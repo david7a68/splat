@@ -37,10 +37,15 @@ pub(super) fn view(
             .density(Density::Read);
         left -= back.width(window) + XS;
         actions.push(
-            back.on_click(super::super::tile::on(&room.key, cx, |root, _, _, cx| {
-                root.app.lookup.go(crate::history::Step::Back);
-                cx.notify();
-            }))
+            back.on_click(super::super::tile::on(
+                root,
+                &room.key,
+                cx,
+                |root, _, _, cx| {
+                    root.app.lookup.go(crate::history::Step::Back);
+                    cx.notify();
+                },
+            ))
             .into_any_element(),
         );
     }
@@ -76,18 +81,20 @@ pub(crate) fn take_keyboard(
     root: &mut SplatRoot,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) {
+) -> bool {
+    if root.app.page != crate::Page::Screen {
+        return false;
+    }
     let Some(crate::screen::View::Grid(shown)) = super::super::view(root) else {
-        return;
+        return false;
     };
-    let Some(key) = shown
-        .tiles()
-        .into_iter()
-        .find_map(|(key, tile)| tile.kind.is_lookup().then_some(key))
-    else {
-        return;
+    let Some(key) = shown.lookup_tab() else {
+        return false;
     };
-    root.app.lookup.focus_in_tile();
-    let focus = root.pages.screen.tile(&key, cx).focus.clone();
-    window.focus(&focus, cx);
+    if !super::super::mode(root, window, cx).arranging()
+        && super::super::tabs::choose(root, &key, window, cx)
+    {
+        root.app.lookup.focus_in_tile();
+    }
+    true
 }

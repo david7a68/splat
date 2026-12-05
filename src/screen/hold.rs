@@ -16,8 +16,8 @@
 //!   A refusal gives the hold back with its reason, so a dialog stays open.
 use super::write::{Answer, Checked, Footer, Said, Told, Why, write_checked};
 use super::{
-    Change, DmScreen, Grid, GridId, GridKey, Kind, PinRef, Place, Screen, ScreenKey, Span, Tile,
-    TileKey, file,
+    Change, DmScreen, Grid, GridId, GridKey, Kind, Place, Screen, ScreenKey, Span, Tab, TabId,
+    TabKey, Tile, TileKey, file,
 };
 use crate::design::outcome::Verb;
 use std::path::Path;
@@ -48,7 +48,7 @@ pub trait Target: sealed::Sealed + Sized {
         Footer::Page
     }
     /// What the screen shows again when `act`'s Undo puts the bytes back.
-    fn shows_after_undo(&self, _act: &Self::Act) -> super::write::Shows {
+    fn shows_after_undo(&self, _act: &Self::Act, _was: &Self::Was) -> super::write::Shows {
         super::write::Shows::Nothing
     }
 }
@@ -84,12 +84,86 @@ pub enum OnTile {
     /// Another span, from its first cell.
     Resize(Span),
     Remove,
-    /// The same kind with other settings.
-    Settings(Kind),
-    /// An entry tile's new last tab; an entry pinned already changes nothing.
-    Pin(super::Fresh),
-    /// Close an entry tile's tab for an entry.
-    Unpin(PinRef),
+    /// Add a view to the end of this tile's tabs.
+    AddTab(AddTab),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AddTab {
+    id: TabId,
+    kind: Kind,
+    preferred: Option<TabId>,
+}
+
+impl OnTile {
+    pub fn add_tab(kind: Kind, preferred: Option<TabId>) -> Self {
+        Self::AddTab(AddTab {
+            id: TabId::new(),
+            kind,
+            preferred,
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum OnTab {
+    Close,
+}
+
+/// Settings of one tab kind. The hold and its edit carry the same Rust type.
+pub trait TabSettings: sealed::Sealed + Clone + PartialEq {
+    fn read(kind: &Kind) -> Option<&Self>;
+    fn edit(kind: &mut Kind) -> Option<&mut Self>;
+}
+
+impl sealed::Sealed for super::Section {}
+impl TabSettings for super::Section {
+    fn read(kind: &Kind) -> Option<&Self> {
+        if let Kind::Section(value) = kind {
+            Some(value)
+        } else {
+            None
+        }
+    }
+    fn edit(kind: &mut Kind) -> Option<&mut Self> {
+        if let Kind::Section(value) = kind {
+            Some(value)
+        } else {
+            None
+        }
+    }
+}
+
+impl sealed::Sealed for super::QuickActions {}
+impl TabSettings for super::QuickActions {
+    fn read(kind: &Kind) -> Option<&Self> {
+        if let Kind::QuickActions(value) = kind {
+            Some(value)
+        } else {
+            None
+        }
+    }
+    fn edit(kind: &mut Kind) -> Option<&mut Self> {
+        if let Kind::QuickActions(value) = kind {
+            Some(value)
+        } else {
+            None
+        }
+    }
+}
+
+fn replace<T: PartialEq>(current: &mut T, edit: T) -> Result<(), Why> {
+    if *current == edit {
+        return Err(Why::NoChange);
+    }
+    *current = edit;
+    Ok(())
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TabSelection {
+    pub tile: TileKey,
+    pub preferred: Option<TabId>,
 }
 
 /// An act on one grid.
@@ -110,10 +184,11 @@ pub enum OnScreen {
 }
 
 /// What a commit did.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Committed {
     /// Written, with its result and Undo in the page's footer.
     Written,
+    TabsChanged(TabSelection),
     /// The act would leave the file as it is: nothing was written.
     Unchanged,
 }
@@ -171,12 +246,55 @@ impl<T: Target, D> Pending<T, D> {
 }
 
 /// A tile's settings in progress: the kind's own draft, bound to its tile as it was.
-pub type SettingsDraft<D> = Pending<TileKey, D>;
+pub type SettingsDraft<T, D> = Pending<SettingsKey<T>, D>;
+
+pub struct SettingsKey<T> {
+    tab: TabKey,
+    kind: std::marker::PhantomData<fn() -> T>,
+}
+
+impl<T> SettingsKey<T> {
+    pub fn tab(&self) -> &TabKey {
+        &self.tab
+    }
+}
+
+impl<T: TabSettings> sealed::Sealed for SettingsKey<T> {}
+
+impl<T: TabSettings> Target for SettingsKey<T> {
+    type Act = T;
+    type Was = T;
+
+    fn file(&self) -> &Path {
+        self.tab.file()
+    }
+
+    fn find(&self, screen: &Screen) -> Option<T> {
+        T::read(self.tab.find(screen)?.kind()).cloned()
+    }
+
+    fn said(&self, said: &file::FileSaid) -> Option<file::SaidRevision> {
+        self.tab.said(said)
+    }
+
+    fn apply(&self, screen: &mut Screen, edit: T) -> Result<Told, Why> {
+        let grid = grid_mut(screen, self.tab.grid())?;
+        grid.edit_tabs(self.tab.tile(), |tabs| {
+            let kind = tabs.kind_mut(self.tab.tab()).ok_or(Why::NoChange)?;
+            let Some(current) = T::edit(kind) else {
+                return Err(Why::NoChange);
+            };
+            replace(current, edit)?;
+            Ok(Told::of(Verb::Change, kind.title().words()))
+        })
+    }
+}
 
 /// A grid's new name in progress, bound to the grid as it was.
 pub type GridRename = Pending<GridKey, String>;
 
 impl sealed::Sealed for TileKey {}
+impl sealed::Sealed for TabKey {}
 impl sealed::Sealed for GridKey {}
 impl sealed::Sealed for ScreenKey {}
 
@@ -215,7 +333,7 @@ impl Target for TileKey {
         let tile = grid
             .tile(self.tile())
             .ok_or(Why::Grid(super::grid::Refused::NoSuchTile))?;
-        let (place, title) = (tile.place, tile.kind.title().to_string());
+        let (place, title) = (tile.place, tile.title().to_string());
         let mut to_place = |to: Option<Place>, verb: Verb| {
             let to = to.ok_or(Why::Outside)?;
             if to == place {
@@ -238,67 +356,83 @@ impl Target for TileKey {
                     .map_err(Why::Grid)?;
                 Ok(Told::of(Verb::Remove, &title))
             }
-            OnTile::Settings(kind) => {
-                let held = grid
-                    .kind_mut(self.tile())
-                    .ok_or(Why::Grid(super::grid::Refused::NoSuchTile))?;
-                if std::mem::discriminant(held) != std::mem::discriminant(&kind) {
-                    return Err(Why::OtherKind);
-                }
-                if *held == kind {
-                    return Err(Why::NoChange);
-                }
-                *held = kind;
-                Ok(Told::of(Verb::Change, &title))
+            OnTile::AddTab(AddTab { id, kind, .. }) => {
+                let title = kind.title();
+                let verb = if matches!(kind, Kind::Entry(_)) {
+                    Verb::Pin
+                } else {
+                    Verb::Add
+                };
+                let id = grid.add_tab(self.tile(), id, kind)?;
+                Ok(Told::of(verb, title.words()).select(self.clone(), Some(id)))
             }
-            OnTile::Pin(fresh) => {
-                // A Fresh was made against these pins as held: the entry has no tab.
-                let told = Told::of(Verb::Pin, fresh.name());
-                pins_mut(grid, self)?.pin(fresh);
-                Ok(told)
-            }
-            OnTile::Unpin(entry) => {
-                let (_, closed) = pins_mut(grid, self)?.close(&entry).ok_or(Why::NoChange)?;
-                Ok(Told::of(Verb::Close, &closed.name))
-            }
-        }
-    }
-
-    fn shows_after_undo(&self, act: &OnTile) -> super::write::Shows {
-        match act {
-            OnTile::Unpin(pin) => super::write::Shows::Tab {
-                tile: self.clone(),
-                pin: pin.clone(),
-            },
-            OnTile::Pin(_)
-            | OnTile::Move { .. }
-            | OnTile::Resize(_)
-            | OnTile::Remove
-            | OnTile::Settings(_) => super::write::Shows::Nothing,
         }
     }
 
     fn footer(&self, act: &OnTile) -> Footer {
         match act {
-            OnTile::Pin(_) | OnTile::Unpin(_) => Footer::Tile {
+            OnTile::AddTab(_) => Footer::Tile {
                 grid: self.grid().clone(),
                 tile: self.tile().clone(),
             },
-            OnTile::Move { .. } | OnTile::Resize(_) | OnTile::Remove | OnTile::Settings(_) => {
-                Footer::Page
+            OnTile::Move { .. } | OnTile::Resize(_) | OnTile::Remove => Footer::Page,
+        }
+    }
+
+    fn shows_after_undo(&self, act: &OnTile, was: &Tile) -> super::write::Shows {
+        match act {
+            OnTile::AddTab(AddTab { preferred, .. }) => {
+                super::write::Shows::TabAdded(TabSelection {
+                    tile: self.clone(),
+                    preferred: was
+                        .tabs()
+                        .selected(preferred.as_ref())
+                        .map(|tab| tab.tab().id().clone()),
+                })
             }
+            _ => super::write::Shows::Nothing,
         }
     }
 }
 
-/// The pins of entry tile `key` in `grid`, to change.
-fn pins_mut<'g>(grid: &'g mut Grid, key: &TileKey) -> Result<&'g mut super::Pins, Why> {
-    match grid
-        .kind_mut(key.tile())
-        .ok_or(Why::Grid(super::grid::Refused::NoSuchTile))?
-    {
-        Kind::Entries(pins) => Ok(pins),
-        _ => Err(Why::OtherKind),
+impl Target for TabKey {
+    type Act = OnTab;
+    type Was = Tab;
+
+    fn file(&self) -> &Path {
+        TabKey::file(self)
+    }
+
+    fn find(&self, screen: &Screen) -> Option<Tab> {
+        let tile = self.tile_key().find(screen)?;
+        tile.tabs().get(self.tab()).cloned()
+    }
+
+    fn said(&self, said: &file::FileSaid) -> Option<file::SaidRevision> {
+        self.tile_key().said(said)
+    }
+
+    fn apply(&self, screen: &mut Screen, OnTab::Close: OnTab) -> Result<Told, Why> {
+        let grid = grid_mut(screen, self.grid())?;
+        grid.edit_tabs(self.tile(), |tabs| {
+            let (closed, next) = tabs.close(self.tab()).ok_or(Why::NoChange)?;
+            Ok(Told::of(Verb::Close, closed.kind().title().words())
+                .select(self.tile_key().clone(), next))
+        })
+    }
+
+    fn shows_after_undo(&self, _: &OnTab, _: &Tab) -> super::write::Shows {
+        super::write::Shows::Tab(TabSelection {
+            tile: self.tile_key().clone(),
+            preferred: Some(self.tab().clone()),
+        })
+    }
+
+    fn footer(&self, _: &OnTab) -> Footer {
+        Footer::Tile {
+            grid: self.grid().clone(),
+            tile: self.tile().clone(),
+        }
     }
 }
 
@@ -321,7 +455,7 @@ impl Target for GridKey {
     fn apply(&self, screen: &mut Screen, act: OnGrid) -> Result<Told, Why> {
         match act {
             OnGrid::AddTile(tile) => {
-                let told = Told::of(Verb::Add, tile.kind.title().words());
+                let told = Told::of(Verb::Add, tile.title().words());
                 grid_mut(screen, self.grid())?
                     .apply(Change::Add(tile))
                     .map_err(Why::Grid)?;
@@ -443,9 +577,9 @@ impl DmScreen {
             Some(_) => {}
         }
         let footer = target.footer(&act);
-        let shows = target.shows_after_undo(&act);
+        let shows = target.shows_after_undo(&act, &was);
         let mut next = screen.clone();
-        let told = match target.apply(&mut next, act) {
+        let mut told = match target.apply(&mut next, act) {
             Ok(told) => told,
             Err(Why::NoChange) => return Ok(Committed::Unchanged),
             Err(why) => return refuse(Some(Held { target, was, said }), Reason::Rule(why)),
@@ -456,8 +590,12 @@ impl DmScreen {
             Checked::Written => {
                 // Splat's own words for every tile: the read of these bytes moves no revision.
                 self.said.wrote(&next);
+                let committed = told
+                    .selection
+                    .take()
+                    .map_or(Committed::Written, Committed::TabsChanged);
                 self.wrote(path, footer, told, shows, read, bytes);
-                Ok(Committed::Written)
+                Ok(committed)
             }
             Checked::ChangedSince => {
                 self.answer = Some(Answer {
@@ -499,6 +637,20 @@ impl DmScreen {
                 refuse(Some(Held { target, was, said }), Reason::NotSaved(error))
             }
         }
+    }
+
+    pub fn tab_settings<T: TabSettings, D>(
+        &self,
+        tab: TabKey,
+        draft: impl FnOnce(&T) -> D,
+    ) -> Option<SettingsDraft<T, D>> {
+        self.pending(
+            SettingsKey {
+                tab,
+                kind: std::marker::PhantomData,
+            },
+            |settings| Some(draft(settings)),
+        )
     }
 
     /// Work in progress on `target`, as `make` starts it from the target as it is (`None`:

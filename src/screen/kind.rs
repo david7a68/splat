@@ -2,7 +2,7 @@
 //! [`Kind`], its row in [`Kind::spec`] and its word in the file ([`Kind::read`]), and one module
 //! for its view (`gui::pages::screen::tiles`). Until a kind is built, a tile of it is
 //! [`Kind::Unknown`]: its JSON is kept as it was, and it shows `This tile needs a newer Splat.`
-use super::{Pins, Span};
+use super::{Pin, Span};
 
 /// A tile's title, by whose words it is: the tile draws a kind's name in the title's capitals
 /// and the DM's words as they wrote them (`NPCs`, never `NPCS`).
@@ -49,8 +49,8 @@ pub enum Kind {
     /// The window's one Lookup, drawn in the grid in place of the side panel. A grid holds at
     /// most one ([`super::Grid::apply`]).
     Lookup,
-    /// Pinned entries, kept as tabs in their order.
-    Entries(Pins),
+    /// A pinned entry in one tab.
+    Entry(Pin),
     /// A kind this Splat does not know or has not built yet.
     Unknown(Unknown),
 }
@@ -100,6 +100,7 @@ impl Unknown {
     }
 
     /// The whole tile as the file holds it.
+    #[cfg(test)]
     pub fn raw(&self) -> &Map<String, Value> {
         &self.raw
     }
@@ -311,6 +312,8 @@ pub struct Spec {
 /// A quick-action tile's `kind` in the file.
 const QUICK_ACTIONS: &str = "quick-actions";
 
+pub const ENTRY_LEAST: Span = span(3, 2);
+
 const fn span(cols: u16, rows: u32) -> Span {
     Span { cols, rows }
 }
@@ -351,9 +354,9 @@ impl Kind {
                 least: span(3, 2),
                 default: span(4, 5),
             },
-            Self::Entries(_) => Spec {
-                title: "Entries",
-                least: span(3, 3),
+            Self::Entry(_) => Spec {
+                title: "Entry",
+                least: ENTRY_LEAST,
                 default: span(4, 6),
             },
             Self::Lookup => Spec {
@@ -377,6 +380,7 @@ impl Kind {
             Self::Section(section) if !section.heading.trim().is_empty() => {
                 Title::Words(section.heading.trim().to_owned())
             }
+            Self::Entry(pin) => Title::Words(pin.name.clone()),
             Self::Unknown(unknown) => Title::Kind(
                 unknown
                     .word()
@@ -390,8 +394,7 @@ impl Kind {
             | Self::Run
             | Self::QuickActions(_)
             | Self::Due
-            | Self::Lookup
-            | Self::Entries(_) => Title::Kind(self.spec().title.to_owned()),
+            | Self::Lookup => Title::Kind(self.spec().title.to_owned()),
         }
     }
 
@@ -408,11 +411,7 @@ impl Kind {
                 n => format!("{n} actions chosen"),
             }),
             Self::Section(section) => Some(section.summary()),
-            Self::Entries(pins) => Some(match pins.len() {
-                0 => "No entries".to_owned(),
-                1 => "1 entry".to_owned(),
-                count => format!("{count} entries"),
-            }),
+            Self::Entry(_) => None,
             Self::Unknown(unknown) => Some(
                 match unknown.why() {
                     CannotShow::Newer => "Needs a newer Splat",
@@ -450,13 +449,17 @@ impl Kind {
                 }
             },
             Some("lookup") => Self::Lookup,
-            Some("entries") => match Pins::read(tile.get("pins")) {
-                Ok(pins) => {
-                    tile.remove("pins");
-                    Self::Entries(pins)
+            Some("entry") => match tile.get("pin").cloned().map(serde_json::from_value) {
+                Some(Ok(pin)) => {
+                    tile.remove("pin");
+                    Self::Entry(pin)
                 }
-                Err(reason) => {
-                    let why = CannotShow::Unreadable(sentence(&reason));
+                Some(Err(reason)) => {
+                    let why = CannotShow::Unreadable(sentence(&reason.to_string()));
+                    return (Self::kept(tile, why), Map::new());
+                }
+                None => {
+                    let why = CannotShow::Unreadable("The pin field is missing.".to_owned());
                     return (Self::kept(tile, why), Map::new());
                 }
             },
@@ -474,11 +477,16 @@ impl Kind {
                     }
                 }
             }
-            _ => return (Self::kept(tile, CannotShow::Newer), Map::new()),
+            _ => {
+                let why = if tile.contains_key("tabs") {
+                    CannotShow::Unreadable("The tabs field must be a list.".to_owned())
+                } else {
+                    CannotShow::Newer
+                };
+                return (Self::kept(tile, why), Map::new());
+            }
         };
-        for field in ["id", "col", "row", "cols", "rows", "kind"] {
-            tile.remove(field);
-        }
+        tile.remove("kind");
         // A kind's own settings leave what it keeps as unknown.
         if let Self::QuickActions(_) = known {
             tile.remove("actions");
@@ -505,9 +513,12 @@ impl Kind {
             }
             Self::Section(section) => section.fields(),
             Self::Lookup => word("lookup"),
-            Self::Entries(pins) => {
-                let mut fields = word("entries");
-                fields.insert("pins".to_owned(), pins.to_value());
+            Self::Entry(pin) => {
+                let mut fields = word("entry");
+                fields.insert(
+                    "pin".to_owned(),
+                    serde_json::to_value(pin).expect("a pin is plain data"),
+                );
                 fields
             }
             Self::Unknown(unknown) => unknown.raw.clone(),
@@ -527,7 +538,7 @@ impl Kind {
 }
 
 /// A reader's words as a sentence: a capital and an end mark.
-fn sentence(words: &str) -> String {
+pub(super) fn sentence(words: &str) -> String {
     let mut letters = words.trim().chars();
     let mut sentence: String = letters
         .next()

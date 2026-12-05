@@ -270,6 +270,7 @@ impl DmScreen {
                 ..Self::default()
             };
             self.read_file();
+            self.advance_file();
             return;
         }
         if root.is_none() {
@@ -277,6 +278,25 @@ impl DmScreen {
         }
         if self.follow.due(shown, look, ctx) {
             self.read_file();
+        }
+    }
+
+    /// Advance a legacy campaign on open. A sync that wins the comparison keeps its bytes.
+    fn advance_file(&mut self) {
+        use super::write::{Checked, write_checked};
+        let (Some(path), Some(Some(before)), Ok(screen)) =
+            (self.path(), &self.bytes, self.read.as_ref())
+        else {
+            return;
+        };
+        if !file::is_legacy(before) {
+            return;
+        }
+        let after = file::write(screen);
+        match write_checked(&path, Some(before.clone()), Some(after.clone())) {
+            Checked::Written => self.take(Some(after)),
+            Checked::ChangedSince => self.read_file(),
+            Checked::Unread(_) | Checked::NotSaved(_) => {}
         }
     }
 

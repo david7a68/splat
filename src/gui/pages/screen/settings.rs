@@ -9,9 +9,10 @@
 //! so its words stay unsaved until its own `Save` (AGENTS.md, Saved work stays saved). The
 //! dialog is Arrange mode's (`super::Form`): when Arrange ends, it goes with its words.
 use super::{Form, arrange, tiles};
+use crate::design::memo::{Revised, Revision};
 use crate::gui::theme::{Type, colors};
 use crate::gui::{SplatRoot, kit};
-use crate::screen::{OnTile, Reason, SettingsDraft, TileKey, Why};
+use crate::screen::{Kind, QuickActions, Reason, Section, SettingsDraft, TabKey, Why};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Window, div};
 
 /// The settings dialog open, as the mode holds it now (for drawing).
@@ -22,36 +23,106 @@ fn shown(root: &SplatRoot) -> Option<&Open> {
     }
 }
 
-/// The draft of the settings dialog open, for its form to draw (`tiles::settings_form`).
-pub(super) fn draft(root: &SplatRoot) -> Option<&tiles::Draft> {
-    shown(root).map(|open| open.draft.draft())
+#[derive(Clone, Copy)]
+pub(super) enum SettingsKind {
+    Section,
+    QuickActions,
 }
 
-/// The draft of the settings dialog open at this event, for its form's fields to change
-/// (`super::mode`): with Arrange ended there is none.
-pub(super) fn draft_mut<'r>(
+impl SettingsKind {
+    pub(super) fn of(kind: &Kind) -> Option<Self> {
+        match kind {
+            Kind::Section(_) => Some(Self::Section),
+            Kind::QuickActions(_) => Some(Self::QuickActions),
+            _ => None,
+        }
+    }
+}
+
+enum Draft {
+    Section(SettingsDraft<Section, tiles::section::Settings>),
+    QuickActions(SettingsDraft<QuickActions, tiles::quick::Draft>),
+}
+
+pub(super) enum DraftRef<'a> {
+    Section(&'a tiles::section::Settings),
+    QuickActions(&'a tiles::quick::Draft),
+}
+
+pub(super) enum DraftMut<'a> {
+    Section(&'a mut tiles::section::Settings),
+    QuickActions(&'a mut tiles::quick::Draft),
+}
+
+impl Draft {
+    fn target(&self) -> Option<&TabKey> {
+        match self {
+            Self::Section(draft) => draft.target().map(|key| key.tab()),
+            Self::QuickActions(draft) => draft.target().map(|key| key.tab()),
+        }
+    }
+
+    fn waits(&self) -> Option<&'static str> {
+        match self {
+            Self::Section(draft) => draft.draft().settings().err(),
+            Self::QuickActions(_) => None,
+        }
+    }
+
+    fn save(
+        &mut self,
+        screen: &mut crate::screen::DmScreen,
+    ) -> Option<Result<crate::screen::Committed, Reason>> {
+        match self {
+            Self::Section(draft) => {
+                let settings = draft.draft().settings().ok()?;
+                Some(screen.commit_pending(draft, settings))
+            }
+            Self::QuickActions(draft) => {
+                let settings = draft.draft().settings();
+                Some(screen.commit_pending(draft, settings))
+            }
+        }
+    }
+}
+
+pub(super) fn draft(root: &SplatRoot) -> Option<DraftRef<'_>> {
+    Some(match &shown(root)?.draft {
+        Draft::Section(draft) => DraftRef::Section(draft.draft()),
+        Draft::QuickActions(draft) => DraftRef::QuickActions(draft.draft()),
+    })
+}
+
+fn draft_mut<'r>(
     root: &'r mut SplatRoot,
+    owner: Revision,
     window: &Window,
     cx: &gpui::App,
-) -> Option<&'r mut tiles::Draft> {
-    match super::mode(root, window, cx).form_mut()? {
-        Form::Settings(open) => {
-            open.refused = None;
-            Some(open.draft.draft_mut())
-        }
-        Form::Rename(_) => None,
+) -> Option<DraftMut<'r>> {
+    let Form::Settings(open) = super::mode(root, window, cx).form_mut()? else {
+        return None;
+    };
+    if owner != open.owner {
+        return None;
     }
+    open.refused = None;
+    Some(match &mut open.draft {
+        Draft::Section(draft) => DraftMut::Section(draft.draft_mut()),
+        Draft::QuickActions(draft) => DraftMut::QuickActions(draft.draft_mut()),
+    })
 }
 
 /// The one way a kind's settings form gets a handler: `change` takes the draft of the settings
 /// dialog open at the event (`draft_mut`), and nothing else of the app; with no dialog open
 /// (Arrange ended, or waits for its file) nothing changes. Then the window draws again.
 pub(super) fn on_draft<E: ?Sized + 'static>(
+    root: &SplatRoot,
     cx: &Context<SplatRoot>,
-    change: impl Fn(&mut tiles::Draft, &E) + 'static,
+    change: impl Fn(DraftMut<'_>, &E) + 'static,
 ) -> impl Fn(&E, &mut Window, &mut gpui::App) + 'static {
+    let owner = shown(root).expect("the open draft").owner;
     cx.listener(move |root, event: &E, window, cx| {
-        if let Some(draft) = draft_mut(root, window, cx) {
+        if let Some(draft) = draft_mut(root, owner, window, cx) {
             change(draft, event);
         }
         cx.notify();
@@ -62,11 +133,16 @@ pub(super) fn on_draft<E: ?Sized + 'static>(
 /// while that is said.
 pub(crate) struct Open {
     title: String,
-    pub(super) draft: SettingsDraft<tiles::Draft>,
+    owner: Revision,
+    draft: Draft,
     refused: Option<Reason>,
 }
 
 impl Open {
+    pub(super) fn target(&self) -> Option<&TabKey> {
+        self.draft.target()
+    }
+
     /// The file reads again: a refusal for a file that could not be read ends with that fault.
     pub(super) fn read_again(&mut self) {
         if self.refused == Some(Reason::Unreadable) {
@@ -78,23 +154,34 @@ impl Open {
 /// Open the settings of the tile `key` names, in Arrange mode: true when its kind has any.
 pub(super) fn open(
     root: &mut SplatRoot,
-    key: &TileKey,
+    key: &TabKey,
     title: String,
     window: &Window,
     cx: &gpui::App,
 ) -> bool {
-    if !arrange::acts_on(root, window, cx, key.grid()) {
+    if !arrange::acts_on(root, window, cx, key.grid())
+        || super::current_tab(root, key.tile_key()).as_ref() != Some(key)
+    {
         return false;
     }
-    let Some(draft) = root
-        .app
-        .screen
-        .pending(key.clone(), |tile| tiles::Draft::of(&tile.kind))
-    else {
+    let screen = &root.app.screen;
+    let Some(kind) = screen.tab(key).and_then(|tab| SettingsKind::of(tab.kind())) else {
+        return false;
+    };
+    let draft = match kind {
+        SettingsKind::Section => screen
+            .tab_settings(key.clone(), tiles::section::Settings::of)
+            .map(Draft::Section),
+        SettingsKind::QuickActions => screen
+            .tab_settings(key.clone(), tiles::quick::Draft::of)
+            .map(Draft::QuickActions),
+    };
+    let Some(draft) = draft else {
         return false;
     };
     super::mode(root, window, cx).open(Form::Settings(Open {
         title,
+        owner: Revised::new(()).revision(),
         draft,
         refused: None,
     }))
@@ -136,8 +223,9 @@ pub(super) fn dialog(
 ) -> Option<AnyElement> {
     let open = shown(root)?;
     let title = format!("{} settings", open.title);
-    let waits = open.draft.draft().kind().err();
+    let waits = open.draft.waits();
     let refused = open.refused.clone();
+    let owner = open.owner;
     let form = tiles::settings_form(root, window, cx)?;
     let entity = cx.entity().downgrade();
     let c = colors();
@@ -171,7 +259,7 @@ pub(super) fn dialog(
                     .destructive(discard()),
             );
         }
-        Some(reason @ (Reason::Gone | Reason::Rule(Why::OtherKind))) => {
+        Some(reason @ Reason::Gone) => {
             dialog = dialog.child(
                 refusal(reason, "tile")
                     .actions_under()
@@ -193,7 +281,9 @@ pub(super) fn dialog(
                 .action(
                     kit::Button::primary("screen-settings-save", "Save")
                         .blocked(waits)
-                        .on_click(cx.listener(|root, _, window, cx| save(root, window, cx))),
+                        .on_click(
+                            cx.listener(move |root, _, window, cx| save(root, owner, window, cx)),
+                        ),
                 );
         }
     }
@@ -208,20 +298,19 @@ pub(super) fn dialog(
 
 /// Commit the draft: the dialog closes when it was written (or changed nothing), and stays open
 /// with why when it was refused. With Arrange ended there is no dialog and nothing to write.
-fn save(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) {
+fn save(root: &mut SplatRoot, owner: Revision, window: &Window, cx: &mut Context<SplatRoot>) {
     let ground = super::ground(root, window, cx);
     let mode = root.pages.screen.mode.at(&ground, &root.app.screen);
     let Some(Form::Settings(open)) = mode.form_mut() else {
         return;
     };
-    let Ok(kind) = open.draft.draft().kind() else {
+    if owner != open.owner {
+        return;
+    }
+    let Some(result) = open.draft.save(&mut root.app.screen) else {
         return;
     };
-    match root
-        .app
-        .screen
-        .commit_pending(&mut open.draft, OnTile::Settings(kind))
-    {
+    match result {
         Ok(_) => {
             mode.close();
         }

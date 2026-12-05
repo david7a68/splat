@@ -303,15 +303,18 @@ campaign. Always the full term, never "screen" alone, which means the monitor.
 _Avoid_: Dashboard, board.
 
 **Tile**:
-One box on the DM screen, with a place and a size on its grid, that shows one kind of thing.
+One box on the DM screen, with a place and a size on its grid. It shows one of its tabs at a time.
 _Avoid_: Widget (a kit part), panel (Lookup, Notes), card.
 
 **Grid**:
 One arrangement of tiles on the DM screen. The DM screen holds one or more grids and shows one at a time.
 _Avoid_: Desktop, space, page, layout.
 
+**Tab**:
+One view in a DM screen tile, such as the party, a note section, or a pinned entry.
+
 **Pin**:
-An entry kept as a tab of an entry tile on the DM screen, until the DM closes it.
+An entry kept as a tab of a tile on the DM screen until the DM closes it.
 _Avoid_: Bookmark, favourite.
 
 **Session plan**:

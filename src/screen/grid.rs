@@ -1,7 +1,7 @@
 //! Places, tiles and grids. A [`Place`] is whole cells inside the 12 columns; a [`Grid`]'s tiles
 //! change only through [`Grid::apply`], so "no two tiles of a grid share a cell" is checked in
 //! one place.
-use super::Kind;
+use super::{Kind, TabId, Tabs, Title};
 
 /// The grid's columns. A place is always inside them.
 pub const COLUMNS: u16 = 12;
@@ -101,18 +101,48 @@ pub struct TileId(pub String);
 pub struct Tile {
     pub id: TileId,
     pub place: Place,
-    pub kind: Kind,
-    pub extra: serde_json::Map<String, serde_json::Value>,
+    tabs: Tabs,
+    pub(super) extra: serde_json::Map<String, serde_json::Value>,
 }
 
 impl Tile {
+    pub const EMPTY_TITLE: &str = "Empty tile";
+
     /// A new tile, with no fields this Splat does not know.
     pub fn new(id: TileId, place: Place, kind: Kind) -> Self {
+        Self::with_tabs(id, place, Tabs::single(kind), serde_json::Map::new())
+    }
+
+    pub fn empty(id: TileId, place: Place) -> Self {
+        Self::with_tabs(id, place, Tabs::default(), serde_json::Map::new())
+    }
+
+    pub(super) fn with_tabs(
+        id: TileId,
+        place: Place,
+        tabs: Tabs,
+        extra: serde_json::Map<String, serde_json::Value>,
+    ) -> Self {
         Self {
             id,
             place,
-            kind,
-            extra: serde_json::Map::new(),
+            tabs,
+            extra,
+        }
+    }
+
+    pub fn tabs(&self) -> &Tabs {
+        &self.tabs
+    }
+
+    pub fn title(&self) -> Title {
+        match self.tabs.as_slice() {
+            [] => Title::Kind(Self::EMPTY_TITLE.to_owned()),
+            [one] => one.kind().title(),
+            tabs if tabs.iter().all(|tab| matches!(tab.kind(), Kind::Entry(_))) => {
+                Title::Kind("Entries".to_owned())
+            }
+            [first, ..] => first.kind().title(),
         }
     }
 }
@@ -141,6 +171,7 @@ pub enum Refused {
     SameId,
     /// The grid has the Lookup tile already: it holds at most one.
     SecondLookup,
+    SameEntry,
 }
 
 /// One named arrangement of tiles.
@@ -185,16 +216,57 @@ impl Grid {
     /// Whether it has the Lookup tile. Lookup is then drawn in it, and the side panel does not
     /// open while it is shown.
     pub fn has_lookup(&self) -> bool {
-        self.tiles.iter().any(|tile| tile.kind.is_lookup())
+        self.tiles.iter().any(|tile| tile.tabs.has_lookup())
     }
 
-    /// The kind of tile `id`, to change its settings before a write (`OnTile::Settings`).
-    /// Its place changes only through `apply`.
-    pub(super) fn kind_mut(&mut self, id: &TileId) -> Option<&mut Kind> {
-        self.tiles
-            .iter_mut()
-            .find(|tile| tile.id == *id)
-            .map(|tile| &mut tile.kind)
+    pub(super) fn edit_tabs<R>(
+        &mut self,
+        id: &TileId,
+        edit: impl FnOnce(&mut Tabs) -> Result<R, super::Why>,
+    ) -> Result<R, super::Why> {
+        let at = self
+            .tiles
+            .iter()
+            .position(|tile| &tile.id == id)
+            .ok_or(super::Why::Grid(Refused::NoSuchTile))?;
+        let mut tabs = self.tiles[at].tabs.clone();
+        let result = edit(&mut tabs)?;
+        if tabs.has_lookup()
+            && self
+                .tiles
+                .iter()
+                .enumerate()
+                .any(|(other, tile)| other != at && tile.tabs.has_lookup())
+        {
+            return Err(super::Why::Grid(Refused::SecondLookup));
+        }
+        Self::check_least(tabs.least(), self.tiles[at].place).map_err(super::Why::Grid)?;
+        self.tiles[at].tabs = tabs;
+        Ok(result)
+    }
+
+    pub(super) fn add_tab(
+        &mut self,
+        id: &TileId,
+        tab: TabId,
+        kind: Kind,
+    ) -> Result<TabId, super::Why> {
+        self.edit_tabs(id, |tabs| {
+            match &kind {
+                Kind::Lookup if tabs.has_lookup() => {
+                    return Err(super::Why::Grid(Refused::SecondLookup));
+                }
+                Kind::Entry(pin)
+                    if tabs.as_slice().iter().any(
+                        |tab| matches!(tab.kind(), Kind::Entry(held) if held.entry == pin.entry),
+                    ) =>
+                {
+                    return Err(super::Why::Grid(Refused::SameEntry));
+                }
+                _ => {}
+            }
+            Ok(tabs.push(tab, kind))
+        })
     }
 
     /// Whether `place` has no cell of another tile than `except`.
@@ -243,7 +315,7 @@ impl Grid {
     pub fn reach(&self, id: &TileId, cols: i64, rows: i64) -> Option<Place> {
         let tile = self.tile(id)?;
         let (col, row) = (tile.place.col(), tile.place.row());
-        let least = tile.kind.spec().least;
+        let least = tile.tabs.least();
         let least = Span {
             cols: least.cols.clamp(1, COLUMNS - col),
             rows: least.rows.max(1),
@@ -296,10 +368,10 @@ impl Grid {
                 if self.tile(&tile.id).is_some() {
                     return Err(Refused::SameId);
                 }
-                if tile.kind.is_lookup() && self.has_lookup() {
+                if tile.tabs.has_lookup() && self.has_lookup() {
                     return Err(Refused::SecondLookup);
                 }
-                Self::check_least(&tile.kind, tile.place)?;
+                Self::check_least(tile.tabs.least(), tile.place)?;
                 if !self.is_free(tile.place, None) {
                     return Err(Refused::Taken);
                 }
@@ -311,7 +383,7 @@ impl Grid {
                     .iter()
                     .position(|t| t.id == tile)
                     .ok_or(Refused::NoSuchTile)?;
-                Self::check_least(&self.tiles[at].kind, to)?;
+                Self::check_least(self.tiles[at].tabs.least(), to)?;
                 if !self.is_free(to, Some(&tile)) {
                     return Err(Refused::Taken);
                 }
@@ -329,8 +401,7 @@ impl Grid {
         Ok(())
     }
 
-    fn check_least(kind: &Kind, place: Place) -> Result<(), Refused> {
-        let least = kind.spec().least;
+    fn check_least(least: Span, place: Place) -> Result<(), Refused> {
         if place.span().cols < least.cols || place.span().rows < least.rows {
             return Err(Refused::UnderLeast);
         }

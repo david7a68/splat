@@ -59,14 +59,14 @@ const PARTS: RowParts = RowParts {
 /// The Due list, from the tile's kept work while the trackers did not change.
 fn list(
     root: &mut SplatRoot,
-    key: &crate::screen::TileKey,
+    key: &crate::screen::TabKey,
     cx: &mut Context<SplatRoot>,
 ) -> Arc<DueList> {
     let revision = root.app.trackers.revision();
     let trackers = &root.app.trackers;
     root.pages
         .screen
-        .tile(key, cx)
+        .tab(key, cx)
         .kind
         .due
         .list
@@ -84,7 +84,7 @@ fn list(
 /// Whether the trackers' newest act is on a notice of the Due list.
 pub(super) fn owns_newest(
     root: &mut SplatRoot,
-    key: &crate::screen::TileKey,
+    key: &crate::screen::TabKey,
     cx: &mut Context<SplatRoot>,
 ) -> bool {
     list(root, key, cx).owns_newest

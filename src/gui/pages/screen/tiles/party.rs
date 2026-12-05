@@ -128,7 +128,7 @@ pub(super) fn view(
     let actions = source_status(&projection.source, room.actions, window);
     if projection.glances.is_empty() {
         let open = kit::Link::new(id(room, "open-party"), "Open Party").on_click(
-            super::super::tile::on(&room.key, cx, |root, _, _, cx| {
+            super::super::tile::on(root, &room.key, cx, |root, _, _, cx| {
                 root.show_page(crate::Page::Party, cx)
             }),
         );
@@ -185,7 +185,7 @@ fn project(
         room: f32::from(room.content_width()) as u32,
         wide,
     };
-    let kept = &mut pages.screen.tile(&room.key, cx).kind.party;
+    let kept = &mut pages.screen.tab(&room.key, cx).kind.party;
     match &mut kept.inputs {
         Some(kept) => kept.set(inputs),
         None => kept.inputs = Some(Revised::new(inputs)),

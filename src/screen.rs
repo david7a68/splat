@@ -8,8 +8,7 @@
 //!   [`Kind::spec`], its view in `gui::pages::screen::tiles`). A kind this Splat does not know,
 //!   or has not built yet, keeps its JSON as it was ([`Unknown`]).
 //! - [`file`]: the file's serde types, the lenient load and the built-in DM screen.
-//! - [`Pins`]: the entry tile's pins, which change only through [`Pins::pin`] and
-//!   [`Pins::close`]; the tab shown is a pin's reference ([`PinRef`]) in the UI state.
+//! - [`Tabs`]: the ordered views of a tile. The selected tab is resolved from a local preference.
 //! - [`Mode`]: Play or Arrange, one enum with one function for its moves.
 //! - [`settings`]: the row height (this computer) and the grid shown (this window and campaign).
 //! - [`DmScreen`]: the campaign's DM screen as Splat read it, following its file.
@@ -25,19 +24,26 @@ pub use splat_sessions_ui::resolved;
 mod pins;
 mod settings;
 mod state;
+mod tabs;
 mod view;
 mod write;
 
 pub use grid::{COLUMNS, Change, Grid, GridId, Place, Span, Tile, TileId};
-pub use hold::{Committed, GridRename, Held, OnGrid, OnScreen, OnTile, Reason, SettingsDraft};
-pub use kind::{CannotShow, Kind, Nine, QUICK_FULL, QuickActions, Section, Target, Title};
+pub use hold::{
+    Committed, GridRename, Held, OnGrid, OnScreen, OnTab, OnTile, Reason, SettingsDraft,
+    TabSelection,
+};
+pub use kind::{
+    CannotShow, ENTRY_LEAST, Kind, Nine, QUICK_FULL, QuickActions, Section, Target, Title,
+};
 pub use mode::{ArrangeForm, Gauge, Ground, Mode, Move, PageMode};
-pub use pins::{Found, Fresh, Pin, PinRef, Pins, resolve, resolve_at};
+pub use pins::{Found, Pin, PinRef, resolve, resolve_at};
 pub use settings::{Kept, RowHeight, settings};
 #[cfg(test)]
 pub(crate) use state::ASKS_FOR_ITS_WAKE;
 pub use state::{DmScreen, FILE, Screen, Unreadable};
-pub use view::{GridKey, ScreenKey, ShownGrid, TileKey, View};
+pub use tabs::{SelectedTab, Tab, TabId, Tabs};
+pub use view::{GridKey, ScreenKey, ShownGrid, TabKey, TileKey, View};
 pub use write::{Footer, FooterAct, FreeWords, Shows, TileAnswer, Undone, Why};
 
 /// The room under which the grid shows as one column, every tile at the full width.

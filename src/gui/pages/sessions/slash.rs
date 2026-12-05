@@ -54,7 +54,7 @@ impl Menu {
     /// DM screen tiles left the screen (`screen::tiles_hidden`): a menu opened in one of them
     /// (`left`) ends there, so it does not show again when the tile does. A menu of another view
     /// stays.
-    pub(super) fn tiles_hidden(&mut self, left: &dyn Fn(&crate::screen::TileKey) -> bool) {
+    pub(super) fn tiles_hidden(&mut self, left: &dyn Fn(&crate::screen::TabKey) -> bool) {
         if matches!(
             &self.0,
             Some(Open {

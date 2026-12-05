@@ -3837,7 +3837,7 @@ separate tiles.
   every box holds its tile's title in `Small` (cut with `…` in a narrow box). The preview draws no tile
   content. A dot with the keyboard has the focus ring on its 24 px target.
 - Ctrl+PageDown and Ctrl+PageUp show the next and the previous grid, and stop at the ends. Ctrl+1 to Ctrl+9
-  show grid N. The grid shown, and the tab shown in each entry tile, are kept for the window and the
+  show grid N. The grid shown, and the tab shown in each tile, are kept for the window and the
   campaign (UI state), not in the campaign's file.
 - A change of grid moves nothing in a tile: each tile keeps its scroll place, its caret and its results while
   the page is shown.
@@ -3924,10 +3924,10 @@ a change it did not see.
 
 ### The file
 
-- The grids, their tiles and each tile's settings are `DM screen.json` in the campaign's root, so a sync
-  carries them to another computer. Its types are serde-derived (`screen::file`): `version`, then `grids`,
-  each with an `id`, a `name` and `tiles`; a tile has an `id`, its place (`col`, `row`, `cols`, `rows`) and
-  its `kind` with that kind's settings.
+- Version 2 of `DM screen.json` in the campaign's root stores the grids, tile positions, and
+  tabs in order. Each tab has a stable ID, a kind and its settings. Splat converts version 1 on
+  campaign open with a checked write. If version 1 arrives while the campaign is open, the
+  next successful write advances it.
 - Without the file the DM screen is the built-in one: one grid, `Table`, with a party tile, an encounter
   tile, a section tile on this session's `What happened`, and the Lookup tile. The file is first written by
   the DM's first arrange act or pin.
@@ -4060,7 +4060,7 @@ Each kind has a least span, below which a resize stops, and a default span for a
 | Kind | Title | Least (columns × rows) | Default |
 | --- | --- | --- | --- |
 | Section | The heading's words | 3 × 2 | 4 × 5 |
-| Entries | `Entries` | 3 × 3 | 4 × 6 |
+| Entry | The entry's name | 3 × 2 | 4 × 6 |
 | Lookup | `Lookup` | 4 × 6 | 4 × 8 |
 | Party | `Party` | 2 × 2 | 4 × 3 |
 | Encounters | `Fights and groups` | 3 × 2 | 4 × 4 |
@@ -4160,36 +4160,46 @@ Each kind has a least span, below which a resize stops, and a default span for a
 - A second Lookup tile that the file holds on one grid is kept whole and says in its place `This grid has
   another Lookup tile. A grid shows one.`; the first works.
 
-### Entry tile
+### Tile tabs
 
-- It holds **pins**: entries kept as tabs, one shown. A pin is the entry's reference, kept in the file in
-  the tabs' order: the entry's key while one file has it, else its id. A tile's pins are few (the DM keeps
+- A tile keeps its position while the DM changes views. **Add tab** in the title line offers
+  every tile kind and **Entry**, which opens the entry search below the title. If a view
+  needs a larger tile, the menu says so. Arrange moves and resizes the box. Choose a tab in
+  Arrange to open that tab's settings.
+- A single tab supplies the tile title. With several tabs, their names fill the title line.
+  The controls sit beside the names or move below them when space is tight. Names use `Small`
+  and keep one line. The active tab has the accent underline.
+  Arrows scroll to the next whole tab. Selecting a tab brings it fully into view.
+- Ctrl+Tab and Ctrl+Shift+Tab cycle while the tile holds the keyboard. Ctrl+W and the active
+  tab's close action close it with Undo. The next tab is selected, or the previous one at
+  the end. The last close leaves an empty tile with **Add tab**. Undo restores and selects
+  the closed tab. When Undo of Add or Pin removes the tab shown, it restores the previous view.
+- Ctrl+K selects a Lookup tab on this grid and focuses its search. When another tab is active,
+  Lookup can also open as the side panel. Ctrl+J can select a tab on this session's note.
+- A tab keeps its own scroll position and editor caret. Menus and entry search close when
+  the tile or its active tab leaves. A section editor keeps its composition until it lands.
+
+### Pinned entries
+
+- A **pin** is an entry kept as a tab. It keeps the entry's reference in
+  the file: the entry's key while one file has it, else its id. A tile's pins are few (the DM keeps
   a handful at hand), so the tile walks them.
 - A pin shows its entry only while one file gives it. When more than one file has the pin's key or id (a
   sync conflict's copy, a second package with the key), the body says `More than one file has “Wolf”:
   a.md and b.md. Splat shows none of them. Keep one in Library.` with a quiet `Close tab`; when none
   does, `No package gives “Wolf”.` with the same action. Two pins that name one entry are one tab,
   however each is written.
-- The tabs are one line of `Small` names under the title line. Each is as wide as its name, up to 160 px
-  and never wider than the line leaves between both arrows and the shown tab's `×`, then `…`; the shown tab has the `Segmented` underline and a `×` named `Close <name>`. Tabs that do not fit
-  scroll sideways in their line, with the wheel and with 24 px `‹` `›` buttons at its ends that show only
-  while there is more that way. A press on an arrow brings the next tab that way whole into view. A tab
-  that the line cuts at an end is not drawn, so no part of a name shows beside an arrow. The shown tab is
-  always scrolled whole into view.
-- `+` at the title line's end (Alt+N) opens a search field in the tabs' place, with the results under it as
+- **Pin an entry** in a tile of pins, or Alt+N, opens a search field in the strip's place, with the results under it as
   a list over the body. It reads Lookup's index and has its own words. Enter, or a press on a result, pins
   it as the last tab and shows it, written at once with the result line `Pinned “Goblin”.` and `Undo` in
   the tile's footer. Escape closes the field. When the field closes, the tile has the keyboard again. An
   entry already pinned is shown, not pinned twice, and nothing is written. A result that more than one file
   gives ends with muted `In more than one file` and pins nothing. The search is part of the Play view: Arrange
   closes it.
-- Ctrl+Tab and Ctrl+Shift+Tab show the next and the previous tab, round: after the last comes the first.
-  Ctrl+W closes the shown tab, with the result line `Closed “Goblin”.` and `Undo` in the tile's footer; the
-  tab that takes its place is shown, else the one before it.
 - The body is the Reader, read only, with its live parts: dice, roll tables, links. A plain note reads as
   World reads it, every section with its roll tables. A plain press on a link opens it in Lookup, at
   the link's heading when it names one. Ctrl with the press pins it as a new tab here. `Edit in Lookup` in the title line opens the shown entry in Lookup.
-- With no pin the body is the empty state `No entries pinned` and `Pin an entry`.
+- With no tabs the tile says `No tabs` and offers `Pin an entry` if the tile can fit an entry.
 
 ### Party tile
 

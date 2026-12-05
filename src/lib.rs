@@ -185,7 +185,7 @@ struct Splat {
     screen_kept: screen::Kept,
     /// The DM screen tile whose plan act this frame runs (`tiles::encounters`): a fight that
     /// does not start says why in that tile, in place of a move to Encounters.
-    plan_asker: Option<screen::TileKey>,
+    plan_asker: Option<screen::TabKey>,
 }
 
 impl Default for Splat {
