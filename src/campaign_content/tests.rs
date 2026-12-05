@@ -338,6 +338,98 @@ fn a_check_reaches_the_sidebar_and_the_review_list_and_changes_nothing() {
     assert!(content.reconcile.pending.is_none());
 }
 
+/// #973: a broken note blocks only what it can affect. A note that fails a check after its fields
+/// read is known: one that names nothing leaves Save selections open, and one that requires an
+/// entry keeps that entry, and only it, chosen, needed by its name and file. A note whose
+/// properties do not parse may need anything: it blocks Save, as before.
+#[test]
+fn a_broken_note_blocks_only_what_it_requires() {
+    let temp = tempfile::tempdir().unwrap();
+    let active = campaign(temp.path());
+    fs::create_dir_all(temp.path().join("Notes")).unwrap();
+    let load = || {
+        let (repairs, snapshot) = load_snapshot(&active, &[]);
+        let snapshot = snapshot.unwrap();
+        let mut content = CampaignContent {
+            active: Some(active.clone()),
+            saved_selections: snapshot.document.selections.clone(),
+            snapshot: Some(snapshot),
+            repairs,
+            ..Default::default()
+        };
+        // The DM unticks every package.
+        content
+            .snapshot
+            .as_mut()
+            .unwrap()
+            .document
+            .selections
+            .clear();
+        let bar = content.save_bar().expect("a save row");
+        let required = content
+            .snapshot
+            .as_ref()
+            .unwrap()
+            .closure
+            .1
+            .required
+            .clone();
+        (content.repairs.len(), bar, required)
+    };
+    let note = |name: &str, fields: &str| {
+        format!(
+            "---\nsplat_schema: 2\nsplat_id: {}\nsplat_name: {name}\nsplat_kind: world\nsplat_world: {{}}\nsplat_stats: 3\n{fields}---\n",
+            Uuid::new_v4()
+        )
+    };
+    // A built-in entry that requires nothing itself.
+    let catalogue = Catalogue::load(&[], None).unwrap();
+    let needed = catalogue.modules[0]
+        .entries
+        .iter()
+        .copied()
+        .find(|id| {
+            catalogue.selectable(*id)
+                && splat::content::required_references(&catalogue.entries[id].entry)
+                    .is_ok_and(|references| references.is_empty())
+        })
+        .expect("a built-in entry");
+
+    fs::write(temp.path().join("Notes/Plain.md"), note("Plain", "")).unwrap();
+    let (repairs, bar, required) = load();
+    assert_eq!(repairs, 1, "the broken note is in repair");
+    assert!(bar.changed && bar.repair.is_none(), "Save stays open");
+    assert!(required.is_empty(), "{required:?}");
+
+    fs::write(
+        temp.path().join("Notes/Tower.md"),
+        note("Old Tower", &format!("splat_needs:\n  id: {needed}\n")),
+    )
+    .unwrap();
+    let (repairs, bar, required) = load();
+    assert_eq!(repairs, 2);
+    assert!(bar.repair.is_none(), "Save stays open");
+    assert_eq!(
+        required.into_iter().collect::<Vec<_>>(),
+        [(
+            needed,
+            ["Old Tower (Notes/Tower.md)".to_owned()]
+                .into_iter()
+                .collect()
+        )],
+        "only what the broken note requires stays chosen, by its name and file"
+    );
+
+    fs::write(
+        temp.path().join("Notes/Broken.md"),
+        "---\nsplat_schema: 2\nsplat_id: [\n---\n",
+    )
+    .unwrap();
+    let (repairs, bar, _) = load();
+    assert_eq!(repairs, 3);
+    assert_eq!(bar.repair.as_deref(), Some("Fix Notes/Broken.md first."));
+}
+
 #[test]
 fn closure_follows_a_selection_change() {
     let temp = tempfile::tempdir().unwrap();

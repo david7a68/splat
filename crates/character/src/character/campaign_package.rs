@@ -3883,6 +3883,34 @@ mod tests {
             Ok(wand.id),
             "the repaired link still opens the definition"
         );
+        // #973: a note that requires Wand by id, with a fault after its fields read, is known:
+        // it still requires Wand, which has no removal row, and Orb's removal is free.
+        let valid = crate::content::formats::fixture(
+            "Custom.md",
+            &format!(
+                "splat_id: {}\nsplat_name: Custom rule\nsplat_kind: rule\nsplat_rule: {{}}\n",
+                Uuid::from_u128(90)
+            ),
+            "",
+        )
+        .unwrap();
+        let needs = format!("---\nsplat_stats: 3\nsplat_needs:\n  id: {}\n", wand.id);
+        fs::write(&custom, valid.replacen("---\n", &needs, 1)).unwrap();
+        let (_, errors) = crate::content::read_directory(campaign.path()).unwrap();
+        assert_eq!(errors.len(), 1, "Custom.md fails its check: {errors:?}");
+        let rows: Vec<_> = check(campaign.path(), &none(), &records)
+            .unwrap()
+            .into_iter()
+            .filter(|p| p.change == Move::Forget)
+            .collect();
+        assert!(rows.iter().all(|p| p.name != "Wand"), "{rows:?}");
+        assert_eq!(
+            rows.iter()
+                .find(|p| p.name == "Orb")
+                .map(|p| p.blocked.as_deref()),
+            Some(None),
+            "{rows:?}"
+        );
 
         // R3, at the clean-up itself: a note that parses but whose references cannot all be
         // read stops a removal, and so does a route that changed since the review. Nothing is
@@ -3954,9 +3982,8 @@ mod tests {
             .save_campaign_copy_to(campaign.path(), &none())
             .unwrap();
         let holder = campaign_notes(campaign.path(), "item").remove(0);
-        let holder_id = Entry::parse("note.md", &fs::read_to_string(&holder).unwrap())
-            .unwrap()
-            .id;
+        let original = fs::read_to_string(&holder).unwrap();
+        let holder_id = Entry::parse("note.md", &original).unwrap().id;
         // The note itself: its text still names its id.
         fs::write(
             &holder,
@@ -3992,6 +4019,31 @@ mod tests {
             std::slice::from_ref(unknown[0]),
         );
         assert_eq!(applied.lines[0].outcome, Outcome::Stale);
+        // #973: the holder fails a check after its fields read (its id is known), and a sync
+        // tool left a readable copy of it at another path. The copy never stands for the
+        // broken note at the route's path: both rows still wait for that file.
+        fs::write(
+            &holder,
+            original.replacen("---\n", "---\nsplat_stats: 3\n", 1),
+        )
+        .unwrap();
+        fs::write(holder.with_file_name("Wand copy.md"), &original).unwrap();
+        let rows = check(campaign.path(), &enabled(&folder), &records).unwrap();
+        assert_eq!(
+            rows.iter()
+                .map(|p| (&p.change, p.blocked.as_deref()))
+                .collect::<Vec<_>>(),
+            [(&to_rod(), Some(unreadable_words(&relative).as_str()))]
+        );
+        let rows = check(campaign.path(), &none(), &records).unwrap();
+        assert_eq!(
+            rows.iter()
+                .filter(|p| p.name == "Wand")
+                .map(|p| (&p.change, p.blocked.as_deref()))
+                .collect::<Vec<_>>(),
+            [(&Move::Unknown, Some(unreadable_words(&relative).as_str()))],
+            "{rows:?}"
+        );
     }
 
     #[test]
@@ -4190,6 +4242,26 @@ mod tests {
                     [records[0].definition.splat_id],
                     "not paid"
                 );
+                // #973: a note that fails a check after its fields read, with the sheet's id, is
+                // known to be there: the same row, and the same finish.
+                fs::write(
+                    &broken,
+                    format!(
+                        "---\nsplat_schema: 2\nsplat_id: {}\nsplat_name: Example\nsplat_kind: world\nsplat_world: {{}}\nsplat_stats: 3\n---\n",
+                        records[0].definition.splat_id
+                    ),
+                )
+                .unwrap();
+                let now = check(campaign.path(), &none(), &records).unwrap();
+                assert_eq!(now[0].blocked.as_deref(), Some(unknown));
+                assert_eq!(
+                    finish(campaign.path(), &none(), &records, &keys)[IDENTITY],
+                    Outcome::Unfinished {
+                        left: Left::Sheets(vec!["Example".into()]),
+                        error: unknown.into()
+                    }
+                );
+                assert!(!records[0].campaign_path(campaign.path()).exists());
                 fs::remove_file(&broken).unwrap();
                 // An owed sheet whose file is gone owes nothing.
             } else {
