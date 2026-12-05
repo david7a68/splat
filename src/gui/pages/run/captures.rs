@@ -1164,6 +1164,16 @@ fn run_lookup() {
     );
     shell.capture("run-lookup__07-spell-from-stat-block__1200x800");
 
+    // Alt+Left is Lookup's while the keyboard is inside it (a press in the panel gives it).
+    shell.update(|root, window, cx| {
+        let panel = root
+            .pages
+            .lookup
+            .panel_focus
+            .clone()
+            .expect("Lookup's frame");
+        window.focus(&panel, cx);
+    });
     shell.press("alt-left");
     let shown = shell.read(|root| {
         let crate::lookup::panel_view::Showing::Entry(at) = root.app.lookup.showing() else {

@@ -937,8 +937,11 @@ pub(super) fn render(
         .last()
         .drag()
         .is_some_and(|drag| drag.key() == key);
+    // The Lookup tile is inside Lookup for its keys, as the panel is (`pages::lookup::init`).
+    let lookup = !arranging && matches!(&active, Some((_, Kind::Lookup)));
     let tile_box = div()
         .id(part("box"))
+        .when(lookup, |tile| tile.key_context("Lookup"))
         .relative()
         .size_full()
         .track_focus(&focus)

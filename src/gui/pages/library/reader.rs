@@ -80,8 +80,9 @@ fn empty_reader(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement
     pane.into_any_element()
 }
 
-/// The toolbar: the mode switch, Back, the extras, and the draft's reason on its line.
-fn toolbar(view: &ReaderView, cx: &mut Context<SplatRoot>) -> AnyElement {
+/// The toolbar: the mode switch, Back (while the window's Back leads to another entry), the
+/// extras, and the draft's reason on its line.
+fn toolbar(view: &ReaderView, back: bool, cx: &mut Context<SplatRoot>) -> AnyElement {
     let c = colors();
     let bar = &view.toolbar;
     let mode = kit::Segmented::new(
@@ -110,7 +111,7 @@ fn toolbar(view: &ReaderView, cx: &mut Context<SplatRoot>) -> AnyElement {
         .gap(S)
         .min_h(Density::Read.control())
         .child(mode);
-    if bar.back {
+    if back {
         line = line.child(
             kit::Button::quiet("library-back", "Back")
                 .icon(icons::HISTORY_BACK)
@@ -118,8 +119,7 @@ fn toolbar(view: &ReaderView, cx: &mut Context<SplatRoot>) -> AnyElement {
                 .density(Density::Read)
                 .hint("Return to the entry before this link. During a draft, read it in Lookup.")
                 .on_click(cx.listener(|root, _, _, cx| {
-                    root.app.library.back();
-                    cx.notify();
+                    crate::gui::places::step(root, crate::history::Step::Back, cx);
                 })),
         );
     }
@@ -387,7 +387,13 @@ fn entry(
         .flex_col()
         .w_full()
         .flex_none()
-        .child(toolbar(&view, cx))
+        .child(toolbar(
+            &view,
+            root.places
+                .peek(crate::history::Step::Back)
+                .is_some_and(crate::places::Place::in_library),
+            cx,
+        ))
         .child(file_line(&view));
     if let Some(row) = save_row(&view, width, window, cx) {
         head = head.child(row);

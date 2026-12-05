@@ -1,12 +1,12 @@
 //! Lookup, the search panel beside any page. Ctrl+K opens and closes it;
-//! Escape closes it (the shell's `Dismiss`); Alt+Left and Alt+Right go Back and Forward. Its
-//! acts are `Lookup`'s own (`lookup::view`).
+//! Escape closes it (the shell's `Dismiss`); while the keyboard is inside it, Alt+Left and
+//! Alt+Right go Back and Forward in its own history. Its acts are `Lookup`'s own
+//! (`lookup::view`).
 mod entry;
 pub(crate) mod panel;
 #[cfg(test)]
 pub(crate) mod tests;
 
-use crate::Page;
 use crate::gui::SplatRoot;
 use crate::history::Step;
 use gpui::{
@@ -17,7 +17,7 @@ use gpui::{
 actions!(
     lookup,
     [
-        /// Alt+Left: Lookup's Back, unless the Library page has the keyboard.
+        /// Alt+Left inside Lookup: Lookup's Back.
         Back,
         /// Alt+Right: Lookup's Forward.
         Forward,
@@ -29,8 +29,9 @@ actions!(
 pub struct State {
     /// The reader's scroll and its heading jump.
     pub(crate) jump: crate::gui::pages::world::reader::Jump,
-    /// The panel's keyboard place, so Back by key knows whether the keyboard is in Lookup.
-    pub(super) panel_focus: Option<FocusHandle>,
+    /// The panel's keyboard place: a press in Lookup gives it the keyboard, so its keys
+    /// (`init`) reach it.
+    pub(crate) panel_focus: Option<FocusHandle>,
     /// A pure memo of the result rows' fitted details (`panel::fitted_detail`): by a row's own
     /// words (its title, which takes its room's first part, and its detail), for the rows' room
     /// in whole pixels. A changed detail is a new key, so no row reads another's words; the
@@ -122,68 +123,40 @@ impl State {
     }
 }
 
-/// Once, when the root is built. Alt+Left and Alt+Right are the root's, so they reach Lookup
-/// from any page; the Library binds them in its own, deeper context first.
+/// Once, when the root is built. Alt+Left and Alt+Right are Lookup's only while the keyboard is
+/// inside it: the panel's frame and the DM screen's Lookup tile hold the `Lookup` context, and
+/// the root takes the action (`back`). Elsewhere the keys reach the window's history
+/// (`gui::places`).
 pub(crate) fn init(root: &mut SplatRoot, _window: &mut Window, cx: &mut Context<SplatRoot>) {
     cx.bind_keys([
-        KeyBinding::new("alt-left", Back, Some("SplatRoot")),
-        KeyBinding::new("alt-right", Forward, Some("SplatRoot")),
+        KeyBinding::new("alt-left", Back, Some("Lookup")),
+        KeyBinding::new("alt-right", Forward, Some("Lookup")),
     ]);
     root.pages.lookup.panel_focus = Some(cx.focus_handle());
 }
 
-/// Alt+Left at the root (`history_input`): Lookup goes Back while it is open, unless the
-/// Library page is shown and the keyboard is not in Lookup; then the Library goes Back.
-pub(crate) fn back(
-    root: &mut SplatRoot,
-    _: &Back,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) {
-    step(root, Step::Back, window, cx);
+/// Alt+Left inside Lookup (the side panel, or the DM screen's Lookup tile): Lookup's Back.
+pub(crate) fn back(root: &mut SplatRoot, _: &Back, _: &mut Window, cx: &mut Context<SplatRoot>) {
+    press_step(root, Step::Back, cx);
 }
 
-/// Alt+Right at the root, as `back`.
+/// Alt+Right inside Lookup: Lookup's Forward.
 pub(crate) fn forward(
     root: &mut SplatRoot,
     _: &Forward,
-    window: &mut Window,
+    _: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    step(root, Step::Forward, window, cx);
+    press_step(root, Step::Forward, cx);
 }
 
-/// A side button over the panel: Lookup's, on any page.
+/// A step of Lookup's own history, by key inside it or by a side button over it.
 fn press_step(root: &mut SplatRoot, step: Step, cx: &mut Context<SplatRoot>) {
     if !root.modal_open(cx) {
         root.app.lookup.go(step);
         cx.stop_propagation();
         cx.notify();
     }
-}
-
-fn step(root: &mut SplatRoot, step: Step, window: &mut Window, cx: &mut Context<SplatRoot>) {
-    if root.modal_open(cx) {
-        return;
-    }
-    let in_panel = root
-        .pages
-        .lookup
-        .panel_focus
-        .as_ref()
-        .is_some_and(|focus| focus.contains_focused(window, cx));
-    if root.app.lookup.drawn() && (root.app.page != Page::Library || in_panel) {
-        root.app.lookup.go(step);
-    } else if root.app.page == Page::Library {
-        match step {
-            Step::Back => root.app.library.back(),
-            Step::Forward => root.app.library.forward(),
-        }
-    } else {
-        cx.propagate();
-        return;
-    }
-    cx.notify();
 }
 
 /// Once per frame, before anything draws: the found notes are read again when the panel opens
@@ -246,9 +219,9 @@ pub(crate) fn in_tile(
 /// Lookup's frame in either place: it tracks Lookup's keyboard place, and the mouse's side
 /// buttons over it are Lookup's.
 fn frame(root: &SplatRoot, body: AnyElement, cx: &mut Context<SplatRoot>) -> AnyElement {
-    // A press in the panel gives it the keyboard, so Alt+Left goes to Lookup beside the
-    // Library too; the mouse's side buttons over the panel are Lookup's (`history_input`).
-    let mut panel = div().id("lookup-panel").size_full();
+    // A press in the panel gives it the keyboard, so Alt+Left goes to Lookup; the mouse's side
+    // buttons over the panel are Lookup's, and go no further.
+    let mut panel = div().id("lookup-panel").key_context("Lookup").size_full();
     if let Some(focus) = &root.pages.lookup.panel_focus {
         panel = panel.track_focus(focus);
     }

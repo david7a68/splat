@@ -15,7 +15,6 @@ use crate::{
         },
         results::{ByTicket, Ticket},
     },
-    history::{Step, Trail},
     persistence::{Campaign, Module},
     world::file_fault::FileFault,
 };
@@ -29,25 +28,6 @@ use std::{
     sync::mpsc,
 };
 use uuid::Uuid;
-
-/// The place of the open entry, for Back and Forward. A free function, so a list closure that
-/// holds the notes can record the place it leaves (round 26 SB1).
-fn place(
-    loaded: &Loaded,
-    selected: Option<usize>,
-    scope: Scope,
-    section: Section,
-    search: &str,
-) -> Option<Place> {
-    let current = loaded.notes.get(selected?)?;
-    Some(Place {
-        owner: current.owner.key(),
-        path: current.path.clone(),
-        scope,
-        section,
-        search: search.to_owned(),
-    })
-}
 
 struct SelectionUndo {
     campaign: Campaign,
@@ -315,7 +295,6 @@ pub struct Library {
     pub copy_to_package: Option<Uuid>,
     /// An entry to read beside the open draft, in Lookup.
     pub peek: Option<Uuid>,
-    trail: Trail<Place>,
     link_choices: Vec<Uuid>,
     /// Test only: how often the registration results were checked (`reconcile_registrations`).
     #[cfg(any(test, feature = "test-support"))]
@@ -376,8 +355,10 @@ fn moved_note(root: &Path, id: Uuid, old: &str) -> Result<Option<(String, String
     }
     Ok(found)
 }
-/// An entry Back or Forward returns to, with the list as it was there.
-struct Place {
+/// An entry the window's Back or Forward returns to (its owner and path), with the list as it
+/// was there (scope, section, search). Two places are one place when they name one file.
+#[derive(Clone, Debug)]
+pub struct Place {
     owner: OwnerKey,
     path: String,
     scope: Scope,
@@ -387,6 +368,11 @@ struct Place {
 impl Place {
     fn find(&self, notes: &[Note]) -> Option<usize> {
         file_at(notes, (self.owner, &self.path))
+    }
+
+    /// Whether `other` names the same file, whatever the list showed there.
+    pub fn is(&self, other: &Self) -> bool {
+        self.owner == other.owner && self.path == other.path
     }
 }
 
@@ -1267,9 +1253,6 @@ impl Library {
         let Some(note) = self.loaded.as_ref().and_then(|l| l.notes.get(index)) else {
             return;
         };
-        if self.selected() != Some(index) {
-            self.trail.leave(self.here());
-        }
         if !note.is_manifest() && !self.loaded.as_ref().unwrap().in_scope(note, self.scope) {
             self.scope = Scope::All;
             self.kept
@@ -1370,11 +1353,6 @@ impl Library {
         }) else {
             return false;
         };
-        // Round 26 review: every way to open another entry leaves the open one on the trail,
-        // before the scope, the search or the selection changes.
-        if self.selected() != Some(index) {
-            self.trail.leave(self.here());
-        }
         if !in_scope {
             self.scope = Scope::All;
         }
@@ -2020,27 +1998,46 @@ impl Library {
         }
     }
 
-    /// The open entry, as Back or Forward returns to it.
-    fn here(&self) -> Option<Place> {
-        place(
-            self.loaded.as_ref()?,
-            self.selected(),
-            self.scope,
-            self.section,
-            &self.search,
-        )
+    /// The open entry, as the window's Back or Forward returns to it (`places`).
+    pub fn place(&self) -> Option<Place> {
+        let current = self.loaded.as_ref()?.notes.get(self.selected()?)?;
+        Some(Place {
+            owner: current.owner.key(),
+            path: current.path.clone(),
+            scope: self.scope,
+            section: self.section,
+            search: self.search.clone(),
+        })
     }
 
-    fn go(&mut self, step: Step) {
-        if self.dirty() {
-            return;
-        }
-        let here = self.here();
-        let Some((target, index)) = self.trail.go(step, here, |target| {
-            target.find(&self.loaded.as_ref()?.notes)
-        }) else {
-            return;
+    /// Whether the notes loaded now hold `place`'s file. Before the first load nothing is
+    /// known to be gone.
+    pub fn has_place(&self, place: &Place) -> bool {
+        self.loaded
+            .as_ref()
+            .is_none_or(|loaded| place.find(&loaded.notes).is_some())
+    }
+
+    /// The window's Back or Forward to `target`: its entry opens with the list as it was there.
+    /// While a draft is open the draft stays, and the entry opens beside it in Lookup (`peek`), as
+    /// a link does. True when the entry opened here.
+    pub fn open_place(&mut self, target: &Place) -> bool {
+        let Some(index) = self
+            .loaded
+            .as_ref()
+            .and_then(|loaded| target.find(&loaded.notes))
+        else {
+            return false;
         };
+        if self.dirty() {
+            if self.selected() != Some(index) {
+                self.peek = self.loaded.as_ref().unwrap().notes[index]
+                    .entry
+                    .as_ref()
+                    .map(|entry| entry.id);
+            }
+            return false;
+        }
         self.set_open(Some(index));
         self.reveal_row = true;
         let _ = self
@@ -2050,10 +2047,11 @@ impl Library {
         let _ = self.kept.take_scope_notice();
         self.scope = target.scope;
         self.section = target.section;
-        self.search = target.search;
+        self.search = target.search.clone();
         self.matches = None;
         self.source = false;
         self.error = None;
+        true
     }
 
     fn save_selected(&mut self, file_gone: bool) {
@@ -3892,29 +3890,20 @@ mod tests {
     fn back_keeps_an_unsaved_homebrew_draft() {
         let mut library = navigation_library();
         library.open_entry(0);
+        let first = library.place().unwrap();
         library.open_entry(1);
         library.draft.push_str("Unsaved ruling.");
         let draft = library.draft.as_str().to_owned();
-        library.go(Step::Back);
+        assert!(!library.open_place(&first));
         assert_eq!(library.selected(), Some(1));
         assert_eq!(library.draft.as_str(), draft);
-        assert!(library.trail.peek(Step::Back).is_some());
-    }
-
-    #[test]
-    fn forward_returns_to_what_back_left_until_another_link() {
-        let mut library = navigation_library();
-        library.open_entry(0);
-        library.open_entry(1);
-        library.go(Step::Back);
-        assert_eq!(library.selected(), Some(0));
-        library.go(Step::Forward);
-        assert_eq!(library.selected(), Some(1));
-        library.go(Step::Back);
-        library.open_entry(2);
-        assert!(
-            library.trail.peek(Step::Forward).is_none(),
-            "a new link starts a new trail"
+        let first_id = library.loaded.as_ref().unwrap().notes[0]
+            .entry
+            .as_ref()
+            .map(|entry| entry.id);
+        assert_eq!(
+            library.peek, first_id,
+            "the entry opens beside it in Lookup"
         );
     }
 
@@ -3928,9 +3917,10 @@ mod tests {
         library.scope = Scope::Package(owner);
         library.open_entry(1);
         library.search = "Second".into();
+        let second = library.place().unwrap();
         library.open_entry(2);
         library.scope = Scope::All;
-        library.go(Step::Back);
+        assert!(library.open_place(&second));
         assert_eq!(library.selected(), Some(1));
         assert_eq!(library.scope, Scope::Package(owner));
         assert_eq!(library.search, "Second");
@@ -3945,10 +3935,11 @@ mod tests {
             .unwrap();
         library.scope = Scope::Package(owner);
         library.open_entry(1);
+        let second = library.place().unwrap();
         library.open_entry(2);
         let loaded = library.loaded.as_ref().unwrap();
         assert!(loaded.in_scope(&loaded.notes[2], library.scope));
-        library.go(Step::Back);
+        library.open_place(&second);
         assert_eq!(library.scope, Scope::Package(owner));
     }
     /// Run alone so the first load starts without a warmed process cache.
@@ -4468,7 +4459,7 @@ mod tests {
     }
 
     #[test]
-    fn library_toolbar_keeps_back_and_says_the_draft_reason_once() {
+    fn library_toolbar_says_the_draft_reason_once() {
         let loaded = load(None).unwrap();
         let mut library = Library {
             loaded: Some(loaded),
@@ -4476,13 +4467,12 @@ mod tests {
         };
         library.open_entry(0);
         library.open_entry(1);
+        // The Back button is the window's (the GUI test `library_scope` checks it).
         let painted = sd1_painted(&mut library);
-        for word in ["Read", "Back"] {
-            assert!(
-                painted.lines().any(|text| text == word),
-                "Missing {word}: {painted}"
-            );
-        }
+        assert!(
+            painted.lines().any(|text| text == "Read"),
+            "Missing Read: {painted}"
+        );
 
         // M2 (packet E1): a campaign creature's draft with changes and a heading that no longer
         // matches its name: `Make NPC note` waits for the draft, and the draft's reason is said
@@ -5726,8 +5716,9 @@ mod tests {
             ..Default::default()
         };
         library.open_entry(1);
+        let campaign_file = library.place().unwrap();
         library.open_entry(2);
-        library.go(Step::Back);
+        assert!(library.open_place(&campaign_file));
         assert_eq!(
             library.selected(),
             Some(1),
@@ -6072,9 +6063,6 @@ mod tests {
             let bar = &view.toolbar;
             words.push("Read".into());
             words.push(bar.source_label.into());
-            if bar.back {
-                words.push("Back".into());
-            }
             for (label, ..) in &bar.actions {
                 words.push((*label).into());
             }

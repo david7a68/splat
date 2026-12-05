@@ -4318,6 +4318,57 @@ impl Encounters {
         Ok(())
     }
 
+    /// The saved encounter open in the editor, for the window's Back and Forward (`places`). A
+    /// new encounter that was never saved is no place to return to.
+    pub fn open_encounter(&self) -> Option<Uuid> {
+        self.draft
+            .as_ref()
+            .filter(|draft| draft.baseline.is_some())
+            .map(|draft| draft.id)
+    }
+
+    /// Whether the campaign still has the encounter `id`. While the campaign is read nothing is
+    /// known to be gone.
+    pub fn has_encounter(&self, id: Uuid) -> bool {
+        self.snapshot
+            .as_ref()
+            .is_none_or(|snapshot| snapshot.templates.iter().any(|template| template.id == id))
+    }
+
+    /// The window's Back or Forward to this page: the encounter `id` opens in the editor, or,
+    /// with `None`, the editor closes to the list. While a draft is unsaved nothing changes and
+    /// the page says why, as for a fight from the plan; every draft is kept. True when the page
+    /// shows the place.
+    pub fn return_to(&mut self, id: Option<Uuid>, active: &Campaign) -> bool {
+        if self.open_encounter() == id {
+            return true;
+        }
+        if self.replacement_held().is_some() {
+            return false;
+        }
+        match id {
+            Some(id) => match self.edit_from_plan(id, None, active) {
+                Ok(()) => true,
+                Err(reason) => {
+                    self.error = Some(reason);
+                    false
+                }
+            },
+            None => {
+                if self.draft.is_some() {
+                    self.clear_notice();
+                    self.draft = None;
+                    self.message = None;
+                    self.error = None;
+                    self.creature = None;
+                    self.from_session = None;
+                    self.plan_on_save = false;
+                }
+                true
+            }
+        }
+    }
+
     /// The DM left the editor by another way than its own way back (the rail, another page):
     /// `Back to session` would no longer lead to the session the DM came from.
     pub fn end_session_route(&mut self) {

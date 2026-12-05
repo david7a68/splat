@@ -241,7 +241,6 @@ pub struct Toolbar {
     pub source_label: &'static str,
     /// The mode switch waits: the body states the file's fault.
     pub mode_blocked: Option<String>,
-    pub back: bool,
     /// Each extra: its words, what it does and why it waits.
     pub actions: Vec<(&'static str, ReaderAct, Option<String>)>,
     /// Steady causes said once under the toolbar.
@@ -905,11 +904,6 @@ impl Library {
 
     /// A list press, a link or a reload's choice opens note `i` (`show`'s `select`).
     pub(super) fn select(&mut self, i: usize) {
-        // Round 26 SF1, SB1: a list click leaves the open entry as a link does, so Back
-        // returns to it and Forward ends.
-        if self.selected() != Some(i) {
-            self.trail.leave(self.here());
-        }
         self.set_open(Some(i));
         let _ = self
             .draft
@@ -1016,16 +1010,6 @@ impl Library {
         let Some(index) = loaded.at(note) else {
             return;
         };
-        // Round 26 SB1: a list click records the trail, as a link does.
-        if self.selected() != Some(index) {
-            self.trail.leave(place(
-                loaded,
-                self.selected(),
-                self.scope,
-                self.section,
-                &self.search,
-            ));
-        }
         let text = loaded.notes[index].text.as_str().to_owned();
         self.set_open(Some(index));
         let _ = self.draft.replace(text);
@@ -1599,7 +1583,6 @@ impl Library {
                 "Markdown source"
             },
             mode_blocked: fault.as_ref().map(|_| UNREAD_EDIT.as_str().to_owned()),
-            back: self.trail.peek(Step::Back).is_some(),
             actions,
             reasons,
             draft_reason: (!save_row && cites && held).then(|| long.to_owned()),
@@ -2098,30 +2081,6 @@ impl Library {
             ),
             note,
         );
-    }
-
-    /// Back (Alt+Left): while a draft is open, the entry Back would open goes beside it in
-    /// Lookup.
-    pub fn back(&mut self) {
-        self.step(Step::Back);
-    }
-
-    /// Forward (Alt+Right): to the entry Back left, until another link; beside a draft, in
-    /// Lookup.
-    pub fn forward(&mut self) {
-        self.step(Step::Forward);
-    }
-
-    /// Back or Forward, as `editor_pane` takes its step.
-    fn step(&mut self, step: Step) {
-        if self.dirty() {
-            self.peek = self.trail.peek(step).and_then(|target| {
-                let notes = &self.loaded.as_ref()?.notes;
-                notes[target.find(notes)?].entry.as_ref().map(|e| e.id)
-            });
-        } else {
-            self.go(step);
-        }
     }
 
     /// A toolbar extra.
@@ -2849,7 +2808,6 @@ impl Library {
         let text = note_text(name, &self.new_kind, None);
         let owner = places[place].clone();
         let root = owner.root().expect("a writable owner").to_path_buf();
-        let left = self.here();
         #[allow(
             clippy::disallowed_methods,
             reason = "a Library note, not a world note"
@@ -2878,9 +2836,6 @@ impl Library {
                 let opened = at.note();
                 self.matches = None;
                 self.open_note = opened.map(|i| OpenNote::new(l.note_at(i)));
-                if opened.is_some() {
-                    self.trail.leave(left);
-                }
                 self.reveal_row = true;
                 self.search.clear();
                 self.section = Section::All;
