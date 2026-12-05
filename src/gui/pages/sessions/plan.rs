@@ -208,7 +208,13 @@ pub(super) fn render(
         } else {
             Vec::new()
         };
-        let footer = footer::lines("plan-footer", lines, super::session::on_session_press(), cx);
+        let footer = footer::lines(
+            "plan-footer",
+            &plan_scope(),
+            lines,
+            super::session::on_session_press(),
+            cx,
+        );
         let editor = crate::gui::pages::encounters::render_group_in_plan(root, window, cx);
         return pane(editor, footer, None);
     }
@@ -248,7 +254,7 @@ pub(super) fn render(
             sessions.gv_plan_press(press, book, plan);
         });
     });
-    let footer = footer::lines("plan-footer", lines, on_press, cx);
+    let footer = footer::lines("plan-footer", &plan_scope(), lines, on_press, cx);
     let travel = travel_block(root, window, cx);
     let fight = fight_block(root, last.width, window, cx);
     let scroll = root.pages.sessions.plan.scroll.clone();
@@ -281,6 +287,11 @@ pub(super) fn render(
     pane(body, footer, Some(&probes))
 }
 
+/// The Undo scope of the plan's pane (`kit::undo_key`).
+fn plan_scope() -> kit::UndoScope {
+    kit::UndoScope::new("session-plan")
+}
+
 /// The plan's pane: its body, and its message footer under a rule when it has lines. With
 /// `probes`, the plan's rows wrote their measures this frame (the fold's probe draws last).
 fn pane(
@@ -308,8 +319,8 @@ fn pane(
         .left_0()
         .size_full()
     });
-    div()
-        .relative()
+    plan_scope()
+        .surface(div())
         .flex()
         .flex_col()
         .size_full()
@@ -1222,6 +1233,7 @@ fn fight_block(
         FightBlockView::Fault(line) => {
             let lines = kit::messages::lines(
                 id(format!("plan-fight-fault-{event}")),
+                &plan_scope(),
                 vec![line],
                 |_: &kit::messages::Pressed<()>, _: &mut Window, _: &mut gpui::App| {},
             );

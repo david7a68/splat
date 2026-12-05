@@ -95,6 +95,7 @@ pub(super) fn render(
     let find = root.pages.world.jump.find.clone();
     let mut pane = kit::Pane::new(("world-reader", item.entry.id.as_u128() as u64))
         .flush()
+        .scope(&super::detail_scope())
         .scroll(&scroll)
         .find(&find, "Find in note");
     for line in footer {

@@ -120,8 +120,12 @@ pub(crate) fn render(
         } = &mut root.app;
         party_page.footer_lines(party, connected, linked)
     };
+    // The page's results (an add, a removal) are the whole page's: list and sheet. A sheet or
+    // form has a scope of its own inside it.
+    let scope = kit::UndoScope::new("party-page");
     let footer = kit::messages::lines(
         "party-footer",
+        &scope,
         lines,
         super::settings::on_press(cx, |root, press, cx| {
             let crate::Splat {
@@ -143,7 +147,8 @@ pub(crate) fn render(
         .into_any_element()
     });
     page.child(
-        div()
+        scope
+            .surface(div())
             .flex()
             .flex_col()
             .flex_1()
