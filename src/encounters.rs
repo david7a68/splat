@@ -6377,8 +6377,8 @@ impl Encounters {
                 .snapshot
                 .as_ref()
                 .ok_or("Still reading this campaign.")?;
-            let text =
-                fs::read_to_string(note_path(&active.path, path)?).map_err(|e| e.to_string())?;
+            let text = fs::read_to_string(note_path(&active.path, path)?)
+                .map_err(|e| splat_content::file_fault::FileFault::read(path, &e).message())?;
             let source = Entry::parse(path, &text)?;
             if source.kind != "encounter" {
                 return Err("This note is not an encounter.".into());
