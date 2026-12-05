@@ -130,7 +130,7 @@ fn start_process() -> Option<Option<ui_state::InstanceLock>> {
         Ok(lock) => Some(Some(lock)),
         Err(error) => {
             rfd::MessageDialog::new()
-                .set_title("Splat is already open")
+                .set_title("Splat did not start")
                 .set_description(error)
                 .show();
             None
@@ -917,6 +917,8 @@ impl Splat {
             ctx.request_repaint_after(std::time::Duration::from_millis(500));
         }
         let played = self.sessions.current_link();
+        self.sessions
+            .relink_log_sessions([&mut self.world_page.reader, &mut self.lookup.reader]);
         let day = timeline::day_now(self.timeline.events());
         let start_blocked = self.encounters.plan_blocked();
         // A Log line whose entry is gone waits for no one; the footer says its words.
@@ -1539,10 +1541,15 @@ impl Splat {
             if let Some(fight) = self.sessions.wants_start_fight.take() {
                 self.start_fight_with(&fight);
             }
-            if let Some((id, name, words)) = self.sessions.wants_log.take() {
+            if let Some(log) = self.sessions.wants_log.take() {
                 self.notes_give_way();
-                self.lookup.open_id(id);
-                self.lookup.reader.open_log(campaign.id, id, &name, &words);
+                self.lookup.open_id(log.entry);
+                self.lookup.reader.open_scene_log(
+                    (campaign.id, log.entry),
+                    &log.name,
+                    &log.words,
+                    log.session,
+                );
             }
             // Encounters shows why, and a button that seems dead tells the table nothing; a
             // DM screen tile that asked says why itself, and the DM stays at the table.
@@ -1829,7 +1836,7 @@ impl Splat {
                 .events()
                 .iter()
                 .find(|e| e.run == Some(fact.id))?;
-            Some((fact.name.clone(), event.session?))
+            Some((fact.name.clone(), event.own_session()?))
         });
         (epoch, session)
     }

@@ -437,6 +437,49 @@ pub fn layer_for(id: &ElementId, content: impl IntoElement, cx: &mut App) -> imp
     open_from(div().w_full().h(px(0.0)), id, false, content, cx)
 }
 
+/// A menu that opens from code (`open_popup`), such as a run row's right-click menu: what it
+/// asks (`top`) above its items, drawn through `layer_for` and keyed by `items` as every kit
+/// menu is (arrows, Home, End, type-ahead, Enter, Escape, a press outside). Draw it after the
+/// element it belongs to while `is_open(id)`.
+#[derive(IntoElement)]
+pub struct LayerMenu {
+    id: ElementId,
+    top: Option<AnyElement>,
+    items: Vec<MenuItem>,
+}
+
+impl LayerMenu {
+    pub fn new(id: ElementId) -> Self {
+        Self {
+            id,
+            top: None,
+            items: Vec::new(),
+        }
+    }
+
+    /// Words above the items, such as the question its choices answer.
+    pub fn top(mut self, top: impl IntoElement) -> Self {
+        self.top = Some(top.into_any_element());
+        self
+    }
+
+    pub fn item(mut self, item: MenuItem) -> Self {
+        self.items.push(item);
+        self
+    }
+}
+
+impl RenderOnce for LayerMenu {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let column = div()
+            .flex()
+            .flex_col()
+            .children(self.top)
+            .child(items(&self.id, self.items, window, cx));
+        layer_for(&self.id, column, cx).into_any_element()
+    }
+}
+
 /// One choice in a menu: its words, an optional icon, and a reason when it is blocked (shown as
 /// a note under its words, as `choice_note` does).
 pub struct MenuItem {
@@ -458,6 +501,8 @@ pub struct MenuItem {
     one_line: bool,
     /// Its words in `Small` (a small drop-down's list).
     small: bool,
+    /// A muted heading above this item, which starts a named group (`heading_before`).
+    heading_before: Option<SharedString>,
     key: Option<SharedString>,
     on_click: Option<OnClick>,
 }
@@ -485,6 +530,7 @@ impl MenuItem {
             rule_before: false,
             one_line: false,
             small: false,
+            heading_before: None,
             key: None,
             on_click: None,
         }
@@ -500,6 +546,13 @@ impl MenuItem {
     /// A rule above this item: it starts a new group.
     pub fn rule_before(mut self) -> Self {
         self.rule_before = true;
+        self
+    }
+
+    /// A heading in muted `Small` above this item: it starts a named group (a run row's
+    /// `Concentration save, DC 15`).
+    pub fn heading_before(mut self, words: impl Into<SharedString>) -> Self {
+        self.heading_before = Some(words.into());
         self
     }
 
@@ -693,6 +746,14 @@ impl MenuItem {
             .flex_col()
             .when(self.rule_before, |item| {
                 item.child(div().py(XS).child(super::rule()))
+            })
+            .when_some(self.heading_before, |item, words| {
+                item.child(
+                    div()
+                        .px(S)
+                        .py(XS)
+                        .child(super::text(Type::Small, c.muted, words)),
+                )
             })
             .child(target(row, self.label.clone()));
         // Tests: the checked value the mark and the accessible state are made from, by the

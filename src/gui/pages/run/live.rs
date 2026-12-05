@@ -95,7 +95,7 @@ pub(super) fn render(
         plan.room
     };
     if (scroll || resized)
-        && let Some(&(top, bottom, _)) = spans.iter().find(|(.., index)| *index == run.selected)
+        && let Some(&(top, bottom, _)) = spans.iter().find(|(.., index)| *index == run.key_row())
     {
         // The next row too when it follows, so the DM sees who is coming; past a margin at
         // each end, so neither row is cut.

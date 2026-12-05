@@ -1819,11 +1819,12 @@ fn move_note_with(
                     batch::Written::Refused(batch::Refusal::Changed | batch::Refusal::Exists) => {
                         format!("{from} changed on disk. Nothing was renamed.")
                     }
-                    batch::Written::Refused(
-                        batch::Refusal::Io(error) | batch::Refusal::Unreadable(error),
-                    ) => format!(
+                    batch::Written::Refused(refusal) => format!(
                         "{} Nothing was renamed.",
-                        file_fault::FileFault::write(from, &error).headline()
+                        refusal
+                            .fault(from)
+                            .map(|fault| fault.headline())
+                            .unwrap_or_default()
                     ),
                     outcome @ batch::Written::NotRestored { .. } => {
                         outcome.words(&source).unwrap_or_default()
@@ -2409,6 +2410,17 @@ struct LogField {
     name: String,
     /// The words came from a done scene, so typing replaces them and Enter keeps them.
     select: bool,
+    /// The done scene's own session, which the Log line names: it came with the words, and
+    /// it stays with them.
+    scene_session: Option<SceneSession>,
+}
+
+/// The session a done scene's Log line names: the session's id, and the link to its note as
+/// the note is named now (`Reader::relink_log_sessions` follows a rename).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SceneSession {
+    pub id: Uuid,
+    pub link: String,
 }
 
 /// Where a reader's title-line actions go (round 27, one rule for World, Lookup and the
@@ -2720,6 +2732,59 @@ impl Reader {
             .or_else(|| self.day.map(|day| format!("Day {day}")))
     }
 
+    /// The stamp of the open field's line, the one the field shows and the one its Enter
+    /// writes. A field a scene of another session opened names that session alone: today's
+    /// day is not that session's day.
+    pub(crate) fn line_stamp_of(&self, key: LogKey) -> Option<String> {
+        let scene = self
+            .held
+            .log_fields
+            .get(&key)
+            .and_then(|field| field.scene_session.as_ref());
+        match scene {
+            Some(scene) if self.played.as_ref() != Some(&scene.link) => Some(scene.link.clone()),
+            _ => self.line_stamp(),
+        }
+    }
+
+    /// `open_log` from a done scene. `session` is the scene's own session, which its Log line
+    /// names. It goes with the words: a field that already holds words keeps them and their
+    /// session.
+    pub fn open_scene_log(
+        &mut self,
+        (campaign, id): LogKey,
+        name: &str,
+        words: &str,
+        session: Option<SceneSession>,
+    ) {
+        let fresh = self
+            .held
+            .log_fields
+            .get(&(campaign, id))
+            .is_none_or(|field| field.field.words.trim().is_empty());
+        self.open_log(campaign, id, name, words);
+        if fresh && let Some(field) = self.held.log_fields.get_mut(&(campaign, id)) {
+            field.scene_session = session;
+        }
+    }
+
+    /// The session notes were listed again (a rename, say): each open field's scene session
+    /// takes its note's name now, by its id. A session no longer listed keeps its last name.
+    pub fn relink_log_sessions(&mut self, link: impl Fn(Uuid) -> Option<String>) {
+        let keys: Vec<LogKey> = self.held.log_fields.keys().copied().collect();
+        for key in keys {
+            if let Some(scene) = self
+                .held
+                .log_fields
+                .get_mut(&key)
+                .and_then(|field| field.scene_session.as_mut())
+                && let Some(now) = link(scene.id)
+            {
+                scene.link = now;
+            }
+        }
+    }
+
     /// Open `Add to Log` for this entry of this campaign, as a done scene's `Add to Log` and the
     /// header's do. The field starts with `words`, selected, unless the DM already typed words
     /// there.
@@ -2992,7 +3057,7 @@ impl Reader {
     /// and writes only when the file still holds what it read. A failed write keeps the field
     /// and its words, and names the file.
     fn add_log_line(&mut self, campaign: &Campaign, item: &Item, words: &str) -> Option<Go> {
-        let line = match self.line_stamp() {
+        let line = match self.line_stamp_of((campaign.id, item.entry.id)) {
             Some(stamp) => format!("{stamp}: {words}"),
             None => words.to_owned(),
         };
@@ -3529,8 +3594,10 @@ mod tests {
             link: |source, target| std::fs::hard_link(source, target),
             remove: |path, seen| {
                 if path.ends_with("Broken.md") {
-                    batch::Written::Refused(batch::Refusal::Io(std::io::Error::from(
-                        std::io::ErrorKind::PermissionDenied,
+                    batch::Written::Refused(batch::Refusal::Io(batch::Failed::new(
+                        batch::Act::Delete,
+                    )(
+                        std::io::Error::from(std::io::ErrorKind::PermissionDenied),
                     )))
                 } else {
                     batch::remove_seen(path, seen)
@@ -3545,9 +3612,13 @@ mod tests {
             text,
             || {},
         );
+        // The failed act is the removal of the old name: the words say delete, not save.
         assert_eq!(
             refused,
-            Err("Splat has no permission to save Notes/Broken.md. Nothing was renamed.".to_owned()),
+            Err(
+                "Splat has no permission to delete Notes/Broken.md. Nothing was renamed."
+                    .to_owned()
+            ),
             "re-check-2-1-new-name-removed"
         );
         assert!(
@@ -3559,8 +3630,8 @@ mod tests {
             rename: einval,
             link: |source, target| std::fs::hard_link(source, target),
             remove: |_, _| {
-                batch::Written::Refused(batch::Refusal::Io(std::io::Error::from(
-                    std::io::ErrorKind::PermissionDenied,
+                batch::Written::Refused(batch::Refusal::Io(batch::Failed::new(batch::Act::Delete)(
+                    std::io::Error::from(std::io::ErrorKind::PermissionDenied),
                 )))
             },
         };
@@ -5458,6 +5529,48 @@ mod tests {
         line.undo(&crate::world::texts::Texts::new(), &campaign)
             .unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), before_log);
+        // A done scene of an earlier session names that session, not the one played now; a
+        // scene of the session played now keeps the day. The field shows the stamp its Enter
+        // writes.
+        let scene = |link: &str| SceneSession {
+            id: Uuid::new_v4(),
+            link: link.into(),
+        };
+        let (s0, s1) = (scene("[[Session 0]]"), scene("[[Session 1]]"));
+        let enter = |reader: &mut Reader, stamp: &str, shown: &str| {
+            let view = reader.log_view(item, &index, &campaign).expect("the field");
+            assert!(
+                view.stamp
+                    .as_deref()
+                    .is_some_and(|seen| seen.contains(shown)),
+                "the field shows {shown}: {:?}",
+                view.stamp
+            );
+            let _ = reader.log_enter(item, &campaign);
+            assert_eq!(
+                fs::read_to_string(&path).unwrap(),
+                format!("{before_log}- {stamp}: Paid the toll.\n")
+            );
+            let line = reader.last_change().unwrap();
+            line.undo(&crate::world::texts::Texts::new(), &campaign)
+                .unwrap();
+        };
+        for (scene, stamp, shown) in [
+            (s0.clone(), "[[Session 0]]", "Session 0"),
+            (s1.clone(), "[[Session 1]], Day 2", "Day 2"),
+        ] {
+            reader.open_scene_log((campaign.id, hob), "Hob", "", Some(scene));
+            reader.set_log_words(campaign.id, hob, "Paid the toll.");
+            enter(&mut reader, stamp, shown);
+        }
+        // Words typed from Session 0's scene keep Session 0 when a Session 1 scene opens the
+        // field again before Enter, and a rename of Session 0's note while the field is open
+        // gives the field and its line the new name.
+        reader.open_scene_log((campaign.id, hob), "Hob", "", Some(s0.clone()));
+        reader.set_log_words(campaign.id, hob, "Paid the toll.");
+        reader.open_scene_log((campaign.id, hob), "Hob", "Met the ferryman", Some(s1));
+        reader.relink_log_sessions(|id| (id == s0.id).then(|| "[[Session 0 Ford]]".into()));
+        enter(&mut reader, "[[Session 0 Ford]]", "Session 0 Ford");
 
         // Undo takes back the field and its Log line together.
         group

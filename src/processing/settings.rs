@@ -185,12 +185,15 @@ impl Store {
         Self::default()
     }
 
-    /// The file's name, as the DM's messages say it.
+    /// The file's name, as the DM's messages say it: its name, never the computer's path.
     fn name(&self) -> String {
-        self.path.as_ref().map_or_else(
-            || "The settings file".to_owned(),
-            |path| path.display().to_string(),
-        )
+        self.path
+            .as_ref()
+            .and_then(|path| path.file_name())
+            .map_or_else(
+                || "The settings file".to_owned(),
+                |name| name.to_string_lossy().into_owned(),
+            )
     }
 
     fn load(&mut self) -> Read {
@@ -210,7 +213,7 @@ impl Store {
                 self.baseline = None;
                 Read::Missing
             }
-            Err(e) => Read::Failed(e.to_string()),
+            Err(e) => Read::Failed(splat_content::file_fault::on_read(path)(e)),
         }
     }
 
@@ -223,7 +226,11 @@ impl Store {
         let now = match fs::read(path) {
             Ok(bytes) => Some(bytes),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-            Err(e) => return Err(NotWritten::Failed(e.to_string())),
+            Err(e) => {
+                return Err(NotWritten::Failed(
+                    splat_content::file_fault::on_read(path)(e),
+                ));
+            }
         };
         if now.is_none() && self.baseline.is_some() {
             return Err(NotWritten::Gone);
@@ -255,7 +262,7 @@ impl Store {
         self.baseline = match fs::read(path) {
             Ok(bytes) => Some(bytes),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-            Err(e) => return Err(e.to_string()),
+            Err(e) => return Err(splat_content::file_fault::on_read(path)(e)),
         };
         Ok(())
     }
@@ -270,11 +277,12 @@ fn write(
     object: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<Vec<u8>, String> {
     let parent = path.parent().ok_or("No parent folder")?;
-    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    fs::create_dir_all(parent).map_err(splat_content::file_fault::on_make_folder(parent))?;
     let bytes = serde_json::to_vec_pretty(object).map_err(|e| e.to_string())?;
-    let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
-    temp.write_all(&bytes).map_err(|e| e.to_string())?;
-    temp.persist(path).map_err(|e| e.to_string())?;
+    let saving = splat_content::file_fault::on_write(path);
+    let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(&saving)?;
+    temp.write_all(&bytes).map_err(&saving)?;
+    temp.persist(path).map_err(|e| saving(e.error))?;
     Ok(bytes)
 }
 
@@ -752,7 +760,7 @@ impl ProcessingSettings {
             FileState::InStep => {}
             FileState::Unreadable | FileState::Failed(_) => {
                 let words = match &self.file {
-                    FileState::Failed(error) => format!("{name} could not be read: {error}"),
+                    FileState::Failed(error) => error.clone(),
                     _ => format!("{name} could not be read."),
                 };
                 messages.outcome(
@@ -1037,7 +1045,7 @@ mod tests {
             "no Save writes over it"
         );
         assert!(
-            footer(&settings).contains(&path.display().to_string()),
+            footer(&settings).contains("session-processing.json"),
             "the file is named"
         );
         press(&mut settings, view::Press::ReadAgain);

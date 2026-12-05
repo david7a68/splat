@@ -2,6 +2,7 @@
 //! page agents how each looks and the tests can drive the parts that keep state (a text field, a
 //! menu, a dialog). `Shell::update(|root, ..| root.gallery = Some(Gallery::default()))` shows it.
 use super::{SplatRoot, icons, kit, theme};
+use gpui::prelude::FluentBuilder;
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, px};
 use theme::{L, Type, colors};
 
@@ -159,7 +160,34 @@ pub(crate) fn render(
                     .destructive()
                     .on_click(cx.listener(press("remove"))),
             ),
-        );
+        )
+        .child({
+            // A menu that opens from code (a row's right-click or Shift+F10): `LayerMenu`.
+            let id = gpui::ElementId::Name("g-layer-menu".into());
+            let opener = id.clone();
+            let open = kit::menu::is_open(&id, cx);
+            div()
+                .flex()
+                .flex_col()
+                .child(kit::Button::quiet("g-layer-open", "Row actions").on_click(
+                    move |_, window, cx| kit::menu::open_popup(opener.clone(), window, cx),
+                ))
+                .when(open, |column| {
+                    column.child(
+                        kit::LayerMenu::new(id)
+                            .top(kit::text(Type::Small, c.muted, "Bite against the goblin"))
+                            .item(
+                                kit::MenuItem::keyed("row-1:roll", "Roll the bite")
+                                    .heading_before("Roll")
+                                    .on_click(cx.listener(press("roll"))),
+                            )
+                            .item(
+                                kit::MenuItem::keyed("row-1:skip", "Skip the bite")
+                                    .on_click(cx.listener(press("skip"))),
+                            ),
+                    )
+                })
+        });
     let messages = div()
         .flex()
         .flex_col()
