@@ -2843,13 +2843,22 @@ impl Snapshot {
             }
         }
     }
-    /// The encounters a group can belong to, in the list's order.
+    /// The encounters a group can belong to, in the list's order: a walk of every encounter,
+    /// never for a frame (a picker searches `Templates::holding`).
     fn encounter_choices(&self) -> impl Iterator<Item = (Uuid, &str)> {
-        self.templates
-            .iter()
-            .map(|template| (template.id, template.name.as_str()))
+        self.templates.iter().map(|template| {
+            #[cfg(test)]
+            CHOICES_WALKED.with(|walked| walked.set(walked.get() + 1));
+            (template.id, template.name.as_str())
+        })
     }
 }
+#[cfg(test)]
+thread_local! {
+    /// How many encounters `encounter_choices` walked: a test counts the work, not the time.
+    static CHOICES_WALKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// One of a draft's own results in the editor's footer.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum DraftResult {

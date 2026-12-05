@@ -575,7 +575,6 @@ pub enum Panel {
     Log,
     Encounter,
     Groups,
-    Keys,
 }
 /// How an added group's log line starts. The group panel shows that line while it is the last.
 const GROUP_ADDED: &str = "Encounter group ";

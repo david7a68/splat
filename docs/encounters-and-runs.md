@@ -30,7 +30,8 @@ An encounter group is a set of creatures you can add together during a fight.
 - If some members are missing or invalid, check **Cannot join** for the
   reason and repair link. Arrivals can still add the usable members.
 - Use **Edit** to change a saved group. In the encounter editor,
-  **Move to…** or **Make available to any encounter** changes its owner on
+  **Move to another encounter…** (a search of the encounters) or **Make
+  available to any encounter** changes its owner on
   the next save. [Encounter group format](design/campaign-schema.md#encounter-groups)
 
 ## Running an encounter as DM
