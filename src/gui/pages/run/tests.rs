@@ -112,22 +112,22 @@ fn encounter_run_live() {
         "Ember Cultist"
     );
     shell.capture("encounter-run__04-participant-selected__1200x800");
-    let hp = participant(&mut shell, "Ember Cultist").hp.unwrap();
+    let hp = participant(&mut shell, "Ember Cultist").hp().unwrap();
     shell.type_text("7");
     shell.press("enter");
-    assert_eq!(participant(&mut shell, "Ember Cultist").hp, Some(hp - 7));
+    assert_eq!(participant(&mut shell, "Ember Cultist").hp(), Some(hp - 7));
     shell.capture("encounter-run__05-hp-changed__1200x800");
     // A leading sign is the verb, and a sum is its total: +3 heals, 1+2 deals 3. Words that
     // do not read stay in Amount, and the dock says why.
     shell.type_text("+3");
     shell.press("enter");
-    assert_eq!(participant(&mut shell, "Ember Cultist").hp, Some(hp - 4));
+    assert_eq!(participant(&mut shell, "Ember Cultist").hp(), Some(hp - 4));
     shell.type_text("1+2");
     shell.press("enter");
-    assert_eq!(participant(&mut shell, "Ember Cultist").hp, Some(hp - 7));
+    assert_eq!(participant(&mut shell, "Ember Cultist").hp(), Some(hp - 7));
     shell.type_text("5-");
     shell.press("enter");
-    assert_eq!(participant(&mut shell, "Ember Cultist").hp, Some(hp - 7));
+    assert_eq!(participant(&mut shell, "Ember Cultist").hp(), Some(hp - 7));
     assert_eq!(
         shell.read(|root| root.app.encounters.run().unwrap().amount.clone()),
         "5-"
@@ -159,7 +159,7 @@ fn encounter_run_live() {
             pasted,
             "the words as pasted"
         );
-        assert_eq!(participant(&mut shell, "Ember Cultist").hp, Some(hp - 7));
+        assert_eq!(participant(&mut shell, "Ember Cultist").hp(), Some(hp - 7));
         assert_eq!(
             shell.read(|root| root.app.encounters.run().unwrap().history.len()),
             steps
@@ -238,12 +238,12 @@ fn encounter_run_live() {
     };
     assert!(due(&mut shell).is_some(), "the damage made a save due");
     // While the menu is open, no run key acts behind it: Enter with 6 in Amount deals nothing.
-    let before = participant(&mut shell, "Ember Cultist").hp;
+    let before = participant(&mut shell, "Ember Cultist").hp();
     shell.type_text("6");
     shell.press("shift-f10");
     assert!(shell.bounds("Save made").is_some(), "the row menu is open");
     shell.press("enter");
-    assert_eq!(participant(&mut shell, "Ember Cultist").hp, before);
+    assert_eq!(participant(&mut shell, "Ember Cultist").hp(), before);
     assert!(due(&mut shell).is_some(), "the save is still due");
     shell.press("escape ctrl-a backspace");
     shell.press("shift-f10");
@@ -267,7 +267,7 @@ fn encounter_run_live() {
     assert!(!participant(&mut shell, "Ember Cultist").present);
     shell.press("shift-a");
     assert!(participant(&mut shell, "Ember Cultist").present);
-    assert_eq!(participant(&mut shell, "Ember Cultist").hp, Some(hp - 7));
+    assert_eq!(participant(&mut shell, "Ember Cultist").hp(), Some(hp - 7));
     // C opens Conditions with the keyboard on its first toggle.
     shell.press("c");
     assert!(
@@ -365,7 +365,7 @@ fn encounter_run_live() {
         unrelated,
         "the unrelated note keeps its bytes"
     );
-    assert_eq!(participant(&mut shell, "Ember Cultist").hp, Some(hp - 7));
+    assert_eq!(participant(&mut shell, "Ember Cultist").hp(), Some(hp - 7));
     shell.capture("encounter-run__08-undo__1200x800");
 
     // N is Next turn while nothing else has the keyboard.
@@ -396,7 +396,7 @@ fn encounter_run_live() {
         "no step while the DM types"
     );
     shell.press("enter");
-    assert_eq!(participant(&mut shell, "Ember Cultist").hp, Some(9));
+    assert_eq!(participant(&mut shell, "Ember Cultist").hp(), Some(9));
     assert_eq!(
         counts(&mut shell),
         (steps + 1, lines + 1),
@@ -606,13 +606,13 @@ fn encounter_run_setup() {
     shell.press("shift-a");
     let arrived = participant(&mut shell, &late);
     assert_eq!(
-        (arrived.hp, arrived.max_hp, arrived.present),
+        (arrived.hp(), arrived.max_hp, arrived.present),
         (Some(9), Some(20), true)
     );
     reopen(&mut shell);
     let arrived = participant(&mut shell, &late);
     assert_eq!(
-        (arrived.hp, arrived.max_hp, arrived.present),
+        (arrived.hp(), arrived.max_hp, arrived.present),
         (Some(9), Some(20), true)
     );
 }
@@ -942,7 +942,7 @@ fn run_sync_conflict() {
     }
     let rows = |shell: &mut Shell| PARTY.map(|name| shell.bounds(name));
     let rows_before = rows(&mut shell);
-    let hp = participant(&mut shell, "Brannoch Vale").hp.expect("HP");
+    let hp = participant(&mut shell, "Brannoch Vale").hp().expect("HP");
     let notice = format!(
         "Brannoch Vale’s sheet changed: HP {hp} → {} · 1 Undo step removed",
         hp - 3
@@ -1120,7 +1120,9 @@ fn run_correct_sync_editor() {
     );
     assert!(shell.bounds("Values with − and + are editable. Splat sends a change to D&D Beyond half a second after you stop, then reads the sheet to confirm it.").is_some()
         || shell.bounds("Decrease Current HP").is_some());
-    let before = participant(&mut shell, "Iselle Marrowind").hp.expect("HP");
+    let before = participant(&mut shell, "Iselle Marrowind")
+        .hp()
+        .expect("HP");
     shell.click("Decrease Current HP");
     let removed = shell.read(|root| {
         let run = root.app.encounters.run().unwrap();
@@ -1137,7 +1139,7 @@ fn run_correct_sync_editor() {
         .expect("max HP");
     assert_eq!(removed, max - before + 1, "the sync holds the new HP");
     assert_eq!(
-        participant(&mut shell, "Iselle Marrowind").hp,
+        participant(&mut shell, "Iselle Marrowind").hp(),
         Some(before - 1),
         "the run takes the sheet's new HP"
     );
@@ -1613,11 +1615,11 @@ fn run_keys_after_lookup_and_notes() {
     );
     // Beside Notes a click on a row takes the keyboard for one number; after the step the
     // keyboard is the note's again, so the next letter is a word of the note.
-    let hp = participant(&mut shell, "Ember Cultist").hp.unwrap();
+    let hp = participant(&mut shell, "Ember Cultist").hp().unwrap();
     shell.click("Ember Cultist");
     shell.type_text("3");
     shell.press("enter");
-    assert_eq!(participant(&mut shell, "Ember Cultist").hp, Some(hp - 3));
+    assert_eq!(participant(&mut shell, "Ember Cultist").hp(), Some(hp - 3));
     let turn = current_name(&mut shell);
     shell.type_text("n");
     assert_eq!(

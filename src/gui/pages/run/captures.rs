@@ -345,16 +345,16 @@ fn run_rolls() {
     shell.capture("run-rolls__07-save-targets__1200x800");
     let before = with_run(&mut shell, |run| {
         (
-            run.state.participants[index_in(run, ATTACKER)].hp,
-            run.state.participants[target].hp,
+            run.state.participants[index_in(run, ATTACKER)].hp(),
+            run.state.participants[target].hp(),
         )
     });
     shell.click("Roll damage");
     shell.press("enter");
     let after = with_run(&mut shell, |run| {
         (
-            run.state.participants[index_in(run, ATTACKER)].hp,
-            run.state.participants[target].hp,
+            run.state.participants[index_in(run, ATTACKER)].hp(),
+            run.state.participants[target].hp(),
         )
     });
     assert_ne!(before, after, "the save’s damage is applied");
@@ -689,7 +689,7 @@ fn run_add_creature() {
     let ghost = index(&mut shell, "Ghost of the Mill");
     on_run(&mut shell, |run| run.run_command(Command::Damage(ghost, 5)));
     assert_eq!(
-        with_run(&mut shell, |run| run.state.participants[ghost].hp),
+        with_run(&mut shell, |run| run.state.participants[ghost].hp()),
         Some(17)
     );
     shell.capture("run-add-creature__06-made-up-creature-after-damage__1200x800");

@@ -910,7 +910,7 @@ impl Run {
             let count = |test: &dyn Fn(usize) -> bool| rows.iter().filter(|i| test(**i)).count();
             let state = |i: usize| {
                 design::hp_state(
-                    self.state.participants[i].hp,
+                    self.state.participants[i].hp(),
                     self.state.participants[i].max_hp,
                 )
             };
@@ -2942,7 +2942,7 @@ mod tests {
     #[test]
     fn closing_lists_changes_with_their_targets() {
         let mut run = super::super::tests::run();
-        run.state.participants[0].hp = Some(11);
+        run.state.participants[0].set_hp(Some(11));
         run.state.participants[0].temporary_hp = 0;
         let name = run.state.participants[0].name.clone();
         run.apply(Command::Damage(0, 3)).unwrap();
@@ -3326,7 +3326,7 @@ mod tests {
                 p.definition = std::sync::Arc::new(definition);
             }
             p.side = side.into();
-            p.hp = Some(0);
+            p.set_hp(Some(0));
             p.successes = successes;
             p.failures = failures;
             assert_eq!(

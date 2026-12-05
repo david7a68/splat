@@ -761,7 +761,7 @@ impl Run {
                 actor
             };
             let p = &self.state.participants[who];
-            return match crate::design::hp_state(p.hp, p.max_hp) {
+            return match crate::design::hp_state(p.hp(), p.max_hp) {
                 crate::design::HpState::Unknown => None,
                 state => Some(matches!(
                     state,
@@ -775,7 +775,7 @@ impl Run {
             .and_then(|rest| rest.strip_suffix(" hit points"))
             .and_then(|number| number.parse::<i64>().ok())
         {
-            return self.state.participants[row].hp.map(|hp| hp > limit);
+            return self.state.participants[row].hp().map(|hp| hp > limit);
         }
         None
     }
@@ -2000,8 +2000,8 @@ mod tests {
         for row in &others {
             run.state.participants[*row].definition = aboleth.clone();
         }
-        run.state.participants[others[0]].hp = Some(30);
-        run.state.participants[others[1]].hp = Some(20);
+        run.state.participants[others[0]].set_hp(Some(30));
+        run.state.participants[others[1]].set_hp(Some(20));
         run.roll_link(ask(link, actor));
         let armed = run.armed.clone().unwrap();
         run.target(others[0], None);
@@ -2026,8 +2026,8 @@ mod tests {
         let mut run = live();
         let actor = run.current().unwrap();
         let others: Vec<usize> = (0..3).filter(|row| *row != actor).collect();
-        run.state.participants[others[0]].hp = Some(30);
-        run.state.participants[others[1]].hp = Some(20);
+        run.state.participants[others[0]].set_hp(Some(30));
+        run.state.participants[others[1]].set_hp(Some(20));
         run.roll_link(ask(link, actor));
         let armed = run.armed.clone().unwrap();
         run.target(others[0], None);
@@ -2227,7 +2227,7 @@ mod tests {
         run.target(target, None);
         assert!(log_has(&run, "1d4"), "{:?}", run.state.log);
         let max = run.state.participants[target].max_hp.unwrap();
-        run.state.participants[target].hp = Some(max / 2);
+        run.state.participants[target].set_hp(Some(max / 2));
         run.target(target, None);
         assert!(log_has(&run, "1d8"), "{:?}", run.state.log);
         assert!(run.asking.is_none());
@@ -2373,7 +2373,7 @@ mod tests {
         let hp = |run: &Run| {
             pair.map(|row| {
                 let p = &run.state.participants[row];
-                p.hp.unwrap() + p.temporary_hp
+                p.hp().unwrap() + p.temporary_hp
             })
         };
         // Temporary HP takes damage first: the row and the Log still name what the row took.
@@ -2539,7 +2539,7 @@ mod tests {
         run.state
             .participants
             .iter()
-            .map(|p| (p.hp, p.temporary_hp))
+            .map(|p| (p.hp(), p.temporary_hp))
             .collect()
     }
 
@@ -3067,8 +3067,8 @@ mod tests {
         };
         let hps = |run: &super::Run| {
             (
-                run.state.participants[target].hp,
-                run.state.participants[other].hp,
+                run.state.participants[target].hp(),
+                run.state.participants[other].hp(),
             )
         };
         let enter = |run: &mut super::Run| {
@@ -3110,13 +3110,13 @@ mod tests {
         run.roll_link(ask(link, actor));
         let armed = run.armed.clone().unwrap();
         // One target above the limit: the damage rolls.
-        run.state.participants[others[0]].hp = Some(30);
+        run.state.participants[others[0]].set_hp(Some(30));
         run.target(others[0], None);
         run.state.random = Random::controlled([2, 3, 4]);
         run.save_damage(&armed).unwrap();
         assert_eq!(run.amount, "9");
         // At the limit or under it: no damage rolls, and the row says so.
-        run.state.participants[others[0]].hp = Some(20);
+        run.state.participants[others[0]].set_hp(Some(20));
         let lines = run.state.log.len();
         run.save_damage(&armed).unwrap();
         assert_eq!(run.state.log.len(), lines);
@@ -3126,7 +3126,7 @@ mod tests {
             Some("No damage · see the text")
         );
         // Two targets that differ: one roll cannot be both, so the DM says.
-        run.state.participants[others[1]].hp = Some(30);
+        run.state.participants[others[1]].set_hp(Some(30));
         run.target(others[1], None);
         run.save_damage(&armed).unwrap();
         let asking = run.asking.clone().unwrap();
@@ -3200,7 +3200,7 @@ mod tests {
         let (_, others) = armed_save(&mut run, actor);
         run.roll_link(ask(link.clone(), actor));
         let target = others[0];
-        run.state.participants[target].hp = Some(25);
+        run.state.participants[target].set_hp(Some(25));
         run.target(target, None);
         run.state.random = Random::controlled([2, 3, 4]);
         run.armed_action(ArmedAction::RollDamage);
@@ -3210,7 +3210,7 @@ mod tests {
         run.amount.clear();
         run.also.clear();
         run.halved.clear();
-        assert!(run.state.participants[target].hp.unwrap() <= 20);
+        assert!(run.state.participants[target].hp().unwrap() <= 20);
         assert!(run.row_badge(target).unwrap().contains("9 damage"));
         // iter-20-R-FT1: the applied save is finished; the DM arms it again at the target.
         assert!(run.armed.is_none());
@@ -3267,7 +3267,7 @@ mod tests {
         assert!(!run.has_inspiration(actor));
         let before: Vec<_> = others
             .iter()
-            .map(|row| run.state.participants[*row].hp)
+            .map(|row| run.state.participants[*row].hp())
             .collect();
         run.apply(run.amount_command(14, super::super::dock::Act::Damage))
             .unwrap();
@@ -3282,7 +3282,7 @@ mod tests {
         assert_eq!(
             others
                 .iter()
-                .map(|row| run.state.participants[*row].hp)
+                .map(|row| run.state.participants[*row].hp())
                 .collect::<Vec<_>>(),
             before
         );

@@ -75,7 +75,9 @@ pub struct Participant {
     pub definition: Arc<Entry>,
     pub initial: Mapping,
     pub max_hp: Option<i64>,
-    pub hp: Option<i64>,
+    /// Current HP: read with `hp()`, changed only by `set_hp`, so a rise from 0 always clears
+    /// the death saves.
+    hp: Option<i64>,
     pub temporary_hp: i64,
     pub armor_class: Option<i64>,
     pub initiative_bonus: Option<i64>,
@@ -321,6 +323,11 @@ impl Participant {
         }
         Some(sheet)
     }
+    /// Current HP (`set_hp` changes it).
+    pub fn hp(&self) -> Option<i64> {
+        self.hp
+    }
+
     pub fn health_known(&self) -> bool {
         matches!((self.hp, self.max_hp), (Some(hp), Some(max)) if max > 0 && hp >= 0 && hp <= max)
     }

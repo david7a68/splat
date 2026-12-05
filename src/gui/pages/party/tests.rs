@@ -488,7 +488,7 @@ fn crowded_fight(shell: &mut Shell) {
                 .position(|p| p.name == name)
                 .expect("a party member");
             let p = &run.state.participants[at];
-            let (hp, max) = (p.hp.map(|hp| hp - damage), p.max_hp);
+            let (hp, max) = (p.hp().map(|hp| hp - damage), p.max_hp);
             run.run_command(crate::encounter_run::Command::Health(at, hp, max));
         }
         root.show_page(Page::Run, cx);

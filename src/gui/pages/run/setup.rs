@@ -556,14 +556,14 @@ fn detail_line(run: &Run, p: &Participant) -> Vec<(String, gpui::Hsla)> {
     let mut numbers = format!(
         "{} · HP {}",
         crate::design::reader::human_label(&p.side),
-        splat_party::combat_sync::fraction(display(p.hp), display(p.max_hp))
+        splat_party::combat_sync::fraction(display(p.hp()), display(p.max_hp))
     );
     if p.temporary_hp > 0 {
         numbers.push_str(&format!(" +{} temp", p.temporary_hp));
     }
     numbers.push_str(&format!(" · AC {}", display(p.armor_class)));
     parts.push((numbers, c.muted));
-    if let Some((_, word, color)) = crate::design::hp_word(p.hp, p.max_hp) {
+    if let Some((_, word, color)) = crate::design::hp_word(p.hp(), p.max_hp) {
         parts.push((word.to_owned(), crate::gui::theme::color(color)));
     }
     if p.stat_changes() {

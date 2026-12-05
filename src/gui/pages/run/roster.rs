@@ -277,7 +277,7 @@ fn plan_key(run: &Run, order: &[usize], width: f32, room: f32, spare: Spare) -> 
         p.present.hash(&mut hash);
         p.initiative.is_some().hash(&mut hash);
         p.concentration.hash(&mut hash);
-        (p.hp, p.max_hp).hash(&mut hash);
+        (p.hp(), p.max_hp).hash(&mut hash);
         p.conditions.hash(&mut hash);
         p.npc_identity().hash(&mut hash);
         p.definition.name.hash(&mut hash);
@@ -525,7 +525,7 @@ fn parts(
         joined: false,
     };
     let mut parts = Vec::new();
-    if inline && let Some((icon, word, color)) = hp_word(p.hp, p.max_hp) {
+    if inline && let Some((icon, word, color)) = hp_word(p.hp(), p.max_hp) {
         parts.push(part(
             format!("{icon} {word}"),
             theme::color(color),
@@ -886,14 +886,14 @@ fn fit_line(
 /// state's colour, `/max` muted, a bar under it.
 fn hp_block(p: &Participant, scale: RunScale, width: Pixels, line: Pixels) -> impl IntoElement {
     let c = colors();
-    let state = hp_state(p.hp, p.max_hp);
+    let state = hp_state(p.hp(), p.max_hp);
     let current_color = kit::hp::current_color(state);
     let fill_color = kit::hp::hp_color(state);
-    let current = p.hp.map_or_else(|| "?".to_owned(), |hp| hp.to_string());
+    let current = p.hp().map_or_else(|| "?".to_owned(), |hp| hp.to_string());
     let max = p
         .max_hp
         .map_or_else(|| "?".to_owned(), |max| max.to_string());
-    let fraction = match (p.hp, p.max_hp) {
+    let fraction = match (p.hp(), p.max_hp) {
         (Some(hp), Some(max)) if max > 0 => (hp as f32 / max as f32).clamp(0.0, 1.0),
         _ => 0.0,
     };
@@ -1119,7 +1119,7 @@ fn row_name(p: &Participant, turn: TurnMark, sync: Option<SyncState>) -> String 
         p.side.clone(),
         format!(
             "HP {}",
-            crate::design::fraction(display(p.hp), display(p.max_hp))
+            crate::design::fraction(display(p.hp()), display(p.max_hp))
         ),
         format!("Temp {}", p.temporary_hp),
         format!("AC {}", display(p.armor_class)),
@@ -1133,7 +1133,7 @@ fn row_name(p: &Participant, turn: TurnMark, sync: Option<SyncState>) -> String 
     if !p.present {
         parts.push("Absent".into());
     }
-    if let Some((_, word, _)) = hp_word(p.hp, p.max_hp) {
+    if let Some((_, word, _)) = hp_word(p.hp(), p.max_hp) {
         parts.push(word.into());
     }
     if p.concentration {
@@ -1408,7 +1408,7 @@ pub(super) fn row(
             .w(px(columns.state_width))
             .min_h(name_line)
             .flex_none();
-        if let Some((icon, word, color)) = hp_word(p.hp, p.max_hp) {
+        if let Some((icon, word, color)) = hp_word(p.hp(), p.max_hp) {
             let color = if current && word == "HP unknown" {
                 c.muted
             } else {

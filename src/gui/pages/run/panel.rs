@@ -545,7 +545,7 @@ fn reference(root: &SplatRoot, run: &Run, index: usize, cx: &mut Context<SplatRo
                 ("ARMOR CLASS", unknown(p.armor_class)),
                 (
                     "HIT POINTS",
-                    splat_party::combat_sync::fraction(unknown(p.hp), unknown(p.max_hp)),
+                    splat_party::combat_sync::fraction(unknown(p.hp()), unknown(p.max_hp)),
                 ),
                 ("INITIATIVE", unknown(p.initiative)),
             ]))
@@ -580,7 +580,7 @@ fn sheet(
     let c = colors();
     let p = &run.state.participants[index];
     let live = splat_party::party::LiveValues {
-        hp: p.hp,
+        hp: p.hp(),
         max_hp: p.max_hp,
         temporary_hp: p.temporary_hp,
         conditions: p.conditions.clone(),
@@ -1124,7 +1124,7 @@ fn record(
     // One well for every value of the tab, from its longest value (three digits and a sign at
     // least), so the values and their Clear start at one x (FI5).
     let setup = run.state.phase == Phase::Setup;
-    let longest = [p.hp, p.max_hp, p.initiative_bonus.filter(|_| setup)]
+    let longest = [p.hp(), p.max_hp, p.initiative_bonus.filter(|_| setup)]
         .into_iter()
         .flatten()
         .map(kit::stepper::digits)
@@ -1147,7 +1147,7 @@ fn record(
         .child(number_row(
             "Current HP",
             ElementId::Name(format!("run-correct-hp-{}", p.key).into()),
-            p.hp,
+            p.hp(),
             // Each HP field's range follows the other value, so neither Enter nor a step makes
             // a pair that cannot be (current above maximum).
             (0..=p.max_hp.unwrap_or(1_000_000), false),
@@ -1163,12 +1163,12 @@ fn record(
             "Maximum HP",
             ElementId::Name(format!("run-correct-max-{}", p.key).into()),
             p.max_hp,
-            (p.hp.unwrap_or(1).max(1)..=1_000_000, false),
+            (p.hp().unwrap_or(1).max(1)..=1_000_000, false),
             sheet_decides,
             well,
             cx,
             move |run, value| {
-                let hp = run.state.participants[index].hp;
+                let hp = run.state.participants[index].hp();
                 Command::Health(index, hp, value)
             },
         ))

@@ -249,7 +249,7 @@ mod tests {
     #[test]
     fn enter_on_amount_acts_on_every_target_or_keeps_the_words_with_a_reason() {
         let mut run = run();
-        let hp = |run: &super::Run, i: usize| run.state.participants[i].hp;
+        let hp = |run: &super::Run, i: usize| run.state.participants[i].hp();
         let start = hp(&run, 0).unwrap();
         run.state.participants[0].temporary_hp = 0;
         run.selected = 0;
