@@ -247,6 +247,15 @@ fn encounter_run_live() {
         shell.read(|root| root.app.encounters.run().unwrap().conc_save_dc(selected))
     };
     assert!(due(&mut shell).is_some(), "the damage made a save due");
+    // The DC on the row records the save: with no Constitution save in its stat block, it
+    // opens the row's menu, as Shift+F10 does.
+    shell.click("Record the concentration save of Ember Cultist");
+    assert!(
+        shell.bounds("Save made").is_some(),
+        "the DC opens the row menu"
+    );
+    shell.press("escape");
+    assert!(shell.bounds("Save made").is_none());
     // While the menu is open, no run key acts behind it: Ctrl+Z (the menu passes Ctrl keys on)
     // undoes nothing, and Enter picks the menu's choice with the keyboard (Save made) and deals
     // nothing from Amount.
@@ -1388,7 +1397,33 @@ fn run_effects_on_rows() {
         shell.read(|root| root.app.encounters.run().unwrap().state.log.len()) > lines,
         "the recharge roll is in the Log"
     );
+    // Copy log puts the run's name and its whole Log on the clipboard, oldest first, as the
+    // Log tab shows them newest first.
+    shell.update(|root, _, cx| {
+        root.app.encounters.run_mut().unwrap().panel = Panel::Log;
+        cx.notify();
+    });
+    shell.click("Copy log");
+    let (name, log) = shell.read(|root| {
+        let run = root.app.encounters.run().unwrap();
+        (run.name.clone(), run.state.log.clone())
+    });
+    assert!(log.len() > 1, "a Log of several lines");
+    let copied = shell.update(|_, _, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(
+        copied.as_deref(),
+        Some(format!("{name}\n\n{}", log.join("\n")).as_str()),
+        "oldest first"
+    );
+    let said = |shell: &mut Shell| {
+        shell
+            .texts()
+            .iter()
+            .any(|(words, _)| words == "Log copied.")
+    };
+    assert!(said(&mut shell), "Log copied. shows");
     remove_last(&mut shell);
+    assert!(!said(&mut shell), "the next step ends it");
     // An official condition on a row opens its rule in Lookup, beside the run.
     shell.press("ctrl-k");
     for _ in 0..200 {

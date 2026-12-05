@@ -2754,8 +2754,17 @@ Conditions tab's field says `Other effect, such as Bless 10 rounds`. With severa
 with keys only, keyed by its participant, so the row keeps its height: Enter adds and Escape clears, and both put focus in Amount; another selection or Next turn closes it, and its
 words wait for that row. `E` opens that field, or the Conditions tab's `Other effect…` field with focus when
 `Effect` has no room. Both fields read one rule: `10 rounds`; `1 minute`, as 10 rounds; `on its turn`; `3 uses`;
-`recharge 6`, `recharge 5–6` or `recharge 5-6` at the end. Anything else stays words. An official condition's
-name with a time is that condition with a count, and words already on the row change their time.
+`recharge 6`, `recharge 5–6` or `recharge 5-6` at the end; after the time, the turn that moves it: `, start of
+turn`, `, end of Mara’s turn` (`until the` and `next` may stand in it; with no time it covers one turn); and
+`at 20`, a reminder when the turn passes that initiative count. Anything else stays words. An official condition's
+name with a time is that condition with a count, and words already on the row change their time. An effect's life
+is one state machine (`effect::Time` its states, `Effect::step` its one move function): its `Clock` says whose
+turn and which edge moves it. With none, rounds go down at the end of the bearer's turn and nothing else moves
+by itself; a clocked count of uses comes all back, and a clocked spent recharge rolls, its words in the turn's
+Log line. A creature's stat block gives its counters when it joins (`effect::from_stat_block`): legendary
+actions and each `(Recharge X–Y)` on a start-of-its-turn clock, each `(N/Day)` with none. Conditions lists an
+effect's clock after its words, `Hold Person 9 · goes down at the end of Mara’s turn`, and the clock's
+turn reminds of it, `Ogre: Hold Person 9`.
 
 A row's effects never add a line or change its height: the row has the lines and the height of the same row
 with each time taken away, where each effect is its plain words and an official condition with a time is that
@@ -2778,15 +2787,25 @@ Undo. The row's
 hover and accessible name hold every whole word. After damage to a row marked Conc, `Conc save DC 12` ends
 its second line while that row's save is due, only in the room that the effects leave; else only in the hover and the
 accessible name. The save is the row's, in the run's state (`State::conc_checks`): it ends when the DM records it
-from the row's menu (`Save made`, or `Save failed: concentration ends`), when the row's concentration ends, or when
+from the row's menu (`Roll the save (+3)` when the stat block gives a Constitution save, then `Save made`, or `Save
+failed: concentration ends`), or by a press on the DC, which rolls that save (or, with no bonus, opens the row's
+menu), when the row's concentration ends, or when
 new damage replaces it with a new DC. Another row's step never ends it, and Undo puts it back. Right after the row's own `Conc` mark it says `save DC 12` (`✧ Conc · save DC 12`); the hover and
 the accessible name keep `Conc save DC 12`. R27 (amended): where the DC gives way and a roll's result follows the mark, the mark reads
 `✧ Conc save due`, never a bare `Conc` and never `Conc save` before a result word (`Conc Saved` reads as a save that
 passed); where `due` would not keep the row's place, the row shows its DC and the result takes its own line. The roll's
 result is its own block after the row's laid-out line, so the mark keeps its place in the line. In Conditions an official condition's count is on its tick, `✓ Frightened 10`, while the
 grid fits its room; else it is listed under Other effects, which lists other words with their whole words. The
-tab's help says `No HP, AC or roll changes by itself. A time you type counts down at the end of that creature’s turn: Bless 10 rounds goes from 10 to 9.` An
+tab's help says `No HP, AC or roll changes by itself. A time you type counts down at the end of that creature’s turn: Bless 10 rounds goes from 10 to 9. Add “, start of turn” or “, end of Mara’s turn” to count on another turn, or type “Lair action at 20” for a reminder at that count.` An
 ended run shows them as words, and a click does nothing.
+
+Rolled damage of a type keeps its parts by type with its result (an attack's badge, an armed save's damage), and
+a target row whose defences name that type ends its roll words with them and the damage after them, `· Resists
+fire: 6` (`Run::defence`, from `creature_filter::defences`, the one reader the filters use too; immune is 0,
+resistance halves, vulnerability doubles, on the target's own share of a save). It ends with the result it reads.
+For the only target, the row's menu offers `Use 6 in Amount`; the DM decides. The Log tab's `Copy log` (quiet,
+`line_start`) copies the run's name and its whole Log, oldest first, as plain text, made at the press; `Log
+copied.` stands beside it until the run's next step or Undo.
 
 The notice line has a third part after the state notice and the sheet summary: the current turn's reminders,
 from effects with a time, `Tone::Info` icon `PIN` and `text` words. They show whole in the room that the state

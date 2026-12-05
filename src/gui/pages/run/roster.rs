@@ -127,6 +127,9 @@ enum Act {
     /// its time is up. Its place in the row's conditions, and its name, which must still be
     /// there at the press.
     Effect(EffectAct, usize, String),
+    /// A pending concentration save's DC, with the bonus the run rolls it with: roll it
+    /// (`Run::roll_conc_save`), or with no bonus open the row's menu to record it.
+    ConcSave(Option<i64>),
 }
 
 /// What a press on an effect's count does.
@@ -654,7 +657,7 @@ fn parts(
                 format!("Conc save DC {dc}")
             },
             c.participant.concentrating,
-            Act::None,
+            Act::ConcSave(run.conc_save_bonus(index)),
         ));
     }
     parts
@@ -1010,7 +1013,7 @@ fn second_line(
         if live && part.act != Act::None {
             let (act, key) = (part.act.clone(), p.key.clone());
             element = element.cursor_pointer().on_click(cx.listener(
-                move |root: &mut SplatRoot, _: &ClickEvent, _, cx| {
+                move |root: &mut SplatRoot, _: &ClickEvent, window, cx| {
                     cx.stop_propagation();
                     cx.notify();
                     let Some(run) = root.app.encounters.run_mut() else {
@@ -1060,12 +1063,20 @@ fn second_line(
                                 });
                             }
                         }
+                        Act::ConcSave(bonus) => {
+                            run.select(index);
+                            if bonus.is_some() {
+                                run.roll_conc_save(index);
+                            } else {
+                                kit::menu::open_popup(row_menu_id(&key), window, cx);
+                            }
+                        }
                         Act::None => {}
                     }
                 },
             ));
             let name = act_name(p, &part.act, &part.words);
-            let element = if matches!(part.act, Act::Rule(_) | Act::Effect(..)) {
+            let element = if matches!(part.act, Act::Rule(_) | Act::Effect(..) | Act::ConcSave(_)) {
                 element.with_tooltip_words(name.clone())
             } else {
                 element
@@ -1082,6 +1093,14 @@ fn second_line(
 fn act_name(p: &Participant, act: &Act, words: &str) -> String {
     let condition = |at: usize| p.conditions.get(at);
     match act {
+        Act::ConcSave(bonus) => match bonus {
+            Some(bonus) => format!(
+                "Roll the concentration save of {} ({})",
+                p.name,
+                crate::design::signed(*bonus)
+            ),
+            None => format!("Record the concentration save of {}", p.name),
+        },
         Act::Initiative => format!("No initiative for {}", p.name),
         Act::Rule(name) => format!("Rule: {name}"),
         Act::Effect(EffectAct::Remove, _, name) => format!("Remove {name}"),

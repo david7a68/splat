@@ -213,7 +213,7 @@ fn ended_panel(run: &Run, width: gpui::Pixels, cx: &mut Context<SplatRoot>) -> i
         );
     }
     column = column
-        .child(kit::Section::new("run-ended-log", "Combat log", false).child(panel::log(run)));
+        .child(kit::Section::new("run-ended-log", "Combat log", false).child(panel::log(run, cx)));
     div()
         .flex()
         .flex_col()

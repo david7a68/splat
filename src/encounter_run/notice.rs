@@ -10,11 +10,23 @@ impl Run {
             return None;
         }
         let p = self.state.participants.get(self.current()?)?;
-        let reminders: Vec<String> = p
+        let mut reminders: Vec<String> = p
             .conditions
             .iter()
             .filter_map(super::Condition::reminder)
             .collect();
+        // A count that this turn moves on another participant, such as the caster's spell on
+        // its target: `Ogre: Hold Person 3`.
+        for other in self.state.participants.iter().filter(|o| o.key != p.key) {
+            reminders.extend(
+                other
+                    .conditions
+                    .iter()
+                    .filter(|c| c.clock().and_then(|clock| clock.by.as_deref()) == Some(&p.key))
+                    .filter_map(super::Condition::reminder)
+                    .map(|words| format!("{}: {words}", other.name)),
+            );
+        }
         if reminders.is_empty() {
             return None;
         }
