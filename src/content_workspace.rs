@@ -893,6 +893,13 @@ pub struct Catalogue {
     files: BTreeMap<Uuid, (PathBuf, String)>,
     namespaces: BTreeSet<String>,
     neighbours: BTreeMap<String, String>,
+    /// The campaign's notes that fail a check, as far as they were read (`Folder::broken`): what
+    /// they require stays chosen, as for a valid note (#973). Never an entry of the catalogue.
+    broken: Vec<Entry>,
+    /// The campaign's first file of which nothing is known (`Folder::unknown`): it may need any
+    /// package, so Save selections is locked while it stands. `CampaignDocument::save` asks the
+    /// files again at the write.
+    pub unknown_note: Option<String>,
 }
 
 #[derive(Clone)]
@@ -1532,6 +1539,8 @@ impl Catalogue {
             let folder = folders[modules.len()].clone()?;
             let (entries, errors) = (folder.entries.clone(), folder.errors.clone());
             result.remember_unreadable(&campaign.path, &errors, &folder);
+            result.broken = folder.broken().cloned().collect();
+            result.unknown_note = folder.unknown().next().map(|error| error.path.clone());
             result.errors.extend(
                 errors
                     .into_iter()
@@ -1721,6 +1730,23 @@ impl Catalogue {
             }
         }
         let mut queue: VecDeque<_> = result.direct.iter().copied().collect();
+        // A broken note keeps what it requires chosen, by its name and file. Its own faults are
+        // its repair's to say; a note whose requirements cannot be read blocks Save instead.
+        for entry in &self.broken {
+            let Ok(references) = content::required_references(entry) else {
+                continue;
+            };
+            for dep in references.iter().filter_map(|r| self.resolve(r).ok()) {
+                if !result.direct.contains(&dep) {
+                    result
+                        .required
+                        .entry(dep)
+                        .or_default()
+                        .insert(format!("{} ({})", entry.name, entry.path));
+                }
+                queue.push_back(dep);
+            }
+        }
         queue.extend(
             self.entries
                 .iter()
@@ -2112,12 +2138,7 @@ impl CampaignDocument {
                     .into(),
             );
         };
-        let entry = Entry::parse(&path, &text)?;
-        let selections: Vec<PackageSelection> = match entry.fields.get("splat_packages") {
-            Some(value) => serde_yaml_ng::from_value(value.clone())
-                .map_err(|e| format!("Invalid package selection: {e}"))?,
-            None => Vec::new(),
-        };
+        let selections = selections_in(&path, &text)?;
         let mut seen = BTreeSet::new();
         for selection in &selections {
             if selection.package.link.is_none() {
@@ -2187,7 +2208,16 @@ impl CampaignDocument {
         content::list_formats::write_references(&text, &entries)
     }
 
+    /// The one write of the package choices. A write that drops a choice the file holds waits
+    /// while a file of the campaign is of unknown content: that file may need what is dropped.
+    /// It asks the files now, whatever the page last read.
     pub fn save(&mut self) -> Result<(), String> {
+        let narrows = selections_in(&self.path, &self.text)
+            .map_or(true, |old| narrows(&old, &self.selections));
+        if narrows && let Some(error) = content::read_folder(&self.campaign.path)?.unknown().next()
+        {
+            return Err(save_lock_words(&error.path));
+        }
         let text = self.text_with(&self.selections)?;
         #[allow(
             clippy::disallowed_methods,
@@ -2226,6 +2256,37 @@ impl CampaignDocument {
         ordered.sort_by_key(|selection| line(selection).unwrap_or(usize::MAX));
         ordered
     }
+}
+
+/// Why the package choices cannot drop anything now: a file of unknown content.
+pub fn save_lock_words(path: &str) -> String {
+    format!("Fix {path} first.")
+}
+
+/// The package choices a campaign manifest's text holds.
+fn selections_in(path: &str, text: &str) -> Result<Vec<PackageSelection>, String> {
+    let entry = Entry::parse(path, text)?;
+    match entry.fields.get("splat_packages") {
+        Some(value) => serde_yaml_ng::from_value(value.clone())
+            .map_err(|e| format!("Invalid package selection: {e}")),
+        None => Ok(Vec::new()),
+    }
+}
+
+/// Whether `new` leaves out a package or an entry that `old` chooses.
+fn narrows(old: &[PackageSelection], new: &[PackageSelection]) -> bool {
+    old.iter().any(
+        |old| match new.iter().find(|new| new.package == old.package) {
+            None => true,
+            Some(new) => match (&old.selection, &new.selection) {
+                (_, Selection::All) => false,
+                (Selection::All, Selection::Selected { .. }) => true,
+                (Selection::Selected { entries: had }, Selection::Selected { entries: has }) => {
+                    had.iter().any(|entry| !has.contains(entry))
+                }
+            },
+        },
+    )
 }
 
 /// Recheck destination ownership before a reviewed copy is written.
