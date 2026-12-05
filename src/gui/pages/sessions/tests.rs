@@ -315,6 +315,10 @@ fn read_draws_obsidian_constructs() {
         );
         set_note(&mut shell, &words);
         shell.press("ctrl-s");
+        // A new session opens on its plan; at 960 the note is on its own tab.
+        if shell.bounds("id:session-tabs-Note").is_some() {
+            shell.click("id:session-tabs-Note");
+        }
         shell.click("Read");
         capture(
             &mut shell,
