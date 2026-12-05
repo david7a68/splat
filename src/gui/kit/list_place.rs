@@ -9,7 +9,8 @@
 //! - The list is shown again under another key (another campaign, another view of the same list,
 //!   or the first draw): it goes to its key's kept row, or to its top when it has none.
 //! - The rows changed under the kept row (a note added above it, a sync, a new search order): the
-//!   kept row comes back to the top if it is still there.
+//!   kept row comes back to the top if it is still there. A list at its very top stays there, so
+//!   rows that came above it show.
 //! - Else nothing moves; the place shown is kept again.
 //!
 //! A frame where nothing changed costs a map look-up and one row id; only a changed list looks
@@ -185,7 +186,10 @@ impl ListPlaces {
         }
         match self.kept.get(key).copied() {
             Some(anchor) if returned || row(anchor.index) != Some(anchor.row) => {
-                let index = if row(anchor.index) == Some(anchor.row) {
+                let index = if anchor.index == 0 && anchor.within <= 0.0 {
+                    // A list at its very top stays there: rows that came above show.
+                    Some(0)
+                } else if row(anchor.index) == Some(anchor.row) {
                     Some(anchor.index)
                 } else {
                     // The rows changed: look for the kept row once. Its place is kept again
@@ -344,6 +348,13 @@ mod tests {
         assert_eq!(scroll.top.get(), 0.0);
         keep(&mut places, &a, &scroll, &more);
         assert_eq!(scroll.top.get(), 223.0, "each view keeps its own place");
+        // A list at its very top stays at its top when rows come above.
+        let top = PlaceKey::new("list", Some(Uuid::from_u128(2)));
+        keep(&mut places, &top, &scroll, &ids);
+        keep(&mut places, &top, &scroll, &more);
+        assert_eq!(scroll.top.get(), 0.0, "rows that came above the top show");
+        keep(&mut places, &a, &scroll, &more);
+        assert_eq!(scroll.top.get(), 223.0);
         // The top row is deleted: the list stays where it is.
         let fewer: Vec<u32> = more.iter().copied().filter(|&id| id != 20).collect();
         keep(&mut places, &a, &scroll, &fewer);

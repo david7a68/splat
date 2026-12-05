@@ -647,8 +647,8 @@ package, Register a copy; the Library's New entry):
 - A list keeps its place (`kit::list_place`). The window keeps, for each list, campaign and view (a scope,
   a search), the row at the top of the list by its id and how far into it the view starts. A visit to
   another page, a change of the notes while the DM is away (a sync, a note added above) and a rebuilt list
-  show that row at the top again while it is still there; another campaign or a new view starts at its
-  top. A page gives the part its rows' ids (`ListPlaces::keep`, or `kept_column` for a column whose rows
+  show that row at the top again while it is still there; a list at its very top stays there, so rows that
+  came above show; another campaign or a new view starts at its top. A page gives the part its rows' ids (`ListPlaces::keep`, or `kept_column` for a column whose rows
   are all built) and keeps no scroll of its own. The chosen row is the page's own state, by its id. A pane
   around such a list does not scroll (`Pane::fixed`). A quiet frame looks at one row; only a changed list
   looks for its kept row, once.
