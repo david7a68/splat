@@ -355,7 +355,7 @@ pub(super) fn card_loot(
         key: p.key.clone(),
         name: p.name.clone(),
         lines,
-        open: p.hp == Some(0),
+        open: p.hp() == Some(0),
     };
     if !holder.open {
         let summary: Vec<String> = holder

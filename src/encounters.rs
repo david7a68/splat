@@ -8158,7 +8158,7 @@ mod tests {
             (
                 first.name.as_str(),
                 first.max_hp,
-                first.hp,
+                first.hp(),
                 first.armor_class,
                 first.initiative_bonus
             ),
@@ -8221,7 +8221,7 @@ mod tests {
                 .participants
                 .iter()
                 .find(|p| p.definition.id == ana)
-                .and_then(|p| p.hp),
+                .and_then(|p| p.hp()),
             Some(7),
             "a second fight starts her at 7"
         );

@@ -75,7 +75,9 @@ pub struct Participant {
     pub definition: Arc<Entry>,
     pub initial: Mapping,
     pub max_hp: Option<i64>,
-    pub hp: Option<i64>,
+    /// Current HP: read with `hp()`, changed only by `set_hp`, so a rise from 0 always clears
+    /// the death saves.
+    hp: Option<i64>,
     pub temporary_hp: i64,
     pub armor_class: Option<i64>,
     pub initiative_bonus: Option<i64>,
@@ -305,7 +307,7 @@ impl Participant {
         if sheet == (Some(hp), temp) {
             return None;
         }
-        self.hp = Some(hp);
+        self.set_hp(Some(hp));
         self.temporary_hp = temp;
         // After a fight, what it began with, so that sync reads this as the start and not as the
         // DM's edit: a first read takes the sheet's value, as it does for any value left alone.
@@ -318,26 +320,38 @@ impl Participant {
         }
         Some(sheet)
     }
+    /// Current HP (`set_hp` changes it).
+    pub fn hp(&self) -> Option<i64> {
+        self.hp
+    }
+
     pub fn health_known(&self) -> bool {
         matches!((self.hp, self.max_hp), (Some(hp), Some(max)) if max > 0 && hp >= 0 && hp <= max)
     }
 
-    pub fn set_health(
-        &mut self,
-        hp: Option<i64>,
-        max: Option<i64>,
-        running: bool,
-    ) -> Result<(), &'static str> {
+    /// Set current and maximum HP. Either may stay unknown here; whether the fight permits
+    /// that is the state's rule (`State::unfit_for_combat`), checked once for every step.
+    pub fn set_health(&mut self, hp: Option<i64>, max: Option<i64>) -> Result<(), &'static str> {
         if hp.is_some_and(|n| n < 0)
             || max.is_some_and(|n| n <= 0)
             || matches!((hp, max), (Some(h), Some(m)) if h > m)
-            || (running && (hp.is_none() || max.is_none()))
         {
             return Err("HP must be between zero and a positive maximum.");
         }
-        self.hp = hp;
+        self.set_hp(hp);
         self.max_hp = max;
         Ok(())
+    }
+
+    /// The one move that changes current HP. Someone at 0 HP who gains HP, by any path (the
+    /// dock, a typed value, a sheet's sync), is stable again: their death saves start over.
+    /// Undo puts a whole earlier state back and does not come here.
+    pub fn set_hp(&mut self, hp: Option<i64>) {
+        if self.hp == Some(0) && hp.is_some_and(|hp| hp > 0) {
+            self.successes = 0;
+            self.failures = 0;
+        }
+        self.hp = hp;
     }
 
     pub fn set_temporary_hp(&mut self, amount: i64) -> Result<(), &'static str> {
@@ -357,7 +371,7 @@ impl Participant {
         let absorbed = amount.min(self.temporary_hp);
         let remaining = hp.saturating_sub(amount - absorbed).max(0);
         self.temporary_hp -= absorbed;
-        self.hp = Some(remaining);
+        self.set_hp(Some(remaining));
         Ok((absorbed, remaining))
     }
 
@@ -368,14 +382,46 @@ impl Participant {
         let hp = self.hp.ok_or("Set current HP first.")?;
         let max = self.max_hp.ok_or("Set maximum HP first.")?;
         let remaining = hp.saturating_add(amount).min(max);
-        self.hp = Some(remaining);
+        self.set_hp(Some(remaining));
         Ok(remaining)
     }
 
-    /// Ready to begin. Someone who is not here has no roll to make.
-    pub fn ready(&self) -> bool {
-        self.health_known() && (self.initiative.is_some() || !self.present)
+    /// What a fight needs of one row: someone here has valid HP. Someone absent needs
+    /// nothing until they arrive, and arrives only with valid HP.
+    pub fn fit_for_combat(&self) -> bool {
+        !self.present || self.health_known()
     }
+
+    /// Ready to begin: fit for combat, and someone here has a roll.
+    pub fn ready(&self) -> bool {
+        self.fit_for_combat() && (!self.present || self.initiative.is_some())
+    }
+}
+
+/// Up to three names as one phrase, then a count: `A`, `A and B`, `A, B and C`,
+/// `A, B, C and 2 more`.
+pub fn some_names(names: &[&str]) -> String {
+    const SHOWN: usize = 3;
+    match names {
+        [] => String::new(),
+        [one] => (*one).to_owned(),
+        _ if names.len() > SHOWN => format!(
+            "{} and {} more",
+            names[..SHOWN].join(", "),
+            names.len() - SHOWN
+        ),
+        [before @ .., last] => format!("{} and {last}", before.join(", ")),
+    }
+}
+
+/// `A needs …` or `A and B need …`, or nothing for no names.
+fn names_need(names: &[&str], one: &str, many: &str) -> Option<String> {
+    let verb = match names.len() {
+        0 => return None,
+        1 => one,
+        _ => many,
+    };
+    Some(format!("{} {verb}.", some_names(names)))
 }
 
 /// What one roll found.
@@ -411,10 +457,12 @@ pub struct State<C = ()> {
     /// belongs to the step, so Undo takes it back with the HP. Not saved.
     #[serde(skip)]
     pub roll_results: BTreeMap<usize, String>,
-    /// The damage the step dealt each row, before temporary HP or 0 HP took any of it: a
-    /// concentrating row's save DC comes from it. It belongs to the step. Not saved.
+    /// Each concentrating row's pending concentration save, by row: its DC. It belongs to that
+    /// row and to no step: it ends when its save is recorded, when its concentration ends,
+    /// or when new damage replaces it with a new DC (`State::take_damage`). Another row's
+    /// step never ends it. Undo puts it back with the state. Not saved.
     #[serde(skip)]
-    pub damage: BTreeMap<usize, i64>,
+    pub conc_checks: BTreeMap<usize, u32>,
     /// The save as it stood before the next step applied its damage, so Undo of that step
     /// arms the save again with its results. Only the state before a save's damage step has
     /// one. Not saved.
@@ -423,12 +471,82 @@ pub struct State<C = ()> {
 }
 
 impl<C> State<C> {
+    /// A step dealt this damage to these rows, before temporary HP or 0 HP took any of it. A
+    /// concentrating row's save is due again, at 10 or half the damage if that is more, and
+    /// at most 30. A row no longer concentrating has no save due.
+    pub fn take_damage(&mut self, dealt: impl IntoIterator<Item = (usize, i64)>) {
+        for (row, damage) in dealt {
+            if damage > 0 && self.participants.get(row).is_some_and(|p| p.concentration) {
+                self.conc_checks
+                    .insert(row, (damage / 2).clamp(10, 30) as u32);
+            }
+        }
+        let participants = &self.participants;
+        self.conc_checks
+            .retain(|row, _| participants.get(*row).is_some_and(|p| p.concentration));
+    }
+
+    /// The DC of this row's pending concentration save, if one is due.
+    pub fn conc_check(&self, row: usize) -> Option<u32> {
+        self.conc_checks
+            .get(&row)
+            .copied()
+            .filter(|_| self.participants.get(row).is_some_and(|p| p.concentration))
+    }
+
+    /// Record this row's concentration save: made, or failed so that concentration ends.
+    pub fn record_conc_save(&mut self, row: usize, made: bool) -> Result<String, String> {
+        let dc = self
+            .conc_check(row)
+            .ok_or("No concentration save is due for this participant.")?;
+        self.conc_checks.remove(&row);
+        let p = &mut self.participants[row];
+        if made {
+            Ok(format!("{}: concentration save made (DC {dc}).", p.name))
+        } else {
+            p.concentration = false;
+            Ok(format!(
+                "{}: concentration save failed (DC {dc}). Concentration ends.",
+                p.name
+            ))
+        }
+    }
+
+    /// The one rule for a state in a fight: each row is fit for combat
+    /// (`Participant::fit_for_combat`). Begin, every step of a fight, the loader and each
+    /// saved Undo state read it, so what a fight allows can always be saved and read again.
+    /// Its reason names who is not fit: `Mara and Tobin need valid HP.`
+    pub fn unfit_for_combat(&self) -> Option<String> {
+        let names: Vec<&str> = self
+            .participants
+            .iter()
+            .filter(|p| !p.fit_for_combat())
+            .map(|p| p.name.as_str())
+            .collect();
+        names_need(&names, "needs valid HP", "need valid HP")
+    }
+
+    /// What Begin combat waits for, by name: valid HP first (`unfit_for_combat`), then
+    /// initiative. Absent rows wait for nothing. `Mara, Tobin, Goblin 1 and 2 more need
+    /// initiative.`
+    pub fn not_ready(&self) -> Option<String> {
+        self.unfit_for_combat().or_else(|| {
+            let names: Vec<&str> = self
+                .participants
+                .iter()
+                .filter(|p| p.present && p.initiative.is_none())
+                .map(|p| p.name.as_str())
+                .collect();
+            names_need(&names, "needs initiative", "need initiative")
+        })
+    }
+
     pub fn begin(&mut self, roster_ties: bool) -> Result<String, String> {
         if self.phase != Phase::Setup {
             return Err("Combat has already started.".into());
         }
-        if !self.participants.iter().all(Participant::ready) {
-            return Err("Set valid current and maximum HP for each participant, and initiative for every participant.".into());
+        if let Some(reason) = self.not_ready() {
+            return Err(reason);
         }
         if !self.participants.iter().any(|p| p.present) {
             return Err("Mark at least one participant present.".into());
@@ -723,8 +841,7 @@ fn valid_state<C>(state: &State<C>) -> bool {
                 && p.failures <= 3
                 && (-1..=1).contains(&p.initiative_mode)
         })
-        && (state.phase == Phase::Setup
-            || (state.participants.iter().all(Participant::health_known) && state.round > 0))
+        && (state.phase == Phase::Setup || (state.unfit_for_combat().is_none() && state.round > 0))
 }
 
 /// Where the party stands between fights in one session.

@@ -363,32 +363,13 @@ pub fn sync_status(state: SyncState) -> Status<'static> {
     }
 }
 
-/// The run's keyboard commands.
-pub const KEYS: [(&str, &str); 14] = [
-    ("N", "Next turn"),
-    ("Enter", "Damage the selected rows by the amount"),
-    ("Shift+Enter", "Heal the selected rows by the amount"),
-    ("Ctrl+click", "Add a row to the targets of one amount"),
-    ("Escape", "Select the current turn again"),
-    ("U or Ctrl+Z", "Undo"),
-    ("Up, Down", "Select another row"),
-    ("A", "Focus the amount"),
-    ("C", "Conditions"),
-    (
-        "Ctrl+1 to 9",
-        "Arm an action; click a row to target it; Escape stops",
-    ),
-    ("Ctrl+G", "Add to fight"),
-    (
-        "Ctrl+K",
-        "Open Lookup, or move into it when it is open. In it, Ctrl+K or Escape closes it",
-    ),
-    (
-        "Alt+Left, Alt+Right",
-        "Back and Forward: in Lookup while you are in it, else between pages",
-    ),
-    ("Ctrl+J", "Open or close Notes. Escape also closes them"),
-];
+/// The key held on a click of a live row (`Run::row_click`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowClick {
+    Plain,
+    Shift,
+    Ctrl,
+}
 
 impl Run {
     /// The last refused Undo as a message for the footer that shows the run's result.
@@ -432,12 +413,129 @@ impl Run {
     }
 
     pub fn clear_targets(&mut self) {
+        self.move_offer(super::rolling::OfferMove::Targets);
         self.also.clear();
         self.halved.clear();
+        self.keyboard_row = None;
+    }
+
+    /// The row the keyboard acts on: the one Ctrl+Up or Ctrl+Down reached, else the selected
+    /// row.
+    pub fn key_row(&self) -> usize {
+        self.keyboard_row
+            .as_ref()
+            .and_then(|key| self.state.participants.iter().position(|p| &p.key == key))
+            .unwrap_or(self.selected)
+    }
+
+    /// The row Ctrl+Up or Ctrl+Down moved the keyboard to, when it is not the selected row:
+    /// the roster marks it.
+    pub fn keyboard_mark(&self) -> Option<usize> {
+        Some(self.key_row()).filter(|row| *row != self.selected)
+    }
+
+    fn set_key_row(&mut self, row: usize) {
+        self.keyboard_row = self.state.participants.get(row).map(|p| p.key.clone());
+    }
+
+    /// Ctrl+Up and Ctrl+Down: move the keyboard's row in turn order, selecting nothing, so the
+    /// targets stay.
+    pub fn step_key_row(&mut self, delta: isize) {
+        let order = &self.state.order;
+        let Some(position) = order.iter().position(|i| *i == self.key_row()) else {
+            return;
+        };
+        let next = position
+            .saturating_add_signed(delta)
+            .min(order.len().saturating_sub(1));
+        self.set_key_row(order[next]);
+        self.scroll_to_selected = true;
+    }
+
+    /// Space: the keyboard's row joins the targets of one amount, or leaves them.
+    pub fn toggle_key_row_target(&mut self) {
+        let row = self.key_row();
+        // The selected row alone is already the one target: nothing to add or take back.
+        if row == self.selected && self.also.is_empty() {
+            return;
+        }
+        self.toggle_target(row);
+        self.set_key_row(row);
+    }
+
+    /// H: the keyboard's row takes half or full damage again, while several rows are targets
+    /// and it is one of them.
+    pub fn toggle_key_row_half(&mut self) {
+        let row = self.key_row();
+        if !self.also.is_empty() && (row == self.selected || self.also.contains(&row)) {
+            let key = self.state.participants[row].key.clone();
+            self.toggle_half(&key);
+        }
+    }
+
+    /// Enter: Amount applies by its press; with an action armed and Amount empty, the armed
+    /// action goes at the keyboard's row instead, once (a row that shows this action's result
+    /// already takes nothing more from Enter).
+    pub fn enter(&mut self, press: super::dock::Press) {
+        if press == super::dock::Press::Enter
+            && self.amount.trim().is_empty()
+            && self.armed.is_some()
+        {
+            let row = self.key_row();
+            let save = self.armed.as_ref().is_some_and(|armed| {
+                matches!(
+                    armed.link,
+                    splat::content::dice_text::RollLink::SaveDc { .. }
+                )
+            });
+            if save || !self.badges.contains_key(&row) {
+                self.target(row, None);
+            }
+            return;
+        }
+        self.use_amount(press);
+    }
+
+    /// Roll NPC initiative this way (Roll NPCs, or Ctrl+R for the campaign's way); the
+    /// keyboard goes on to the first row still without a total.
+    pub fn roll_npcs(&mut self, mode: Grouping) {
+        self.run_command(Command::RollNpcs(mode));
+        self.focus_field = self
+            .state
+            .participants
+            .iter()
+            .position(|p| p.initiative.is_none() && p.present);
+        if self.focus_field.is_none() {
+            self.after_last_initiative();
+        }
+    }
+
+    /// Enter in a row's initiative field: on to the next row without a total; after the last,
+    /// to Begin combat, so one more Enter begins.
+    pub fn initiative_entered(&mut self, index: usize) {
+        let count = self.state.participants.len();
+        self.focus_field = (1..count).map(|step| (index + step) % count).find(|i| {
+            let p = &self.state.participants[*i];
+            p.initiative.is_none() && p.present
+        });
+        if self.focus_field.is_none() {
+            self.after_last_initiative();
+        }
+    }
+
+    /// Every total is in: the keyboard goes to Begin combat when it can begin, else back to
+    /// the panel beside the run.
+    fn after_last_initiative(&mut self) {
+        if self.setup_blocked().is_none() {
+            self.focus_begin = true;
+        } else {
+            self.return_focus = self.lookup_open;
+        }
     }
 
     /// Add or take back one row, for one amount on several targets.
     pub fn toggle_target(&mut self, index: usize) {
+        self.move_offer(super::rolling::OfferMove::Targets);
         if index == self.selected {
             if let Some(next) = self.also.pop_first() {
                 self.selected = next;
@@ -456,6 +554,48 @@ impl Run {
         self.focus_amount = true;
     }
 
+    /// A click on a live row, by the key held. With an action armed every click rolls against
+    /// the row (Shift with advantage, Ctrl with disadvantage) and adds no target; with none,
+    /// Ctrl+click adds or takes back a target and another click selects. One meaning per
+    /// state, so a Ctrl+click never does both.
+    pub fn row_click(&mut self, index: usize, click: RowClick) {
+        let mode = match click {
+            RowClick::Plain => None,
+            RowClick::Shift => Some(crate::rolls::Mode::Advantage),
+            RowClick::Ctrl => Some(crate::rolls::Mode::Disadvantage),
+        };
+        if self.target(index, mode) {
+            return;
+        }
+        match click {
+            RowClick::Ctrl => self.toggle_target(index),
+            RowClick::Plain | RowClick::Shift => self.select(index),
+        }
+    }
+
+    /// What a click on this live row does now, for its hover (`row_click`).
+    pub fn row_click_words(&self, index: usize) -> &'static str {
+        match &self.armed {
+            Some(armed) if armed.actor == index => "This row is acting. Click another row.",
+            Some(_) => {
+                "Click to roll against it. Shift+click: advantage. Ctrl+click: disadvantage."
+            }
+            None => "Ctrl+click adds it to the targets, or takes it back.",
+        }
+    }
+
+    /// Give a target half or full damage again (its ½ mark, or H on its row).
+    pub fn toggle_half(&mut self, key: &str) {
+        let Some(index) = self.state.participants.iter().position(|p| p.key == key) else {
+            return;
+        };
+        self.move_offer(super::rolling::OfferMove::Targets);
+        if !self.halved.remove(&index) {
+            self.halved.insert(index);
+        }
+        self.focus_amount = true;
+    }
+
     /// The selected row and every other target, in turn order, as the log reads.
     pub fn targets(&self) -> Vec<usize> {
         let mut targets: Vec<usize> = self
@@ -471,17 +611,17 @@ impl Run {
 
     /// The same step on the selected row and on every other target, as one step of undo. Half
     /// is for damage, and it rounds down.
-    pub fn amount_command(&self, amount: i64, make: fn(usize, i64) -> Command) -> Command {
+    pub fn amount_command(&self, amount: i64, act: super::dock::Act) -> Command {
         if self.also.is_empty() {
-            return make(self.selected, amount);
+            return act.command(self, self.selected, amount);
         }
-        let halves = matches!(make(0, 0), Command::Damage(..));
+        let halves = act == super::dock::Act::Damage;
         Command::Several(
             self.targets()
                 .into_iter()
                 .map(|index| {
                     let half = halves && self.halved.contains(&index);
-                    make(index, if half { amount / 2 } else { amount })
+                    act.command(self, index, if half { amount / 2 } else { amount })
                 })
                 .collect(),
         )
@@ -760,16 +900,12 @@ impl Run {
         })
     }
 
-    /// A row marked Conc that the newest step damaged: the DC of its save, 10 or half the
-    /// damage dealt if that is more, and at most 30. The step keeps its own damage in memory,
-    /// so the DC lasts until the next step; the run file gains no field, and after a restart
-    /// the row has no DC. Splat does not roll it.
+    /// A row marked Conc with a concentration save due: its DC (`State::conc_check`). It
+    /// lasts until that save is recorded, its concentration ends or new damage gives a new
+    /// DC; the run file gains no field, and after a restart the row has no DC. Splat does
+    /// not roll it.
     pub fn conc_save_dc(&self, index: usize) -> Option<u32> {
-        let p = self.state.participants.get(index)?;
-        // The newest step's own damage to this row, as dealt: nothing is read from words.
-        let damage = *self.state.damage.get(&index)?;
-        (p.concentration && damage > 0 && self.history_from_sheet.last() != Some(&true))
-            .then(|| (damage / 2).clamp(10, 30) as u32)
+        self.state.conc_check(index)
     }
 
     /// What a long roster's line under it says (both views): how many rows are out of view
@@ -785,7 +921,7 @@ impl Run {
             let count = |test: &dyn Fn(usize) -> bool| rows.iter().filter(|i| test(**i)).count();
             let state = |i: usize| {
                 design::hp_state(
-                    self.state.participants[i].hp,
+                    self.state.participants[i].hp(),
                     self.state.participants[i].max_hp,
                 )
             };
@@ -828,6 +964,7 @@ impl Run {
     pub fn open_conditions_tab(&mut self) {
         self.panel = Panel::Conditions;
         self.close_lookup = true;
+        self.focus_conditions = true;
     }
 
     /// `E`: the dock's effect field for the selected row; when `Effect` has no room there, or
@@ -2816,7 +2953,7 @@ mod tests {
     #[test]
     fn closing_lists_changes_with_their_targets() {
         let mut run = super::super::tests::run();
-        run.state.participants[0].hp = Some(11);
+        run.state.participants[0].set_hp(Some(11));
         run.state.participants[0].temporary_hp = 0;
         let name = run.state.participants[0].name.clone();
         run.apply(Command::Damage(0, 3)).unwrap();
@@ -3200,7 +3337,7 @@ mod tests {
                 p.definition = std::sync::Arc::new(definition);
             }
             p.side = side.into();
-            p.hp = Some(0);
+            p.set_hp(Some(0));
             p.successes = successes;
             p.failures = failures;
             assert_eq!(
