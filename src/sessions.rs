@@ -838,6 +838,11 @@ impl Clone for Template {
     }
 }
 
+/// The headings whose lines Carry over takes to the next session as its open threads, in the
+/// order it looks for them. Each built-in template holds one of them, so what the DM writes there
+/// carries (a test checks every template).
+pub const THREAD_HEADINGS: [&str; 2] = ["Open threads", "Next time"];
+
 pub const BUILT_IN_TEMPLATES: [(&str, &str); 2] = [
     (
         "Standard session",

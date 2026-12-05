@@ -23,7 +23,15 @@ use uuid::Uuid;
 const DRAFT_LINE: &str = "> This draft was written automatically. Check it against your memory.";
 const RECAP: &str = "Recap of last time";
 const PLAN: &str = "Plan for tonight";
-const THREADS: &str = "Open threads";
+
+/// The note's threads heading: the first of `THREAD_HEADINGS` that it holds, else the first.
+fn threads_heading(body: &str, found: &Headings) -> &'static str {
+    let headings = crate::sessions::THREAD_HEADINGS;
+    headings
+        .into_iter()
+        .find(|heading| found.section(body, heading).is_some())
+        .unwrap_or(headings[0])
+}
 const WHAT_HAPPENED: &str = "What happened";
 
 /// One part that a note carried, as `carried_parts` names it.
@@ -187,7 +195,7 @@ impl Source {
             written: written_prose(body, &found).is_some(),
             plan: to_come(body, &found, plan.fights, plan.groups, played),
             // A code block is one thread, copied whole; a ticked line stays behind.
-            threads: section_units(body, &found, THREADS)
+            threads: section_units(body, &found, threads_heading(body, &found))
                 .filter(|unit| match unit {
                     Unit::Line(line) => !task_parts(line).is_some_and(|(done, _)| done),
                     Unit::Code(_) => true,
@@ -633,8 +641,9 @@ pub(super) fn carry(text: &str, source: &Source) -> Result<(String, Offer), Unca
         placed_after(&mut placed, PLAN, put);
     }
     if !offer.threads.is_empty() {
-        let put = add_below(&mut body, THREADS, &offer.threads.join("\n"));
-        placed_after(&mut placed, THREADS, put);
+        let threads = threads_heading(&body, &headings(&body));
+        let put = add_below(&mut body, threads, &offer.threads.join("\n"));
+        placed_after(&mut placed, threads, put);
     }
     // Read back: each carried block's span stands in its section (`inserted_in`).
     for (section, range) in placed {
@@ -1880,7 +1889,7 @@ mod tests {
         let (written, _) = carry(&shore_text, &from_lake).expect("the fenced thread carries");
         let found = headings(body_of(&written));
         assert_eq!(
-            section_units(body_of(&written), &found, THREADS).collect::<Vec<_>>(),
+            section_units(body_of(&written), &found, "Open threads").collect::<Vec<_>>(),
             [Unit::Code(example.into())],
             "the carried block's bytes are the source block's"
         );
@@ -2068,6 +2077,34 @@ mod tests {
             offer.hover(),
             "Add the last session’s 2 plan lines and 2 open threads to this note."
         );
+
+        // Every built-in template has a heading that Carry over reads, and its threads carry
+        // from there into the same heading of the next note.
+        for (number, (name, template)) in (3..).zip(crate::sessions::BUILT_IN_TEMPLATES) {
+            let from = note(dir.path(), number, name, template);
+            let text = fs::read_to_string(&from.path).unwrap();
+            let found = headings(body_of(&text));
+            let heading = crate::sessions::THREAD_HEADINGS
+                .into_iter()
+                .find(|heading| found.section(body_of(&text), heading).is_some())
+                .unwrap_or_else(|| panic!("{name} has no heading that Carry over reads"));
+            let mark = format!("## {heading}\n");
+            fs::write(
+                &from.path,
+                text.replace(&mark, &format!("{mark}\n- [ ] Who burned the ropes?\n")),
+            )
+            .unwrap();
+            let source = with_plan(&[], |plan| {
+                Source::read(&from, dir.path(), plan, &Book::default()).unwrap()
+            });
+            let into = note(dir.path(), number + 10, name, template);
+            let into = fs::read_to_string(&into.path).unwrap();
+            let (written, _) = carry(&into, &source).expect("the thread carries");
+            assert!(
+                written.contains(&format!("{mark}\n- [ ] Who burned the ropes?\n")),
+                "{name}: {written}"
+            );
+        }
     }
 
     /// A processed recording's recap is the second source: copied under its warning line. Once
