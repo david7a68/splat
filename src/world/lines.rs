@@ -121,38 +121,17 @@ impl Line {
         }
     }
 
-    /// About `width` characters around the first of these lower-case names, for a long line.
+    /// About `width` characters around the first of these lower-case names, for a long line
+    /// (`matching::cut_around`, the one cut of a line around a match).
     pub fn snippet(&self, names: &[String], width: usize) -> String {
         let words = self.words();
-        if words.chars().count() <= width {
-            return words;
-        }
-        let lower = words.to_lowercase();
-        let found = names
+        let names: Vec<String> = names
             .iter()
             .filter(|name| !name.is_empty())
-            .filter_map(|name| lower.find(name.as_str()))
-            .min()
-            // Lower case can change a character's length. Then the start is good enough.
-            .filter(|_| lower.len() == words.len())
-            .unwrap_or(0);
-        let mut start = found.saturating_sub(width / 3);
-        while !words.is_char_boundary(start) {
-            start -= 1;
-        }
-        if start > 0 {
-            start = words[start..]
-                .find(' ')
-                .map_or(start, |space| start + space + 1);
-        }
-        let shown: String = words[start..].chars().take(width).collect();
-        let cut = start + shown.len() < words.len();
-        format!(
-            "{}{}{}",
-            if start > 0 { "…" } else { "" },
-            shown.trim_end(),
-            if cut { "…" } else { "" }
-        )
+            .cloned()
+            .collect();
+        let at = crate::matching::first_found(&words, &names).map_or(0, |found| found.start);
+        crate::matching::cut_around(&words, at, width)
     }
 }
 

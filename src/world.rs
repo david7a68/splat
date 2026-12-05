@@ -866,6 +866,34 @@ pub fn world_type(entry: &Entry) -> WorldType {
     )
 }
 
+/// A World note's facts for the World list's filter: its type (none for a plain note or a
+/// note with no type), its status and its tags, each in one spelling (`fact_word`), so the
+/// filter counts, chooses and matches `Missing` and `missing ` as one value.
+pub fn facets(entry: &Entry) -> splat::content::creature_filter::Facets {
+    use splat::content::creature_filter::{Facet, Facets};
+    let kind = (entry.kind == "world")
+        .then(|| world_type(entry))
+        .filter(|kind| !kind.is_none())
+        .map(|kind| (Facet::WorldType, type_label(&kind)));
+    let status = fact_word(status(entry)).map(|status| (Facet::WorldStatus, status));
+    Facets::from_values(
+        kind.into_iter().chain(status).chain(
+            properties::tags(&entry.fields)
+                .into_iter()
+                .filter_map(fact_word)
+                .map(|tag| (Facet::WorldTag, tag)),
+        ),
+    )
+}
+
+/// A World fact's words in the one spelling the filter shows: the type's normal form
+/// (`WorldType::from_words`: trimmed, single spaces, lower case) as a type is labelled
+/// (`type_label`). None for no words.
+fn fact_word(words: &str) -> Option<String> {
+    let normal = WorldType::from_words(words);
+    (!normal.is_none()).then(|| type_label(&normal))
+}
+
 pub fn status(entry: &Entry) -> &str {
     world_field(entry, "status")
         .and_then(Value::as_str)
@@ -1095,7 +1123,11 @@ fn typed_text(
         sessions::folder(campaign).unwrap_or_else(|_| campaign.path.join(sessions::DEFAULT_FOLDER));
     let template = named(&folder, &type_label(kind));
     let Some(template) = template else {
-        return Ok(format!("{}\n# {name}\n", frontmatter(id, name, kind)?));
+        return Ok(format!(
+            "{}\n{}",
+            frontmatter(id, name, kind)?,
+            new_body(name)
+        ));
     };
     let stamp = crate::hermetic::local_stamp();
     let mut filled = fill(&template.body, &Values::now(name, &stamp));
@@ -1433,6 +1465,18 @@ pub fn new_entry_link(index: Option<&ContentIndex>, name: &str, kind: &WorldType
     }
 }
 
+/// The body New writes for a note: its title and nothing else. A note whose body is still this
+/// (white space aside) has nothing written in it yet (`checks`).
+pub fn new_body(name: &str) -> String {
+    format!("# {name}\n")
+}
+
+/// Whether a note's body is still what New wrote: its title alone, or nothing.
+pub fn is_unwritten(name: &str, body: &str) -> bool {
+    let body = body.trim();
+    body.is_empty() || body == new_body(name).trim()
+}
+
 fn create_with_details(
     campaign: &Campaign,
     name: &str,
@@ -1464,7 +1508,7 @@ fn create_at(
     }
     let id = crate::hermetic::new_uuid();
     let mut text = if kind.is_none() {
-        format!("# {name}\n")
+        new_body(name)
     } else {
         typed_text(campaign, id, name, kind)?
     };
