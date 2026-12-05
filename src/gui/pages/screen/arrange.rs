@@ -34,7 +34,7 @@ use std::rc::Rc;
 pub(super) const STACKED: &str = "Make the window wider to arrange tiles.";
 
 /// The kinds `Add tile` offers: only the kinds this Splat has built.
-const ADDABLE: &[fn() -> Kind] = &[
+pub(super) const ADDABLE: &[fn() -> Kind] = &[
     || Kind::Party,
     || Kind::Encounters,
     || Kind::Run,
@@ -47,7 +47,6 @@ const ADDABLE: &[fn() -> Kind] = &[
         ))
     },
     || Kind::Lookup,
-    || Kind::Entries(crate::screen::Pins::default()),
 ];
 
 /// Why `Add tile` blocks a Lookup tile: the grid holds at most one.
@@ -324,7 +323,7 @@ pub(super) fn band(
             .density(Density::Read),
     )
     .match_width();
-    let has_lookup = shown.tiles().iter().any(|(_, tile)| tile.kind.is_lookup());
+    let has_lookup = shown.grid.has_lookup();
     for make in ADDABLE {
         let kind = make();
         let blocked = (kind.is_lookup() && has_lookup).then_some(ONE_LOOKUP);
@@ -333,10 +332,14 @@ pub(super) fn band(
             kit::MenuItem::new(kind.spec().title)
                 .blocked(blocked)
                 .on_click(cx.listener(move |root, _, window, cx| {
-                    add(root, &grid, make(), window, cx);
+                    add(root, &grid, Some(make()), window, cx);
                 })),
         );
     }
+    let entries_grid = grid.clone();
+    add_tile = add_tile.item(kit::MenuItem::new("Entries").on_click(
+        cx.listener(move |root, _, window, cx| add(root, &entries_grid, None, window, cx)),
+    ));
     let height = screen::settings(&root.app.screen_kept).row_height;
     let row_height = kit::Stepper::new(
         "screen-row-height",
@@ -384,7 +387,7 @@ pub(super) fn band(
 fn add(
     root: &mut SplatRoot,
     grid: &GridKey,
-    kind: Kind,
+    kind: Option<Kind>,
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) {
@@ -395,15 +398,25 @@ fn add(
         return;
     };
     let id = TileId(crate::hermetic::new_uuid().to_string());
-    let tile = Tile::new(id.clone(), held.was().first_free(kind.spec().default), kind);
-    let title = tile.kind.title().to_string();
+    let span = kind
+        .as_ref()
+        .map_or(screen::Span { cols: 4, rows: 6 }, |kind| {
+            kind.spec().default
+        });
+    let place = held.was().first_free(span);
+    let tile = kind.map_or_else(
+        || Tile::empty(id.clone(), place),
+        |kind| Tile::new(id.clone(), place, kind),
+    );
+    let title = tile.title().to_string();
     let written = root.app.screen.commit(held, OnGrid::AddTile(tile));
     if matches!(written, Ok(Committed::Written)) {
         root.pages.screen.arrange.reveal = Some(id.clone());
         if let Some(crate::screen::View::Grid(shown)) = super::view(root)
             && let Some(key) = shown.tile_key(&id)
+            && let Some(tab) = super::current_tab(root, &key)
         {
-            settings::open(root, &key, title, window, cx);
+            settings::open(root, &tab, title, window, cx);
         }
     }
     cx.notify();
@@ -500,13 +513,10 @@ pub(super) fn outline(
         .collect();
     let free = in_the_way.is_empty();
     let color = if free { c.accent } else { c.result.warning };
-    let title = shown
-        .grid
-        .tile(drag.key().tile())
-        .map(|tile| tile.kind.title());
+    let title = shown.grid.tile(drag.key().tile()).map(|tile| tile.title());
     let taken = match in_the_way.as_slice() {
         [] => None,
-        [one] => Some(format!("Taken by “{}”", one.kind.title())),
+        [one] => Some(format!("Taken by “{}”", one.title())),
         _ => Some("Taken".to_owned()),
     };
     // The frame's line lies in its `XS`; the words start at the cells' edge, the tile's text edge.
@@ -637,19 +647,34 @@ fn grab(
 
 /// A tile's body in Arrange: its stand-in, one muted `Small` line of its settings when they say
 /// more than its title (`Kind::summary`), which a press moves.
-pub(super) fn stand_in(key: &TileKey, tile: &Tile, cx: &mut Context<SplatRoot>) -> AnyElement {
+pub(super) fn stand_in(
+    key: &TileKey,
+    tile: &Tile,
+    active: Option<&Kind>,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let name = format!("{}-{}", key.grid().0, key.tile().0);
     let body = div()
         .id(ElementId::Name(format!("screen-move-{name}").into()))
         .size_full()
         .cursor_grab()
         .children(
-            tile.kind
-                .summary()
+            active
+                .and_then(Kind::summary)
+                .or_else(|| {
+                    let tabs = tile.tabs().as_slice();
+                    tabs.iter()
+                        .all(|tab| matches!(tab.kind(), Kind::Entry(_)))
+                        .then(|| match tabs.len() {
+                            0 => "No entries".to_owned(),
+                            1 => "1 entry".to_owned(),
+                            n => format!("{n} entries"),
+                        })
+                })
                 .map(|line| kit::text(Type::Small, colors().muted, line)),
         )
         .on_mouse_down(MouseButton::Left, grab(key, false, cx));
-    kit::target(body, format!("move {}", tile.kind.title())).into_any_element()
+    kit::target(body, format!("move {}", tile.title())).into_any_element()
 }
 
 /// A tile's parts in Arrange, over its box: the frame and the corner handle that starts a new
@@ -662,7 +687,7 @@ pub(super) fn tile_layer(
 ) -> Vec<AnyElement> {
     let c = colors();
     let name = format!("{}-{}", key.grid().0, key.tile().0);
-    let title = tile.kind.title().to_string();
+    let title = tile.title().to_string();
     let frame = framed(Rect {
         x: 0.0,
         y: 0.0,
@@ -699,14 +724,16 @@ pub(super) fn tile_layer(
 /// A tile's title line actions in Arrange: `Settings` when its kind has any, and `Remove`.
 pub(super) fn tile_actions(
     key: &TileKey,
-    tile: &Tile,
+    title: &screen::Title,
+    active: Option<&(screen::TabKey, &Kind)>,
     cx: &mut Context<SplatRoot>,
 ) -> Vec<AnyElement> {
     let name = format!("{}-{}", key.grid().0, key.tile().0);
-    let title = tile.kind.title().to_string();
     let mut actions = Vec::new();
-    if super::tiles::Draft::of(&tile.kind).is_some() {
-        let (key, title) = (key.clone(), title.clone());
+    if let Some((key, kind)) = active
+        && super::settings::SettingsKind::of(kind).is_some()
+    {
+        let (key, title) = (key.clone(), kind.title().to_string());
         actions.push(
             kit::IconButton::new(
                 ElementId::Name(format!("screen-settings-{name}").into()),

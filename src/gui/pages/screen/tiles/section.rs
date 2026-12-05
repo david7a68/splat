@@ -33,7 +33,7 @@ use super::super::tile::{Body, Room, Stamped, View};
 use crate::gui::pages::sessions::NoteView;
 use crate::gui::theme::Type;
 use crate::gui::{SplatRoot, kit, theme};
-use crate::screen::{Section, Target, Tile, TileKey};
+use crate::screen::{Section, TabKey, Target, Tile, TileKey};
 use crate::sessions::Headings;
 use gpui::{Context, ElementId, IntoElement, ParentElement, SharedString, Styled, Window, div};
 use splat_content_ui::note_editor::history::{BodyRevision, Edit, Snapshot};
@@ -71,7 +71,7 @@ impl NoteDraft {
     fn edited(
         self,
         root: &mut SplatRoot,
-        key: &TileKey,
+        key: &TabKey,
         base: BodyRevision,
         edit: Edit,
         cx: &mut Context<SplatRoot>,
@@ -213,7 +213,7 @@ pub(crate) struct Kept {
 /// through the editor, and only then does the tile follow.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Composing {
-    key: TileKey,
+    key: TabKey,
     draft: NoteDraft,
     heading: String,
 }
@@ -236,7 +236,7 @@ pub(crate) fn composing(
     cx: &mut gpui::App,
 ) -> Option<Composing> {
     let loaded = root.pages.screen.loaded.as_ref()?;
-    for (key, state) in &loaded.tiles {
+    for (key, state) in &loaded.tabs {
         let Some(editor) = state.kind.section.editor.as_ref() else {
             continue;
         };
@@ -252,10 +252,23 @@ pub(crate) fn composing(
     None
 }
 
+pub(in crate::gui::pages::screen) fn composing_in(
+    root: &SplatRoot,
+    key: &TabKey,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) -> bool {
+    root.pages
+        .screen
+        .tab_if(key)
+        .and_then(|state| state.kind.section.editor.as_ref())
+        .is_some_and(|editor| editor.parts().1.composing(window, cx))
+}
+
 /// Tile `key`'s editor of this session's note, while the tile shows it: the note's view
 /// `NoteView::Tile`, where the `/` menu reads its caret and draws.
-pub(crate) fn session_editor(root: &SplatRoot, key: &TileKey) -> Option<kit::NoteHandle> {
-    let crate::screen::Kind::Section(section) = &root.app.screen.tile(key)?.kind else {
+pub(crate) fn session_editor(root: &SplatRoot, key: &TabKey) -> Option<kit::NoteHandle> {
+    let crate::screen::Kind::Section(section) = root.app.screen.tab(key)?.kind() else {
         return None;
     };
     if section.target != Target::ThisSession {
@@ -267,7 +280,7 @@ pub(crate) fn session_editor(root: &SplatRoot, key: &TileKey) -> Option<kit::Not
     );
     root.pages
         .screen
-        .tile_if(key)?
+        .tab_if(key)?
         .kind
         .section
         .editor
@@ -280,7 +293,7 @@ pub(crate) fn session_editor(root: &SplatRoot, key: &TileKey) -> Option<kit::Not
 #[cfg(test)]
 pub(crate) fn editor_of(
     root: &mut SplatRoot,
-    key: &TileKey,
+    key: &TabKey,
     section: &Section,
 ) -> Option<kit::NoteHandle> {
     let Source::Draft { draft, .. } = source(root, &section.target) else {
@@ -289,7 +302,7 @@ pub(crate) fn editor_of(
     let now = (draft, section.heading.clone());
     root.pages
         .screen
-        .tile_if(key)?
+        .tab_if(key)?
         .kind
         .section
         .editor
@@ -582,12 +595,12 @@ fn shown(words: &str, section: std::ops::Range<usize>) -> std::ops::Range<usize>
 /// the heading are the ones it was read from (`of`), else `read` once, and kept.
 fn resolved(
     root: &mut SplatRoot,
-    key: &TileKey,
+    key: &TabKey,
     of: Of,
     read: impl FnOnce() -> Resolved,
     cx: &mut gpui::App,
 ) -> Resolved {
-    let kept = &mut root.pages.screen.tile(key, cx).kind.section;
+    let kept = &mut root.pages.screen.tab(key, cx).kind.section;
     if let Some(found) = kept.resolved.as_ref().and_then(|kept| kept.get(&of)) {
         return found.clone();
     }
@@ -600,7 +613,7 @@ fn resolved(
 /// when the source is not a draft.
 fn draft_resolved(
     root: &mut SplatRoot,
-    key: &TileKey,
+    key: &TabKey,
     section: &Section,
     cx: &mut gpui::App,
 ) -> Option<(NoteDraft, Snapshot, Option<String>, Resolved)> {
@@ -627,7 +640,7 @@ fn draft_resolved(
 /// the words), kept by the tile.
 fn draft_found(
     root: &mut SplatRoot,
-    key: &TileKey,
+    key: &TabKey,
     heading: &str,
     (draft, snapshot, headings): (NoteDraft, &Snapshot, &Headings),
     cx: &mut gpui::App,
@@ -656,14 +669,14 @@ fn draft_found(
 /// is the one it was made from, else made once, and kept.
 fn read_text(
     root: &mut SplatRoot,
-    key: &TileKey,
+    key: &TabKey,
     id: Uuid,
     index: &crate::lookup::ContentIndex,
     at: usize,
     cx: &mut gpui::App,
 ) -> SharedString {
     let of = (id, index.generation());
-    let kept = &mut root.pages.screen.tile(key, cx).kind.section;
+    let kept = &mut root.pages.screen.tab(key, cx).kind.section;
     if let Some(text) = kept.text.as_ref().and_then(|kept| kept.get(&of)) {
         return text.clone();
     }
@@ -709,7 +722,7 @@ enum BodyState {
 /// composition.
 fn body_state(
     root: &mut SplatRoot,
-    key: &TileKey,
+    key: &TabKey,
     section: &Section,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
@@ -775,7 +788,7 @@ fn body_state(
     let editor = root
         .pages
         .screen
-        .tile_if(key)
+        .tab_if(key)
         .and_then(|state| state.kind.section.editor.as_ref())
         .and_then(|editor| editor.get(&of))
         .cloned();
@@ -783,7 +796,7 @@ fn body_state(
     // in the tile's focus tree yet.
     let writing = editor.as_ref().is_some_and(|handle| {
         handle.focused(window, cx)
-            || root.pages.screen.tile_if(key).is_some_and(|state| {
+            || root.pages.screen.tab_if(key).is_some_and(|state| {
                 state.focus.contains_focused(window, cx) && !state.focus.is_focused(window)
             })
     });
@@ -823,7 +836,7 @@ fn body_state(
 /// The body state of a note with no draft: its words under the heading, read.
 fn read_state(
     root: &mut SplatRoot,
-    key: &TileKey,
+    key: &TabKey,
     section: &Section,
     (id, name, index, at): (Uuid, String, &crate::lookup::ContentIndex, usize),
     cx: &mut gpui::App,
@@ -870,12 +883,12 @@ fn read_state(
 /// at the top.
 fn scroll_for(
     root: &mut SplatRoot,
-    key: &TileKey,
+    key: &TabKey,
     note: NoteId,
     heading: &str,
     cx: &mut gpui::App,
 ) -> gpui::ScrollHandle {
-    let state = root.pages.screen.tile(key, cx);
+    let state = root.pages.screen.tab(key, cx);
     let now = (note, heading.to_owned());
     if state
         .kind
@@ -896,7 +909,6 @@ fn scroll_for(
 /// The tile.
 pub(super) fn view(
     root: &mut SplatRoot,
-    tile: &Tile,
     section: &Section,
     room: &Room,
     window: &mut Window,
@@ -922,6 +934,7 @@ pub(super) fn view(
                     Some(
                         kit::Link::new(at("add-heading"), "Add the heading")
                             .on_click(super::super::tile::on(
+                                root,
                                 &room.key,
                                 cx,
                                 move |root, _, window, cx| {
@@ -959,6 +972,7 @@ pub(super) fn view(
                 let (id, heading) = (room.key.clone(), section.clone());
                 kit::Link::new(at("write-here"), "Write here")
                     .on_click(super::super::tile::on(
+                        root,
                         &room.key,
                         cx,
                         move |root, _, window, cx| {
@@ -994,6 +1008,7 @@ pub(super) fn view(
                 .end(range.end)
                 .jump_in(&scroll)
                 .on_note(super::super::tile::on(
+                    root,
                     &room.key,
                     cx,
                     move |root: &mut SplatRoot, note: &str, _, cx| {
@@ -1012,14 +1027,7 @@ pub(super) fn view(
             snapshot,
             name,
             heading,
-        } => editing(
-            root,
-            tile,
-            room,
-            (draft, snapshot, name, heading),
-            window,
-            cx,
-        ),
+        } => editing(root, room, (draft, snapshot, name, heading), window, cx),
     }
 }
 
@@ -1035,7 +1043,6 @@ fn named(name: Option<String>, room: &Room, window: &mut Window) -> Vec<gpui::An
 /// The tile's editor on the note's one draft (`BodyState::Editing`).
 fn editing(
     root: &mut SplatRoot,
-    tile: &Tile,
     room: &Room,
     (draft, snapshot, name, heading): (NoteDraft, Snapshot, Option<String>, String),
     window: &mut Window,
@@ -1051,13 +1058,16 @@ fn editing(
     let scroll = scroll_for(root, &room.key, NoteId::Draft(draft), &heading, cx);
     let (on_edit, on_step) = (cx.weak_entity(), cx.weak_entity());
     let edits = room.key.clone();
+    let presentation = super::super::tabs::presentation(root, &room.key).expect("selected editor");
+    let steps = presentation.clone();
     let mut editor = kit::NoteEditor::new(element(&room.key, "note"), snapshot)
         .handle(&handle)
-        .name(tile.kind.title().to_string())
+        .name(heading.clone())
         .scroll_in(&scroll)
         .marked_by_caller()
         .unruled_headings()
         .on_note_link(super::super::tile::on(
+            root,
             &room.key,
             cx,
             move |root: &mut SplatRoot, note: &str, _, cx| {
@@ -1069,15 +1079,31 @@ fn editing(
                 cx.notify();
             },
         ))
-        .on_edit(move |edit, base, _, cx| {
+        .on_edit(move |edit, base, window, cx| {
             on_edit
-                .update(cx, |root, cx| draft.edited(root, &edits, base, edit, cx))
+                .update(cx, |root, cx| {
+                    let live = super::super::tile::plays_on(root, window, cx, edits.grid())
+                        && presentation.is_current(root);
+                    let composed_here = root
+                        .pages
+                        .screen
+                        .composing
+                        .as_ref()
+                        .is_some_and(|held| held.key == edits && held.draft == draft);
+                    (live || composed_here)
+                        .then(|| draft.edited(root, &edits, base, edit, cx))
+                        .flatten()
+                })
                 .ok()
                 .flatten()
         })
-        .on_step(move |back, _, cx| {
+        .on_step(move |back, window, cx| {
             on_step
-                .update(cx, |root, cx| draft.stepped(root, back, cx))
+                .update(cx, |root, cx| {
+                    let live = super::super::tile::plays_on(root, window, cx, steps.key().grid())
+                        && steps.is_current(root);
+                    live.then(|| draft.stepped(root, back, cx)).flatten()
+                })
                 .ok()
                 .flatten()
         });
@@ -1114,22 +1140,22 @@ fn editing(
 
 /// The element id of a part of the tile `key` names: a tile's id is its own only inside its
 /// grid. The Reader keeps a roll's result by it, so each tile on a table keeps its own.
-fn element(key: &TileKey, what: &str) -> ElementId {
-    ElementId::Name(format!("screen-{}-{}-{what}", key.grid().0, key.tile().0).into())
+fn element(key: &TabKey, what: &str) -> ElementId {
+    ElementId::Name(format!("screen-{}-{what}", key.element_name()).into())
 }
 
 /// The tile's editor of `draft` under `heading`: the one kept with the tile while it is of them,
 /// else a new one.
 fn editor(
     root: &mut SplatRoot,
-    id: &TileKey,
+    id: &TabKey,
     draft: NoteDraft,
     heading: &str,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> kit::NoteHandle {
     let of = (draft, heading.to_owned());
-    let kept = &mut root.pages.screen.tile(id, cx).kind.section;
+    let kept = &mut root.pages.screen.tab(id, cx).kind.section;
     if let Some(handle) = kept.editor.as_ref().and_then(|editor| editor.get(&of)) {
         return handle.clone();
     }
@@ -1142,11 +1168,11 @@ fn editor(
 /// goes.
 fn keyboard_to_tile(
     root: &mut SplatRoot,
-    id: &TileKey,
+    id: &TabKey,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    let state = root.pages.screen.tile(id, cx);
+    let state = root.pages.screen.tab(id, cx);
     // What had the keyboard inside the tile was the editor (no other control is drawn with it).
     if state.kind.section.editor.take().is_some()
         && state.focus.contains_focused(window, cx)
@@ -1163,7 +1189,7 @@ fn notes_panel_shown(root: &SplatRoot) -> bool {
 }
 
 /// The body of a tile that shows no note.
-fn stopped(root: &SplatRoot, id: &TileKey, stop: Stop, cx: &mut Context<SplatRoot>) -> Body {
+fn stopped(root: &SplatRoot, id: &TabKey, stop: Stop, cx: &mut Context<SplatRoot>) -> Body {
     let at = |what: &str| element(id, what);
     match stop {
         Stop::NoNote => Body::Empty {
@@ -1174,7 +1200,7 @@ fn stopped(root: &SplatRoot, id: &TileKey, stop: Stop, cx: &mut Context<SplatRoo
             words: "The note open on Sessions has words that are not saved yet.".into(),
             action: Some(
                 kit::Link::new(at("open-sessions"), "Open Sessions")
-                    .on_click(super::super::tile::on(id, cx, |root, _, _, cx| {
+                    .on_click(super::super::tile::on(root, id, cx, |root, _, _, cx| {
                         root.show_page(crate::Page::Sessions, cx);
                     }))
                     .into_any_element(),
@@ -1186,7 +1212,7 @@ fn stopped(root: &SplatRoot, id: &TileKey, stop: Stop, cx: &mut Context<SplatRoo
             let action = match choice {
                 Choice::Sessions if notes_panel_shown(root) => {
                     kit::Link::new(at("choose"), "Choose in Notes")
-                        .on_click(super::super::tile::on(id, cx, |root, _, _, cx| {
+                        .on_click(super::super::tile::on(root, id, cx, |root, _, _, cx| {
                             root.app.lookup.open = false;
                             root.app.sessions.notes_open = true;
                             cx.notify();
@@ -1194,17 +1220,22 @@ fn stopped(root: &SplatRoot, id: &TileKey, stop: Stop, cx: &mut Context<SplatRoo
                         .into_any_element()
                 }
                 Choice::Sessions => kit::Link::new(at("choose"), "Choose on Sessions")
-                    .on_click(super::super::tile::on(id, cx, |root, _, _, cx| {
+                    .on_click(super::super::tile::on(root, id, cx, |root, _, _, cx| {
                         root.show_page(crate::Page::Sessions, cx);
                     }))
                     .into_any_element(),
                 Choice::Lookup => {
                     let target = name.clone();
                     kit::Link::new(at("choose"), "Choose in Lookup")
-                        .on_click(super::super::tile::on(id, cx, move |root, _, _, cx| {
-                            root.app.lookup.open_note_link(&target, None, &root.ctx);
-                            cx.notify();
-                        }))
+                        .on_click(super::super::tile::on(
+                            root,
+                            id,
+                            cx,
+                            move |root, _, _, cx| {
+                                root.app.lookup.open_note_link(&target, None, &root.ctx);
+                                cx.notify();
+                            },
+                        ))
                         .into_any_element()
                 }
             };
@@ -1234,7 +1265,7 @@ fn stopped(root: &SplatRoot, id: &TileKey, stop: Stop, cx: &mut Context<SplatRoo
 /// too); then the keyboard goes to the tile's editor.
 fn open(
     root: &mut SplatRoot,
-    id: &TileKey,
+    id: &TabKey,
     section: &Section,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
@@ -1270,7 +1301,7 @@ fn open(
 /// can stand on, or the tile shows no draft.
 fn take_editor_keyboard(
     root: &mut SplatRoot,
-    id: &TileKey,
+    id: &TabKey,
     section: &Section,
     caret: Option<usize>,
     window: &mut Window,
@@ -1307,16 +1338,22 @@ pub(in crate::gui::pages::screen) fn take_keyboard(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> bool {
-    let Some((key, section)) = tiles.iter().find_map(|(key, tile)| match &tile.kind {
-        crate::screen::Kind::Section(section) if section.target == Target::ThisSession => {
-            Some((key, section))
-        }
-        _ => None,
+    let Some((key, section)) = tiles.iter().find_map(|(key, tile)| {
+        let mut tabs = tile.tabs().as_slice().iter();
+        tabs.find_map(|tab| match tab.kind() {
+            crate::screen::Kind::Section(section) if section.target == Target::ThisSession => {
+                Some((key.tab_key(tab), section))
+            }
+            _ => None,
+        })
     }) else {
         return false;
     };
-    if !take_editor_keyboard(root, key, section, None, window, cx) {
-        let focus = root.pages.screen.tile(key, cx).focus.clone();
+    if !super::super::tabs::choose(root, &key, window, cx) {
+        return true;
+    }
+    if !take_editor_keyboard(root, &key, section, None, window, cx) {
+        let focus = root.pages.screen.tab(&key, cx).focus.clone();
         window.focus(&focus, cx);
     }
     true
@@ -1331,9 +1368,14 @@ pub(in crate::gui::pages::screen) fn save_key(
     cx: &mut Context<SplatRoot>,
 ) -> bool {
     for (key, tile) in tiles {
-        let crate::screen::Kind::Section(section) = &tile.kind else {
+        let Some(selected) = super::super::selected(root, key, tile) else {
             continue;
         };
+        let tab = selected.tab();
+        let crate::screen::Kind::Section(section) = tab.kind() else {
+            continue;
+        };
+        let key = key.tab_key(tab);
         let Source::Draft { draft, .. } = source(root, &section.target) else {
             continue;
         };
@@ -1341,7 +1383,7 @@ pub(in crate::gui::pages::screen) fn save_key(
         let focused = root
             .pages
             .screen
-            .tile_if(key)
+            .tab_if(&key)
             .and_then(|state| state.kind.section.editor.as_ref()?.get(&now))
             .is_some_and(|handle| handle.focused(window, cx));
         if focused {
@@ -1356,7 +1398,7 @@ pub(in crate::gui::pages::screen) fn save_key(
 /// keyboard goes to its words.
 pub(super) fn key(
     root: &mut SplatRoot,
-    held: &TileKey,
+    held: &TabKey,
     section: &Section,
     key: &str,
     own: bool,
@@ -1380,6 +1422,7 @@ enum On {
 /// A section tile's settings in progress (`tiles::Draft::Section`): this session's note or a
 /// note by its path, and the heading, chosen from the note's headings or typed. The form edits
 /// only this; `Save` writes the kind it makes (`Settings::kind`).
+#[derive(Clone)]
 pub(crate) struct Settings {
     on: On,
     /// The note's path, kept while `This session` is chosen, so a change of mind keeps it.
@@ -1411,7 +1454,7 @@ struct NoteHeadings {
 }
 
 impl Settings {
-    pub(super) fn of(section: &Section) -> Self {
+    pub(in crate::gui::pages::screen) fn of(section: &Section) -> Self {
         let (on, path) = match &section.target {
             Target::ThisSession => (On::ThisSession, String::new()),
             Target::Note(path) => (On::Note, path.clone()),
@@ -1424,7 +1467,7 @@ impl Settings {
     }
 
     /// The kind to write, or why `Save` waits.
-    pub(super) fn kind(&self) -> Result<crate::screen::Kind, &'static str> {
+    pub(in crate::gui::pages::screen) fn settings(&self) -> Result<Section, &'static str> {
         let heading = self.heading.trim();
         if heading.is_empty() {
             return Err("Choose or type a heading.");
@@ -1434,18 +1477,10 @@ impl Settings {
             On::Note if self.path.trim().is_empty() => return Err("Type the note’s path."),
             On::Note => Target::Note(self.path.trim().to_owned()),
         };
-        Ok(crate::screen::Kind::Section(Section {
+        Ok(Section {
             target,
             heading: heading.to_owned(),
-        }))
-    }
-}
-
-/// The section settings open in the page's dialog, for the form to draw.
-fn settings(root: &SplatRoot) -> Option<&Settings> {
-    match super::super::settings::draft(root)? {
-        super::Draft::Section(settings) => Some(settings),
-        super::Draft::QuickActions(_) => None,
+        })
     }
 }
 
@@ -1496,9 +1531,9 @@ fn offered(root: &mut SplatRoot, target: Target) -> NoteHeadings {
 /// in one field.
 pub(super) fn settings_form(
     root: &mut SplatRoot,
+    settings: &Settings,
     cx: &mut Context<SplatRoot>,
 ) -> Option<gpui::AnyElement> {
-    let settings = settings(root)?;
     let (on, path, heading) = (settings.on, settings.path.clone(), settings.heading.clone());
     let target = match on {
         On::ThisSession => Some(Target::ThisSession),
@@ -1516,11 +1551,15 @@ pub(super) fn settings_form(
             ["This session", "A note"],
             usize::from(on == On::Note),
         )
-        .on_select(super::super::settings::on_draft(cx, |draft, at: &usize| {
-            if let super::Draft::Section(settings) = draft {
-                settings.on = if *at == 1 { On::Note } else { On::ThisSession };
-            }
-        })),
+        .on_select(super::super::settings::on_draft(
+            root,
+            cx,
+            |draft, at: &usize| {
+                if let super::super::settings::DraftMut::Section(settings) = draft {
+                    settings.on = if *at == 1 { On::Note } else { On::ThisSession };
+                }
+            },
+        )),
     ));
     if on == On::Note {
         let help: SharedString = found.as_ref().map_or_else(
@@ -1535,9 +1574,10 @@ pub(super) fn settings_form(
                 .name("Note")
                 .placeholder("Folder/Note.md")
                 .on_change(super::super::settings::on_draft(
+                    root,
                     cx,
                     |draft, words: &str| {
-                        if let super::Draft::Section(settings) = draft {
+                        if let super::super::settings::DraftMut::Section(settings) = draft {
                             words.clone_into(&mut settings.path);
                         }
                     },
@@ -1566,8 +1606,8 @@ pub(super) fn settings_form(
         let checked =
             crate::sessions::HeadingKey::of(&name) == crate::sessions::HeadingKey::of(&heading);
         choices = choices.item(kit::MenuItem::new(name.clone()).checked(checked).on_click(
-            super::super::settings::on_draft(cx, move |draft, _| {
-                if let super::Draft::Section(settings) = draft {
+            super::super::settings::on_draft(root, cx, move |draft, _| {
+                if let super::super::settings::DraftMut::Section(settings) = draft {
                     settings.heading.clone_from(&name);
                 }
             }),
@@ -1580,9 +1620,10 @@ pub(super) fn settings_form(
         kit::TextField::new("screen-section-heading", heading)
             .name("Heading")
             .on_change(super::super::settings::on_draft(
+                root,
                 cx,
                 |draft, words: &str| {
-                    if let super::Draft::Section(settings) = draft {
+                    if let super::super::settings::DraftMut::Section(settings) = draft {
                         words.clone_into(&mut settings.heading);
                     }
                 },

@@ -60,40 +60,35 @@ these files.
 
 The DM screen's grids and tiles are `DM screen.json` in the campaign's root, so a sync carries them to
 another computer. In Obsidian Sync, enable **other file types** to sync it. Splat does not need it: without
-it the DM screen is the built-in one (one grid, `Table`, with the party, the plan's fights and groups, and the
-fight), and Splat writes the
-file at your first arrange act.
+it the DM screen starts with one grid, `Table`, with Party, Fights and groups, What happened, and Lookup.
+Splat writes the file at the first saved change.
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "grids": [
     { "id": "table", "name": "Table", "tiles": [
-      { "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 3, "kind": "party" },
-      { "id": "fights-and-groups", "col": 4, "row": 0, "cols": 4, "rows": 4, "kind": "encounters" },
-      { "id": "fight", "col": 8, "row": 0, "cols": 3, "rows": 2, "kind": "run" }
+      { "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 3,
+        "tabs": [{ "id": "view", "kind": "party" }, { "id": "fight", "kind": "run" }] }
     ] }
   ]
 }
 ```
 
-- `version` is 1. A file of another version is not read.
-- Each grid has an `id`, a `name` and its `tiles`. The grid shown is kept on this computer, not in the file.
-- Each tile has an `id`, its place in whole cells (`col` from 0 to 11, `row` from 0, `cols` and `rows`), and
-  its `kind` (`party`, `encounters`, `run`, `quick-actions`, `due`) with that kind's settings as more fields. A
-  `quick-actions` tile has `actions`: the quick actions it shows, in order, each by its `tracker`, the
-  line `for` a tracker with `per`, its `label`, and what it `does`, in the note's own fields (`add`,
-  `set`, `changes`, `table`): `{ "tracker": "seals", "for": "Party", "label": "Take seal", "does": {
-  "add": 1 } }`. So two actions with one label are two references. A reference that names two equal
-  actions presses neither, and one whose action was removed or changed shows it as missing. An
-  action that is no longer in play stays in the list. A list that does not read keeps the whole tile,
-  which shows `This tile needs a newer Splat.` A kind this Splat does not know keeps
-  all its fields and shows `This tile needs a newer Splat.`
-- A place outside the 12 columns is brought inside them, a span below its kind's least grows to it, and a
-  tile on another tile's cell moves down to the first free rows. Splat writes none of this until your next
-  arrange act.
-- A file that does not parse stops only the DM screen, which names the line. A sync conflict's copy under
-  another name is not read.
+- Each grid has an `id`, a `name` and its `tiles`. Each tile has an `id`, a place in whole cells
+  (`col` from 0 to 11, `row` from 0, `cols` and `rows`), and its `tabs` in order.
+- Each tab has an `id` within its tile and a `kind` with its settings. A pinned entry has
+  `"kind": "entry"` and a `pin` with its `entry` reference and `name`. A `quick-actions` tab keeps
+  its ordered `actions` with the same tracker references as the notes. A tab with an unknown kind
+  or unreadable settings keeps its fields and shows the fault in its place.
+- The active grid and active tabs are kept on this computer. A tile has the minimum span needed
+  by every view it holds and the tab strip. On load, Splat brings places inside the columns,
+  grows short spans to the minimum, and moves overlapping tiles down to free rows.
+- When a campaign opens, Splat converts version 1 with a checked write. Each old kind becomes
+  one tab. Entries become one tab per pin in order, and the remembered pin follows its new ID.
+  A version 1 edit that arrives while the campaign is open advances on the next successful write.
+- A file that does not parse stops only the DM screen, which names the line. A sync conflict's
+  copy under another name is ignored.
 
 ## Timeline
 

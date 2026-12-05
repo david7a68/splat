@@ -1,7 +1,7 @@
 //! What the DM screen page shows: one value, made by one function ([`DmScreen::view`]), that
 //! drawing matches on and the keys take. A grid's tile is named for the window's own state
 //! (focus, scroll) by a [`TileKey`], which only the shown grid makes.
-use super::{DmScreen, Grid, GridId, Kept, Tile, TileId, Unreadable};
+use super::{DmScreen, Grid, GridId, Kept, Tab, TabId, Tile, TileId, Unreadable};
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
@@ -27,6 +27,57 @@ impl TileKey {
     /// The DM screen file this tile is in.
     pub fn file(&self) -> &Path {
         &self.file
+    }
+}
+
+/// A tab in one tile. A stale key can only find the same identity.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct TabKey {
+    tile: TileKey,
+    tab: TabId,
+}
+
+impl TabKey {
+    pub fn tile_key(&self) -> &TileKey {
+        &self.tile
+    }
+    pub fn tab(&self) -> &TabId {
+        &self.tab
+    }
+    pub fn grid(&self) -> &GridId {
+        self.tile.grid()
+    }
+    pub fn tile(&self) -> &TileId {
+        self.tile.tile()
+    }
+    pub fn file(&self) -> &Path {
+        self.tile.file()
+    }
+
+    pub fn local_name(&self) -> String {
+        format!(
+            "{}:{}-{}",
+            self.tile().0.len(),
+            self.tile().0,
+            self.tab.as_str()
+        )
+    }
+
+    pub fn element_name(&self) -> String {
+        format!("{}-{}", self.grid().0, self.local_name())
+    }
+}
+
+impl TileKey {
+    pub(super) fn with_tab(&self, tab: TabId) -> TabKey {
+        TabKey {
+            tile: self.clone(),
+            tab,
+        }
+    }
+
+    pub fn tab_key(&self, tab: &Tab) -> TabKey {
+        self.with_tab(tab.id().clone())
     }
 }
 
@@ -110,6 +161,16 @@ impl ShownGrid {
         self.grid.tile(id).map(|tile| self.key(tile))
     }
 
+    pub fn lookup_tab(&self) -> Option<TabKey> {
+        self.grid.tiles().iter().find_map(|tile| {
+            tile.tabs()
+                .as_slice()
+                .iter()
+                .find(|tab| tab.kind().is_lookup())
+                .map(|tab| self.key(tile).tab_key(tab))
+        })
+    }
+
     /// The grid's tiles in reading order, each with its key.
     pub fn tiles(&self) -> Vec<(TileKey, &Tile)> {
         self.grid
@@ -150,6 +211,10 @@ impl DmScreen {
     /// Whether `key` still names a tile of this DM screen.
     pub fn holds(&self, key: &TileKey) -> bool {
         self.tile(key).is_some()
+    }
+
+    pub fn tab(&self, key: &TabKey) -> Option<&Tab> {
+        self.tile(key.tile_key())?.tabs().get(key.tab())
     }
 
     /// The tile `key` names, while this DM screen still has it.

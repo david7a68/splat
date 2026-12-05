@@ -4,7 +4,7 @@
 //! Splat.` and keeps its JSON (`screen::Unknown`).
 use super::tile::{Body, Room, View};
 use crate::gui::SplatRoot;
-use crate::screen::{Kind, Tile, TileKey};
+use crate::screen::{Kind, TabKey};
 use gpui::{Context, Window};
 
 mod due;
@@ -12,16 +12,16 @@ mod encounters;
 pub(super) mod entries;
 pub(super) mod lookup;
 mod party;
-mod quick;
+pub(super) mod quick;
 mod run;
-mod section;
+pub(super) mod section;
 #[cfg(test)]
 pub(crate) mod test_rows;
 
 #[cfg(test)]
 pub(super) use section::editor_of;
 pub(crate) use section::{Composing, Offered, composing, session_editor};
-pub(super) use section::{save_key, take_keyboard};
+pub(super) use section::{composing_in, save_key, take_keyboard};
 
 #[cfg(test)]
 pub(crate) use due::NOTHING_DUE;
@@ -40,61 +40,6 @@ pub(crate) struct Kept {
     pub(crate) due: due::Kept,
     pub(crate) encounters: encounters::Kept,
     pub(crate) section: section::Kept,
-    /// The entry tile's tabs' scroll, its Reader's scroll place and its `+` search.
-    pub(crate) entries: entries::Kept,
-}
-
-impl Kept {
-    /// The tile left the screen (`screen::tiles_hidden`: another grid, Arrange, another page):
-    /// what lives only while a kind's view shows ends with it. Each kind is named here, so a new
-    /// one decides. A section tile keeps nothing of that kind: its editor and scroll place stay
-    /// for the grid, and its `/` menu is the Sessions note's, which ends in its owner.
-    pub(crate) fn hidden(&mut self) {
-        // The quick-action and Due tiles keep only caches by revision.
-        let Self {
-            party: _,
-            quick: _,
-            due: _,
-            encounters: _,
-            section: _,
-            entries,
-        } = self;
-        entries.hidden();
-    }
-}
-
-/// A kind's settings in progress, kept by the page while its settings dialog is open
-/// (`super::settings`): one variant for each kind that has settings, holding its own module's
-/// draft type. A kind with no variant has no settings, and its tile has no `Settings`.
-pub(crate) enum Draft {
-    QuickActions(quick::Draft),
-    Section(section::Settings),
-}
-
-impl Draft {
-    /// A draft of `kind`'s settings as they are now, or `None` for a kind with none.
-    pub(super) fn of(kind: &Kind) -> Option<Self> {
-        match kind {
-            Kind::QuickActions(quick) => Some(Self::QuickActions(quick::Draft::of(quick))),
-            Kind::Section(section) => Some(Self::Section(section::Settings::of(section))),
-            Kind::Party
-            | Kind::Encounters
-            | Kind::Run
-            | Kind::Due
-            | Kind::Lookup
-            | Kind::Entries(_)
-            | Kind::Unknown(_) => None,
-        }
-    }
-
-    /// The kind with the draft's settings, to write (`Arrange::Settings`), or why `Save` waits
-    /// (a heading not chosen yet).
-    pub(super) fn kind(&self) -> Result<Kind, &'static str> {
-        match self {
-            Self::QuickActions(draft) => Ok(draft.kind()),
-            Self::Section(settings) => settings.kind(),
-        }
-    }
 }
 
 /// The form of the settings draft open (`super::settings::draft`): its fields edit that draft
@@ -106,8 +51,11 @@ pub(super) fn settings_form(
     cx: &mut Context<SplatRoot>,
 ) -> Option<gpui::AnyElement> {
     match super::settings::draft(root)? {
-        Draft::QuickActions(draft) => Some(quick::form(root, draft, cx)),
-        Draft::Section(_) => section::settings_form(root, cx),
+        super::settings::DraftRef::QuickActions(draft) => Some(quick::form(root, draft, cx)),
+        super::settings::DraftRef::Section(settings) => {
+            let settings = settings.clone();
+            section::settings_form(root, &settings, cx)
+        }
     }
 }
 
@@ -116,13 +64,13 @@ pub(super) fn settings_form(
 /// and its note's draft answers in the note.
 pub(super) fn footer<'f>(
     root: &mut SplatRoot,
-    key: &crate::screen::TileKey,
-    tile: &Tile,
+    key: &crate::screen::TabKey,
+    kind: &Kind,
     frame: &'f crate::design::outcome::PaneFrame,
     lines: &mut super::tile::TileMessages<'f>,
     cx: &mut Context<SplatRoot>,
 ) {
-    match &tile.kind {
+    match kind {
         Kind::Encounters => encounters::footer(root, frame, lines),
         Kind::QuickActions(quick) if !quick.is_empty() => {
             let owns = quick::owns_newest(root, quick, key, cx);
@@ -142,17 +90,17 @@ pub(super) fn footer<'f>(
         | Kind::Run
         | Kind::Section(_)
         | Kind::Lookup
-        | Kind::Entries(_)
+        | Kind::Entry(_)
         | Kind::Unknown(_) => {}
     }
 }
 
 /// The view of tile `key` as the trackers name it: a press in the tile is asked in it, and only
 /// the tile shows why that act recorded nothing (`trackers::view::reason`).
-fn asked_in(key: &TileKey) -> crate::trackers::view::AskedIn {
+fn asked_in(key: &TabKey) -> crate::trackers::view::AskedIn {
     crate::trackers::view::AskedIn::Tile {
         grid: key.grid().0.clone(),
-        tile: key.tile().0.clone(),
+        tile: key.local_name(),
     }
 }
 
@@ -163,7 +111,7 @@ fn asked_in(key: &TileKey) -> crate::trackers::view::AskedIn {
 /// comes back to the trackers by its ticket.
 fn trackers_footer<'f>(
     root: &SplatRoot,
-    key: &TileKey,
+    key: &TabKey,
     frame: &'f crate::design::outcome::PaneFrame,
     lines: &mut super::tile::TileMessages<'f>,
     owns: bool,
@@ -198,12 +146,12 @@ fn trackers_fault(trackers: &crate::trackers::Trackers) -> Option<gpui::SharedSt
 /// line it was made on (a press with none does nothing).
 pub(super) fn press(
     root: &mut SplatRoot,
-    key: &crate::screen::TileKey,
-    tile: &Tile,
+    key: &crate::screen::TabKey,
+    kind: &Kind,
     press: crate::design::outcome::Press<super::tile::TileAct>,
     _cx: &mut Context<SplatRoot>,
 ) {
-    match &tile.kind {
+    match kind {
         Kind::Encounters => encounters::press(root, key, press),
         Kind::QuickActions(_) | Kind::Due => {
             use crate::trackers::view::TrackerPress;
@@ -225,7 +173,7 @@ pub(super) fn press(
         | Kind::Run
         | Kind::Section(_)
         | Kind::Lookup
-        | Kind::Entries(_)
+        | Kind::Entry(_)
         | Kind::Unknown(_) => {}
     }
 }
@@ -233,20 +181,20 @@ pub(super) fn press(
 /// What `tile`'s kind shows in `room`.
 pub(super) fn view(
     root: &mut SplatRoot,
-    tile: &Tile,
+    kind: &Kind,
     room: &Room,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> View {
-    match &tile.kind {
+    match kind {
         Kind::Party => party::view(root, room, window, cx),
         Kind::Encounters => encounters::view(root, room, window, cx),
         Kind::Run => run::view(root, room, cx),
         Kind::QuickActions(quick) => quick::view(root, quick, room, window, cx),
         Kind::Due => due::view(root, room, window, cx),
-        Kind::Section(section) => section::view(root, tile, section, room, window, cx),
+        Kind::Section(section) => section::view(root, section, room, window, cx),
         Kind::Lookup => lookup::view(root, room, window, cx),
-        Kind::Entries(pins) => entries::view(root, pins, room, window, cx),
+        Kind::Entry(pin) => entries::view(root, pin, room, cx),
         #[cfg(test)]
         Kind::Unknown(unknown) if unknown.word() == Some(test_rows::WORD) => {
             test_rows::view(root, room, window, cx)
@@ -258,52 +206,29 @@ pub(super) fn view(
     }
 }
 
-/// Show the tab of `pin` in the entry tile `tile` (an Undo put it back).
-pub(super) fn show_tab(root: &mut SplatRoot, tile: &TileKey, pin: crate::screen::PinRef) {
-    entries::show_tab(root, tile, pin);
-}
-
-/// Escape for the kind's own while `held` holds the keyboard (an open search closes), before the
-/// shell's Escape closes a panel or a result (`SplatRoot::take_escape`). True when it took it.
-pub(super) fn take_escape(
-    root: &mut SplatRoot,
-    held: &TileKey,
-    tile: &Tile,
-    window: &mut Window,
-    cx: &mut gpui::App,
-) -> bool {
-    match &tile.kind {
-        Kind::Entries(_) => entries::take_escape(root, held, window, cx),
-        Kind::Party
-        | Kind::Encounters
-        | Kind::Run
-        | Kind::QuickActions(_)
-        | Kind::Due
-        | Kind::Section(_)
-        | Kind::Lookup
-        | Kind::Unknown(_) => false,
-    }
-}
-
 /// A key of the kind's own, as GPUI writes it (`ctrl-tab`, `alt-n`), while `tile` (named by
 /// `held`) holds the keyboard; `own` when the tile itself has
 /// it (not a row or a control in it, whose Enter is its own). Up and Down in rows are the
 /// contract's (`tile::step_rows`). True when the kind took it.
 pub(super) fn key(
     root: &mut SplatRoot,
-    held: &TileKey,
-    tile: &Tile,
+    held: &TabKey,
+    kind: &Kind,
     key: &str,
     own: bool,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> bool {
-    match &tile.kind {
+    match kind {
         Kind::Run => run::key(root, key, own, cx),
         Kind::QuickActions(quick) => quick::key(root, held, quick, key, cx),
         Kind::Section(section) => section::key(root, held, section, key, own, window, cx),
-        Kind::Entries(_) => entries::key(root, held, key, cx),
         // Lookup's own controls take their keys.
-        Kind::Party | Kind::Encounters | Kind::Due | Kind::Lookup | Kind::Unknown(_) => false,
+        Kind::Party
+        | Kind::Encounters
+        | Kind::Due
+        | Kind::Lookup
+        | Kind::Entry(_)
+        | Kind::Unknown(_) => false,
     }
 }

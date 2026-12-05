@@ -355,7 +355,7 @@ fn over(drag: &Dragging, cell: Cell, screen: &DmScreen) -> Place {
             i64::from(cell.row) - i64::from(drag.grab.1),
             i64::from(span.cols),
             i64::from(span.rows),
-            drag.held.was().kind.spec().least,
+            drag.held.was().tabs().least(),
         )
     }
 }

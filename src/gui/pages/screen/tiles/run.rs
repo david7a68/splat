@@ -63,9 +63,12 @@ pub(super) fn view(root: &mut SplatRoot, room: &Room, cx: &mut Context<SplatRoot
         "Open the fight",
     )
     .hint("Open the fight (Enter)")
-    .on_click(super::super::tile::on(&room.key, cx, |root, _, _, cx| {
-        root.show_page(crate::Page::Run, cx)
-    }));
+    .on_click(super::super::tile::on(
+        root,
+        &room.key,
+        cx,
+        |root, _, _, cx| root.show_page(crate::Page::Run, cx),
+    ));
     View {
         actions: vec![open.into_any_element()],
         warning: None,

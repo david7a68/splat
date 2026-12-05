@@ -10,7 +10,7 @@
 //! - `keys`: F6, Shift+F6, Alt+1 to Alt+9, Ctrl+PageUp and Ctrl+PageDown, Ctrl+1 to Ctrl+9.
 use crate::gui::theme::{self, L, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
-use crate::screen::{self, ShownGrid, TileKey, View};
+use crate::screen::{self, ShownGrid, TabId, TabKey, Tile, TileKey, View};
 use gpui::{
     AnyElement, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Pixels,
     ScrollHandle, Styled, UniformListScrollHandle, Window, div, px,
@@ -24,6 +24,7 @@ mod keys;
 pub(crate) use keys::{key_down, notes_key, save_key};
 pub(crate) use tiles::session_editor;
 mod settings;
+mod tabs;
 mod tile;
 mod tiles;
 pub(crate) use tiles::lookup::take_keyboard as lookup_take_keyboard;
@@ -31,16 +32,19 @@ pub(crate) use tiles::lookup::take_keyboard as lookup_take_keyboard;
 #[cfg(test)]
 mod tests;
 
-/// A tile's own window state: its keyboard focus, its body's scroll place, its rows' scroll and
-/// their keyboard focus (the chosen row is the row with the keyboard; `tile::rows`), the widths
-/// of its footer's Undos, and what its kind keeps from frame to frame. A change of grid keeps it.
+/// Frame and strip state, keyed by the box on the grid.
 pub(crate) struct TileState {
+    pub(crate) focus: FocusHandle,
+    pub(crate) undo_widths: crate::gui::kit::messages::UndoWidths,
+    tabs: tabs::State,
+    presented: Option<tabs::Presentation>,
+}
+
+pub(crate) struct TabState {
     pub(crate) focus: FocusHandle,
     pub(crate) body: ScrollHandle,
     pub(crate) rows: UniformListScrollHandle,
     pub(crate) row_focus: tile::RowFocus,
-    /// The widths its footer's Undo labels read (`kit::messages::UndoWidths`).
-    pub(crate) undo_widths: crate::gui::kit::messages::UndoWidths,
     pub(crate) kind: tiles::Kept,
 }
 
@@ -52,6 +56,7 @@ pub(crate) struct Loaded {
     /// The revision of the read it was matched to.
     seen: Option<crate::design::memo::Revision>,
     tiles: HashMap<TileKey, TileState>,
+    tabs: HashMap<TabKey, TabState>,
 }
 
 /// This area's GPUI-only state, kept in `root.pages.screen`. The page has no keyboard of its
@@ -93,7 +98,7 @@ pub(crate) enum Form {
 impl screen::ArrangeForm for Form {
     fn grid(&self) -> Option<&screen::GridId> {
         match self {
-            Self::Settings(open) => open.draft.target().map(TileKey::grid),
+            Self::Settings(open) => open.target().map(TabKey::grid),
             Self::Rename(open) => open.pending.target().map(screen::GridKey::grid),
         }
     }
@@ -130,7 +135,13 @@ impl State {
                     .filter(|key| !screen.holds(key))
                     .cloned()
                     .collect();
-                Some(Left::Tiles(gone))
+                let tabs = loaded
+                    .tabs
+                    .keys()
+                    .filter(|key| screen.tab(key).is_none())
+                    .cloned()
+                    .collect();
+                Some(Left::Removed { tiles: gone, tabs })
             }
             loaded => {
                 let left = loaded.is_some().then_some(Left::All);
@@ -138,8 +149,12 @@ impl State {
                     file,
                     seen: Some(revision),
                     tiles: HashMap::new(),
+                    tabs: HashMap::new(),
                 });
-                Some(left.unwrap_or(Left::Tiles(Vec::new())))
+                Some(left.unwrap_or(Left::Removed {
+                    tiles: Vec::new(),
+                    tabs: Vec::new(),
+                }))
             }
         }
     }
@@ -155,6 +170,7 @@ impl State {
                 file: key.file().to_path_buf(),
                 seen: None,
                 tiles: HashMap::new(),
+                tabs: HashMap::new(),
             });
         }
         let loaded = self.loaded.as_mut().expect("made above");
@@ -163,33 +179,52 @@ impl State {
             .entry(key.clone())
             .or_insert_with(|| TileState {
                 focus: cx.focus_handle(),
+                undo_widths: crate::gui::kit::messages::UndoWidths::default(),
+                tabs: tabs::State::default(),
+                presented: None,
+            })
+    }
+
+    pub(crate) fn tab(&mut self, key: &TabKey, cx: &mut gpui::App) -> &mut TabState {
+        let focus = self.tile(key.tile_key(), cx).focus.clone();
+        self.loaded
+            .as_mut()
+            .expect("tile loaded")
+            .tabs
+            .entry(key.clone())
+            .or_insert_with(|| TabState {
+                focus,
                 body: ScrollHandle::new(),
                 rows: UniformListScrollHandle::new(),
                 row_focus: tile::RowFocus::default(),
-                undo_widths: crate::gui::kit::messages::UndoWidths::default(),
                 kind: tiles::Kept::default(),
             })
     }
 
-    /// Tiles left the screen: each one's view state that lives only while it shows ends; a tile
-    /// the file no longer holds loses all of its state.
+    pub(crate) fn tab_if(&self, key: &TabKey) -> Option<&TabState> {
+        self.loaded.as_ref()?.tabs.get(key)
+    }
+
     fn tiles_hidden(&mut self, left: &Left) {
         let Some(loaded) = self.loaded.as_mut() else {
             return;
         };
         for (key, tile) in &mut loaded.tiles {
-            if left.holds(key) {
-                tile.kind.hidden();
+            if left.holds_tile(key) {
+                tile.presented = None;
+                tile.tabs.hidden();
             }
         }
-        if let Left::Tiles(gone) = left {
-            for key in gone {
+        if let Left::Removed { tiles, tabs } = left {
+            for key in tiles {
                 loaded.tiles.remove(key);
+            }
+            for key in tabs {
+                loaded.tabs.remove(key);
             }
         }
     }
 
-    /// The state of the tile `key` names, when it has shown.
     pub(crate) fn tile_if(&self, key: &TileKey) -> Option<&TileState> {
         self.loaded.as_ref()?.tiles.get(key)
     }
@@ -288,26 +323,25 @@ pub(super) fn show_grid(root: &mut SplatRoot, campaign: uuid::Uuid, grid: &scree
 pub(crate) enum Left {
     /// Every tile: another grid shows, Arrange begins, another page or campaign shows.
     All,
-    /// These tiles, which a read of the file no longer holds (a sync, an edit by hand).
-    Tiles(Vec<TileKey>),
+    /// The file no longer holds these objects.
+    Removed {
+        tiles: Vec<TileKey>,
+        tabs: Vec<TabKey>,
+    },
 }
 
 impl Left {
-    /// Whether tile `key` leaves.
-    pub(crate) fn holds(&self, key: &TileKey) -> bool {
+    fn holds_tile(&self, key: &TileKey) -> bool {
         match self {
             Self::All => true,
-            Self::Tiles(gone) => gone.contains(key),
+            Self::Removed { tiles, .. } => tiles.contains(key),
         }
     }
 
-    /// Whether the tile with these grid and tile ids leaves (a view the trackers name by them).
-    pub(crate) fn holds_named(&self, grid: &str, tile: &str) -> bool {
+    fn holds_tab(&self, key: &TabKey) -> bool {
         match self {
             Self::All => true,
-            Self::Tiles(gone) => gone
-                .iter()
-                .any(|key| key.grid().0 == grid && key.tile().0 == tile),
+            Self::Removed { tabs, .. } => tabs.contains(key),
         }
     }
 }
@@ -323,14 +357,90 @@ impl Left {
 /// section tile's editor, caret and scroll place stay while the file holds the tile: they are
 /// the grid's.
 pub(crate) fn tiles_hidden(root: &mut SplatRoot, left: &Left) {
-    if matches!(left, Left::Tiles(gone) if gone.is_empty()) {
+    if matches!(left, Left::Removed { tiles, tabs } if tiles.is_empty() && tabs.is_empty()) {
         return;
     }
+    if let Left::Removed { tabs, .. } = left {
+        for key in tabs {
+            root.app.screen.end_tab_refusal(key);
+        }
+    }
     root.pages.screen.tiles_hidden(left);
-    crate::gui::pages::sessions::tiles_hidden(root, &|key| left.holds(key));
+    crate::gui::pages::sessions::tiles_hidden(root, &|key| left.holds_tab(key));
+    root.app.trackers.tiles_hidden(&|grid, tab| match left {
+        Left::All => true,
+        Left::Removed { tabs, .. } => tabs
+            .iter()
+            .any(|key| key.grid().0 == grid && key.local_name() == tab),
+    });
+}
+
+fn tab_hidden(root: &mut SplatRoot, key: &TabKey) {
+    crate::gui::pages::sessions::tiles_hidden(root, &|from| from == key);
     root.app
         .trackers
-        .tiles_hidden(&|grid, tile| left.holds_named(grid, tile));
+        .tiles_hidden(&|grid, tab| grid == key.grid().0 && tab == key.local_name());
+    root.app.screen.end_tab_refusal(key);
+}
+
+fn selected<'a>(
+    root: &SplatRoot,
+    key: &TileKey,
+    tile: &'a Tile,
+) -> Option<screen::SelectedTab<'a>> {
+    let preferred = root
+        .app
+        .campaigns
+        .active_id()
+        .and_then(|campaign| root.app.screen_kept.tab(campaign, key.grid(), key.tile()));
+    tile.tabs().selected(preferred)
+}
+
+fn current_tab(root: &SplatRoot, key: &TileKey) -> Option<TabKey> {
+    let tile = root.app.screen.tile(key)?;
+    Some(key.tab_key(selected(root, key, tile)?.tab()))
+}
+
+fn select_tab(
+    root: &mut SplatRoot,
+    key: &TileKey,
+    preferred: Option<TabId>,
+    window: &Window,
+    cx: &gpui::App,
+) {
+    let Some(campaign) = root.app.campaigns.active_id() else {
+        return;
+    };
+    let old = root
+        .pages
+        .screen
+        .loaded
+        .as_mut()
+        .and_then(|loaded| loaded.tiles.get_mut(key))
+        .and_then(|state| {
+            state.tabs.hidden();
+            state.presented.take()
+        });
+    if let Some(old) = old {
+        tab_hidden(root, old.key());
+    }
+    root.app
+        .screen_kept
+        .select_tab(campaign, key.grid(), key.tile(), preferred);
+    root.place_lookup(window, cx);
+}
+
+fn tab_changed<E>(
+    root: &mut SplatRoot,
+    result: Result<screen::Committed, E>,
+    window: &Window,
+    cx: &gpui::App,
+) -> bool {
+    let Ok(screen::Committed::TabsChanged(change)) = result else {
+        return false;
+    };
+    select_tab(root, &change.tile, change.preferred, window, cx);
+    true
 }
 
 /// The width the grid lays out in: the page less the scroll bar's lane, and the grid's gap
@@ -365,10 +475,20 @@ pub(crate) fn stacked(width: Pixels) -> bool {
 
 /// The Undo a footer line's press names (the page's footer or a tile's): the bytes go back,
 /// and the screen shows again what the act's Undo names (a closed tab comes back shown).
-pub(super) fn undo(root: &mut SplatRoot, ticket: crate::design::results::Ticket) {
+pub(super) fn undo(
+    root: &mut SplatRoot,
+    ticket: crate::design::results::Ticket,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) {
+    if let Some(tab) = root.app.screen.undo_tab(&ticket)
+        && !tabs::can_leave(root, tab.tile_key(), window, cx)
+    {
+        return;
+    }
     match root.app.screen.undo(ticket) {
-        screen::Undone::PutBack(screen::Shows::Tab { tile, pin }) => {
-            tiles::show_tab(root, &tile, pin);
+        screen::Undone::PutBack(screen::Shows::Tab(tab)) => {
+            select_tab(root, tab.tile_key(), Some(tab.tab().clone()), window, cx);
         }
         screen::Undone::PutBack(screen::Shows::Nothing)
         | screen::Undone::NothingPutBack
@@ -391,7 +511,7 @@ pub(crate) fn take_escape(root: &mut SplatRoot, window: &mut Window, cx: &mut gp
     shown
         .tiles()
         .into_iter()
-        .any(|(key, tile)| tiles::take_escape(root, &key, tile, window, cx))
+        .any(|(key, _)| tiles::entries::take_escape(root, &key, window, cx))
 }
 
 /// What the page leaves Lookup now (`SplatRoot::place_lookup`): the grid drawn has the Lookup
@@ -404,15 +524,21 @@ pub(crate) fn lookup_host(
     cx: &gpui::App,
 ) -> crate::lookup::Host {
     use crate::lookup::Host;
-    if root.app.page != crate::Page::Screen
-        || !matches!(view(root), Some(View::Grid(shown)) if shown.grid.has_lookup())
-    {
+    if root.app.page != crate::Page::Screen {
         return Host::Free;
     }
+    let Some(View::Grid(shown)) = view(root) else {
+        return Host::Free;
+    };
+    let Some(lookup) = shown.lookup_tab() else {
+        return Host::Free;
+    };
     if mode(root, window, cx).arranging() {
         Host::Arranged
-    } else {
+    } else if current_tab(root, lookup.tile_key()).as_ref() == Some(&lookup) {
         Host::Tile
+    } else {
+        Host::Free
     }
 }
 
@@ -579,12 +705,12 @@ fn footer(root: &SplatRoot, tiles: Footed, cx: &mut Context<SplatRoot>) -> Optio
         "screen-footer".to_owned(),
         lines,
         cx.listener(
-            |root, pressed: &kit::messages::Pressed<screen::FooterAct>, _, cx| {
+            |root, pressed: &kit::messages::Pressed<screen::FooterAct>, window, cx| {
                 if let Some(press) = pressed.take()
                     && let Some(ticket) = press.ticket
                 {
                     match press.id {
-                        screen::FooterAct::Undo => undo(root, ticket),
+                        screen::FooterAct::Undo => undo(root, ticket, window, cx),
                     }
                     cx.notify();
                 }
@@ -645,8 +771,9 @@ fn grid(
     }
     let mut tiles = Vec::with_capacity(laid.len());
     let mut footed = Footed::default();
+    let has_lookup = shown.grid.has_lookup();
     for (number, ((key, tile), rect)) in laid.into_iter().enumerate() {
-        let drawn = tile::render(root, key, tile, rect, number + 1, window, cx);
+        let drawn = tile::render(root, key, tile, rect, (number + 1, has_lookup), window, cx);
         footed.drawn.push(key.clone());
         footed.to_page.extend(drawn.to_page);
         tiles.push(

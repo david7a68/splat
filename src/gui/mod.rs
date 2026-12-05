@@ -482,11 +482,9 @@ impl SplatRoot {
     /// the keyboard with its search selected (in Play; in Arrange nothing happens); else the
     /// side panel opens or closes.
     pub(crate) fn lookup_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.place_lookup(window, cx);
-        match self.app.lookup.place() {
-            crate::lookup::Place::Tile => pages::screen::lookup_take_keyboard(self, window, cx),
-            crate::lookup::Place::Panel | crate::lookup::Place::Closed => self.app.toggle_lookup(),
-            crate::lookup::Place::Arranged => {}
+        if !pages::screen::lookup_take_keyboard(self, window, cx) {
+            self.place_lookup(window, cx);
+            self.app.toggle_lookup();
         }
         cx.notify();
     }
