@@ -83,11 +83,9 @@ fn find_repair_problem(path: &str, text: &str) -> (Option<String>, Option<usize>
     }
     (Some(problem), None)
 }
-/// Recover an identity even when another front-matter line cannot be parsed.
+/// The id a file names, also when another property cannot be read (`content::file_id`).
 pub fn note_id(text: &str) -> Option<Uuid> {
-    Uuid::parse_str(&note_property(text, "splat_id:")?)
-        .ok()
-        .filter(|id| !id.is_nil())
+    content::file_id(text).named()
 }
 
 fn note_property(text: &str, property: &str) -> Option<String> {

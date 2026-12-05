@@ -317,12 +317,64 @@ fn front(text: &str) -> Result<Front<'_>, String> {
     Ok(Front { text, fields, end })
 }
 
-/// The ID in a note's properties, as `Entry::parse` reads it (with or without hyphens, in any
-/// case). A note that does not load can still have one. Words below the properties never count:
-/// no caller searches a file's text for an id's words.
-pub fn note_id(text: &str) -> Option<Uuid> {
-    let fields = front(text).ok()?.fields;
-    Uuid::parse_str(string(&fields, "splat_id").ok()?).ok()
+/// The id a file names in its properties (`file_id`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileId {
+    /// The properties read whole and name this id.
+    Id(Uuid),
+    /// The file has no properties, or they name no `splat_id`.
+    NoId,
+    /// The properties do not read whole. The id their `splat_id` line names, when it names one:
+    /// another broken property does not hide it.
+    Unreadable(Option<Uuid>),
+}
+
+impl FileId {
+    /// The id the file names, also when another property is broken: whose file it is.
+    pub fn named(self) -> Option<Uuid> {
+        match self {
+            Self::Id(id) | Self::Unreadable(Some(id)) => Some(id),
+            Self::NoId | Self::Unreadable(None) => None,
+        }
+    }
+
+    /// The id, only when the properties read whole. A write that replaces a note's bytes asks
+    /// this: bytes whose id cannot be read give no write.
+    pub fn whole(self) -> Option<Uuid> {
+        match self {
+            Self::Id(id) => Some(id),
+            Self::NoId | Self::Unreadable(_) => None,
+        }
+    }
+}
+
+/// The one reader of "the id this file names", for a note that loads and for one that does
+/// not: its properties as `Entry::parse` reads them, else line by line. The id may have hyphens
+/// or none, in any case. Words below the properties never count: no caller searches a file's
+/// text for an id's words.
+pub fn file_id(text: &str) -> FileId {
+    let id = |raw: &str| Uuid::parse_str(raw.trim()).ok().filter(|id| !id.is_nil());
+    if let Ok(front) = front(text) {
+        return match field(&front.fields, "splat_id") {
+            None => FileId::NoId,
+            Some(value) => value
+                .as_str()
+                .and_then(id)
+                .map_or(FileId::Unreadable(None), FileId::Id),
+        };
+    }
+    let mut lines = text.trim_start_matches('\u{feff}').lines();
+    if lines.next().map(str::trim) != Some("---") {
+        return FileId::NoId;
+    }
+    let named = lines
+        .take_while(|line| line.trim() != "---")
+        .find_map(|line| line.strip_prefix("splat_id:"))
+        .and_then(|raw| match serde_yaml_ng::from_str::<Value>(raw) {
+            Ok(Value::String(raw)) => id(&raw),
+            _ => None,
+        });
+    FileId::Unreadable(named)
 }
 
 /// A note that failed a check: why, and what Splat could still read of it (#973).
