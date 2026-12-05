@@ -825,8 +825,7 @@ impl MenuItem {
         });
         row = super::focus::tab_stop(row, &focus, super::focus::Ring::Border, window, cx);
         if enabled {
-            let hover = super::surface::row_hover(super::surface::current(cx));
-            row = row.cursor_pointer().hover(move |s| s.bg(hover));
+            row = row.cursor_pointer();
             if let Some(act) = act.clone() {
                 row = row.on_click(move |event, window, cx| act(event, window, cx));
             }
@@ -851,7 +850,11 @@ impl MenuItem {
                         .child(super::text(Type::Small, c.muted, words)),
                 )
             })
-            .child(target(row, self.label.clone()));
+            // Its hover is its layer's (`kit::surface`), chosen as the layer draws it.
+            .child(super::surface::hovered(
+                target(row, self.label.clone()),
+                enabled,
+            ));
         // Tests: the checked value the mark and the accessible state are made from, by the
         // item's words. The accessibility tree itself cannot be read in the headless window.
         let item = match checked {

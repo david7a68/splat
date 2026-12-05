@@ -10,8 +10,9 @@
 //! three passes.
 use crate::gui::theme::colors;
 use gpui::{
-    AnyElement, App, Bounds, Element, ElementId, Global, GlobalElementId, Hsla, InspectorElementId,
-    IntoElement, LayoutId, Pixels, Window,
+    AnyElement, App, Bounds, Div, Element, ElementId, Global, GlobalElementId, Hsla,
+    InspectorElementId, InteractiveElement, IntoElement, LayoutId, Pixels, Stateful, Styled,
+    Window,
 };
 
 /// The surface a row lies on.
@@ -31,6 +32,30 @@ pub fn row_hover(surface: Surface) -> Hsla {
     match surface {
         Surface::Page => colors().hover,
         Surface::Raised => colors().raised_hover,
+    }
+}
+
+/// `row` with the hover fill of the surface it lies on, chosen as GPUI draws it, inside its
+/// layer's frame: for a row built before its layer lays it out (a menu's item, a filter's fact
+/// row). With `hovers` false (a blocked row), no hover fill.
+pub fn hovered(row: Stateful<Div>, hovers: bool) -> Hovered {
+    Hovered { row, hovers }
+}
+
+/// See [`hovered`].
+#[derive(IntoElement)]
+pub struct Hovered {
+    row: Stateful<Div>,
+    hovers: bool,
+}
+
+impl gpui::RenderOnce for Hovered {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        if !self.hovers {
+            return self.row;
+        }
+        let fill = row_hover(current(cx));
+        self.row.hover(move |s| s.bg(fill))
     }
 }
 

@@ -465,7 +465,20 @@ fn the_switcher_changes_the_campaign() {
         hovered.center(),
         gpui::Modifiers::default(),
     );
-    shell.capture("gpui-switcher__01b-hovered-row__960x1080");
+    let path = shell.capture("gpui-switcher__01b-hovered-row__960x1080");
+    // The row's fill, beside its words, is `raised_hover` (the layer sets the surface).
+    let picture = image::open(&path).expect("the capture").to_rgba8();
+    let scale = picture.width() as f32 / f32::from(shell.size().width);
+    let fill = picture.get_pixel(
+        ((f32::from(hovered.right()) - 6.0) * scale) as u32,
+        (f32::from(hovered.center().y) * scale) as u32,
+    );
+    let want = gpui::Rgba::from(super::theme::colors().raised_hover);
+    let want = [want.r, want.g, want.b].map(|channel| (channel * 255.0).round() as i32);
+    assert!(
+        (0..3).all(|at| (i32::from(fill[at]) - want[at]).abs() <= 3),
+        "the hovered row on the raised layer is raised_hover: {fill:?}, not {want:?}"
+    );
     let row = |shell: &mut Shell, name: &str| {
         shell
             .bounds(name)

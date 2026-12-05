@@ -86,6 +86,22 @@ fn encounter_list() {
         "the ledger lists the new encounters"
     );
     let (run_walks, other_walks) = (walked().0 - before.0, walked().1 - before.1);
+    // The long ledger is a kept column: each control that Tab gives the keyboard comes whole
+    // into the window.
+    let height = shell.size().height;
+    let mut ledger = 0;
+    for _ in 0..40 {
+        shell.press("tab");
+        let (bounds, _) = crate::gui::kit::probe::focused().expect("a control has the keyboard");
+        if bounds.top() > px(120.0) {
+            ledger += 1;
+        }
+        assert!(
+            bounds.top() >= px(0.0) && bounds.bottom() <= height,
+            "the control with the keyboard is in the window: {bounds:?}"
+        );
+    }
+    assert!(ledger > 20, "Tab walked the ledger: {ledger} stops");
     let rows = encounters + runs;
     assert!(
         run_walks <= 6 * rows,
