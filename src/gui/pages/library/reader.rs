@@ -38,8 +38,12 @@ pub(super) fn pane(
             forms::new_entry(root, window, cx)
         };
         let lines = root.app.library.form_footer(&root.app.campaigns);
-        let mut pane = kit::Pane::new("library-form").flush().child(body);
-        for line in footer::render(lines, cx) {
+        let scope = footer::reader_scope();
+        let mut pane = kit::Pane::new("library-form")
+            .flush()
+            .scope(&scope)
+            .child(body);
+        for line in footer::render(&scope, lines, cx) {
             pane = pane.footer(line);
         }
         return pane.into_any_element();
@@ -53,7 +57,7 @@ pub(super) fn pane(
     let Some((view, lines)) = view else {
         return empty_reader(root, cx);
     };
-    let footer = footer::render(lines, cx);
+    let footer = footer::render(&footer::reader_scope(), lines, cx);
     entry(root, view, width, footer, index, window, cx)
 }
 
@@ -66,15 +70,17 @@ fn empty_reader(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement
         "Choose one from the list."
     };
     let lines = root.app.library.empty_reader_footer(&root.app.campaigns);
+    let scope = footer::reader_scope();
     let mut pane = kit::Pane::new("library-empty-reader")
         .flush()
+        .scope(&scope)
         .child(kit::empty_state(
             icons::LIBRARY,
             "No entry open",
             body,
             None::<AnyElement>,
         ));
-    for line in footer::render(lines, cx) {
+    for line in footer::render(&scope, lines, cx) {
         pane = pane.footer(line);
     }
     pane.into_any_element()
@@ -491,6 +497,7 @@ fn entry(
         format!("library-reader-{:?}-{}", view.key.0, view.key.1).into(),
     ))
     .flush()
+    .scope(&footer::reader_scope())
     .scroll(&root.pages.library.reader_scroll)
     .header(head)
     .children(choices)

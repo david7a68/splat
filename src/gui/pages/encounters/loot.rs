@@ -132,7 +132,9 @@ pub(super) fn list(
     let sources = sources(root);
     let lines = shown_lines(Some(&state), &owner, &stored);
     let stored = Arc::new(stored);
-    let mut list = div().flex().flex_col().gap(XS);
+    // The list is its own Undo scope: Ctrl+Z with the keyboard in it presses its removal's Undo.
+    let scope = kit::UndoScope::new(ElementId::Name(format!("loot:{key}").into()));
+    let mut list = scope.surface(div()).flex().flex_col().gap(XS);
     for at in 0..lines.len() {
         list = list.child(line_row(
             &key,
@@ -150,22 +152,26 @@ pub(super) fn list(
         let (key, owner, stored) = (key.clone(), owner.clone(), stored.clone());
         list = list.child(
             // A removal is a finished change: the success tone, as every finished change has.
-            kit::Message::new(kit::Tone::Success, words).small().action(
-                kit::Button::quiet(
-                    ElementId::Name(format!("loot-undo:{key}").into()),
-                    "Undo remove loot",
-                )
-                .icon(icons::UNDO)
-                .density(Density::Read)
-                .line_start()
-                .on_click(cx.listener(move |root: &mut SplatRoot, _, _, cx| {
-                    change(root, &key, &owner, &stored, |lines, state| {
-                        lines.insert(at.min(lines.len()), line.clone());
-                        state.removed = None;
+            kit::Message::new(kit::Tone::Success, words)
+                .small()
+                .action({
+                    let id = ElementId::Name(format!("loot-undo:{key}").into());
+                    let press = cx.listener(move |root: &mut SplatRoot, _: &(), _, cx| {
+                        change(root, &key, &owner, &stored, |lines, state| {
+                            lines.insert(at.min(lines.len()), line.clone());
+                            state.removed = None;
+                        });
+                        cx.notify();
                     });
-                    cx.notify();
-                })),
-            ),
+                    kit::Undo::new(
+                        &scope,
+                        None,
+                        kit::Button::quiet(id, "Undo remove loot")
+                            .density(Density::Read)
+                            .line_start(),
+                        move |window, cx| press(&(), window, cx),
+                    )
+                }),
         );
     }
     list.child(add_row(

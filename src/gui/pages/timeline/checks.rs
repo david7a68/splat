@@ -162,7 +162,9 @@ pub(crate) fn render_in(
     };
     let (word, dice) = logic::table_words(&view);
     let block = logic::block(&view);
-    let mut column = div().flex().flex_col().pb(L);
+    // The block is its own Undo scope: Ctrl+Z with the keyboard in it presses its result's Undo.
+    let scope = kit::UndoScope::new(part(host, id, "block"));
+    let mut column = scope.surface(div()).flex().flex_col().pb(L);
     // The label, then the table menu and the dice words.
     let mut menu = kit::MenuButton::new(
         part(host, id, "table"),
@@ -225,21 +227,23 @@ pub(crate) fn render_in(
     };
     if let Some(done) = done {
         let owner = id.to_owned();
-        column = column.child(
-            div().py(XS).child(
-                kit::Message::new(kit::Tone::Success, done.words.to_string()).action(
-                    // The short form shows (`Undo roll`), the whole form is its name (`Undo
-                    // roll 1 travel check`).
+        column = column.child(div().py(XS).child(
+            kit::Message::new(kit::Tone::Success, done.words.to_string()).action({
+                // The short form shows (`Undo roll`), the whole form is its name (`Undo
+                // roll 1 travel check`).
+                let press = cx.listener(move |root, _: &(), _, cx| {
+                    undo(root, host, &owner, cx);
+                });
+                kit::Undo::new(
+                    &scope,
+                    None,
                     kit::Button::quiet(part(host, id, "undo"), done.undo.short())
                         .name(done.undo.label())
-                        .icon(icons::UNDO)
-                        .density(Density::Read)
-                        .on_click(cx.listener(move |root, _, _, cx| {
-                            undo(root, host, &owner, cx);
-                        })),
-                ),
-            ),
-        );
+                        .density(Density::Read),
+                    move |window, cx| press(&(), window, cx),
+                )
+            }),
+        ));
     }
     // The label column: as wide as the widest name, and `S`.
     let names = block

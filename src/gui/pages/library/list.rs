@@ -622,8 +622,11 @@ pub(super) fn empty_scope(
                 .into_any_element()
         };
     let lines = root.app.library.form_footer(&root.app.campaigns);
-    let mut pane = kit::Pane::new("library-empty-scope").child(body);
-    for line in footer::render(lines, cx) {
+    let scope = kit::UndoScope::new("library-empty-scope");
+    let mut pane = kit::Pane::new("library-empty-scope")
+        .scope(&scope)
+        .child(body);
+    for line in footer::render(&scope, lines, cx) {
         pane = pane.footer(line);
     }
     div()

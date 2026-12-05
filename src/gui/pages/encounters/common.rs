@@ -45,11 +45,13 @@ pub(super) fn on_page(
 /// (`kit::messages::lines`); each press goes to `Encounters::footer_press` with its ticket.
 pub(super) fn footer(
     id: &'static str,
+    scope: &kit::UndoScope,
     lines: Vec<Line>,
     cx: &mut Context<SplatRoot>,
 ) -> Vec<AnyElement> {
     kit::messages::lines(
         id,
+        scope,
         lines,
         cx.listener(
             |root: &mut SplatRoot, pressed: &kit::messages::Pressed<FooterPress>, _, cx| {
