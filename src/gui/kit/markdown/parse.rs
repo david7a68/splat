@@ -3037,6 +3037,11 @@ mod tests {
         assert!(shown.contains("already shown"), "{shown}");
         // One level deeper than `DEPTH`, among other words, in a list, or with no chain: a
         // link, by the one link rule.
+        let last = [looped; crate::lookup::embed::DEPTH];
+        assert!(
+            embeds("![[Ferry]]", Some(&last)).starts_with("embed Ferry: "),
+            "the last level still shows"
+        );
         let deep = [me; crate::lookup::embed::DEPTH + 1];
         for (source, chain) in [
             ("![[Ferry]]", Some(&deep[..])),

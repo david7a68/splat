@@ -2094,6 +2094,11 @@ fn plain_note_folds_and_embeds() {
             !drawn(shell, code),
             "{host}: the callout closes with the bar"
         );
+        // World's reader leaves it open: Lookup's reader of the note starts as written.
+        if host == "World" {
+            shell.click(fold);
+            assert!(drawn(shell, code), "World: open again");
+        }
     }
     // The embed's `From` link opens the embedded note.
     shell.click("Ferry Landing");
