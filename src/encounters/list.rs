@@ -8,14 +8,14 @@ use std::path::Path;
 /// Why a Ready row's Start fight is blocked while its run is open (FJ7), and the link to it.
 pub const FIGHT_OPEN: &str = "This fight is open.";
 
-/// A Ready row's second line: its roster's words.
+/// A Ready row's second line: its roster's words. A roster whose rows are all on sides that
+/// count for neither has no words, and says so.
 pub(super) fn ready_detail(template: &Template) -> &str {
-    template
-        .summary
-        .as_ref()
-        .map(|roster| roster.words.as_str())
-        .filter(|words| !words.is_empty())
-        .unwrap_or("No participants yet")
+    match &template.summary {
+        Some(roster) if !roster.words.is_empty() => &roster.words,
+        Some(roster) if roster.participants > 0 => "No party or enemies: other sides only",
+        _ => "No participants yet",
+    }
 }
 
 /// FJ7: whether a Ready row's run is open, and the short reason its Start is blocked; the long
@@ -34,14 +34,8 @@ pub(super) fn ready_reason(
         Some(FIGHT_OPEN)
     } else if row.unfinished_run {
         Some("This fight is unfinished.")
-    } else if template
-        .summary
-        .as_ref()
-        .is_none_or(|roster| roster.words.is_empty())
-    {
-        Some("Add participants first.")
     } else {
-        None
+        template.start_blocked()
     };
     (open, reason)
 }
@@ -241,6 +235,7 @@ mod iter_2_c_tests {
                     members: vec![crate::difficulty::Member::new(1, "Wolf", false)],
                     ..Default::default()
                 },
+                1,
                 &Default::default(),
             )),
             difficulty: Default::default(),

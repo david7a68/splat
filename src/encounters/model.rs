@@ -544,18 +544,14 @@ fn ready_rows(
         .map(|(index, row)| {
             let template = row.template;
             let (open, short_reason) = list::ready_reason(runs, row, live);
-            let no_participants = template
-                .summary
-                .as_ref()
-                .is_none_or(|roster| roster.words.is_empty());
             let start_blocked = if row.unfinished_run {
                 Some(if open {
                     "This encounter has an open run. Go back to the run."
                 } else {
                     "This encounter has an unfinished run. Resume it in In progress."
                 })
-            } else if no_participants {
-                Some("Add participants first.")
+            } else if let Some(reason) = template.start_blocked() {
+                Some(reason)
             } else {
                 blocked
             };
@@ -693,11 +689,7 @@ fn history_view(
                         detail: until.note(list::history_detail(past, now)),
                         delete_blocked: here.then_some("Close this run before deleting its save."),
                         template: past.template.map(|template| {
-                            let start = blocked.or(template
-                                .summary
-                                .as_ref()
-                                .is_none_or(|roster| roster.words.is_empty())
-                                .then_some("Add participants first."));
+                            let start = blocked.or(template.start_blocked());
                             (template.path.clone(), start)
                         }),
                         read,

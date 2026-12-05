@@ -2217,7 +2217,8 @@ encounter back. In the editor, a muted line below the option says what it does. 
 including these repeatable fights. A Ready row's name opens the encounter on one click, as `Edit` does, in the text
 colour with an underline under the pointer. Its menu always holds `Remove`; while a saved run names the encounter it
 is blocked with `Its saved runs keep it. Delete them first.`. Ready rows name creatures; an empty roster blocks Start
-with `Add participants first.`. The open-run block appears once under READY TO RUN. A Ready row whose run is open says why
+with `Add participants first.`, in Ready and in History, by the roster's count of rows, never by its words. A roster
+whose rows are all on sides that count for neither says `No party or enemies: other sides only` and starts. The open-run block appears once under READY TO RUN. A Ready row whose run is open says why
 Start is blocked, `This fight is open.`, with the link `Go to the run`; one whose run is unfinished says `This fight is
 unfinished.`. Start's hover keeps the long form. Every blocked reason that is a sentence ends with a full stop. When the header cannot hold every word, as beside Lookup at 960x640, the counts go first. Then Reload from
 disk keeps its icon, with its name, hint and blocked reason on hover. New encounter and New group stay whole.

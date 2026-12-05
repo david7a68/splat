@@ -2690,6 +2690,7 @@ impl Snapshot {
                     summary: setup.as_ref().map(|setup| {
                         history::Roster::new(
                             roster_summary(setup, &catalogue, &known_creature_names),
+                            setup.roster.len(),
                             &difficulty,
                         )
                     }),
@@ -4805,6 +4806,7 @@ impl Encounters {
                         name: draft.name.clone(),
                         summary: Some(history::Roster::new(
                             roster_summary(&draft.setup, &s.catalogue, &s.known_creature_names),
+                            draft.setup.roster.len(),
                             &difficulty,
                         )),
                         difficulty,
@@ -9173,6 +9175,53 @@ mod tests {
             "a bystander is not a foe"
         );
         assert!(!summary(&d).contains("Rival"), "{}", summary(&d));
+        // Review of PR 1080: a roster whose one creature is on such a side has no summary
+        // words, but it has a participant: Start fight is open in Ready and in History.
+        // The side as the row's own side, with no change: the summary has no words then.
+        d.setup.roster[0].overrides = Mapping::new();
+        d.setup.roster[0].side = "rivals".into();
+        // Keep in Ready, so the played encounter is in both lists.
+        d.setup.repeatable = true;
+        d.keep_sides();
+        assert_eq!(summary(&d), "", "no party, no enemies: no words");
+        d.save(&campaign, &[]).unwrap();
+        let mut page = Encounters {
+            active: Some(campaign.clone()),
+            draft: Some(Draft::open(&campaign.path, &d.path).unwrap()),
+            ..Default::default()
+        };
+        let mut run = page.start_run(&campaign, &[]).unwrap();
+        run.apply(crate::encounter_run::Command::Initiative(0, Some(10)))
+            .unwrap();
+        run.apply(crate::encounter_run::Command::Begin).unwrap();
+        run.apply(crate::encounter_run::Command::End("Won".into()))
+            .unwrap();
+        run.save().unwrap();
+        drop(run);
+        page.draft = None;
+        page.snapshot = Some(Snapshot::load(&campaign, &[]).unwrap());
+        let mut book = crate::timeline::Book::default();
+        let story = Story {
+            events: book.run_events(),
+            sessions: &[],
+            revision: None,
+        };
+        let body = page.ledger_data(&story);
+        let model::Body::Ledger(ledger) = &*body else {
+            panic!("the ledger is read");
+        };
+        let ready = &ledger.ready[0];
+        assert_eq!(
+            (ready.start_blocked, ready.detail.as_str()),
+            (None, "No party or enemies: other sides only"),
+            "Ready starts a fight whose roster is on another side"
+        );
+        let past = &ledger.history.sessions[0].1[0];
+        assert_eq!(
+            past.template.as_ref().map(|(_, blocked)| *blocked),
+            Some(None),
+            "History starts a fight whose roster is on another side"
+        );
         slot_override(&mut d, 0, "{side: ' party '}");
         assert_eq!(summary(&d), "1 party · Changed");
         // iter-26-B FL2: the members in a group's form: each with its count, also one, joined
