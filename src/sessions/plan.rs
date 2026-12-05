@@ -270,6 +270,8 @@ pub(super) struct SceneEntry {
     pub(super) start: Option<crate::world::StartFight>,
     /// The entry's ID, when it is a campaign World entry whose Log takes a line (F6).
     pub(super) log: Option<(Uuid, String)>,
+    /// The entry's Log holds a line that links this session's note (`PlanModel::mark_logged`).
+    pub(super) logged: bool,
 }
 
 /// A World entry's kind, status and place, as a scene's second line and a suggestion say it.
@@ -355,6 +357,7 @@ fn scene_entry(index: &ContentIndex, words: &str) -> Option<SceneEntry> {
         detail: is_world(index, at).then(|| world_detail(index, at)),
         start: crate::world::start_fight(item, index),
         log: crate::world::takes_log(item, index).then(|| (item.entry.id, item.entry.name.clone())),
+        logged: false,
     })
 }
 
@@ -484,6 +487,31 @@ impl PlanModel {
     /// What each linked name's entry looked like when it was found: whether it had a second
     /// line. A scene whose entry is gone keeps the row it had: `Not found` on that second line,
     /// else at the end of its words' line. `seen` is the plan's, kept from one build to the next.
+    /// Mark each scene whose entry's Log already holds a line of this session (the note at
+    /// `note`): its row says `Logged` once `Add to Log` acted. Read from the campaign's index, so
+    /// a Log line written by hand counts too, and one removed stops counting.
+    fn mark_logged(&mut self, index: Option<&ContentIndex>, note: Option<&std::path::Path>) {
+        let (Some(index), Some(note)) = (index, note) else {
+            return;
+        };
+        let logged: std::collections::HashSet<Uuid> = index
+            .world_changes(note)
+            .into_iter()
+            .map(|(source, _)| index.items[source].entry.id)
+            .collect();
+        for line in &mut self.lines {
+            if let ModelLine::Scene(Scene {
+                entry: Some(entry), ..
+            }) = line
+            {
+                entry.logged = entry
+                    .log
+                    .as_ref()
+                    .is_some_and(|(id, _)| logged.contains(id));
+            }
+        }
+    }
+
     fn place_not_found(&mut self, seen: &mut std::collections::HashMap<String, bool>) {
         for line in &mut self.lines {
             let ModelLine::Scene(scene) = line else {
@@ -618,6 +646,7 @@ impl ProjectionCache {
 fn selected_words(draft: Option<&crate::sessions::Draft>, session: Option<Uuid>) -> NoteWords<'_> {
     NoteWords {
         session,
+        path: draft.map(|draft| draft.path.as_path()),
         words: draft.map(|draft| &draft.body),
         text: "",
         revision: draft.map_or(0, crate::sessions::Draft::revision),
@@ -629,6 +658,8 @@ fn selected_words(draft: Option<&crate::sessions::Draft>, session: Option<Uuid>)
 /// (`text`, from `PlayedPlan`).
 pub(super) struct NoteWords<'a> {
     pub(super) session: Option<Uuid>,
+    /// The note's file, which a World entry's Log line links.
+    pub(super) path: Option<&'a std::path::Path>,
     pub(super) words: Option<&'a splat_content_ui::note_draft::NoteBody>,
     pub(super) text: &'a str,
     pub(super) revision: u64,
@@ -824,6 +855,7 @@ impl PlayedPlan {
         };
         let words = NoteWords {
             session: Some(self.session),
+            path: Some(&self.path),
             words: None,
             text: &text[*body..],
             revision: self.revision,
@@ -868,6 +900,7 @@ impl PlanModelCache {
                 None => PlanModel::build(note.text, plan.fights, plan.groups, index),
             };
             model.place_not_found(&mut self.seen);
+            model.mark_logged(index, note.path);
             self.model = Some(Arc::new(model));
             self.key = Some(key);
         }
@@ -1272,6 +1305,19 @@ pub(super) struct Scenes {
     fold: Fold,
     /// The Scene field had focus on the last frame.
     pub(super) typing: bool,
+    /// The Scene field takes the keyboard on its next draw (it opened, or a new session's prep
+    /// starts there). The view takes it once.
+    pub(super) focus_now: bool,
+}
+
+impl Scenes {
+    /// Open the Scene field with the keyboard in it.
+    pub(super) fn open_field(&mut self) {
+        let mut field = design::AddField::default();
+        field.focus = true;
+        self.field = Some(field);
+        self.focus_now = true;
+    }
 }
 
 impl Scenes {

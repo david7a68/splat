@@ -732,6 +732,9 @@ pub struct Sessions {
     )>; 2],
     draft: Option<Draft>,
     form: Option<Form>,
+    /// The template the last session made in this run of the app used. The New session form
+    /// starts at it while the folder still has it. Not saved: a new run starts at the standard one.
+    last_template: Option<String>,
     templates: Vec<Template>,
     template: Option<String>,
     template_draft: Option<Draft>,
@@ -784,6 +787,8 @@ pub struct Sessions {
     /// Back to the note, with its caret where it was.
     refocus_note: bool,
     focus_form_title: bool,
+    /// A session was just made: the plan's first Add action takes the keyboard once.
+    focus_plan: bool,
     /// The open run's name, and the session its event is in.
     pub open_run: Option<(String, Uuid)>,
     /// Words typed in the run's Amount that go on in the note shown then (`words_for_note`).
@@ -3630,9 +3635,15 @@ impl Sessions {
         let template = self
             .templates
             .iter()
-            // The standard one, or a customized copy of it. A name that only sorts first,
+            // The one the last new session used, while the folder has it.
+            .find(|template| self.last_template.as_ref() == Some(&template.name))
+            // Else the standard one, or a customized copy of it. A name that only sorts first,
             // such as a downtime template, is not what a new session wants.
-            .find(|template| template.name == super::BUILT_IN_TEMPLATES[0].0)
+            .or_else(|| {
+                self.templates
+                    .iter()
+                    .find(|template| template.name == super::BUILT_IN_TEMPLATES[0].0)
+            })
             .or(self.templates.first())
             .map_or_else(String::new, |template| template.name.clone());
         self.form = Some(Form {
@@ -3668,8 +3679,11 @@ impl Sessions {
                     self.say_where_the_run_stays(id);
                 }
                 self.write_in_note();
-                // A new session is for typing in, under What happened.
-                self.focus_notes = form.editing.is_none();
+                // A new session is for prep: the keyboard starts in the plan, at its Add strip.
+                if form.editing.is_none() {
+                    self.focus_plan = true;
+                    self.last_template = Some(form.template.clone());
+                }
                 None
             }
             Err(error) => {
@@ -6517,6 +6531,17 @@ mod tests {
         assert!(
             made.contains("Changed outside"),
             "made from the folder's template: {made:?}"
+        );
+        // A new session is for prep: the keyboard starts in the plan, not in the note.
+        assert!(
+            sessions.gv_take_plan_focus() && !sessions.focus_notes,
+            "the plan takes the keyboard"
+        );
+        // The next New session starts at the template the last one used.
+        sessions.open_form();
+        assert_eq!(
+            sessions.gv_form().map(|form| form.template),
+            Some("Mine".to_owned())
         );
         // Removed outside before Create: the press is refused, the form keeps its words and
         // says why.

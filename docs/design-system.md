@@ -3317,7 +3317,11 @@ then, for a new session, the Template drop-down; `Create session` and quiet `Can
 (`Save details` follows Date on its line instead, with `Cancel` on the kept line); the kept line holds the reason
 (`Enter the date as YYYY-MM-DD.`, `The chosen template is gone from the folder. Choose another.`) or the note's path
 as fields change (`File: Sessions/…`, one line). Enter in a field creates, Escape cancels. A press reads the
-chosen template from the folder, so one changed or removed outside Splat is never made from an old copy.
+chosen template from the folder, so one changed or removed outside Splat is never made from an old copy. The
+Template drop-down starts at the template the last session made in this run of the app used, while it is still
+in the folder, else at `Standard session` (the app does not save that choice). A new session is for prep: after
+`Create session`, the plan's Add strip `Fight` has the keyboard (with its focus ring); the Scene field takes
+the keyboard when it opens.
 
 Templates is a quiet header action. Its page names Templates and Campaign as owner, starts with the shared
 quiet Sessions back action and puts New template in the header. Hide New template and clear list selection
@@ -3396,7 +3400,7 @@ holds the line (the DM removed it by hand, seen when the note's words change), w
 leaves the folder, or when the campaign changes; an act on another object only moves it down (footer order, ruling
 R42). `In the plan` takes the place of the `Plan “<name>”` line of the check the DM clicked. Each offer's place is one
 control high, so nothing moves when the message comes or goes, and no reserved band stands before Title. Splat rolls and offers; it never plans or starts a fight by itself. The Add strip stays directly below Tonight (or This session), above
-messages and scrolling rows. Fight, Group and Long rest stay visible. If all seven actions do not fit on one line,
+messages and scrolling rows. Fight, Group, Scene (in the plan) and Long rest stay visible. If all seven actions do not fit on one line,
 a compact `⋯⌄` button, named `More Add actions`, holds Day, Short rest, Travel and Major event. Its hover text names those actions. Keep the strip on one line at all three supported window sizes. Long rest stays one click away (T11.2). Timeline uses the same width rule.
 It stays in place when messages or rows change. Empty plans use empty_state
 below the strip. Add-strip messages stay below Add. In notes ends at the button
@@ -3510,7 +3514,10 @@ when its words link exactly one World entry of the campaign, it holds a quiet `A
 (accessible name `Add to Log: <words>`; its menu line and the reader's header keep the icon) while the words keep their lines beside it; else `Add to Log` is a
 line of the scene's menu, so the row keeps its words and its height. It opens Lookup on that entry with
 the Log field open, filled with the scene's words outside its link and selected, so typing replaces them and
-Enter keeps them; a field that already holds typed words keeps them. The menu holds, for a scene that links
+Enter keeps them; a field that already holds typed words keeps them. The Log line names the scene's own
+session, also when the DM adds it while a later session is played (then with no day). Once that entry's Log
+holds a line that links this session's note, the row says `Logged` (`icons::OK`, the saved colour) in the
+action place, and `Add to Log` moves to the menu for another line. The menu holds, for a scene that links
 exactly one NPC or creature while no run is open, `Start fight` first (`icons::RUN`, accessible name `Start a
 fight with <name>`), blocked as the editor's is; then `Add to Log` when it is not on the row; and Remove from
 tonight last (`icons::REMOVE`). Remove from tonight says `Removed “<words>” from tonight.` with `Undo remove <words>`
@@ -3532,8 +3539,9 @@ scenes exist. `N scenes` opens them in place and closes them again; the choice h
 for the session. A scene act's result or refusal has one place, decided each time it is shown
 (`shown_at`): under its row while the scenes show, under the Scene field while it is open, else in the plan's
 message footer. Words never go to a place that is not drawn.
-`Scene` (`icons::CHECK_SQUARE`) is a line of the Add strip's More menu only: the fit of the strip is measured
-without it, so no visible action moves, and a strip with no More has no `Scene`. It opens one `add_field` at
+`Scene` (`icons::CHECK_SQUARE`, named `Add a scene`) is a quiet button of the Add strip, after Group, so the
+DM sees that a plan holds scenes. The empty plan says so too: `A plan holds tonight’s fights, groups, scenes and
+events. Use Add to plan one.` It opens one `add_field` at
 the end of the plan, `Plan a scene: words, a person or a place`, with `Add` and quiet `Cancel` placed as every
 `add_field` places them, and at most four World entries as suggestions under its action line. Enter or `Add` adds `- [ ] <words>` at the end of the plan (a note with no plan gets the heading at its
 end), keeps the field open, and shows `Scene added to tonight.` with `Undo add scene` directly under the field's action line, so
@@ -3548,7 +3556,8 @@ Remove from tonight removes one fight or group link (a fight's row removes its o
 row was read from; when that line changed since, nothing is removed and the page says `<name> was not removed:
 its plan line changed. Try again.`), retaining surrounding words, with `Undo remove <name>` below
 that row after `S` (`PlacedResult`). A removed group's message and Undo sit in the plan's message footer until the next note or plan
-edit. Removing a timeline event names it by its state or result, `Removed “Bridge Ambush”
+edit. A timeline event's row menu says `Delete event`, not `Remove`: it deletes the event from Timeline, not
+only from the plan, and keeps its Undo. Deleting a timeline event names it by its state or result, `Removed “Bridge Ambush”
 (Round 2 · Paused).`, and, when another row of that name stays in the session, says so: `The other “Bridge
 Ambush” and its result stay.` The book owns that message and its `Undo remove <event>` (the event as the message names it), on the plan and on Timeline,
 and they belong to the removed event's session. They end at an edit of that session's note, plan or Timeline
@@ -3626,6 +3635,10 @@ Timeline is a story-order ledger: one column, hairline spine, icon and word per 
 cards. Days number themselves with shared group headings and no rule. Omit each row's day under that heading;
 keep it in searches and filters. List width stops at LIST_MEASURE. Selected detail sits directly beside it
 with Lookup's width rule and spare space at the right. No selection means no detail column.
+
+The Add strip's fight button says `Fight event`: it adds a Timeline event with no encounter, and its hover says
+`Adds a fight to the timeline. To plan an encounter, use a session’s plan.` The plan's `Fight` picks an
+encounter; one word keeps one meaning.
 
 Detail headers stay above the scrolling form: kind, title, save state, Copy link, Remove menu. Measure the
 title with Copy link and Saving blocked to avoid moving fields; otherwise put actions on a second line above
@@ -3741,8 +3754,10 @@ recording alerts at its top, and a choice that gains keyboard focus comes whole 
 Notes (Ctrl+J) opens the played session beside any page, using the same title, date and save words. Its editor
 is a window on the whole note: it shows the note from its `## What happened` on (the part before it, the title,
 the recap and the plan, stays as it is in the note and is whole on the Sessions page), with the caret on a fresh
-line below that heading. The editor holds the whole note and keeps its caret in bytes of the whole note; the
-window only says where the shown part starts. Nothing stores or moves the window. Each time the words or the
+line below that heading. Words typed or pasted while the keyboard is with the page (a press on blank page
+room, no control holding it) go into the panel's note; while that is so, the panel's editor shows the focus
+ring (`NoteEditor::typed_here`), so the DM sees where the words go. The editor holds the whole note and keeps
+its caret in bytes of the whole note; the window only says where the shown part starts. Nothing stores or moves the window. Each time the words or the
 caret change, it is read again from them:
 
 - The part starts at the first heading of any level whose words are `What happened`: its text as the Reader
@@ -4389,7 +4404,8 @@ primary when no open run owns it. Unresolved recording recovery takes priority o
 input when the input is missing, otherwise Record again. A blocked action never owns primary. Audio removed
 stays visible in results after WAV deletion. A recording row's sentences (stop, failure, cancel and result
 warnings) keep READER_MEASURE; its rule, menu and events keep LIST_MEASURE; result readers
-keep READER_MEASURE for prose and its rules. The session list omits the date during recording, jobs or a processed result. State and Playing
+keep READER_MEASURE for prose and its rules. The session list keeps the date on line two during recording, jobs or a processed result, with the state
+after it (`2026-11-01 · Processed`); the line wraps when the row is narrow. State and Playing
 share line two when they fit; otherwise Playing starts a line without a separator. Equal titles and dates show
 each note's file name on line two (it wraps at a space, and each of its lines starts at the first line's x) and in its accessible name. The rail says Processing cancelled; the list
 keeps Cancelled.
