@@ -1229,8 +1229,10 @@ Read the row for your class level. A slot is spent when you cast a spell of that
             Seed::Empty,
             gpui::size(px(window.0), px(window.1)),
         );
-        show_scrolled(&mut shell, width, |_| {
-            kit::Markdown::new("table", TABLE)
+        // The note runs past the column, so a wheel step can move it down.
+        let note = format!("{TABLE}{}", "More words below.\n\n".repeat(60));
+        let column = show_scrolled(&mut shell, width, move |_| {
+            kit::Markdown::new("table", note.clone())
                 .wide_tables()
                 .into_any_element()
         });
@@ -1240,6 +1242,60 @@ Read the row for your class level. A slot is spent when you cast a spell of that
                 .is_some(),
             scrolls,
             "{name}: a table scrolls sideways only where it does not fit"
+        );
+        if !scrolls {
+            continue;
+        }
+        // A plain wheel over the table moves down the note, and the table stays; Shift+wheel
+        // (the platform sends it as a sideways step, with Shift held) moves the table sideways,
+        // and the note stays.
+        let cell = |shell: &mut Shell| {
+            shell
+                .texts()
+                .into_iter()
+                .find(|(words, _)| words == "Memorize Spell")
+                .map(|(_, bounds)| bounds)
+                .expect("a cell of the table's scrolled part")
+        };
+        let before = cell(&mut shell);
+        shell.scroll(
+            before.center(),
+            gpui::ScrollDelta::Lines(gpui::point(0.0, -1.0)),
+            gpui::Modifiers::default(),
+        );
+        shell.settle();
+        let after = cell(&mut shell);
+        let down = column.offset().y;
+        assert!(down < px(0.0), "{name}: the wheel moves down the note");
+        assert_eq!(after.left(), before.left(), "{name}: the table stays");
+        shell.scroll(
+            after.center(),
+            gpui::ScrollDelta::Lines(gpui::point(-1.0, 0.0)),
+            gpui::Modifiers::shift(),
+        );
+        shell.settle();
+        assert!(
+            cell(&mut shell).left() < after.left(),
+            "{name}: Shift+wheel moves the table sideways"
+        );
+        assert_eq!(column.offset().y, down, "{name}: and the note stays");
+        // At the table's end a Shift step stops there: it does not move down the note.
+        shell.scroll(
+            after.center(),
+            gpui::ScrollDelta::Lines(gpui::point(-1000.0, 0.0)),
+            gpui::Modifiers::shift(),
+        );
+        shell.settle();
+        shell.scroll(
+            after.center(),
+            gpui::ScrollDelta::Lines(gpui::point(-1.0, 0.0)),
+            gpui::Modifiers::shift(),
+        );
+        shell.settle();
+        assert_eq!(
+            column.offset().y,
+            down,
+            "{name}: the note stays at the table's end"
         );
     }
 }
