@@ -29,8 +29,9 @@ This reference describes how Splat behaves across pages. The
   note, a session, an encounter or a Library entry. Unsaved work stays.
 - While a fight is open, other pages show the turn, **Next turn**, **Undo**
   and **Back to run**.
-- Drag a pane divider to resize it. With its divider focused, use Left or Right
-  to resize it in 16 px steps or Home to reset it. Splat remembers your widths.
+- Drag a pane divider to resize it. Double-click it to reset it. With its divider
+  focused, use Left or Right to resize it in 16 px steps or Home to reset it.
+  Splat remembers your widths.
 - At narrow widths, the Session plan and note have separate tabs. The same
   **More** menu holds overflow actions on Session and Timeline. Party tabs and
   Library reader actions also move into **More** when space runs out.

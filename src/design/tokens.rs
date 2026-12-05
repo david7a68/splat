@@ -116,6 +116,9 @@ pub struct Colors {
     pub well: Color,
     pub hover: Color,
     pub selected: Color,
+    /// The bar at a selected row's start: the selected state's mark beside its fill, warm so it
+    /// is not read as the turn's or the focus's blue.
+    pub selected_mark: Color,
     pub current_row: Color,
     pub hairline: Color,
     pub rule: Color,
@@ -156,7 +159,8 @@ pub const DARK: Colors = Colors {
     raised: rgb(0x25211C),
     well: rgb(0x120F0D),
     hover: rgb(0x29241F),
-    selected: rgb(0x2F2A24),
+    selected: rgb(0x322C27),
+    selected_mark: MUTED,
     current_row: rgb(0x343D55),
     hairline: rgb(0x342E28),
     rule: rgb(0x4A4238),
@@ -599,6 +603,31 @@ mod tests {
         }
     }
 
+    /// A list row's states stand apart by at least a stated ratio: rest (the page), hover,
+    /// selected, the current turn. Faint words on the selected fill keep 4.5:1
+    /// (`text_tokens_meet_contrast_on_their_surfaces`), so that fill cannot grow much brighter;
+    /// the selected state's mark beside it meets 3:1 (WCAG 1.4.11).
+    #[test]
+    fn row_states_stand_apart() {
+        let c = colors();
+        for (name, a, b, floor) in [
+            ("hover on the page", c.hover, c.page, 1.1),
+            ("selected on hover", c.selected, c.hover, 1.1),
+            ("current row on selected", c.current_row, c.selected, 1.2),
+            (
+                "selected mark on selected",
+                c.selected_mark,
+                c.selected,
+                3.0,
+            ),
+            ("selected mark on the page", c.selected_mark, c.page, 3.0),
+            ("selected mark on the rail", c.selected_mark, c.rail, 3.0),
+        ] {
+            let ratio = contrast(a, b);
+            assert!(ratio >= floor, "{name}: {ratio:.3}, below {floor}");
+        }
+    }
+
     /// A meaning must not look like another that appears in the same slot.
     #[test]
     fn neighbouring_meanings_have_distinct_colours() {
@@ -623,6 +652,8 @@ mod tests {
             ("temp, healthy", c.hp.temp, c.hp.healthy),
             ("changed, conflict", c.participant.changed, c.sync.conflict),
             ("damaged, warning", c.hp.damaged, c.result.warning),
+            ("selected mark, turn", c.selected_mark, c.turn.current),
+            ("selected mark, focus", c.selected_mark, c.focus),
         ] {
             assert!(distance(a, b) >= 60, "{name}: {}", distance(a, b));
         }
