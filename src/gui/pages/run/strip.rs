@@ -133,14 +133,20 @@ pub(crate) fn render_strip(
             ));
         }
         line = line.child(
-            super::undo_button(run, "run-strip-undo", "Undo".to_owned(), Density::Read).on_click(
-                cx.listener(|root: &mut SplatRoot, _: &ClickEvent, _, cx| {
-                    if let Some(run) = root.app.encounters.run_mut() {
-                        run.undo();
-                    }
-                    cx.notify();
-                }),
-            ),
+            // No key letter: U is the Run page's own key.
+            super::undo_button_keyed(
+                run,
+                "run-strip-undo",
+                "Undo".to_owned(),
+                Density::Read,
+                false,
+            )
+            .on_click(cx.listener(|root: &mut SplatRoot, _: &ClickEvent, _, cx| {
+                if let Some(run) = root.app.encounters.run_mut() {
+                    run.undo();
+                }
+                cx.notify();
+            })),
         );
         line = line.child(
             kit::Button::primary("run-strip-next-turn", "Next turn")

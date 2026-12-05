@@ -235,6 +235,34 @@ fn play_shows_the_party_and_the_fight() {
         }
         shell.capture(&format!("screen-play__01-tiles__{}", dims(window)));
         if window == SIZES[1] {
+            // A player's conditions show on the row, in the run's words, where the row has room.
+            let conditions = shell.read(|root| {
+                let run = root.app.encounters.run().unwrap().party_now();
+                root.app
+                    .party
+                    .glances(&run)
+                    .iter()
+                    .filter(|glance| !glance.conditions.is_empty())
+                    .map(|glance| {
+                        glance
+                            .conditions
+                            .iter()
+                            .map(|c| c.words())
+                            .collect::<Vec<_>>()
+                            .join(" · ")
+                    })
+                    .collect::<Vec<_>>()
+            });
+            assert!(
+                !conditions.is_empty(),
+                "a player in the fight has a condition"
+            );
+            for words in conditions {
+                assert!(
+                    shell.bounds(&format!("conditions {words}")).is_some(),
+                    "the party tile shows {words}"
+                );
+            }
             // A frame with no change works out neither the session being played nor the party
             // tile's items (each is kept for its inputs).
             shell.display_frame(std::time::Duration::from_millis(16));
@@ -336,7 +364,10 @@ fn no_session_played_is_the_empty_state() {
                 "Arrange starts with no session played"
             );
             assert!(shell.bounds("tile Party").is_some(), "the grid shows");
-            shell.capture(&format!("screen-empty__02-arrange-not-played__{}", dims(window)));
+            shell.capture(&format!(
+                "screen-empty__02-arrange-not-played__{}",
+                dims(window)
+            ));
             shell.click("Done");
             assert!(
                 painted(&mut shell).contains("No session is being played"),

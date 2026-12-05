@@ -454,9 +454,15 @@ fn run_strip_on_another_page() {
         "the strip's Undo takes back its Next turn"
     );
     assert!(
-        shell.read(|root| root.app.encounters.run().unwrap().state.participants.iter().any(
-            |p| p.name == LONG_NAME && p.conditions.iter().any(|c| c.name() == "Bless")
-        )),
+        shell.read(|root| root
+            .app
+            .encounters
+            .run()
+            .unwrap()
+            .state
+            .participants
+            .iter()
+            .any(|p| p.name == LONG_NAME && p.conditions.iter().any(|c| c.name() == "Bless"))),
         "the earlier step stays"
     );
     shell.click("id:run-strip-next-turn");

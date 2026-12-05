@@ -56,7 +56,13 @@ struct Projection {
     step: Step,
     /// The table's columns, for rows.
     columns: Columns,
+    /// Whether a row of the table leaves room for the conditions (`CONDITIONS_LEAST`).
+    conditions_fit: bool,
 }
+
+/// The least room a row's conditions take: a short word. With less they are left out (they are
+/// in the row's hover and name), so no row shows a lone `…`.
+const CONDITIONS_LEAST: f32 = 64.0;
 
 /// The widths of the table's columns at one step: each as wide as its widest value.
 #[derive(Clone, Default)]
@@ -225,8 +231,11 @@ fn project(
                 .find(|step| fits(*step))
                 .or_else(|| steps.last().copied())
                 .expect("at least one step");
+            let columns = Columns::of(&measured, step);
+            let conditions_fit = room - columns.width(step) >= S_F + CONDITIONS_LEAST;
             Arc::new(Projection {
-                columns: Columns::of(&measured, step),
+                conditions_fit,
+                columns,
                 rows: RowList::new(glances.iter().map(|g| (g.id.clone(), RowParts::default()))),
                 glances,
                 source,
@@ -263,7 +272,7 @@ fn item(
         };
     };
     let parts = bar::parts(glance, projection.step, &projection.source.word, window);
-    let conditions = conditions(glance);
+    let conditions = conditions(glance).filter(|_| !wide || projection.conditions_fit);
     let (name, hover) = (parts.label.clone(), parts.hover.clone());
     let content = if wide {
         table_row(
