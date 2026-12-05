@@ -62,7 +62,7 @@ pub use edge::EdgeColumn;
 pub use empty::empty_state;
 pub use field::{EditorHandle, TextEditor, TextField, field, help};
 pub use find::{FindBar, FindHandle};
-pub use key_list::{KeyList, Keys, ListKey, ROW_KEYS, RowCommand, RowKey};
+pub use key_list::{KeptIndex, KeyList, Keys, ListKey, ROW_KEYS, RowCommand, RowIndex, RowKey};
 pub use key_table::{Chord, Held, KeyRow};
 pub use link::{Link, link};
 pub use list::{Row, selected_look, selected_mark, two_line_row};

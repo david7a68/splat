@@ -73,6 +73,8 @@ struct Key {
 pub(super) struct ListCache {
     key: Option<Key>,
     rows: Rc<Vec<Flat>>,
+    /// The rows by their notes and files (`row_id`), built with the rows.
+    index: Rc<kit::RowIndex>,
     state: ListState,
     /// The list's keys (`kit::KeyList`): its active row, by the row's note or file.
     keys: kit::KeyList,
@@ -83,6 +85,7 @@ impl Default for ListCache {
         Self {
             key: None,
             rows: Rc::new(Vec::new()),
+            index: Rc::default(),
             state: ListState::new(0, ListAlignment::Top, px(400.0)),
             keys: kit::KeyList::default(),
         }
@@ -151,6 +154,7 @@ pub(super) fn render(
         rows.extend(after);
         let old = cache.state.item_count();
         cache.state.splice(0..old, rows.len());
+        cache.index = Rc::new(kit::RowIndex::new(rows.iter().map(row_id)));
         cache.rows = Rc::new(rows);
         cache.key = Some(key);
     }
@@ -158,10 +162,11 @@ pub(super) fn render(
     let state = cache.state.clone();
     let entity = cx.entity().downgrade();
     let search = root.app.world_page.search().to_owned();
-    let open = rows.iter().position(|flat| match flat {
-        Flat::Note(note) => root.app.world_page.row_selected(note.id),
-        _ => false,
-    });
+    let page = &root.app.world_page;
+    let open = page
+        .selected()
+        .filter(|&id| page.row_selected(id))
+        .map(|id| id.to_string());
     let keys = keys(rows.len()).start_at(open);
     div()
         .flex()
@@ -261,17 +266,15 @@ fn keys(count: usize) -> kit::Keys<SplatRoot> {
         },
     )
     .rows(
-        move |root: &mut SplatRoot, at| rows(root).get(at).and_then(row_id),
-        move |root: &mut SplatRoot, id| {
-            rows(root)
-                .iter()
-                .position(|flat| row_id(flat).as_deref() == Some(id))
-        },
-        move |root: &mut SplatRoot, at| {
-            let Some(Flat::Note(note)) = rows(root).get(at).cloned() else {
+        |root: &mut SplatRoot| root.pages.world.list.index.clone(),
+        |root: &mut SplatRoot, id| {
+            // Only a note has commands: a check row, an unreadable file and a draft have none.
+            let Ok(id) = id.parse::<uuid::Uuid>() else {
                 return Vec::new();
             };
-            let id = note.id;
+            if super::world(root).is_none_or(|(_, index)| index.position(id).is_none()) {
+                return Vec::new();
+            }
             vec![
                 kit::RowCommand::keyed(
                     kit::RowKey::CopyLink,

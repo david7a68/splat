@@ -1642,18 +1642,15 @@ const RESULTS_PAGE: usize = 8;
 /// field's Enter adds the best match). A result is known by its creature; its menu holds Add,
 /// Open in Lookup (Ctrl+click or a middle click on the row too) and Open in World.
 fn result_keys(results: &Arc<Vec<ResultRow>>) -> kit::Keys<SplatRoot> {
-    let (act, ids, places, menus) = (
-        results.clone(),
-        results.clone(),
-        results.clone(),
-        results.clone(),
-    );
     kit::Keys::new(
         results.len(),
         RESULTS_PAGE,
         |root: &mut SplatRoot| &mut root.pages.encounters.results,
         move |root: &mut SplatRoot, row, _, cx| {
-            if let Some(result) = act.get(row)
+            let Some(results) = current_results(root) else {
+                return;
+            };
+            if let Some(result) = results.get(row)
                 && !result.in_roster
                 && result.unavailable.is_none()
             {
@@ -1662,44 +1659,61 @@ fn result_keys(results: &Arc<Vec<ResultRow>>) -> kit::Keys<SplatRoot> {
             }
         },
     )
-    .rows(
-        move |_, row| ids.get(row).map(|result| result_id(result).into()),
-        move |_, id| places.iter().position(|result| result_id(result) == id),
-        move |_, row| {
-            let Some(result) = menus.get(row) else {
-                return Vec::new();
-            };
-            let (id, party) = (result.id, result.party);
-            let mut commands = Vec::new();
-            if !result.in_roster {
-                commands.push(
-                    kit::RowCommand::menu("Add", move |root: &mut SplatRoot, _, cx| {
-                        root.app.encounters.add_result(id, party);
-                        cx.notify();
-                    })
-                    .blocked(result.unavailable.clone()),
-                );
-            }
-            commands.push(kit::RowCommand::keyed(
-                kit::RowKey::Beside,
-                "Open in Lookup",
+    .rows(results_index, |root: &mut SplatRoot, id| {
+        let Some(row) = results_index(root).row_of(id) else {
+            return Vec::new();
+        };
+        let Some(result) = current_results(root).and_then(|results| results.get(row).cloned())
+        else {
+            return Vec::new();
+        };
+        let (id, party) = (result.id, result.party);
+        let mut commands = Vec::new();
+        if !result.in_roster {
+            commands.push(
+                kit::RowCommand::menu("Add", move |root: &mut SplatRoot, _, cx| {
+                    root.app.encounters.add_result(id, party);
+                    cx.notify();
+                })
+                .blocked(result.unavailable.clone()),
+            );
+        }
+        commands.push(kit::RowCommand::keyed(
+            kit::RowKey::Beside,
+            "Open in Lookup",
+            move |root: &mut SplatRoot, _, cx| {
+                root.app.encounters.peek = Some(id);
+                cx.notify();
+            },
+        ));
+        if result.unavailable.is_some() {
+            commands.push(kit::RowCommand::menu(
+                "Open in World",
                 move |root: &mut SplatRoot, _, cx| {
-                    root.app.encounters.peek = Some(id);
+                    root.ctx.set(crate::requests::REVEAL_ENCOUNTER_NPC, id);
                     cx.notify();
                 },
             ));
-            if result.unavailable.is_some() {
-                commands.push(kit::RowCommand::menu(
-                    "Open in World",
-                    move |root: &mut SplatRoot, _, cx| {
-                        root.ctx.set(crate::requests::REVEAL_ENCOUNTER_NPC, id);
-                        cx.notify();
-                    },
-                ));
-            }
-            commands
-        },
-    )
+        }
+        commands
+    })
+}
+
+/// The search's results now (the page keeps them until the search or the roster changes).
+fn current_results(root: &mut SplatRoot) -> Option<Arc<Vec<ResultRow>>> {
+    let filter = filter(&root.ctx);
+    root.app.encounters.add_view(filter).map(|add| add.results)
+}
+
+/// The results by their creatures, built again only when the results are.
+fn results_index(root: &mut SplatRoot) -> std::rc::Rc<kit::RowIndex> {
+    let results = current_results(root).unwrap_or_default();
+    root.pages.encounters.results_index.of(&results, |results| {
+        results
+            .iter()
+            .map(|result| Some(result_id(result).into()))
+            .collect()
+    })
 }
 
 /// A result's id among the results: its creature, and whether it is the party's copy.

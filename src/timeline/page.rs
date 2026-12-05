@@ -54,8 +54,6 @@ pub struct ListView {
     pub flagged: std::sync::Arc<std::collections::HashMap<String, u32>>,
     pub days: std::sync::Arc<Vec<u32>>,
     pub rows: Vec<usize>,
-    /// Each shown event's row, by its id: the list finds an event's row from it.
-    pub row_of: std::collections::HashMap<String, usize>,
     pub road: std::sync::Arc<std::collections::HashMap<String, String>>,
     pub now: Option<u64>,
 }
@@ -221,17 +219,11 @@ impl ListView {
                     made.days[index],
                 )
             })
-            .collect::<Vec<_>>();
-        let row_of = rows
-            .iter()
-            .enumerate()
-            .map(|(row, &index)| (book.events()[index].id.clone(), row))
             .collect();
         Self {
             flagged: made.flagged.clone(),
             days: made.days.clone(),
             rows,
-            row_of,
             road: made.road.clone(),
             now: made.now,
         }

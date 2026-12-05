@@ -142,11 +142,17 @@ pub(super) fn list(root: &mut SplatRoot, width: Pixels, cx: &mut Context<SplatRo
         };
         rows.push(data);
     }
-    let open = rows.iter().position(|data| data.selected);
-    let ids: std::rc::Rc<Vec<String>> =
-        std::rc::Rc::new(rows.iter().map(|d| d.id.clone()).collect());
+    let open = rows
+        .iter()
+        .find(|data| data.selected)
+        .map(|data| data.id.clone());
+    // A party is small (exempt from the scale rules): its index is built with its rows.
+    let index = std::rc::Rc::new(kit::RowIndex::new(
+        rows.iter()
+            .map(|data| Some(SharedString::from(data.id.clone()))),
+    ));
+    let opened = index.clone();
     let rows = std::rc::Rc::new(rows);
-    let (opened, named, placed) = (ids.clone(), ids.clone(), ids);
     // The members as a key list (`kit::Keys`): Up and Down move, Enter opens the sheet. A
     // member has no row command of its own, so its row opens no menu.
     let keys = kit::Keys::new(
@@ -154,18 +160,14 @@ pub(super) fn list(root: &mut SplatRoot, width: Pixels, cx: &mut Context<SplatRo
         8,
         |root: &mut SplatRoot| &mut root.pages.party.members,
         move |root: &mut SplatRoot, row, _, cx| {
-            if let Some(id) = opened.get(row) {
-                open_member(root, id.clone());
+            if let Some(id) = opened.id(row) {
+                open_member(root, id.to_string());
                 cx.notify();
             }
         },
     )
     .start_at(open)
-    .rows(
-        move |_, row| named.get(row).map(|id| SharedString::from(id.clone())),
-        move |_, id| placed.iter().position(|member| member == id),
-        |_, _| Vec::new(),
-    );
+    .rows(move |_| index.clone(), |_, _| Vec::new());
     let row_keys = keys.clone();
     let list = keys.fill(
         "party_members_list",

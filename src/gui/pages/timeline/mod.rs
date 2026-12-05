@@ -37,6 +37,8 @@ pub struct State {
     shown: bool,
     /// The list's keys and its virtual scroll (`kit::KeyList`).
     pub(crate) list: crate::gui::kit::KeyList,
+    /// The list's rows by their events, kept for the list's view (`list::index`).
+    pub(crate) index: crate::gui::kit::KeptIndex,
     /// The open event's form's scroll.
     pub(crate) form: ScrollHandle,
     /// The open event's form opens at its top in the next draw.

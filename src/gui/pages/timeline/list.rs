@@ -57,12 +57,7 @@ pub(crate) fn render(
             .scroll_to_item(row.saturating_sub(1), ScrollStrategy::Top);
     }
     let count = view.rows.len();
-    let open = root
-        .app
-        .timeline_page
-        .selected
-        .as_ref()
-        .and_then(|id| view.row_of.get(id).copied());
+    let open = root.app.timeline_page.selected.clone();
     let page = root.pages.timeline.list.page(ROW + ROW_GAP, 10);
     let keys = kit::Keys::new(
         count,
@@ -76,11 +71,7 @@ pub(crate) fn render(
         },
     )
     .start_at(open)
-    .rows(
-        |root: &mut SplatRoot, row| event_id(root, row).map(SharedString::from),
-        |root: &mut SplatRoot, id| position(root, id),
-        commands,
-    );
+    .rows(index, commands);
     let row_keys = keys.clone();
     keys.fill(
         "timeline-list",
@@ -128,10 +119,21 @@ fn event_id(root: &mut SplatRoot, row: usize) -> Option<String> {
     Some(root.app.timeline.events().get(index)?.id.clone())
 }
 
-/// The row of the event `id` now, if the filters show it.
-fn position(root: &mut SplatRoot, id: &str) -> Option<usize> {
+/// The list's rows by their events, for the list as the filters show it now: built again only
+/// when that view is built again (a change to the timeline or its filters).
+fn index(root: &mut SplatRoot) -> std::rc::Rc<kit::RowIndex> {
     let view = root.app.timeline_page.view(&root.app.timeline);
-    view.row_of.get(id).copied()
+    let events = root.app.timeline.events();
+    root.pages.timeline.index.of(&view, |view| {
+        view.rows
+            .iter()
+            .map(|&at| {
+                events
+                    .get(at)
+                    .map(|event| SharedString::from(event.id.clone()))
+            })
+            .collect()
+    })
 }
 
 /// Open the event `id`, as a press on its row does.
@@ -145,14 +147,23 @@ fn open_event(root: &mut SplatRoot, id: String) {
     page.focus_title = false;
 }
 
-/// What an event's row offers from its keys and its menu: the open event's Copy link and
-/// Remove, for any row.
-fn commands(root: &mut SplatRoot, row: usize) -> Vec<kit::RowCommand<SplatRoot>> {
+/// What event `id` offers from its row's keys and its menu: the open event's Copy link and
+/// Remove, for any row. Nothing when the event is gone or the filters hide it.
+fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
+    let Some(row) = index(root).row_of(id) else {
+        return Vec::new();
+    };
     let view = root.app.timeline_page.view(&root.app.timeline);
     let Some(&index) = view.rows.get(row) else {
         return Vec::new();
     };
-    let Some(event) = root.app.timeline.events().get(index) else {
+    let Some(event) = root
+        .app
+        .timeline
+        .events()
+        .get(index)
+        .filter(|event| event.id == id)
+    else {
         return Vec::new();
     };
     let link = crate::timeline::reference(event, view.days[index]);

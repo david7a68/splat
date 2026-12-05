@@ -361,20 +361,87 @@ pub fn take_visits() -> usize {
     VISITS.with(|visits| visits.replace(0))
 }
 
-/// A page list's rows by their objects: each row's id, where an id's row is now, and what each
-/// row's object can do.
+/// A page list's objects by row: each row's object id (`None`: a heading, no stop for the
+/// keys), and each id's row. The one way a key list finds an object's row: a page builds it once
+/// when its rows change (O(rows)), and a lookup then reads one id, however long the list.
+#[derive(Default)]
+pub struct RowIndex {
+    ids: Vec<Option<SharedString>>,
+    rows: std::collections::HashMap<SharedString, usize>,
+}
+
+impl RowIndex {
+    /// The index of rows whose objects are `ids`, in row order.
+    pub fn new(ids: impl IntoIterator<Item = Option<SharedString>>) -> Self {
+        let ids: Vec<Option<SharedString>> = ids.into_iter().collect();
+        let rows = ids
+            .iter()
+            .enumerate()
+            .filter_map(|(row, id)| Some((id.clone()?, row)))
+            .collect();
+        Self { ids, rows }
+    }
+
+    /// How many rows it has.
+    pub fn len(&self) -> usize {
+        self.ids.len()
+    }
+
+    /// True when it has no row.
+    pub fn is_empty(&self) -> bool {
+        self.ids.is_empty()
+    }
+
+    /// The object on row `row`.
+    pub fn id(&self, row: usize) -> Option<SharedString> {
+        visit();
+        self.ids.get(row).cloned().flatten()
+    }
+
+    /// The row of object `id` now; each id it reads counts one visit (`take_visits`).
+    pub fn row_of(&self, id: &str) -> Option<usize> {
+        visit();
+        self.rows.get(id).copied()
+    }
+}
+
+/// A [`RowIndex`] kept for the rows a page keeps in an `Arc` (a view it builds again when its
+/// data changes): made again only when the `Arc` is another one.
+#[derive(Default)]
+pub struct KeptIndex {
+    source: Option<std::sync::Arc<dyn std::any::Any>>,
+    index: Rc<RowIndex>,
+}
+
+impl KeptIndex {
+    /// The index of `source`'s rows, whose ids `ids` gives, in row order.
+    pub fn of<T: 'static>(
+        &mut self,
+        source: &std::sync::Arc<T>,
+        ids: impl FnOnce(&T) -> Vec<Option<SharedString>>,
+    ) -> Rc<RowIndex> {
+        let same = self.source.as_ref().is_some_and(|kept| {
+            std::ptr::addr_eq(std::sync::Arc::as_ptr(kept), std::sync::Arc::as_ptr(source))
+        });
+        if !same {
+            self.index = Rc::new(RowIndex::new(ids(source)));
+            self.source = Some(source.clone());
+        }
+        Rc::clone(&self.index)
+    }
+}
+
+/// A page list's rows by their objects: the page's current [`RowIndex`], and what an object can
+/// do, asked by its id.
 struct Rows<V> {
-    id: RowId<V>,
-    position: RowOf<V>,
+    index: RowIndexOf<V>,
     commands: RowCommands<V>,
 }
 
-/// A row's object id (`Keys::rows`).
-type RowId<V> = Box<dyn Fn(&mut V, usize) -> Option<SharedString>>;
-/// An object's row now (`Keys::rows`).
-type RowOf<V> = Box<dyn Fn(&mut V, &str) -> Option<usize>>;
-/// A row's commands (`Keys::rows`).
-type RowCommands<V> = Box<dyn Fn(&mut V, usize) -> Vec<RowCommand<V>>>;
+/// The page's current index of its rows (`Keys::rows`).
+type RowIndexOf<V> = Box<dyn Fn(&mut V) -> Rc<RowIndex>>;
+/// An object's commands, by its id (`Keys::rows`).
+type RowCommands<V> = Box<dyn Fn(&mut V, &str) -> Vec<RowCommand<V>>>;
 
 /// Where a view keeps a key list, and what its rows do: the keys' one way in.
 pub struct Keys<V> {
@@ -383,7 +450,7 @@ pub struct Keys<V> {
     count: usize,
     page: usize,
     rows: Option<Rc<Rows<V>>>,
-    start: Option<usize>,
+    start: Option<SharedString>,
 }
 
 impl<V> Clone for Keys<V> {
@@ -394,7 +461,7 @@ impl<V> Clone for Keys<V> {
             count: self.count,
             page: self.page,
             rows: self.rows.clone(),
-            start: self.start,
+            start: self.start.clone(),
         }
     }
 }
@@ -444,36 +511,29 @@ impl<V: 'static> Keys<V> {
         }
     }
 
-    /// The rows are objects (a page's list of notes, events, members): `id` is the id of row
-    /// `row`'s object, `position` the row of an object now (from the page's index, or a search
-    /// once at a change), and `commands` what row `row`'s object can do. The active row and a
-    /// row's menu then belong to the object, not to the place: when the rows change, the active
-    /// row follows its object, and goes when the object went. The commands' keys work from the
-    /// list, and the row's menu (Shift+F10, the Menu key, a right-click) lists them; a row with
-    /// no commands opens no menu.
+    /// The rows are objects (a page's list of notes, events, members): `index` is the page's
+    /// current [`RowIndex`] of them (built once when its rows change), and `commands` what an
+    /// object can do, asked by its id: the page finds the object in its own data, and gives
+    /// nothing when it is gone. The active row and a row's menu belong to the object, not to the
+    /// place: when the rows change, the active row follows its object, and goes when the object
+    /// went. A command reaches its object by id, never by a row number. The commands' keys work
+    /// from the list, and the row's menu (Shift+F10, the Menu key, a right-click) lists them; a
+    /// row with no commands opens no menu.
     pub fn rows(
         mut self,
-        id: impl Fn(&mut V, usize) -> Option<SharedString> + 'static,
-        position: impl Fn(&mut V, &str) -> Option<usize> + 'static,
-        commands: impl Fn(&mut V, usize) -> Vec<RowCommand<V>> + 'static,
+        index: impl Fn(&mut V) -> Rc<RowIndex> + 'static,
+        commands: impl Fn(&mut V, &str) -> Vec<RowCommand<V>> + 'static,
     ) -> Self {
         self.rows = Some(Rc::new(Rows {
-            id: Box::new(move |view, row| {
-                visit();
-                id(view, row)
-            }),
-            position: Box::new(move |view, id| {
-                visit();
-                position(view, id)
-            }),
+            index: Box::new(index),
             commands: Box::new(commands),
         }));
         self
     }
 
-    /// The row the arrows start from while no row is active: the open object's row.
-    pub fn start_at(mut self, row: Option<usize>) -> Self {
-        self.start = row;
+    /// The object the arrows start from while no row is active: the open object.
+    pub fn start_at(mut self, id: Option<impl Into<SharedString>>) -> Self {
+        self.start = id.map(Into::into);
         self
     }
 
@@ -498,29 +558,29 @@ impl<V: 'static> Keys<V> {
 
     /// Row `row` becomes the active one, known by its object.
     fn choose(&self, view: &mut V, row: usize) {
-        let id = self.rows.as_ref().and_then(|rows| (rows.id)(view, row));
+        let id = self
+            .rows
+            .as_ref()
+            .and_then(|rows| (rows.index)(view).id(row));
         let list = (self.owner)(view);
         list.select(row);
         list.objects.active_id = id;
     }
 
-    /// The active row's object, after the rows changed: it keeps its object's row, or there is
-    /// none. Costs one `position` at a change, nothing while the rows stay.
+    /// The active row's object, now: its row in the page's current index, or no active row when
+    /// it went. Costs one lookup in the index.
     fn follow(&self, view: &mut V) {
         let Some(rows) = &self.rows else {
             return;
         };
-        let list = (self.owner)(view);
-        let (row, Some(id)) = (list.active, list.objects.active_id.clone()) else {
+        let Some(id) = (self.owner)(view).objects.active_id.clone() else {
             return;
         };
-        if row.is_some_and(|row| (rows.id)(view, row).as_deref() == Some(id.as_str())) {
-            return;
-        }
-        let now = (rows.position)(view, &id);
+        let now = (rows.index)(view).row_of(&id);
         let list = (self.owner)(view);
         match now {
-            Some(row) => list.select(row),
+            Some(row) if list.active != Some(row) => list.select(row),
+            Some(_) => {}
             None => list.reset(),
         }
     }
@@ -531,7 +591,8 @@ impl<V: 'static> Keys<V> {
         let Some(rows) = self.rows.clone() else {
             return row;
         };
-        let is_object = |view: &mut V, at: usize| (rows.id)(view, at).is_some();
+        let index = (rows.index)(view);
+        let is_object = |_: &mut V, at: usize| index.id(at).is_some();
         if is_object(view, row) {
             return row;
         }
@@ -551,29 +612,32 @@ impl<V: 'static> Keys<V> {
             .unwrap_or(row)
     }
 
-    /// Do `key` to row `row` (the active row when `None`); true when the list took it.
+    /// Do `key` to object `id` (the active row's object when `None`); true when the list took
+    /// it. The object is found by its id in the page's current rows, never by a row number: a
+    /// key pressed again before the list draws again cannot reach the object that moved into
+    /// the row.
     fn command(
         &self,
         view: &mut V,
         key: RowKey,
-        row: Option<usize>,
+        id: Option<SharedString>,
         window: &mut Window,
         cx: &mut Context<V>,
     ) -> bool {
         let Some(rows) = self.rows.clone() else {
             return false;
         };
-        let Some(row) = row.or_else(|| self.active(view)) else {
+        let Some(id) = id.or_else(|| (self.owner)(view).objects.active_id.clone()) else {
             return false;
         };
-        let mut commands = (rows.commands)(view, row);
+        let Some(row) = (rows.index)(view).row_of(&id) else {
+            return false;
+        };
+        let mut commands = (rows.commands)(view, &id);
         if key == RowKey::Menu {
             if commands.is_empty() {
                 return false;
             }
-            let Some(id) = (rows.id)(view, row) else {
-                return false;
-            };
             self.choose(view, row);
             let list = (self.owner)(view);
             let Some(list_id) = list.objects.id.clone() else {
@@ -609,11 +673,11 @@ impl<V: 'static> Keys<V> {
             (self.owner)(view).objects.menu = None;
             return None;
         }
-        if (rows.id)(view, row).as_deref() != Some(open.as_str()) {
+        if (rows.index)(view).id(row).as_deref() != Some(open.as_str()) {
             return None;
         }
         let mut menu = super::LayerMenu::new(id);
-        for command in (rows.commands)(view, row) {
+        for command in (rows.commands)(view, &open) {
             let act = Rc::clone(&command.act);
             let mut item =
                 super::MenuItem::keyed(format!("{open}:{}", command.words), command.words.clone())
@@ -638,6 +702,8 @@ impl<V: 'static> Keys<V> {
     ) -> impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static {
         let keys = self.clone();
         cx.listener(move |view, event: &KeyDownEvent, window, cx| {
+            // The active row is its object's row now, before any key reads it.
+            keys.follow(view);
             let keystroke = &event.keystroke;
             // The row commands work from the list. In the search field only the menu does (on
             // the active row): Delete, F2 and Ctrl+C are the field's.
@@ -652,17 +718,17 @@ impl<V: 'static> Keys<V> {
                 }
                 return;
             }
-            keys.follow(view);
             let moves = matches!(
                 keystroke.key.as_str(),
                 "up" | "down" | "pageup" | "pagedown"
             ) && !keystroke.modifiers.modified();
-            let start = keys.start.filter(|&row| row < keys.count);
             let idle = keys.active(view).is_none();
-            if moves
-                && idle
-                && let Some(row) = start
-            {
+            let start = match (&keys.rows, &keys.start) {
+                (Some(rows), Some(id)) if moves && idle => (rows.index)(view).row_of(id),
+                _ => None,
+            }
+            .filter(|&row| row < keys.count);
+            if let Some(row) = start {
                 // The first move starts at the open object's row.
                 keys.choose(view, row);
             } else {
@@ -708,7 +774,7 @@ impl<V: 'static> Keys<V> {
         let entity = cx.entity().downgrade();
         let focus = (self.owner)(view).focus_handle(cx);
         let active = self.active(view);
-        let gestures = self.rows.is_some();
+        let index = self.rows.as_ref().map(|rows| (rows.index)(view));
         move |range, window, cx| {
             let ring = focus.is_focused(window) && window.last_input_was_keyboard();
             // The row that holds the list's keyboard place: the active row in view, else the
@@ -751,14 +817,14 @@ impl<V: 'static> Keys<V> {
                                 .border_color(c.focus),
                         );
                     }
-                    if !gestures {
+                    let Some(object) = index.as_ref().and_then(|index| index.id(at)) else {
                         return frame.into_any_element();
-                    }
+                    };
                     let gesture = |key: RowKey| {
-                        let (keys, entity) = (keys.clone(), entity.clone());
+                        let (keys, entity, object) = (keys.clone(), entity.clone(), object.clone());
                         move |window: &mut Window, cx: &mut App| {
                             let _ = entity.update(cx, |view, cx| {
-                                if keys.command(view, key, Some(at), window, cx) {
+                                if keys.command(view, key, Some(object.clone()), window, cx) {
                                     cx.notify();
                                 }
                             });
