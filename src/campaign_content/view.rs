@@ -321,8 +321,12 @@ impl CampaignContent {
                 matches!(payload, Payload::Discarded { .. })
             });
         }
-        let repair =
-            super::save_blocker(&self.repairs).map(|repair| format!("Fix {} first.", repair.path));
+        // The lock as the load read the campaign's files; the write asks again (`save`).
+        let repair = snapshot
+            .catalogue
+            .unknown_note
+            .as_deref()
+            .map(crate::content_workspace::save_lock_words);
         Some(SaveBar {
             changed,
             dirty: changed || document.baseline.is_none(),

@@ -209,7 +209,7 @@ fn an_unclosed_list_names_and_marks_its_opening_line() {
     // Round 23 FA3: the save row asks Save's own question, the one World's repair asks. A
     // draft Save refuses names its cause; one Save writes has none.
     let active = campaign(std::path::Path::new("/nonexistent/splat-campaign"));
-    let refusal = |draft: &str| Repair::new("Notes/Broken.md".into(), draft.into(), &active, true);
+    let refusal = |draft: &str| Repair::new("Notes/Broken.md".into(), draft.into(), &active);
     assert_eq!(
         refusal(text).refusal.as_deref(),
         Some("Line 3 opens a list with [ that never closes.")
@@ -340,14 +340,15 @@ fn a_check_reaches_the_sidebar_and_the_review_list_and_changes_nothing() {
 
 /// #973: a broken note blocks only what it can affect. A note that fails a check after its fields
 /// read is known: one that names nothing leaves Save selections open, and one that requires an
-/// entry keeps that entry, and only it, chosen, needed by its name and file. A note whose
-/// properties do not parse may need anything: it blocks Save, as before.
+/// entry keeps that entry, and only it, chosen, needed by its name and file. A file of which
+/// nothing is known (properties that do not parse, bytes that are not text) may need anything: it
+/// locks Save, and no write of the choices (Save, Ctrl+S, Remove from this campaign) drops one.
 #[test]
 fn a_broken_note_blocks_only_what_it_requires() {
     let temp = tempfile::tempdir().unwrap();
     let active = campaign(temp.path());
     fs::create_dir_all(temp.path().join("Notes")).unwrap();
-    let load = || {
+    let page = || {
         let (repairs, snapshot) = load_snapshot(&active, &[]);
         let snapshot = snapshot.unwrap();
         let mut content = CampaignContent {
@@ -365,6 +366,10 @@ fn a_broken_note_blocks_only_what_it_requires() {
             .document
             .selections
             .clear();
+        content
+    };
+    let load = || {
+        let mut content = page();
         let bar = content.save_bar().expect("a save row");
         let required = content
             .snapshot
@@ -378,7 +383,7 @@ fn a_broken_note_blocks_only_what_it_requires() {
     };
     let note = |name: &str, fields: &str| {
         format!(
-            "---\nsplat_schema: 2\nsplat_id: {}\nsplat_name: {name}\nsplat_kind: world\nsplat_world: {{}}\nsplat_stats: 3\n{fields}---\n",
+            "---\nsplat_schema: 2\nsplat_id: {}\nsplat_name: {name}\nsplat_kind: world\nsplat_type: place\nsplat_stats: 3\n{fields}---\n",
             Uuid::new_v4()
         )
     };
@@ -420,6 +425,14 @@ fn a_broken_note_blocks_only_what_it_requires() {
         "only what the broken note requires stays chosen, by its name and file"
     );
 
+    // Bytes that are not text: no repair editor can open it, and it still locks Save.
+    let bad = temp.path().join("Notes/Bad.md");
+    fs::write(&bad, [0xff, 0xfe, 0x00]).unwrap();
+    let (repairs, bar, _) = load();
+    assert_eq!(repairs, 2, "no editor for bytes that are not text");
+    assert_eq!(bar.repair.as_deref(), Some("Fix Notes/Bad.md first."));
+    fs::remove_file(&bad).unwrap();
+
     fs::write(
         temp.path().join("Notes/Broken.md"),
         "---\nsplat_schema: 2\nsplat_id: [\n---\n",
@@ -428,6 +441,27 @@ fn a_broken_note_blocks_only_what_it_requires() {
     let (repairs, bar, _) = load();
     assert_eq!(repairs, 3);
     assert_eq!(bar.repair.as_deref(), Some("Fix Notes/Broken.md first."));
+    // Neither write of the choices drops one: Save (as Ctrl+S) and the removal of a package
+    // that is not available, which writes every pending choice too.
+    let manifest = temp.path().join("Campaign.md");
+    let before = fs::read(&manifest).unwrap();
+    let mut content = page();
+    let campaigns = Campaigns::at(temp.path().join("settings.json"));
+    content.snapshot.as_mut().unwrap().document.selections.push(
+        crate::content_workspace::PackageSelection {
+            name: Some("Gone".into()),
+            package: crate::content_workspace::EntryRef::id(Uuid::new_v4()),
+            selection: crate::content_workspace::Selection::All,
+        },
+    );
+    content.save_now();
+    content.package_press(&StateContext::new(), &campaigns, ContentPress::Remove(0));
+    assert!(content.answer.is_some(), "the removal says why it waits");
+    assert_eq!(
+        fs::read(&manifest).unwrap(),
+        before,
+        "no write of the choices drops one while a file of unknown content stands"
+    );
 }
 
 #[test]
