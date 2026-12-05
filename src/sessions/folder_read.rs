@@ -32,14 +32,13 @@ thread_local! {
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
-    /// The search index's work on this thread: how often it was made whole, and how many files
-    /// it followed one by one.
-    static INDEX_WORK: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+    /// The search index's work on this thread: how many files' words it followed.
+    static INDEX_WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// The search index's work on this thread so far: (made whole, files followed one by one).
+/// The search index's work on this thread so far: the files whose words it followed.
 #[cfg(any(test, feature = "test-support"))]
-pub fn index_work() -> (usize, usize) {
+pub fn index_work() -> usize {
     INDEX_WORK.with(std::cell::Cell::get)
 }
 
@@ -122,6 +121,9 @@ struct Kept {
     stamp: Stamp,
     settled: bool,
     found: Found,
+    /// The print of the bytes this read found (`None`: they did not open): a delete of the
+    /// file's session removes the file only while it holds them.
+    print: Option<splat_campaign::file_batch::Print>,
     /// The scan that last listed this file (`SessionFolder::scans`).
     seen: u64,
 }
@@ -180,11 +182,6 @@ struct Words {
     revision: u64,
 }
 
-/// The most files a scan changes one by one in the index; past it the index is made again at
-/// once (a first scan, a folder brought in by a sync), so a scan costs O(words), never a move
-/// of the sorted words for each new word.
-const CHANGED_MOST: usize = 64;
-
 impl Words {
     /// The file at `path` now has `text` (a label, a date and words; any case).
     fn set(&mut self, path: &Path, text: &str) {
@@ -226,27 +223,11 @@ impl Words {
         self.revision += 1;
     }
 
-    /// The index follows the changed places: one by one for a few, else made again at once.
+    /// The index follows the changed places, one by one: each costs its own words
+    /// (`WordIndex::apply`), whatever the folder's size.
     fn settle(&mut self) {
-        if self.pending.is_empty() {
-            return;
-        }
         #[cfg(any(test, feature = "test-support"))]
-        INDEX_WORK.with(|work| {
-            let (made, followed) = work.get();
-            work.set(if self.pending.len() > CHANGED_MOST {
-                (made + 1, followed)
-            } else {
-                (made, followed + self.pending.len())
-            });
-        });
-        if self.pending.len() > CHANGED_MOST {
-            let held = &self.held;
-            self.index =
-                splat_content::matching::WordIndex::new(held.len(), |at, add| add(&held[at]));
-            self.pending.clear();
-            return;
-        }
+        INDEX_WORK.with(|work| work.set(work.get() + self.pending.len()));
         for (place, old) in self.pending.drain() {
             let new = &self.held[place];
             self.index.apply(place, |add| add(&old), |add| add(new));
@@ -341,7 +322,7 @@ impl SessionFolder {
             Some(Found::Unread { last, .. } | Found::Unopened { last }) => last.clone(),
             _ => None,
         };
-        let (found, text) = found_in(&path, last);
+        let (found, text, print) = found_in(&path, last);
         match (&found, text) {
             (Found::Note { note, .. }, Some(body)) => {
                 self.words
@@ -368,10 +349,20 @@ impl SessionFolder {
                 stamp,
                 settled,
                 found,
+                print,
                 seen: self.scans,
             },
         );
         changed
+    }
+
+    /// The print of the file at `path` as the read that listed it as a session note found it
+    /// (`None`: it is not listed as a note now).
+    pub fn note_print(&self, path: &Path) -> Option<splat_campaign::file_batch::Print> {
+        self.files
+            .get(path)
+            .filter(|kept| matches!(kept.found, Found::Note { .. }))
+            .and_then(|kept| kept.print)
     }
 
     /// Read one listed file again at `now`, after Splat wrote it, so its row and links follow
@@ -556,22 +547,30 @@ impl SessionFolder {
 /// What the file at `path` holds now, and a session note's words (its body). A file that cannot
 /// be read now keeps `last`, the note it was the row of. Links are found only in a session's
 /// words.
-fn found_in(path: &Path, last: Option<Note>) -> (Found, Option<String>) {
+fn found_in(
+    path: &Path,
+    last: Option<Note>,
+) -> (
+    Found,
+    Option<String>,
+    Option<splat_campaign::file_batch::Print>,
+) {
     let Ok(bytes) = read(path) else {
-        return (Found::Unopened { last }, None);
+        return (Found::Unopened { last }, None, None);
     };
+    let print = Some(splat_campaign::file_batch::Print::of(&bytes));
     let Ok(text) = String::from_utf8(bytes) else {
         let found = Found::Unread {
             named: false,
             mentions: None,
             last,
         };
-        return (found, None);
+        return (found, None, print);
     };
     if let Some(note) = parse_note(path, &text) {
         let mentions = crate::timeline::referenced_ids(&text);
         let body = super::body_of(&text).to_owned();
-        return (Found::Note { note, mentions }, Some(body));
+        return (Found::Note { note, mentions }, Some(body), print);
     }
     if unreadable_note(path, &text) {
         let found = Found::Unread {
@@ -579,7 +578,7 @@ fn found_in(path: &Path, last: Option<Note>) -> (Found, Option<String>) {
             mentions: Some(crate::timeline::referenced_ids(&text)),
             last,
         };
-        return (found, None);
+        return (found, None, print);
     }
-    (Found::Other, None)
+    (Found::Other, None, print)
 }

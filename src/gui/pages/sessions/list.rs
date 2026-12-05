@@ -33,10 +33,14 @@ fn key(
     let model = root.app.sessions.gv_list();
     let count = model.len();
     let state = &mut root.pages.sessions;
-    // A move from the search starts at the open session's row when no row has the keyboard.
+    // A move from the search (Down, Up, Page Down, Page Up) starts at the open session's row
+    // when no row has the keyboard.
     if from_field
         && state.list_keys.active(count).is_none()
-        && matches!(keystroke.key.as_str(), "down" | "up")
+        && matches!(
+            keystroke.key.as_str(),
+            "down" | "up" | "pagedown" | "pageup"
+        )
         && !keystroke.modifiers.modified()
         && let Some(open) = root.app.sessions.gv_list_selected(&model)
     {
@@ -140,9 +144,13 @@ fn row(
     } else {
         Type::Body
     };
-    // The second line: the date, a twin's file name, the recording state and `Playing`, each
-    // after a dot; it ends in an ellipsis when the row is narrow, and the row's name and hover
-    // hold it whole.
+    // The second line: the date with a twin's file name, the recording state and `Playing`,
+    // each after a dot. The date and file, and `Playing`, end in an ellipsis when the row is
+    // narrow (the state's word stays whole), and the row's name and hover hold it whole.
+    let mut spoken = row.detail.clone();
+    if let Some(file) = &row.file {
+        spoken = format!("{spoken} · {file}");
+    }
     let mut detail = div()
         .flex()
         .flex_row()
@@ -151,14 +159,7 @@ fn row(
         .min_w_0()
         .overflow_hidden()
         .whitespace_nowrap()
-        .child(kit::text(Type::Small, c.muted, row.detail.clone()).flex_none());
-    let mut spoken = row.detail.clone();
-    if let Some(file) = &row.file {
-        detail = detail
-            .child(kit::text(Type::Small, c.muted, "·").flex_none())
-            .child(kit::text::one_line(Type::Small, c.muted, file.clone()).min_w_0());
-        spoken = format!("{spoken} · {file}");
-    }
+        .child(kit::text::one_line(Type::Small, c.muted, spoken.clone()).min_w_0());
     if let Some(state) = row.state {
         let look = kit::Status::new(state.icon, state.word, theme::color(state.word_color()))
             .icon_color(theme::color(state.icon_color()));
@@ -173,7 +174,10 @@ fn row(
     if row.playing {
         detail = detail
             .child(kit::text(Type::Small, c.muted, "·").flex_none())
-            .child(kit::text(Type::Small, c.muted, format!("{} Playing", icons::RUN)).flex_none());
+            .child(
+                kit::text::one_line(Type::Small, c.muted, format!("{} Playing", icons::RUN))
+                    .min_w_0(),
+            );
         spoken.push_str(" · Playing");
     }
     let name = format!("{} · {spoken}", row.title);

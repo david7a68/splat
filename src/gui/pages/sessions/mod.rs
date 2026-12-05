@@ -431,14 +431,28 @@ fn notes_view(
             root.app.sessions.gv_open_form();
             cx.notify();
         }));
-        return super::page_empty(
-            crate::Page::Sessions,
-            icons::SESSIONS,
-            "No session notes yet",
-            Some("Start the first one from a template."),
-            Some(button),
-        )
-        .into_any_element();
+        // The last session's delete keeps its result and Undo here: its place needs no other
+        // session.
+        let lines = root.app.sessions.gv_deleted_footer();
+        let footer = footer::lines(
+            "session-empty-footer",
+            lines,
+            std::rc::Rc::new(|root, press, _, _| root.app.sessions.gv_deleted_press(press)),
+            cx,
+        );
+        return div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .child(div().flex_1().min_h_0().child(super::page_empty(
+                crate::Page::Sessions,
+                icons::SESSIONS,
+                "No session notes yet",
+                Some("Start the first one from a template."),
+                Some(button),
+            )))
+            .children(footer)
+            .into_any_element();
     }
     if sessions.gv_notes().is_empty() && !holding {
         return form::render(root, window, cx);

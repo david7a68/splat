@@ -616,9 +616,17 @@ pub struct DeleteAsk {
     pub fights: usize,
     pub events: usize,
     pub recordings: usize,
+    /// Where the note goes, decided once at the press: the ask's words and the delete both
+    /// read it, so they cannot disagree.
+    bin: splat_campaign::file_batch::trash::Bin,
 }
 
 impl DeleteAsk {
+    /// Whether the note goes to the Trash, with Undo (else it is deleted for good).
+    pub fn to_trash(&self) -> bool {
+        self.bin.is_trash()
+    }
+
     /// What stays, in words: `These stay: 2 fights, 3 Timeline events and 1 recording.`
     pub fn stays(&self) -> String {
         let parts: Vec<String> = [
@@ -846,6 +854,9 @@ pub struct Sessions {
     focus_plan: bool,
     /// The open run's name, and the session its event is in.
     pub open_run: Option<(String, Uuid)>,
+    /// The open run's id, set with `open_run`: a delete refuses each session the run's event is
+    /// in (`Event::is_in`), not only the one it started in.
+    pub open_run_id: Option<Uuid>,
     /// Words typed in the run's Amount that go on in the note shown then (`words_for_note`).
     waiting_words: Option<WaitingWords>,
     /// A step of the run came between, in this session's note at this revision of its words:
@@ -1226,7 +1237,21 @@ fn recorded_events(book: &Book, session: Uuid) -> Vec<String> {
         .collect()
 }
 
+/// What a recording's processing sends to the outside service with the audio: the session's
+/// name, its note's words that may be sent out (`shareable_words`), and the events the DM
+/// already recorded.
+fn recording_context(label: &str, body: &str, events: &[String]) -> String {
+    format!(
+        "{label}\n\n{}\n\nEvents the DM already recorded:\n{}",
+        super::shareable_words(body),
+        events.join("\n")
+    )
+}
+
 fn recap_preview(body: &str, processed: impl FnOnce() -> Option<String>) -> Option<String> {
+    // Only words that may be shown to players: never the DM's secrets.
+    let shared = super::shareable_words(body);
+    let body = shared.as_ref();
     // The note's headings, read once for every section below.
     let found = super::headings(body);
     if let Some(words) = written_prose(body, &found) {
@@ -2290,22 +2315,6 @@ impl Sessions {
             crate::design::memo::Changed::Yes
         });
         self.unreadable = self.folder_read.unreadable().to_vec();
-        // A file that claims a deleted session again (a sync brought it back) ends its result:
-        // its Undo would find the file there.
-        let root = self.page().root;
-        let back: Vec<kept::OfSession> = self
-            .deleted_sessions
-            .newest_first(&root)
-            .map(|shown| shown.value().session.clone())
-            .filter(|owner| {
-                owner
-                    .session
-                    .is_some_and(|id| self.folder_read.notes().iter().any(|note| note.id == id))
-            })
-            .collect();
-        for owner in back {
-            self.deleted_sessions.owner_changed(&owner);
-        }
     }
 
     /// Read the file at `path` again now, after Splat wrote it, so its row and links follow the
@@ -3488,22 +3497,19 @@ impl Sessions {
             .find(|note| note.id == session)
             .map_or_else(String::new, Note::label);
         let events = recorded_events(book, session);
-        let context = format!(
-            "{note}\n\n{}\n\nEvents the DM already recorded:\n{}",
-            if self.selected == Some(session) {
-                self.draft
-                    .as_ref()
-                    .map_or_else(String::new, |draft| draft.body.as_str().to_owned())
-            } else {
-                self.notes
-                    .iter()
-                    .find(|note| note.id == session)
-                    .and_then(|note| fs::read_to_string(&note.path).ok())
-                    .map(|text| body_of(&text).to_owned())
-                    .unwrap_or_default()
-            },
-            events.join("\n")
-        );
+        let body = if self.selected == Some(session) {
+            self.draft
+                .as_ref()
+                .map_or_else(String::new, |draft| draft.body.as_str().to_owned())
+        } else {
+            self.notes
+                .iter()
+                .find(|note| note.id == session)
+                .and_then(|note| fs::read_to_string(&note.path).ok())
+                .map(|text| body_of(&text).to_owned())
+                .unwrap_or_default()
+        };
+        let context = recording_context(&note, &body, &events);
         let (speech_key, llm_key) = settings.held_keys();
         self.end_notice();
         owned::remove(Owned::RecordingState { recording }).ok();
@@ -4562,16 +4568,7 @@ impl Sessions {
             }));
         }
         // A deleted session's result, in the footer of the session the page shows after it.
-        for shown in self.deleted_sessions.newest_first(&page.root) {
-            messages.kept(shown.outcome(frame, |deleted| {
-                Said::new(crate::sentence!("Deleted “{}”.", deleted.label))
-                    .undo(
-                        UndoStep::of(Verb::Delete, deleted.label.clone())
-                            .pressed_as(SessionAct::UndoDeleteSession),
-                    )
-                    .into()
-            }));
-        }
+        self.deleted_lines(frame, messages);
         let mine = self.of_session(self.selected);
         // Round 30 `recording-result-owner`: a saved recording's result, in its own session's
         // footer while its file stands (`RecordingSaved`).
@@ -4762,15 +4759,19 @@ impl Sessions {
         }
     }
 
-    /// `Delete session…` in Session details. With nothing that points at the session, it goes
-    /// at once, with `Undo delete`; else the dialog says what stays first (`delete_ask`). Its
-    /// Timeline events, its fights' runs and its recordings are never deleted with it: they
-    /// keep the session's id, so its Undo links them again.
+    /// `Delete session…` in Session details. With nothing that points at the session, its note
+    /// goes to the Trash at once, with `Undo delete`; else, or where its disk has no Trash (a
+    /// delete for good), the dialog asks first (`delete_ask`). Its Timeline events, its fights'
+    /// runs and its recordings are never deleted with it: they keep the session's id, so its
+    /// Undo links them again.
     pub fn press_delete_session(&mut self, book: &Book) {
         let Some(id) = self.form.as_ref().and_then(|form| form.editing) else {
             return;
         };
         let Some(note) = self.notes.iter().find(|note| note.id == id) else {
+            return;
+        };
+        let Some(folder) = &self.folder else {
             return;
         };
         let (mut fights, mut events) = (0, 0);
@@ -4781,19 +4782,16 @@ impl Sessions {
                 events += 1;
             }
         }
-        let recordings = match &self.folder {
-            Some(folder) => list_recordings(folder, id).len(),
-            None => 0,
-        };
         let ask = DeleteAsk {
             id,
             label: note.label(),
             fights,
             events,
-            recordings,
+            recordings: list_recordings(folder, id).len(),
+            bin: splat_campaign::file_batch::trash::Bin::of(folder),
         };
-        if fights + events + recordings == 0 {
-            self.delete_session(id);
+        if ask.fights + ask.events + ask.recordings == 0 && ask.to_trash() {
+            self.delete_session(book, &ask);
         } else {
             self.delete_ask = Some(ask);
         }
@@ -4804,10 +4802,10 @@ impl Sessions {
         self.delete_ask.as_ref()
     }
 
-    /// The dialog's `Delete session`.
-    pub fn confirm_delete_session(&mut self) {
+    /// The dialog's `Delete session` (or `Delete for good`).
+    pub fn confirm_delete_session(&mut self, book: &Book) {
         if let Some(ask) = self.delete_ask.take() {
-            self.delete_session(ask.id);
+            self.delete_session(book, &ask);
         }
     }
 
@@ -4816,20 +4814,15 @@ impl Sessions {
         self.delete_ask = None;
     }
 
-    /// The session's note goes: its file, and each other file that claims it (a sync's copy),
-    /// each only while it holds the words Splat read (the open draft's baseline for its row).
-    /// Words not saved are saved first; a draft that cannot save, an open run of the session,
-    /// or its recording or processing stop the delete, with the reason in the form.
-    fn delete_session(&mut self, id: Uuid) {
-        let Some(note) = self.notes.iter().find(|note| note.id == id).cloned() else {
-            return;
-        };
-        let label = note.label();
-        let busy = if self
-            .open_run
-            .as_ref()
-            .is_some_and(|(_, session)| *session == id)
-        {
+    /// Why the session cannot be deleted now: a fight of it is open (one that started in it or
+    /// went on in it, `Event::is_in`), it is recording, or a recording of it is processing.
+    fn delete_blocked(&self, book: &Book, id: Uuid) -> Option<&'static str> {
+        let open_fight = self.open_run_id.is_some_and(|run| {
+            book.events()
+                .iter()
+                .any(|event| event.run == Some(run) && event.is_in(Some(id)))
+        });
+        if open_fight {
             Some("Not deleted. A fight of this session is open. Close the run first.")
         } else if self.live.as_ref().is_some_and(|live| live.session == id) {
             Some("Not deleted. This session is recording. Stop the recording first.")
@@ -4839,13 +4832,27 @@ impl Sessions {
             )
         } else {
             None
+        }
+    }
+
+    /// The session's note goes: its file, then each other file that claims it (a sync's copy),
+    /// each to the Trash (or for good, as the ask said) only while it holds the words of the
+    /// read that listed it (the open draft's baseline for its own file). Words not saved are
+    /// saved first; a draft that cannot save, an open fight of the session, or its recording
+    /// or processing stop the delete, with the reason in the form. A file that stays (it
+    /// changed, or the system refused) stops the rest; the files that went keep their Undo.
+    fn delete_session(&mut self, book: &Book, ask: &DeleteAsk) {
+        let id = ask.id;
+        let Some(note) = self.notes.iter().find(|note| note.id == id).cloned() else {
+            return;
         };
+        let label = note.label();
         let refuse = |sessions: &mut Self, words: String| {
             if let Some(form) = &mut sessions.form {
                 form.error = Some(words);
             }
         };
-        if let Some(words) = busy {
+        if let Some(words) = self.delete_blocked(book, id) {
             refuse(self, words.to_owned());
             return;
         }
@@ -4865,52 +4872,54 @@ impl Sessions {
                 return;
             }
         }
-        let mut files = Vec::new();
-        for path in std::iter::once(&note.path).chain(&note.also) {
-            let read = match (&self.draft, open && *path == note.path) {
-                (Some(draft), true) => draft.file_text().map(str::to_owned),
-                _ => fs::read_to_string(path).ok(),
-            };
-            let Some(read) = read else {
-                continue;
-            };
-            files.push((path.clone(), read));
-        }
-        let mut taken = Vec::new();
+        use splat_campaign::file_batch::{Print, Refusal, Written, trash_seen};
+        let (mut trashed, mut gone) = (Vec::new(), 0);
         let mut error = None;
-        use splat_campaign::file_batch::{Refusal, Written};
-        for (path, read) in files {
-            if let Some(failed) = super::failing_remove(&path) {
-                error = Some(super::not_deleted(&path, &failed));
+        for path in std::iter::once(&note.path).chain(&note.also) {
+            let seen = match (&self.draft, open && *path == note.path) {
+                (Some(draft), true) => draft.file_text().map(|text| Print::of(text.as_bytes())),
+                _ => self.folder_read.note_print(path),
+            };
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let changed = || {
+                format!("Not deleted. “{name}” changed on disk. Look at it again, then delete it.")
+            };
+            let Some(seen) = seen else {
+                error = Some(changed());
+                break;
+            };
+            if let Some(failed) = super::failing_remove(path) {
+                error = Some(super::not_deleted(path, &failed));
                 break;
             }
-            match splat_campaign::file_batch::write(&path, Some(read.as_bytes()), None) {
-                Written::Done(()) | Written::Unsynced((), _) => taken.push((path, read)),
+            match trash_seen(path, &seen, &ask.bin) {
+                Written::Done(slot) | Written::Unsynced(slot, _) => {
+                    gone += 1;
+                    trashed.extend(slot);
+                }
                 Written::Refused(Refusal::Changed | Refusal::Exists) => {
-                    let name = path.file_name().unwrap_or_default().to_string_lossy();
-                    error = Some(format!(
-                        "Not deleted. “{name}” changed on disk. Look at it again, then delete it."
-                    ));
+                    error = Some(changed());
                     break;
                 }
                 Written::Refused(refusal @ (Refusal::Io(_) | Refusal::Unreadable(_))) => {
-                    error = Some(super::not_deleted_by(&path, &refusal));
+                    error = Some(super::not_deleted_by(path, &refusal));
                     break;
                 }
                 outcome @ Written::NotRestored { .. } => {
-                    error = outcome.words(&path);
+                    error = outcome.words(path);
                     break;
                 }
             }
         }
-        if taken.is_empty() {
+        if gone == 0 {
             if let Some(words) = error {
                 refuse(self, words);
             }
             return;
         }
-        // The row after it in the list (else the one before) is shown next, so the result
-        // stands in a session's footer.
+        // The row after it in the list (else the one before) is shown next. The result has a
+        // place of its own: the footer of the page shown, or the empty page when no session is
+        // left (`deleted_messages`).
         let at = self.notes.iter().position(|note| note.id == id);
         let next = at.and_then(|at| {
             self.notes
@@ -4922,11 +4931,13 @@ impl Sessions {
             self.draft = None;
         }
         self.form = None;
-        self.deleted_sessions.record(kept::DeletedSession {
-            session: self.of_session(Some(id)),
-            label,
-            files: taken,
-        });
+        if !trashed.is_empty() {
+            self.deleted_sessions.record(kept::DeletedSession {
+                session: self.of_session(Some(id)),
+                label,
+                trashed,
+            });
+        }
         if self.selected == Some(id) {
             self.selected = None;
         }
@@ -4937,20 +4948,58 @@ impl Sessions {
         }
     }
 
-    /// `Undo delete` of a session: its files come back at their own paths with their exact
-    /// words, and it opens. A file at one of the paths now keeps its words, and the Undo says
-    /// why.
+    /// `Undo delete` of a session: its files come back from the Trash at their own paths with
+    /// their exact words, and it opens. A file at one of the paths now keeps its words, and the
+    /// Undo says why; the files still in the Trash keep the Undo, and a file already back stays
+    /// back (`file_batch::take_back`).
     fn undo_delete_session(&mut self, ticket: design::results::Ticket) {
-        match self
-            .deleted_sessions
-            .undo_by(ticket, |deleted| super::restore_session(&deleted.files))
-        {
+        let taken = self.deleted_sessions.undo_by(ticket, |deleted| {
+            deleted.trashed.iter().try_for_each(|trashed| {
+                splat_campaign::file_batch::take_back(trashed)
+                    .map_err(|refusal| super::not_put_back(trashed.path(), &refusal))
+            })
+        });
+        match taken {
             Ok((deleted, ())) => {
                 self.refresh();
                 self.select(deleted.session.session);
             }
-            Err(ByTicket::Failed(error)) => self.say(Tone::Error, error, self.selected),
+            Err(ByTicket::Failed(error)) => {
+                // Some files may be back: the list shows them, and the Undo stays for the rest.
+                self.refresh();
+                self.say(Tone::Error, error, self.selected);
+            }
             Err(ByTicket::Gone) => {}
+        }
+    }
+
+    /// Each deleted session's result, newest first: one line for each, so each keeps its own
+    /// Undo. A frame visits each kept result once and reads no note.
+    fn deleted_lines<'f>(&self, frame: &'f PaneFrame, messages: &mut Messages<'f, SessionAct>) {
+        let page = self.page();
+        for shown in self.deleted_sessions.newest_first(&page.root) {
+            messages.kept(shown.outcome(frame, |deleted| {
+                Said::new(crate::sentence!("Deleted “{}”.", deleted.label))
+                    .undo(
+                        UndoStep::of(Verb::Delete, deleted.label.clone())
+                            .pressed_as(SessionAct::UndoDeleteSession),
+                    )
+                    .into()
+            }));
+        }
+    }
+
+    /// The empty page's footer (no session left): the deleted sessions' results with their Undo.
+    fn deleted_messages<'f>(&self, frame: &'f PaneFrame) -> Messages<'f, SessionAct> {
+        let mut messages = Messages::new();
+        self.deleted_lines(frame, &mut messages);
+        messages
+    }
+
+    /// A press in the empty page's footer.
+    fn deleted_press(&mut self, press: Press<SessionAct>) {
+        if let (SessionAct::UndoDeleteSession, Some(ticket)) = (press.id, press.ticket) {
+            self.undo_delete_session(ticket);
         }
     }
 
@@ -6316,6 +6365,14 @@ mod tests {
         assert_eq!(
             recap_preview("## What happened\n- [[Bridge]]\n", none),
             None
+        );
+        // A secret is the DM's: not the next session's `Last time`, not the outside service's.
+        let secret = "## Secrets and clues\n\nThe miller hid the key.\n\n## What happened\n\n";
+        assert_eq!(recap_preview(secret, none), None, "a secret is no recap");
+        let context = recording_context("Session 1", secret, &["- Bridge Ambush".into()]);
+        assert!(
+            !context.contains("miller") && context.contains("- Bridge Ambush"),
+            "a secret is not sent out: {context}"
         );
         // One rule for the heading: a blank after its text is the same heading, so the Notes
         // panel and the recap both take the first.

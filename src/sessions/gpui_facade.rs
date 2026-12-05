@@ -213,11 +213,6 @@ impl Sessions {
         playing: Option<Uuid>,
     ) -> Option<ListRow> {
         let note = self.notes.get(*model.rows.get(row)?)?;
-        #[cfg(any(test, feature = "test-support"))]
-        LIST_MADE.with(|made| {
-            let (models, rows) = made.get();
-            made.set((models, rows + 1));
-        });
         Some(self.list_row(note, model.twins.contains(&note.id), playing))
     }
 
@@ -422,6 +417,13 @@ impl Sessions {
 
     /// One note's row of the list; `twin`: another note has its label and date.
     fn list_row(&self, note: &Note, twin: bool, current: Option<Uuid>) -> ListRow {
+        // Counted inside the row: its note, and each recording alert it reads (at most one of
+        // each kind is kept, `alerts`).
+        #[cfg(any(test, feature = "test-support"))]
+        LIST_MADE.with(|made| {
+            let (models, rows) = made.get();
+            made.set((models, rows + 1 + self.alerts.len()));
+        });
         let live = self.live.as_ref().map(|live| live.session);
         let job = self.job.as_ref().map(|(_, session)| *session);
         let result = self.processed_session;
@@ -3972,6 +3974,17 @@ impl Sessions {
     pub fn gv_cancel_new_template(&mut self) {
         self.new_template = None;
         self.template_error = None;
+    }
+
+    /// The empty page's footer (`deleted_messages`): the last session's delete, with its Undo.
+    pub fn gv_deleted_footer(&self) -> Vec<FooterLine> {
+        let frame = PaneFrame::new();
+        self.deleted_messages(&frame).into_plain()
+    }
+
+    /// A press in the empty page's footer (`deleted_press`).
+    pub fn gv_deleted_press(&mut self, press: FooterPress) {
+        self.deleted_press(press);
     }
 
     /// The templates list's footer (`list_messages`): a deleted template's Undo.

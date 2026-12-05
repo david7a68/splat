@@ -181,22 +181,41 @@ pub(super) fn delete_dialog(
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
     let ask = root.app.sessions.delete_ask()?;
-    let words = format!(
-        "This deletes the note of {}. {} You can undo this.",
-        ask.label,
-        ask.stays()
-    );
+    // The words and the button come from the ask's own Trash, the one the delete uses.
+    let (words, confirm) = if ask.to_trash() {
+        (
+            format!(
+                "This moves the note of {} to the Trash. {} You can undo this.",
+                ask.label,
+                ask.stays()
+            ),
+            "Delete session",
+        )
+    } else {
+        (
+            format!(
+                "This disk has no Trash, so this deletes the note of {} for good. You cannot undo this. {}",
+                ask.label,
+                ask.stays()
+            ),
+            "Delete for good",
+        )
+    };
     let entity = cx.entity().downgrade();
     Some(
         kit::Dialog::new("delete-session", "Delete this session?")
-            .child(kit::text(Type::Body, colors().text, words))
+            .child(kit::text(
+                Type::Body,
+                colors().text,
+                words.trim_end().to_owned(),
+            ))
             .destructive(
-                kit::Button::destructive("delete-session-confirm", "Delete session").on_click(
-                    cx.listener(|root, _, _, cx| {
-                        root.app.sessions.confirm_delete_session();
+                kit::Button::destructive("delete-session-confirm", confirm).on_click(cx.listener(
+                    |root, _, _, cx| {
+                        root.app.sessions.confirm_delete_session(&root.app.timeline);
                         cx.notify();
-                    }),
-                ),
+                    },
+                )),
             )
             .action(
                 kit::Button::secondary("delete-session-keep", "Keep the session").on_click(

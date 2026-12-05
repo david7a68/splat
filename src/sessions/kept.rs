@@ -258,15 +258,16 @@ impl Kept for DeletedTemplate {
 pub(super) struct DeletedSession {
     pub session: OfSession,
     pub label: String,
-    /// Each file the delete took, row first, with its words.
-    pub files: Vec<(PathBuf, String)>,
+    /// Each file the delete moved to the Trash, row first: the Trash holds the words, so a
+    /// crash or a close after the delete loses none of them.
+    pub trashed: Vec<splat_campaign::file_batch::Trashed>,
 }
 
 impl Kept for DeletedSession {
     type Owner = OfSession;
     const ENDS: Ends = Ends {
-        // A file that claims the session again (a sync brings it back) ends it
-        // (`take_folder_read`).
+        // Nothing replaces the deleted session: a copy that stayed (its delete was refused)
+        // claims it, and the Undo still puts back the files in the Trash.
         owner_changed: OwnerChanged::Ends,
         // Its Undo refuses a file that stands at one of the paths now, and says why.
         disk_changed: DiskChanged::Stays,

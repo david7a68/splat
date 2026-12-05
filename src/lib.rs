@@ -1704,6 +1704,7 @@ impl Splat {
                 .find(|e| e.run == Some(fact.id))?;
             Some((fact.name.clone(), event.own_session()?))
         });
+        self.sessions.open_run_id = self.run_fact.as_ref().map(|fact| fact.id);
         (epoch, session)
     }
 
