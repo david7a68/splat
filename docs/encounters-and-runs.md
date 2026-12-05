@@ -10,7 +10,7 @@
 4. Select **Save encounter**. This writes a Markdown template in `Encounters/`
    in the campaign folder.
 
-Use a roster row's **⋯** menu to move, duplicate, remove or **Make it yours**.
+Use a roster row's **⋯** menu to move, duplicate or remove it. **Make it yours** copies a package creature into the campaign so you can change it; for a creature the campaign already owns, the menu says **Edit creature** and opens it in place.
 Open **Edit** to set a display name, stats, starting HP, temporary HP,
 conditions or a note for that participant. These changes stay with the roster
 entry. [Roster change fields](design/campaign-schema.md#overrides)
