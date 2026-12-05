@@ -330,11 +330,18 @@ fn run_rolls() {
         with_run(&mut shell, |run| run.asking.is_some()),
         "the attack asks its question"
     );
+    assert!(
+        shell.bounds("Cancel").is_some(),
+        "the question opens its menu under the row"
+    );
     shell.capture("run-rolls__06-damage-question__1200x800");
-    on_run(&mut shell, |run| {
-        run.row_choice(target, crate::encounter_run::rolling::RowChoice::Cancel);
-        run.disarm();
-    });
+    // Escape closes the question's menu, and the question with it.
+    shell.press("escape");
+    assert!(
+        with_run(&mut shell, |run| run.asking.is_none()),
+        "a closed question is cancelled"
+    );
+    on_run(&mut shell, |run| run.disarm());
 
     // A save: each clicked row is a target.
     select(&mut shell, CASTER);

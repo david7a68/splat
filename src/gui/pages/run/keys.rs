@@ -266,11 +266,7 @@ fn take_key(
         Took::No => return,
         Took::Yes => {}
         Took::Menu(key) => {
-            kit::menu::open_popup(
-                gpui::ElementId::Name(format!("run-row-menu-{key}").into()),
-                window,
-                cx,
-            );
+            kit::menu::open_popup(super::roster::row_menu_id(&key), window, cx);
         }
     }
     cx.stop_propagation();
@@ -335,9 +331,6 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
             // A row's initiative field closes, and nothing else.
             if run.live_initiative.is_some() {
                 run.live_initiative = None;
-            } else if run.asking.is_some() {
-                // A question waiting on a target closes first, then the armed action stops.
-                run.asking = None;
             } else if run.armed.is_some() {
                 run.disarm();
             } else if let Some(current) = run.current()

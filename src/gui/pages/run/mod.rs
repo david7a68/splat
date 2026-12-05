@@ -96,6 +96,19 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
     if let Some(run) = root.app.encounters.run_mut() {
         run.refresh_portraits();
         run.autosave();
+        // A question opens its row's menu once; when that menu closes (Escape, a press outside,
+        // another menu) the question is cancelled.
+        let asked = run.asking.as_ref().map(|asking| asking.row).and_then(|row| {
+            let key = run.state.participants.get(row)?.key.clone();
+            Some((row, roster::row_menu_id(&key)))
+        });
+        if let Some((row, id)) = asked {
+            if run.take_ask_menu() {
+                kit::menu::open_popup(id, window, cx);
+            } else if !kit::menu::is_open(&id, cx) {
+                run.row_choice(row, crate::encounter_run::rolling::RowChoice::Cancel);
+            }
+        }
         // A key asked for the keyboard on Begin combat or on the Conditions tab.
         let begin = std::mem::take(&mut run.focus_begin);
         let conditions = std::mem::take(&mut run.focus_conditions);

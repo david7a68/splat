@@ -1670,7 +1670,7 @@ pub(super) fn row(
                 cx.notify();
             },
         ));
-        let menu_id = ElementId::Name(format!("run-row-menu-{}", p.key).into());
+        let menu_id = row_menu_id(&p.key);
         let sections = run.row_menu_sections(index);
         let asking = run
             .asking
@@ -1685,7 +1685,7 @@ pub(super) fn row(
         } else {
             row
         };
-        let menu = row_menu(&menu_id, index, sections, asking, cx);
+        let menu = row_menu(&menu_id, &p.key, index, sections, asking, cx);
         let row = kit::target(kit::target(row, name_words), p.name.clone());
         return div()
             .flex()
@@ -1739,41 +1739,32 @@ fn state_word_owned(
 
 /// The row's menu: the armed action's rolls against it, a reroll with inspiration, or the
 /// question that waits on it (`row_menu`). Open from a right-click, or by itself while it asks.
+/// The id of a row's menu, by the participant's key: the right-click, Shift+F10 and a question
+/// all open this one.
+pub(super) fn row_menu_id(key: &str) -> ElementId {
+    ElementId::Name(format!("run-row-menu-{key}").into())
+}
+
 fn row_menu(
     id: &ElementId,
+    key: &str,
     index: usize,
     sections: Vec<(String, Vec<(String, RowChoice)>)>,
     asking: Option<crate::encounter_run::rolling::Asking>,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
-    let c = colors();
-    let open = kit::menu::is_open(id, cx) || asking.is_some();
-    if !open {
+    if !kit::menu::is_open(id, cx) {
         return None;
     }
-    let mut content = div().flex().flex_col().min_w(px(240.0));
-    let choice = |content: gpui::Div,
-                  at: String,
-                  words: String,
-                  choice: RowChoice,
-                  cx: &mut Context<SplatRoot>| {
-        content.child(
-            kit::Button::quiet(ElementId::Name(at.into()), words)
-                .plain()
-                .density(Density::Read)
-                .full_width()
-                .on_click({
-                    // A choice closes the menu.
-                    let act = on_run(cx, move |run| run.row_choice(index, choice.clone()));
-                    move |event, window, cx| {
-                        kit::menu::close_open_popup(window, cx);
-                        act(event, window, cx);
-                    }
-                }),
-        )
+    let c = colors();
+    // Each choice is known by the row's key and its words; the kit closes the menu as it acts.
+    let choice = |at: String, words: String, choice: RowChoice, cx: &mut Context<SplatRoot>| {
+        let act = on_run(cx, move |run| run.row_choice(index, choice.clone()));
+        kit::MenuItem::keyed(at, words).on_click(move |event, window, cx| act(event, window, cx))
     };
+    let mut menu = kit::LayerMenu::new(id.clone());
     if let Some(asking) = asking {
-        content = content.child(
+        menu = menu.top(
             div()
                 .px(theme::S)
                 .py(theme::XS)
@@ -1781,40 +1772,32 @@ fn row_menu(
                 .child(kit::text(Type::Body, c.text, asking.question.clone())),
         );
         for (at, (words, _)) in asking.choices.iter().enumerate() {
-            content = choice(
-                content,
-                format!("run-ask-{index}-{at}"),
+            menu = menu.item(choice(
+                format!("{key}:{words}"),
                 words.clone(),
                 RowChoice::Damage(at),
                 cx,
-            );
+            ));
         }
-        content = choice(
-            content,
-            format!("run-ask-{index}-cancel"),
+        menu = menu.item(choice(
+            format!("{key}:Cancel"),
             "Cancel".into(),
             RowChoice::Cancel,
             cx,
-        );
+        ));
     } else {
-        for (section, (heading, items)) in sections.into_iter().enumerate() {
-            content = content.child(div().px(theme::S).py(theme::XS).child(kit::text(
-                Type::Small,
-                c.muted,
-                heading,
-            )));
+        for (heading, items) in sections {
             for (at, (words, row_choice)) in items.into_iter().enumerate() {
-                content = choice(
-                    content,
-                    format!("run-menu-{index}-{section}-{at}"),
-                    words,
-                    row_choice,
-                    cx,
-                );
+                let item = choice(format!("{key}:{heading}:{words}"), words, row_choice, cx);
+                menu = menu.item(if at == 0 {
+                    item.heading_before(heading.clone())
+                } else {
+                    item
+                });
             }
         }
     }
-    Some(kit::menu::layer_for(id, content, cx).into_any_element())
+    Some(menu.into_any_element())
 }
 
 /// Hover words on an element with an id.

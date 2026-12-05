@@ -628,6 +628,18 @@ impl Run {
         true
     }
 
+    /// Ask the DM which damage condition holds, in a menu under the target's row; the page opens
+    /// it once.
+    fn ask(&mut self, asking: Option<Asking>) {
+        self.ask_menu = asking.is_some();
+        self.asking = asking;
+    }
+
+    /// Whether a question was just asked, so its menu opens now. Once per question.
+    pub fn take_ask_menu(&mut self) -> bool {
+        std::mem::take(&mut self.ask_menu)
+    }
+
     /// What a row's right-click menu chose.
     pub fn row_choice(&mut self, row: usize, choice: RowChoice) {
         let result = match choice {
@@ -897,13 +909,13 @@ impl Run {
         match self.damage_for(link, mode, actor, &[row]) {
             Ok(parts) => self.roll_attack(actor, row, &with_damage(link, parts), mode, inspired),
             Err((question, choices)) => {
-                self.asking = Some(Asking {
+                self.ask(Some(Asking {
                     row,
                     mode,
                     inspired,
                     question,
                     choices,
-                });
+                }));
                 Ok(())
             }
         }
@@ -1191,13 +1203,13 @@ impl Run {
         match self.damage_for(&armed.link, Mode::Normal, armed.actor, &targets) {
             Ok(parts) => self.roll_save_damage(armed, &parts),
             Err((question, choices)) => {
-                self.asking = targets.first().map(|row| Asking {
+                self.ask(targets.first().map(|row| Asking {
                     row: *row,
                     mode: Mode::Normal,
                     inspired: false,
                     question,
                     choices,
-                });
+                }));
                 Ok(())
             }
         }

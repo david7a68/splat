@@ -732,9 +732,7 @@ impl MenuItem {
                     div()
                         .px(S)
                         .py(XS)
-                        .ty(Type::Small)
-                        .text_color(c.muted)
-                        .child(words),
+                        .child(super::text(Type::Small, c.muted, words)),
                 )
             })
             .child(target(row, self.label.clone()));

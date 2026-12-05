@@ -299,6 +299,9 @@ pub struct Run {
     pub inspiration: Option<Inspiration>,
     /// A target waiting for the DM to say which damage condition holds.
     pub asking: Option<rolling::Asking>,
+    /// A question was just asked: the page opens its menu once (`take_ask_menu`). While a
+    /// question waits and its menu is closed, the question is cancelled.
+    ask_menu: bool,
     /// The last d20 rolled for a player, which their inspiration can reroll.
     pub reroll: Option<rolling::Reroll>,
     /// The DM edited Amount since the run last put a save's damage there.
@@ -862,6 +865,7 @@ impl Run {
             initiative: Initiative::default(),
             inspiration: None,
             asking: None,
+            ask_menu: false,
             reroll: None,
             amount_typed: false,
             amount_refused: None,
@@ -4552,6 +4556,7 @@ impl Run {
             initiative: saved.initiative,
             inspiration: saved.inspiration,
             asking: None,
+            ask_menu: false,
             reroll: None,
             amount_typed: false,
             amount_refused: None,

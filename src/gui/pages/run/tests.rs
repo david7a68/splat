@@ -247,18 +247,19 @@ fn encounter_run_live() {
         shell.read(|root| root.app.encounters.run().unwrap().conc_save_dc(selected))
     };
     assert!(due(&mut shell).is_some(), "the damage made a save due");
-    // While the menu is open, no run key acts behind it: Enter with 6 in Amount deals nothing.
+    // While the menu is open, no run key acts behind it: T with 6 in Amount gives no temporary
+    // HP, and Enter picks the menu's choice with the keyboard (Save made) and deals nothing.
     let before = participant(&mut shell, "Ember Cultist").hp();
     shell.type_text("6");
     shell.press("shift-f10");
     assert!(shell.bounds("Save made").is_some(), "the row menu is open");
+    shell.press("t");
+    assert_eq!(participant(&mut shell, "Ember Cultist").temporary_hp, 0);
     shell.press("enter");
+    assert!(shell.bounds("Save made").is_none(), "the choice closed the menu");
     assert_eq!(participant(&mut shell, "Ember Cultist").hp(), before);
-    assert!(due(&mut shell).is_some(), "the save is still due");
-    shell.press("escape ctrl-a backspace");
-    shell.press("shift-f10");
-    shell.click("Save made");
     assert!(conc(&mut shell), "the save is made, concentration stays");
+    shell.press("ctrl-a backspace");
     assert_eq!(
         shell.read(|root| root.app.encounters.run().unwrap().conc_save_dc(selected)),
         None
