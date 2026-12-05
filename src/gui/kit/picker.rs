@@ -88,14 +88,28 @@ pub struct PickerRow<K> {
 pub enum Detail {
     /// Words, cut at their end when they do not fit.
     Words(SharedString),
-    /// A file's path, cut at its start: its end tells two files apart.
+    /// A file's path, cut at its start: its end tells two files apart. When the file is
+    /// named as the row is, the row shows only its folder, since the file name is the same
+    /// for two rows of one name and would fill the room.
     Path(SharedString),
 }
 
 impl Detail {
-    fn words(&self) -> &SharedString {
+    /// The words drawn after the row's `words`.
+    fn shown(&self, words: &str) -> SharedString {
         match self {
-            Self::Words(words) | Self::Path(words) => words,
+            Self::Words(detail) => detail.clone(),
+            Self::Path(path) => match path.rsplit_once('/') {
+                Some((folder, file))
+                    if file
+                        .strip_suffix(".md")
+                        .unwrap_or(file)
+                        .eq_ignore_ascii_case(words.trim()) =>
+                {
+                    SharedString::from(folder.to_owned())
+                }
+                _ => path.clone(),
+            },
         }
     }
 }
@@ -748,8 +762,9 @@ impl<V: 'static, S: PickerSource<V>> Part<V, S> {
         active: bool,
     ) -> AnyElement {
         let c = colors();
-        let name = match &detail {
-            Some(detail) => format!("{words} · {}", detail.words()),
+        let shown = detail.as_ref().map(|detail| detail.shown(&words));
+        let name = match &shown {
+            Some(shown) => format!("{words} · {shown}"),
             None => words.to_string(),
         };
         let mark = icon.or(checked.then_some(icons::OK));
@@ -782,13 +797,10 @@ impl<V: 'static, S: PickerSource<V>> Part<V, S> {
                         None => super::text::one_line(Type::Body, c.text, words),
                     })
                     .children(detail.map(|detail| {
+                        let shown = shown.clone().unwrap_or_default();
                         match detail {
-                            Detail::Words(words) => {
-                                super::text::one_line(Type::Small, c.muted, words)
-                            }
-                            Detail::Path(path) => {
-                                super::text::path_line(Type::Small, c.muted, path)
-                            }
+                            Detail::Words(_) => super::text::one_line(Type::Small, c.muted, shown),
+                            Detail::Path(_) => super::text::path_line(Type::Small, c.muted, shown),
                         }
                         .min_w_0()
                     })),

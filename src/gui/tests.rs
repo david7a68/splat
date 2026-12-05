@@ -565,8 +565,8 @@ fn the_picker_works(shell: &mut Shell) {
     // them), and the first match is active.
     shell.insert_text("ambush");
     let (north, south) = (
-        "Bridge Ambush · Encounters/North/Bridge Ambush.md",
-        "Bridge Ambush · Encounters/South/Bridge Ambush.md",
+        "Bridge Ambush · Encounters/North",
+        "Bridge Ambush · Encounters/South",
     );
     assert!(
         shell.bounds(north).is_some() && shell.bounds(south).is_some(),
