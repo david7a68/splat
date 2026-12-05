@@ -1711,8 +1711,11 @@ also sits, until its next edit, its successful Save, a reload or another campaig
 the message above stops at `Fix it here or in World.` While it shows, `Save repaired note` stays open for a retry but is secondary; the next
 edit gives the primary back. A refusal that Save's own check finds at Save is Invalid with its cause, never `Not
 saved.` Another repair's edit, Save or failure leaves it. Each
-repair editor's accessible name holds its file (`Note text: Notes/Broken.md`), in Campaign and World. While a repair blocks the package
-save, its reason (`Fix Notes/Broken.md first.`) sits on its own line below `Save selections` at every width, so the
+repair editor's accessible name holds its file (`Note text: Notes/Broken.md`), in Campaign and World. A repair blocks the package save
+only when nothing is known of its file: its properties do not parse, its bytes are not text, its reading dropped a value, or it
+names what it requires by key or link. While such a file stands, no write of the choices drops one: Save selections, Ctrl+S
+and `Remove from this campaign` wait, and say why. A note that fails a later check and names what it requires by id is known:
+what it requires stays ticked and locked, `needed by Old Tower (Notes/Old Tower.md)`, as for a valid note, and Save stays open. While a repair blocks the package save, its reason (`Fix Notes/Broken.md first.`) sits on its own line below `Save selections` at every width, so the
 first edit in the repair moves nothing.
 
 Needed by your entries sits below packages in the left column. Its right pane has one search and list; rows
