@@ -36,7 +36,7 @@ const NAME_ROOM: f32 = 8.0;
 /// X8: the Conditions field's words while the dock has no room for `Effect`.
 pub const OTHER_EFFECT_TIMED: &str = "Other effect, such as Bless 10 rounds";
 /// X7: what the Conditions tab records, and what Splat does with a time the DM types.
-pub const CONDITIONS_HELP: &str = "No HP, AC or roll changes by itself. A time you type counts down at the end of that creature’s turn: Bless 10 rounds goes from 10 to 9. Other effects stay local and do not sync.";
+pub const CONDITIONS_HELP: &str = "No HP, AC or roll changes by itself. A time you type counts down at the end of that creature’s turn: Bless 10 rounds goes from 10 to 9. Add “, start of turn” or “, end of Mara’s turn” to count on another turn, or type “Lair action at 20” for a reminder at that count. Other effects stay local and do not sync.";
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
@@ -78,7 +78,13 @@ pub fn condition_press(p: &Participant, index: usize, name: &str) -> Command {
 
 /// The effects and unofficial conditions the Conditions tab lists under `Other effects`, by
 /// their place: an effect whose count the toggles show (`counts`) stays on its toggle.
-pub fn other_effects(p: &Participant, counts: bool) -> Vec<(usize, String)> {
+/// An effect moved by a turn says which (`Condition::clock_words`), with `name_of` giving a
+/// participant's name by its key: `Hold Person 9 · goes down at the end of Mara’s turn`.
+pub fn other_effects(
+    p: &Participant,
+    counts: bool,
+    name_of: impl Fn(&str) -> Option<String>,
+) -> Vec<(usize, String)> {
     p.conditions
         .iter()
         .enumerate()
@@ -86,7 +92,10 @@ pub fn other_effects(p: &Participant, counts: bool) -> Vec<(usize, String)> {
             super::recognized_condition(c.name()).is_none()
                 || (c.is_effect() && !(counts && c.count().is_some()))
         })
-        .map(|(at, c)| (at, c.words()))
+        .map(|(at, c)| match c.clock_words(&name_of) {
+            Some(clock) => (at, format!("{} · {clock}", c.words())),
+            None => (at, c.words()),
+        })
         .collect()
 }
 
