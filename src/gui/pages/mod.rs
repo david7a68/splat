@@ -123,6 +123,23 @@ pub(crate) fn render_page(
     }
 }
 
+/// A page's empty state: its purpose line (`Page::purpose`), then `then` when the state has more
+/// to say, and the DM's first step there as `action`. Every page-level empty state is made here,
+/// so none can leave out what the page is for.
+pub(crate) fn page_empty(
+    page: Page,
+    icon: &'static str,
+    title: impl Into<gpui::SharedString>,
+    then: Option<&str>,
+    action: Option<impl IntoElement>,
+) -> Div {
+    let body = match then {
+        Some(then) => format!("{} {then}", page.purpose()),
+        None => page.purpose().to_owned(),
+    };
+    super::kit::empty_state(icon, title, body, action)
+}
+
 /// The keys of the page shown, on the shell's page area (`SplatRoot::page_area`): its key
 /// context and its key and action listeners. They hear a key while the page area holds the
 /// keyboard and while a control inside the page does. A new page does not compile until it says
@@ -150,8 +167,7 @@ pub(crate) fn keys(page: Page, area: Stateful<Div>, cx: &mut Context<SplatRoot>)
 /// (`DraftState::can_save`). A page that needs a
 /// campaign saves nothing while none is open (it shows the no-campaign state).
 pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
-    let needs_campaign = !matches!(root.app.page, Page::Library | Page::Settings | Page::Run);
-    if needs_campaign && root.app.campaigns.active_campaign().is_none() {
+    if root.app.page.needs_campaign() && root.app.campaigns.active_campaign().is_none() {
         return;
     }
     match root.app.page {

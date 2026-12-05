@@ -159,18 +159,19 @@ fn body(
                 cx.notify();
             }))
         };
-        return kit::empty_state(
+        return super::page_empty(
+            crate::Page::Party,
             icons::PARTY,
             if connected {
                 "Link this campaign to D&D Beyond to see its party"
             } else {
                 "Connect D&D Beyond to see the party"
             },
-            if connected {
+            Some(if connected {
                 "Choose its D&D Beyond campaign under Campaign → Link and folder."
             } else {
                 "First connect your D&D Beyond account. Then choose its campaign under Campaign → Link and folder."
-            },
+            }),
             Some(action.into_any_element()),
         )
         .into_any_element();
@@ -183,23 +184,25 @@ fn body(
         // Connected, the header's Refresh party reads the party (again); no Connect is offered.
         // Not connected, Connect is the one next step.
         if connected {
-            return kit::empty_state(
+            return super::page_empty(
+                crate::Page::Party,
                 icons::PARTY,
                 if reader.loaded {
                     "This campaign has no party members"
                 } else {
                     "No characters yet"
                 },
-                "Add characters to the campaign in D&D Beyond, then select Refresh party.",
+                Some("Add characters to the campaign in D&D Beyond, then select Refresh party."),
                 None::<AnyElement>,
             )
             .into_any_element();
         }
         if reader.loaded {
-            return kit::empty_state(
+            return super::page_empty(
+                crate::Page::Party,
                 icons::PARTY,
                 "This campaign has no party members",
-                "Add characters to the campaign in D&D Beyond, then connect to read them.",
+                Some("Add characters to the campaign in D&D Beyond, then connect to read them."),
                 Some(
                     Link::new("party-empty-connect", "Connect D&D Beyond")
                         .on_click(cx.listener(|root, _, _, cx| {
@@ -211,10 +214,11 @@ fn body(
             )
             .into_any_element();
         }
-        return kit::empty_state(
+        return super::page_empty(
+            crate::Page::Party,
             icons::PARTY,
             "No characters yet",
-            "Connect to D&D Beyond in Settings to load this party.",
+            Some("Connect to D&D Beyond in Settings to load this party."),
             Some(
                 button("party-none-connect", "Connect D&D Beyond")
                     .on_click(cx.listener(|root, _, _, cx| {

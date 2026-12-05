@@ -14,7 +14,10 @@ This reference describes how Splat behaves across pages. The
   Splat reopens on the last page or the open run, with the window at the size
   and place you left it (on a screen that is still there). The window's title
   names the open campaign and the page. `splat --version` prints the version,
-  and Settings shows it.
+  and Settings shows it. On a first launch it opens
+  on Encounters. With no campaign, each page that needs one says what it is
+  for and offers **Add campaign** (or **Choose a campaign**) and **Open the
+  Library**.
 - **Lookup** (Ctrl+K) opens beside any page. It keeps up to five results above
   the reader and marks the open one. **Show all** opens the full list in place.
   Use Alt+Left and Alt+Right, or the mouse Back and Forward buttons, in Lookup
