@@ -9,7 +9,8 @@
 //! caller keeps no open flag: a press on the trigger opens or closes it, a press outside closes
 //! it and does nothing else, a choice closes it, and the root's Escape closes it
 //! (`escape_open_popup`; a layer with levels of its own closes its inner one first,
-//! `on_inner_escape`). Each close gives the keyboard back to what had it when the layer opened.
+//! `on_inner_escape`). A close by a key gives the keyboard back to what had it when the layer
+//! opened.
 //!
 //! A menu's keys (`watch_keys`): as it opens, its chosen item, else its first enabled one, takes
 //! the keyboard. Down and Up move over the enabled items and wrap at the ends, Home and End go to
@@ -151,8 +152,11 @@ fn open_layer(id: ElementId, window: &mut Window, cx: &mut App) {
     window.refresh();
 }
 
-/// The one way a layer closes on the DM's act (a choice, a press outside, Escape, its trigger):
-/// what had the keyboard as it opened gets it back. True when a layer was open.
+/// The one way a layer closes on the DM's act (a choice, a press outside, Escape, its trigger).
+/// A close by a key (Escape, Enter or Space on an item) gives the keyboard back to what had it as
+/// the layer opened; a close by the pointer leaves the keyboard where the pointer put it (on a
+/// press that no control took, the page: a scope chosen with the mouse, then Down walks the list).
+/// True when a layer was open.
 fn close_layer(window: &mut Window, cx: &mut App) -> bool {
     let popup = cx.default_global::<OpenPopup>();
     let closed = popup.open.take().is_some();
@@ -160,7 +164,7 @@ fn close_layer(window: &mut Window, cx: &mut App) -> bool {
     popup.focus_in = false;
     popup.rows = None;
     if closed {
-        if let Some(opener) = opener {
+        if let Some(opener) = opener.filter(|_| window.last_input_was_keyboard()) {
             window.focus(&opener, cx);
         }
         window.refresh();
@@ -489,8 +493,8 @@ impl MenuItem {
                         .child(key),
                 )
             });
-        // A choice closes the menu (the keyboard goes back to its opener), then acts: by a
-        // press, or by Enter or Space from the menu's keys.
+        // A choice closes the menu (by a key, the keyboard goes back to its opener), then acts:
+        // by a press, or by Enter or Space from the menu's keys.
         let act: Option<OnClick> = self.on_click.map(|on_click| {
             Rc::new(
                 move |event: &ClickEvent, window: &mut Window, cx: &mut App| {

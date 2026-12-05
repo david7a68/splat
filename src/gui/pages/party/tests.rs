@@ -241,6 +241,8 @@ fn party_sync_editor() {
         vec!["Background (checked)".to_owned()],
         "only the chosen page's item is checked"
     );
+    // A press outside the open menu would only close it: Escape closes it first.
+    shell.press("escape");
     shell.click("Overview");
     shell.click("More sheet pages");
     assert!(

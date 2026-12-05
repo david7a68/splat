@@ -303,8 +303,8 @@ open flag in a page's state. `kit::menu::any_open(cx)`, `open_popup(id, window, 
 `close_open_popup` exist for keys.
 
 - A press outside an open layer closes it and does nothing else: it presses no control under it and
-  opens no other menu. Every close (a choice, a press outside, Escape, the trigger) gives the keyboard
-  back to what had it when the layer opened.
+  opens no other menu. A close by a key (Escape, or Enter or Space on a choice) gives the keyboard back
+  to what had it when the layer opened; a close by the pointer leaves it where the pointer put it.
 - A menu's keys (`MenuButton`, `Dropdown`, `StatusMenu`): as it opens, its chosen item, else its first
   enabled one, has the keyboard. Down and Up move over the enabled items and wrap at the ends; Home and
   End go to the first and the last; a typed letter or digit goes to the next enabled item whose words
