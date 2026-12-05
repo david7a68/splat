@@ -384,7 +384,8 @@ current HP, spent resources, and active effects.
 
 **Effect**:
 Words that the DM pins to one participant of a run. It can have a time (a count
-of rounds, or on its turn), a count of uses, or a recharge. It stays in that run,
+of rounds, or on its turn), a count of uses, a recharge, or an initiative count to
+remind at, and the turn that moves it (its clock). It stays in that run,
 in the participant's one condition entry: an official condition with a time is
 that condition with its count. Splat counts it and shows it, and never removes it.
 _Avoid_: Custom condition, timer
