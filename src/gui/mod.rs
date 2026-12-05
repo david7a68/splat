@@ -14,6 +14,7 @@
 //! waker and runs the frame logic only when background work asked for a frame.
 
 mod close;
+mod links;
 #[cfg(test)]
 mod gallery;
 #[cfg(test)]
@@ -275,17 +276,14 @@ impl SplatRoot {
                 || window.window_handle() != this_window
                 // An open find bar's Escape closes it (`kit::find`).
                 || kit::find::bar_has_keyboard(window)
+                // An open link picker's Escape closes it (`kit::NoteEditor`).
+                || kit::note_editor::link_picker_has_keyboard(window)
             {
                 return;
             }
-            // Every interceptor runs, even after one stopped the key: the note's `/` menu takes
-            // its Escape itself (it runs after this one), so the root leaves it alone then. A DM
-            // screen tile that holds the keyboard takes it next (its open search closes).
+            // A DM screen tile that holds the keyboard takes it first (its open search closes).
             let took = root
                 .update(cx, |root, cx| {
-                    if pages::sessions::takes_escape(root, window, cx) {
-                        return false;
-                    }
                     let took = pages::screen::take_escape(root, window, cx)
                         || root.take_escape(window, cx);
                     cx.notify();

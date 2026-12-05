@@ -4775,32 +4775,38 @@ fn section_tile_states() {
             0,
             "a frame where nothing changed goes through no list of session notes"
         );
-        // The note's `/` menu in a tile on this session's note (`Recap`, a narrow span at the
-        // grid's right edge): `/` opens it at the `/`, inside the window; a command acts on the
-        // note's one draft; Escape after a command closes it, and the caret stays in the tile.
+        // The note editor's link picker in a tile on this session's note (`Recap`, a narrow span
+        // at the grid's right edge): `/` opens it at the `/`, inside the window; a command acts on
+        // the note's one draft; Escape closes it, and the caret stays in the tile.
         shell.click("Write here");
         assert_eq!(focused_tile(&mut shell).as_deref(), Some("plan"));
         shell.type_text("/");
-        let rows = [shell.bounds("Search"), shell.bounds("Generate NPC")];
+        let mut row = |words: &str| {
+            crate::gui::kit::probe::names()
+                .into_iter()
+                .find(|name| name.starts_with(words))
+                .and_then(|name| shell.bounds(&name))
+        };
+        let rows = [row("Link a note"), row("Generate NPC")];
         assert!(
             rows.iter().all(Option::is_some),
-            "the / menu lists its commands in the tile"
+            "the / list shows its commands in the tile"
         );
         for row in rows.into_iter().flatten() {
             assert!(
                 row.left() >= px(0.0)
                     && row.right() <= px(window.0)
                     && row.bottom() <= px(window.1),
-                "the menu stays inside the window: {row:?}"
+                "the list stays inside the window: {row:?}"
             );
         }
         shell.capture(&format!("screen-section-states__05-slash-menu__{suffix}"));
-        shell.type_text("se");
+        shell.type_text("lin");
         shell.press("enter");
         shell.type_text("gate");
         assert!(
-            shell.bounds("id:slash-result-0").is_some(),
-            "the search finds the note"
+            shell.bounds("Link picker").is_some(),
+            "the picker finds the note"
         );
         shell.press("enter");
         let words = session_words(&mut shell);
@@ -4809,16 +4815,12 @@ fn section_tile_states() {
             words[recap.words].starts_with("[[Gate"),
             "the link goes into the note's one draft, where the / was: {words:?}"
         );
-        shell.type_text(" /se");
-        shell.press("enter");
-        assert!(
-            shell.bounds("id:slash-search").is_some(),
-            "the search opens"
-        );
+        shell.type_text(" [[ga");
+        assert!(shell.bounds("Link picker").is_some(), "the picker opens");
         shell.press("escape");
         assert!(
-            shell.bounds("id:slash-search").is_none(),
-            "Escape closes the menu"
+            shell.bounds("Link picker").is_none(),
+            "Escape closes the picker"
         );
         assert_eq!(
             focused_tile(&mut shell).as_deref(),

@@ -12,7 +12,7 @@ use crate::resolved::Resolved;
 use crate::state_context::StateContext;
 use crate::timeline::Book;
 use crate::timeline::EventDisplay as _;
-use splat_content_ui::note_editor::history::{Applied, BodyRevision, Edit, Place, Snapshot};
+use splat_content_ui::note_editor::history::{Applied, BodyRevision, Edit, Snapshot};
 use std::path::PathBuf;
 use uuid::Uuid;
 
@@ -1418,8 +1418,7 @@ impl Sessions {
     }
 
     /// The app's own write of the whole note, in bytes of the whole note, the caret after it at
-    /// `caret` (the `/` menu's command and link). The words come from a place read now
-    /// (`gv_note_place_read`).
+    /// `caret` (a DM screen tile's write).
     pub fn gv_note_own(&mut self, words: String, caret: usize) {
         let Some(draft) = self.draft.as_mut() else {
             return;
@@ -1441,18 +1440,6 @@ impl Sessions {
             draft.edited();
         }
         self.break_before_words = None;
-    }
-
-    /// The bytes `range` of the note at revision `at` (a view's read), kept for a later event:
-    /// `None` unless they are the draft's words now.
-    pub fn gv_note_place(&self, at: BodyRevision, range: std::ops::Range<usize>) -> Option<Place> {
-        self.draft.as_ref()?.body.place(at, range)
-    }
-
-    /// A kept place of the note, with the words now: `None` when the words changed since.
-    pub fn gv_note_place_read(&self, place: &Place) -> Option<(std::ops::Range<usize>, Snapshot)> {
-        let body = &self.draft.as_ref()?.body;
-        Some((body.read(place)?, body.snapshot()))
     }
 
     /// Ctrl+S in the note: save now.
@@ -3820,26 +3807,6 @@ impl Sessions {
         messages.into_plain()
     }
 }
-
-impl Sessions {
-    /// `Save` of a rolled NPC: its World entry, and the link the note takes; or why not.
-    pub fn gv_save_npc(
-        &mut self,
-        generated: &crate::npc_generator::Generated,
-        index: Option<&crate::lookup::ContentIndex>,
-    ) -> Result<String, String> {
-        let campaign = self.campaign.as_ref().ok_or("Open a campaign first.")?;
-        crate::world::create_generated(campaign, generated)?;
-        self.wants_content_refresh = true;
-        Ok(crate::world::new_entry_link(
-            index,
-            &generated.name,
-            &crate::world::WorldType::NPC,
-        ))
-    }
-}
-
-pub use crate::sessions::slash_plain as slash;
 
 #[cfg(test)]
 mod tests {

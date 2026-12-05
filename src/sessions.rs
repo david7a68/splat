@@ -17,10 +17,6 @@ use splat_content_ui::note_draft::{
 pub mod folder_read;
 #[path = "sessions/page.rs"]
 pub mod page;
-#[path = "sessions/slash.rs"]
-mod slash;
-/// The `/` menu's rules, for the GPUI note.
-pub use slash::plain as slash_plain;
 
 /// A view of the open session's note, each with its own editor and caret: the Sessions page's,
 /// the Notes panel's, or a DM screen section tile's on this session's note (by the tile's key,

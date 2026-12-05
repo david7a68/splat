@@ -642,6 +642,7 @@ fn text_editor(
     let editor = kit::NoteEditor::new(
         host.id(("world-text", id.as_u128() as u64)),
         view.snapshot.clone(),
+        crate::gui::links::note_links(root, cx),
     )
     .handle(&handle)
     .name("Text")

@@ -266,7 +266,8 @@ pub(in crate::gui::pages::screen) fn composing_in(
 }
 
 /// Tile `key`'s editor of this session's note, while the tile shows it: the note's view
-/// `NoteView::Tile`, where the `/` menu reads its caret and draws.
+/// `NoteView::Tile` (tests).
+#[cfg(test)]
 pub(crate) fn session_editor(root: &SplatRoot, key: &TabKey) -> Option<kit::NoteHandle> {
     let crate::screen::Kind::Section(section) = root.app.screen.tab(key)?.kind() else {
         return None;
@@ -1060,7 +1061,11 @@ fn editing(
     let edits = room.key.clone();
     let presentation = super::super::tabs::presentation(root, &room.key).expect("selected editor");
     let steps = presentation.clone();
-    let mut editor = kit::NoteEditor::new(element(&room.key, "note"), snapshot)
+    let mut editor = kit::NoteEditor::new(
+        element(&room.key, "note"),
+        snapshot,
+        crate::gui::links::note_links(root, cx),
+    )
         .handle(&handle)
         .name(heading.clone())
         .scroll_in(&scroll)
@@ -1118,13 +1123,6 @@ fn editing(
             .entry(name)
             .managed(crate::world::texts::managed_block);
     }
-    // The `/` menu of this session's note, while this tile's editor owns it (`slash::owned`).
-    let menu = match draft {
-        NoteDraft::Session(_) => {
-            crate::gui::pages::sessions::slash_menu(root, &NoteView::Tile(room.key.clone()), cx)
-        }
-        NoteDraft::World { .. } => None,
-    };
     View {
         actions,
         warning: None,
@@ -1132,7 +1130,6 @@ fn editing(
             div()
                 .relative()
                 .child(editor)
-                .children(menu)
                 .into_any_element(),
         ),
     }
