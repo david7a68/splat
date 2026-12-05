@@ -349,6 +349,8 @@ pub struct ContentIndex {
     /// Creatures' Spellcasting resolved through this index. The index never changes, so it
     /// keeps them until it is replaced.
     spell_cache: crate::library::spells::SpellCache,
+    /// The campaign's images, for an embed in a note the live reader draws.
+    images: world::Images,
     /// Plain world notes and world entries.
     world: Vec<usize>,
     mentions: HashMap<Uuid, Vec<Mention>>,
@@ -808,6 +810,7 @@ impl ContentIndex {
             })
             .collect();
         let files_seen = content_fingerprint(modules, campaign);
+        let mut images = world::Images::default();
         if let Some(campaign) = campaign
             && let Some(scan) = scan
         {
@@ -842,6 +845,7 @@ impl ContentIndex {
             for note in scan.notes {
                 items.extend(note_items(note, &owner, &scan.images, &session_names));
             }
+            images = scan.images;
         }
         for item in &mut items {
             item.name_words = matching::words(&item.lower).map(str::to_owned).collect();
@@ -871,6 +875,7 @@ impl ContentIndex {
             errors: catalogue.errors.clone(),
             files_seen,
             generation: next_generation(),
+            images,
             ..Default::default()
         };
         for (position, item) in items.iter().enumerate() {
@@ -1695,16 +1700,19 @@ impl ContentIndex {
     /// How the Reader draws one `[[link]]` of a note (`target` as the parse gives it, `embed`
     /// for `![[…]]`): a link to its note, or to `splat-missing:` when it names nothing, with the
     /// words a link with no words of its own shows (`world::link_words`); an embedded image as
-    /// plain words (the Reader has no file for it). The one place a `[[link]]` meets the index:
-    /// it decides words and a destination, never the blocks around it.
+    /// a link to its file, found as the saved rewrite finds it (`world::Images`). The one place
+    /// a `[[link]]` meets the index: it decides words and a destination, never the blocks
+    /// around it.
     pub fn wiki_link(&self, target: &str, embed: bool, from: Option<Uuid>) -> WikiLink {
         let target = target.trim_end_matches('\\').trim();
-        let file = target.rsplit('/').next().unwrap_or(target).to_lowercase();
-        let image = splat::content::art::FORMATS
-            .iter()
-            .any(|extension| file.ends_with(&format!(".{extension}")));
-        if embed && image {
-            return WikiLink::Words(format!("(Image not found: {target})"));
+        if embed && world::is_image(target) {
+            return match self.images.find(target) {
+                world::ImageFound::Found(path) => WikiLink::Link {
+                    destination: format!("{}{}", crate::markdown_view::FILE_LINK, path.display()),
+                    words: "image".to_owned(),
+                },
+                found => WikiLink::Words(world::image_words(&found, target, str::to_owned)),
+            };
         }
         let target = target.replace(['<', '>'], "");
         let prefix = if matches!(self.resolve_link(&target, from), Go::Missing(_)) {
@@ -4785,6 +4793,11 @@ mod tests {
             "  type: location\n  aliases: [Docks]",
         );
         std::fs::write(dir.path().join("Harbour.md"), aliased).unwrap();
+        for image in ["Maps/Old/keep.png", "Cellar/map.png", "Castle/map.png"] {
+            let file = dir.path().join(image);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, b"png").unwrap();
+        }
         let mut index = ContentIndex::load(&[], Some(&campaign)).unwrap();
         assert!(
             matches!(index.resolve_link("Docks", None), Go::Item(at, _) if index.items[at].entry.name == "Harbour")
@@ -4824,6 +4837,27 @@ mod tests {
         assert_eq!(destination("Gone"), "splat-missing:Gone");
         assert_eq!(destination("Lost"), "splat-missing:Lost");
         assert_eq!(destination("Place#Door"), "splat-note:Place#Door");
+        // An embedded image is found as the saved rewrite finds it: a short name that one image
+        // has shows that image; one that two have, or none, says so.
+        assert_eq!(
+            index.wiki_link("keep.png", true, None),
+            WikiLink::Link {
+                destination: format!(
+                    "splat-file:{}",
+                    dir.path().join("Maps/Old/keep.png").display()
+                ),
+                words: "image".into(),
+            },
+            "a short embed shows the one image with that name"
+        );
+        assert_eq!(
+            index.wiki_link("map.png", true, None),
+            WikiLink::Words("(Two images are named map.png. Write the folder in the link.)".into())
+        );
+        assert_eq!(
+            index.wiki_link("Attic/map.png", true, None),
+            WikiLink::Words("(Image not found: Attic/map.png)".into())
+        );
         // A destination written in the note itself to nothing is marked the same way.
         assert_eq!(
             index.reader_destination("splat-note:Gone", None),

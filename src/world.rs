@@ -148,6 +148,34 @@ impl Images {
     }
 }
 
+/// Whether a `![[…]]` embed's target is an image file, by its extension.
+pub fn is_image(target: &str) -> bool {
+    let file = target.rsplit('/').next().unwrap_or(target).to_lowercase();
+    FORMATS
+        .iter()
+        .any(|extension| file.ends_with(&format!(".{extension}")))
+}
+
+/// What an image embed shows in place of the image when no one image is found: `name` writes
+/// a file name or the target into the words (the Markdown rewrite escapes them). Every reader
+/// of a note says this the same way: the saved rewrite and Lookup's live reader.
+pub fn image_words(found: &ImageFound, target: &str, name: impl Fn(&str) -> String) -> String {
+    match found {
+        ImageFound::Several(file, count) => format!(
+            "({} images are named {}. Write the folder in the link.)",
+            match count {
+                2 => "Two".to_owned(),
+                3 => "Three".to_owned(),
+                many => many.to_string(),
+            },
+            name(file)
+        ),
+        ImageFound::Found(_) | ImageFound::Missing => {
+            format!("(Image not found: {})", name(target))
+        }
+    }
+}
+
 fn walk(current: &Path, files: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(current) else {
         return;
@@ -626,11 +654,7 @@ pub fn with_named_links_recorded(
         output.push_str(&body[copied..source.start]);
         copied = source.end;
         let made = output.len();
-        let file = target.rsplit('/').next().unwrap_or(&target).to_lowercase();
-        let image = FORMATS
-            .iter()
-            .any(|extension| file.ends_with(&format!(".{extension}")));
-        if embed && image {
+        if embed && is_image(&target) {
             // Plain words: a target's own Markdown makes no link or figure in the message, so
             // the one rewrite stays one control at most.
             let plain = |words: &str| -> String {
@@ -648,18 +672,7 @@ pub fn with_named_links_recorded(
                 ImageFound::Found(path) => {
                     output.push_str(&format!("[image](<{FILE_LINK}{}>)", path.display()));
                 }
-                ImageFound::Several(name, count) => output.push_str(&format!(
-                    "({} images are named {}. Write the folder in the link.)",
-                    match count {
-                        2 => "Two".to_owned(),
-                        3 => "Three".to_owned(),
-                        many => many.to_string(),
-                    },
-                    plain(&name)
-                )),
-                ImageFound::Missing => {
-                    output.push_str(&format!("(Image not found: {})", plain(&target)));
-                }
+                found => output.push_str(&image_words(&found, &target, plain)),
             }
             replaced.push((source, output.len() - made));
             continue;
