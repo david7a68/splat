@@ -438,21 +438,6 @@ impl Library {
             KeptKind::PackageUse => Said::new(PACKAGE_USE_RESULT)
                 .undo(undo(PACKAGE_CHOICE_UNDO))
                 .into(),
-            KeptKind::Deleted => {
-                let (_, _, words, name) = self.kept.deleted()?;
-                Said::new(words.clone())
-                    .undo(results.draft_lock(
-                        UndoStep::of(Verb::Delete, name.as_str()),
-                        LibraryPress::Undo,
-                    ))
-                    .into()
-            }
-            KeptKind::Made => {
-                let (_, words, step) = self.kept.made()?;
-                Said::new(words.clone())
-                    .undo(results.draft_lock(step.clone(), LibraryPress::Undo))
-                    .into()
-            }
             KeptKind::Manifest => {
                 let write = self.kept.manifest()?;
                 let step = UndoStep::of(Verb::Write, write.path().to_string());
@@ -511,7 +496,10 @@ impl Library {
             | KeptKind::Discarded
             | KeptKind::Heading
             | KeptKind::Vital
-            | KeptKind::Copy => return None,
+            | KeptKind::Copy
+            // One result per file: `page_messages` makes each one's line.
+            | KeptKind::Made
+            | KeptKind::Deleted => return None,
         })
     }
 
@@ -637,9 +625,37 @@ impl Library {
                 Said::new(USE_COPY_RESULT).undo(undo).into()
             }));
         }
+        // Each made or deleted entry's own result, in the campaign it was made in.
+        let active = campaigns.active_id();
+        for made in self.kept.made().iter().filter(|made| made.3 == active) {
+            let (_, words, step, _) = made;
+            if let Some(line) = self.kept.made_line(frame, made, || {
+                Said::new(words.clone())
+                    .undo(results.draft_lock(step.clone(), LibraryPress::Undo))
+                    .into()
+            }) {
+                messages.kept(line);
+            }
+        }
+        for deleted in self
+            .kept
+            .deleted()
+            .iter()
+            .filter(|deleted| Some(deleted.4) == active)
+        {
+            let (_, _, words, name, _) = deleted;
+            if let Some(line) = self.kept.deleted_line(frame, deleted, || {
+                Said::new(words.clone())
+                    .undo(results.draft_lock(
+                        UndoStep::of(Verb::Delete, name.as_str()),
+                        LibraryPress::Undo,
+                    ))
+                    .into()
+            }) {
+                messages.kept(line);
+            }
+        }
         for (kind, shows) in [
-            (KeptKind::Made, true),
-            (KeptKind::Deleted, true),
             (KeptKind::Unregistered, true),
             (KeptKind::PackageUse, results.package_use),
             (KeptKind::Manifest, results.manifest),
@@ -947,14 +963,10 @@ impl Library {
     fn forget_changed_undos(&mut self) {
         use crate::content_workspace::{CampaignDocument, holds};
         self.kept.forget_manifest_if_changed();
-        // A note it made, or the choices it changed, changed since: its Undo ends.
-        if self
-            .kept
-            .made()
-            .is_some_and(|(made, ..)| made.check().is_err())
-        {
-            let _ = self.kept.take_made();
-        }
+        // A file it made, or the campaign file it changed, changed since: its Undo ends.
+        self.kept.retain_made(|(made, ..)| made.check().is_ok());
+        // A file took a deleted entry's path since: its Undo ends.
+        self.kept.retain_deleted(|(path, ..)| fs::symlink_metadata(path).is_err());
         if self
             .kept
             .identities()
@@ -1957,8 +1969,17 @@ impl Library {
                 Some(KeptKind::Unregistered) => self.undo_unregister(campaigns),
                 Some(KeptKind::PackageUse) => self.undo_package_use(),
                 Some(KeptKind::Manifest) => self.undo_manifest(),
-                Some(KeptKind::Made) => self.undo_made(),
-                Some(KeptKind::Deleted) => self.undo_delete(),
+                // Its kind holds one result per file: the one the ticket names.
+                Some(KeptKind::Made) => {
+                    if let Some(at) = self.kept.made_at(&ticket) {
+                        self.undo_made(at);
+                    }
+                }
+                Some(KeptKind::Deleted) => {
+                    if let Some(at) = self.kept.deleted_at(&ticket) {
+                        self.undo_delete(at);
+                    }
+                }
                 // Gone (replaced or ended since its line was drawn), or a kind that no typed
                 // footer shows yet.
                 _ => {}
@@ -2376,19 +2397,19 @@ impl Library {
     /// batch, or none does. A file that changed since ends it, with the reason; a batch that
     /// changed nothing (a refusal, a system error) keeps it, with the reason, so the DM can try
     /// again.
-    fn undo_made(&mut self) {
-        let Some((made, ..)) = self.kept.made() else {
+    fn undo_made(&mut self, at: usize) {
+        let Some((made, ..)) = self.kept.made().get(at) else {
             return;
         };
         if let Err(reason) = made.check() {
-            let _ = self.kept.take_made();
+            let _ = self.kept.take_made(at);
             self.error = Some(reason.into());
             return;
         }
         let folder = made.folder();
         match made.undo() {
             Ok(unsynced) => {
-                let _ = self.kept.take_made();
+                let _ = self.kept.take_made(at);
                 self.stale = true;
                 self.content_changed = folder;
                 if let Some(words) = unsynced {
@@ -2454,16 +2475,17 @@ impl Library {
             splat_campaign::file_batch::Written::Done(())
                 | splat_campaign::file_batch::Written::Unsynced(..)
         ) {
-            self.kept.set_deleted((path, bytes, words, name));
+            self.kept
+                .set_deleted((path, bytes, words, name, campaign.id));
             self.stale = true;
             self.content_changed = Some(campaign_path);
         }
     }
 
     /// Undo delete: the file's exact bytes go back to its path, while no file has taken it.
-    fn undo_delete(&mut self) {
+    fn undo_delete(&mut self, at: usize) {
         use splat_campaign::file_batch::{Written, write};
-        let Some((path, bytes, ..)) = self.kept.deleted() else {
+        let Some((path, bytes, ..)) = self.kept.deleted().get(at) else {
             return;
         };
         let outcome = write(path, None, Some(bytes));
@@ -2479,7 +2501,7 @@ impl Library {
             outcome,
             Written::Done(()) | Written::Unsynced(..) | Written::Refused(_)
         ) {
-            let _ = self.kept.take_deleted();
+            let _ = self.kept.take_deleted(at);
         }
         if let Some(words) = words {
             self.error = Some(words.into());
@@ -2489,11 +2511,17 @@ impl Library {
     }
 
     /// A copy the copy dialog made: the newest kept result, with Undo (`undo_made`).
-    pub fn copy_made(&mut self, made: crate::content_workspace::Made, name: String) {
+    pub fn copy_made(
+        &mut self,
+        made: crate::content_workspace::Made,
+        name: String,
+        campaign: Option<Uuid>,
+    ) {
         self.kept.set_made((
             made,
             crate::sentence!("{} copied.", name),
             UndoStep::of(Verb::Copy, name),
+            campaign,
         ));
     }
 
@@ -2515,6 +2543,7 @@ impl Library {
                     crate::content_workspace::Made::default().with_choice(choice),
                     crate::sentence!("{} is now chosen for this campaign.", entry.name),
                     PACKAGE_CHOICE_UNDO,
+                    Some(campaign.id),
                 ));
                 self.stale = true;
                 self.reconcile_registrations(campaigns);

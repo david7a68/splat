@@ -2988,6 +2988,7 @@ impl Library {
                             crate::design::outcome::Verb::Add,
                             entry.name.clone(),
                         ),
+                        campaigns.active_id(),
                     ));
                 }
                 let l = self.loaded.as_mut().unwrap();

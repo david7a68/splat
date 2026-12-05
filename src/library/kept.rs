@@ -7,9 +7,11 @@
 //! (data and mark in one call) or `take` it (data out, mark ended). No writer can store data
 //! without its mark, and no mark outlives its data.
 //!
-//! Every kind but a copy holds one result at a time: a new act of that kind replaces the older
-//! result, whose order (and ticket) ends with it. Copies are several per file, each owned by the
-//! file it linked and the path it copied. Scope is `()`: a campaign switch hides none of them;
+//! Every kind but a copy, a made entry and a deleted entry holds one result at a time: a new act
+//! of that kind replaces the older result, whose order (and ticket) ends with it. Copies are
+//! several per file, each owned by the file it linked and the path it copied. Made and deleted
+//! entries are one per file (`keyed!`): a new act on that file replaces its result, and an act on
+//! another file leaves it. Scope is `()`: a campaign switch hides none of them;
 //! each kind's own end events decide. See `KeptMark::ENDS` and `forget_changed_undos`.
 #![warn(deprecated)] // Its parent allows old message functions; this file does not.
 use super::{DependencyUndo, FileId, IdentityUndo, LetGo, OwnerKey, Scope, SelectionUndo};
@@ -43,17 +45,30 @@ pub(super) enum KeptKind {
     Deleted,
 }
 
-/// Whose a mark is: its kind, and for a copy the file it linked (its package root and path) and
-/// the path it copied, which are absolute and complete.
+/// Whose a mark is: its kind, for a copy the file it linked (its package root and path) and the
+/// path it copied, and for a made or deleted entry its file; the paths are absolute and complete.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) struct KeptOwner {
     kind: KeptKind,
     copy: Option<(PathBuf, String, String)>,
+    file: Option<PathBuf>,
 }
 
 impl KeptOwner {
     fn of(kind: KeptKind) -> Self {
-        Self { kind, copy: None }
+        Self {
+            kind,
+            copy: None,
+            file: None,
+        }
+    }
+
+    fn file(kind: KeptKind, file: &std::path::Path) -> Self {
+        Self {
+            kind,
+            copy: None,
+            file: Some(file.to_path_buf()),
+        }
     }
 
     fn copy(undo: &DependencyUndo) -> Self {
@@ -64,6 +79,7 @@ impl KeptOwner {
                 undo.path.clone(),
                 undo.copied_path.clone(),
             )),
+            file: None,
         }
     }
 }
@@ -108,17 +124,29 @@ pub(super) type DiscardedDraft = (OwnerKey, String, String);
 /// stands while the list keeps that scope and has no query (M-L0.4b).
 pub(super) type ScopeWidened = (String, Scope);
 
-/// What Create entry, Create copy or Choose for this campaign made, its result's words and its
-/// Undo step. One at a time: the newest such act replaces it.
+/// What Create entry, Create copy or Choose for this campaign made, its result's words, its Undo
+/// step and the campaign it was made in (it shows there). One per file it made (`Made::file`).
 pub(super) type MadeResult = (
     crate::content_workspace::Made,
     Sentence,
     crate::design::outcome::UndoStep,
+    Option<Uuid>,
 );
 
-/// A file Delete entry took away: its path, the exact bytes it held, and its result's words. Its
-/// Undo puts the bytes back while no file has taken the path.
-pub(super) type DeletedEntry = (PathBuf, Vec<u8>, Sentence, String);
+/// A file Delete entry took away: its path, the exact bytes it held, its result's words, the
+/// entry's name and the campaign that owned it (it shows there). Its Undo puts the bytes back
+/// while no file has taken the path. One per path.
+pub(super) type DeletedEntry = (PathBuf, Vec<u8>, Sentence, String, Uuid);
+
+/// The file a made result is about: its owner in the store.
+fn made_file(made: &MadeResult) -> &std::path::Path {
+    made.0.file().unwrap_or(std::path::Path::new(""))
+}
+
+/// The file a deleted result is about.
+fn deleted_file(deleted: &DeletedEntry) -> &std::path::Path {
+    &deleted.0
+}
 
 /// The Library's kept results, behind the one boundary that changes data and mark together.
 #[derive(Default)]
@@ -134,8 +162,8 @@ pub(super) struct LibraryKept {
     removed: Option<LetGo>,
     heading: Option<HeadingFix>,
     vital: Option<StatFix>,
-    made: Option<MadeResult>,
-    deleted: Option<DeletedEntry>,
+    made: Vec<MadeResult>,
+    deleted: Vec<DeletedEntry>,
     copies: Vec<DependencyUndo>,
 }
 
@@ -162,7 +190,71 @@ macro_rules! slot {
     )*};
 }
 
+/// For each kind with one result per file: its list, its `set` (a result on the same file
+/// replaces the older one, with its mark), its `take` (data out, mark ended), its `retain`, its
+/// place by ticket and its footer line.
+macro_rules! keyed {
+    ($($kind:ident: $field:ident: $ty:ty, $key:ident => $all:ident, $set:ident, $take:ident, $retain:ident, $at:ident, $line:ident;)*) => {$(
+        pub(super) fn $all(&self) -> &[$ty] {
+            &self.$field
+        }
+
+        pub(super) fn $set(&mut self, value: $ty) {
+            let owner = KeptOwner::file(KeptKind::$kind, $key(&value));
+            self.$field
+                .retain(|old| KeptOwner::file(KeptKind::$kind, $key(old)) != owner);
+            // `record` ends the older mark of the same owner.
+            self.marks.record(KeptMark(owner));
+            self.$field.push(value);
+        }
+
+        pub(super) fn $take(&mut self, at: usize) -> $ty {
+            let value = self.$field.remove(at);
+            self.marks
+                .owner_changed(&KeptOwner::file(KeptKind::$kind, $key(&value)));
+            value
+        }
+
+        pub(super) fn $retain(&mut self, mut keep: impl FnMut(&$ty) -> bool) {
+            let marks = &mut self.marks;
+            self.$field.retain(|value| {
+                let kept = keep(value);
+                if !kept {
+                    marks.owner_changed(&KeptOwner::file(KeptKind::$kind, $key(value)));
+                }
+                kept
+            });
+        }
+
+        /// The place of the result `ticket` names, while it stands.
+        pub(super) fn $at(&self, ticket: &Ticket) -> Option<usize> {
+            let owner = self.marks.get_by(ticket)?.value().0.clone();
+            self.$field
+                .iter()
+                .position(|value| KeptOwner::file(KeptKind::$kind, $key(value)) == owner)
+        }
+
+        /// The typed footer line of `value`, made by `make`, or `None` when it has no mark.
+        pub(super) fn $line<'f, A>(
+            &self,
+            frame: &'f PaneFrame,
+            value: &$ty,
+            make: impl FnOnce() -> KeptOutcome<A>,
+        ) -> Option<KeptLine<'f, A>> {
+            let shown = self
+                .marks
+                .get(&KeptOwner::file(KeptKind::$kind, $key(value)))?;
+            Some(shown.outcome(frame, |_| make()))
+        }
+    )*};
+}
+
 impl LibraryKept {
+    keyed! {
+        Made: made: MadeResult, made_file => made, set_made, take_made, retain_made, made_at, made_line;
+        Deleted: deleted: DeletedEntry, deleted_file => deleted, set_deleted, take_deleted, retain_deleted, deleted_at, deleted_line;
+    }
+
     slot! {
         ScopeNotice: scope_notice: ScopeWidened => scope_notice, set_scope_notice, take_scope_notice;
         Unregistered: unregistered: Module => unregistered, set_unregistered, take_unregistered;
@@ -174,8 +266,6 @@ impl LibraryKept {
         Removed: removed: LetGo => removed, set_removed, take_removed;
         Heading: heading: HeadingFix => heading, set_heading, take_heading;
         Vital: vital: StatFix => vital, set_vital, take_vital;
-        Made: made: MadeResult => made, set_made, take_made;
-        Deleted: deleted: DeletedEntry => deleted, set_deleted, take_deleted;
     }
 
     /// The open campaign, as the app gives it each frame: Remove's record keeps the first one it

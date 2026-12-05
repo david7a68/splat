@@ -317,6 +317,13 @@ fn library_author() {
             .any(|(text, _)| text == "A monster or NPC with a stat block."),
         "the Kind field says what the chosen kind is"
     );
+    let campaign_file = shell.read(|root| {
+        let campaign = root.app.campaigns.active_campaign().expect("a campaign");
+        crate::content_workspace::CampaignDocument::load(&campaign)
+            .map(|document| campaign.path.join(document.path))
+            .expect("the campaign file")
+    });
+    let before_create = std::fs::read(&campaign_file).unwrap();
     shell.click("Create entry");
     loaded(&mut shell);
     assert_eq!(
@@ -341,9 +348,59 @@ fn library_author() {
         "{:?}",
         names_starting("Undo")
     );
+    let chosen = std::fs::read(&campaign_file).unwrap();
+    assert_ne!(chosen, before_create, "Create entry chose the entry");
+    // A second new entry, not chosen for the campaign, keeps its own result: the first one's
+    // Undo stays, and takes only the first one's files back.
+    shell.click("id:library-new");
+    shell.type_text("Ember Hound");
+    shell.update(|root, _, _| {
+        root.app.library.set_new_folder("Creatures");
+        root.app.library.toggle_new_used();
+    });
+    shell.click("Create entry");
+    loaded(&mut shell);
+    let second = made.with_file_name("Ember Hound.md");
+    let second_bytes = std::fs::read(&second).expect("the second entry's file");
+    assert_eq!(std::fs::read(&campaign_file).unwrap(), chosen);
+    // The first Undo, while the entry's folder refuses writes: nothing changes, and the Undo
+    // stays for another try.
+    let folder = made.parent().unwrap().to_path_buf();
+    let mode = |mode| {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    mode(0o555);
+    shell.click("Undo add Cinder Hound");
+    loaded(&mut shell);
+    mode(0o755);
+    assert!(
+        made.is_file() && std::fs::read(&campaign_file).unwrap() == chosen,
+        "a refused Undo changes no file"
+    );
     shell.click("Undo add Cinder Hound");
     loaded(&mut shell);
     assert!(!made.exists(), "Undo removed the new entry's file");
+    assert_eq!(
+        std::fs::read(&campaign_file).unwrap(),
+        before_create,
+        "Undo puts the campaign file's bytes back"
+    );
+    assert_eq!(
+        std::fs::read(&second).unwrap(),
+        second_bytes,
+        "the other entry's file stays"
+    );
+    assert_eq!(
+        shell.read(|root| root.app.library.open_name().map(str::to_owned)),
+        Some("Ember Hound".to_owned()),
+        "the other entry stays open"
+    );
+    assert!(
+        shell.bounds("Undo add Ember Hound").is_some(),
+        "the other entry keeps its Undo: {:?}",
+        names_starting("Undo")
+    );
 }
 
 const DRAFT_WORDS: &str = "Rangers of the ash line are exempt. ";

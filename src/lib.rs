@@ -1147,7 +1147,8 @@ impl Splat {
             self.encounters.add_to_draft(id);
         }
         if let Some((made, name)) = dialog.made.take() {
-            self.library.copy_made(made, name);
+            self.library
+                .copy_made(made, name, self.campaigns.active_id());
         }
         if let Some(root) = dialog.refresh.take() {
             self.library
