@@ -1236,9 +1236,9 @@ fn raw_write_rules(text: &str, last_line: usize) -> Vec<&'static str> {
     vec!["raw-write"; raw.found]
 }
 
-/// A page's list row built by hand (`list-row-by-hand`): a kit `Row::new(…)` or
-/// `two_line_row(…)` that a press acts on (`.on_click`) and that is not a key list's row
-/// (`.listed()`). Such a row is a Tab stop of its own, so its list has no arrows, no row command
+/// A page's list row built by hand (`list-row-by-hand`): a kit `Row::new(…)`,
+/// `two_line_row(…)` or a call to a function of the same file that returns a `Row` (a row
+/// helper), that a press acts on (`.on_click`) and that is not a key list's row (`.listed()`). Such a row is a Tab stop of its own, so its list has no arrows, no row command
 /// keys and no row menu. A page list is a `kit::Keys` list, whose rows are `listed`.
 fn list_row_rules(key: &str, text: &str, last_line: usize) -> Vec<&'static str> {
     use syn::spanned::Spanned as _;
@@ -1249,8 +1249,23 @@ fn list_row_rules(key: &str, text: &str, last_line: usize) -> Vec<&'static str> 
     struct Rows {
         last_line: usize,
         found: usize,
+        /// The file's functions that return a kit `Row`: a call to one makes a row.
+        helpers: Vec<String>,
     }
-    fn kit_row(root: &syn::Expr) -> bool {
+    /// True when `ty` is a kit `Row` (`Row`, `kit::Row`).
+    fn row_type(ty: &syn::ReturnType) -> bool {
+        let syn::ReturnType::Type(_, ty) = ty else {
+            return false;
+        };
+        let syn::Type::Path(path) = &**ty else {
+            return false;
+        };
+        path.path
+            .segments
+            .last()
+            .is_some_and(|segment| segment.ident == "Row")
+    }
+    fn kit_row(root: &syn::Expr, helpers: &[String]) -> bool {
         let syn::Expr::Call(call) = root else {
             return false;
         };
@@ -1264,7 +1279,9 @@ fn list_row_rules(key: &str, text: &str, last_line: usize) -> Vec<&'static str> 
             .map(|segment| segment.ident.to_string())
             .collect();
         matches!(names.as_slice(), [.., row, new] if row == "Row" && new == "new")
-            || names.last().is_some_and(|name| name == "two_line_row")
+            || names
+                .last()
+                .is_some_and(|name| name == "two_line_row" || helpers.contains(name))
     }
     impl<'ast> Visit<'ast> for Rows {
         fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
@@ -1280,7 +1297,7 @@ fn list_row_rules(key: &str, text: &str, last_line: usize) -> Vec<&'static str> 
                     other => break other,
                 }
             };
-            if kit_row(root)
+            if kit_row(root, &self.helpers)
                 && methods.iter().any(|method| method == "on_click")
                 && !methods.iter().any(|method| method == "listed")
                 && call.span().start().line <= self.last_line
@@ -1293,11 +1310,23 @@ fn list_row_rules(key: &str, text: &str, last_line: usize) -> Vec<&'static str> 
             }
         }
     }
+    let file = syn::parse_file(text).expect("list row lint source parses");
+    let helpers = file
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            syn::Item::Fn(function) if row_type(&function.sig.output) => {
+                Some(function.sig.ident.to_string())
+            }
+            _ => None,
+        })
+        .collect();
     let mut rows = Rows {
         last_line,
         found: 0,
+        helpers,
     };
-    rows.visit_file(&syn::parse_file(text).expect("list row lint source parses"));
+    rows.visit_file(&file);
     vec!["list-row-by-hand"; rows.found]
 }
 
@@ -1754,6 +1783,14 @@ fn the_lint_finds_what_it_should() {
             "fn f() { Row::new(\"r\", \"R\").on_click(g).listed(); }"
         ),
         0
+    );
+    assert_eq!(
+        rows(
+            page,
+            "fn row() -> kit::Row { kit::Row::new(\"r\", \"R\") }\nfn f() { row().on_click(g); }"
+        ),
+        1,
+        "a row helper's row that a press acts on"
     );
     assert_eq!(
         rows(page, "fn f() { Row::new(\"r\", \"R\").selected(x); }"),
