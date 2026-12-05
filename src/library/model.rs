@@ -257,6 +257,10 @@ const MAKE_NEEDS_COPY: &str =
 /// Why `Make NPC note` waits with no campaign open.
 const MAKE_NEEDS_CAMPAIGN: &str = "Open a campaign first. An NPC note belongs to a campaign.";
 
+/// Why Open in World or Open in Encounters waits: another file has the entry's id.
+pub const OPEN_NEEDS_ONE_FILE: &str =
+    "Another file has this entry’s id. Make one of them a separate entry first.";
+
 /// How the entry list moves on its next draw. One state, so a reveal and a restore never both
 /// ask.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1641,21 +1645,22 @@ impl Library {
         let mut actions: Vec<(&'static str, ReaderAct, Option<String>)> = Vec::new();
         let mut reasons = Vec::new();
         // A World note or an encounter of the open campaign has its own page, made for it: the
-        // first action opens it there.
+        // first action opens it there. That page finds it by its id, so a second file with the
+        // same id (a sync conflict) makes it wait until the two are separate entries.
         if let (Owner::Campaign(owner), Some(entry)) = (&note.owner, &note.entry)
             && campaigns.active_id() == Some(owner.id)
         {
+            let open_reason = if self.loaded.as_ref().unwrap().duplicates(i).is_empty() {
+                draft_reason.map(str::to_owned)
+            } else {
+                reasons.push(OPEN_NEEDS_ONE_FILE.to_owned());
+                Some(OPEN_NEEDS_ONE_FILE.to_owned())
+            };
             match entry.kind.as_str() {
-                "world" => actions.push((
-                    "Open in World",
-                    ReaderAct::OpenWorld,
-                    draft_reason.map(str::to_owned),
-                )),
-                "encounter" => actions.push((
-                    "Open in Encounters",
-                    ReaderAct::OpenEncounter,
-                    draft_reason.map(str::to_owned),
-                )),
+                "world" => actions.push(("Open in World", ReaderAct::OpenWorld, open_reason)),
+                "encounter" => {
+                    actions.push(("Open in Encounters", ReaderAct::OpenEncounter, open_reason))
+                }
                 _ => {}
             }
         }

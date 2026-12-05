@@ -610,10 +610,29 @@ fn library_scope() {
         shell.read(|root| root.app.library.open_name().map(str::to_owned)),
         Some("Ashen Marches".to_owned())
     );
-    // An encounter of the campaign opens on its own page.
+    // An encounter of the campaign opens on its own page. While a second file has its id (a
+    // sync conflict), Open in Encounters waits, and says why.
     scope(&mut shell, "Everything");
     search(&mut shell, crate::fixtures::RUN);
     open_row(&mut shell, &format!("{} · ", crate::fixtures::RUN));
+    let encounter = shell
+        .read(|root| root.app.library.open_file())
+        .expect("the encounter's file");
+    let conflict = encounter.with_file_name("Sync conflict copy.md");
+    std::fs::copy(&encounter, &conflict).unwrap();
+    reload(&mut shell);
+    assert_eq!(
+        shell.read(|root| root.app.library.open_file()).as_ref(),
+        Some(&encounter)
+    );
+    shell.click("Open in Encounters");
+    assert!(
+        shell.read(|root| root.app.page) == Page::Library
+            && says(&mut shell, crate::library::model::OPEN_NEEDS_ONE_FILE),
+        "Open in Encounters waits for one file with the id"
+    );
+    std::fs::remove_file(&conflict).unwrap();
+    reload(&mut shell);
     shell.click("Open in Encounters");
     assert_eq!(
         shell.read(|root| root.app.page),
