@@ -378,7 +378,8 @@ pub fn redirect_links(text: &str, old: &Entry, new_id: Uuid) -> String {
     })
 }
 
-/// Rename note links outside code. Keep headings, aliases, and unrelated words.
+/// Rename note links and embeds outside code. Keep headings, blocks, aliases, and unrelated
+/// words. `link_rename` is its one caller that writes.
 pub fn rename_note_links(text: &str, old: &str, new: &str) -> (String, usize) {
     let mut count = 0;
     let (front, body) = crate::session_notes::split_note(text).unwrap_or(("", text));
@@ -391,9 +392,11 @@ pub fn rename_note_links(text: &str, old: &str, new: &str) -> (String, usize) {
                 .map_or((target.as_str(), String::new()), |(name, heading)| {
                     (name, format!("#{heading}"))
                 });
-            if !embed && name.eq_ignore_ascii_case(old) {
+            if name.eq_ignore_ascii_case(old) {
+                // An embed stays one: its `!` is in the link's range.
                 output.push_str(&format!(
-                    "[[{new}{heading}{}]]",
+                    "{}[[{new}{heading}{}]]",
+                    if embed { "!" } else { "" },
                     words.map_or(String::new(), |words| format!("|{words}"))
                 ));
                 count += 1;
@@ -4186,13 +4189,14 @@ mod tests {
 
     #[test]
     fn renaming_links_keeps_aliases_headings_code_and_other_targets() {
-        let text = "[[Cinder Wolf]] [[Cinder Wolf#Bite|fang]] [[Other/Cinder Wolf]] `[[Cinder Wolf]]`\n```md\n[[Cinder Wolf]]\n```\n";
+        let text = "[[Cinder Wolf]] [[Cinder Wolf#Bite|fang]] [[Other/Cinder Wolf]] ![[cinder wolf#^den]] `[[Cinder Wolf]]`\n```md\n[[Cinder Wolf]]\n```\n";
         let (after, count) = rename_note_links(text, "Cinder Wolf", "Ash Wolf");
-        assert_eq!(count, 2);
+        assert_eq!(count, 3);
         assert_eq!(
             after,
             text.replacen("[[Cinder Wolf]]", "[[Ash Wolf]]", 1)
                 .replace("[[Cinder Wolf#Bite|fang]]", "[[Ash Wolf#Bite|fang]]")
+                .replace("![[cinder wolf#^den]]", "![[Ash Wolf#^den]]")
         );
     }
 

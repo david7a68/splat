@@ -161,7 +161,13 @@ fn format(words: &str, day: Option<Date>, time: Option<(u32, u32)>) -> Option<St
             continue;
         };
         rest = &rest[token.len()..];
-        let hour12 = |hour: u32| if hour % 12 == 0 { 12 } else { hour % 12 };
+        let hour12 = |hour: u32| {
+            if hour.is_multiple_of(12) {
+                12
+            } else {
+                hour % 12
+            }
+        };
         let written = match *token {
             "YYYY" => format!("{:04}", day?.year),
             "YY" => format!("{:02}", day?.year.rem_euclid(100)),
