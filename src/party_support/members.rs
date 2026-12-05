@@ -970,9 +970,11 @@ pub fn read(root: &Path) -> Read {
         let text = match std::fs::read_to_string(&path) {
             Ok(text) => text,
             Err(error) => {
+                let reason = splat_content::file_fault::FileFault::read(&relative, &error)
+                    .headline_naming("this file");
                 read.faults.push(Fault {
                     path: relative,
-                    reason: format!("Splat cannot read this file: {error}."),
+                    reason,
                     copy_of: None,
                 });
                 continue;

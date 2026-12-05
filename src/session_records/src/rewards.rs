@@ -59,7 +59,7 @@ pub fn holders<C>(name: &str, prep: &str, state: &State<C>) -> Vec<Holder> {
                 key: p.key.clone(),
                 name: p.name.clone(),
                 lines,
-                open: p.hp == Some(0),
+                open: p.hp() == Some(0),
             });
         }
     }
@@ -134,7 +134,7 @@ impl Rewards {
             if p.side.trim() == "party" {
                 let character = crate::difficulty::character_level(&p.definition).is_some();
                 out.characters += usize::from(character && p.present);
-            } else if p.hp == Some(0) {
+            } else if p.hp() == Some(0) {
                 out.downed.push((p.name.clone(), xp));
             } else if p.present {
                 out.standing.push(xp);

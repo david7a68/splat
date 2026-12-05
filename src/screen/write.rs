@@ -214,14 +214,13 @@ impl crate::design::outcome::Fault for WriteFault<'_> {
             Said::ChangedOutside => crate::sentence!(
                 "DM screen.json changed outside Splat. Your last change was not saved."
             ),
-            Said::NotSaved(error) => crate::timeline::page::as_sentence(&format!(
-                "Splat could not save DM screen.json: {error}"
-            )),
+            // Each fault's words name the file and the cause (`file_fault`): no lead repeats them.
+            Said::NotSaved(error) => crate::timeline::page::as_sentence(error),
             Said::NotPutBack(error) => crate::timeline::page::as_sentence(&format!(
-                "Splat could not put DM screen.json back: {error}"
+                "Splat could not put DM screen.json back. {error}"
             )),
-            Said::NotRead(error) => crate::timeline::page::as_sentence(&format!(
-                "Splat could not read DM screen.json, so it changed nothing. Try again: {error}"
+            Said::NotRead(cause) => crate::timeline::page::as_sentence(&format!(
+                "Splat could not read DM screen.json, so it changed nothing. {cause} Try again."
             )),
             Said::NothingPutBack => Refusal::at_limit(
                 FailedAct::NothingPutBack,
@@ -247,7 +246,7 @@ pub(super) fn on_disk(path: &Path, expected: Option<&[u8]>) -> OnDisk {
     let now = match std::fs::read(path) {
         Ok(bytes) => Some(bytes),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => return OnDisk::Unread(error.to_string()),
+        Err(error) => return OnDisk::Unread(splat_content::file_fault::cause(&error)),
     };
     if now.as_deref() == expected {
         OnDisk::Same
