@@ -33,6 +33,39 @@ impl<T> Trail<T> {
         self.at = self.steps.len();
     }
 
+    /// Keep only the places `keep` keeps, in one pass; the open entry stays between the same
+    /// neighbours.
+    pub fn retain(&mut self, mut keep: impl FnMut(&T) -> bool) {
+        let mut at = 0;
+        let mut kept = 0;
+        self.steps.retain(|place| {
+            let stays = keep(place);
+            if at < self.at && stays {
+                kept += 1;
+            }
+            at += 1;
+            stays
+        });
+        self.at = kept;
+    }
+
+    /// At most `max` places: the oldest leave first.
+    pub fn keep_last(&mut self, max: usize) {
+        let over = self.steps.len().saturating_sub(max);
+        if over > 0 {
+            self.steps.drain(..over);
+            self.at = self.at.saturating_sub(over);
+        }
+    }
+
+    /// The places a step goes through, nearest first.
+    pub fn ahead(&self, step: Step) -> Box<dyn Iterator<Item = &T> + '_> {
+        match step {
+            Step::Back => Box::new(self.steps[..self.at].iter().rev()),
+            Step::Forward => Box::new(self.steps[self.at..].iter()),
+        }
+    }
+
     /// Where a step would go.
     pub fn peek(&self, step: Step) -> Option<&T> {
         match step {
@@ -107,6 +140,25 @@ mod tests {
         assert_eq!(trail.peek(Step::Forward), None);
         assert_eq!(go(&mut trail, Step::Back, "d"), Some("b"));
         assert_eq!(go(&mut trail, Step::Back, "b"), Some("a"));
+    }
+
+    #[test]
+    fn retain_and_a_limit_keep_the_open_entry_between_its_neighbours() {
+        let mut trail = Trail::default();
+        for place in ["a", "gone", "b", "c"] {
+            trail.leave(Some(place));
+        }
+        go(&mut trail, Step::Back, "d");
+        // a, gone, b | d (open: c)
+        trail.retain(|place| *place != "gone");
+        assert_eq!(
+            trail.ahead(Step::Back).copied().collect::<Vec<_>>(),
+            ["b", "a"]
+        );
+        assert_eq!(trail.peek(Step::Forward), Some(&"d"));
+        trail.keep_last(2);
+        assert_eq!(trail.ahead(Step::Back).copied().collect::<Vec<_>>(), ["b"]);
+        assert_eq!(trail.peek(Step::Forward), Some(&"d"));
     }
 
     #[test]

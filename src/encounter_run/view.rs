@@ -364,7 +364,7 @@ pub fn sync_status(state: SyncState) -> Status<'static> {
 }
 
 /// The run's keyboard commands.
-pub const KEYS: [(&str, &str); 13] = [
+pub const KEYS: [(&str, &str); 14] = [
     ("N", "Next turn"),
     ("Enter", "Damage the selected rows by the amount"),
     ("Shift+Enter", "Heal the selected rows by the amount"),
@@ -379,7 +379,14 @@ pub const KEYS: [(&str, &str); 13] = [
         "Arm an action; click a row to target it; Escape stops",
     ),
     ("Ctrl+G", "Add to fight"),
-    ("Ctrl+K", "Open or close Lookup. Escape also closes it"),
+    (
+        "Ctrl+K",
+        "Open Lookup, or move into it when it is open. In it, Ctrl+K or Escape closes it",
+    ),
+    (
+        "Alt+Left, Alt+Right",
+        "Back and Forward: in Lookup while you are in it, else between pages",
+    ),
     ("Ctrl+J", "Open or close Notes. Escape also closes them"),
 ];
 
@@ -1871,7 +1878,7 @@ pub fn snapshot_notice(
         .unwrap_or_default()
         .to_string_lossy();
     // The card says first what it shows: the copy the run took at its start.
-    let kind = if snapshot.fields.contains_key("splat_external") {
+    let kind = if crate::encounter_run::party_member(snapshot) {
         "sheet"
     } else {
         "stat block"

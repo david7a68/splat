@@ -27,10 +27,6 @@ use std::sync::Arc;
 actions!(
     library,
     [
-        /// Alt+Left: back to the entry before the last link.
-        Back,
-        /// Alt+Right: forward to the entry Back left.
-        Forward,
         /// Up in the entry list: the keyboard goes to the row above.
         RowUp,
         /// Down in the entry list: the keyboard goes to the row below.
@@ -82,8 +78,6 @@ pub struct State {
 /// Once, when the root is built.
 pub(crate) fn init(_root: &mut SplatRoot, _window: &mut Window, cx: &mut Context<SplatRoot>) {
     cx.bind_keys([
-        KeyBinding::new("alt-left", Back, Some("Library")),
-        KeyBinding::new("alt-right", Forward, Some("Library")),
         // A text field or the editor binds these keys in its own, deeper context first.
         KeyBinding::new("up", RowUp, Some("Library")),
         KeyBinding::new("down", RowDown, Some("Library")),
@@ -159,24 +153,6 @@ pub(crate) fn render(
     let unregister = forms::unregister_dialog(root, cx);
     div()
         .id("library-page")
-        .on_mouse_down(
-            gpui::MouseButton::Navigate(gpui::NavigationDirection::Back),
-            cx.listener(|root, _, _, cx| {
-                if !root.modal_open(cx) {
-                    root.app.library.back();
-                    cx.notify();
-                }
-            }),
-        )
-        .on_mouse_down(
-            gpui::MouseButton::Navigate(gpui::NavigationDirection::Forward),
-            cx.listener(|root, _, _, cx| {
-                if !root.modal_open(cx) {
-                    root.app.library.forward();
-                    cx.notify();
-                }
-            }),
-        )
         .flex()
         .flex_col()
         .size_full()
@@ -193,13 +169,6 @@ pub(crate) fn page_keys(
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Stateful<gpui::Div> {
     area.key_context("Library")
-        .on_action(cx.listener(|root, _: &Back, _, cx| {
-            if root.modal_open(cx) {
-                return;
-            }
-            root.app.library.back();
-            cx.notify();
-        }))
         .on_action(cx.listener(|root, _: &RowUp, window, cx| {
             list_key(root, "up", window, cx);
         }))
@@ -220,13 +189,6 @@ pub(crate) fn page_keys(
         }))
         .on_action(cx.listener(|root, _: &RowOpen, window, cx| {
             list::open_row(root, window, cx);
-        }))
-        .on_action(cx.listener(|root, _: &Forward, _, cx| {
-            if root.modal_open(cx) {
-                return;
-            }
-            root.app.library.forward();
-            cx.notify();
         }))
         .on_action(cx.listener(dismiss))
 }

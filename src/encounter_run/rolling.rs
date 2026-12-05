@@ -507,7 +507,7 @@ impl Run {
     /// True for a party member, whose player rolls their own dice.
     pub fn player(&self, row: usize) -> bool {
         let p = &self.state.participants[row];
-        p.side == "party" || p.definition.fields.contains_key("splat_external")
+        p.side == "party" || super::is_player(p)
     }
 
     /// A click on a row while an action is armed: the row becomes its target.

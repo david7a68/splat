@@ -615,16 +615,26 @@ impl Shell {
 
     /// Press at a place in the window with `modifiers` held (a Ctrl+click), then settle.
     pub(crate) fn click_at_with(&mut self, position: gpui::Point<Pixels>, modifiers: Modifiers) {
+        self.button_at(position, MouseButton::Left, modifiers);
+    }
+
+    /// Press and let go `button` at a place in the window (a side button's Back), then settle.
+    pub(crate) fn button_at(
+        &mut self,
+        position: gpui::Point<Pixels>,
+        button: MouseButton,
+        modifiers: Modifiers,
+    ) {
         for input in [
             PlatformInput::MouseDown(MouseDownEvent {
-                button: MouseButton::Left,
+                button,
                 position,
                 modifiers,
                 click_count: 1,
                 first_mouse: false,
             }),
             PlatformInput::MouseUp(MouseUpEvent {
-                button: MouseButton::Left,
+                button,
                 position,
                 modifiers,
                 click_count: 1,
