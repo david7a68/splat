@@ -192,15 +192,14 @@ pub(crate) fn open(cx: &App) -> bool {
     kit::menu::is_open(&layer_id(), cx)
 }
 
-/// F1, `Keys` in the rail and `Keys` in Settings: open the Keys panel, or close it. Under the close
-/// prompt, the copy dialog or a dialog, nothing opens.
+/// F1, `Keys` in the rail and `Keys` in Settings: open the Keys panel, or close it. It opens only
+/// over the page: under the close prompt, the copy dialog, a dialog or another open layer (a
+/// run row's menu that holds a pending choice), nothing opens, and that layer stays as it is.
 pub(crate) fn toggle(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     if open(cx) {
         kit::menu::close_open_popup(window, cx);
-    } else if root.app.copy_dialog.is_none()
-        && !root.app.confirm_close
-        && !kit::dialog::any_open(cx)
-    {
+    } else if !root.modal_open(cx) {
+        root.reported = None;
         kit::menu::open_popup(layer_id(), window, cx);
     }
     cx.notify();
@@ -258,7 +257,7 @@ pub(crate) fn full_screen(
 /// `Keys`, so its room is the window and not the rail's narrow column. It opens downward from there.
 pub(crate) fn layer(
     root: &SplatRoot,
-    window: &Window,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
     if !open(cx) {
@@ -274,13 +273,13 @@ pub(crate) fn layer(
             // Inside the window's room (one `S` in from its edges), so the anchor is in view.
             .top(S * 2.0)
             .w(px(0.0))
-            .child(kit::menu::layer_for(&id, panel, cx))
+            .child(kit::menu::layer_for(&id, panel, window, cx))
             .into_any_element(),
     )
 }
 
 /// The Keys panel: the shown page's keys and the app's, then `Report a problem`.
-fn panel(app: &Splat, cx: &mut Context<SplatRoot>) -> AnyElement {
+fn panel(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let c = colors();
     kit::target(
         div()

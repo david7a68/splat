@@ -589,7 +589,7 @@ impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
             );
             content = content.child(list);
         }
-        open_from(column, &self.id, true, content, cx)
+        open_from(column, &self.id, true, content, window, cx)
     }
 }
 

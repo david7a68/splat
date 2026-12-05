@@ -253,6 +253,45 @@ fn the_global_keys_open_and_close_panels() {
     shell.press("f1");
     shell.press("escape");
     assert!(!keys_open(&mut shell), "Escape closes it");
+    // From a field with words: the panel takes the keyboard, so what is typed under it changes
+    // nothing behind it, and its close gives the keyboard back to the field.
+    let query = |shell: &mut Shell| shell.read(|root| root.app.lookup.query().to_owned());
+    shell.press("ctrl-k");
+    shell.type_text("Ash");
+    assert_eq!(
+        query(&mut shell),
+        "Ash",
+        "the keyboard is in Lookup's search"
+    );
+    shell.press("f1");
+    shell.type_text("zz");
+    assert_eq!(
+        query(&mut shell),
+        "Ash",
+        "typing under the Keys panel reaches no field"
+    );
+    shell.press("escape");
+    assert!(!keys_open(&mut shell));
+    shell.type_text("y");
+    assert_eq!(
+        query(&mut shell),
+        "Ashy",
+        "the close gave the keyboard back to the field"
+    );
+    shell.press("escape");
+    // Each page with keys shows its own rows in the panel, above the app's.
+    for (page, action) in [
+        ("Library", "Open the entry"),
+        ("Session", "Show or hide the session list"),
+    ] {
+        shell.click(page);
+        shell.press("f1");
+        assert!(
+            shell.texts().iter().any(|(text, _)| text == action),
+            "Keys on {page} names `{action}`"
+        );
+        shell.press("escape");
+    }
     // Ctrl+, opens Settings.
     shell.press("ctrl-,");
     assert_eq!(
