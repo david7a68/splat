@@ -5915,11 +5915,54 @@ fn find_in_the_note() {
     assert_eq!(
         shell.update(move |_, _, cx| back.read(cx).caret()),
         at,
-        "Write's caret is on the line at Read's top"
+        "Read showed the caret's line: Write keeps the caret"
     );
     assert!(
         painted(&mut shell, "Lantern line 13 of the night watch."),
         "and Write shows it"
+    );
+    // The DM scrolls Read on: Write's caret goes to the line at Read's top.
+    shell.press("ctrl-e");
+    shell.settle();
+    let in_read = top(&mut shell, line_12).expect("line 12 at Read's top");
+    shell.scroll(
+        gpui::point(tabs.center().x, in_read + px(100.0)),
+        gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-230.0))),
+        gpui::Modifiers::default(),
+    );
+    shell.settle();
+    let first = shell
+        .texts()
+        .into_iter()
+        .filter(|(text, at)| text.starts_with("Lantern line") && at.top() >= tabs.bottom())
+        .min_by(|a, b| f32::from(a.1.top()).total_cmp(&f32::from(b.1.top())))
+        .map(|(text, _)| text)
+        .expect("a line in Read's view");
+    assert_ne!(first, line_12, "Read scrolled on");
+    shell.press("ctrl-e");
+    shell.settle();
+    let back = note.clone();
+    let caret = shell.update(move |_, _, cx| back.read(cx).caret());
+    let written = note_words(&mut shell);
+    assert!(
+        written[caret..].starts_with("Lantern line") && written[..caret].ends_with('\n'),
+        "Write's caret is at a line's start: {caret}"
+    );
+    let line = written[caret..]
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .to_owned();
+    // The line at Read's top: the first whole line, or the one cut by the column's top.
+    let number = |line: &str| {
+        line.split(' ')
+            .nth(2)
+            .and_then(|n| n.parse::<i32>().ok())
+            .expect("a numbered line")
+    };
+    assert!(
+        caret > at && [0, 1].contains(&(number(&first) - number(&line))),
+        "Write's caret is on the line at Read's top: {line:?}, {first:?}"
     );
     // Read: a press in the text, then Ctrl+F with the keyboard on the page. The bar opens with
     // its words. The button keeps the place too: Read opens at the caret's line.
