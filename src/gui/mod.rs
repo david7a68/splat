@@ -278,8 +278,14 @@ impl SplatRoot {
             {
                 return;
             }
-            // Escape's order. First: a link's card the last frame drew (`kit::link_card`),
-            // over the find bar, the note's `/` menu and everything after.
+            // Escape's order. First: a drag in progress ends where it is, and drops nothing
+            // (`kit::drag::escape`).
+            if kit::drag::escape(window, cx) {
+                cx.stop_propagation();
+                return;
+            }
+            // Then a link's card the last frame drew (`kit::link_card`), over the find bar, the
+            // note's `/` menu and everything after.
             if let Some(cards) = root.upgrade().map(|root| root.read(cx).cards.clone())
                 && kit::link_card::escape(&cards, window, cx)
             {
