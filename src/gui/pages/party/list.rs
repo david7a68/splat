@@ -1,7 +1,7 @@
 //! The member list: to compare the party at a glance,
 //! each member's portrait, name, class and level, conditions, the compare columns (passive
 //! Perception and Insight, spell DC), AC and HP with its bar.
-use crate::gui::kit::{self, Row};
+use crate::gui::kit::{self, Row, WithTooltip as _};
 use crate::gui::theme::{M, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons};
 use gpui::{
@@ -13,7 +13,12 @@ const AC_WIDTH: Pixels = px(34.0);
 const HP_WIDTH: Pixels = px(112.0);
 const MEMBER_ROW: Pixels = px(54.0);
 const ROW_PORTRAIT: Pixels = px(38.0);
-const COMPARE: [&str; 3] = ["PER", "INS", "DC"];
+/// The compare columns' headings, each with its whole name on hover.
+const COMPARE: [(&str, &str); 3] = [
+    ("PER", "Passive Perception"),
+    ("INS", "Passive Insight"),
+    ("DC", "Spell save DC"),
+];
 const COMPARE_WORDS: [&str; 3] = ["Per", "Ins", "DC"];
 const COMPARE_WIDTH: Pixels = px(30.0);
 /// A list narrower than this has no room for the compare columns: they take a line.
@@ -34,8 +39,15 @@ pub(super) fn list(root: &mut SplatRoot, width: Pixels, cx: &mut Context<SplatRo
     let label = |words: &'static str| kit::text(Type::Label, c.muted, words).into_any_element();
     let mut header_cells: Vec<(Pixels, AnyElement)> = Vec::new();
     if wide {
-        for word in COMPARE {
-            header_cells.push((COMPARE_WIDTH, label(word)));
+        for (word, whole) in COMPARE {
+            header_cells.push((
+                COMPARE_WIDTH,
+                div()
+                    .id(SharedString::from(format!("party-compare-{word}")))
+                    .child(label(word))
+                    .with_tooltip(whole)
+                    .into_any_element(),
+            ));
         }
     }
     header_cells.push((AC_WIDTH, label("AC")));

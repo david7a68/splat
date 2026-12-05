@@ -950,8 +950,8 @@ Saved and errors keep that left slot. When one cause blocks several controls, st
 save row, run strip or recording row. Other controls use its hover text and accessible description. The rail
 never repeats the sentence. Its campaign switcher keeps its height and a lock; the popup starts with the
 reason and disables campaign choices. The popup stays inside the navigation column, clear of its splitter; in a
-narrow column its choices wrap. With no campaign its one command, `Add campaign` (the same words as the page's
-Add campaign button: both open the same form), stays on one line with `S` on
+narrow column its choices wrap. Its last item is the command `Add campaign` (the same words as the page's
+Add campaign button: both open the same form); with no campaign it is the one item. It stays on one line with `S` on
 each side: it uses `Small`, the type of the switcher's own words, because the menu's Strong type does not fit the
 column. Package, encounter, group, repair, World edit and run-settings drafts keep their campaign-switch
 reason after Unsaved and Discard in the save row. While Save is blocked, Discard is the one way out, so the reason
@@ -1697,7 +1697,8 @@ change; results explaining which entry an encounter will use are Small muted tex
 Campaign's header counts chosen entries only. Flags appear once in the content issue count. The count is a status:
 the warning icon and colour before its words (`⚠ 1 content issue to repair`), and it keeps its collapse. Encounters'
 count uses the same helper, words and size. Each flag's
-repair choice and file line start at its words. Packages keeps its save row directly below the tabs, before notices.
+repair choice and file line start at its words. Packages keeps its save row directly below the tabs, before notices. Its clean state says `Selections saved`, not
+`No changes`, because the review below it can hold changes of its own (`Apply 1 change`).
 The Packages page scrolls as one page and keeps the scroll bar's lane whether or not the bar shows. The package list
 and the chosen package beside it are one task (`PaneColumns::shared_task`): the two columns are as tall as the taller
 list, up to the room left, each list scrolls on its own when it is taller, and they keep room for a few rows, so tall
@@ -2979,7 +2980,7 @@ between character sync blocks. Each block's heading has one form whatever its st
 colour, ` · `, then the status icon and word in the status colour (`Brannoch Vale · ⚠ HP conflict`, `Kestrel Dunmoor ·
 ⟳ Sync pending`). Below the sync blocks, the closed `Prep` and `Combat log` sections share one left
 edge. Signed-out conflicts offer Connect to refresh before Show file. Ended sign-in
-uses muted recovery text; failed Connect retains error state. Sync stopped links to Party and states recovery. It is a warning in the rail and in Party's footer notice alike (R41).
+uses muted recovery text; failed Connect retains error state. Sync stopped links to Party and states recovery: Connect, and sync starts again by itself. It is a warning in the rail and in Party's footer notice alike (R41).
 
 An ended view has one control that takes the ending away. While the ending is the newest Undo step, that is
 `Undo: end encounter`, and no other control shows. Otherwise it is secondary `Continue fight` with the run icon,
@@ -4517,7 +4518,9 @@ first.` instead.
 Show one Connecting state, with Cancel aligned to the column. Connect stays at the cookie field's right edge
 and is primary when a cookie is entered, no campaign form is open and no run owns primary. Keyring warnings
 own Connect again. Put quiet Disconnect after trust text. Settings and rail share an account-status function.
-Rail shortens Signed out of D&D Beyond to Signed out, retaining full hover text. Wrap Connected · not
+Rail shortens Signed out of D&D Beyond to Signed out, retaining full hover text. Not connected is the ordinary
+state of a DM who uses no D&D Beyond, so the rail says it as a fact, `D&D Beyond off`, and its hover says that
+Splat works without it (`Settings::rail_status`). Wrap Connected · not
 remembered on two lines with full hover and accessible text. Settings states recovery once.
 
 The campaign list is as wide as its widest name and link block, an `L` gap and one action column that every row
@@ -4527,18 +4530,33 @@ creation form: Add campaign on the Folder line after Browse…, quiet Cancel and
 layout with no account, `To import from D&D Beyond, connect your account first.` follows the open add form; it depends on
 the form, the session and the layout, never on what is in view, so it never moves the form. The edit form is a save
 row, with Cancel or Discard at the left and the commit at the right. An unchanged form blocks Save details with No changes to save.
+One key rule for both forms, in Settings and on Link and folder: Enter in either add field presses Add campaign (an
+inline creation form); Ctrl+S presses the Save of the one form on screen that owns it, and only that Save shows the
+key. In Settings that is Save details, while the details form is open on Account and campaigns (on another tab the
+form is not on screen, and Ctrl+S saves nothing of it). On Link and folder it is Save details while the details form
+holds changes, else Save folder.
 Details hides Edit details, uses a plain Details heading, and puts state and Discard at the left, Save details
 at the right. Discard restores saved details with Undo discard; clean forms use Cancel. In the wide tab (1000 px
 and wider), each column is its own pane with its own footer, `S` below its content, so a result stands under the
 column that owns it. The campaigns' footer holds the discard result with its live Undo first (while the form is
 open), then a registered copy with `Undo register campaign` (disabled with the reason while a run, a recording or an
 unsaved draft blocks a campaign change, as the list is), then the error (Save's error with its own recovery, the
-D&D Beyond list's error), then the add result with `Build an encounter`. The campaign link's result is not
+D&D Beyond list's error), then the add result with `Build an encounter`. `Remove from Splat` leaves
+`Removed <name> from Splat. Its folder stays.` with `Undo remove <name>` (locked as Undo register campaign is), one
+result for each removed campaign. The removal of the open campaign opens the first campaign left, and its Undo opens
+the removed one again while that campaign is still open. Undo puts back only the registration and writes no campaign
+file or folder: while the settings file holds the bytes the removal wrote, it gets its earlier bytes back; after
+Splat's own later saves, only that campaign's entry goes back in. A settings file changed outside Splat, and a
+folder or `Campaign.md` that is gone, refuse with the reason, and the Undo stays. The campaign link's result is not
 here: it belongs to Link and folder. The account's footer holds the account's errors that are not a failed Connect. One column's result never moves the
 other column. The stacked narrow tab keeps one footer for all of them, in that order, then the account's errors:
 two footers in one scroll would leave one in the middle of the page. So no message moves the form, Connect or
 the campaign rows. Campaign → Link and folder has the same footer for the details form and the link's result. The D&D Beyond list's
-Add or Added sits in one column, `L` after the widest remote name. Import opens below its
+Add or Added sits in one column, `L` after the widest remote name. While the open campaign has no link, each row
+not yet added also offers `Link to <campaign>` before Add…: it links the open campaign and opens Link and folder,
+where the link's result `Campaign link saved.` stands with `Undo link campaign`. Undo puts the campaign's earlier
+link back while the campaign still has the one saved; otherwise it refuses with the reason. The link goes to the
+campaign open at the press, and only while that campaign still has no link. Import opens below its
 chosen row with a new sibling folder filled in. Keep campaign name in its field; omit remote ID, repeated
 heading and the open row's Add action. Removal dialogs use the shared `dialog` and its top anchor, as every dialog does. Reload from disk names the local reload
 action.
@@ -4560,7 +4578,10 @@ label, as after any help. A key for another service says why it is not sent; the
 say what to do. The tab's notices (`You cannot process yet. …`, a
 settings file that cannot be read or saved, no recorder found, and `A new input applies to the next recording.`
 while one runs) sit in its message footer, `S` below the fields, so the form never moves when one comes or
-goes. When the DM chooses a service that leaves such a field empty, that reason scrolls into view, once; a key
+goes. Reset of an instruction leaves `First pass instructions are Splat’s own again.` (or Second) with its Undo,
+one for each instruction. The settings file is replaced only while it holds the bytes Splat last read or wrote: a
+file changed outside Splat keeps its words, Splat reads it again and says the change was not saved, and an Undo
+refused that way, or by a failed write, stays. When the DM chooses a service that leaves such a field empty, that reason scrolls into view, once; a key
 problem keeps its reason at the key row, so the view stays. A saved key says `Saved on this computer.`;
 `keyring` stays in warnings about the keyring itself.
 
