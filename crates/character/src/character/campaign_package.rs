@@ -1196,7 +1196,9 @@ fn check_with(
                 }
                 // Unknown is not absent: an unreadable note may be this sheet.
                 None => {
-                    if let Err(unreadable) = notes.complete() {
+                    if let Err(unreadable) =
+                        notes.complete().and_then(|complete| complete.absent(*id))
+                    {
                         let name = sheet_name(notes.entries(), records, *id);
                         blocked = blocked.or_else(|| Some(unreadable.sheet(&name)));
                         waiting.push(name);
@@ -1230,6 +1232,15 @@ fn check_with(
         unused: bool,
     }
     let complete = notes.complete();
+    // A broken note that has this id or requires it: the rows of that id wait for its file.
+    let broken = |id: Uuid| -> Option<String> {
+        let complete = complete.as_ref().ok()?;
+        complete
+            .users(id)
+            .err()
+            .or_else(|| complete.absent(id).err())
+            .map(|unknown| unknown.words())
+    };
     let mut groups: BTreeMap<&String, Vec<Holder>> = BTreeMap::new();
     for (key, route) in &manifest.routes {
         let Some(path) = route.path() else {
@@ -1246,7 +1257,8 @@ fn check_with(
             Ok(complete) => matches!(complete.unused(route.id), Ok(true)),
             Err(_) => using.is_empty(),
         };
-        let reason = several
+        let reason = broken(route.id)
+            .or(several)
             .or_else(|| found.misplaced(path))
             .or_else(|| local.and_then(|note| kept_note(campaign, note)))
             .or_else(|| blocker(&using, &cached));
@@ -1404,6 +1416,7 @@ fn check_with(
                 .map(|outside| outside.words());
             let reason = unreadable
                 .clone()
+                .or_else(|| broken(route.id))
                 .or_else(|| several.clone())
                 .or(outside)
                 .or_else(|| local.and_then(|entry| kept_note(campaign, entry)));
@@ -1416,19 +1429,24 @@ fn check_with(
                     note: local.map(NoteFile::of),
                 },
             ));
-        } else if let (Some(_), None, Err(partial)) = (route.path(), local, &complete) {
+        } else if let (Some(_), None, Some(partial)) = (
+            route.path(),
+            local,
+            match &complete {
+                Err(unknown) => Some(unknown.words()),
+                Ok(_) => broken(route.id),
+            },
+        ) {
             // Its own note was not found while a file cannot be read: it may be that file.
-            proposals.push(proposal(
-                key,
-                Move::Unknown,
-                Some(partial.words()),
-                Op::Unknown,
-            ));
+            proposals.push(proposal(key, Move::Unknown, Some(partial), Op::Unknown));
         } else if route.package().is_some() && !destinations.holds(route) {
             // A note that cannot be read may be a sheet that uses it. The new note's path is set
             // once, here, from the route's name.
             let to_id = campaign_entry_id(owner, key);
-            let reason = unreadable.clone().or_else(|| blocker(using, &cached));
+            let reason = unreadable
+                .clone()
+                .or_else(|| broken(route.id))
+                .or_else(|| blocker(using, &cached));
             proposals.push(proposal(
                 key,
                 Move::ToCampaign,
@@ -1545,17 +1563,13 @@ fn several_in_package(shared: &Shared, found: &SharedEntry) -> Option<String> {
 fn no_saved_data(name: &str) -> String {
     format!("{name} has no saved D&D Beyond data. Read the sheet first.")
 }
-/// Why the notes read with one id are not one note, when there are several.
-fn several_notes(found: &[&Entry]) -> Option<String> {
-    (found.len() > 1).then(|| {
+/// Why the files read with one id are not one note, when there are several.
+fn several_notes(paths: &[&str]) -> Option<String> {
+    (paths.len() > 1).then(|| {
         format!(
             "{} notes have this identity: {}. Keep one.",
-            found.len(),
-            found
-                .iter()
-                .map(|entry| entry.path.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
+            paths.len(),
+            paths.join(", ")
         )
     })
 }
@@ -2032,35 +2046,40 @@ fn plan_moves(
     // sheet with no file is not saved, which would make one.
     // A sheet whose file uses an old place owes a save too, also when its newer cached record
     // no longer carries the key: its save drops the reference or follows the route.
-    let follow = |proposal: &Proposal| -> Vec<&EntitySnapshot> {
+    // A sheet whose file fails a check stops the move: it can neither follow nor be left out.
+    let follow = |proposal: &Proposal| -> Result<Vec<&EntitySnapshot>, String> {
         let olds: Vec<Uuid> = match &proposal.op {
             Op::ToPackage { from, .. } => from.iter().map(|held| held.id).collect(),
             Op::ToCampaign { from, .. } => vec![from.id],
             Op::Forget { .. } | Op::Finish | Op::Unknown => Vec::new(),
         };
-        records
-            .iter()
-            .filter(|record| {
-                let carries = record.content_notes().map_or(true, |notes| {
-                    notes
-                        .iter()
-                        .any(|note| note.sources.contains(&proposal.key))
-                });
-                let id = record.definition.splat_id;
-                // The read is complete: a sheet with no file read has none.
-                let Some(file) = notes.here(id) else {
-                    debug_assert!(complete.absent(id));
-                    return false;
-                };
-                let uses_old = notes.requires_any(file, &olds);
-                carries || uses_old
-            })
-            .collect()
+        let mut owed = Vec::new();
+        for record in records {
+            let carries = record.content_notes().map_or(true, |notes| {
+                notes
+                    .iter()
+                    .any(|note| note.sources.contains(&proposal.key))
+            });
+            let id = record.definition.splat_id;
+            // The read is complete: a sheet with no file read has none.
+            let Some(file) = notes.here(id) else {
+                if carries {
+                    complete.absent(id).map_err(|unknown| unknown.words())?;
+                }
+                continue;
+            };
+            if carries || notes.requires_any(file, &olds) {
+                owed.push(record);
+            }
+        }
+        Ok(owed)
     };
-    let all: BTreeMap<usize, Vec<&EntitySnapshot>> = moves
+    let all: BTreeMap<usize, Result<Vec<&EntitySnapshot>, String>> = moves
         .iter()
         .map(|&at| (at, follow(&reviewed[at])))
         .collect();
+    let none = Vec::new();
+    let owing = |at: &usize| all[at].as_ref().unwrap_or(&none);
     let mut refused: BTreeMap<usize, String> = BTreeMap::new();
     loop {
         let mut planned = manifest.clone();
@@ -2070,7 +2089,11 @@ fn plan_moves(
         for &at in &moves {
             let proposal = &reviewed[at];
             let key = &proposal.key;
-            let owed: Vec<Uuid> = all[&at]
+            if let Err(reason) = &all[&at] {
+                failed.insert(at, reason.clone());
+                continue;
+            }
+            let owed: Vec<Uuid> = owing(&at)
                 .iter()
                 .map(|record| record.definition.splat_id)
                 .collect();
@@ -2195,14 +2218,14 @@ fn plan_moves(
             // 3. The dry run: each sheet once, against the planned manifest.
             let sheets: BTreeMap<Uuid, &EntitySnapshot> = moves
                 .iter()
-                .flat_map(|at| &all[at])
+                .flat_map(|at| owing(at))
                 .map(|record| (record.definition.splat_id, *record))
                 .collect();
             for (id, record) in sheets {
                 if let Err(error) = record.can_follow(saving, campaign, destinations, &planned) {
                     let name = sheet_name(entries, records, id);
                     for &at in &moves {
-                        if all[&at].iter().any(|r| r.definition.splat_id == id) {
+                        if owing(&at).iter().any(|r| r.definition.splat_id == id) {
                             failed
                                 .entry(at)
                                 .or_insert_with(|| format!("{name}: {error}"));
@@ -2297,11 +2320,12 @@ fn finish(
                 // Unknown is not absent: an unreadable note may be this sheet. It is neither
                 // saved, which could make a second file, nor paid.
                 Err(unreadable) => Err(unreadable.sheet(&name)),
-                // The sheet's file is gone: nothing is left to follow.
-                Ok(complete) => {
-                    debug_assert!(complete.absent(id));
-                    followed(&saving(), campaign, id)
-                }
+                // The sheet's file is gone: nothing is left to follow. A broken file with its id
+                // is there: it is neither saved nor paid.
+                Ok(complete) => match complete.absent(id) {
+                    Ok(_) => followed(&saving(), campaign, id),
+                    Err(unknown) => Err(unknown.sheet(&name)),
+                },
             }
         };
         if let Err(error) = saved {
@@ -2876,9 +2900,11 @@ mod proof {
     ///
     /// A positive fact holds for any read: this note is here, this note requires that id. A
     /// negative fact (no note has this id, this sheet has no file, nothing requires this id)
-    /// holds only for a complete read, and only [`Notes::complete`] gives it: while any file of
-    /// the campaign cannot be parsed, it refuses and names the first one. A parsed note whose
-    /// references cannot be read stops every "nothing requires it" (R3).
+    /// holds only for a complete read, and only [`Notes::complete`] gives it: while a file of
+    /// the campaign of which nothing is known cannot be parsed, it refuses and names the first
+    /// one. A note that fails a check after its fields were read (`Folder::broken`) is known:
+    /// it refuses only the answers about its own id, its own path and what it requires (#973).
+    /// A parsed note whose references cannot be read stops every "nothing requires it" (R3).
     pub(super) struct Notes {
         entries: Vec<Entry>,
         /// What each entry requires, by its place in `entries`, as far as it could be read.
@@ -2890,8 +2916,11 @@ mod proof {
         /// The places of the entries that require each id (the reverse of `required`), made once
         /// by the read, so that no question walks every note.
         users: BTreeMap<Uuid, Vec<usize>>,
-        /// The first file that could not be parsed.
+        /// The first file that could not be parsed, of which nothing is known.
         unreadable: Option<String>,
+        /// The notes that failed a check, as far as they were read: never an answer's note, only
+        /// what stops one. Their paths, by id, by path and by each id they require.
+        broken: Broken,
         /// The first note whose references could not all be read.
         references: Option<String>,
     }
@@ -2931,25 +2960,37 @@ mod proof {
     }
     impl Notes {
         pub(super) fn read(campaign: &Path) -> Result<Self, String> {
-            let (entries, errors) = crate::content::read_directory(campaign)?;
+            let folder = crate::content::read_folder(campaign)?;
+            let entries = folder.entries.clone();
             let mut references = None;
-            let required: Vec<Vec<Uuid>> = entries
-                .iter()
-                .map(|entry| match crate::content::required_references(entry) {
-                    Ok(references) => references
-                        .into_iter()
-                        .filter_map(|reference| match reference {
-                            Reference::Id(id) => Some(id),
-                            Reference::Key(_) => None,
-                        })
-                        .collect(),
-                    Err(error) => {
-                        references.get_or_insert(error);
-                        Vec::new()
-                    }
-                })
-                .collect();
-            let unreadable = errors.into_iter().next().map(|error| error.path);
+            // One question for a valid note and a broken one alike.
+            let mut required_ids = |entry: &Entry| match crate::content::required_references(entry)
+            {
+                Ok(references) => references
+                    .into_iter()
+                    .filter_map(|reference| match reference {
+                        Reference::Id(id) => Some(id),
+                        Reference::Key(_) => None,
+                    })
+                    .collect(),
+                Err(error) => {
+                    references.get_or_insert(error);
+                    Vec::new()
+                }
+            };
+            let required: Vec<Vec<Uuid>> = entries.iter().map(&mut required_ids).collect();
+            let mut broken = Broken::default();
+            for entry in folder.broken() {
+                broken
+                    .by_id
+                    .entry(entry.id)
+                    .or_insert_with(|| entry.path.clone());
+                broken.by_path.insert(entry.path.clone());
+                for id in required_ids(entry) {
+                    broken.users.entry(id).or_insert_with(|| entry.path.clone());
+                }
+            }
+            let unreadable = folder.unknown().next().map(|error| error.path.clone());
             let mut by_id: BTreeMap<Uuid, Vec<usize>> = BTreeMap::new();
             let mut by_path: BTreeMap<String, usize> = BTreeMap::new();
             let mut users: BTreeMap<Uuid, Vec<usize>> = BTreeMap::new();
@@ -2971,6 +3012,7 @@ mod proof {
                 by_path,
                 users,
                 unreadable,
+                broken,
                 references,
             })
         }
@@ -2997,15 +3039,23 @@ mod proof {
             match at_path {
                 Some(entry) if entry.id == id => RouteNote::Here(entry),
                 Some(entry) => RouteNote::Occupied(entry),
+                // A readable copy elsewhere never stands for a broken note at the path.
+                None if self.broken.by_path.contains(path) => RouteNote::Broken,
                 None => self
                     .here(id)
                     .map_or(RouteNote::Missing, RouteNote::Elsewhere),
             }
         }
         /// The first note read with this id, and why it is not one note when more were read.
+        /// A broken note with this id counts as one of them.
         pub(super) fn seen_one(&self, id: Uuid) -> (Option<&Entry>, Option<String>) {
             let found: Vec<&Entry> = self.with_id(id).collect();
-            (found.first().copied(), several_notes(&found))
+            let paths: Vec<&str> = found
+                .iter()
+                .map(|entry| entry.path.as_str())
+                .chain(self.broken.by_id.get(&id).map(String::as_str))
+                .collect();
+            (found.first().copied(), several_notes(&paths))
         }
         /// The notes read that require this id. An empty list says nothing on its own.
         pub(super) fn users_seen(&self, id: Uuid) -> Vec<&Entry> {
@@ -3033,6 +3083,14 @@ mod proof {
             }
         }
     }
+    /// The broken notes whose facts are known (`Notes::broken`): only where they are, which ids
+    /// they have and which they require. Each map names the first such file.
+    #[derive(Default)]
+    struct Broken {
+        by_id: BTreeMap<Uuid, String>,
+        by_path: BTreeSet<String>,
+        users: BTreeMap<Uuid, String>,
+    }
     /// Where a campaign route's note is, as read (`Notes::route_note`).
     #[derive(Clone, Copy, Debug)]
     pub(super) enum RouteNote<'a> {
@@ -3042,6 +3100,8 @@ mod proof {
         Occupied(&'a Entry),
         /// Nothing is at the route's path, and a note with its id is at another path.
         Elsewhere(&'a Entry),
+        /// A note that fails a check is at the route's path: nothing may act on it.
+        Broken,
         /// No note read is at the path or has the id. While a file cannot be read, that says
         /// nothing on its own: ask `Notes::complete`.
         Missing,
@@ -3062,6 +3122,7 @@ mod proof {
                 Self::Elsewhere(entry) => {
                     Some(format!("Its note is at {}, not at {path}.", entry.path))
                 }
+                Self::Broken => Some(unreadable_words(path)),
                 Self::Here(_) | Self::Missing => None,
             }
         }
@@ -3072,15 +3133,20 @@ mod proof {
         notes: &'a Notes,
     }
     impl<'a> Complete<'a> {
-        /// No note has this id: a sheet with it has no file.
-        pub(super) fn absent(&self, id: Uuid) -> bool {
-            self.notes.here(id).is_none()
+        /// No note has this id: a sheet with it has no file. A broken note with it says neither.
+        pub(super) fn absent(&self, id: Uuid) -> Result<bool, Unreadable> {
+            match self.notes.broken.by_id.get(&id) {
+                Some(path) => Err(Unreadable::File(path.clone())),
+                None => Ok(self.notes.here(id).is_none()),
+            }
         }
-        /// Every note that requires this id, when every note's references were read.
+        /// Every note that requires this id, when every note's references were read and no
+        /// broken note requires it.
         pub(super) fn users(&self, id: Uuid) -> Result<Vec<&'a Entry>, Unreadable> {
-            match &self.notes.references {
-                Some(error) => Err(Unreadable::References(error.clone())),
-                None => Ok(self.notes.users_seen(id)),
+            match (&self.notes.references, self.notes.broken.users.get(&id)) {
+                (Some(error), _) => Err(Unreadable::References(error.clone())),
+                (None, Some(path)) => Err(Unreadable::File(path.clone())),
+                (None, None) => Ok(self.notes.users_seen(id)),
             }
         }
         /// Nothing requires this id.
