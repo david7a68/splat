@@ -4359,7 +4359,8 @@ its reason on a line of its own under the row, `Ctrl+S` for Save, and the campai
 while the form has changes; while it has changes, a press on another member or on `Add a character` leaves
 it open with its values and says `Save or discard this character first.` A note with two
 classes shows its class and level read-only, with `<name> has two classes. Edit them in the note.`
-under them. Its row in the list has no portrait and says `Guest` for a guest. A note in
+under them. While two notes hold the character (a sync conflict), Save refuses with `Two notes hold
+<name>. Keep one and delete the other, then save.`, and the values and both files stay. Its row in the list has no portrait and says `Guest` for a guest. A note in
 `Characters` that Splat cannot read is named under the page, with its file, and stops only itself. An offline Party now line offers Connect
 to sync; first-sheet-read help keeps Settings inside its Small sentence. Spell levels have counts without an
 extra Spells heading; cantrips omit Prepared and use one-line rows. Coins sit below Equipment & coins. Party

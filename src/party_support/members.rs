@@ -929,6 +929,9 @@ pub struct Member {
 pub struct Fault {
     pub path: String,
     pub reason: String,
+    /// The member a second copy holds (a sync conflict): Save of that member waits for the DM
+    /// to keep one copy.
+    pub copy_of: Option<Uuid>,
 }
 
 /// The by-hand members of the campaign, read from its folder.
@@ -963,6 +966,7 @@ pub fn read(root: &Path) -> Read {
                 read.faults.push(Fault {
                     path: relative,
                     reason: format!("Splat cannot read this file: {error}."),
+                    copy_of: None,
                 });
                 continue;
             }
@@ -984,16 +988,19 @@ pub fn read(root: &Path) -> Read {
                     read.faults.push(Fault {
                         path: relative,
                         reason,
+                        copy_of: None,
                     });
                 }
                 _ => read.faults.push(Fault {
                     path: relative,
                     reason: "This note has a party mark but no character sheet.".into(),
+                    copy_of: None,
                 }),
             },
             Err(error) => read.faults.push(Fault {
                 path: relative,
                 reason: format!("Splat cannot read this character: {error}"),
+                copy_of: None,
             }),
         }
     }
@@ -1014,6 +1021,7 @@ pub fn read(root: &Path) -> Read {
                 copy.facts.name
             ),
             path: copy.path,
+            copy_of: Some(copy.id),
         });
     }
     read.members
@@ -1186,9 +1194,25 @@ impl ByHand {
         let Some((_, root)) = self.root.clone() else {
             return;
         };
+        // Read the folder first: a second copy that came since (a sync conflict) stops the
+        // save, and the draft and both files stay until the DM keeps one.
+        self.reload();
+        let disputed = self.form.as_ref().and_then(|draft| {
+            let (id, ..) = draft.of.as_ref()?;
+            self.read.faults.iter().any(|f| f.copy_of == Some(*id)).then(|| {
+                format!(
+                    "Two notes hold {}. Keep one and delete the other, then save.",
+                    draft.saved.name
+                )
+            })
+        });
         let Some(draft) = &mut self.form else {
             return;
         };
+        if let Some(reason) = disputed {
+            draft.error = Some(reason);
+            return;
+        }
         // The one write: a new note where none is, or a note that still holds `baseline`.
         let planned = match &draft.of {
             None => new_note(&draft.form).map(|(path, text)| (path, None, text)),
@@ -1544,5 +1568,25 @@ mod tests {
             outside.replacen("level: 2", "level: 3", 2),
             "the save writes the change with \\n line ends"
         );
+
+        // Finding 3: a sync conflict left a second copy while the form has changes. Save
+        // refuses with the reason; the draft and both files stay until the DM keeps one.
+        let saved = std::fs::read_to_string(&file).unwrap();
+        let copy = root.path().join("Characters/Ana (conflict).md");
+        std::fs::write(&copy, &saved).unwrap();
+        party.edit(Field::Level, "4");
+        party.save();
+        let draft = party.form.as_ref().unwrap();
+        assert_eq!(
+            (draft.error.as_deref(), draft.form.level.as_str()),
+            (
+                Some("Two notes hold Ana. Keep one and delete the other, then save."),
+                "4"
+            ),
+            "a disputed character is not written"
+        );
+        for path in [&file, &copy] {
+            assert_eq!(std::fs::read_to_string(path).unwrap(), saved, "both files stay");
+        }
     }
 }
