@@ -1048,6 +1048,13 @@ impl WorldPage {
         })
     }
 
+    /// The DM's own name for the held NPC, before Save.
+    pub fn set_generated_name(&mut self, words: &str) {
+        if let Some(npc) = self.generated.as_mut().filter(|_| self.generated_shown) {
+            words.clone_into(&mut npc.name);
+        }
+    }
+
     /// A press in the held NPC's card.
     pub fn card_act(&mut self, act: CardAct, campaign: &Campaign, index: &ContentIndex) {
         let Some(npc) = self.generated.as_ref().filter(|_| self.generated_shown) else {

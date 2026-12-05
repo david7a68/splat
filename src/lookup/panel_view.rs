@@ -397,6 +397,13 @@ impl Lookup {
         self.generator_problems = tables.problems;
     }
 
+    /// The DM's own name for the held NPC, before Save.
+    pub fn set_generated_name(&mut self, words: &str) {
+        if let Some(npc) = self.generated.as_mut() {
+            words.clone_into(&mut npc.name);
+        }
+    }
+
     /// The held NPC.
     pub fn generated(&self) -> Option<&crate::npc_generator::Generated> {
         self.generated.as_ref()

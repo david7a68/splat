@@ -298,10 +298,17 @@ fn card_view(
             },
             true,
         ))
-        .child(kit::text(
-            theme::Type::Strong,
-            c.text,
-            card.npc.name.clone(),
+        .child(kit::field(
+            "Name",
+            None,
+            None,
+            div().max_w(theme::FORM_WIDTH).child(
+                kit::TextField::new("world-npc-name", card.npc.name.clone())
+                    .name("NPC name")
+                    .on_change(on_words(cx, |root, words| {
+                        root.app.world_page.set_generated_name(words)
+                    })),
+            ),
         ));
     for (label, words) in splat_content_ui::npc_generator::ATTRIBUTES
         .iter()

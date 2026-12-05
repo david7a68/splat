@@ -630,7 +630,17 @@ fn card(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
             },
             false,
         ))
-        .child(kit::text(Type::Strong, c.text, npc.name.clone()));
+        .child(kit::field(
+            "Name",
+            None,
+            None,
+            TextField::new("lookup-npc-name", npc.name.clone())
+                .name("NPC name")
+                .on_change(cx.listener(|root, words: &str, _, cx| {
+                    root.app.lookup.set_generated_name(words);
+                    cx.notify();
+                })),
+        ));
     for (label, words) in splat_content_ui::npc_generator::ATTRIBUTES
         .iter()
         .zip(&npc.attributes)

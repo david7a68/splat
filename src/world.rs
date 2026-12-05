@@ -1356,7 +1356,9 @@ fn create_at(
     let relative = path_in(&folder, name);
     let path = note_path(&campaign.path, &relative)?;
     if path.exists() {
-        return Err(format!("{relative} already exists."));
+        return Err(format!(
+            "{relative} already exists. Change the name, then try again."
+        ));
     }
     let id = crate::hermetic::new_uuid();
     let mut text = if kind.is_empty() {
