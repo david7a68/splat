@@ -9,7 +9,7 @@ use crate::{
     campaigns::Campaigns,
     content_workspace::{CampaignDocument, Catalogue, EntryRef},
     design::{self, Tone, colors, icons},
-    library::{note_path, write_note},
+    library::{note_path, write_note_bytes},
     party::Party,
     persistence::{Campaign, Module},
 };
@@ -295,7 +295,8 @@ fn run_copy_word(label: &str) -> Option<String> {
 
 /// The page's one writer of a note it owns (an encounter, a group, a campaign creature): the
 /// file whole, and only while it holds `seen` (`None`: a new file). These are not world notes,
-/// which `world::texts::Texts::write` writes.
+/// which `world::texts::Texts::write` writes. `Ok` holds the writer's warning for the DM: the
+/// file is written, but the system did not confirm it.
 #[allow(
     clippy::disallowed_methods,
     reason = "an encounter, group or campaign creature note, not a world note"
@@ -305,11 +306,28 @@ fn write_page_note(
     relative: &str,
     seen: Option<&str>,
     text: &str,
-) -> Result<(), String> {
-    write_note(root, relative, seen, text).map(|_| ())
+) -> Result<Option<String>, String> {
+    write_note_bytes(root, relative, seen, text).map(|(_, wrote)| wrote.unsynced().map(str::to_owned))
 }
 
 fn named_note_path(root: &std::path::Path, folder: &str, name: &str) -> Result<String, String> {
+    let stem = note_stem(name)?;
+    for number in 1..10000 {
+        let suffix = if number == 1 {
+            String::new()
+        } else {
+            format!(" {number}")
+        };
+        let path = format!("{folder}/{stem}{suffix}.md");
+        if !root.join(&path).exists() {
+            return Ok(path);
+        }
+    }
+    Err("Choose another name for this file.".into())
+}
+
+/// A note's file name from its name: what a file name cannot hold becomes `-`.
+fn note_stem(name: &str) -> Result<String, String> {
     let stem: String = name
         .trim()
         .chars()
@@ -325,18 +343,7 @@ fn named_note_path(root: &std::path::Path, folder: &str, name: &str) -> Result<S
     if stem.is_empty() {
         return Err("Enter a file name.".into());
     }
-    for number in 1..10000 {
-        let suffix = if number == 1 {
-            String::new()
-        } else {
-            format!(" {number}")
-        };
-        let path = format!("{folder}/{stem}{suffix}.md");
-        if !root.join(&path).exists() {
-            return Ok(path);
-        }
-    }
-    Err("Choose another name for this file.".into())
+    Ok(stem.to_owned())
 }
 
 #[path = "encounters/disk.rs"]
@@ -1822,18 +1829,19 @@ impl CreatureEditor {
             content::formats::patch_model(&text, &changes)
         }
     }
-    fn save(&mut self, root: &std::path::Path) -> Result<(), String> {
+    /// Write the creature. `Ok` holds a warning when the system did not confirm the write.
+    fn save(&mut self, root: &std::path::Path) -> Result<Option<String>, String> {
         let text = self.text()?;
         if self.origin == design::save_row::DraftOrigin::New {
             // Its first Save: a free file name from its name, in the made-up folder.
             let path = named_note_path(root, MADE_UP_FOLDER, &self.fields.name)?;
             Entry::parse(&path, &text)?;
-            write_page_note(root, &path, None, &text)?;
+            let warning = write_page_note(root, &path, None, &text)?;
             self.path = path;
             self.origin = design::save_row::DraftOrigin::Saved;
             self.baseline = text;
             self.saved = self.fields.clone();
-            return Ok(());
+            return Ok(warning);
         }
         self.recovery.check(
             root,
@@ -1843,13 +1851,13 @@ impl CreatureEditor {
         )?;
         let text = self.text()?;
         Entry::parse(&self.path, &text)?;
-        write_page_note(root, &self.path, Some(&self.baseline), &text)?;
+        let warning = write_page_note(root, &self.path, Some(&self.baseline), &text)?;
         let body = Entry::parse(&self.path, &text)?.body.trim().to_owned();
         let _ = self.fields.body.replace(body);
         self.baseline = text;
         self.saved = self.fields.clone();
         self.recovery = Default::default();
-        Ok(())
+        Ok(warning)
     }
 }
 
@@ -3976,6 +3984,31 @@ impl Encounters {
         ids
     }
 
+    /// An ended saved run of the encounter `name`, as if the last read found it.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn simulate_ended_run(&mut self, name: &str) {
+        let snapshot = self.snapshot.as_mut().expect("a read of the encounters");
+        let source = snapshot
+            .templates
+            .iter()
+            .find(|template| template.name == name)
+            .map(|template| template.id);
+        let mut rows: Vec<_> = snapshot.runs.iter().cloned().collect();
+        rows.push(crate::encounter_run::SavedRunInfo {
+            path: "simulated.json".into(),
+            id: Some(Uuid::new_v4()),
+            source,
+            encounter: name.to_owned(),
+            label: "Round 2".into(),
+            standing: crate::encounter_run::Standing::Ended,
+            setup: false,
+            saved_at: Some(crate::hermetic::now()),
+            unsent: Vec::new(),
+            seen: None,
+        });
+        snapshot.take_run_list(Ok(rows), false);
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub fn simulate_connection(&mut self) {
         self.run
@@ -5313,8 +5346,9 @@ impl Encounters {
         };
         let made_up = editor.made_up_id();
         match editor.save(&active.path) {
-            Ok(()) => {
+            Ok(warning) => {
                 self.creature_saved(active, modules);
+                self.error = warning;
                 // A creature made up beside the roster joins it at its first Save.
                 if let Some(id) = made_up {
                     self.add_to_draft(id);
@@ -6406,7 +6440,7 @@ impl Encounters {
             self.error = Some(BLOCKED_BY_DRAFT.to_owned());
             return;
         }
-        let made = (|| -> Result<Duplicated, String> {
+        let made = (|| -> Result<(Duplicated, Option<String>), String> {
             let snapshot = self
                 .snapshot
                 .as_ref()
@@ -6417,45 +6451,49 @@ impl Encounters {
             if source.kind != "encounter" {
                 return Err("This note is not an encounter.".into());
             }
-            let names: std::collections::HashSet<String> = snapshot
-                .templates
-                .iter()
-                .map(|template| template.name.to_lowercase())
-                .collect();
+            // The name and its file together, against the encounters listed now: the first
+            // `<name> copy`, `<name> copy 2`, … that no encounter has and whose file can be made
+            // now. A file that appears meanwhile (a sync) moves on to the next.
             let base = format!("{} copy", source.name);
-            let name = (1..1000)
-                .map(|n| {
-                    if n == 1 {
-                        base.clone()
-                    } else {
-                        format!("{base} {n}")
+            for number in 1usize.. {
+                let name = if number == 1 {
+                    base.clone()
+                } else {
+                    format!("{base} {number}")
+                };
+                if snapshot.templates.named_count(&name) > 0 {
+                    continue;
+                }
+                let new_path = format!("Encounters/{}.md", note_stem(&name)?);
+                if note_path(&active.path, &new_path)?.exists() {
+                    continue;
+                }
+                let (id, copy) =
+                    splat_content_ui::content_workspace::fresh_copy(&text, &source, &name)?;
+                let parsed = Entry::parse(&new_path, &copy)?;
+                if parsed.id != id || parsed.name != name {
+                    return Err("Splat could not give the copy its own id and name.".into());
+                }
+                match write_page_note(&active.path, &new_path, None, &copy) {
+                    Ok(warning) => {
+                        return Ok((
+                            Duplicated {
+                                path: new_path,
+                                bytes: copy.into_bytes(),
+                                name,
+                                from: source.name,
+                            },
+                            warning,
+                        ));
                     }
-                })
-                .find(|name| !names.contains(&name.to_lowercase()))
-                .ok_or("Too many copies of this encounter.")?;
-            let id = Uuid::new_v4();
-            let copy = content::formats::patch_model(
-                &text,
-                &[
-                    ("splat_id", Some(id.to_string().into())),
-                    ("splat_name", Some(name.clone().into())),
-                ],
-            )?;
-            let parsed = Entry::parse(path, &copy)?;
-            if parsed.id != id || parsed.name != name {
-                return Err("Splat could not give the copy its own id and name.".into());
+                    Err(_) if note_path(&active.path, &new_path)?.exists() => continue,
+                    Err(error) => return Err(error),
+                }
             }
-            let new_path = named_note_path(&active.path, "Encounters", &name)?;
-            write_page_note(&active.path, &new_path, None, &copy)?;
-            Ok(Duplicated {
-                path: new_path,
-                bytes: copy.into_bytes(),
-                name,
-                from: source.name,
-            })
+            Err("Splat could not name the copy.".into())
         })();
         match made {
-            Ok(made) => {
+            Ok((made, warning)) => {
                 let id = Removal(
                     Entry::parse(&made.path, &String::from_utf8_lossy(&made.bytes))
                         .map(|entry| entry.id)
@@ -6471,6 +6509,9 @@ impl Encounters {
                 self.reload_snapshot(active, campaigns.modules());
                 self.saved = true;
                 self.list_act(ListAction::Edit(path), active, campaigns);
+                if warning.is_some() {
+                    self.error = warning;
+                }
             }
             Err(error) => self.error = Some(error),
         }
@@ -6496,6 +6537,18 @@ impl Encounters {
             ));
             return false;
         }
+        // The one test of whether an encounter's file may go (`list::removal_blocked`), as
+        // Remove asks it: a saved run of the copy keeps it, or History loses its encounter.
+        if let Some(reason) = self.snapshot.as_ref().and_then(|snapshot| {
+            let template = snapshot
+                .templates
+                .first_with_id(id.0)
+                .filter(|template| template.path == made.path)?;
+            list::removal_blocked(&snapshot.templates, &self.runs_now(), template)
+        }) {
+            self.error = Some(format!("{name} stays. {reason}"));
+            return false;
+        }
         let path = match note_path(&active.path, &made.path) {
             Ok(path) => path,
             Err(error) => {
@@ -6504,7 +6557,8 @@ impl Encounters {
             }
         };
         use splat_campaign::file_batch::{Print, Refusal, Written, remove_seen};
-        match remove_seen(&path, &Print::of(&made.bytes)) {
+        let outcome = remove_seen(&path, &Print::of(&made.bytes));
+        match outcome {
             Written::Done(_) | Written::Unsynced(..) => {
                 self.duplicated.remove(&id);
                 if open {
@@ -6512,7 +6566,8 @@ impl Encounters {
                 }
                 self.reload_snapshot(active, modules);
                 self.saved = true;
-                self.error = None;
+                // The file is gone; when the system did not confirm it, the DM reads that.
+                self.error = outcome.words(&path);
                 true
             }
             Written::Refused(Refusal::Changed | Refusal::Exists) => {

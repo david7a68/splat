@@ -2340,11 +2340,14 @@ change, and when the editor's draft changes; never on a frame with no change.
 
 A Ready row's menu has `Duplicate` after Edit encounter: a new note in `Encounters/` with a new id and the next
 free name (`Bridge Ambush copy`, then `Bridge Ambush copy 2`), with the roster, loot and text, and none of its saved
-runs or History. The copy opens, and its result, `Made Bridge Ambush copy from Bridge Ambush.` with `Undo copy
+runs or History. The name and the file are chosen together: a name that an encounter has, or whose file is there, takes
+the next number. The copy is made as Copy to campaign makes one (`content_workspace::fresh_copy`, the one list of what
+a copy does not keep): no key, not `Keep in Ready when played`, and `\n` line endings. The copy opens, and its result, `Made Bridge Ambush copy from Bridge Ambush.` with `Undo copy
 encounter Bridge Ambush copy`, shows in its editor and in the list. The copy owns its result by its id: another
 Duplicate keeps it, and it ends with its Undo, a reload of the campaign, or a read that no longer finds the copy. Undo
-removes the copy only while it holds the bytes Duplicate wrote and its editor has no changes; otherwise it says why
-and removes nothing.
+removes the copy only while it holds the bytes Duplicate wrote, its editor has no changes, and Remove would act on it
+(`list::removal_blocked`, the one test for both: a saved run of the copy keeps it); otherwise it says why and removes
+nothing. A write or a removal the system did not confirm says so in the footer.
 
 A Ready row's menu has `Remove` after Duplicate. It acts only for an encounter with no saved run
 (unfinished, ended, or unreadable but named), and is blocked with its reason otherwise. It removes the

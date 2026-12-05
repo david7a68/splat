@@ -537,6 +537,22 @@ fn a_new_encounter_is_built_saved_and_removed() {
         shell.click("Duplicate");
         assert!(shell.read(|root| root.app.encounters.editor_open()));
     };
+    // The source holds what a copy keeps (its roster, notes and loot) and what it does not: a
+    // key (a key names one entry), `Keep in Ready when played`, and `\r\n` line endings.
+    let shrine = encounters.join("Shrine of Cinders.md");
+    let plain = std::fs::read_to_string(&shrine).unwrap();
+    assert!(plain.contains("\nsplat_encounter:\n"), "{plain}");
+    let marked = plain
+        .replacen(
+            "\nsplat_encounter:\n",
+            "\nsplat_key: visual:encounters/shrine\nsplat_encounter:\n  repeatable: true\n",
+            1,
+        )
+        .trim_end()
+        .to_owned()
+        + "\n\n## Loot\n\n- Iron key\n- 40 gp\n";
+    std::fs::write(&shrine, marked.replace('\n', "\r\n")).unwrap();
+    reload(&mut shell);
     duplicate(&mut shell);
     assert_eq!(
         shell.read(|root| root.app.encounters.draft_name()),
@@ -550,15 +566,55 @@ fn a_new_encounter_is_built_saved_and_removed() {
         ),
         "the copy's editor shows its result"
     );
-    let source = std::fs::read_to_string(encounters.join("Shrine of Cinders.md")).unwrap();
+    let source = std::fs::read_to_string(&shrine).unwrap().replace("\r\n", "\n");
     let copy = std::fs::read_to_string(encounters.join("Shrine of Cinders copy.md")).unwrap();
     assert_ne!(id_line(&copy), id_line(&source), "the copy has its own id");
-    let roster = |text: &str| text.split("## Roster").nth(1).map(str::to_owned);
-    assert_eq!(
-        roster(&copy),
-        roster(&source),
-        "the copy has the same roster"
+    assert!(!copy.contains('\r'), "the copy has `\\n` line endings");
+    let parse = |path: &str, text: &str| splat_content::content::Entry::parse(path, text).unwrap();
+    let (from, made) = (
+        parse("Encounters/Shrine of Cinders.md", &source),
+        parse("Encounters/Shrine of Cinders copy.md", &copy),
     );
+    let setup = |entry: &splat_content::content::Entry| {
+        let mut setup = entry.fields["splat_encounter"].clone();
+        let repeatable = setup.as_mapping_mut().unwrap().remove("repeatable");
+        (setup, repeatable)
+    };
+    let ((from_setup, from_repeat), (made_setup, made_repeat)) = (setup(&from), setup(&made));
+    assert_eq!(
+        (from.key.is_some(), from_repeat.is_some()),
+        (true, true),
+        "the source has a key and Keep in Ready when played"
+    );
+    assert_eq!(
+        (made.key, made_repeat),
+        (None, None),
+        "the copy has no key, and is not kept in Ready when played"
+    );
+    assert_eq!(made_setup, from_setup, "the copy has the same roster and sides");
+    assert_eq!(made.body, from.body, "the copy has the same notes and loot");
+    assert!(made.body.contains("- Iron key"), "{}", made.body);
+    assert_eq!(
+        made.fields.get("splat_origin").and_then(|origin| origin.as_str()),
+        Some(from.id.to_string().as_str()),
+        "the copy names its source"
+    );
+    // A saved run of the copy keeps its file: its Undo refuses, as Remove does.
+    shell.update(|root, _, _| {
+        root.app
+            .encounters
+            .simulate_ended_run("Shrine of Cinders copy");
+    });
+    shell.click("Undo copy encounter Shrine of Cinders copy");
+    assert!(
+        encounters.join("Shrine of Cinders copy.md").exists(),
+        "a copy a saved run needs stays"
+    );
+    assert!(shown(
+        &mut shell,
+        "Shrine of Cinders copy stays. Its saved runs keep it. Delete them first."
+    ));
+    reload(&mut shell);
     shell.click("id:encounter-back");
     ready(&mut shell);
     duplicate(&mut shell);
