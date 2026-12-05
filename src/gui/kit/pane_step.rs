@@ -1,24 +1,33 @@
 //! F6 and Shift+F6: the keyboard to the next or the previous pane, on every page.
 //!
-//! **The panes are the ones the frame drew.** Every `kit::Pane` is a pane, and so is every
-//! focus surface of an [`UndoScope`](super::UndoScope) (a column, a side panel, a tile, a form,
-//! the run strip): a surface is a pane by its scope's name, a pane with no scope by its own id
-//! ([`stop`]). Their order is the order of the tree: siblings in the order they are drawn
-//! (columns left to right, the DM screen's tiles in reading order, a side panel after the page),
-//! and the panes inside a pane before that pane's own controls (the DM screen's tiles, then its
-//! band).
+//! **The panes are the ones the frame drew.** Every `kit::Pane`, every column of a split part
+//! (`kit::Columns` and `kit::EdgeColumn` mark theirs through [`column`]), and every focus
+//! surface of an [`UndoScope`](super::UndoScope) (a side panel, a tile, a form, the run strip):
+//! a surface is a pane by its scope's name, the others by their own ([`stop`]). The keyboard is in
+//! the innermost pane on its key-context path.
 //!
-//! **Where the keyboard goes in a pane**, in this order: the control it had when F6 left it (a
-//! pane keeps its place); the pane itself when it takes the keyboard ([`takes_keyboard`]: a DM
-//! screen tile's box); else its first control that Tab reaches. A pane where none of these is
-//! drawn is passed over.
+//! **One walk of the Tab stops per press** ([`tab_map`]) says, for each pane drawn, which Tab
+//! stops are its own (the innermost pane of each) and its first one. A splitter is never a first
+//! stop ([`not_first`]). The panes go in the order of their first stops, which is the order Tab
+//! takes (a page's own rows before its side panel, the DM screen's tiles before its band); a
+//! pane with no stop but its own focus ([`takes_keyboard`]: a DM screen tile's box) keeps its place
+//! among the panes as drawn.
 //!
-//! The panes are kept per window, by its handle. The step runs on the key press, over the panes
-//! of the last frame (a page's few) and the window's Tab stops; each frame only lists the panes
-//! it paints.
+//! **Where the keyboard goes in a pane**, in this order: the control it had when F6 left it, while
+//! that control is still one of the pane's Tab stops (a disabled button is not); the pane's own
+//! focus; its first stop. A pane with none of these is passed over.
+//!
+//! **Over a raised layer** (a menu, a popover, a picker's results, a dialog, the close prompt) F6
+//! does nothing: every raised layer is drawn from `kit::menu::raised`, which marks the window
+//! (`kit::layer::raised_drawn`), and the step asks only that.
+//!
+//! The panes are kept per window, by its handle; the control each pane had is a weak handle, kept
+//! only for the panes the last step saw drawn, and the window's entry goes with the window
+//! ([`forget`]). Each frame lists the panes it paints; the walk runs only on the key press, over
+//! the window's Tab stops.
 use gpui::{
-    AnyWindowHandle, App, Bounds, FocusHandle, InteractiveElement, IntoElement, KeyContext,
-    ParentElement, Pixels, SharedString, Styled, Window,
+    AnyElement, AnyWindowHandle, App, FocusHandle, InteractiveElement, IntoElement, KeyContext,
+    ParentElement, SharedString, Styled, WeakFocusHandle, Window, div,
 };
 use std::collections::HashMap;
 
@@ -26,21 +35,20 @@ use std::collections::HashMap;
 const STOP: &str = "PaneStop";
 const STOP_ID: &str = "pane-stop";
 
-/// The most Tab stops a step walks to find a pane's first control.
+/// The most Tab stops a walk takes.
 const WALK: usize = 4096;
-
-/// A pane: its name, where it was painted.
-type Pane = (SharedString, Bounds<Pixels>);
 
 /// What one window painted in its last frame, and where F6 left each pane.
 #[derive(Default)]
 struct Drawn {
-    /// Each pane, in paint order (a pane before the panes inside it).
-    panes: Vec<Pane>,
+    /// Each pane's name, in paint order (a pane before the panes inside it), once.
+    panes: Vec<SharedString>,
     /// The panes that take the keyboard themselves (`takes_keyboard`).
     own: Vec<(SharedString, FocusHandle)>,
-    /// The control each pane had when F6 left it, until the session ends.
-    left_at: HashMap<SharedString, FocusHandle>,
+    /// The Tab stops that are never a pane's first (the splitters).
+    not_first: Vec<FocusHandle>,
+    /// The control each pane had when F6 left it.
+    left_at: HashMap<SharedString, WeakFocusHandle>,
 }
 
 #[derive(Default)]
@@ -58,7 +66,18 @@ pub(super) fn begin_frame(window: &Window, cx: &mut App) {
     drawn(window, cx, |drawn| {
         drawn.panes.clear();
         drawn.own.clear();
+        drawn.not_first.clear();
     });
+}
+
+/// The window closes: what F6 kept for it goes.
+pub fn forget(window: &Window, cx: &mut App) {
+    let handle = window.window_handle();
+    if let Some(windows) = cx.try_global::<Windows>()
+        && windows.0.contains_key(&handle)
+    {
+        cx.global_mut::<Windows>().0.remove(&handle);
+    }
 }
 
 /// Make `element` the pane `name`, for a pane with no Undo scope (`kit::Pane`). It sets the
@@ -74,19 +93,29 @@ pub fn stop<E: InteractiveElement + ParentElement + Styled>(
     element.key_context(context).relative().child(region(name))
 }
 
-/// A pane tells the window where it was painted (a child of the pane).
+/// A column of a split part (`kit::Columns`, `kit::EdgeColumn`), holding `content`: a pane named
+/// `name`. Every part that splits a page into columns marks each column's content with this.
+pub fn column(name: impl Into<SharedString>, content: impl IntoElement) -> AnyElement {
+    stop(name, div().size_full())
+        .child(content)
+        .into_any_element()
+}
+
+/// A pane tells the window it was painted (a child of the pane).
 pub(super) fn region(name: SharedString) -> impl IntoElement {
     gpui::canvas(
         |_, _, _| {},
-        move |at, _, window, cx| {
-            let pane = (name.clone(), at);
-            drawn(window, cx, |drawn| drawn.panes.push(pane));
+        move |_, _, window, cx| {
+            let name = name.clone();
+            drawn(window, cx, |drawn| {
+                if !drawn.panes.contains(&name) {
+                    drawn.panes.push(name);
+                }
+            });
         },
     )
     .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
+    .size_0()
 }
 
 /// The pane `name` takes the keyboard itself (a DM screen tile's box): F6 gives it `focus` when
@@ -98,6 +127,20 @@ pub fn takes_keyboard(name: &SharedString, focus: &FocusHandle) -> impl IntoElem
         move |_, _, window, cx| {
             let own = (name.clone(), focus.clone());
             drawn(window, cx, |drawn| drawn.own.push(own));
+        },
+    )
+    .absolute()
+    .size_0()
+}
+
+/// The Tab stop `focus` is never a pane's first (a splitter: it stands on a pane's edge).
+pub(super) fn not_first(focus: &FocusHandle) -> impl IntoElement {
+    let focus = focus.clone();
+    gpui::canvas(
+        |_, _, _| {},
+        move |_, _, window, cx| {
+            let focus = focus.clone();
+            drawn(window, cx, |drawn| drawn.not_first.push(focus));
         },
     )
     .absolute()
@@ -122,45 +165,117 @@ pub(crate) fn keyboard_pane(window: &Window) -> Option<String> {
     keyboard_pane_of(window).map(|name| name.to_string())
 }
 
-/// The panes in the order F6 takes them: the panes inside a pane, then the pane itself.
-/// `drawn` is in paint order, where a pane comes before the panes inside it.
-fn order(drawn: &[Pane]) -> Vec<Pane> {
-    let mut panes = Vec::new();
-    let mut at = 0;
-    while at < drawn.len() {
-        let outer = &drawn[at];
-        let mut end = at + 1;
-        while end < drawn.len() && contains(&outer.1, &drawn[end].1) {
-            end += 1;
-        }
-        panes.extend(order(&drawn[at + 1..end]));
-        if !panes.iter().any(|(name, _)| *name == outer.0) {
-            panes.push(outer.clone());
-        }
-        at = end;
-    }
-    panes
+/// The panes F6 keeps a control for, each with whether the last frame drew it: for tests.
+#[cfg(test)]
+pub(crate) fn kept(window: &Window, cx: &mut App) -> Vec<(String, bool)> {
+    drawn(window, cx, |drawn| {
+        drawn
+            .left_at
+            .keys()
+            .map(|name| (name.to_string(), drawn.panes.contains(name)))
+            .collect()
+    })
 }
 
-/// Whether `inner` lies inside `outer` (an edge on the edge counts).
-fn contains(outer: &Bounds<Pixels>, inner: &Bounds<Pixels>) -> bool {
-    let (o, i) = (outer, inner);
-    o.origin.x <= i.origin.x
-        && o.origin.y <= i.origin.y
-        && i.origin.x + i.size.width <= o.origin.x + o.size.width
-        && i.origin.y + i.size.height <= o.origin.y + o.size.height
+/// Whether a splitter has the keyboard: for tests.
+#[cfg(test)]
+pub(crate) fn splitter_has_keyboard(window: &Window, cx: &mut App) -> bool {
+    let focused = window.focused(cx);
+    drawn(window, cx, |drawn| {
+        focused.is_some_and(|focused| drawn.not_first.contains(&focused))
+    })
+}
+
+/// Every Tab stop of the window in Tab order, each with its pane. The walk moves the keyboard and
+/// puts it back where it was.
+fn tab_map(window: &mut Window, cx: &mut App) -> Vec<(FocusHandle, Option<SharedString>)> {
+    let start = window.focused(cx);
+    window.blur(cx);
+    let mut stops: Vec<(FocusHandle, Option<SharedString>)> = Vec::new();
+    for _ in 0..WALK {
+        window.focus_next(cx);
+        let Some(now) = window.focused(cx) else {
+            break;
+        };
+        if stops.first().is_some_and(|(first, _)| *first == now) {
+            break;
+        }
+        stops.push((now, keyboard_pane_of(window)));
+    }
+    match start {
+        Some(start) => window.focus(&start, cx),
+        None => window.blur(cx),
+    }
+    stops
+}
+
+/// One pane as the step sees it: its name, its Tab stops, its first stop, and its own focus.
+struct Pane {
+    name: SharedString,
+    stops: Vec<FocusHandle>,
+    first: Option<FocusHandle>,
+    own: Option<FocusHandle>,
+}
+
+/// The panes drawn in the last frame that can take the keyboard, in the order F6 takes them.
+fn panes(window: &mut Window, cx: &mut App) -> Vec<Pane> {
+    let (names, own, not_first) = drawn(window, cx, |drawn| {
+        (
+            drawn.panes.clone(),
+            drawn.own.clone(),
+            drawn.not_first.clone(),
+        )
+    });
+    let stops = tab_map(window, cx);
+    // Each pane with its place: its first stop's place in Tab order; else (a pane that takes the
+    // keyboard itself) the place of the next pane drawn after it, so it keeps its place as drawn.
+    let mut keyed: Vec<(usize, usize, Pane)> = Vec::new();
+    for (drawn_at, name) in names.iter().enumerate() {
+        let own_stops: Vec<(usize, FocusHandle)> = stops
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, pane))| pane.as_ref() == Some(name))
+            .map(|(at, (focus, _))| (at, focus.clone()))
+            .collect();
+        let first = own_stops
+            .iter()
+            .find(|(_, focus)| !not_first.contains(focus))
+            .cloned();
+        let own = own
+            .iter()
+            .find(|(of, _)| of == name)
+            .map(|(_, focus)| focus.clone());
+        if first.is_none() && own.is_none() {
+            continue;
+        }
+        keyed.push((
+            first.as_ref().map_or(usize::MAX, |(at, _)| *at),
+            drawn_at,
+            Pane {
+                name: name.clone(),
+                stops: own_stops.into_iter().map(|(_, focus)| focus).collect(),
+                first: first.map(|(_, focus)| focus),
+                own,
+            },
+        ));
+    }
+    let mut next = usize::MAX;
+    for (place, _, _) in keyed.iter_mut().rev() {
+        if *place == usize::MAX {
+            *place = next;
+        } else {
+            next = *place;
+        }
+    }
+    keyed.sort_by_key(|(place, drawn_at, _)| (*place, *drawn_at));
+    keyed.into_iter().map(|(_, _, pane)| pane).collect()
 }
 
 /// Move the keyboard one pane on (`forward`) or back, wrapping; from no pane, to the first or the
 /// last. `page` is the page area's handle: with it focused, the pane of the last press on the
 /// page is where the keyboard is.
 pub fn step(forward: bool, page: &FocusHandle, window: &mut Window, cx: &mut App) {
-    // In a menu, a dialog or another raised layer, the keyboard stays there.
-    if super::undo_key::layer_open(window, cx) {
-        return;
-    }
-    let panes = order(&drawn(window, cx, |drawn| drawn.panes.clone()));
-    if panes.is_empty() {
+    if super::layer::raised_drawn(window, cx) {
         return;
     }
     let here = keyboard_pane_of(window).or_else(|| {
@@ -168,64 +283,45 @@ pub fn step(forward: bool, page: &FocusHandle, window: &mut Window, cx: &mut App
             .then(|| super::undo_key::pressed(window, cx).map(|scope| scope.name().clone()))
             .flatten()
     });
-    let at = here
-        .as_ref()
-        .and_then(|here| panes.iter().position(|(name, _)| name == here));
-    if let Some((here, focus)) = here.zip(window.focused(cx)) {
-        drawn(window, cx, |drawn| drawn.left_at.insert(here, focus));
+    let left = window.focused(cx);
+    let panes = panes(window, cx);
+    // Keep where the keyboard is now, and only the panes drawn.
+    drawn(window, cx, |drawn| {
+        drawn
+            .left_at
+            .retain(|name, _| panes.iter().any(|pane| pane.name == *name));
+        if let Some((here, left)) = here.clone().zip(left) {
+            drawn.left_at.insert(here, left.downgrade());
+        }
+    });
+    if panes.is_empty() {
+        return;
     }
     let count = panes.len();
-    for n in 1..=count {
-        let next = match at {
-            Some(at) if forward => (at + n) % count,
-            Some(at) => (at + count - n % count) % count,
-            None if forward => n - 1,
-            None => count - n,
-        };
-        if Some(next) == at {
-            return;
-        }
-        if enter(&panes[next].0, window, cx) {
-            return;
-        }
+    let at = here
+        .as_ref()
+        .and_then(|here| panes.iter().position(|pane| pane.name == *here));
+    let next = match at {
+        Some(at) if forward => (at + 1) % count,
+        Some(at) => (at + count - 1) % count,
+        None if forward => 0,
+        None => count - 1,
+    };
+    if Some(next) == at {
+        return;
     }
-}
-
-/// Give pane `name` the keyboard; false when it has nothing to take it.
-fn enter(name: &SharedString, window: &mut Window, cx: &mut App) -> bool {
-    let start = window.focused(cx);
-    let (back, own) = drawn(window, cx, |drawn| {
-        let own = drawn
-            .own
-            .iter()
-            .find(|(of, _)| of == name)
-            .map(|(_, focus)| focus.clone());
-        (drawn.left_at.get(name).cloned(), own)
-    });
-    for focus in back.iter().chain(&own) {
-        window.focus(focus, cx);
-        if keyboard_pane_of(window).as_ref() == Some(name) {
-            return true;
-        }
+    let pane = &panes[next];
+    let back = drawn(window, cx, |drawn| {
+        drawn
+            .left_at
+            .get(&pane.name)
+            .and_then(WeakFocusHandle::upgrade)
+    })
+    .filter(|back| pane.stops.contains(back) || pane.own.as_ref() == Some(back));
+    if let Some(focus) = back
+        .or_else(|| pane.own.clone())
+        .or_else(|| pane.first.clone())
+    {
+        window.focus(&focus, cx);
     }
-    // Its first control that Tab reaches, walking the Tab stops on from here (they wrap).
-    let mut first = None;
-    for _ in 0..WALK {
-        window.focus_next(cx);
-        let now = window.focused(cx);
-        if now.is_none() || now == first {
-            break;
-        }
-        if first.is_none() {
-            first = now;
-        }
-        if keyboard_pane_of(window).as_ref() == Some(name) {
-            return true;
-        }
-    }
-    match start {
-        Some(start) => window.focus(&start, cx),
-        None => window.blur(cx),
-    }
-    false
 }

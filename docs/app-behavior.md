@@ -22,7 +22,8 @@ This reference describes how Splat behaves across pages. The
   page Ctrl+Q quits (unsaved work asks first, as the close button does),
   Ctrl+, opens Settings and F11 switches full screen. F6 and Shift+F6 move
   the keyboard to the next and the previous pane (a column, a side panel, a
-  tile, the run strip), and back to the control it had there. In a row of tabs,
+  tile, the run strip, the rail), and back to the control it had there; they
+  wait while a menu, a list of results or a dialog is open. In a row of tabs,
   Ctrl+Tab and Ctrl+Shift+Tab choose the next and the previous tab. On a first launch it opens
   on Encounters. With no campaign, each page that needs one says what it is
   for and offers **Add campaign** (or **Choose a campaign**) and **Open the

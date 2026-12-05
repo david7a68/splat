@@ -157,6 +157,29 @@ fn library_browse() {
         round.last().cloned().flatten(),
         "Shift+F6 goes back"
     );
+    // A control that is no longer a Tab stop of its pane (Clear, gone with the search's words) is
+    // not given the keyboard again: the pane's first control is.
+    shell.update(|root, _, _| root.app.library.set_search(""));
+    shell.settle();
+    assert!(
+        shell.bounds("id:library-search-clear").is_none(),
+        "Clear is gone"
+    );
+    shell.press("f6");
+    let now = focused(&mut shell);
+    assert!(
+        pane(&mut shell) == list && now.is_some() && now != left,
+        "back in the list, a control of the list has the keyboard, not the gone Clear"
+    );
+    // On another page, F6 keeps a control only for the panes drawn there.
+    shell.click("Settings");
+    shell.press("f6");
+    let kept = shell.update(|_, window, cx| crate::gui::kit::pane_step::kept(window, cx));
+    assert!(
+        kept.iter().all(|(_, drawn)| *drawn),
+        "F6 keeps no control of a pane gone: {kept:?}"
+    );
+    shell.click("Library");
     // Round 25 FF5: a duplicate row's folder ends its second line, whole; the words before it
     // shorten (`list::folder_last`). A line with no folder is one part.
     assert_eq!(

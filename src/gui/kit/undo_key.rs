@@ -242,6 +242,7 @@ pub fn begin_frame(view: u64, window: &Window, cx: &mut App) {
         drawn.regions.clear();
     });
     super::pane_step::begin_frame(window, cx);
+    super::layer::begin_frame(window, cx);
 }
 
 /// The window's last paint (its root's last child), when every Undo, surface, layer and open
