@@ -299,6 +299,17 @@ fn the_global_keys_open_and_close_panels() {
         crate::Page::Settings,
         "Ctrl+, opens Settings"
     );
+    // Report a problem says what it put on the clipboard, and the address for when no browser
+    // opened.
+    shell.click("id:settings-report-problem");
+    let page = super::keys::issue_page();
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text.contains(page.as_str())),
+        "Report a problem shows the issue address"
+    );
 }
 
 /// Escape: the root's order (an open menu, then Lookup) runs before a page's own Escape binding.
