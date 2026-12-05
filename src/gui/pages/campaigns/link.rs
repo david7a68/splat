@@ -139,7 +139,7 @@ fn session_folder(
     let owns_key = campaign_list::campaign_save(root) == campaign_list::CampaignSave::SessionFolder;
     // The page's lock is said once, at the tab's top.
     block = block.child(
-        kit::SaveRow::new("session-folder", "Save folder", &state)
+        kit::SaveRow::new(crate::SettingsForm::SessionFolder, "Save folder", &state)
             .key(owns_key)
             .discard_locked(lock.is_some())
             .reason_said_above(lock.is_some())

@@ -24,7 +24,7 @@ pub(super) fn render(
     // The form's save row first, below the tabs (as Packages keeps its own), so it stays in view
     // whatever the form's length.
     let state = root.app.processing.settings_state();
-    let save = kit::SaveRow::new("recording-settings", "Save settings", &state)
+    let save = kit::SaveRow::new(crate::SettingsForm::Recording, "Save settings", &state)
         .key(true)
         .on_save(cx.listener(|root, _, _, cx| {
             root.app.processing.save_settings();

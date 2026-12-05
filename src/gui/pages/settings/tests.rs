@@ -133,6 +133,21 @@ fn edit_details_discard_and_undo() {
     shell.click(&format!("id:campaign_name-{}", first.id));
     shell.type_text(" Draft");
     assert!(!shell.read(|root| root.app.campaigns.form_unchanged()));
+    // The details form is a registered form: the rail names its draft, and closing asks first.
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text == "Campaign details draft")
+    );
+    assert!(!shell.update(|root, window, cx| root.should_close(window, cx)));
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text == "Campaign details have unsaved changes.")
+    );
+    shell.click("Keep editing");
     shell.click("Discard");
     assert_eq!(
         shell.read(|root| root.app.campaigns.form_words().0.to_owned()),
@@ -464,6 +479,14 @@ fn recording_tab() {
     );
     assert!(rail(&mut shell), "the rail names the draft");
     shell.capture("settings-recording__04-unsaved__1200x1600");
+    // Closing asks first, and Keep editing comes back to this tab, from another one.
+    shell.click("Touchpad");
+    assert!(!shell.update(|root, window, cx| root.should_close(window, cx)));
+    shell.click("Keep editing");
+    assert!(
+        shell.read(|root| root.app.settings_tab == SettingsTab::Recording),
+        "Keep editing opens the tab that holds the draft"
+    );
     shell.click("Second pass: check and summarize");
     shell.press("ctrl-s");
     assert_eq!(in_use(&mut shell), mine, "Ctrl+S saved the form");

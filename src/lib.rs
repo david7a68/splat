@@ -269,33 +269,115 @@ enum Page {
 }
 
 /// The tab of a page that holds a draft (`draft_page`).
-#[derive(Clone, Copy)]
-enum DraftTab {
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum DraftTab {
     Campaign(CampaignTab),
     Settings(SettingsTab),
+}
+
+/// A settings form, the one registration of its draft (`docs/design-system.md`, How settings
+/// apply). Its save row (`kit::SaveRow`, built only for a form here), the rail's draft status,
+/// the close guard, the close prompt's line and its Keep editing all read this one list, so a
+/// form cannot be in one of them and missing from another, and each goes back to its own tab.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SettingsForm {
+    /// Campaign → Packages: the package selections (its own save row, with Reload from disk).
+    Packages,
+    /// Campaign → Rules and runs.
+    RunSettings,
+    /// Campaign → Link and folder: the Session folder.
+    SessionFolder,
+    /// The campaign details form (name and folder), on Settings → Account and Link and folder.
+    CampaignDetails,
+    /// Settings → Recording and processing.
+    Recording,
+}
+
+impl SettingsForm {
+    pub(crate) const ALL: [Self; 5] = [
+        Self::Packages,
+        Self::RunSettings,
+        Self::SessionFolder,
+        Self::CampaignDetails,
+        Self::Recording,
+    ];
+
+    /// The ids of its save row's controls: `{id}-save`, `{id}-discard`, `{id}-cancel`.
+    pub(crate) fn id(self) -> &'static str {
+        match self {
+            Self::Packages => "content",
+            Self::RunSettings => "run-settings",
+            Self::SessionFolder => "session-folder",
+            Self::CampaignDetails => "campaign-details",
+            Self::Recording => "recording-settings",
+        }
+    }
+
+    /// The rail's words while it holds a draft.
+    pub(crate) fn draft_word(self) -> &'static str {
+        match self {
+            Self::Packages => CAMPAIGN_DRAFT,
+            Self::RunSettings => encounters::RUN_SETTINGS_DRAFT,
+            Self::SessionFolder => "Session folder draft",
+            Self::CampaignDetails => "Campaign details draft",
+            Self::Recording => "Recording settings draft",
+        }
+    }
+
+    /// The page and tab that hold it.
+    pub(crate) fn place(self) -> (Page, DraftTab) {
+        match self {
+            Self::Packages => (Page::Campaign, DraftTab::Campaign(CampaignTab::Packages)),
+            Self::RunSettings => (Page::Campaign, DraftTab::Campaign(CampaignTab::RunSettings)),
+            Self::SessionFolder => (Page::Campaign, DraftTab::Campaign(CampaignTab::Link)),
+            Self::CampaignDetails => (Page::Settings, DraftTab::Settings(SettingsTab::Account)),
+            Self::Recording => (Page::Settings, DraftTab::Settings(SettingsTab::Recording)),
+        }
+    }
+
+    /// The form holds changes that are not saved.
+    pub(crate) fn unsaved(self, app: &Splat) -> bool {
+        match self {
+            Self::Packages => app.campaign_content.dirty(),
+            Self::RunSettings => app.encounters.settings_unsaved(),
+            Self::SessionFolder => app.sessions.folder_unsaved(),
+            Self::CampaignDetails => {
+                app.campaigns.editing().is_some() && !app.campaigns.form_unchanged()
+            }
+            Self::Recording => app.processing.settings_unsaved(),
+        }
+    }
+
+    /// The close prompt's line for its draft; `campaign` is the open campaign's name.
+    fn close_line(self, campaign: &str) -> String {
+        match self {
+            Self::Packages => format!("Package choices for {campaign} have unsaved changes."),
+            Self::RunSettings => format!("Run settings for {campaign} have unsaved changes."),
+            Self::SessionFolder => {
+                format!("The session folder for {campaign} has unsaved changes.")
+            }
+            Self::CampaignDetails => "Campaign details have unsaved changes.".to_owned(),
+            Self::Recording => "Recording and processing settings have unsaved changes.".to_owned(),
+        }
+    }
 }
 
 /// FF2: the page (and its tab) that holds the draft a rail status names. The rail's draft
 /// list and this table share one constant for each draft, so a new draft names its page here.
 fn draft_page(word: &str) -> Option<(Page, Option<DraftTab>)> {
+    if let Some(form) = SettingsForm::ALL
+        .into_iter()
+        .find(|form| form.draft_word() == word)
+    {
+        let (page, tab) = form.place();
+        return Some((page, Some(tab)));
+    }
     Some(match word {
         LIBRARY_DRAFT => (Page::Library, None),
         WORLD_DRAFT | WORLD_REPAIR_DRAFT => (Page::World, None),
         encounters::ENCOUNTER_DRAFT | encounters::GROUP_DRAFT | encounters::CREATURE_DRAFT => {
             (Page::Encounters, None)
         }
-        CAMPAIGN_DRAFT => (
-            Page::Campaign,
-            Some(DraftTab::Campaign(CampaignTab::Packages)),
-        ),
-        encounters::RUN_SETTINGS_DRAFT => (
-            Page::Campaign,
-            Some(DraftTab::Campaign(CampaignTab::RunSettings)),
-        ),
-        RECORDING_SETTINGS_DRAFT => (
-            Page::Settings,
-            Some(DraftTab::Settings(SettingsTab::Recording)),
-        ),
         _ => return None,
     })
 }
@@ -303,7 +385,6 @@ const LIBRARY_DRAFT: &str = "Library draft";
 const WORLD_DRAFT: &str = "World draft";
 const WORLD_REPAIR_DRAFT: &str = "World repair draft";
 const CAMPAIGN_DRAFT: &str = "Campaign draft";
-const RECORDING_SETTINGS_DRAFT: &str = "Recording settings draft";
 
 impl Page {
     fn name(self) -> &'static str {
@@ -624,8 +705,9 @@ impl Splat {
         self.world_page.reader.has_unsaved_edits() || self.lookup.reader.has_unsaved_edits()
     }
 
-    /// Everything closing the app would lose, by name, with the page where it can be kept.
-    fn unsaved_items(&self) -> Vec<(String, Page)> {
+    /// Everything closing the app would lose, by name, with the page (and tab) where it can be
+    /// kept.
+    fn unsaved_items(&self) -> Vec<(String, Page, Option<DraftTab>)> {
         let campaign = self
             .campaigns
             .active_campaign()
@@ -635,18 +717,6 @@ impl Splat {
             items.push((
                 format!("\u{201c}{name}\u{201d} in {owner} has unsaved changes."),
                 Page::Library,
-            ));
-        }
-        if self.campaign_content.dirty() {
-            items.push((
-                format!("Package choices for {campaign} have unsaved changes."),
-                Page::Campaign,
-            ));
-        }
-        if self.processing.settings_unsaved() {
-            items.push((
-                "Recording and processing settings have unsaved changes.".into(),
-                Page::Settings,
             ));
         }
         if self.world_page.dirty() {
@@ -693,12 +763,6 @@ impl Splat {
             items.push((
                 format!("A creature in \u{201c}{name}\u{201d} has unsaved changes."),
                 Page::Encounters,
-            ));
-        }
-        if self.encounters.settings_unsaved() {
-            items.push((
-                format!("Run settings for {campaign} have unsaved changes."),
-                Page::Campaign,
             ));
         }
         let names = self.encounters.pending_sync_names();
@@ -749,7 +813,31 @@ impl Splat {
                 Page::Sessions,
             ));
         }
-        items
+        // The settings forms, from their one registration, after a Library draft.
+        let forms = SettingsForm::ALL
+            .into_iter()
+            .filter(|form| form.unsaved(self))
+            .map(|form| {
+                let (page, tab) = form.place();
+                (form.close_line(&campaign), page, Some(tab))
+            });
+        let mut all: Vec<_> = items
+            .into_iter()
+            .map(|(item, page)| (item, page, None))
+            .collect();
+        let at = usize::from(self.library.draft_place().is_some());
+        all.splice(at..at, forms);
+        all
+    }
+
+    /// Go to `page`, on `tab` when it has one: where a draft is kept.
+    pub(crate) fn go_to(&mut self, page: Page, tab: Option<DraftTab>) {
+        self.page = page;
+        match tab {
+            Some(DraftTab::Campaign(tab)) => self.set_campaign_tab(tab),
+            Some(DraftTab::Settings(tab)) => self.settings_tab = tab,
+            None => {}
+        }
     }
 
     /// What the World page, Lookup and the roll tables in them need from the rest of the app.
@@ -1048,13 +1136,13 @@ impl Splat {
                 self.encounters.draft_word(),
             ),
             (self.encounters.creature_dirty(), encounters::CREATURE_DRAFT),
-            (self.campaign_content.dirty(), CAMPAIGN_DRAFT),
-            (
-                self.encounters.settings_unsaved(),
-                encounters::RUN_SETTINGS_DRAFT,
-            ),
-            (self.processing.settings_unsaved(), RECORDING_SETTINGS_DRAFT),
-        ] {
+        ]
+        .into_iter()
+        .chain(
+            SettingsForm::ALL
+                .into_iter()
+                .map(|form| (form.unsaved(self), form.draft_word())),
+        ) {
             if dirty {
                 statuses.push(Status {
                     icon: icons::DRAFT,

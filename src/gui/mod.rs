@@ -365,8 +365,9 @@ impl SplatRoot {
             || app.world_page.has_generated()
             || app.lookup.generated_name().is_some()
             || app.any_unsaved_edits()
-            || app.campaign_content.dirty()
-            || app.processing.settings_unsaved()
+            || crate::SettingsForm::ALL
+                .into_iter()
+                .any(|form| form.unsaved(app))
             || app.encounters.unsaved()
             || app.encounters.pending_sync()
             || app.party.unconfirmed()

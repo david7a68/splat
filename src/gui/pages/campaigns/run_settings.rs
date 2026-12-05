@@ -137,19 +137,23 @@ pub(super) fn render(
     if let Some(row) = row {
         let save_active = active.clone();
         column = column.child(
-            kit::SaveRow::new("run-settings", "Save run settings", &row.state)
-                .key(true)
-                .discard_locked(closed.is_some())
-                .on_save(cx.listener(move |root, _, _, cx| {
-                    let SplatRoot { app, ctx, .. } = root;
-                    app.encounters
-                        .save_run_settings(ctx, &save_active, &app.campaigns);
-                    cx.notify();
-                }))
-                .on_discard(cx.listener(|root, _, _, cx| {
-                    root.app.encounters.discard_run_settings();
-                    cx.notify();
-                })),
+            kit::SaveRow::new(
+                crate::SettingsForm::RunSettings,
+                "Save run settings",
+                &row.state,
+            )
+            .key(true)
+            .discard_locked(closed.is_some())
+            .on_save(cx.listener(move |root, _, _, cx| {
+                let SplatRoot { app, ctx, .. } = root;
+                app.encounters
+                    .save_run_settings(ctx, &save_active, &app.campaigns);
+                cx.notify();
+            }))
+            .on_discard(cx.listener(|root, _, _, cx| {
+                root.app.encounters.discard_run_settings();
+                cx.notify();
+            })),
         );
     }
     let press_active = active.clone();

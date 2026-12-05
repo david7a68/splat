@@ -476,12 +476,7 @@ fn rail_status(
                     app.page = Page::Sessions;
                     app.sessions.show_group_plan();
                 } else {
-                    app.page = page;
-                    match tab {
-                        Some(crate::DraftTab::Campaign(tab)) => app.set_campaign_tab(tab),
-                        Some(crate::DraftTab::Settings(tab)) => app.settings_tab = tab,
-                        None => {}
-                    }
+                    app.go_to(page, tab);
                 }
             }
             cx.notify();

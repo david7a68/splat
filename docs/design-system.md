@@ -1064,6 +1064,21 @@ A setting that cannot wait for a Save says so beside it, in the words of `kit::A
 scrolling speed (the DM feels it while scrolling) and the D&D Beyond campaign link (an act on the campaign with its
 own result and Undo). A form whose setting saves elsewhere is not a fourth way: it is a bug.
 
+Each form is registered once, in `SettingsForm`: its save row's ids, its rail words, its page and tab, whether it
+holds changes, and its line in the close prompt. The rail, the close guard, the close prompt and its Keep editing all
+read that list, and `SaveRow` is built only for a registered form, so a form cannot have a save row and be missing
+from the rail or the close prompt, and Keep editing opens the tab that holds the draft. `Discard` of the Recording
+form keeps the whole draft in one result with Undo, until the form's next edit, Save or Discard, or a read of its
+file. Its view reads only the draft; the settings in use (`in_use`) are for recording and processing.
+
+The Recording form's file (`session-processing.json`) changes outside Splat too. Save writes only over the bytes
+Splat read, and keeps the fields Splat does not know. When the file changed: fields changed on one side merge, and
+Save writes them; a field the DM and the file both changed shows the file's words in the footer, with `Keep mine` and
+`Use the file’s words`, and Save waits for the choice. A file that does not parse stays, named, and Save waits until
+it reads again or the DM chooses `Replace it with these settings`. A gone file is named, and Save waits for
+`Make it again`. An API key goes only to the service it was saved for, and a `Save key` that cannot write the file
+changes nothing: the key in use stays, and the typed key waits for another try.
+
 ## Keeping a draft
 
 Draft comparisons align unchanged lines before drawing. Blank rows mark actual additions
@@ -2295,7 +2310,7 @@ name; full hover and accessible text includes name and state. It resumes in one 
 runs and `2 fights` open Encounters. An open run keeps Run and its round or Setup. Rail details never end on a
 separator; a short rail shows Ended or Paused with full state on hover. Every unsaved-draft status in the rail
 (`Encounter draft`, `Group draft`, `Creature draft`, `Run settings draft`, `Library draft`, `World draft`, `World repair
-draft`, `Campaign draft`, `Recording settings draft`) is a `status_link`, as `Unsaved NPC` is: it opens the page, and the
+draft`, `Campaign draft`, `Session folder draft`, `Campaign details draft`, `Recording settings draft`) is a `status_link`, as `Unsaved NPC` is: it opens the page, and the
 tab, that holds the draft.
 
 **Encounter difficulty** (F1) is passive words at the end of a line that exists: `Low`, `Moderate`, `High` or

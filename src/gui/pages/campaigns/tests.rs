@@ -74,6 +74,23 @@ fn link_and_folder() {
     // folder's Save shows the key, and the key leaves the details form open.
     shell.click("id:session_folder");
     shell.type_text(" more");
+    // The folder is a registered form: the rail names its draft, closing asks first, and Keep
+    // editing comes back to this tab from another.
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text == "Session folder draft")
+    );
+    shell.click("Packages");
+    assert!(!shell.update(|root, window, cx| root.should_close(window, cx)));
+    let line = format!(
+        "The session folder for {} has unsaved changes.",
+        active.name
+    );
+    assert!(shell.texts().iter().any(|(text, _)| *text == line));
+    shell.click("Keep editing");
+    assert!(shell.read(|root| root.app.campaign_tab() == crate::CampaignTab::Link));
     use crate::gui::pages::settings::campaign_list::{CampaignSave, campaign_save};
     assert!(
         shell.read(|root| campaign_save(root) == CampaignSave::SessionFolder),

@@ -2,13 +2,15 @@
 //! (`docs/design-system.md`, How settings apply): a setting changes when the DM presses its form's
 //! Save, or Ctrl+S; until then the form is a draft, the row says `Unsaved`, and `Discard` puts the
 //! saved settings back. Everything on the row comes from the form's one `design::DraftState`: the
-//! state word, whether Discard shows, Save's weight and why it waits. The caller says only who owns
-//! Ctrl+S and what a page lock hides.
+//! state word, whether Discard or Cancel shows, Save's weight and why it waits. The caller says
+//! only who owns Ctrl+S and what a page lock hides. A row is built only for a registered
+//! `crate::SettingsForm`, so a form with a save row is also in the rail's drafts, the close
+//! guard and the close prompt, which read the same registration.
 //!
 //! A setting that cannot wait for a Save says so beside it, in the words of [`APPLIES_AT_ONCE`].
 //!
 //! ```ignore
-//! kit::SaveRow::new("recording-settings", "Save settings", &state)
+//! kit::SaveRow::new(SettingsForm::Recording, "Save settings", &state)
 //!     .key(true)
 //!     .on_save(cx.listener(|root, _, _, cx| { … }))
 //!     .on_discard(cx.listener(|root, _, _, cx| { … }))
@@ -37,28 +39,31 @@ pub struct SaveRow {
     state: Status,
     changed: bool,
     discard: bool,
+    cancel: bool,
     primary: bool,
     blocked: Option<SharedString>,
     key: bool,
     reason: bool,
     on_save: Option<OnClick>,
     on_discard: Option<OnClick>,
+    on_cancel: Option<OnClick>,
 }
 
 impl SaveRow {
-    /// The row of the form whose draft is `state`: Save is `{id}-save` with `label`, Discard is
-    /// `{id}-discard`.
+    /// The row of `form`, whose draft is `state`: Save is `{id}-save` with `label`, Discard is
+    /// `{id}-discard`, Cancel is `{id}-cancel` (the form's `SettingsForm::id`).
     pub fn new(
-        id: impl Into<SharedString>,
+        form: crate::SettingsForm,
         label: impl Into<SharedString>,
         state: &DraftState<'_>,
     ) -> Self {
         Self {
-            id: id.into(),
+            id: form.id().into(),
             label: label.into(),
             state: Status::of(&state.status()),
             changed: state.discard_shown(),
             discard: state.discard_shown(),
+            cancel: state.cancel_shown(),
             primary: state.save_weight() == SaveWeight::Primary,
             blocked: state
                 .save_blocked()
@@ -67,6 +72,7 @@ impl SaveRow {
             reason: true,
             on_save: None,
             on_discard: None,
+            on_cancel: None,
         }
     }
 
@@ -105,6 +111,16 @@ impl SaveRow {
         self.on_discard = Some(Rc::new(handler));
         self
     }
+
+    /// `Cancel`, while the form has no changes and its state offers it
+    /// (`DraftState::cancels`): the form closes.
+    pub fn on_cancel(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_cancel = Some(Rc::new(handler));
+        self
+    }
 }
 
 impl RenderOnce for SaveRow {
@@ -130,6 +146,14 @@ impl RenderOnce for SaveRow {
             }
             discard
         });
+        let cancel = (self.cancel).then(|| {
+            let mut cancel =
+                Button::quiet(SharedString::from(format!("{}-cancel", self.id)), "Cancel");
+            if let Some(on_cancel) = self.on_cancel {
+                cancel = cancel.on_click(move |event, window, cx| on_cancel(event, window, cx));
+            }
+            cancel
+        });
         let row = div()
             .flex()
             .flex_row()
@@ -138,6 +162,7 @@ impl RenderOnce for SaveRow {
             .py(XS)
             .child(status(&self.state))
             .children(discard)
+            .children(cancel)
             .child(div().flex_1())
             .child(save);
         let reason = (self.changed && self.reason)
