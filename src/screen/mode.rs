@@ -159,6 +159,12 @@ impl<F> Mode<F> {
         matches!(self, Self::Arrange(_))
     }
 
+    /// Whether the mode needs the grid shown whether or not a session is played: Arrange, or
+    /// Arrange waiting for its file. Arrange draws no tile's content, so it needs no session.
+    pub fn holds_grid(&self) -> bool {
+        matches!(self, Self::Arrange(_) | Self::Waiting { .. })
+    }
+
     /// The drag in progress, if any.
     pub fn drag(&self) -> Option<&Dragging> {
         match self {
@@ -437,6 +443,11 @@ impl<'m, F> Drawn<'m, F> {
     /// Whether the mode is Arrange.
     pub fn arranging(&self) -> bool {
         self.0.arranging()
+    }
+
+    /// Whether the mode needs the grid shown with no session played ([`Mode::holds_grid`]).
+    pub fn holds_grid(&self) -> bool {
+        self.0.holds_grid()
     }
 
     /// The drag in progress, to draw: its tile and places (its hold stays the mode's).

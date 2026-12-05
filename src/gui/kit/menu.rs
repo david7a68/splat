@@ -236,6 +236,8 @@ pub struct MenuItem {
     icon: Option<&'static str>,
     checked: Option<bool>,
     blocked: Option<SharedString>,
+    /// One muted line under its words that says what the choice is.
+    detail: Option<SharedString>,
     destructive: bool,
     rule_before: bool,
     on_click: Option<OnClick>,
@@ -255,6 +257,7 @@ impl MenuItem {
             icon: None,
             checked: None,
             blocked: None,
+            detail: None,
             destructive: false,
             rule_before: false,
             on_click: None,
@@ -275,6 +278,13 @@ impl MenuItem {
     /// A choice that is on or off (a filter): a check before its words when on.
     pub fn checked(mut self, checked: bool) -> Self {
         self.checked = Some(checked);
+        self
+    }
+
+    /// One muted `Small` line under its words that says what the choice is (a tile kind's
+    /// `about`). A blocked item shows its reason in that place instead.
+    pub fn detail(mut self, words: impl Into<SharedString>) -> Self {
+        self.detail = Some(words.into());
         self
     }
 
@@ -367,13 +377,13 @@ impl MenuItem {
                 item.child(div().py(XS).child(super::rule()))
             })
             .child(target(row, self.label.clone()));
-        if let Some(reason) = self.blocked {
+        if let Some(note) = self.blocked.or(self.detail) {
             item = item.child(
                 div()
                     .pl(S + if icon_slot { ICON_SLOT } else { px(0.0) })
                     .pr(S)
                     .pb(XS)
-                    .child(super::text::text(Type::Small, c.muted, reason)),
+                    .child(super::text::text(Type::Small, c.muted, note)),
             );
         }
         // Tests: the checked value the mark and the accessible state are made from, by the
