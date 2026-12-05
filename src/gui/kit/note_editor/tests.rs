@@ -648,6 +648,10 @@ fn the_block_with_the_caret_shows_its_source() {
             "{block:?} at {start}"
         );
         let mut line = start;
+        // An item's words, where its seat starts once the caret is past its mark.
+        let item_words = ["- Rope", "- Tar", "- Oars"]
+            .iter()
+            .find_map(|item| block.find(item).map(|at| start + at + 2));
         for words in block.split('\n') {
             for at in [line, line + words.len()] {
                 pair.reset(&mut shell, Which::Note, QUOTE_NOTE, at..at, false);
@@ -660,9 +664,13 @@ fn the_block_with_the_caret_shows_its_source() {
                         )
                     })
                 });
+                let from = item_words.filter(|words| at >= *words).unwrap_or(start);
                 assert_eq!(
                     (text.as_str(), seat),
-                    (block, start..start + block.len()),
+                    (
+                        &QUOTE_NOTE[from..start + block.len()],
+                        from..start + block.len()
+                    ),
                     "the caret at {at} ({words:?}) opens its block"
                 );
                 pair.consistent(&mut shell, "the caret in a quote");
@@ -675,6 +683,20 @@ fn the_block_with_the_caret_shows_its_source() {
             start += 1;
         }
     }
+    // An open item's words are styled in their place, after the mark the seat does not hold:
+    // from an item's words into an empty item, the seat's text alone (`Raven\n- `) would read
+    // as a heading over a rule.
+    let items = "- Raven\n- ";
+    pair.reset(&mut shell, Which::Note, items, 4..items.len(), false);
+    let note = pair.note.clone();
+    let (text, rules) = shell.update(move |_, _, cx| {
+        (
+            note.model(cx, |model| model.view().unwrap().text.to_owned()),
+            note.rules(cx),
+        )
+    });
+    assert_eq!(text, "Raven\n- ", "the seat starts at the item's words");
+    assert!(rules.is_empty(), "no section rule in a list: {rules:?}");
 }
 
 /// At rest: the frame's focus (Tab) opens the note at byte 0 and gives the text area the
@@ -3198,8 +3220,16 @@ fn the_same_keys_give_the_same_result_as_the_plain_editor() {
     for form in forms() {
         let form = form.as_str();
         let segments = segments(form);
-        for pair_of in segments.windows(2) {
-            let (end, start) = (pair_of[0].text.end, pair_of[1].text.start);
+        // An item's words start is an edge too: there the open item shows no mark, and a key
+        // widens by the mark first.
+        let words_starts = segments
+            .iter()
+            .filter_map(|segment| segment.mark.as_ref().map(|mark| (mark.end, mark.end)));
+        let edges = segments
+            .windows(2)
+            .map(|pair_of| (pair_of[0].text.end, pair_of[1].text.start))
+            .chain(words_starts);
+        for (end, start) in edges {
             pair.same_keys(
                 &mut shell,
                 form,
@@ -3264,6 +3294,22 @@ fn the_same_keys_give_the_same_result_as_the_plain_editor() {
         "the letter typed right after Down is in the next item: {typed:?}"
     );
     assert_eq!(*pair.note_words.borrow(), typed, "and on_change gave it");
+    // Rule V: a list item's mark is a stop at its words' start. Down from a line's start lands
+    // there, and the open item leaves its mark drawn.
+    let items = "Intro\n- Raven\n- Larks";
+    pair.reset(&mut shell, Which::Note, items, 0..0, false);
+    shell.press("down");
+    let raven = items.find("Raven").unwrap();
+    assert_eq!(pair.state(&mut shell, Which::Note).1, raven..raven);
+    let note = pair.note.clone();
+    let view = shell.update(move |_, _, cx| {
+        note.model(cx, |model| model.view().map(|view| view.text.to_owned()))
+    });
+    assert_eq!(
+        view.as_deref(),
+        Some("Raven"),
+        "the open item shows its words only"
+    );
     // The same on words with no markup, where the exact byte is the plain editor's: Down into a
     // blank run and a letter, in one update. (A second Down before a frame finds the block
     // beside not laid out for the new seat: it takes that block's nearest end, as ruled.)
@@ -3337,6 +3383,36 @@ fn the_same_keys_give_the_same_result_as_the_plain_editor() {
         at..at,
         &[Keys("ctrl-home"), Keys("ctrl-end"), Keys("ctrl-shift-home")],
     );
+    // A delete to the line's start (a key on macOS only, so sent as its action) takes a list
+    // item's mark with its words, as in the plain editor.
+    let mut deleted = Vec::new();
+    for which in [Which::Plain, Which::Note] {
+        pair.reset(&mut shell, which, NOTE, at..at, false);
+        let input = match which {
+            Which::Plain => pair.plain.input(),
+            Which::Note => {
+                let note = pair.note.clone();
+                shell.update(move |_, _, cx| note.input(cx))
+            }
+        };
+        shell.update(move |_, window, cx| {
+            input.read(cx).focus_handle(cx).dispatch_action(
+                &gpui_component::input::DeleteToBeginningOfLine,
+                window,
+                cx,
+            );
+        });
+        deleted.push(pair.state(&mut shell, which));
+    }
+    assert!(
+        deleted[0].0.contains("\n the ferryman\n"),
+        "{:?}",
+        deleted[0].0
+    );
+    assert_eq!(
+        deleted[1], deleted[0],
+        "the note editor deletes as the plain one"
+    );
     // S3: Up and Down are Splat's own. On words with no markup the selection is the plain
     // editor's after every step: Down to the note's end and Up back to its start, and their
     // Shift forms, from several columns (short rows, blank runs, a wrapped paragraph), on all
@@ -3400,20 +3476,35 @@ fn the_same_keys_give_the_same_result_as_the_plain_editor() {
         at >= heading + 6,
         "the x from 'Maplewood' survives the one-letter row: byte {at} in the heading at {heading}"
     );
-    // Up and Down across markup blocks from a line start, and their Shift forms.
+    // Up and Down across list items from a line start, and their Shift forms. Rule V: an
+    // item's mark is a stop at its words' start, so each step lands at the words and the item
+    // keeps its mark drawn (the plain editor goes to each line's start).
     let item = NOTE.find("- [x] Feed").unwrap();
-    pair.same_keys(
-        &mut shell,
-        NOTE,
-        item..item,
-        &[Keys("up"), Keys("down"), Keys("down")],
+    let (pay, feed, oats) = (
+        NOTE.find("Pay the").unwrap(),
+        NOTE.find("Feed the").unwrap(),
+        NOTE.find("Oats").unwrap(),
     );
-    pair.same_keys(
-        &mut shell,
-        NOTE,
-        item..item,
-        &[Keys("shift-up"), Keys("shift-down"), Keys("shift-down")],
-    );
+    let runs = [
+        (["up", "down", "down"], [pay..pay, feed..feed, oats..oats]),
+        (
+            ["shift-up", "shift-down", "shift-down"],
+            // V6: the open selection keeps the line's start a stop, so Down comes back to it.
+            [pay..item, item..item, item..oats],
+        ),
+    ];
+    for (keys, expected) in runs {
+        pair.reset(&mut shell, Which::Note, NOTE, item..item, false);
+        for (key, expected) in keys.into_iter().zip(expected) {
+            shell.press(key);
+            pair.consistent(&mut shell, key);
+            assert_eq!(
+                pair.state(&mut shell, Which::Note).1,
+                expected,
+                "after {key}"
+            );
+        }
+    }
     // Select all, then type; a paste of several blocks; a cut across blocks.
     pair.same_keys(&mut shell, NOTE, at..at, &[Keys("ctrl-a"), Type("z")]);
     pair.same_keys(
@@ -4399,8 +4490,9 @@ fn walk_drag(
     let in_view = |frame: gpui::Bounds<gpui::Pixels>, at: gpui::Point<gpui::Pixels>| {
         at.y > frame.top() && at.y < frame.bottom() && at.x < frame.right() - px(4.0)
     };
-    // A list item's mark is drawn as a stop at its line's start, and a point on it gives the
-    // item's words (a press on a mark goes to its words): no target of the oracle.
+    // An item with no words after its mark (`-` alone, `- # heading`) has its mark's stop at
+    // its line's start, and a point on it gives the item's words (a press on a mark goes to its
+    // words): no target of the oracle. An item with words has no stop on its mark.
     let marked = |words: &str, at: usize| {
         let line = words[at.min(words.len())..].trim_start_matches(' ');
         (at == 0 || words[..at].ends_with('\n'))
@@ -6722,7 +6814,8 @@ fn walking_the_note_changes_no_byte() {
     }
     // V6 from a byte that is no stop once its block is drawn again (walk seeds 8 and 14): a
     // list item's mark and a heading's mark. Down then Up returns to the stop of the starting
-    // row nearest the run's x: the item's line start, the heading's first letter.
+    // row nearest the run's x: the item's words' start (its mark stays drawn), the heading's
+    // first letter.
     // The heading's case selects over the line end first (Shift+Right), so the heading closes
     // when Shift+Up leaves it.
     // V6 over V3 on a row drawn anew (drag walk seed 8): a selection over a quote's two blocks
@@ -6734,7 +6827,7 @@ fn walking_the_note_changes_no_byte() {
         (
             "- [ ] Pay the ferryman\n- [x] Feed the horses",
             1..1,
-            0,
+            6,
             &["down", "up"][..],
         ),
         (
@@ -7787,7 +7880,11 @@ fn the_keyboard_stays_through_a_crossing() {
         )
     });
     assert!(focused, "the note kept the keyboard");
-    assert_eq!(open_start, next, "the next block is open");
+    assert_eq!(
+        open_start,
+        NOTE.find("Feed").unwrap(),
+        "the next block is open, at its words: the caret left the mark"
+    );
     let caret_at = pair.state(&mut shell, Which::Note).1.end;
     let caret = caret.expect("K10: bounds_at gives the caret's place");
     let frame = shell.bounds("Note editor").expect("the frame");
@@ -7896,8 +7993,10 @@ fn a_heading_seat_takes_the_heading_type() {
 
 /// K12: opening a block moves nothing else. For every paragraph, heading, list item and blank
 /// run, the window y of each later block's words is the same with that block open as at rest,
-/// in the fixture and in the quote note (a blank `>` line is a blank run). Exempt: a table, a code block, a figure, an embed, a comment, a rule (their source lines and
-/// drawn height differ).
+/// in the fixture and in the quote note (a blank `>` line is a blank run). A list item opens
+/// at its line's start (its mark shows as source) and at its words (its mark stays drawn).
+/// Exempt: a table, a code block, a figure, an embed, a comment, a rule (their source lines
+/// and drawn height differ).
 #[test]
 fn opening_a_block_moves_nothing_else() {
     let mut shell = Shell::new("gpui-note-editor-parity", Seed::Campaign);
@@ -8003,60 +8102,64 @@ fn opening_a_block_moves_nothing_else() {
                 {
                     continue;
                 }
-                let at = segment.text.start;
-                if from > 0 {
-                    // From the note's top: the block is not placed when it opens.
-                    let note = pair.note.clone();
-                    shell.update(move |_, _, cx| {
-                        note.scroll(cx).set_offset(gpui::point(px(0.0), px(0.0)));
-                        cx.refresh_windows();
-                    });
-                    shell.settle();
-                    // Not in the band built for the view (a row with a Tab stop the keyboard
-                    // can reach is built where it lies).
-                    let near = crate::gui::kit::markdown::LAST_PLACED.with(|last| {
-                        last.borrow().as_ref().is_some_and(|placed| {
-                            let view = placed.visible.end - placed.visible.start;
-                            placed.rows.iter().any(|(_, source, top)| {
-                                *source == Some(at) && *top < placed.visible.end + view
+                // An item opens with its mark as source, and at its words with its mark drawn.
+                let opens = std::iter::once(segment.text.start)
+                    .chain(segment.mark.as_ref().map(|mark| mark.end));
+                for at in opens {
+                    if from > 0 {
+                        // From the note's top: the block is not placed when it opens.
+                        let note = pair.note.clone();
+                        shell.update(move |_, _, cx| {
+                            note.scroll(cx).set_offset(gpui::point(px(0.0), px(0.0)));
+                            cx.refresh_windows();
+                        });
+                        shell.settle();
+                        // Not in the band built for the view (a row with a Tab stop the keyboard
+                        // can reach is built where it lies).
+                        let near = crate::gui::kit::markdown::LAST_PLACED.with(|last| {
+                            last.borrow().as_ref().is_some_and(|placed| {
+                                let view = placed.visible.end - placed.visible.start;
+                                placed.rows.iter().any(|(_, source, top)| {
+                                    *source == Some(at) && *top < placed.visible.end + view
+                                })
                             })
-                        })
-                    });
-                    assert!(!near, "the block at {at} is near the view before it opens");
-                }
-                pair.reset(&mut shell, Which::Note, words, at..at, false);
-                // The next block's mark in the middle of the frame (where it was at rest, if nothing
-                // moved), so it can be measured.
-                if let Some((_, Some(y))) =
-                    rest.iter().find(|(mark_at, _)| *mark_at > segment.text.end)
-                {
-                    let (note, middle) =
-                        (pair.note.clone(), *y - f32::from(frame.size.height) / 2.0);
-                    shell.update(move |_, _, cx| {
-                        let scroll = note.scroll(cx);
-                        scroll.set_offset(gpui::point(px(0.0), px(-middle.max(0.0))));
-                        cx.refresh_windows();
-                    });
-                }
-                let open = place(&mut shell);
-                // The next block's mark must be measured with this one open.
-                let next = open
-                    .iter()
-                    .zip(&rest)
-                    .find(|((mark_at, _), _)| *mark_at > segment.text.end);
-                match next {
-                    Some(((mark_at, Some(open)), (_, Some(drawn)))) => {
-                        if (open - drawn).abs() > 1.0 {
-                            moved.push(format!(
+                        });
+                        assert!(!near, "the block at {at} is near the view before it opens");
+                    }
+                    pair.reset(&mut shell, Which::Note, words, at..at, false);
+                    // The next block's mark in the middle of the frame (where it was at rest, if nothing
+                    // moved), so it can be measured.
+                    if let Some((_, Some(y))) =
+                        rest.iter().find(|(mark_at, _)| *mark_at > segment.text.end)
+                    {
+                        let (note, middle) =
+                            (pair.note.clone(), *y - f32::from(frame.size.height) / 2.0);
+                        shell.update(move |_, _, cx| {
+                            let scroll = note.scroll(cx);
+                            scroll.set_offset(gpui::point(px(0.0), px(-middle.max(0.0))));
+                            cx.refresh_windows();
+                        });
+                    }
+                    let open = place(&mut shell);
+                    // The next block's mark must be measured with this one open.
+                    let next = open
+                        .iter()
+                        .zip(&rest)
+                        .find(|((mark_at, _), _)| *mark_at > segment.text.end);
+                    match next {
+                        Some(((mark_at, Some(open)), (_, Some(drawn)))) => {
+                            if (open - drawn).abs() > 1.0 {
+                                moved.push(format!(
                             "at {width} px, with {:?} open, the block at {mark_at} moved from {drawn} to {open}",
                             &words[segment.text.clone()]
                         ));
+                            }
                         }
+                        _ => moved.push(format!(
+                            "at {width} px, with {:?} open, the next block was not measured",
+                            &words[segment.text.clone()]
+                        )),
                     }
-                    _ => moved.push(format!(
-                        "at {width} px, with {:?} open, the next block was not measured",
-                        &words[segment.text.clone()]
-                    )),
                 }
             }
         }
@@ -8068,11 +8171,19 @@ fn opening_a_block_moves_nothing_else() {
         moved.join("\n")
     );
     // F1: the fixture's paragraph with no markup breaks at the same words open and drawn, at
-    // every width of the sweep (a short note holds it, so it is in view at every width).
+    // every width of the sweep (a short note holds it, so it is in view at every width). So
+    // does a nested list item opened at its words, whose words also start where they are drawn:
+    // its mark stays drawn in its column.
     let start = NOTE.find("A long paragraph").expect("the paragraph");
     let end = NOTE.find("Short line.").expect("its second line") + "Short line.".len();
-    let words = format!("# Wrap\n\n{}\n\nAfter.\n", &NOTE[start..end]);
-    let segment = "# Wrap\n\n".len()..words.find("\n\nAfter").expect("the end");
+    let item = "An item that keeps going so that it wraps over several rows: the ferry, the \
+                mill, the old watchtower, the three standing stones and the inn by the ford.";
+    let words = format!(
+        "# Wrap\n\n{}\n\n- Ford\n  - [ ] {item}\n\nAfter.\n",
+        &NOTE[start..end]
+    );
+    let segment = "# Wrap\n\n".len()..words.find("\n\n- Ford").expect("the end");
+    let item_at = words.find(item).expect("the item");
     let pair = show(&mut shell, &words);
     let mut differ = Vec::new();
     for width in sweep_widths() {
@@ -8080,6 +8191,28 @@ fn opening_a_block_moves_nothing_else() {
         shell.update(|_, _, cx| cx.notify());
         if let Err(error) = wrap_breaks(&mut shell, &pair.note, &words, segment.clone(), "A long") {
             differ.push(format!("at {width} px: {error}"));
+        }
+        let item_words = item_at..item_at + item.len();
+        if let Err(error) = wrap_breaks(&mut shell, &pair.note, &words, item_words, "An item") {
+            differ.push(format!("at {width} px, the item: {error}"));
+        }
+        // wrap_breaks left the item open at its words: its first letter where it was drawn.
+        let note = pair.note.clone();
+        let open = shell.update(move |_, _, cx| note.bounds_at(item_at, cx));
+        let note = pair.note.clone();
+        shell.update(move |_, window, cx| note.set_caret(0, window, cx));
+        let drawn = shell
+            .texts()
+            .into_iter()
+            .find(|(text, _)| text.starts_with("An item"))
+            .map(|(_, bounds)| bounds);
+        match (open, drawn) {
+            (Some(open), Some(drawn))
+                if (open.left() - drawn.left()).abs() <= px(1.0)
+                    && (open.top() - drawn.top()).abs() <= px(1.0) => {}
+            (open, drawn) => differ.push(format!(
+                "at {width} px, the open item's words start at {open:?}, drawn at {drawn:?}"
+            )),
         }
     }
     NOTE_WIDTH.with(|kept| kept.set(520.0));
@@ -8404,6 +8537,7 @@ fn tint_oracle(
             bool,
         )],
     ),
+    marks: &[(gpui::Bounds<gpui::Pixels>, usize)],
     range: &Range<usize>,
 ) -> Vec<(f32, f32, Option<f32>, f32, bool)> {
     let mut boxes = Vec::new();
@@ -8415,9 +8549,6 @@ fn tint_oracle(
         let line = line_around(words, first);
         let text = &words[line.clone()];
         let lone = row.stops.len() == 1;
-        let list_item = ["- [ ] ", "- [x] ", "  - "]
-            .iter()
-            .any(|lead| text.starts_with(lead));
         let x = f32::from(row.stops[0].1);
         let whole = |bytes: Range<usize>, boxes: &mut Vec<_>| {
             if meets(bytes) {
@@ -8428,11 +8559,6 @@ fn tint_oracle(
             () if lone && (text.trim().is_empty() || text.starts_with("<!--")) => {
                 if line.end < words.len() && holds(line.end) {
                     boxes.push((top, x, Some(x), height, true));
-                }
-            }
-            () if lone && list_item && first == line.start => {
-                if holds(first) {
-                    boxes.push((top, x, None, height, false));
                 }
             }
             () if lone && text.starts_with('|') => {
@@ -8450,6 +8576,26 @@ fn tint_oracle(
             }
             // Words: from the caret places below.
             () => {}
+        }
+    }
+    // A list item's mark (no stop of its own: its row's first stop is its words' start) is
+    // tinted whole when the range holds its line's start.
+    for (bounds, start) in marks {
+        let text = &words[line_around(words, *start)];
+        assert!(
+            ["- [ ] ", "- [x] ", "  - "]
+                .iter()
+                .any(|lead| text.starts_with(lead)),
+            "a mark is drawn at a list item's line start: {start}"
+        );
+        if holds(*start) {
+            boxes.push((
+                f32::from(bounds.top()),
+                f32::from(bounds.left()),
+                None,
+                f32::from(bounds.size.height),
+                false,
+            ));
         }
     }
     // Words: each drawn character between two caret places is tinted when the range holds its
@@ -8496,8 +8642,9 @@ fn tint_oracle(
 /// Issue 983, part 1: the Reader paints a source range on its drawn rows. For each kind of
 /// block of a mixed note (and ranges whose ends lie in hidden markup), and for seeded random
 /// ranges, the boxes the paint's function gives (`NoteHandle::tint`) are the oracle's, worked
-/// out from the drawn rows' caret stops (`tint_oracle`), row by row: the same tops, lefts,
-/// rights and heights; a line break's cell is one space wide, the same on every prose row.
+/// out from the drawn rows' caret stops and the items' marks (`tint_oracle`), row by row: the
+/// same tops, lefts, rights and heights; a line break's cell is one space wide, the same on
+/// every prose row.
 #[test]
 fn a_selection_is_tinted_on_the_drawn_rows() {
     let mut shell = Shell::new("gpui-note-editor-tint", Seed::Campaign);
@@ -8538,9 +8685,15 @@ fn a_selection_is_tinted_on_the_drawn_rows() {
     // asked about.
     // The drawn rows and the words' caret places: the layout stays while the ranges are asked
     // about.
-    let (rows, carets) = {
+    let (rows, carets, marks) = {
         let note = note.clone();
-        shell.update(move |_, _, cx| (note.drawn_rows(cx), note.drawn_carets(cx)))
+        shell.update(move |_, _, cx| {
+            (
+                note.drawn_rows(cx),
+                note.drawn_carets(cx),
+                note.drawn_marks(cx),
+            )
+        })
     };
     assert!(
         rows.len() > 30,
@@ -8554,7 +8707,7 @@ fn a_selection_is_tinted_on_the_drawn_rows() {
             let (note, words, range) = (note.clone(), words.clone(), range.clone());
             shell.update(move |_, window, cx| note.tint(&words, range, window, cx))
         };
-        let want = tint_oracle(&words, (&rows, &carets), &range);
+        let want = tint_oracle(&words, (&rows, &carets), &marks, &range);
         let mut got: Vec<_> = tint.iter().collect();
         got.sort_by(|a, b| {
             f32::from(a.top())

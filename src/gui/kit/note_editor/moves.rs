@@ -1817,13 +1817,20 @@ impl NoteState {
             }
             Key::Edge(edge) => {
                 self.dm(window, cx, |model, _, _| {
+                    if edge.reach == Reach::Line && model.widen_by_mark() {
+                        return;
+                    }
                     if at_edge(model, edge) {
                         match edge.reach {
                             Reach::Words => model.widen_to_words(edge.toward),
-                            Reach::Segment => model.widen(edge.toward),
+                            Reach::Segment | Reach::Line => model.widen(edge.toward),
                         };
                     }
                 });
+                false
+            }
+            Key::LineStart => {
+                self.dm(window, cx, |model, _, _| model.widen_by_mark());
                 false
             }
             Key::Vertical(toward, shift) => self.vertical(toward, shift, window, cx),
@@ -2071,7 +2078,11 @@ impl NoteState {
                                     .max(beside.text.start)
                             }
                             (_, true) => beside.text.end,
-                            (_, false) => beside.text.start,
+                            // A list item's mark stays drawn: its stop is its words' start.
+                            (_, false) => beside
+                                .mark
+                                .as_ref()
+                                .map_or(beside.text.start, |mark| mark.end),
                         });
                         (model.byte(at), None)
                     }
@@ -2399,7 +2410,7 @@ fn at_edge(model: &NoteModel, edge: Edge) -> bool {
         Toward::End => slice(view.text, head..view.text.len()),
     };
     let at = match edge.reach {
-        Reach::Segment => beyond.is_empty(),
+        Reach::Segment | Reach::Line => beyond.is_empty(),
         Reach::Words => beyond.trim().is_empty(),
     };
     match edge.test {
@@ -2707,6 +2718,9 @@ enum Reach {
     Segment,
     /// Past blank runs to the next words (a word move or delete).
     Words,
+    /// The line's start: the seat's item mark first (`NoteModel::widen_by_mark`), then the
+    /// next segment (a delete to the line's start).
+    Line,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -2722,8 +2736,13 @@ pub(super) enum Key {
     /// The text area acts on it, after the move ended a composition and took the view.
     Native,
     /// A character or word key: at the seat's edge the seat widens by the next segment first,
-    /// and the text area acts on it.
+    /// and the text area acts on it. At the words' start of an item whose mark the seat does
+    /// not show, it widens by the mark first (`NoteModel::widen`): the key acts on the mark as
+    /// the plain editor's does, and the mark shows while the selection is in it.
     Edge(Edge),
+    /// Home or Shift+Home: the line's start, an item's mark too, as in the plain editor: the
+    /// seat takes the mark it does not show first (`NoteModel::widen_by_mark`).
+    LineStart,
     /// Up or Down (Shift: the head moves): Splat's own (`NoteState::vertical`).
     Vertical(Toward, bool),
     /// Undo (`true`) or Redo: the model's.
@@ -2781,7 +2800,7 @@ fn take<A: Action>(frame: Div, state: &Entity<NoteState>, key: Key) -> Div {
 /// The note's keys: every key the note handles, each to its move. Each goes through the DM's
 /// move (`Note::dm`), so a composition ends and the model takes the view before any key acts.
 pub(super) fn keys(frame: Div, state: &Entity<NoteState>) -> Div {
-    use Reach::{Segment, Words};
+    use Reach::{Line, Segment, Words};
     use Test::{Caret, Head};
     use Toward::{End, Start};
     use gpui_base::actions as base;
@@ -2791,7 +2810,7 @@ pub(super) fn keys(frame: Div, state: &Entity<NoteState>) -> Div {
     let frame = take::<base::SelectRight>(frame, state, edge(End, Head, Segment));
     let frame = take::<library::Backspace>(frame, state, edge(Start, Caret, Segment));
     let frame = take::<library::Delete>(frame, state, edge(End, Caret, Segment));
-    let frame = take::<library::DeleteToBeginningOfLine>(frame, state, edge(Start, Caret, Segment));
+    let frame = take::<library::DeleteToBeginningOfLine>(frame, state, edge(Start, Caret, Line));
     let frame = take::<library::DeleteToEndOfLine>(frame, state, edge(End, Caret, Segment));
     let frame = take::<library::MoveToPreviousWord>(frame, state, edge(Start, Head, Words));
     let frame = take::<library::MoveToNextWord>(frame, state, edge(End, Head, Words));
@@ -2803,11 +2822,11 @@ pub(super) fn keys(frame: Div, state: &Entity<NoteState>) -> Div {
     let frame = take::<library::MoveDown>(frame, state, Key::Vertical(End, false));
     let frame = take::<base::SelectUp>(frame, state, Key::Vertical(Start, true));
     let frame = take::<base::SelectDown>(frame, state, Key::Vertical(End, true));
-    let frame = take::<library::MoveHome>(frame, state, Key::Native);
+    let frame = take::<library::MoveHome>(frame, state, Key::LineStart);
     let frame = take::<library::MoveEnd>(frame, state, Key::Native);
-    let frame = take::<library::MoveToStartOfLine>(frame, state, Key::Native);
+    let frame = take::<library::MoveToStartOfLine>(frame, state, Key::LineStart);
     let frame = take::<library::MoveToEndOfLine>(frame, state, Key::Native);
-    let frame = take::<library::SelectToStartOfLine>(frame, state, Key::Native);
+    let frame = take::<library::SelectToStartOfLine>(frame, state, Key::LineStart);
     let frame = take::<library::SelectToEndOfLine>(frame, state, Key::Native);
     let frame = take::<library::Copy>(frame, state, Key::Native);
     let frame = take::<library::Cut>(frame, state, Key::Native);
@@ -3120,6 +3139,12 @@ impl NoteHandle {
     #[cfg(test)]
     pub(crate) fn drawn_rows(&self, cx: &App) -> Vec<DrawnRow> {
         self.0.read(cx).probe.rows()
+    }
+
+    /// The list items' drawn marks in the last layout, each with its line's start, for tests.
+    #[cfg(test)]
+    pub(crate) fn drawn_marks(&self, cx: &App) -> Vec<(gpui::Bounds<Pixels>, usize)> {
+        self.0.read(cx).probe.marks()
     }
 
     /// The boxes the Reader paints to show `range` of `words` selected, from the last layout

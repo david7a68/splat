@@ -107,6 +107,33 @@ pub(crate) fn style(text: &str) -> SourceStyle {
     SourceStyle { decorations, rules }
 }
 
+/// The decorations of `text` read after `lead` on its first line (an open list item's mark and
+/// quote marks, which the seat does not hold): the styles `text` has in its place in the note,
+/// with ranges and rules in `text`'s own bytes.
+pub(crate) fn style_after(lead: &str, text: &str) -> SourceStyle {
+    if lead.is_empty() {
+        return style(text);
+    }
+    let shift = lead.len();
+    let whole = style(&format!("{lead}{text}"));
+    let decorations = whole
+        .decorations
+        .into_iter()
+        .filter(|decoration| decoration.range.end > shift)
+        .map(|decoration| {
+            let range = decoration.range.start.max(shift) - shift..decoration.range.end - shift;
+            TextDecoration::new(range, decoration.style)
+        })
+        .collect();
+    let rules = whole
+        .rules
+        .into_iter()
+        .filter(|rule| *rule >= shift)
+        .map(|rule| rule - shift)
+        .collect();
+    SourceStyle { decorations, rules }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -160,6 +187,16 @@ mod tests {
         );
         // One rule, under `## Tonight` (a title has none, as in the Reader).
         assert_eq!(style.rules, vec![text.find("\n\nThe").unwrap()]);
+        // Words read after the start of their line (an open quoted item's `> - `) keep the
+        // quote's face, and a text that alone reads as a heading over a rule (`Raven\n- `)
+        // has no rule after an item's mark.
+        let quoted = "Quoted words";
+        assert_eq!(
+            look_at(&style_after("> - ", quoted), quoted, "words").font_style,
+            Some(Type::ProseItalic.style()),
+            "an item's words in a quote are italic"
+        );
+        assert!(style_after("- ", "Raven\n- ").rules.is_empty());
     }
 }
 

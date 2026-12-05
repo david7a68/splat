@@ -20,6 +20,14 @@
 //! the parse decides, not the characters). Lines that start nothing join the
 //! segment before them.
 //!
+//! A list item keeps its mark while it is open: the Reader draws the mark (a bullet, a number, a
+//! task's box) in its own column, and the seat starts at the item's words (`Segment::mark`), so
+//! the words stay where the Reader draws them. The seat shows the mark as source only while the
+//! selection reaches into it: a key at the words' start widens the seat by the mark first
+//! (`widened`), and so does a key that acts from the line's start (`NoteModel::widen_by_mark`),
+//! so Left there, Backspace, Home and the rest act on the mark's bytes as in a plain text area,
+//! and the mark shows while the caret is in it.
+//!
 //! Line endings are not words: every way words enter the model (`NoteModel::new`,
 //! `NoteModel::follow`, and what `NoteModel::take_view` takes from the text area, a paste with
 //! them too) turns `\r\n` and a lone `\r` into `\n` ([`normalise_line_endings`]), so the
@@ -299,6 +307,23 @@ pub type Managed = fn(&str) -> Option<String>;
 pub struct Segment {
     pub text: Range<usize>,
     pub kind: BlockKind,
+    /// A list item's mark: from its marker (`-`, `1.`) to its words, the spaces after the marker
+    /// and a task's box among them. The Reader draws it in its own column, so an open seat of
+    /// the item starts at its words while the selection does not reach into it (`derived`).
+    /// `None` for every other segment, and for an item with no words after a space on its
+    /// first line (`-` alone, `- # heading`, `- > quote`, `- \*escaped`): it opens as source.
+    pub mark: Option<Range<usize>>,
+}
+
+impl Segment {
+    /// Where an open seat of it starts when the selection starts at `at`: at its words when it
+    /// has a mark and `at` is not in the mark, else at its first byte.
+    fn seat_start(&self, at: usize) -> usize {
+        match &self.mark {
+            Some(mark) if at >= mark.end => mark.end,
+            Some(_) | None => self.text.start,
+        }
+    }
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -341,6 +366,43 @@ struct Split {
     tasks: Vec<usize>,
 }
 
+/// The mark of the list item whose marker is at byte `marker` (`Segment::mark`), from the first
+/// event in the item after its task box (`first`, at bytes `at`): its words start on the
+/// marker's line, after a space or a tab, so no byte but the mark's lies before them, and only
+/// indentation and quote marks lie before the marker (a second item on the line has none).
+fn item_mark(
+    source: &str,
+    marker: usize,
+    first: &Event<'_>,
+    at: &Range<usize>,
+) -> Option<Range<usize>> {
+    use pulldown_cmark::TagEnd;
+    let line_end = source[marker..]
+        .find('\n')
+        .map_or(source.len(), |newline| marker + newline);
+    let words = match first {
+        // An empty item: its words would start at its line's end.
+        Event::End(TagEnd::Item) => line_end,
+        Event::Start(
+            Tag::Paragraph | Tag::Emphasis | Tag::Strong | Tag::Strikethrough | Tag::Link { .. },
+        )
+        | Event::Text(_)
+        | Event::Code(_)
+        | Event::InlineHtml(_)
+        | Event::InlineMath(_)
+        | Event::FootnoteReference(_) => at.start,
+        _ => return None,
+    };
+    let line_start = source[..marker]
+        .rfind('\n')
+        .map_or(0, |newline| newline + 1);
+    let alone = source[line_start..marker]
+        .chars()
+        .all(|c| matches!(c, ' ' | '\t' | '>'));
+    (alone && marker < words && words <= line_end && source[..words].ends_with([' ', '\t']))
+        .then_some(marker..words)
+}
+
 fn split(source: &str, managed: Option<Managed>) -> Split {
     #[cfg(any(test, feature = "test-support"))]
     SPLITS.with(|splits| splits.set(splits.get() + 1));
@@ -355,9 +417,22 @@ fn split(source: &str, managed: Option<Managed>) -> Split {
     let mut skip_to = 0;
     // How deep in block quotes the event is: only a top-level block can be managed.
     let mut depth = 0_usize;
+    // The items' marks, in source order, and the item whose first event decides its mark: its
+    // marker's byte.
+    let mut marks: Vec<Range<usize>> = Vec::new();
+    let mut item: Option<usize> = None;
     for (event, range) in parse(source) {
         if range.start < skip_to {
             continue;
+        }
+        if let Some(marker) = item
+            && !matches!(event, Event::TaskListMarker(_))
+        {
+            item = None;
+            marks.extend(item_mark(source, marker, &event, &range));
+        }
+        if matches!(event, Event::Start(Tag::Item)) {
+            item = Some(range.start);
         }
         let top = depth == 0;
         match event {
@@ -490,13 +565,27 @@ fn split(source: &str, managed: Option<Managed>) -> Split {
         starts.push(0, BlockKind::Paragraph);
     }
     let Starts(starts) = starts;
+    // Each item segment takes the mark on its first line: marks come in source order.
+    let mut marks = marks.into_iter().peekable();
     let segments = starts
         .iter()
         .enumerate()
-        .map(|(n, (start, kind))| Segment {
+        .map(|(n, (start, kind))| {
             // The next segment starts after a line ending, the separator, in no segment's text.
-            text: *start..starts.get(n + 1).map_or(source.len(), |next| next.0 - 1),
-            kind: *kind,
+            let text = *start..starts.get(n + 1).map_or(source.len(), |next| next.0 - 1);
+            while marks.next_if(|mark| mark.start < text.start).is_some() {}
+            let first_line = source[text.clone()]
+                .find('\n')
+                .map_or(text.end, |newline| text.start + newline);
+            let mark = match kind {
+                BlockKind::Item => marks.next_if(|mark| mark.end <= first_line),
+                _ => None,
+            };
+            Segment {
+                text,
+                kind: *kind,
+                mark,
+            }
         })
         .collect();
     Split { segments, tasks }
@@ -532,11 +621,12 @@ fn owner(segments: &[Segment], at: usize) -> usize {
         .saturating_sub(1)
 }
 
-/// The seat of a selection: the bytes of the segments it touches.
+/// The seat of a selection: the bytes of the segments it touches, from the first one's words
+/// when it is a list item and the selection does not reach into its mark (`Segment::mark`).
 fn derived(segments: &[Segment], selection: Selection) -> Seat {
     let range = selection.range();
     Seat {
-        start: NoteByte(segments[owner(segments, range.start)].text.start),
+        start: NoteByte(segments[owner(segments, range.start)].seat_start(range.start)),
         end: NoteByte(segments[owner(segments, range.end)].text.end),
     }
 }
@@ -547,7 +637,8 @@ pub fn seat(source: &str, selection: Selection) -> Seat {
 }
 
 /// The seat with the next segment toward `toward`, if one lies there (not outside the window's
-/// segments, `window`: the indices of its first and last).
+/// segments, `window`: the indices of its first and last). Toward the start, a seat that does
+/// not show its first item's mark takes that mark first.
 fn widened(
     segments: &[Segment],
     seat: Seat,
@@ -557,6 +648,12 @@ fn widened(
     match toward {
         Toward::Start => {
             let first = owner(segments, seat.start.0);
+            if segments[first].text.start < seat.start.0 {
+                return Some(Seat {
+                    start: NoteByte(segments[first].text.start),
+                    ..seat
+                });
+            }
             (first > window.0 && segments[first].text.start == seat.start.0).then(|| Seat {
                 start: NoteByte(segments[first - 1].text.start),
                 ..seat
@@ -1035,11 +1132,17 @@ impl NoteModel {
         &self.segments
     }
 
-    /// The kind of block the seat is, when it is exactly one segment.
+    /// The kind of block the seat is, when it is exactly one segment (an item's from its
+    /// words, or with its mark).
     pub fn seat_kind(&self) -> Option<BlockKind> {
         let seat = self.seat()?;
         let segment = &self.segments[owner(&self.segments, seat.start.0)];
-        (segment.text == seat.range()).then_some(segment.kind)
+        let starts = seat.start.0 == segment.text.start
+            || segment
+                .mark
+                .as_ref()
+                .is_some_and(|mark| mark.end == seat.start.0);
+        (starts && segment.text.end == seat.end.0).then_some(segment.kind)
     }
 
     /// What the view must show, once open.
@@ -1587,6 +1690,18 @@ impl NoteModel {
         };
         self.go(ModeMove::Place(after));
         Some(edit)
+    }
+
+    /// The seat takes its first item's mark when it starts at the item's words, so a key that
+    /// acts from the line's start (Home, a delete to the line's start) reaches the mark, as in
+    /// a plain text area. False when the seat starts at its first segment's start (or nothing
+    /// is open).
+    pub fn widen_by_mark(&mut self) -> bool {
+        let Some(seat) = self.seat() else {
+            return false;
+        };
+        let segment = &self.segments[owner(&self.segments, seat.start.0)];
+        segment.text.start < seat.start.0 && self.widen(Toward::Start)
     }
 
     /// Widen the seat by the next segment toward `toward`. False when none lies there (or
