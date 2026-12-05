@@ -1607,11 +1607,7 @@ impl design::results::Owner for PlanLineOwner {
 
 impl design::results::Kept for PlannedLine {
     type Owner = PlanLineOwner;
-    const ENDS: design::results::Ends = design::results::Ends {
-        owner_changed: design::results::OwnerChanged::Ends,
-        disk_changed: design::results::DiskChanged::Checked,
-        press: design::results::Press::Undo,
-    };
+    const ENDS: design::results::Ends = design::results::Ends::UNDO_WHILE_FILES_MATCH;
     fn owner(&self) -> PlanLineOwner {
         PlanLineOwner {
             campaign: self.campaign,
@@ -1971,13 +1967,9 @@ struct RewardsMark(RewardsOwner);
 
 impl design::results::Kept for RewardsMark {
     type Owner = RewardsOwner;
-    const ENDS: design::results::Ends = design::results::Ends {
-        // Its block no longer stands as the act left it, or its Undo was done (`Rewards::see`).
-        owner_changed: design::results::OwnerChanged::Ends,
-        // The note's own words end it, when the draft reads them.
-        disk_changed: design::results::DiskChanged::Stays,
-        press: design::results::Press::Undo,
-    };
+    // Its block no longer stands as the act left it, or its Undo was done (`Rewards::see`).
+    // The note's own words end it, when the draft reads them.
+    const ENDS: design::results::Ends = design::results::Ends::UNDO_UNTIL_OWNER_CHANGE;
     fn owner(&self) -> RewardsOwner {
         self.0.clone()
     }
@@ -4158,16 +4150,13 @@ mod tests {
 
     fn legacy_plan_run(name: &str) -> crate::encounter_run::SavedRunInfo {
         crate::encounter_run::SavedRunInfo {
-            path: PathBuf::from("legacy.json"),
             id: Some(Uuid::new_v4()),
-            source: None,
-            encounter: name.into(),
             label: "Round 2".into(),
-            standing: crate::encounter_run::Standing::Unfinished,
-            setup: false,
-            saved_at: None,
-            unsent: vec![],
-            seen: None,
+            ..crate::encounter_run::SavedRunInfo::fixture(
+                "legacy.json",
+                name,
+                crate::encounter_run::Standing::Unfinished,
+            )
         }
     }
 
@@ -4745,16 +4734,13 @@ mod tests {
             let path = folder.path().join("run.json");
             fs::write(&path, "{}").unwrap();
             let info = crate::encounter_run::SavedRunInfo {
-                path,
                 id,
-                source: None,
-                encounter: "Bridge Ambush".into(),
-                label: String::new(),
-                standing: crate::encounter_run::Standing::Unfinished,
-                setup: false,
-                saved_at: None,
-                unsent: Vec::new(),
                 seen: Some(splat_campaign::file_batch::Print::of(b"{}")),
+                ..crate::encounter_run::SavedRunInfo::fixture(
+                    path,
+                    "Bridge Ambush",
+                    crate::encounter_run::Standing::Unfinished,
+                )
             };
             let deleted = crate::encounter_run::DeletedRun::delete(&info).unwrap();
             sessions.record_deleted_run(book, deleted, id);
@@ -5851,16 +5837,9 @@ mod tests {
         book.events_mut()[0].title = "Bridge".into();
         book.events_mut()[0].run = Some(run);
         let saved = SavedRunInfo {
-            path: PathBuf::from("bridge-run.json"),
             id: Some(run),
-            source: None,
-            encounter: "Bridge".into(),
             label: "Round 2".into(),
-            standing: Standing::Unfinished,
-            setup: false,
-            saved_at: None,
-            unsent: Vec::new(),
-            seen: None,
+            ..SavedRunInfo::fixture("bridge-run.json", "Bridge", Standing::Unfinished)
         };
         let mut page = Sessions {
             selected: Some(session),
@@ -5981,16 +5960,14 @@ mod tests {
         book.events_mut()[0].result = "Round 2".into();
         book.events_mut()[0].run = Some(run);
         let saved = SavedRunInfo {
-            path: PathBuf::from("source-deleted/run.json"),
             id: Some(run),
-            source: None,
-            encounter: "Bridge Ambush".into(),
             label: "Round 2".into(),
-            standing: Standing::Unfinished,
-            setup: false,
-            saved_at: None,
             unsent: vec!["Kestrel".into()],
-            seen: None,
+            ..SavedRunInfo::fixture(
+                "source-deleted/run.json",
+                "Bridge Ambush",
+                Standing::Unfinished,
+            )
         };
         let mut other = saved.clone();
         other.id = Some(Uuid::new_v4());
@@ -6254,6 +6231,9 @@ mod tests {
         // byte, with the heading there, added, or right before the next heading, and on `\r\n`.
         // An Add whose write failed and whose retry wrote it has an Undo that works too.
         let settings = crate::processing::settings::ProcessingSettings::default();
+        let add_rewards = |page: &mut Sessions, book: &mut Book, event: &str, run| {
+            page.do_rewards_act((RewardsAct::Add(event.to_owned(), run), None), book, &plan);
+        };
         let press_of = |page: &mut Sessions, book: &mut Book, fight: &str| {
             page.gv_plan_footer(&settings, book, &plan, None, false)
                 .iter()
@@ -6269,11 +6249,7 @@ mod tests {
         fs::write(&note.path, &before_probe).unwrap();
         page.draft = Some(Draft::open(&note.path, note.id).unwrap());
         page.rewards = Rewards::default();
-        page.do_rewards_act(
-            (RewardsAct::Add(a.clone(), bridge.id), None),
-            &mut book,
-            &plan,
-        );
+        add_rewards(&mut page, &mut book, &a, bridge.id);
         let after_a = read();
         let draft = page.draft.as_mut().unwrap();
         draft.body.own(|body| body.push_str("Reed."));
@@ -6282,11 +6258,7 @@ mod tests {
         draft.edited();
         assert_eq!(read(), after_a);
         assert_eq!(draft.text(), after_a);
-        page.do_rewards_act(
-            (RewardsAct::Add(b.clone(), shrine.id), None),
-            &mut book,
-            &plan,
-        );
+        add_rewards(&mut page, &mut book, &b, shrine.id);
         let undo = press_of(&mut page, &mut book, "Bridge").unwrap();
         page.gv_plan_press(undo, &mut book, &plan);
         let now = read();
@@ -6310,11 +6282,7 @@ mod tests {
             if fail_add {
                 page.draft.as_mut().unwrap().failing_write = Some(28);
             }
-            page.do_rewards_act(
-                (RewardsAct::Add(a.clone(), bridge.id), None),
-                &mut book,
-                &plan,
-            );
+            add_rewards(&mut page, &mut book, &a, bridge.id);
             if fail_add {
                 let draft = page.draft.as_mut().unwrap();
                 assert!(draft.unsaved());
@@ -6322,11 +6290,7 @@ mod tests {
                 draft.save();
                 assert!(!draft.unsaved());
             } else {
-                page.do_rewards_act(
-                    (RewardsAct::Add(b.clone(), shrine.id), None),
-                    &mut book,
-                    &plan,
-                );
+                add_rewards(&mut page, &mut book, &b, shrine.id);
             }
             assert!(read().contains(&block_a));
             let order = match (fail_add, reverse) {
@@ -6354,11 +6318,7 @@ mod tests {
             &format!("Following [[Timeline#^{b}|Slate ridge]].\n\n## What happened"),
         );
         fs::write(&note.path, &link_before).unwrap();
-        page.do_rewards_act(
-            (RewardsAct::Add(a.clone(), bridge.id), None),
-            &mut book,
-            &plan,
-        );
+        add_rewards(&mut page, &mut book, &a, bridge.id);
         let draft = page.draft.as_ref().unwrap().clone();
         let linked = draft.body.as_str().replace("Slate ridge", "Drift ridge");
         page.update_event_link_notes(vec![(draft, linked)]);
@@ -6382,16 +6342,8 @@ mod tests {
         );
         // A blank line typed and saved between the blocks ends both Undos.
         fs::write(&note.path, &before_probe).unwrap();
-        page.do_rewards_act(
-            (RewardsAct::Add(a.clone(), bridge.id), None),
-            &mut book,
-            &plan,
-        );
-        page.do_rewards_act(
-            (RewardsAct::Add(b.clone(), shrine.id), None),
-            &mut book,
-            &plan,
-        );
+        add_rewards(&mut page, &mut book, &a, bridge.id);
+        add_rewards(&mut page, &mut book, &b, shrine.id);
         let both = read();
         assert!(both.contains(&format!("{block_a}{block_b}")));
         let spaced = both.replace(&block_b, &format!("\n{block_b}"));
@@ -6421,17 +6373,9 @@ mod tests {
             (false, false, true),
         ] {
             fs::write(&note.path, if followed { &before_probe } else { &original }).unwrap();
-            page.do_rewards_act(
-                (RewardsAct::Add(a.clone(), bridge.id), None),
-                &mut book,
-                &plan,
-            );
+            add_rewards(&mut page, &mut book, &a, bridge.id);
             if typed {
-                page.do_rewards_act(
-                    (RewardsAct::Add(b.clone(), shrine.id), None),
-                    &mut book,
-                    &plan,
-                );
+                add_rewards(&mut page, &mut book, &b, shrine.id);
             }
             let settings = crate::processing::settings::ProcessingSettings::default();
             let footer = page.gv_plan_footer(&settings, &mut book, &plan, None, false);
@@ -6499,11 +6443,7 @@ mod tests {
         // An edit on disk a moment before is in the words that the act changes.
         let outside = read().replace("## What happened\n", "## What happened\n\nThe ford held.\n");
         fs::write(&note.path, &outside).unwrap();
-        page.do_rewards_act(
-            (RewardsAct::Add(a.clone(), bridge.id), None),
-            &mut book,
-            &plan,
-        );
+        add_rewards(&mut page, &mut book, &a, bridge.id);
         let with_a = outside.replace(
             "## Loot and rewards\n\n",
             &format!("## Loot and rewards\n\n{block_a}\n"),
@@ -6533,11 +6473,7 @@ mod tests {
                 "the history has steps before the act"
             );
         }
-        page.do_rewards_act(
-            (RewardsAct::Add(b.clone(), shrine.id), None),
-            &mut book,
-            &plan,
-        );
+        add_rewards(&mut page, &mut book, &b, shrine.id);
         assert_eq!(
             page.draft.as_ref().map(|draft| draft.body.steps()),
             Some((0, 0)),
@@ -6576,11 +6512,7 @@ mod tests {
         // changes no words: only the request itself can end the jump.)
         page.focus_notes = true;
         let _ = page.gv_take_focus();
-        page.do_rewards_act(
-            (RewardsAct::Add(a.clone(), bridge.id), None),
-            &mut book,
-            &plan,
-        );
+        add_rewards(&mut page, &mut book, &a, bridge.id);
         let revision = page.draft.as_ref().map(Draft::revision);
         page.focus_notes = true;
         let _ = page.gv_take_focus();

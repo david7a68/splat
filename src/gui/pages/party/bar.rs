@@ -186,7 +186,7 @@ pub(super) fn render(
             .track_focus(&focus)
             .focus_visible(|s| s.border_color(c.focus))
             .aria_label(format!("{count}: {words}"))
-            .child(kit::text(Type::Small, c.muted, count.clone()))
+            .child(kit::secondary_text(count.clone()))
             .with_tooltip(lines.join("\n"))
             .when(focus.is_focused(window), |more| {
                 // Under the count, its right edge at the count's: the count ends the items, so

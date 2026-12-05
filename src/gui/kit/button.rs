@@ -134,6 +134,23 @@ impl Button {
         Self::new(Kind::Secondary, id, label)
     }
 
+    /// The main action when this view gives it that role, otherwise a secondary action.
+    pub fn primary_when(
+        primary: bool,
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+    ) -> Self {
+        Self::new(
+            if primary {
+                Kind::Primary
+            } else {
+                Kind::Secondary
+            },
+            id,
+            label,
+        )
+    }
+
     /// A light action among words or in a row: no edge, `S` padding.
     pub fn quiet(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
         Self::new(Kind::Quiet, id, label)
@@ -229,9 +246,9 @@ impl Button {
         self
     }
 
-    click_handler!(
+    event_handler!(
         /// What a press does.
-        on_click
+        on_click(&gpui::ClickEvent)
     );
 
     /// Whether it is the view's one primary action (a dialog gives the keyboard to a safe one).
@@ -598,7 +615,7 @@ impl IconButton {
         self
     }
 
-    click_handler!(on_click);
+    event_handler!(on_click(&gpui::ClickEvent));
 }
 
 impl RenderOnce for IconButton {

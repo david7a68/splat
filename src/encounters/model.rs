@@ -249,17 +249,8 @@ impl Encounters {
                 .roster
                 .iter()
                 .map(|slot| {
-                    let definition = snapshot.and_then(|snapshot| {
-                        let id = snapshot
-                            .catalogue
-                            .resolve_ref(slot.creature.as_ref()?)
-                            .ok()?;
-                        snapshot
-                            .catalogue
-                            .entries
-                            .get(&id)
-                            .map(|entry| &entry.entry)
-                    });
+                    let definition =
+                        snapshot.and_then(|snapshot| slot.definition(&snapshot.catalogue));
                     roster_name(
                         slot,
                         definition,
@@ -922,6 +913,21 @@ pub struct ResultRow {
     pub unavailable: Option<String>,
 }
 
+impl ResultRow {
+    pub(super) fn of(creature: &Creature, in_roster: bool) -> Self {
+        Self {
+            id: creature.id,
+            party: creature.party,
+            name: creature.name.clone(),
+            detail: creature.detail.clone(),
+            hp_missing: creature.hp_missing,
+            source: creature.source.clone(),
+            in_roster,
+            unavailable: creature.unavailable.clone(),
+        }
+    }
+}
+
 /// A change to the roster from a row's menu.
 #[derive(Clone, Copy, Debug)]
 pub enum RosterAct {
@@ -1406,132 +1412,44 @@ impl Encounters {
 
     /// Add participants (`add_pane`), as data. The ranking is kept until its key changes.
     pub fn add_view(&mut self, filter: Filter) -> Option<AddView> {
-        if self.draft.is_none() && self.group_draft.is_some() {
-            return self.group_add_view(filter);
-        }
         let snapshot = self.snapshot.as_ref()?;
-        let draft = self.draft.as_mut()?;
-        let on_roster = |draft: &Draft, id: Uuid| {
-            draft
-                .setup
-                .roster
-                .iter()
-                .any(|slot| slot.creature.as_ref().is_some_and(|c| c.id == Some(id)))
-        };
-        let any_party = snapshot.creatures.iter().any(|c| c.party);
-        let missing = snapshot
-            .creatures
-            .iter()
-            .any(|c| c.party && !on_roster(draft, c.id));
-        let party = if !missing && any_party {
-            PartyButton::InRoster
-        } else {
-            PartyButton::Add {
-                blocked: (!any_party)
-                    .then_some("No saved party copies yet. Connect to D&D Beyond in Settings."),
+        let (party, adding_to, roster) = match &mut self.draft {
+            Some(draft) => {
+                let party = draft.party_button(&snapshot.creatures);
+                let has_groups = !draft.groups.is_empty();
+                let target = draft.target_group().map(|group| group.name());
+                let roster = target.is_none().then_some(&*draft);
+                (
+                    party,
+                    has_groups.then(|| target.unwrap_or_else(|| "the roster".into())),
+                    roster,
+                )
             }
+            None if self.group_draft.is_some() => (PartyButton::None, None, None),
+            None => return None,
         };
-        let adding_to = (!draft.groups.is_empty()).then(|| {
-            draft
-                .target_group()
-                .map_or_else(|| "the roster".to_owned(), |group| group.name())
-        });
-        let group = draft.target_group().is_some();
-        let list = snapshot.search_list(group);
-        let query = self.search.to_lowercase();
-        let key = SearchKey {
-            list: list.revision,
-            unlinked: list.unlinked,
-            query,
-            filter: filter.clone(),
-        };
-        let draft = self.draft.as_ref()?;
-        let roster = OnRoster::Slots(&draft.setup.roster);
-        let ranked = match self
-            .search_ranked
-            .as_ref()
-            .filter(|kept| kept.0.key == key && (group || roster.names(&kept.0.on_roster)))
-        {
-            Some(kept) => kept.clone(),
-            None => {
-                let already = |c: &Creature| !group && snapshot.already_on_roster(draft, c);
-                let on_roster = if group { Vec::new() } else { roster.to_vec() };
-                let ranked = SearchRanked::rank(key, list, &filter, &already, on_roster);
-                let rows = ranked
-                    .found
-                    .iter()
-                    .map(|&at| {
-                        let c = &list.creatures[at];
-                        ResultRow {
-                            id: c.id,
-                            party: c.party,
-                            name: c.name.clone(),
-                            detail: c.detail.clone(),
-                            hp_missing: c.hp_missing,
-                            source: c.source.clone(),
-                            in_roster: already(c),
-                            unavailable: c.unavailable.clone(),
-                        }
-                    })
-                    .collect();
-                let kept = (Arc::new(ranked), Arc::new(rows));
-                self.search_ranked = Some(kept.clone());
-                kept
-            }
-        };
-        Some(AddView {
-            party,
-            adding_to,
-            search: self.search.clone(),
-            filter,
-            close_names: ranked.0.as_typed == 0 && !ranked.0.found.is_empty(),
-            results: ranked.1,
-        })
-    }
-
-    /// Add creatures in the group editor: every creature no NPC links, none on a roster.
-    fn group_add_view(&mut self, filter: Filter) -> Option<AddView> {
-        let snapshot = self.snapshot.as_ref()?;
-        let list = snapshot.search_list(true);
+        let list = snapshot.search_list(roster.is_none());
         let key = SearchKey {
             list: list.revision,
             unlinked: list.unlinked,
             query: self.search.to_lowercase(),
             filter: filter.clone(),
         };
-        let ranked = match self.search_ranked.as_ref().filter(|kept| kept.0.key == key) {
-            Some(kept) => kept.clone(),
-            None => {
-                let ranked = SearchRanked::rank(key, list, &filter, &|_| false, Vec::new());
-                let rows = ranked
-                    .found
-                    .iter()
-                    .map(|&at| {
-                        let c = &list.creatures[at];
-                        ResultRow {
-                            id: c.id,
-                            party: c.party,
-                            name: c.name.clone(),
-                            detail: c.detail.clone(),
-                            hp_missing: c.hp_missing,
-                            source: c.source.clone(),
-                            in_roster: false,
-                            unavailable: c.unavailable.clone(),
-                        }
-                    })
-                    .collect();
-                let kept = (Arc::new(ranked), Arc::new(rows));
-                self.search_ranked = Some(kept.clone());
-                kept
-            }
-        };
+        if self.search_ranked.as_ref().is_none_or(|kept| {
+            kept.key != key
+                || roster
+                    .is_some_and(|draft| !draft.roster_ids().eq(kept.on_roster.iter().copied()))
+        }) {
+            self.search_ranked = Some(SearchRanked::rank(key, list, snapshot, roster));
+        }
+        let ranked = self.search_ranked.as_ref()?;
         Some(AddView {
-            party: PartyButton::None,
-            adding_to: None,
+            party,
+            adding_to,
             search: self.search.clone(),
             filter,
-            close_names: ranked.0.as_typed == 0 && !ranked.0.found.is_empty(),
-            results: ranked.1,
+            close_names: ranked.as_typed == 0 && !ranked.rows.is_empty(),
+            results: ranked.rows.clone(),
         })
     }
 

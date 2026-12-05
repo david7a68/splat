@@ -223,7 +223,7 @@ pub(super) fn matches(shown: &Shown<'_>, within: Range<usize>, query: &Needle) -
 
 #[cfg(test)]
 mod tests {
-    use super::super::parse::{Inputs, Mode, Source, prepare};
+    use super::super::parse::{Inputs, Source, prepare};
     use super::*;
     use crate::gui::kit::v_flex;
 
@@ -238,19 +238,11 @@ mod tests {
     ) -> Vec<String> {
         let prepared = prepare(
             markdown,
-            &Inputs {
-                mode: Mode::Reader,
-                index: None,
-                from: None,
-                art: &|_| None,
-                managed: None,
-                sections: None,
-                source: if written {
-                    Source::Written
-                } else {
-                    Source::Tracked
-                },
-            },
+            &Inputs::reader(if written {
+                Source::Written
+            } else {
+                Source::Tracked
+            }),
         );
         let shown = Shown {
             blocks: &prepared.blocks,
@@ -371,9 +363,7 @@ mod tests {
             shell.press("ctrl-a");
             shell.type_text(words);
             shell
-                .texts()
-                .into_iter()
-                .map(|(text, _)| text)
+                .visible_words()
                 .find(|text| text.contains(" of ") || text == "No matches")
         };
         assert_eq!(count(&mut shell, "A gate").as_deref(), Some("1 of 1"));

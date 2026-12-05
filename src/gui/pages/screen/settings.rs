@@ -482,7 +482,7 @@ pub(super) fn dialog(
         kit::Dialog::new("screen-settings", title).child(tiles::settings_form(root, window, cx)?)
     };
     if let Some(reason) = waits {
-        dialog = dialog.child(kit::text(Type::Small, colors().muted, reason));
+        dialog = dialog.child(kit::secondary_text(reason));
     }
     let discard = || {
         kit::Button::destructive("screen-settings-discard", "Discard")
@@ -567,21 +567,16 @@ fn section_choices(
 ) -> (AnyElement, Option<FocusHandle>) {
     let Some(note) = settings.offered(root) else {
         return (
-            kit::text(
-                Type::Small,
-                colors().muted,
-                "Choose a note in Section settings.",
-            )
-            .into_any_element(),
+            kit::secondary_text("Choose a note in Section settings.").into_any_element(),
             None,
         );
     };
-    let caption = kit::text(Type::Small, colors().muted, note.found);
+    let caption = kit::secondary_text(note.found);
     let Some(headings) = note.headings else {
         return (caption.into_any_element(), None);
     };
     if headings.is_empty() {
-        let words = kit::text(Type::Body, colors().text, "The note has no headings yet.");
+        let words = kit::body_text("The note has no headings yet.");
         return (div().child(caption).child(words).into_any_element(), None);
     }
     let Some(open) = current(root, owner, window, cx) else {
@@ -759,12 +754,8 @@ pub(super) fn due_dialog(
     let escape = close.clone();
     Some(
         kit::Dialog::new("screen-due-detail", open.title)
-            .child(kit::text(Type::Body, colors().text, open.words))
-            .children(
-                open.changes
-                    .into_iter()
-                    .map(|words| kit::text(Type::Body, colors().text, words)),
-            )
+            .child(kit::body_text(open.words))
+            .children(open.changes.into_iter().map(kit::body_text))
             .action(
                 kit::Button::secondary("screen-due-detail-close", "Close")
                     .on_click(move |_, window, cx| close(window, cx)),

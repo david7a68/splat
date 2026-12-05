@@ -266,31 +266,25 @@ impl EntryView {
         self
     }
 
-    /// A followed related, feature or spell link, with the entry it names: its id, read from
-    /// the links this view was drawn with. The host finds the entry by that id in its own
-    /// entries at the press, as a reload between the draw and the press moves every place
-    /// (and a gone entry opens nothing).
-    pub fn on_open(
-        mut self,
-        handler: impl Fn(&EntryLink, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_open = Some(Rc::new(handler));
-        self
-    }
+    crate::gui::kit::event_handler!(
+        /// A followed related, feature or spell link, with the entry it names: its id, read from
+        /// the links this view was drawn with. The host finds the entry by that id in its own
+        /// entries at the press, as a reload between the draw and the press moves every place
+        /// (and a gone entry opens nothing).
+        on_open(&EntryLink)
+    );
 
-    /// A pressed note link in the entry's words goes to `handler`, not to Lookup. Web links, bold names and dice keep
-    /// the reader's routing.
-    pub fn on_note(mut self, handler: impl Fn(&str, &mut Window, &mut App) + 'static) -> Self {
-        self.on_note = Some(Rc::new(handler));
-        self
-    }
+    crate::gui::kit::event_handler!(
+        /// A pressed note link in the entry's words goes to `handler`, not to Lookup. Web links, bold names and dice keep
+        /// the reader's routing.
+        on_note(&str)
+    );
 
-    /// A pressed bold name in the entry's words goes to `handler` with its words, not to
-    /// Lookup. Web links, note links (see `on_note`) and dice keep the reader's routing.
-    pub fn on_named(mut self, handler: impl Fn(&str, &mut Window, &mut App) + 'static) -> Self {
-        self.on_named = Some(Rc::new(handler));
-        self
-    }
+    crate::gui::kit::event_handler!(
+        /// A pressed bold name in the entry's words goes to `handler` with its words, not to
+        /// Lookup. Web links, note links (see `on_note`) and dice keep the reader's routing.
+        on_named(&str)
+    );
 
     /// The scroll column the entry is in: a control that takes the keyboard by Tab comes into
     /// its view.
@@ -751,11 +745,9 @@ fn reading_view(out: &mut Out<'_>, reading: &splat::content::Reading, links: &dy
             let link = out.link(format!("reading-{at}"), label.clone(), index);
             out.push(parts::item(link));
         } else {
-            out.push(parts::item(kit::text(
-                Type::Small,
-                colors().muted,
-                format!("{label} (unavailable)"),
-            )));
+            out.push(parts::item(kit::secondary_text(format!(
+                "{label} (unavailable)"
+            ))));
         }
     }
 }
@@ -776,7 +768,7 @@ fn reference(out: &mut Out<'_>, text: &EntryText) {
         out.push(section);
     }
     let c = colors();
-    let line = |words: String| parts::item(kit::text(Type::Body, c.text, words));
+    let line = |words: String| parts::item(kit::body_text(words));
     let mono = |words: String| parts::item(kit::text(Type::Mono, c.text, words));
     let mut applies: Vec<AnyElement> = Vec::new();
     if let Some(entry) = entry.filter(|entry| !["world", "package"].contains(&entry.kind.as_str()))

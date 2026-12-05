@@ -312,14 +312,11 @@ pub(crate) struct NewestAct(Played, Vec<String>);
 
 impl crate::design::results::Kept for NewestAct {
     type Owner = Played;
-    const ENDS: crate::design::results::Ends = crate::design::results::Ends {
-        // No newest act left (all undone): it ends.
-        owner_changed: crate::design::results::OwnerChanged::Ends,
-        // A read of the ledger works the newest act out again (`settle_result`).
-        disk_changed: crate::design::results::DiskChanged::Stays,
-        // Undo takes the act out of the ledger; the next act, if any, is recorded then.
-        press: crate::design::results::Press::Undo,
-    };
+    // No newest act left (all undone): it ends.
+    // A read of the ledger works the newest act out again (`settle_result`).
+    // Undo takes the act out of the ledger; the next act, if any, is recorded then.
+    const ENDS: crate::design::results::Ends =
+        crate::design::results::Ends::UNDO_UNTIL_OWNER_CHANGE;
     fn owner(&self) -> Played {
         self.0.clone()
     }

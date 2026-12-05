@@ -218,7 +218,7 @@ pub(crate) fn view(
                 .items_center()
                 .gap(S)
                 .pb(S)
-                .child(kit::text(Type::Body, c.text, npc.name.clone()))
+                .child(kit::body_text(npc.name.clone()))
                 .child(kit::status(&kit::Status::new(
                     icons::DRAFT,
                     "Unsaved NPC",
@@ -406,11 +406,11 @@ fn detail_line(fitted: &str) -> gpui::Div {
         .filter_map(|(mark, tone)| rest.find(mark).map(|at| (at, mark, tone)))
         .min_by_key(|(at, _, _)| *at);
         let Some((at, mark, tone)) = next else {
-            line = line.child(kit::text(Type::Small, c.muted, rest.clone()));
+            line = line.child(kit::secondary_text(rest.clone()));
             break;
         };
         if at > 0 {
-            line = line.child(kit::text(Type::Small, c.muted, rest[..at].to_owned()));
+            line = line.child(kit::secondary_text(rest[..at].to_owned()));
         }
         line = line.child(kit::icon(mark, Type::Small, tone));
         rest = rest[at + mark.len()..].to_owned();
@@ -480,7 +480,6 @@ fn result_row(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
-    let c = colors();
     let row = root.app.lookup.result_row(at)?;
     let full = format!("{} · {}", row.title, row.detail);
     let key = (row.title.clone(), row.detail.clone());
@@ -515,7 +514,7 @@ fn result_row(
                     .min_w_0()
                     .overflow_hidden()
                     .whitespace_nowrap()
-                    .child(kit::text(Type::Body, c.text, row.title.clone()).flex_none())
+                    .child(kit::body_text(row.title.clone()).flex_none())
                     .when(!fitted.is_empty(), |line| line.child(detail_line(&fitted))),
             )
             .into_any_element(),
@@ -568,7 +567,6 @@ fn creation(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
 
 /// The held NPC's card (`generator_card`, Lookup's form: a link to use your own names).
 fn card(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
-    let c = colors();
     let lookup = &root.app.lookup;
     let Some(npc) = lookup.generated() else {
         return div().into_any_element();
@@ -592,7 +590,7 @@ fn card(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
         .iter()
         .zip(&npc.attributes)
     {
-        column = column.child(kit::text(Type::Body, c.text, format!("{label}: {words}")));
+        column = column.child(kit::body_text(format!("{label}: {words}")));
     }
     if sources.is_empty() && problems.is_empty() {
         column = column.child(
@@ -600,11 +598,7 @@ fn card(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
                 .flex_wrap()
                 .items_center()
                 .gap(S)
-                .child(kit::text(
-                    Type::Small,
-                    c.muted,
-                    crate::lookup::BUILT_IN_NAMES,
-                ))
+                .child(kit::secondary_text(crate::lookup::BUILT_IN_NAMES))
                 .child(
                     Link::new("lookup-own-names", crate::lookup::USE_OWN_NAMES)
                         .small()
@@ -627,7 +621,7 @@ fn card(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
                 .flex_wrap()
                 .items_center()
                 .gap(XS)
-                .child(kit::text(Type::Small, c.muted, format!("{label} from")))
+                .child(kit::secondary_text(format!("{label} from")))
                 .child(
                     Link::new(("lookup-card-source", at), path.clone())
                         .wrap()
@@ -657,7 +651,7 @@ fn card(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
         );
     }
     if let Some(path) = lookup.generated_path() {
-        column = column.child(kit::text(Type::Small, c.muted, format!("Will save {path}")));
+        column = column.child(kit::secondary_text(format!("Will save {path}")));
     }
     let save = if lookup.run_open {
         Button::secondary("lookup-save-npc", "Save NPC")
@@ -711,7 +705,7 @@ fn written(
     let mut column = kit::v_flex()
         .gap(XS)
         .child(kit::text(Type::Display, c.text, note.title.clone()))
-        .child(kit::text(Type::Small, c.muted, note.detail.clone()))
+        .child(kit::secondary_text(note.detail.clone()))
         .child(
             Button::quiet("lookup-written-open", place)
                 .icon(icons::OPEN_OUT)
@@ -724,7 +718,7 @@ fn written(
     if !found.lines.is_empty() && found.long {
         column = column.child(kit::label("Found here", 0));
         for line in found.lines.iter() {
-            column = column.child(kit::text(Type::Body, c.text, line.clone()));
+            column = column.child(kit::body_text(line.clone()));
         }
         column = column.child(kit::rule());
     }

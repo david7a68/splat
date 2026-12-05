@@ -36,7 +36,7 @@ pub(super) fn render(
                 theme::color(other.status.word_color()),
                 other.words,
             ))
-            .child(kit::text(Type::Small, c.muted, other.detail))
+            .child(kit::secondary_text(other.detail))
     });
     let messages = banner
         .messages
@@ -105,11 +105,7 @@ fn message(at: usize, message: BannerMessage, cx: &mut Context<SplatRoot>) -> An
                 );
             }
             _ => {
-                let button = if kind == Kind::Primary {
-                    kit::Button::primary(id, label)
-                } else {
-                    kit::Button::secondary(id, label)
-                };
+                let button = kit::Button::primary_when(kind == Kind::Primary, id, label);
                 shown = shown.action(
                     button
                         .density(theme::Density::Read)

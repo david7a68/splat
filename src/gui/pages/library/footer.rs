@@ -23,16 +23,11 @@ pub(super) fn render(
         "library-footer",
         scope,
         lines,
-        cx.listener(
-            |root: &mut SplatRoot, pressed: &kit::messages::Pressed<LibraryPress>, _, cx| {
-                let Some(press) = pressed.take() else {
-                    return;
-                };
-                let ctx = root.ctx.clone();
-                let app = &mut root.app;
-                app.library.press_footer(press, &ctx, &mut app.campaigns);
-                cx.notify();
-            },
-        ),
+        kit::messages::handler(cx, |root, press, _, cx| {
+            let ctx = root.ctx.clone();
+            let app = &mut root.app;
+            app.library.press_footer(press, &ctx, &mut app.campaigns);
+            cx.notify();
+        }),
     )
 }

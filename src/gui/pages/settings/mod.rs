@@ -138,19 +138,6 @@ pub(crate) fn act(
     move |window, cx| listener(&(), window, cx)
 }
 
-/// A root handler for a footer's press (`kit::messages::lines`): the press, taken once.
-pub(crate) fn on_press<A: 'static>(
-    cx: &mut Context<SplatRoot>,
-    handler: impl Fn(&mut SplatRoot, crate::design::outcome::Press<A>, &mut Context<SplatRoot>)
-    + 'static,
-) -> impl Fn(&kit::messages::Pressed<A>, &mut Window, &mut gpui::App) + 'static {
-    cx.listener(move |root, pressed: &kit::messages::Pressed<A>, _, cx| {
-        if let Some(press) = pressed.take() {
-            handler(root, press, cx);
-        }
-    })
-}
-
 /// The lines as footer messages; a press goes to `Campaigns::footer_act`.
 pub(crate) fn footer(
     id: &'static str,
@@ -162,7 +149,7 @@ pub(crate) fn footer(
         id,
         scope,
         lines,
-        on_press(cx, |root, press, cx| {
+        kit::messages::handler(cx, |root, press, _, cx| {
             if press.id == CampaignAct::UndoLink {
                 if let Some(ticket) = press.ticket {
                     let crate::Splat {

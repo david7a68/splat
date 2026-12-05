@@ -1450,7 +1450,12 @@ fn unless_vanished<T>(result: std::io::Result<T>) -> Result<Option<T>, String> {
     }
 }
 
-type WalkItem<'a> = Result<PathBuf, (&'a Path, io::Error)>;
+pub struct WalkFault<'a> {
+    pub path: &'a Path,
+    pub message: String,
+}
+
+type WalkItem<'a> = Result<PathBuf, WalkFault<'a>>;
 
 /// Visit visible files in sorted depth-first order, skipping symbolic links below the root.
 /// Returns an error when the root cannot be listed. Sends other errors to `visit`.
@@ -1459,7 +1464,10 @@ pub fn walk_files(root: &Path, visit: &mut impl FnMut(WalkItem<'_>)) -> io::Resu
     for entry in std::fs::read_dir(root)? {
         match entry {
             Ok(entry) => paths.push(entry.path()),
-            Err(error) => visit(Err((root, error))),
+            Err(error) => visit(Err(WalkFault {
+                path: root,
+                message: crate::file_fault::cause(&error),
+            })),
         }
     }
     paths.sort();
@@ -1470,17 +1478,20 @@ pub fn walk_files(root: &Path, visit: &mut impl FnMut(WalkItem<'_>)) -> io::Resu
         {
             continue;
         }
-        match std::fs::symlink_metadata(&path) {
-            Ok(meta) if meta.is_dir() => {
+        match unless_vanished(std::fs::symlink_metadata(&path)) {
+            Ok(Some(meta)) if meta.is_dir() => {
                 if let Err(error) = walk_files(&path, visit) {
-                    visit(Err((&path, error)));
+                    visit(Err(WalkFault {
+                        path: &path,
+                        message: crate::file_fault::cause(&error),
+                    }));
                 }
             }
-            Ok(meta) if !meta.file_type().is_symlink() => visit(Ok(path)),
-            // A file can vanish between listing and reading.
-            Err(error) if error.kind() != io::ErrorKind::NotFound => {
-                visit(Err((&path, error)));
-            }
+            Ok(Some(meta)) if !meta.file_type().is_symlink() => visit(Ok(path)),
+            Err(message) => visit(Err(WalkFault {
+                path: &path,
+                message,
+            })),
             _ => {}
         }
     }
@@ -1535,7 +1546,7 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
             .into_owned()
     };
     walk_files(root, &mut |file| {
-        let mut report = |path: &Path, message: String| {
+        let mut report = |WalkFault { path, message }| {
             walked.push(Diagnostic {
                 path: relative(path),
                 message,
@@ -1544,16 +1555,24 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
         let path = match file {
             Ok(path) if path.extension().is_some_and(|ext| ext == "md") => path,
             Ok(_) => return,
-            Err((path, error)) => return report(path, crate::file_fault::cause(&error)),
+            Err(issue) => return report(issue),
         };
         let text = match unless_vanished(std::fs::read_to_string(&path)) {
             Ok(Some(text)) => text,
             Ok(None) => return,
-            Err(message) => return report(&path, message),
+            Err(message) => {
+                return report(WalkFault {
+                    path: &path,
+                    message,
+                });
+            }
         };
         let fields = splat_fields(&text);
         if let Err(message) = fields {
-            report(&path, message.into());
+            report(WalkFault {
+                path: &path,
+                message: message.into(),
+            });
         }
         let name = relative(&path);
         // A problem names this file, and a repair needs its text.

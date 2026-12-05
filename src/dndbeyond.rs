@@ -138,13 +138,10 @@ impl crate::design::results::Owner for LinkSaved {
 
 impl crate::design::results::Kept for SavedLink {
     type Owner = LinkSaved;
-    const ENDS: crate::design::results::Ends = crate::design::results::Ends {
-        // A refresh ends it (`owner_changed`); a new link is a new result.
-        owner_changed: crate::design::results::OwnerChanged::Ends,
-        disk_changed: crate::design::results::DiskChanged::Stays,
-        // Undo leaves the store only when it works.
-        press: crate::design::results::Press::Undo,
-    };
+    // A refresh ends it (`owner_changed`); a new link is a new result.
+    // Undo leaves the store only when it works.
+    const ENDS: crate::design::results::Ends =
+        crate::design::results::Ends::UNDO_UNTIL_OWNER_CHANGE;
     fn owner(&self) -> LinkSaved {
         LinkSaved(self.campaign)
     }

@@ -681,7 +681,7 @@ pub(super) fn space_width(
     let text = window.text_system().clone();
     let prose = {
         let font = crate::gui::theme::font(
-            Type::Prose.font_family(),
+            Type::Prose.family_name(),
             Type::Prose.weight(),
             gpui::FontStyle::Normal,
         );

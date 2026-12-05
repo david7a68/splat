@@ -24,16 +24,16 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
             .gap_x(XS)
             .ty_small();
         if let Some(file) = &row.file {
-            detail = detail.child(kit::text(Type::Small, c.muted, file.clone()).w_full());
+            detail = detail.child(kit::secondary_text(file.clone()).w_full());
         }
         // The date stays beside a recording state; the line wraps when the row is narrow.
         let mut spoken = row.detail.clone();
-        detail = detail.child(kit::text(Type::Small, c.muted, row.detail.clone()));
+        detail = detail.child(kit::secondary_text(row.detail.clone()));
         if let Some(state) = row.state {
             let look = kit::Status::new(state.icon, state.word, theme::color(state.word_color()))
                 .icon_color(theme::color(state.icon_color()));
             detail = detail
-                .child(kit::text(Type::Small, c.muted, "·"))
+                .child(kit::secondary_text("·"))
                 .child(kit::status(&look));
             spoken = format!(
                 "{} · {}",
@@ -43,12 +43,8 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
         }
         if row.playing {
             detail = detail
-                .child(kit::text(Type::Small, c.muted, "·"))
-                .child(kit::text(
-                    Type::Small,
-                    c.muted,
-                    format!("{} Playing", icons::RUN),
-                ));
+                .child(kit::secondary_text("·"))
+                .child(kit::secondary_text(format!("{} Playing", icons::RUN)));
             spoken.push_str(" · Playing");
         }
         let name = match &row.file {

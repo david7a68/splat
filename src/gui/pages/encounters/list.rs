@@ -454,11 +454,7 @@ fn run_row(row: &RunRow, columns: &Columns, cx: &mut Context<SplatRoot>) -> Div 
         ),
         None => {
             let id = ElementId::Name(format!("resume:{key}").into());
-            let button = if row.resume_primary {
-                kit::Button::primary(id, "Resume")
-            } else {
-                kit::Button::secondary(id, "Resume")
-            };
+            let button = kit::Button::primary_when(row.resume_primary, id, "Resume");
             actions.push(
                 button
                     .icon(icons::RUN)
@@ -554,11 +550,7 @@ fn ready_row(row: &ReadyRow, columns: &Columns, cx: &mut Context<SplatRoot>) -> 
         actions.push(reason(short).whitespace_nowrap().mr(S).into_any_element());
     }
     let id = ElementId::Name(format!("start:{key}").into());
-    let start = if row.start_primary {
-        kit::Button::primary(id, "Start fight")
-    } else {
-        kit::Button::secondary(id, "Start fight")
-    };
+    let start = kit::Button::primary_when(row.start_primary, id, "Start fight");
     actions.push(
         start
             .icon(icons::RUN)
@@ -813,7 +805,7 @@ fn read_run(read: &ReadRun, row: &PastRow, names: Pixels, cx: &mut Context<Splat
                     "Read-only",
                     c.document.read_only,
                 )))
-                .child(kit::text(Type::Small, c.muted, read.end_reason.clone())),
+                .child(kit::secondary_text(read.end_reason.clone())),
         )
         .child(kit::gap(S));
     block = match &read.not_last {

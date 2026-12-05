@@ -244,16 +244,12 @@ fn arrivals_footer(
         "run-arrivals-footer",
         &super::page_scope(),
         lines,
-        kit::on_edit(
-            cx,
-            |root, pressed: &kit::messages::Pressed<view::ArrivalPress>| {
-                if let Some(press) = pressed.take()
-                    && let Some(run) = root.app.encounters.run_mut()
-                {
-                    run.arrival_press(press);
-                }
-            },
-        ),
+        kit::messages::handler(cx, |root, press, _, cx| {
+            if let Some(run) = root.app.encounters.run_mut() {
+                run.arrival_press(press);
+            }
+            cx.notify();
+        }),
     )
 }
 
@@ -391,17 +387,12 @@ fn value_line(label: &'static str, value: String) -> impl IntoElement {
     let c = colors();
     kit::flex_row()
         .gap(theme::L)
-        .child(
-            div()
-                .w(px(80.0))
-                .child(kit::text(Type::Small, c.muted, label)),
-        )
+        .child(div().w(px(80.0)).child(kit::secondary_text(label)))
         .child(kit::text(Type::Strong, c.text, value))
 }
 
 /// `D&D Beyond sync` in setup: each character whose sync has not settled (`sync_block`).
 pub(super) fn sync_block(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
-    let c = colors();
     let names: Vec<(usize, String)> = run
         .syncs
         .iter()
@@ -419,15 +410,11 @@ pub(super) fn sync_block(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyEl
     let mut block = kit::v_flex()
         .gap(theme::XS)
         .child(kit::group_heading("D&D Beyond sync", 0, false))
-        .child(kit::text(
-            Type::Small,
-            c.muted,
-            if any_conflict {
-                "Splat and D&D Beyond differ. Choose which values to keep."
-            } else {
-                "Splat and D&D Beyond differ."
-            },
-        ));
+        .child(kit::secondary_text(if any_conflict {
+            "Splat and D&D Beyond differ. Choose which values to keep."
+        } else {
+            "Splat and D&D Beyond differ."
+        }));
     for (index, name) in names {
         let Some(sync) = run.syncs.get(&index) else {
             continue;
@@ -536,7 +523,6 @@ fn sheet(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     use crate::gui::pages::party::sheet::{Reader, page_body};
-    let c = colors();
     let p = &run.state.participants[index];
     let live = splat_party::party::LiveValues {
         hp: p.hp(),
@@ -602,7 +588,7 @@ fn sheet(
                             word,
                             theme::color(freshness.color),
                         )))
-                        .child(kit::text(Type::Small, c.muted, facts)),
+                        .child(kit::secondary_text(facts)),
                 ),
         );
     }
@@ -670,7 +656,6 @@ fn tile_list(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> AnyElement
                     .occurrence
                     .is_none_or(|armed| chip.spell_occurrence == Some(armed))
         });
-        let (link, occurrence, entry) = (chip.link.clone(), chip.spell_occurrence, name.clone());
         let tile = div()
             .id(ElementId::Name(format!("run-tile-{index}-{at}").into()))
             .flex()
@@ -695,30 +680,15 @@ fn tile_list(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> AnyElement
                     .child(div().flex_1().min_w_0().child(kit::text::one_line(
                         Type::Strong,
                         c.text,
-                        tile_title(&chip),
+                        rolls::link_label(&chip.link).to_owned(),
                     )))
                     .when(at < 9, |line| {
                         line.child(kit::text(Type::Small, c.faint, format!("Ctrl+{}", at + 1)))
                     }),
             )
             .child(kit::text(Type::Small, c.text, detail))
-            .children(facts.map(|facts| kit::text(Type::Small, c.muted, facts)))
-            .on_click(
-                cx.listener(move |root: &mut SplatRoot, event: &ClickEvent, _, cx| {
-                    let mode = held_mode(&link, event, cx);
-                    if let Some(run) = root.app.encounters.run_mut() {
-                        run.roll_link(Ask {
-                            link: link.clone(),
-                            occurrence,
-                            mode,
-                            roller: Some(index),
-                            entry: entry.clone(),
-                            inspired: false,
-                        });
-                    }
-                    cx.notify();
-                }),
-            );
+            .children(facts.map(kit::secondary_text))
+            .on_click(chip_click(cx, &chip, index, &name));
         let tile = kit::WithTooltip::with_tooltip(tile, chip.text.clone());
         column = column.child(kit::target(tile, chip.label.clone()));
         if marked && let Some(view) = &armed {
@@ -728,27 +698,30 @@ fn tile_list(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> AnyElement
     column.into_any_element()
 }
 
-/// How a press on a sheet's tile or a compact chip rolls its d20: Shift for advantage, Ctrl
-/// (Cmd) for disadvantage, as a reader's tile does. The one rule for both.
-fn held_mode(
-    link: &splat::content::dice_text::RollLink,
-    event: &ClickEvent,
-    cx: &gpui::App,
-) -> Mode {
-    let modifiers = event.modifiers();
-    let d20 = matches!(link, splat::content::dice_text::RollLink::D20 { .. });
-    if d20 && modifiers.shift {
-        Mode::Advantage
-    } else if d20 && modifiers.secondary(cx) {
-        Mode::Disadvantage
-    } else {
-        Mode::Normal
-    }
-}
-
-/// The tile's title: the action's name, without its numbers.
-fn tile_title(chip: &rolls::Chip) -> String {
-    rolls::link_label(&chip.link).to_owned()
+/// A sheet action uses the actor and spell occurrence of the tile or compact chip that was pressed.
+fn chip_click(
+    cx: &mut Context<SplatRoot>,
+    chip: &rolls::Chip,
+    row: usize,
+    entry: &str,
+) -> impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static {
+    let link = chip.link.clone();
+    let occurrence = chip.spell_occurrence;
+    let entry = entry.to_owned();
+    cx.listener(move |root, event: &ClickEvent, _, cx| {
+        let keys = event.modifiers();
+        if let Some(run) = root.app.encounters.run_mut() {
+            run.roll_link(Ask {
+                mode: Mode::from_held(&link, keys.shift, keys.secondary(cx)),
+                link: link.clone(),
+                occurrence,
+                roller: Some(row),
+                entry: entry.clone(),
+                inspired: false,
+            });
+        }
+        cx.notify();
+    })
 }
 
 fn tile_icon(link: &splat::content::dice_text::RollLink) -> &'static str {
@@ -814,7 +787,6 @@ pub(super) fn compact_actions(run: &Run, cx: &mut Context<SplatRoot>) -> AnyElem
     }
     for (at, chip) in chips.into_iter().enumerate() {
         let marked = armed.as_ref().is_some_and(|view| view.link == chip.link);
-        let (link, occurrence, entry) = (chip.link.clone(), chip.spell_occurrence, name.clone());
         // Framed: a press rolls.
         line = line.child(
             kit::Button::secondary(
@@ -825,22 +797,7 @@ pub(super) fn compact_actions(run: &Run, cx: &mut Context<SplatRoot>) -> AnyElem
             .density(Density::Read)
             .selected(marked)
             .hint(chip.text.clone())
-            .on_click(cx.listener(
-                move |root: &mut SplatRoot, event: &ClickEvent, _, cx| {
-                    let mode = held_mode(&link, event, cx);
-                    if let Some(run) = root.app.encounters.run_mut() {
-                        run.roll_link(Ask {
-                            link: link.clone(),
-                            occurrence,
-                            mode,
-                            roller: Some(row),
-                            entry: entry.clone(),
-                            inspired: false,
-                        });
-                    }
-                    cx.notify();
-                },
-            )),
+            .on_click(chip_click(cx, &chip, row, &name)),
         );
     }
     line.into_any_element()
@@ -898,7 +855,7 @@ fn conditions(
         column = column.child(
             kit::h_flex()
                 .gap(theme::S)
-                .child(kit::text(Type::Body, c.text, "Exhaustion level"))
+                .child(kit::body_text("Exhaustion level"))
                 .child(
                     kit::IconButton::new(
                         "run-exhaustion-down",
@@ -935,12 +892,7 @@ fn conditions(
                 kit::h_flex()
                     .gap(theme::S)
                     .min_h(Density::Read.control())
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(kit::text(Type::Body, c.text, words)),
-                    )
+                    .child(div().flex_1().min_w_0().child(kit::body_text(words)))
                     .child(
                         kit::Button::quiet(
                             ElementId::Name(format!("run-effect-remove-{at}").into()),
@@ -1144,11 +1096,7 @@ fn record(
             .child(
                 kit::h_flex()
                     .gap(theme::XS)
-                    .child(
-                        div()
-                            .w(px(110.0))
-                            .child(kit::text(Type::Small, c.muted, "Initiative")),
-                    )
+                    .child(div().w(px(110.0)).child(kit::secondary_text("Initiative")))
                     .child(
                         div().key_context("RunField").w(px(72.0)).child(
                             kit::TextField::new(
@@ -1184,11 +1132,7 @@ fn record(
         .child(
             kit::h_flex()
                 .gap(theme::XS)
-                .child(
-                    div()
-                        .w(px(110.0))
-                        .child(kit::text(Type::Small, c.muted, "Note")),
-                )
+                .child(div().w(px(110.0)).child(kit::secondary_text("Note")))
                 .child(
                     div().key_context("RunField").flex_1().child(
                         kit::TextField::new(
@@ -1221,8 +1165,8 @@ fn record(
         );
     if !p.notes.is_empty() {
         column = column
-            .child(kit::text(Type::Small, c.muted, "Notes so far"))
-            .child(kit::text(Type::Body, c.text, p.notes.clone()));
+            .child(kit::secondary_text("Notes so far"))
+            .child(kit::body_text(p.notes.clone()));
     }
     if p.definition.fields.contains_key("splat_external") {
         column = column
@@ -1239,7 +1183,6 @@ fn record(
 /// Setup's `Heal` in Correct: an amount, then Enter or `Heal`, for a heal before combat (a
 /// short rest). The step is the run's (`heal_in_setup`), so Undo takes it back.
 fn heal_row(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> impl IntoElement {
-    let c = colors();
     let p = &run.state.participants[index];
     let key = p.key.clone();
     let typed = run.heal_fields.get(&key).cloned().unwrap_or_default();
@@ -1259,11 +1202,7 @@ fn heal_row(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> impl IntoEl
     let refused = run.setup_heal(&p.key).err();
     kit::h_flex()
         .gap(theme::XS)
-        .child(
-            div()
-                .w(px(110.0))
-                .child(kit::text(Type::Small, c.muted, "Heal")),
-        )
+        .child(div().w(px(110.0)).child(kit::secondary_text("Heal")))
         .child(
             div().key_context("RunField").w(px(72.0)).child(
                 kit::TextField::new(
@@ -1314,7 +1253,6 @@ fn number_row(
     cx: &mut Context<SplatRoot>,
     make: impl Fn(&Run, Option<i64>) -> Command + 'static,
 ) -> impl IntoElement {
-    let c = colors();
     let make = std::rc::Rc::new(make);
     let set = |to: Option<i64>| {
         let make = make.clone();
@@ -1328,11 +1266,7 @@ fn number_row(
     };
     let row = kit::h_flex()
         .gap(theme::XS)
-        .child(
-            div()
-                .w(px(110.0))
-                .child(kit::text(Type::Small, c.muted, label)),
-        );
+        .child(div().w(px(110.0)).child(kit::secondary_text(label)));
     match value {
         Some(number) => {
             let mut stepper = kit::Stepper::new(id, label, number, range)
@@ -1369,7 +1303,7 @@ fn number_row(
         }
         None => {
             let enter = set(Some((*range.start()).max(0)));
-            row.child(kit::text(Type::Small, c.muted, "Unknown")).child(
+            row.child(kit::secondary_text("Unknown")).child(
                 kit::Button::quiet(
                     ElementId::NamedChild(
                         std::sync::Arc::new(ElementId::Name(label.into())),
@@ -1452,7 +1386,7 @@ pub(super) fn log(run: &Run, cx: &mut Context<SplatRoot>) -> AnyElement {
                 ),
         )
         .when(copied, |line| {
-            line.child(kit::text(Type::Small, c.muted, "Log copied."))
+            line.child(kit::secondary_text("Log copied."))
         });
     kit::v_flex()
         .gap(px(2.0))
@@ -1475,7 +1409,6 @@ pub(super) fn prep(
     scroll: Option<&gpui::ScrollHandle>,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let c = colors();
     let (prep, technical) = run.prep();
     let mut column = kit::v_flex().gap(theme::XS);
     if prep.is_empty() {
@@ -1492,9 +1425,11 @@ pub(super) fn prep(
                                 }
                             })),
                     )
-                    .children(run.prep_refusal.as_ref().map(|refusal| {
-                        kit::text(Type::Small, c.muted, refusal.reason().to_owned())
-                    }));
+                    .children(
+                        run.prep_refusal
+                            .as_ref()
+                            .map(|refusal| kit::secondary_text(refusal.reason().to_owned())),
+                    );
                 column.child(kit::empty_state(
                     icons::SESSIONS,
                     "No prep notes yet",
@@ -1529,15 +1464,11 @@ pub(super) fn prep(
 
 /// The Keys tab: the run's keys, from the table the dispatch reads (`keys::KEYS`).
 fn keys(run: &Run) -> AnyElement {
-    let c = colors();
     kit::v_flex()
         .pt(theme::XS)
         .child(kit::key_table::panel(super::keys::KEYS))
         .child(kit::gap(theme::XS))
-        .child(kit::text(
-            Type::Small,
-            c.muted,
-            if run.notes_open {
+        .child(kit::secondary_text(if run.notes_open {
                 "Letters work while no field has the keyboard. With nothing focused, typed words go to Notes."
             } else {
                 "Letters work while no field but the amount has the keyboard, beside Lookup too."
@@ -1578,9 +1509,7 @@ fn arrivals(run: &Run, room: Pixels, window: &Window, cx: &mut Context<SplatRoot
                     .flex_wrap()
                     .items_center()
                     .gap(theme::XS)
-                    .child(kit::text(
-                        Type::Small,
-                        c.muted,
+                    .child(kit::secondary_text(
                         "No groups yet. Make one on Encounters with",
                     ))
                     .child(
@@ -1657,15 +1586,11 @@ fn party_to_join(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
                 .flex()
                 .flex_col()
                 .child(kit::text::one_line(Type::Strong, c.text, name.clone()))
-                .child(kit::text(
-                    Type::Small,
-                    c.muted,
-                    if join.absent.is_some() {
-                        "Absent in this fight"
-                    } else {
-                        "Not in this fight"
-                    },
-                )),
+                .child(kit::secondary_text(if join.absent.is_some() {
+                    "Absent in this fight"
+                } else {
+                    "Not in this fight"
+                })),
         );
         line = match join.absent {
             Some(_) => line.child(
@@ -1682,7 +1607,7 @@ fn party_to_join(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
             None => {
                 let typed = run.member_totals.get(&id).cloned().unwrap_or_default();
                 let enter = add;
-                line.child(kit::text(Type::Small, c.muted, "Initiative"))
+                line.child(kit::secondary_text("Initiative"))
                     .child(
                         div().key_context("RunField").w(px(72.0)).flex_none().child(
                             kit::TextField::new(
@@ -1823,7 +1748,7 @@ fn group_row(
             } else {
                 format!("{} · ", fitted.lead)
             };
-            words = words.child(kit::text(Type::Small, c.muted, lead));
+            words = words.child(kit::secondary_text(lead));
         }
         for (part, word) in &fitted.form {
             words = words.child(kit::text(
@@ -1932,13 +1857,8 @@ fn group_row(
     let controls = kit::h_flex()
         .gap(theme::XS)
         .w(block)
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(kit::text(Type::Small, c.muted, summary)),
-        )
-        .child(kit::text(Type::Small, c.muted, "Initiative"))
+        .child(div().flex_1().min_w_0().child(kit::secondary_text(summary)))
+        .child(kit::secondary_text("Initiative"))
         .child(
             div()
                 .id(ElementId::Name(
@@ -1982,26 +1902,20 @@ fn group_row(
         .child(heading)
         .children(below)
         .when(heading_fit.line.is_none(), |row| {
-            row.child(kit::text(Type::Small, c.muted, totals_text.clone()))
+            row.child(kit::secondary_text(totals_text.clone()))
         })
         .child(controls);
     // The group's faults, each with its repair; `Cannot join` before them (`member_fault_row`).
     let faults = run.arrival_faults(group);
     if !faults.is_empty() {
-        row = row.child(kit::text(Type::Small, c.muted, "Cannot join"));
-        let on_press: kit::messages::OnPress<view::GroupRepair> = Rc::new(cx.listener(
-            move |root: &mut SplatRoot,
-                  pressed: &kit::messages::Pressed<view::GroupRepair>,
-                  _,
-                  cx| {
-                if let Some(press) = pressed.take()
-                    && let Some(run) = root.app.encounters.run_mut()
-                {
+        row = row.child(kit::secondary_text("Cannot join"));
+        let on_press: kit::messages::OnPress<view::GroupRepair> =
+            Rc::new(kit::messages::handler(cx, move |root, press, _, cx| {
+                if let Some(run) = root.app.encounters.run_mut() {
                     run.group_repair(id, press.id);
                 }
                 cx.notify();
-            },
-        ));
+            }));
         for (at, line) in faults.into_iter().enumerate() {
             row = row.child(kit::messages::message(
                 ElementId::Name(format!("run-arrival-fault-{id}-{at}").into()),
@@ -2035,7 +1949,7 @@ fn creature_form(run: &Run, window: &Window, cx: &mut Context<SplatRoot>) -> Any
                             .on_click(on_run(cx, |run| run.ad_hoc = Default::default())),
                     ),
             )
-            .child(kit::text(Type::Small, c.muted, picked.detail.clone()));
+            .child(kit::secondary_text(picked.detail.clone()));
     } else {
         let typed_any = !run.ad_hoc.query.is_empty();
         column = column.child(
@@ -2107,11 +2021,7 @@ fn creature_form(run: &Run, window: &Window, cx: &mut Context<SplatRoot>) -> Any
     }
     let add = run.creature_add();
     if add.made_up {
-        column = column.child(kit::text(
-            Type::Small,
-            c.muted,
-            "Made up here. It stays in this fight.",
-        ));
+        column = column.child(kit::secondary_text("Made up here. It stays in this fight."));
     }
     // A field fits its placeholder whole (`Needed`, a stat block's `11`): the words, the
     // field's frame and padding, and the caret. A field keeps its first placeholder, so a new
@@ -2130,7 +2040,7 @@ fn creature_form(run: &Run, window: &Window, cx: &mut Context<SplatRoot>) -> Any
                  cx: &mut Context<SplatRoot>| {
         kit::h_flex()
             .gap(theme::XS)
-            .child(kit::text(Type::Small, c.muted, label))
+            .child(kit::secondary_text(label))
             .child(
                 div().key_context("RunField").w(px(width)).child(
                     kit::TextField::new(ElementId::Name(format!("{id}-{hint}").into()), value)
@@ -2210,11 +2120,7 @@ fn creature_form(run: &Run, window: &Window, cx: &mut Context<SplatRoot>) -> Any
                 ))
                 .child(side_choice(run, cx)),
         )
-        .children(
-            add.blocked
-                .clone()
-                .map(|why| kit::text(Type::Small, c.muted, why)),
-        )
+        .children(add.blocked.clone().map(kit::secondary_text))
         .child(
             kit::Button::secondary("run-creature-add", add.label.clone())
                 .icon(icons::ADD)
@@ -2232,7 +2138,6 @@ const FIELD_CHROME: f32 = 2.0 * 4.0 + 2.0 + 2.0 * 10.0 + 4.0;
 
 /// The made-up creature's side.
 fn side_choice(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
-    let c = colors();
     let sides = run.sides_to_join();
     let chosen = sides.iter().position(|side| side == run.ad_hoc.side());
     let words: Vec<SharedString> = sides
@@ -2241,7 +2146,7 @@ fn side_choice(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
         .collect();
     kit::h_flex()
         .gap(theme::XS)
-        .child(kit::text(Type::Small, c.muted, "Side"))
+        .child(kit::secondary_text("Side"))
         .child(
             kit::Dropdown::new(
                 "run-creature-side",

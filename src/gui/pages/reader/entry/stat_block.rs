@@ -478,11 +478,10 @@ fn vitals(out: &mut Out<'_>, entry: &Entry, values: Option<&RunValues>) {
         if let Some(live) = live
             && live != printed
         {
-            column = column.child(kit::text(
-                Type::Small,
-                c.muted,
-                format!("printed {}", creature::unbroken_dice(&text)),
-            ));
+            column = column.child(kit::secondary_text(format!(
+                "printed {}",
+                creature::unbroken_dice(&text)
+            )));
         }
         line = line.child(column);
     }
@@ -660,12 +659,11 @@ impl SpellLinks<'_> {
         if targets.is_empty() {
             return;
         }
-        let c = colors();
         let mut line = kit::flex_row()
             .flex_wrap()
             .items_center()
             .gap_x(S)
-            .child(kit::text(Type::Small, c.muted, "Spell descriptions:"));
+            .child(kit::secondary_text("Spell descriptions:"));
         for (at, target) in targets.into_iter().enumerate() {
             if let Some((index, name)) = target {
                 // The entry's own link: on Tab it comes into the reader's view.
@@ -674,7 +672,7 @@ impl SpellLinks<'_> {
                 line = line.child(
                     div()
                         .id(parts::child(&out.id, format!("spell-gone-{at}")))
-                        .child(kit::text(Type::Small, c.muted, "Spell unavailable"))
+                        .child(kit::secondary_text("Spell unavailable"))
                         .with_tooltip(
                             "This spell cannot be found, or two files claim to be the same entry in this package.",
                         ),

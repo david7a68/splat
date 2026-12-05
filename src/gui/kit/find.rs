@@ -655,7 +655,7 @@ impl RenderOnce for FindBar {
             .focus_selected(take)
             .on_change(move |now, window, _| words.set_words(now, window));
         let count = handle.count().map(|count| {
-            let element = super::text(Type::Small, colors().muted, count).whitespace_nowrap();
+            let element = super::secondary_text(count).whitespace_nowrap();
             target(element, "Find count")
         });
         let (previous, next, close) = (handle.clone(), handle.clone(), handle.clone());

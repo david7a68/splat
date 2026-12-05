@@ -430,13 +430,13 @@ impl Offer {
                 Part::Threads | Part::Other => "the open threads",
             })
             .collect();
-        match parts.as_slice() {
-            [] => String::new(),
-            [one] => format!("Not carried: {one}. A code block there is not closed."),
-            [rest @ .., last] => format!(
-                "Not carried: {} and {last}. A code block there is not closed.",
-                rest.join(", ")
-            ),
+        if parts.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "Not carried: {}. A code block there is not closed.",
+                splat_campaign::and_list(&parts)
+            )
         }
     }
 
@@ -455,11 +455,7 @@ impl Offer {
         .into_iter()
         .flatten()
         .collect();
-        match parts.as_slice() {
-            [] => String::new(),
-            [one] => one.clone(),
-            [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-        }
+        splat_campaign::and_list(&parts)
     }
 
     /// The action's hover: what it will add.
@@ -737,13 +733,9 @@ struct CarryMark(CarryOwner);
 
 impl design::results::Kept for CarryMark {
     type Owner = CarryOwner;
-    const ENDS: design::results::Ends = design::results::Ends {
-        // Its result ended (the note's text changed, its Undo was done): `Carries::end`.
-        owner_changed: design::results::OwnerChanged::Ends,
-        // A folder scan keeps it; the note's own words end it.
-        disk_changed: design::results::DiskChanged::Stays,
-        press: design::results::Press::Undo,
-    };
+    // Its result ended (the note's text changed, its Undo was done): `Carries::end`.
+    // A folder scan keeps it; the note's own words end it.
+    const ENDS: design::results::Ends = design::results::Ends::UNDO_UNTIL_OWNER_CHANGE;
     fn owner(&self) -> CarryOwner {
         self.0.clone()
     }
@@ -1762,16 +1754,13 @@ mod tests {
     /// `Ford Ambush`'s run, saved and not ended: a paused fight.
     fn paused() -> crate::encounter_run::SavedRunInfo {
         crate::encounter_run::SavedRunInfo {
-            path: "Ford Ambush.json".into(),
             id: Some(FORD_RUN),
-            source: None,
-            encounter: "Ford Ambush".into(),
             label: "Ford Ambush".into(),
-            standing: crate::encounter_run::Standing::Unfinished,
-            setup: false,
-            saved_at: None,
-            unsent: Vec::new(),
-            seen: None,
+            ..crate::encounter_run::SavedRunInfo::fixture(
+                "Ford Ambush.json",
+                "Ford Ambush",
+                crate::encounter_run::Standing::Unfinished,
+            )
         }
     }
 

@@ -199,7 +199,7 @@ pub(crate) fn render_in(
         .gap(S)
         .child(menu);
     if let Some(dice) = dice {
-        line = line.child(kit::text(Type::Small, c.muted, format!("· {dice}")));
+        line = line.child(kit::secondary_text(format!("· {dice}")));
     }
     column = column.child(kit::field("Encounter checks", None, None, line).pb(XS));
     if let Some(table) = block.table {
@@ -283,7 +283,7 @@ pub(crate) fn render_in(
     if block.table.is_none()
         && let Some(reason) = block.blocked
     {
-        column = column.child(kit::text(Type::Small, c.muted, reason));
+        column = column.child(kit::secondary_text(reason));
     }
     if let Some(count) = block.too_many {
         column = column.child(kit::Message::new(
@@ -311,11 +311,9 @@ pub(crate) fn render_in(
         );
     }
     if !block.outside.is_empty() {
-        column = column.child(kit::gap(XS)).child(kit::text(
-            Type::Small,
-            c.muted,
-            "Outside this journey now",
-        ));
+        column = column
+            .child(kit::gap(XS))
+            .child(kit::secondary_text("Outside this journey now"));
         for (label, check) in &block.outside {
             column = column.child(check_line(
                 root,
@@ -351,14 +349,13 @@ fn check_line(
     label_width: Pixels,
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement {
-    let c = colors();
     let name = div()
         .w(label_width)
         .flex_none()
         .min_h(Density::Read.control())
         .flex()
         .items_center()
-        .child(kit::text(Type::Small, c.muted, label.to_owned()));
+        .child(kit::secondary_text(label.to_owned()));
     let line = kit::flex_row().items_start().gap(S).child(name);
     match check {
         Some(check) => line.child(result(host, id, label, check, view, cx)),
@@ -414,11 +411,7 @@ fn result(
         .flex_1()
         .min_w_0()
         .pt(px(4.0))
-        .child(kit::text(
-            Type::Body,
-            c.text,
-            crate::sessions::plain_links(&check.words),
-        ));
+        .child(kit::body_text(crate::sessions::plain_links(&check.words)));
     for (name, in_plan) in logic::offers(check, view) {
         if in_plan {
             words = words.child(

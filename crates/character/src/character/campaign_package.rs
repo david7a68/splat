@@ -3329,6 +3329,13 @@ mod tests {
     fn package(root: &Path) -> PathBuf {
         package_with(root, LISTED, "Other words entirely, about a different rod.")
     }
+    #[track_caller]
+    fn campaign_with_listed_rod() -> (tempfile::TempDir, tempfile::TempDir, PathBuf) {
+        let campaign = tempfile::tempdir().unwrap();
+        let shared = tempfile::tempdir().unwrap();
+        let folder = package(shared.path());
+        (campaign, shared, folder)
+    }
     fn enabled(folder: &Path) -> Destinations {
         Destinations::new(
             CAMPAIGN,
@@ -3399,8 +3406,7 @@ mod tests {
 
     #[test]
     fn a_new_definition_goes_to_the_note_that_lists_its_id_whatever_its_name_or_words() {
-        let (campaign, shared) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let folder = package(shared.path());
+        let (campaign, _shared, folder) = campaign_with_listed_rod();
         let record = with_words();
 
         save_sheet(campaign.path(), &enabled(&folder), &record);
@@ -3492,8 +3498,7 @@ mod tests {
 
     #[test]
     fn an_existing_note_waits_for_review_then_moves_when_applied() {
-        let (campaign, shared) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let folder = package(shared.path());
+        let (campaign, shared, folder) = campaign_with_listed_rod();
         let before = fs::read_to_string(folder.join("Items/Rod.md")).unwrap();
         let record = with_words();
         let old = old_note(&record, campaign.path());
@@ -3647,8 +3652,7 @@ mod tests {
 
     #[test]
     fn returning_to_the_campaign_cannot_send_a_definition_to_another_package() {
-        let (campaign, shared) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let folder = package(shared.path());
+        let (campaign, shared, folder) = campaign_with_listed_rod();
         let (other, other_folder) = second_package(shared.path(), 20, LISTED);
         let records = [with_words()];
         save_sheet(campaign.path(), &enabled(&folder), &records[0]);
@@ -3777,8 +3781,7 @@ mod tests {
 
     #[test]
     fn a_note_that_cannot_be_read_blocks_removal() {
-        let (campaign, shared) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let folder = package(shared.path());
+        let (campaign, _shared, folder) = campaign_with_listed_rod();
         let record = with_words();
         old_note(&record, campaign.path());
         let destinations = enabled(&folder);
@@ -4091,8 +4094,7 @@ mod tests {
 
     #[test]
     fn a_note_the_campaign_no_longer_selects_takes_no_writes() {
-        let (campaign, shared) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let folder = package(shared.path());
+        let (campaign, _shared, folder) = campaign_with_listed_rod();
         let path = folder.join("Items/Rod.md");
         let original = fs::read_to_string(&path).unwrap();
         let records = [with_words()];
@@ -4178,8 +4180,7 @@ mod tests {
     #[test]
     fn a_committed_move_waits_for_its_sheets_and_any_save_pays() {
         for sheet_goes in [false, true] {
-            let (campaign, shared) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-            let folder = package(shared.path());
+            let (campaign, _shared, folder) = campaign_with_listed_rod();
             let records = [with_words()];
             save_sheet(campaign.path(), &enabled(&folder), &records[0]);
             let proposals = review(campaign.path(), &none(), &records);
@@ -4427,8 +4428,7 @@ mod tests {
             Then::Gone,
             Then::Retried,
         ] {
-            let (campaign, shared) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-            let folder = package(shared.path());
+            let (campaign, shared, folder) = campaign_with_listed_rod();
             let records = [
                 with_words(),
                 character(
@@ -4782,8 +4782,7 @@ mod tests {
 
         // G2: the whole group of holders comes first. A third holder of the ID that nothing
         // uses, readable, is in the one shared row and has no removal row of its own.
-        let (campaign, shared) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let folder = package(shared.path());
+        let (campaign, _shared, folder) = campaign_with_listed_rod();
         let elm_wand = (
             8,
             "Wand",
@@ -5034,8 +5033,7 @@ mod tests {
     /// the note at the route's path. A rename on D&D Beyond keeps the path too.
     #[test]
     fn one_id_has_one_file_whatever_a_sheet_names_it() {
-        let (campaign, shared) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let folder = package(shared.path());
+        let (campaign, _shared, folder) = campaign_with_listed_rod();
         let ash = with_words();
         save_sheet(campaign.path(), &enabled(&folder), &ash);
         let proposals = check(campaign.path(), &none(), std::slice::from_ref(&ash)).unwrap();
@@ -5169,8 +5167,7 @@ mod tests {
 
         // A move whose sheet fails its dry run (here: an edited sheet) is refused, and Apply
         // writes nothing at all. With the edit gone, the same move runs.
-        let (campaign, shared) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let folder = package(shared.path());
+        let (campaign, shared, folder) = campaign_with_listed_rod();
         let records = [with_words()];
         save_sheet(campaign.path(), &enabled(&folder), &records[0]);
         let proposals = review(campaign.path(), &none(), &records);
@@ -5209,8 +5206,7 @@ mod tests {
 
     #[test]
     fn a_route_keeps_its_link_while_its_package_is_away() {
-        let (campaign, shared) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let folder = package(shared.path());
+        let (campaign, _shared, folder) = campaign_with_listed_rod();
         let record = with_words();
         save_sheet(campaign.path(), &enabled(&folder), &record);
         let link = |campaign: &Path| match &read_manifest(campaign).routes[IDENTITY].place {
@@ -5237,8 +5233,7 @@ mod tests {
         // No new route goes to a note that is not the one: the definition goes to the
         // campaign package, the sheet's link opens a note that exists, and both package files
         // keep their bytes.
-        let (campaign, shared) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let folder = package(shared.path());
+        let (campaign, _shared, folder) = campaign_with_listed_rod();
         fs::write(
             folder.join("Items/Copy.md"),
             package_note("", "Other words entirely, about a different rod."),
@@ -5267,8 +5262,7 @@ mod tests {
 
     #[test]
     fn a_package_that_is_not_the_one_registered_takes_nothing() {
-        let (campaign, shared) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let folder = package(shared.path());
+        let (campaign, _shared, folder) = campaign_with_listed_rod();
         let original = fs::read_to_string(folder.join("Items/Rod.md")).unwrap();
         let wrong = Destinations::new(
             CAMPAIGN,
@@ -5437,8 +5431,7 @@ mod tests {
 
     #[test]
     fn a_note_that_no_route_knows_is_offered_for_removal() {
-        let (campaign, shared) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let folder = package(shared.path());
+        let (campaign, _shared, folder) = campaign_with_listed_rod();
         let destinations = enabled(&folder);
         let records = [with_words()];
         save_sheet(campaign.path(), &none(), &records[0]);
@@ -5494,8 +5487,7 @@ mod tests {
 
     #[test]
     fn a_note_goes_when_a_move_leaves_nothing_using_it() {
-        let (campaign, shared) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let folder = package(shared.path());
+        let (campaign, _shared, folder) = campaign_with_listed_rod();
         let destinations = enabled(&folder);
         let first = with_words();
         old_note(&first, campaign.path());
@@ -5568,8 +5560,7 @@ mod tests {
 
     #[test]
     fn a_change_of_packages_moves_nothing_until_it_is_applied() {
-        let (campaign, shared) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let folder = package(shared.path());
+        let (campaign, _shared, folder) = campaign_with_listed_rod();
         let records = [with_words()];
         save_sheet(campaign.path(), &enabled(&folder), &records[0]);
         let proposals = review(campaign.path(), &none(), &records);
@@ -5600,8 +5591,7 @@ mod tests {
 
     #[test]
     fn personal_notes_and_edits_block_a_move() {
-        let (campaign, shared) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let folder = package(shared.path());
+        let (campaign, shared, folder) = campaign_with_listed_rod();
         let records = [with_words()];
         old_note(&records[0], campaign.path());
         let destinations = enabled(&folder);
@@ -5724,8 +5714,7 @@ mod tests {
 
     #[test]
     fn sheets_without_saved_data_block_a_move() {
-        let (campaign, shared) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let folder = package(shared.path());
+        let (campaign, _shared, folder) = campaign_with_listed_rod();
         let record = with_words();
         old_note(&record, campaign.path());
         let destinations = enabled(&folder);
@@ -5742,8 +5731,7 @@ mod tests {
 
     #[test]
     fn an_id_listed_on_two_notes_is_blocked_until_one_note_has_it() {
-        let (campaign, shared) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let folder = package(shared.path());
+        let (campaign, _shared, folder) = campaign_with_listed_rod();
         fs::write(
             folder.join("Items/Copy.md"),
             package_note(LISTED, "Other words.")

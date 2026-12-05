@@ -243,10 +243,7 @@ impl Rows {
                 count => format!("the {count} {} rows", name.as_str()),
             })
             .collect();
-        match rows.as_slice() {
-            [rest @ .., last] if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
-            _ => rows.concat(),
-        }
+        splat_campaign::and_list(&rows)
     }
 }
 
@@ -1227,13 +1224,71 @@ mod tests {
     #[test]
     fn each_refused_act_says_what_was_not_done_why_and_the_next_step() {
         let session = || name("Session 2: The Crossing");
+        let start_fight = |cause, recovery| {
+            Refusal::new(
+                FailedAct::NotStarted {
+                    encounter: name("Shrine of Cinders"),
+                },
+                cause,
+                recovery,
+            )
+        };
+        let continue_fight = |cause, recovery| {
+            Refusal::new(
+                FailedAct::NotContinued {
+                    fight: name("Bridge Ambush"),
+                },
+                cause,
+                recovery,
+            )
+        };
+        let carry = |cause, recovery| {
+            Refusal::new(
+                FailedAct::NotCarried {
+                    from: name("Session 1: The Road"),
+                    into: session(),
+                },
+                cause,
+                recovery,
+            )
+        };
+        let restore_links = |cause, recovery| {
+            Refusal::new(
+                FailedAct::LinksNotPutBack {
+                    to: name("Hobb"),
+                    within: name("Session 1: The Road"),
+                },
+                cause,
+                recovery,
+            )
+        };
+        let restore_run = |cause, recovery| {
+            Refusal::new(
+                FailedAct::NotPutBack {
+                    what: Thing::new(Kind::Run, name("Bridge Ambush")),
+                    into: session(),
+                },
+                cause,
+                recovery,
+            )
+        };
+        let roll_gems = |cause, recovery| {
+            Refusal::new(
+                FailedAct::NotRolled {
+                    table: name("gems"),
+                },
+                cause,
+                recovery,
+            )
+        };
+        let record = |act, cause, recovery| {
+            Refusal::new(FailedAct::NotRecorded { act: name(act) }, cause, recovery)
+        };
+        let wolf_row = || Rows::new([name("Cinder Wolf")]).unwrap();
         let cases: Vec<(Refusal, &str, Tone)> = vec![
             // Start fight (E0).
             (
-                Refusal::new(
-                    FailedAct::NotStarted {
-                        encounter: name("Shrine of Cinders"),
-                    },
+                start_fight(
                     Cause::CreatureDeleted(
                         Rows::new([
                             name("Cinder Wolf"),
@@ -1252,10 +1307,7 @@ mod tests {
                 Tone::Warning,
             ),
             (
-                Refusal::new(
-                    FailedAct::NotStarted {
-                        encounter: name("Shrine of Cinders"),
-                    },
+                start_fight(
                     Cause::CreatureUnreadable(name("Cinder Wolf")),
                     Recovery::First(Step::FixInLibrary(name("Cinder Wolf"))),
                 ),
@@ -1266,10 +1318,7 @@ mod tests {
             // Issue #530: two files claim the creature (a warning), and a package that is not
             // loaded (a warning, never "deleted").
             (
-                Refusal::new(
-                    FailedAct::NotStarted {
-                        encounter: name("Shrine of Cinders"),
-                    },
+                start_fight(
                     Cause::CreatureDuplicate(name("Cinder Wolf")),
                     Recovery::First(Step::FixInLibrary(name("Cinder Wolf"))),
                 ),
@@ -1278,10 +1327,7 @@ mod tests {
                 Tone::Warning,
             ),
             (
-                Refusal::new(
-                    FailedAct::NotStarted {
-                        encounter: name("Shrine of Cinders"),
-                    },
+                start_fight(
                     Cause::PackageNotFound {
                         creature: name("Cinder Wolf"),
                         package: name("Ashen Marches"),
@@ -1294,10 +1340,7 @@ mod tests {
             ),
             // Issue #530 (item 4): Start's own checks, each a typed cause in the editor's words.
             (
-                Refusal::new(
-                    FailedAct::NotStarted {
-                        encounter: name("Shrine of Cinders"),
-                    },
+                start_fight(
                     Cause::EncounterUnnamed,
                     Recovery::First(Step::EnterEncounterName),
                 ),
@@ -1305,10 +1348,7 @@ mod tests {
                 Tone::Warning,
             ),
             (
-                Refusal::new(
-                    FailedAct::NotStarted {
-                        encounter: name("Shrine of Cinders"),
-                    },
+                start_fight(
                     Cause::LootHeadingInNotes,
                     Recovery::First(Step::MoveLootLines),
                 ),
@@ -1316,21 +1356,12 @@ mod tests {
                 Tone::Warning,
             ),
             (
-                Refusal::new(
-                    FailedAct::NotStarted {
-                        encounter: name("Shrine of Cinders"),
-                    },
-                    Cause::SideUnnamed,
-                    Recovery::First(Step::RepairInEntries),
-                ),
+                start_fight(Cause::SideUnnamed, Recovery::First(Step::RepairInEntries)),
                 "No fight started from Shrine of Cinders. A side has no name. Repair this encounter in Campaign → Campaign entries first.",
                 Tone::Warning,
             ),
             (
-                Refusal::new(
-                    FailedAct::NotStarted {
-                        encounter: name("Shrine of Cinders"),
-                    },
+                start_fight(
                     Cause::HostileSideMissing,
                     Recovery::First(Step::RepairInEntries),
                 ),
@@ -1338,10 +1369,7 @@ mod tests {
                 Tone::Warning,
             ),
             (
-                Refusal::new(
-                    FailedAct::NotStarted {
-                        encounter: name("Shrine of Cinders"),
-                    },
+                start_fight(
                     Cause::SideWithoutFoes,
                     Recovery::First(Step::RepairInEntries),
                 ),
@@ -1349,43 +1377,31 @@ mod tests {
                 Tone::Warning,
             ),
             (
-                Refusal::new(
-                    FailedAct::NotStarted {
-                        encounter: name("Shrine of Cinders"),
-                    },
-                    Cause::RowKeyShared(Rows::new([name("Cinder Wolf")]).unwrap()),
+                start_fight(
+                    Cause::RowKeyShared(wolf_row()),
                     Recovery::First(Step::RepairInEntries),
                 ),
                 "No fight started from Shrine of Cinders. The key of the Cinder Wolf row is missing or shared with another row. Repair this encounter in Campaign → Campaign entries first.",
                 Tone::Warning,
             ),
             (
-                Refusal::new(
-                    FailedAct::NotStarted {
-                        encounter: name("Shrine of Cinders"),
-                    },
-                    Cause::RowSideMissing(Rows::new([name("Cinder Wolf")]).unwrap()),
+                start_fight(
+                    Cause::RowSideMissing(wolf_row()),
                     Recovery::First(Step::RepairInEntries),
                 ),
                 "No fight started from Shrine of Cinders. The side of the Cinder Wolf row is not in this encounter. Repair this encounter in Campaign → Campaign entries first.",
                 Tone::Warning,
             ),
             (
-                Refusal::new(
-                    FailedAct::NotStarted {
-                        encounter: name("Shrine of Cinders"),
-                    },
-                    Cause::CreatureUnavailable(Rows::new([name("Cinder Wolf")]).unwrap()),
-                    Recovery::First(Step::ReplaceRows(Rows::new([name("Cinder Wolf")]).unwrap())),
+                start_fight(
+                    Cause::CreatureUnavailable(wolf_row()),
+                    Recovery::First(Step::ReplaceRows(wolf_row())),
                 ),
                 "No fight started from Shrine of Cinders. The creature of the Cinder Wolf row is unavailable in campaign content. Choose a replacement for the Cinder Wolf row first.",
                 Tone::Warning,
             ),
             (
-                Refusal::new(
-                    FailedAct::NotStarted {
-                        encounter: name("Shrine of Cinders"),
-                    },
+                start_fight(
                     Cause::PartyFromCampaign,
                     Recovery::First(Step::EditPartyRows),
                 ),
@@ -1393,10 +1409,7 @@ mod tests {
                 Tone::Warning,
             ),
             (
-                Refusal::new(
-                    FailedAct::NotStarted {
-                        encounter: name("Shrine of Cinders"),
-                    },
+                start_fight(
                     Cause::RowWithoutCreature(name("Row 3")),
                     Recovery::First(Step::RepairInEntries),
                 ),
@@ -1404,68 +1417,49 @@ mod tests {
                 Tone::Warning,
             ),
             (
-                Refusal::new(
-                    FailedAct::NotStarted {
-                        encounter: name("Shrine of Cinders"),
-                    },
+                start_fight(
                     Cause::StartingNotWhole {
-                        rows: Rows::new([name("Cinder Wolf")]).unwrap(),
+                        rows: wolf_row(),
                         what: name("HP"),
                     },
-                    Recovery::First(Step::FixStartingValues(
-                        Rows::new([name("Cinder Wolf")]).unwrap(),
-                    )),
+                    Recovery::First(Step::FixStartingValues(wolf_row())),
                 ),
                 "No fight started from Shrine of Cinders. The starting HP of the Cinder Wolf row must be a whole number, 0 or more. Change the starting values of the Cinder Wolf row in the roster first.",
                 Tone::Warning,
             ),
             (
-                Refusal::new(
-                    FailedAct::NotStarted {
-                        encounter: name("Shrine of Cinders"),
-                    },
+                start_fight(
                     Cause::ChangedSideMissing {
-                        rows: Rows::new([name("Cinder Wolf")]).unwrap(),
+                        rows: wolf_row(),
                         side: name("Raiders"),
                     },
-                    Recovery::First(Step::FixChanges(Rows::new([name("Cinder Wolf")]).unwrap())),
+                    Recovery::First(Step::FixChanges(wolf_row())),
                 ),
                 "No fight started from Shrine of Cinders. The changed side Raiders of the Cinder Wolf row is not a side of this encounter. Fix the changes of the Cinder Wolf row in the roster first.",
                 Tone::Warning,
             ),
             (
-                Refusal::new(
-                    FailedAct::NotStarted {
-                        encounter: name("Shrine of Cinders"),
-                    },
+                start_fight(
                     Cause::StartingHpAboveMax {
-                        rows: Rows::new([name("Cinder Wolf")]).unwrap(),
+                        rows: wolf_row(),
                         hp: 40,
                         max: 30,
                     },
-                    Recovery::First(Step::FixStartingValues(
-                        Rows::new([name("Cinder Wolf")]).unwrap(),
-                    )),
+                    Recovery::First(Step::FixStartingValues(wolf_row())),
                 ),
                 "No fight started from Shrine of Cinders. The starting HP 40 of the Cinder Wolf row is above the changed maximum of 30. Change the starting values of the Cinder Wolf row in the roster first.",
                 Tone::Warning,
             ),
             (
-                Refusal::new(
-                    FailedAct::NotStarted {
-                        encounter: name("Shrine of Cinders"),
-                    },
-                    Cause::ChangesInvalid(Rows::new([name("Cinder Wolf")]).unwrap()),
-                    Recovery::First(Step::FixChanges(Rows::new([name("Cinder Wolf")]).unwrap())),
+                start_fight(
+                    Cause::ChangesInvalid(wolf_row()),
+                    Recovery::First(Step::FixChanges(wolf_row())),
                 ),
                 "No fight started from Shrine of Cinders. The changes of the Cinder Wolf row cannot stand. Fix the changes of the Cinder Wolf row in the roster first.",
                 Tone::Warning,
             ),
             (
-                Refusal::new(
-                    FailedAct::NotStarted {
-                        encounter: name("Shrine of Cinders"),
-                    },
+                start_fight(
                     Cause::RosterUnreadable(name("Bridge Ambush.md")),
                     Recovery::First(Step::FixRosterRows),
                 ),
@@ -1473,10 +1467,7 @@ mod tests {
                 Tone::Error,
             ),
             (
-                Refusal::new(
-                    FailedAct::NotStarted {
-                        encounter: name("Shrine of Cinders"),
-                    },
+                start_fight(
                     Cause::EncounterUnreadable(name("Bridge Ambush.md")),
                     Recovery::First(Step::RepairInEntries),
                 ),
@@ -1485,10 +1476,7 @@ mod tests {
             ),
             // Continue fight (R0).
             (
-                Refusal::new(
-                    FailedAct::NotContinued {
-                        fight: name("Bridge Ambush"),
-                    },
+                continue_fight(
                     Cause::Conflict(File::Timeline),
                     Recovery::First(Step::SettleTimeline),
                 ),
@@ -1509,10 +1497,7 @@ mod tests {
                 Tone::Warning,
             ),
             (
-                Refusal::new(
-                    FailedAct::NotContinued {
-                        fight: name("Bridge Ambush"),
-                    },
+                continue_fight(
                     Cause::Unreadable(File::Timeline),
                     Recovery::First(Step::FixTimeline),
                 ),
@@ -1521,50 +1506,27 @@ mod tests {
                 Tone::Error,
             ),
             (
-                Refusal::new(
-                    FailedAct::NotContinued {
-                        fight: name("Bridge Ambush"),
-                    },
-                    Cause::LaterPlayed,
-                    Recovery::StartNewRun,
-                ),
+                continue_fight(Cause::LaterPlayed, Recovery::StartNewRun),
                 "Bridge Ambush did not go on. A later fight or rest was played. Start a new run \
                  to play it again.",
                 Tone::Warning,
             ),
             (
-                Refusal::new(
-                    FailedAct::NotContinued {
-                        fight: name("Bridge Ambush"),
-                    },
-                    Cause::NotOnTimeline,
-                    Recovery::StartNewRun,
-                ),
+                continue_fight(Cause::NotOnTimeline, Recovery::StartNewRun),
                 "Bridge Ambush did not go on. It is not on the Timeline. Start a new run to play \
                  it again.",
                 Tone::Warning,
             ),
             // Carry over (N1).
             (
-                Refusal::new(
-                    FailedAct::NotCarried {
-                        from: name("Session 1: The Road"),
-                        into: session(),
-                    },
-                    Cause::OfferChanged,
-                    Recovery::First(Step::CheckOffer),
-                ),
+                carry(Cause::OfferChanged, Recovery::First(Step::CheckOffer)),
                 "Nothing was carried over from Session 1: The Road into Session 2: The Crossing. \
                  What Carry over adds changed after it was shown. Check what the Last time line \
                  offers now first.",
                 Tone::Warning,
             ),
             (
-                Refusal::new(
-                    FailedAct::NotCarried {
-                        from: name("Session 1: The Road"),
-                        into: session(),
-                    },
+                carry(
                     Cause::CodeNotClosed(File::SessionNote),
                     Recovery::First(Step::CloseCode(File::SessionNote)),
                 ),
@@ -1574,11 +1536,7 @@ mod tests {
                 Tone::Warning,
             ),
             (
-                Refusal::new(
-                    FailedAct::NotCarried {
-                        from: name("Session 1: The Road"),
-                        into: session(),
-                    },
+                carry(
                     Cause::NotShown {
                         file: File::SessionNote,
                         heading: name("Plan for tonight"),
@@ -1604,11 +1562,7 @@ mod tests {
                 Tone::Warning,
             ),
             (
-                Refusal::new(
-                    FailedAct::NotCarried {
-                        from: name("Session 1: The Road"),
-                        into: session(),
-                    },
+                carry(
                     Cause::Unreadable(File::LastSessionNote),
                     Recovery::First(Step::Check(File::LastSessionNote)),
                 ),
@@ -1617,11 +1571,7 @@ mod tests {
                 Tone::Error,
             ),
             (
-                Refusal::new(
-                    FailedAct::NotCarried {
-                        from: name("Session 1: The Road"),
-                        into: session(),
-                    },
+                carry(
                     Cause::Conflict(File::SessionNote),
                     Recovery::First(Step::ChooseWords(File::SessionNote)),
                 ),
@@ -1792,13 +1742,7 @@ mod tests {
             ),
             // A tracker's press for a session no longer played (the screen-tiles review, R2).
             (
-                Refusal::new(
-                    FailedAct::NotRecorded {
-                        act: name("Fight minute"),
-                    },
-                    Cause::SessionChanged,
-                    Recovery::PressAgain,
-                ),
+                record("Fight minute", Cause::SessionChanged, Recovery::PressAgain),
                 "Nothing was recorded for Fight minute. The session being played changed. Press \
                  it again to record it for this session.",
                 Tone::Warning,
@@ -1825,11 +1769,7 @@ mod tests {
                 Tone::Warning,
             ),
             (
-                Refusal::new(
-                    FailedAct::LinksNotPutBack {
-                        to: name("Hobb"),
-                        within: name("Session 1: The Road"),
-                    },
+                restore_links(
                     Cause::EditedSince(name("Session 1: The Road")),
                     Recovery::First(Step::Resolve(name("Session 1: The Road"))),
                 ),
@@ -1838,11 +1778,7 @@ mod tests {
                 Tone::Warning,
             ),
             (
-                Refusal::new(
-                    FailedAct::LinksNotPutBack {
-                        to: name("Hobb"),
-                        within: name("Session 1: The Road"),
-                    },
+                restore_links(
                     Cause::NotSaved(File::SessionNote),
                     Recovery::First(Step::Check(File::SessionNote)),
                 ),
@@ -1851,11 +1787,7 @@ mod tests {
                 Tone::Error,
             ),
             (
-                Refusal::new(
-                    FailedAct::LinksNotPutBack {
-                        to: name("Hobb"),
-                        within: name("Session 1: The Road"),
-                    },
+                restore_links(
                     Cause::Gone(File::SessionNote),
                     Recovery::First(Step::Check(File::SessionNote)),
                 ),
@@ -1866,11 +1798,7 @@ mod tests {
             // The save itself found an outside change: a conflict, a warning (review of
             // 1faf0142); a file that cannot be read is an error.
             (
-                Refusal::new(
-                    FailedAct::LinksNotPutBack {
-                        to: name("Hobb"),
-                        within: name("Session 1: The Road"),
-                    },
+                restore_links(
                     Cause::Conflict(File::SessionNote),
                     Recovery::First(Step::ChooseWords(File::SessionNote)),
                 ),
@@ -1880,11 +1808,7 @@ mod tests {
                 Tone::Warning,
             ),
             (
-                Refusal::new(
-                    FailedAct::LinksNotPutBack {
-                        to: name("Hobb"),
-                        within: name("Session 1: The Road"),
-                    },
+                restore_links(
                     Cause::Unreadable(File::SessionNote),
                     Recovery::First(Step::Check(File::SessionNote)),
                 ),
@@ -1906,11 +1830,7 @@ mod tests {
                 Tone::Error,
             ),
             (
-                Refusal::new(
-                    FailedAct::NotPutBack {
-                        what: Thing::new(Kind::Run, name("Bridge Ambush")),
-                        into: session(),
-                    },
+                restore_run(
                     Cause::FolderGone(Folder::Runs),
                     Recovery::First(Step::PutFolderBack(Folder::Runs)),
                 ),
@@ -1919,11 +1839,7 @@ mod tests {
                 Tone::Warning,
             ),
             (
-                Refusal::new(
-                    FailedAct::NotPutBack {
-                        what: Thing::new(Kind::Run, name("Bridge Ambush")),
-                        into: session(),
-                    },
+                restore_run(
                     Cause::Occupied(File::RunFile),
                     Recovery::First(Step::MoveAside),
                 ),
@@ -1932,11 +1848,7 @@ mod tests {
                 Tone::Warning,
             ),
             (
-                Refusal::new(
-                    FailedAct::NotPutBack {
-                        what: Thing::new(Kind::Run, name("Bridge Ambush")),
-                        into: session(),
-                    },
+                restore_run(
                     Cause::FolderNotWritable(Folder::Runs),
                     Recovery::First(Step::FixOutside(Folder::Runs)),
                 ),
@@ -2020,10 +1932,8 @@ mod tests {
                 Tone::Warning,
             ),
             (
-                Refusal::new(
-                    FailedAct::NotRecorded {
-                        act: name("Rivals +1"),
-                    },
+                record(
+                    "Rivals +1",
                     Cause::NoLine {
                         tracker: name("Rivals"),
                         line: name("Party"),
@@ -2038,10 +1948,8 @@ mod tests {
                 Tone::Warning,
             ),
             (
-                Refusal::new(
-                    FailedAct::NotRecorded {
-                        act: name("Rivals +1"),
-                    },
+                record(
+                    "Rivals +1",
                     Cause::UnknownTracker(name("rivals")),
                     Recovery::First(Step::Check(File::HouseRuleNote)),
                 ),
@@ -2050,10 +1958,8 @@ mod tests {
                 Tone::Warning,
             ),
             (
-                Refusal::new(
-                    FailedAct::NotRecorded {
-                        act: name("Rivals +1"),
-                    },
+                record(
+                    "Rivals +1",
                     Cause::NoAmount(name("Rivals")),
                     Recovery::First(Step::Check(File::HouseRuleNote)),
                 ),
@@ -2063,10 +1969,8 @@ mod tests {
             ),
             // M-S0.5 (PR 661 review): `Campaign.md` that cannot be read, named as itself.
             (
-                Refusal::new(
-                    FailedAct::NotRecorded {
-                        act: name("Take seal"),
-                    },
+                record(
+                    "Take seal",
                     Cause::Unreadable(File::CampaignNote),
                     Recovery::First(Step::Check(File::CampaignNote)),
                 ),
@@ -2076,10 +1980,8 @@ mod tests {
             ),
             // M-S0.3 (ruling M21): the tracker causes that had only free words.
             (
-                Refusal::new(
-                    FailedAct::NotRecorded {
-                        act: name("Rivals +1d4"),
-                    },
+                record(
+                    "Rivals +1d4",
                     Cause::BadAmount(name("Rivals")),
                     Recovery::First(Step::Check(File::HouseRuleNote)),
                 ),
@@ -2088,10 +1990,7 @@ mod tests {
                 Tone::Warning,
             ),
             (
-                Refusal::new(
-                    FailedAct::NotRolled {
-                        table: name("gems"),
-                    },
+                roll_gems(
                     Cause::UnknownTable(name("gems")),
                     Recovery::First(Step::Check(File::HouseRuleNote)),
                 ),
@@ -2100,10 +1999,7 @@ mod tests {
                 Tone::Warning,
             ),
             (
-                Refusal::new(
-                    FailedAct::NotRolled {
-                        table: name("gems"),
-                    },
+                roll_gems(
                     Cause::TableCannotRoll(name("gems")),
                     Recovery::First(Step::Check(File::HouseRuleNote)),
                 ),
@@ -2112,10 +2008,7 @@ mod tests {
                 Tone::Warning,
             ),
             (
-                Refusal::new(
-                    FailedAct::NotRolled {
-                        table: name("gems"),
-                    },
+                roll_gems(
                     Cause::NoRow {
                         table: name("gems"),
                         total: 7,
@@ -2127,20 +2020,14 @@ mod tests {
                 Tone::Warning,
             ),
             (
-                Refusal::new(
-                    FailedAct::NotRecorded { act: name("Bet") },
-                    Cause::NoNumber,
-                    Recovery::First(Step::TypeAmount),
-                ),
+                record("Bet", Cause::NoNumber, Recovery::First(Step::TypeAmount)),
                 "Nothing was recorded for Bet. No amount was typed. Type the amount in the \
                  action’s field first.",
                 Tone::Warning,
             ),
             (
-                Refusal::new(
-                    FailedAct::NotRecorded {
-                        act: name("Feast day"),
-                    },
+                record(
+                    "Feast day",
                     Cause::NoLongerDue,
                     Recovery::First(Step::Check(File::Trackers)),
                 ),
@@ -2149,10 +2036,8 @@ mod tests {
                 Tone::Warning,
             ),
             (
-                Refusal::new(
-                    FailedAct::NotRecorded {
-                        act: name("Feast day"),
-                    },
+                record(
+                    "Feast day",
                     Cause::PartChanged(Part::Mark),
                     Recovery::First(Step::Check(File::HouseRuleNote)),
                 ),
@@ -2161,10 +2046,8 @@ mod tests {
                 Tone::Warning,
             ),
             (
-                Refusal::new(
-                    FailedAct::NotRecorded {
-                        act: name("Feast day"),
-                    },
+                record(
+                    "Feast day",
                     Cause::PartChanged(Part::DayCount),
                     Recovery::First(Step::Check(File::Timeline)),
                 ),
@@ -2173,10 +2056,8 @@ mod tests {
                 Tone::Warning,
             ),
             (
-                Refusal::new(
-                    FailedAct::NotRecorded {
-                        act: name("Feast day"),
-                    },
+                record(
+                    "Feast day",
                     Cause::Unreadable(File::Timeline),
                     Recovery::First(Step::FixTimeline),
                 ),
@@ -2185,10 +2066,8 @@ mod tests {
                 Tone::Error,
             ),
             (
-                Refusal::new(
-                    FailedAct::NotRecorded {
-                        act: name("Take seal"),
-                    },
+                record(
+                    "Take seal",
                     Cause::Changed(File::HouseRuleNote),
                     Recovery::First(Step::Check(File::HouseRuleNote)),
                 ),

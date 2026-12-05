@@ -7,7 +7,7 @@ use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, KeyBinding, ParentElement, Styled,
     Window, actions, div,
 };
-use theme::{FORM_WIDTH, L, S, Type, colors};
+use theme::{FORM_WIDTH, L, S};
 
 actions!(session_form, [CancelForm]);
 
@@ -27,7 +27,6 @@ pub(super) fn render(
     _window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let c = colors();
     let Some(form) = root.app.sessions.gv_form() else {
         return div().into_any_element();
     };
@@ -89,15 +88,11 @@ pub(super) fn render(
     } else {
         "Create session"
     };
-    let create = if form.primary {
-        kit::Button::primary("session-create", word)
-    } else {
-        kit::Button::secondary("session-create", word)
-    }
-    .blocked(form.reason)
-    .on_click(kit::clicked(cx, |root| {
-        root.app.sessions.gv_form_create();
-    }));
+    let create = kit::Button::primary_when(form.primary, "session-create", word)
+        .blocked(form.reason)
+        .on_click(kit::clicked(cx, |root| {
+            root.app.sessions.gv_form_create();
+        }));
     let cancel =
         kit::Button::quiet("session-cancel", "Cancel").on_click(kit::clicked(cx, |root| {
             root.app.sessions.gv_form_cancel();
@@ -107,7 +102,7 @@ pub(super) fn render(
         .reason
         .map(str::to_owned)
         .or(form.preview.clone())
-        .map(|words| kit::text(Type::Small, c.muted, words));
+        .map(kit::secondary_text);
     let error = form
         .error
         .clone()

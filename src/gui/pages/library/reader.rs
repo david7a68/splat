@@ -89,7 +89,6 @@ fn empty_reader(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement
 /// The toolbar: the mode switch, Back (while the window's Back leads to another entry), the
 /// extras, and the draft's reason on its line.
 fn toolbar(view: &ReaderView, back: bool, cx: &mut Context<SplatRoot>) -> AnyElement {
-    let c = colors();
     let bar = &view.toolbar;
     let mode = kit::Segmented::new(
         "library-mode",
@@ -139,14 +138,14 @@ fn toolbar(view: &ReaderView, back: bool, cx: &mut Context<SplatRoot>) -> AnyEle
         );
     }
     if let Some(reason) = &bar.draft_reason {
-        line = line.child(kit::text(Type::Small, c.muted, reason.clone()));
+        line = line.child(kit::secondary_text(reason.clone()));
     }
     kit::v_flex()
         .child(line)
         .children(
             bar.reasons
                 .iter()
-                .map(|reason| kit::text(Type::Small, c.muted, reason.clone())),
+                .map(|reason| kit::secondary_text(reason.clone())),
         )
         .into_any_element()
 }
@@ -175,7 +174,7 @@ fn file_line(view: &ReaderView) -> AnyElement {
                 .unwrap_or(folder)
                 .to_path_buf();
             if !relative.is_empty() && !line.status.1.contains("deleted") {
-                row = row.child(kit::text(Type::Small, c.muted, relative.clone()));
+                row = row.child(kit::secondary_text(relative.clone()));
             }
             let url = footer::file_url(&folder);
             row = row.child(
@@ -192,7 +191,7 @@ fn file_line(view: &ReaderView) -> AnyElement {
                     .child(kit::text::path_line(Type::Small, c.muted, relative.clone())),
             );
             if let Some(from) = &line.moved_from {
-                row = row.child(kit::text(Type::Small, c.muted, from.clone()));
+                row = row.child(kit::secondary_text(from.clone()));
             }
             if line.obsidian {
                 let url = footer::obsidian_url(&path);
@@ -219,25 +218,20 @@ fn save_row(
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
     let row = view.save_row.as_ref()?;
-    let c = colors();
     let reason = row
         .reason
         .as_ref()
         .and_then(|(long, short)| row_reason(window, width, long, short))
         .or(row.lock.clone());
     let (icon, word, color) = &row.word;
-    let save = if row.primary {
-        kit::Button::primary("library-save", "Save")
-    } else {
-        kit::Button::secondary("library-save", "Save")
-    }
-    .density(Density::Read)
-    .key("Ctrl+S")
-    .blocked(row.save_blocked.clone())
-    .on_click(kit::clicked(cx, |root| {
-        let app = &mut root.app;
-        app.library.save(&app.campaigns);
-    }));
+    let save = kit::Button::primary_when(row.primary, "library-save", "Save")
+        .density(Density::Read)
+        .key("Ctrl+S")
+        .blocked(row.save_blocked.clone())
+        .on_click(kit::clicked(cx, |root| {
+            let app = &mut root.app;
+            app.library.save(&app.campaigns);
+        }));
     Some(
         kit::h_flex()
             .gap(S)
@@ -258,7 +252,7 @@ fn save_row(
                     )),
                 )
             })
-            .children(reason.map(|reason| kit::text(Type::Small, c.muted, reason).truncate()))
+            .children(reason.map(|reason| kit::secondary_text(reason).truncate()))
             .child(div().flex_1())
             .child(save)
             .into_any_element(),
@@ -356,7 +350,7 @@ fn technical_details(words: String) -> impl IntoElement {
     let c = colors();
     kit::v_flex()
         .gap(XS)
-        .child(kit::text(Type::Small, c.muted, "Technical details"))
+        .child(kit::secondary_text("Technical details"))
         .child(kit::text(Type::Small, c.faint, words))
 }
 
@@ -759,10 +753,7 @@ fn comparison(
                 .flex_wrap()
                 .items_center()
                 .gap(S)
-                .child(kit::target(
-                    kit::text(Type::Small, c.muted, summary.clone()),
-                    summary,
-                ))
+                .child(kit::target(kit::secondary_text(summary.clone()), summary))
                 .children(next),
         )
         .child(

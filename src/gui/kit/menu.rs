@@ -586,7 +586,7 @@ impl MenuItem {
         self
     }
 
-    click_handler!(on_click);
+    event_handler!(on_click(&gpui::ClickEvent));
 
     /// The item's element, and its row for the menu's keys while it is enabled. `take`: it takes
     /// the keyboard as the menu opens; `reveal`: the row with the keyboard is to come into view.
@@ -683,7 +683,7 @@ impl MenuItem {
                             .child(self.label.clone()),
                     )
                     .when_some(note, |words, note| {
-                        words.child(super::text::text(Type::Small, c.muted, note))
+                        words.child(super::text::secondary_text(note))
                     }),
             )
             .when_some(self.key, |row, key| {
@@ -726,12 +726,7 @@ impl MenuItem {
                 item.child(div().py(XS).child(super::rule()))
             })
             .when_some(self.heading_before, |item, words| {
-                item.child(
-                    div()
-                        .px(S)
-                        .py(XS)
-                        .child(super::text(Type::Small, c.muted, words)),
-                )
+                item.child(div().px(S).py(XS).child(super::secondary_text(words)))
             })
             .child(target(row, self.label.clone()));
         // Tests: the checked value the mark and the accessible state are made from, by the
@@ -1059,11 +1054,10 @@ impl Dropdown {
         self
     }
 
-    /// The index the DM chose. Fits `cx.listener(|root, index: &usize, window, cx| …)`.
-    pub fn on_select(mut self, handler: impl Fn(&usize, &mut Window, &mut App) + 'static) -> Self {
-        self.on_select = Some(Rc::new(handler));
-        self
-    }
+    event_handler!(
+        /// The index the DM chose. Fits `cx.listener(|root, index: &usize, window, cx| …)`.
+        on_select(&usize)
+    );
 }
 
 /// What a choice's field-like trigger shows (`Dropdown`, `kit::picker::Picker`).

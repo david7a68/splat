@@ -7,7 +7,6 @@
 )]
 use crate::fixtures::Seed;
 use crate::gui::harness::Shell;
-use crate::gui::pages::sessions::tests::capture;
 use gpui::{px, size};
 use std::fs;
 
@@ -192,7 +191,7 @@ fn no_note_in_play_routes_to_the_rules() {
         shell.has_target(crate::trackers::view::RULES_ROUTE),
         "the empty state shows its route"
     );
-    capture(&mut shell, "trackers__00-no-house-rules__1200x800");
+    shell.capture("trackers__00-no-house-rules__1200x800");
     shell.click(crate::trackers::view::RULES_ROUTE);
     shell.settle();
     assert_eq!(shell.read_app(|app| app.page), crate::Page::Campaign);
@@ -210,10 +209,7 @@ fn quick_actions_notices_and_amounts() {
     shell.press("ctrl-t");
     show_plan(&mut shell);
     assert!(shell.has_target("Enter room"), "the pinned trackers show");
-    capture(
-        &mut shell,
-        "trackers__02-trackers-beside-the-plan__1200x800",
-    );
+    shell.capture("trackers__02-trackers-beside-the-plan__1200x800");
 
     // A quick action and its Undo.
     shell.click("Enter room");
@@ -242,7 +238,7 @@ fn quick_actions_notices_and_amounts() {
     view_top(&mut shell);
     assert_eq!(shell.read_app(|app| app.trackers.due()), 1);
     assert!(shell.has_target("Done: Bell"), "the Bell is due");
-    capture(&mut shell, "trackers__03-trackers-a-notice__1200x800");
+    shell.capture("trackers__03-trackers-a-notice__1200x800");
     // A Due row's controls are named by its notice, not its place in the list.
     let names = crate::gui::kit::probe::names();
     assert!(
@@ -336,7 +332,7 @@ fn quick_actions_notices_and_amounts() {
         px(0.0),
         "the view opens at its top"
     );
-    capture(&mut shell, "trackers__03-trackers-three-notices__1200x800");
+    shell.capture("trackers__03-trackers-three-notices__1200x800");
     // A wrong press seen late: the opposite action corrects it; Undo steps back through
     // tonight's acts, newest first, and the second Undo takes the Party's seal out.
     press_in_view(&mut shell, "Lose seal: Party");
@@ -450,10 +446,7 @@ fn quick_actions_notices_and_amounts() {
             "the history shows {words:?}: {names:?}"
         );
     }
-    capture(
-        &mut shell,
-        "trackers__07-tracker-history-in-the-reader__1200x800",
-    );
+    shell.capture("trackers__07-tracker-history-in-the-reader__1200x800");
     // A long history builds only the rows in or near the reader's view: the work of a frame
     // does not grow with the history.
     let long: Vec<_> = (0..600)
@@ -628,11 +621,11 @@ fn trackers_at_the_smallest_window() {
     shell.press("ctrl-t");
     show_plan(&mut shell);
     // #1016: the list runs past the window and has no footer: the rule at its foot says so.
-    capture(&mut shell, "trackers__02-trackers-beside-the-plan__960x640");
+    shell.capture("trackers__02-trackers-beside-the-plan__960x640");
     shell.click("Cistern or Sands");
     shell.settle();
     assert_eq!(shell.read_app(|app| app.trackers.due()), 1);
-    capture(&mut shell, "trackers__03-trackers-a-notice__960x640");
+    shell.capture("trackers__03-trackers-a-notice__960x640");
 }
 
 /// Whether the target `name` was laid out within the window's height.

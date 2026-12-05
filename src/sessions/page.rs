@@ -178,7 +178,7 @@ fn storage_words(counts: super::StorageCounts, events: usize) -> Option<String> 
     if counts.files == 0 {
         return None;
     }
-    let mut words = vec![
+    let words = [
         design::count(counts.notes, "note", "notes"),
         design::count(events, "event", "events"),
         design::count(counts.templates, "template", "templates"),
@@ -187,12 +187,7 @@ fn storage_words(counts: super::StorageCounts, events: usize) -> Option<String> 
     .into_iter()
     .filter(|count| !count.is_empty())
     .collect::<Vec<_>>();
-    let last = words.pop().unwrap_or_default();
-    let words = if words.is_empty() {
-        last
-    } else {
-        format!("{} and {last}", words.join(", "))
-    };
+    let words = splat_campaign::and_list(&words);
     Some(if words.is_empty() {
         "Timeline.md".to_owned()
     } else {
@@ -1341,7 +1336,7 @@ pub(super) fn compact_plan(
                     .any(|fight| fight.name.eq_ignore_ascii_case(name))
         })
         .count();
-    let mut counts = [
+    let counts = [
         (fight_count, "fight", "fights"),
         (group_count, "group", "groups"),
         (scenes.len(), "scene", "scenes"),
@@ -1350,12 +1345,7 @@ pub(super) fn compact_plan(
     .filter(|(count, _, _)| *count > 0)
     .map(|(count, one, many)| design::count(count, one, many))
     .collect::<Vec<_>>();
-    let last = counts.pop().unwrap_or_default();
-    let words = if counts.is_empty() {
-        format!("{last}, in the plan")
-    } else {
-        format!("{} and {last}, in the plan", counts.join(", "))
-    };
+    let words = format!("{}, in the plan", splat_campaign::and_list(&counts));
     // The plan's words without the blanks around them.
     let under = &body[found.words.clone()];
     let start = found.words.start + under.len() - under.trim_start().len();
@@ -6152,9 +6142,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn read_plan_summary_keeps_mixed_notes_and_repeated_fights_in_the_file() {
-        let fights = [PlanFight {
+    fn bridge_ambush() -> PlanFight {
+        PlanFight {
             unsourced: None,
             saved: None,
             id: uuid::Uuid::nil(),
@@ -6163,70 +6152,46 @@ mod tests {
             summary: Default::default(),
             revision: None,
             difficulty: Default::default(),
-        }];
+        }
+    }
+
+    fn read_plan(
+        body: &str,
+        fights: &[PlanFight],
+        groups: &[std::sync::Arc<crate::encounter_run::RunGroup>],
+        beside: bool,
+    ) -> String {
+        let model = plan::PlanModel::build(body, fights, groups, None);
+        compact_plan_for_reading(body, fights, groups, &model.scene_lines(), beside)
+    }
+
+    #[test]
+    fn read_plan_summary_keeps_mixed_notes_and_repeated_fights_in_the_file() {
+        let fights = [bridge_ambush()];
         let source = "## Plan for tonight\n\n- [[Bridge Ambush]]\n- [[Bridge Ambush]]\n\n## What happened\n\nWe crossed the bridge.\n";
-        let compact = compact_plan_for_reading(
-            source,
-            &fights,
-            &[],
-            &plan::PlanModel::build(source, &fights, &[], None).scene_lines(),
-            true,
-        );
+        let compact = read_plan(source, &fights, &[], true);
         assert!(!compact.contains("Plan for tonight"));
         assert!(!compact.contains("[[Bridge Ambush]]"));
         assert!(compact.contains("We crossed the bridge."));
         assert_eq!(source.matches("[[Bridge Ambush]]").count(), 2);
-        let tab = compact_plan_for_reading(
-            source,
-            &fights,
-            &[],
-            &plan::PlanModel::build(source, &fights, &[], None).scene_lines(),
-            false,
-        );
+        let tab = read_plan(source, &fights, &[], false);
         assert!(tab.contains("2 fights, in the plan"));
         assert!(!tab.contains("at left"));
         let empty = source.replace("We crossed the bridge.", "");
-        assert!(!has_written_text(&compact_plan_for_reading(
-            &empty,
-            &fights,
-            &[],
-            &plan::PlanModel::build(&empty, &fights, &[], None).scene_lines(),
-            true
-        )));
+        assert!(!has_written_text(&read_plan(&empty, &fights, &[], true)));
         let repeated = format!(
             "## Recap of last time\n\n- [[Bridge Ambush]]\n- [[Bridge Ambush]]\n\n{source}"
         );
-        let compact = compact_plan_for_reading(
-            &repeated,
-            &fights,
-            &[],
-            &plan::PlanModel::build(&repeated, &fights, &[], None).scene_lines(),
-            true,
-        );
+        let compact = read_plan(&repeated, &fights, &[], true);
         assert_eq!(compact.matches("[[Bridge Ambush]]").count(), 2);
         assert!(compact.starts_with("## Recap of last time\n\n- [[Bridge Ambush]]"));
         // Reading a repeated plan heading must keep the surrounding prose and find
         // the same section that provided the links.
         let headings = "Keep the ferry.\n\n### Plan for tonight\n- [[Bridge Ambush]]\n\n## Plan for tonight\nAsk the guard.\n";
-        let reading = compact_plan_for_reading(
-            headings,
-            &fights,
-            &[],
-            &plan::PlanModel::build(headings, &fights, &[], None).scene_lines(),
-            true,
-        );
+        let reading = read_plan(headings, &fights, &[], true);
         assert!(reading.contains("Keep the ferry.") && reading.contains("Ask the guard."));
         let mixed = source.replace("- [[Bridge Ambush]]\n\n##", "- Ask the ferryman.\n\n##");
-        assert_eq!(
-            compact_plan_for_reading(
-                &mixed,
-                &fights,
-                &[],
-                &plan::PlanModel::build(&mixed, &fights, &[], None).scene_lines(),
-                true
-            ),
-            mixed
-        );
+        assert_eq!(read_plan(&mixed, &fights, &[], true), mixed);
     }
 
     #[test]
@@ -6240,16 +6205,7 @@ mod tests {
             side: "enemies".into(),
             ..group
         })];
-        let fights = [PlanFight {
-            unsourced: None,
-            saved: None,
-            id: uuid::Uuid::nil(),
-            name: "Bridge Ambush".into(),
-            path: String::new(),
-            summary: Default::default(),
-            revision: None,
-            difficulty: Default::default(),
-        }];
+        let fights = [bridge_ambush()];
         for (links, count) in [
             ("- [[ash pack|The wolves]]", "1 group"),
             ("- [[Ash Pack]]\n- [[Bridge Ambush]]", "1 fight and 1 group"),
@@ -6265,24 +6221,12 @@ mod tests {
                 "## Plan for tonight\n\n{links}\n\n## What happened\n\nWe reached the mill.\n"
             );
             let before = source.clone();
-            let compact = compact_plan_for_reading(
-                &source,
-                &fights,
-                &groups,
-                &plan::PlanModel::build(&source, &fights, &groups, None).scene_lines(),
-                true,
-            );
+            let compact = read_plan(&source, &fights, &groups, true);
             assert!(!compact.contains("Plan for tonight"));
             assert!(compact.contains("We reached the mill."));
             assert!(
-                compact_plan_for_reading(
-                    &source,
-                    &fights,
-                    &groups,
-                    &plan::PlanModel::build(&source, &fights, &groups, None).scene_lines(),
-                    false
-                )
-                .contains(&format!("{count}, in the plan"))
+                read_plan(&source, &fights, &groups, false)
+                    .contains(&format!("{count}, in the plan"))
             );
             assert_eq!(source, before);
         }
@@ -6296,16 +6240,7 @@ mod tests {
             "- [ ] [[Bridge Ambush]]",
         ] {
             let source = format!("## Plan for tonight\n\n{lines}\n");
-            assert_eq!(
-                compact_plan_for_reading(
-                    &source,
-                    &fights,
-                    &groups,
-                    &plan::PlanModel::build(&source, &fights, &groups, None).scene_lines(),
-                    true
-                ),
-                source
-            );
+            assert_eq!(read_plan(&source, &fights, &groups, true), source);
         }
     }
 

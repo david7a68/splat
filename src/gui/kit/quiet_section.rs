@@ -43,11 +43,10 @@ impl QuietSection {
         self
     }
 
-    /// The DM opened (`true`) or closed it; with `open`, the caller keeps the state.
-    pub fn on_toggle(mut self, handler: impl Fn(&bool, &mut Window, &mut App) + 'static) -> Self {
-        self.on_toggle = Some(std::rc::Rc::new(handler));
-        self
-    }
+    event_handler!(
+        /// The DM opened (`true`) or closed it; with `open`, the caller keeps the state.
+        on_toggle(&bool)
+    );
 
     /// Start open (a short list), until the DM closes it.
     pub fn default_open(mut self, open: bool) -> Self {
@@ -107,7 +106,7 @@ impl RenderOnce for QuietSection {
                     icons::phosphor::CARET_RIGHT
                 }),
             ))
-            .child(super::text::text(Type::Small, c.muted, self.title.clone()));
+            .child(super::text::secondary_text(self.title.clone()));
         let header = target(header, self.title.clone());
         let header = target(header, element_name(&self.id));
         v_flex().child(header).when(is_open, |section| {

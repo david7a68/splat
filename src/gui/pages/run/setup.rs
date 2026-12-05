@@ -164,7 +164,7 @@ fn header(
     let ready = if let Some(reason) = blocked.clone() {
         kit::flex_row()
             .justify_end()
-            .child(kit::text(Type::Small, c.muted, reason).min_w_0())
+            .child(kit::secondary_text(reason).min_w_0())
             .into_any_element()
     } else {
         let first = run
@@ -189,17 +189,13 @@ fn header(
             .items_start()
             .gap(theme::XS)
             .child(kit::icon(icons::OK, Type::Small, c.muted).flex_none())
-            .child(kit::text(Type::Small, c.muted, words).min_w_0())
+            .child(kit::secondary_text(words).min_w_0())
             .into_any_element()
     };
     let undo = if run.history.is_empty() {
         kit::h_flex()
             .gap(theme::S)
-            .child(kit::text(
-                Type::Small,
-                c.muted,
-                run.empty_undo_words().to_owned(),
-            ))
+            .child(kit::secondary_text(run.empty_undo_words().to_owned()))
             .child(super::undo_button(
                 run,
                 &super::page_scope(),
@@ -314,7 +310,6 @@ fn row(
     everyone_set: bool,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let c = colors();
     let p = &run.state.participants[index];
     let selected = run.panel == Panel::Record && run.selected == index;
     let detail = detail_line(run, p);
@@ -339,7 +334,7 @@ fn row(
         .min_h(Density::Scan.control())
         .px(theme::S)
         .cursor_pointer()
-        .child(kit::text(Type::Body, c.text, name.clone()))
+        .child(kit::body_text(name.clone()))
         .on_click(on_run(cx, move |run| {
             run.selected = index;
             run.return_focus = run.lookup_open;
@@ -362,7 +357,7 @@ fn row(
                 .into_iter()
                 .enumerate()
                 .flat_map(|(at, (words, color))| {
-                    let dot = (at > 0).then(|| kit::text(Type::Small, c.muted, "·"));
+                    let dot = (at > 0).then(|| kit::secondary_text("·"));
                     dot.into_iter()
                         .chain(std::iter::once(kit::text(Type::Small, color, words)))
                 }),
@@ -463,7 +458,7 @@ fn row(
             div()
                 .w(px(36.0))
                 .flex_none()
-                .child(kit::text(Type::Small, c.muted, place.clone())),
+                .child(kit::secondary_text(place.clone())),
             format!("Place of {name}: {place}"),
         ))
         .child(div().w(px(100.0)).flex_none().child(absent))

@@ -6,6 +6,7 @@
 )]
 use crate::fixtures::Seed;
 use crate::gui::harness::Shell;
+use crate::gui::harness::pointer;
 use crate::timeline::Kind;
 use gpui::{point, px, size};
 use std::fs;
@@ -107,10 +108,7 @@ fn session_notes_timeline_steps() {
         processed(&mut shell),
         "the rail says Processed on the Timeline page"
     );
-    crate::gui::pages::sessions::tests::capture(
-        &mut shell,
-        "session-notes__18-timeline-event__1200x800",
-    );
+    shell.capture("session-notes__18-timeline-event__1200x800");
     shell.click("Rests");
     assert_eq!(
         selected(&mut shell),
@@ -118,15 +116,9 @@ fn session_notes_timeline_steps() {
         "the rest stays open"
     );
     assert!(processed(&mut shell), "the rail still says Processed");
-    crate::gui::pages::sessions::tests::capture(
-        &mut shell,
-        "session-notes__21-timeline-filtered__1200x800",
-    );
+    shell.capture("session-notes__21-timeline-filtered__1200x800");
     shell.click_through(&["All", "More actions for Rest at the mill", "Remove"]);
-    crate::gui::pages::sessions::tests::capture(
-        &mut shell,
-        "session-notes__22-timeline-removed__1200x800",
-    );
+    shell.capture("session-notes__22-timeline-removed__1200x800");
 }
 
 /// The file changed under an edit of the same event: the draft beside the file, aligned, the
@@ -192,7 +184,7 @@ fn a_disk_conflict_compares_the_draft_and_the_file() {
             && !names.iter().any(|name| name == "Timeline changed on disk"),
         "the rail's short words: {names:?}"
     );
-    crate::gui::pages::sessions::tests::capture(&mut shell, "timeline__02-disk-conflict__1200x800");
+    shell.capture("timeline__02-disk-conflict__1200x800");
     let texts = |shell: &mut Shell| {
         shell.read(|root| {
             root.pages
@@ -228,7 +220,7 @@ fn add_name_rule_remove_and_save() {
     shell.click("Timeline");
     shell.settle();
     assert_eq!(shell.read_app(|app| app.page), crate::Page::Timeline);
-    crate::gui::pages::sessions::tests::capture(&mut shell, "timeline__01-empty__1200x800");
+    shell.capture("timeline__01-empty__1200x800");
     first_day(&mut shell);
     let before = events(&mut shell).len();
     shell.click("Add Long rest");
@@ -278,10 +270,7 @@ fn add_name_rule_remove_and_save() {
     // column, a scope of its own: Ctrl+Z there presses no Undo of the list (`kit::undo_key`).
     shell.press("ctrl-z");
     assert!(!restores(&mut shell), "no Undo of the other pane");
-    crate::gui::pages::sessions::tests::capture(
-        &mut shell,
-        "session-plan__33-timeline-rest-ruling-off__1200x800",
-    );
+    shell.capture("session-plan__33-timeline-rest-ruling-off__1200x800");
     shell.click("Undo change to ruling");
     shell.settle();
     assert!(restores(&mut shell), "Undo puts the ruling back");
@@ -392,10 +381,7 @@ fn an_open_event_at_the_smallest_window() {
     first_day(&mut shell);
     shell.click("Add Long rest");
     shell.settle();
-    crate::gui::pages::sessions::tests::capture(
-        &mut shell,
-        "session-notes__18-timeline-event__960x640",
-    );
+    shell.capture("session-notes__18-timeline-event__960x640");
 }
 
 /// F9: a journey's encounter checks on Timeline: `Roll for encounters` from its menu, a table,
@@ -472,10 +458,7 @@ fn a_journeys_checks() {
     shell.click(&format!("id:timeline-checks-{journey}-roll-0"));
     shell.settle();
     assert_eq!(event(&mut shell).checks.len(), 1, "one check rolled");
-    crate::gui::pages::sessions::tests::capture(
-        &mut shell,
-        "travel-checks__07-travel-checks-timeline__1200x800",
-    );
+    shell.capture("travel-checks__07-travel-checks-timeline__1200x800");
     let label = event(&mut shell).checks[0].label.clone();
     shell.click(&format!("id:timeline-checks-{journey}-clear-{label}"));
     shell.settle();
@@ -509,10 +492,7 @@ fn the_add_strip_shares_more_when_short() {
     }
     assert!(!shell.has_target("Add Day"), "Day goes to More");
     shell.click("More Add actions");
-    crate::gui::pages::sessions::tests::capture(
-        &mut shell,
-        "timeline-add-strip__01-more-add-actions__960x640",
-    );
+    shell.capture("timeline-add-strip__01-more-add-actions__960x640");
     let before = events(&mut shell).len();
     shell.click("Day");
     let now = events(&mut shell);
@@ -577,10 +557,7 @@ fn a_rolled_checks_result_comes_into_view() {
         clear.top() >= px(0.0) && clear.bottom() <= window.height,
         "the result is in view: {clear:?} in {window:?}"
     );
-    crate::gui::pages::sessions::tests::capture(
-        &mut shell,
-        "timeline-checks-reveal__01-result-in-view__1200x520",
-    );
+    shell.capture("timeline-checks-reveal__01-result-in-view__1200x520");
 }
 
 /// Review of #817: in a window so short that the title line would leave the form no room, the
@@ -612,10 +589,7 @@ fn the_title_line_scrolls_with_the_form_when_room_is_short() {
             "at {height}: the Title moved from {before:?} to {after:?}"
         );
         if scrolls {
-            crate::gui::pages::sessions::tests::capture(
-                &mut shell,
-                "timeline-short__01-title-line-scrolls__1200x270",
-            );
+            shell.capture("timeline-short__01-title-line-scrolls__1200x270");
         }
     }
 }
@@ -640,23 +614,13 @@ fn an_uncounted_length_says_why_on_hover() {
         .bounds(&format!("id:timeline-row-{journey}"))
         .expect("the journey's row");
     shell.update(|_, window, cx| {
-        window.dispatch_event(
-            gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
-                position: row.center(),
-                pressed_button: None,
-                modifiers: gpui::Modifiers::default(),
-            }),
-            cx,
-        );
+        window.dispatch_event(pointer::hover(row.center()), cx);
     });
     // Before the hover delay the row shows no tooltip; after it, its words are drawn over the
     // page, so the picture changes.
     let before = shell.capture("timeline-uncounted__00-row-hover-before-tip__1200x800");
     shell.wait(std::time::Duration::from_secs(1));
-    let after = crate::gui::pages::sessions::tests::capture(
-        &mut shell,
-        "timeline-uncounted__01-row-hover__1200x800",
-    );
+    let after = shell.capture("timeline-uncounted__01-row-hover__1200x800");
     let pixels = |path: &std::path::Path| image::open(path).expect("the capture").to_rgba8();
     assert_ne!(
         pixels(&before),

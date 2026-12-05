@@ -47,7 +47,7 @@ fn held_row(name: &str, cx: &mut Context<SplatRoot>) -> AnyElement {
         .items_center()
         .gap(theme::S)
         .pb(theme::S)
-        .child(kit::text(theme::Type::Body, c.text, name.to_owned()))
+        .child(kit::body_text(name.to_owned()))
         .child(kit::status(&kit::Status::new(
             icons::DRAFT,
             crate::world::UNSAVED_NPC,
@@ -141,7 +141,6 @@ fn new_form(
     index: &ContentIndex,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let c = theme::colors();
     let page = &root.app.world_page;
     let (name, note_type) = page.new_fields();
     let (name, note_type) = (name.to_owned(), note_type.to_owned());
@@ -243,7 +242,7 @@ fn new_form(
                     })),
             )
             .when_some(detail, |line, detail| {
-                line.child(kit::text(theme::Type::Small, c.muted, detail))
+                line.child(kit::secondary_text(detail))
             }),
     )
     .into_any_element()
@@ -257,7 +256,6 @@ fn card_view(
     run_open: bool,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let c = theme::colors();
     let act_on = |cx: &mut Context<SplatRoot>, card_act: CardAct| {
         act::<gpui::ClickEvent>(cx, move |root, campaign, index, _, cx| {
             if card_act == CardAct::CopiedMarker {
@@ -288,11 +286,7 @@ fn card_view(
         .iter()
         .zip(&card.npc.attributes)
     {
-        column = column.child(kit::text(
-            theme::Type::Body,
-            c.text,
-            format!("{label}: {words}"),
-        ));
+        column = column.child(kit::body_text(format!("{label}: {words}")));
     }
     if card.sources.is_empty() && card.problems.is_empty() {
         column = column
@@ -318,11 +312,7 @@ fn card_view(
                 .flex_wrap()
                 .items_center()
                 .gap(theme::XS)
-                .child(kit::text(
-                    theme::Type::Small,
-                    c.muted,
-                    format!("{label} from"),
-                ))
+                .child(kit::secondary_text(format!("{label} from")))
                 .child(
                     kit::Link::new(("world-card-source", at), path.clone())
                         .wrap()
@@ -354,11 +344,7 @@ fn card_view(
         kit::Button::primary("world-card-save", "Save NPC")
     };
     column
-        .child(kit::text(
-            theme::Type::Small,
-            c.muted,
-            format!("Will save {}", card.save_path),
-        ))
+        .child(kit::secondary_text(format!("Will save {}", card.save_path)))
         // One line that wraps: `Discard` on a line of its own keeps its words at the text edge
         // (`kit::button::line`).
         .child(kit::button::line([
@@ -399,7 +385,7 @@ fn checks(
         return pane("world-checks", footer, div());
     };
     const ROWS: usize = crate::world::page::CHECK_ROWS;
-    let note = |words: String| kit::text(theme::Type::Small, c.muted, words);
+    let note = |words: String| kit::secondary_text(words);
     let open = |cx: &mut Context<SplatRoot>, page: usize, heading: Option<String>| {
         act::<gpui::ClickEvent>(cx, move |root, _, index, _, _| {
             root.app.world_page.press_open(index, page, heading.clone());
@@ -523,7 +509,7 @@ fn checks(
                     .flex_wrap()
                     .items_center()
                     .gap_x(theme::S)
-                    .child(kit::text(theme::Type::Body, c.text, name.clone()))
+                    .child(kit::body_text(name.clone()))
                     .child(note(format!(
                         "{} in",
                         crate::design::count(*lines, "line", "lines")
@@ -621,45 +607,44 @@ fn unread(
         .path
         .rsplit_once('/')
         .map(|(folder, _)| format!("{folder}/"));
-    let column =
-        kit::v_flex()
-            .gap(theme::S)
-            .child(kit::text(theme::Type::Display, c.text, view.file))
-            .child(
-                kit::h_flex()
-                    .gap(theme::S)
-                    .when_some(folder, |line, folder| {
-                        line.child(kit::text(theme::Type::Small, c.muted, folder))
-                    })
-                    .child(
-                        kit::Link::new("world-unread-show", "Show file")
-                            .hint(path.display().to_string())
-                            .on_click(move |_, _, cx| cx.open_url(&show)),
-                    ),
-            )
-            .child(
-                div().max_w(theme::READER_MEASURE + px(40.0)).child(
-                    kit::Message::new(kit::Tone::Error, view.words)
-                        .action(
-                            kit::Button::secondary("world-unread-again", "Try again")
-                                .density(theme::Density::Read)
-                                .on_click(kit::clicked(cx, |root| {
-                                    root.app.world_page.unread_again();
-                                })),
-                        )
-                        .action(
-                            kit::Button::secondary("world-unread-close", "Close note")
-                                .density(theme::Density::Read)
-                                .on_click(kit::clicked(cx, |root| {
-                                    root.app.world_page.cancel_error();
-                                })),
-                        ),
+    let column = kit::v_flex()
+        .gap(theme::S)
+        .child(kit::text(theme::Type::Display, c.text, view.file))
+        .child(
+            kit::h_flex()
+                .gap(theme::S)
+                .when_some(folder, |line, folder| {
+                    line.child(kit::secondary_text(folder))
+                })
+                .child(
+                    kit::Link::new("world-unread-show", "Show file")
+                        .hint(path.display().to_string())
+                        .on_click(move |_, _, cx| cx.open_url(&show)),
                 ),
-            )
-            .child(
-                kit::QuietSection::new("world-unread-details", "Technical details")
-                    .child(kit::text(theme::Type::Small, c.muted, view.system)),
-            );
+        )
+        .child(
+            div().max_w(theme::READER_MEASURE + px(40.0)).child(
+                kit::Message::new(kit::Tone::Error, view.words)
+                    .action(
+                        kit::Button::secondary("world-unread-again", "Try again")
+                            .density(theme::Density::Read)
+                            .on_click(kit::clicked(cx, |root| {
+                                root.app.world_page.unread_again();
+                            })),
+                    )
+                    .action(
+                        kit::Button::secondary("world-unread-close", "Close note")
+                            .density(theme::Density::Read)
+                            .on_click(kit::clicked(cx, |root| {
+                                root.app.world_page.cancel_error();
+                            })),
+                    ),
+            ),
+        )
+        .child(
+            kit::QuietSection::new("world-unread-details", "Technical details")
+                .child(kit::secondary_text(view.system)),
+        );
     pane("world-unread", Vec::new(), column)
 }
 
@@ -681,19 +666,12 @@ fn repair(root: &mut SplatRoot, campaign: &Campaign, cx: &mut Context<SplatRoot>
         "world-repair-footer",
         &super::detail_scope(),
         lines,
-        cx.listener(
-            |root: &mut SplatRoot,
-             pressed: &kit::messages::Pressed<crate::world::repair::RepairAct>,
-             _,
-             cx| {
-                if let Some(press) = pressed.take()
-                    && let Some(repair) = root.app.world_page.repair_mut()
-                {
-                    repair.press_footer(press);
-                }
-                cx.notify();
-            },
-        ),
+        kit::messages::handler(cx, |root, press, _, cx| {
+            if let Some(repair) = root.app.world_page.repair_mut() {
+                repair.press_footer(press);
+            }
+            cx.notify();
+        }),
     );
     let path = campaign.path.join(&view.path);
     let (edit, show) = (
@@ -711,7 +689,7 @@ fn repair(root: &mut SplatRoot, campaign: &Campaign, cx: &mut Context<SplatRoot>
             kit::h_flex()
                 .gap(theme::S)
                 .when_some(folder, |line, folder| {
-                    line.child(kit::text(theme::Type::Small, c.muted, folder))
+                    line.child(kit::secondary_text(folder))
                 })
                 .child(
                     kit::Link::new("world-repair-edit", "Edit in Obsidian")
@@ -836,7 +814,6 @@ fn save_row(
     save: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
     discard: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> AnyElement {
-    let c = theme::colors();
     let save = match state.save_weight() {
         SaveWeight::Primary => kit::Button::primary(host.id("world-save"), save_words),
         SaveWeight::Secondary => kit::Button::secondary(host.id("world-save"), save_words),
@@ -865,7 +842,7 @@ fn save_row(
     }
     let reason = state
         .row_reason()
-        .map(|reason| kit::text(theme::Type::Small, c.muted, reason.to_owned()));
+        .map(|reason| kit::secondary_text(reason.to_owned()));
     if host == super::reader::Host::Lookup {
         // In Lookup's narrow panel the reason has its own line under the row, so Save stays
         // inside the pane (the narrow save row).
@@ -946,11 +923,12 @@ pub(super) fn edit_form(
                 conflict.effects.iter().map(|(label, words)| {
                     kit::flex_row()
                         .gap(theme::S)
-                        .child(div().w(px(104.0)).flex_none().child(kit::text(
-                            theme::Type::Small,
-                            c.muted,
-                            label.clone(),
-                        )))
+                        .child(
+                            div()
+                                .w(px(104.0))
+                                .flex_none()
+                                .child(kit::secondary_text(label.clone())),
+                        )
                         .child(kit::text(theme::Type::Small, c.text, words.clone()))
                 }),
             ));
@@ -958,8 +936,8 @@ pub(super) fn edit_form(
         return form.into_any_element();
     }
     let value = |value: &DraftValue| match value {
-        DraftValue::Set(words) => kit::text(theme::Type::Body, c.text, words.clone()),
-        DraftValue::NotSet => kit::text(theme::Type::Small, c.muted, "not set"),
+        DraftValue::Set(words) => kit::body_text(words.clone()),
+        DraftValue::NotSet => kit::secondary_text("not set"),
         DraftValue::NotRead => kit::text(theme::Type::Small, c.result.warning, "not read"),
     };
     let change =

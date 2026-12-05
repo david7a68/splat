@@ -19,7 +19,7 @@ use crate::gui::theme::{
     S, Type, TypeExt, XS, colors,
 };
 use crate::gui::{SplatRoot, icons, kit};
-use crate::timeline::page::{ADD_KINDS, FILTERS, ListAct};
+use crate::timeline::page::{ADD_KINDS, FILTERS};
 use crate::timeline::{Kind, kind_icon};
 use crate::{Page, timeline};
 use gpui::{
@@ -184,11 +184,9 @@ pub(crate) fn render(
             "timeline-dated",
             &notices_scope(),
             vec![notice.into_plain()],
-            cx.listener(|root, pressed: &kit::messages::Pressed<()>, _, cx| {
-                if pressed.take().is_some() {
-                    root.app.timeline_page.play_current = true;
-                    cx.notify();
-                }
+            kit::messages::handler(cx, |root, _, _, cx| {
+                root.app.timeline_page.play_current = true;
+                cx.notify();
             }),
         )));
     }
@@ -391,20 +389,15 @@ fn list_footer(
         "timeline-footer",
         scope,
         lines,
-        cx.listener(
-            move |root, pressed: &kit::messages::Pressed<ListAct>, _, cx| {
-                let Some(press) = pressed.take() else {
-                    return;
-                };
-                let app = &mut root.app;
-                let offer = open
-                    .as_deref()
-                    .and_then(|id| app.sessions.event_link_offer(&app.timeline, id));
-                app.timeline_page
-                    .footer_act(press, &mut app.timeline, &mut app.sessions, offer);
-                cx.notify();
-            },
-        ),
+        kit::messages::handler(cx, move |root, press, _, cx| {
+            let app = &mut root.app;
+            let offer = open
+                .as_deref()
+                .and_then(|id| app.sessions.event_link_offer(&app.timeline, id));
+            app.timeline_page
+                .footer_act(press, &mut app.timeline, &mut app.sessions, offer);
+            cx.notify();
+        }),
     )
 }
 
@@ -452,10 +445,7 @@ fn problems(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElem
                 "timeline-problem",
                 &notices_scope(),
                 vec![message.into_plain()],
-                cx.listener(|root, pressed: &kit::messages::Pressed<Repair>, _, cx| {
-                    let Some(press) = pressed.take() else {
-                        return;
-                    };
+                kit::messages::handler(cx, |root, press, _, cx| {
                     let book = &mut root.app.timeline;
                     match press.id {
                         Repair::ReadAgain => book.reload(),
@@ -642,7 +632,6 @@ fn add_strip(
 /// The filters: the kinds, the search, the session shown, and where new events go. At a width
 /// under `LIST_MEASURE` the kinds take a row of their own.
 fn filters(root: &SplatRoot, page_width: Pixels, cx: &mut Context<SplatRoot>) -> AnyElement {
-    let c = colors();
     let page = &root.app.timeline_page;
     let sessions = root.app.sessions.links();
     let current = root.app.sessions.current();
@@ -698,7 +687,7 @@ fn filters(root: &SplatRoot, page_width: Pixels, cx: &mut Context<SplatRoot>) ->
     let new_ids = ids;
     let adds_to = kit::h_flex()
         .gap(S)
-        .child(kit::text(Type::Small, c.muted, "Adds to"))
+        .child(kit::secondary_text("Adds to"))
         .child(
             kit::Dropdown::keyed(
                 "timeline-new-events-session",

@@ -223,16 +223,12 @@ impl TextField {
         }
     }
 
-    /// The keys of the list this field searches (`kit::Keys`, `kit::Picker`), heard before the
-    /// field's own. While an input method composes, every key is the field's: Enter commits
-    /// the words and picks nothing. The handler stops only the keys it takes.
-    pub fn list_keys(
-        mut self,
-        handler: impl Fn(&gpui::KeyDownEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.list_keys = Some(Rc::new(handler));
-        self
-    }
+    event_handler!(
+        /// The keys of the list this field searches (`kit::Keys`, `kit::Picker`), heard before the
+        /// field's own. While an input method composes, every key is the field's: Enter commits
+        /// the words and picks nothing. The handler stops only the keys it takes.
+        list_keys(&gpui::KeyDownEvent)
+    );
 
     /// A search field: the magnifier in muted at its left, then the words.
     pub fn search(mut self) -> Self {
@@ -283,37 +279,30 @@ impl TextField {
         self
     }
 
-    /// The DM's edit: the field's whole words after it. Fits `cx.listener(|root, words: &str, ..|)`.
-    pub fn on_change(mut self, handler: impl Fn(&str, &mut Window, &mut App) + 'static) -> Self {
-        self.on_change = Some(Rc::new(handler));
-        self
-    }
+    event_handler!(
+        /// The DM's edit: the field's whole words after it. Fits `cx.listener(|root, words: &str, ..|)`.
+        on_change(&str)
+    );
 
-    /// Enter in the field (a form's Create).
-    pub fn on_enter(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        self.on_enter = Some(Rc::new(handler));
-        self
-    }
+    event_handler!(
+        /// Enter in the field (a form's Create).
+        on_enter()
+    );
 
-    /// Escape in the field (an amount that ends unused, a picker's Cancel). The press stops here:
-    /// the window's Escape (close a panel) does not also run.
-    pub fn on_escape(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        self.on_escape = Some(Rc::new(handler));
-        self
-    }
+    event_handler!(
+        /// Escape in the field (an amount that ends unused, a picker's Cancel). The press stops here:
+        /// the window's Escape (close a panel) does not also run.
+        on_escape()
+    );
 
-    /// Focus left the field (a length that the event takes when the DM moves on).
-    /// Told on each frame it is drawn with the keyboard (a Reader keeps the row that holds it
-    /// drawn).
-    pub fn on_focused(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        self.on_focused = Some(Rc::new(handler));
-        self
-    }
+    event_handler!(
+        /// Focus left the field (a length that the event takes when the DM moves on).
+        /// Told on each frame it is drawn with the keyboard (a Reader keeps the row that holds it
+        /// drawn).
+        on_focused()
+    );
 
-    pub fn on_blur(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        self.on_blur = Some(Rc::new(handler));
-        self
-    }
+    event_handler!(on_blur());
 
     /// Take the keyboard in this frame, the caret after the words (a field that opens for
     /// typing). Give `true` for one frame; the caller keeps the request.
@@ -778,10 +767,7 @@ impl TextEditor {
         self
     }
 
-    pub fn on_change(mut self, handler: impl Fn(&str, &mut Window, &mut App) + 'static) -> Self {
-        self.on_change = Some(Rc::new(handler));
-        self
-    }
+    event_handler!(on_change(&str));
 }
 
 impl RenderOnce for TextEditor {
@@ -1209,11 +1195,10 @@ pub fn field(
     error: Option<SharedString>,
     control: impl IntoElement,
 ) -> Div {
-    let c = colors();
     v_flex()
         .gap(XS)
         .pb(L)
-        .child(super::text::text(Type::Small, c.muted, caption))
+        .child(super::text::secondary_text(caption))
         .child(control)
         .when_some(help, |block, words| block.child(self::help(words)))
         .when_some(error, |block, words| {
@@ -1223,7 +1208,7 @@ pub fn field(
 
 /// Help under a field or a section: `Small` muted words that wrap at `READER_MEASURE`.
 pub fn help(words: impl Into<SharedString>) -> Div {
-    super::text::text(Type::Small, colors().muted, words).max_w(READER_MEASURE)
+    super::text::secondary_text(words).max_w(READER_MEASURE)
 }
 
 #[cfg(test)]

@@ -73,12 +73,9 @@ pub struct FormDiscard {
 
 impl crate::design::results::Kept for FormDiscard {
     type Owner = RecordingForm;
-    const ENDS: crate::design::results::Ends = crate::design::results::Ends {
-        // The form's next edit, Save or Discard, and any read of the file (`read_file`).
-        owner_changed: crate::design::results::OwnerChanged::Ends,
-        disk_changed: crate::design::results::DiskChanged::Stays,
-        press: crate::design::results::Press::Undo,
-    };
+    // The form's next edit, Save or Discard, and any read of the file (`read_file`).
+    const ENDS: crate::design::results::Ends =
+        crate::design::results::Ends::UNDO_UNTIL_OWNER_CHANGE;
     fn owner(&self) -> RecordingForm {
         RecordingForm
     }
@@ -114,12 +111,9 @@ pub struct PromptReset {
 
 impl crate::design::results::Kept for PromptReset {
     type Owner = Prompt;
-    const ENDS: crate::design::results::Ends = crate::design::results::Ends {
-        // The DM's edit of the same instruction (`set_prompt`).
-        owner_changed: crate::design::results::OwnerChanged::Ends,
-        disk_changed: crate::design::results::DiskChanged::Stays,
-        press: crate::design::results::Press::Undo,
-    };
+    // The DM's edit of the same instruction (`set_prompt`).
+    const ENDS: crate::design::results::Ends =
+        crate::design::results::Ends::UNDO_UNTIL_OWNER_CHANGE;
     fn owner(&self) -> Prompt {
         self.prompt
     }

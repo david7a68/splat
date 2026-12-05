@@ -427,13 +427,33 @@ impl Repair {
 }
 type Loaded = (Vec<Repair>, Result<Snapshot, String>);
 struct Checked {
-    /// What the DM's Apply did, choice by choice. `Err` only when the cached sheets cannot be
-    /// loaded, so that nothing could start.
-    applied: Option<Result<Applied, String>>,
-    /// What the Undo of an Apply did, and that Apply's report (it comes back while its Undo
-    /// stays: a refusal of the system).
-    undone: Option<(AppliedReport, Undone)>,
+    change: FinishedAct,
     proposals: Result<Vec<Proposal>, String>,
+}
+
+enum FinishedAct {
+    Review,
+    /// An error means the cached sheets could not be loaded and Apply did not start.
+    Applied(Result<Applied, String>),
+    /// Keep the original report so a refused Undo can be tried again.
+    Undone(AppliedReport, Undone),
+}
+
+impl Checked {
+    fn review(proposals: Result<Vec<Proposal>, String>) -> Self {
+        Self {
+            change: FinishedAct::Review,
+            proposals,
+        }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    fn applied(result: Result<Applied, String>) -> Self {
+        Self {
+            change: FinishedAct::Applied(result),
+            proposals: Ok(Vec::new()),
+        }
+    }
 }
 
 /// What the check's worker does before it checks: it writes, so the campaign switch waits for
@@ -449,8 +469,7 @@ enum Act {
 struct Reconcile {
     campaign: Option<Uuid>,
     checked_at: Option<Instant>,
-    pending: Option<mpsc::Receiver<Checked>>,
-    applying: bool,
+    pending: Option<PendingCheck>,
     proposals: Vec<Proposal>,
     /// Proposals that the DM unticked.
     declined: BTreeSet<String>,
@@ -458,6 +477,19 @@ struct Reconcile {
     /// The review's rows as last made (`view::review`), until the proposals or the ticks
     /// change: a redraw does not word them again.
     rows: Option<std::sync::Arc<view::ReviewRows>>,
+}
+
+struct PendingCheck {
+    receiver: mpsc::Receiver<Checked>,
+    writing: bool,
+}
+
+impl Reconcile {
+    fn begin(&mut self, writing: bool) -> mpsc::Sender<Checked> {
+        let (sender, receiver) = mpsc::channel();
+        self.pending = Some(PendingCheck { receiver, writing });
+        sender
+    }
 }
 
 /// The error that says Campaign.md is missing, as `Campaigns` words it.
@@ -626,15 +658,11 @@ struct PageKept {
 
 impl design::results::Kept for PageKept {
     type Owner = PageOwner;
-    const ENDS: design::results::Ends = design::results::Ends {
-        // A newer action of another kind ends a plain result (`new_result!`), and the page
-        // ends a result whose state went (`end_results`).
-        owner_changed: design::results::OwnerChanged::Ends,
-        // A reload checks each result against the files (`end_results` at the load).
-        disk_changed: design::results::DiskChanged::Stays,
-        // Its Undo leaves the store only when it works (`undo_by`).
-        press: design::results::Press::Undo,
-    };
+    // A newer action of another kind ends a plain result (`new_result!`), and the page
+    // ends a result whose state went (`end_results`).
+    // A reload checks each result against the files (`end_results` at the load).
+    // Its Undo leaves the store only when it works (`undo_by`).
+    const ENDS: design::results::Ends = design::results::Ends::UNDO_UNTIL_OWNER_CHANGE;
     fn owner(&self) -> PageOwner {
         PageOwner {
             campaign: self.campaign,
@@ -1042,7 +1070,8 @@ fn relocated_package(module: &Module, registered: &[Module]) -> Option<Module> {
 /// None when no note uses them. The one wording for the unavailable package's message, the
 /// package list and the removal's warning.
 pub fn users_words(users: &PackageUsers, now: bool) -> Option<design::outcome::Sentence> {
-    let names = and_list(users.notes.iter().map(|(_, name)| name.as_str()));
+    let names: Vec<_> = users.notes.iter().map(|(_, name)| name.as_str()).collect();
+    let names = design::and_list(&names);
     let known = match (users.notes.len(), now) {
         (0, _) => None,
         (1, false) => Some(crate::sentence!("{} uses its entries.", names)),
@@ -1085,16 +1114,6 @@ fn removal_words(
         crate::sentence!("{} removed from this campaign.", name),
         warning,
     )
-}
-
-/// Names as one phrase: `A`, `A and B`, `A, B and C`.
-fn and_list<'a>(names: impl Iterator<Item = &'a str>) -> String {
-    let names: Vec<&str> = names.collect();
-    match names.split_last() {
-        None => String::new(),
-        Some((last, [])) => (*last).to_owned(),
-        Some((last, before)) => format!("{} and {last}", before.join(", ")),
-    }
 }
 
 /// Words from outside the app (a writer's reason, a file name) end with an end mark.
@@ -1180,7 +1199,7 @@ fn applied_words(
                 Left::Sheets(sheets) => format!(
                     "{} moved, but {} must be saved again: {} The changes list keeps it until it is finished.",
                     name(line),
-                    and_list(sheets.iter().map(String::as_str)),
+                    design::and_list(sheets),
                     ended(error)
                 ),
                 Left::CleanUp => format!(
@@ -1553,17 +1572,17 @@ impl CampaignContent {
     /// An Apply that runs until the test lets it finish (`HeldApply::finish`), for `campaign`.
     #[cfg(any(test, feature = "test-support"))]
     pub fn hold_apply(&mut self, campaign: Uuid) -> HeldApply {
-        let (tx, rx) = mpsc::channel();
         self.set_check_owner(Some(campaign));
-        self.reconcile.pending = Some(rx);
-        self.reconcile.applying = true;
-        HeldApply(tx)
+        HeldApply(self.reconcile.begin(true))
     }
 
     /// An Apply runs: its writes are under way, so the campaign switch waits for it
     /// (`Splat::blocked_switch`) and it is never cancelled.
     pub fn applying(&self) -> bool {
-        self.reconcile.pending.is_some() && self.reconcile.applying
+        self.reconcile
+            .pending
+            .as_ref()
+            .is_some_and(|check| check.writing)
     }
 
     /// Whether `tick` starts a check for the app's campaign `active`: none is running, and the
@@ -1586,20 +1605,17 @@ impl CampaignContent {
     /// campaign (`active`) is dropped whole, its proposals, its result and its failure, so it is
     /// never shown in the other campaign; the next check runs for the campaign open then.
     fn finish_check(&mut self, active: Option<Uuid>) {
-        let Some(rx) = &self.reconcile.pending else {
+        let Some(check) = &self.reconcile.pending else {
             return;
         };
-        let checked = match rx.try_recv() {
+        let checked = match check.receiver.try_recv() {
             Ok(checked) => checked,
             Err(mpsc::TryRecvError::Empty) => return,
-            Err(mpsc::TryRecvError::Disconnected) => Checked {
-                applied: None,
-                undone: None,
-                proposals: Err("The campaign package check stopped.".into()),
-            },
+            Err(mpsc::TryRecvError::Disconnected) => {
+                Checked::review(Err("The campaign package check stopped.".into()))
+            }
         };
         self.reconcile.pending = None;
-        self.reconcile.applying = false;
         let owner = self.reconcile.campaign;
         if owner != active {
             // Not this campaign's: the check is due again for the one open now.
@@ -1615,25 +1631,23 @@ impl CampaignContent {
             }
             Err(error) => self.reconcile.error = Some(error),
         }
-        match checked.applied {
+        match checked.change {
             // The report stays through the reload it asks for: a kept page result.
-            Some(Ok(applied)) => {
+            FinishedAct::Applied(Ok(applied)) => {
                 new_result!(self, Payload::Applied(AppliedReport::of(applied)));
                 self.refresh_pending = !self.dirty();
             }
             // The DM's Apply failed: the newest answer (ruling Q-x), in the campaign that
             // started it.
-            Some(Err(error)) => {
+            FinishedAct::Applied(Err(error)) => {
                 self.answer = Some(Answer {
                     campaign: owner.unwrap_or(Uuid::nil()),
                     cause: Cause::Failed,
                     words: error,
                 });
             }
-            None => {}
-        }
-        if let Some((report, undone)) = checked.undone {
-            self.undo_done(report, undone);
+            FinishedAct::Undone(report, undone) => self.undo_done(report, undone),
+            FinishedAct::Review => {}
         }
     }
 
@@ -1693,10 +1707,8 @@ impl CampaignContent {
         campaign: Campaign,
         act: Option<Act>,
     ) {
-        let (tx, rx) = mpsc::channel();
         self.set_check_owner(Some(campaign.id));
-        self.reconcile.pending = Some(rx);
-        self.reconcile.applying = act.is_some();
+        let tx = self.reconcile.begin(act.is_some());
         let modules = campaigns.modules().to_vec();
         let ctx = ctx.waker();
         std::thread::spawn(move || {
@@ -1717,27 +1729,22 @@ impl CampaignContent {
                         .and_then(|cache| cache.load_all(campaign.id, remote))
                 },
             );
-            let (mut applied, mut undone) = (None, None);
-            match act {
+            let change = match act {
                 Some(Act::Apply(reviewed)) => {
-                    applied = Some(records.as_ref().map_err(Clone::clone).map(|records| {
+                    FinishedAct::Applied(records.as_ref().map_err(Clone::clone).map(|records| {
                         campaign_package::apply(&campaign.path, &destinations, records, &reviewed)
-                    }));
+                    }))
                 }
                 Some(Act::Undo(report)) => {
                     let done = report.applied.undo();
-                    undone = Some((report, done));
+                    FinishedAct::Undone(report, done)
                 }
-                None => {}
-            }
+                None => FinishedAct::Review,
+            };
             let proposals = records.and_then(|records| {
                 campaign_package::check(&campaign.path, &destinations, &records)
             });
-            let _ = tx.send(Checked {
-                applied,
-                undone,
-                proposals,
-            });
+            let _ = tx.send(Checked { change, proposals });
         });
     }
     pub fn refresh_destination(&mut self, root: &std::path::Path) {
@@ -1777,7 +1784,6 @@ impl CampaignContent {
             && campaign.map(|campaign| campaign.id) != self.reconcile.campaign
         {
             self.reconcile.pending = None;
-            self.reconcile.applying = false;
             self.set_check_owner(None);
         }
         if let Some(old) = &self.active
@@ -2698,29 +2704,20 @@ impl HeldApply {
 
     /// The Apply's result comes in: this report, nothing to review.
     pub fn finish_with(self, applied: Applied) {
-        let _ = self.0.send(Checked {
-            applied: Some(Ok(applied)),
-            undone: None,
-            proposals: Ok(Vec::new()),
-        });
+        let _ = self.0.send(Checked::applied(Ok(applied)));
     }
 
     /// An Apply's Undo comes in: what it did, for this Apply, nothing to review.
     pub fn finish_undo(self, applied: Applied, undone: Undone) {
         let _ = self.0.send(Checked {
-            applied: None,
-            undone: Some((AppliedReport::of(applied), undone)),
+            change: FinishedAct::Undone(AppliedReport::of(applied), undone),
             proposals: Ok(Vec::new()),
         });
     }
 
     /// The Apply's result comes in: nothing changed, nothing to review.
     pub fn finish(self) {
-        let _ = self.0.send(Checked {
-            applied: Some(Ok(Applied::of_lines(Vec::new()))),
-            undone: None,
-            proposals: Ok(Vec::new()),
-        });
+        self.finish_with(Applied::of_lines(Vec::new()));
     }
 }
 

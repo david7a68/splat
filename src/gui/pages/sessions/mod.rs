@@ -340,7 +340,7 @@ fn header(
         .flex_none()
         .child(kit::text(Type::Title, c.text, title).whitespace_nowrap());
     if let Some(context) = context {
-        heading = heading.child(kit::text(Type::Small, c.muted, context).whitespace_nowrap());
+        heading = heading.child(kit::secondary_text(context).whitespace_nowrap());
     }
     kit::v_flex()
         .w_full()

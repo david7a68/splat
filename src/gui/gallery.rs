@@ -6,7 +6,7 @@ use crate::design::outcome::plain::PlainLine;
 use crate::gui::kit::{flex_row, v_flex};
 use gpui::prelude::FluentBuilder;
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, px};
-use theme::{L, Type, colors};
+use theme::{L, colors};
 
 /// What the gallery's parts edit.
 #[derive(Default)]
@@ -158,12 +158,11 @@ fn undo_pane(
         gpui::ElementId::Name(format!("g-lines-{name}").into()),
         &scope,
         vec![line],
-        kit::on_edit(cx, move |root, pressed: &kit::messages::Pressed<()>| {
-            if pressed.take().is_some()
-                && let Some(gallery) = &mut root.gallery
-            {
+        kit::messages::handler(cx, move |root, _, _, cx| {
+            if let Some(gallery) = &mut root.gallery {
                 gallery.pressed.push(word);
             }
+            cx.notify();
         }),
     );
     let mut pane = kit::Pane::new(gpui::ElementId::Name(format!("g-pane-{name}").into()))
@@ -360,7 +359,7 @@ pub(crate) fn render(
                 .when(open, |column| {
                     column.child(
                         kit::LayerMenu::new(id)
-                            .top(kit::text(Type::Small, c.muted, "Bite against the goblin"))
+                            .top(kit::secondary_text("Bite against the goblin"))
                             .item(
                                 kit::MenuItem::keyed("row-1:roll", "Roll the bite")
                                     .heading_before("Roll")
@@ -432,11 +431,7 @@ pub(crate) fn render(
             "Not linked",
             false,
         ))
-        .child(kit::Row::new("g-row-3", "Hollow Keep").child(kit::text(
-            Type::Body,
-            c.text,
-            "Hollow Keep",
-        )));
+        .child(kit::Row::new("g-row-3", "Hollow Keep").child(kit::body_text("Hollow Keep")));
     let markdown = div().w(px(420.0)).child(kit::markdown(
         "g-markdown",
         "## Ash Exposure\n\nA creature **without** a face covering makes a *DC 12* save, or gains [Exhaustion](exhaustion.md).\n\n- one level\n- `1d4` hours\n\n| Level | Effect |\n|---|---|\n| 1 | −2 to d20 tests |\n",
@@ -503,14 +498,10 @@ pub(crate) fn render(
         });
         page = page.child(
             kit::Dialog::new("g-dialog", "Unsaved changes")
-                .child(kit::text(
-                    Type::Body,
-                    c.text,
+                .child(kit::body_text(
                     "“Ash Exposure” in the Ashen Marches package has unsaved changes.",
                 ))
-                .child(kit::text(
-                    Type::Small,
-                    c.muted,
+                .child(kit::secondary_text(
                     "Save and close, keep editing, or close and lose these changes.",
                 ))
                 .destructive(kit::Button::destructive("g-discard", "Discard and close"))

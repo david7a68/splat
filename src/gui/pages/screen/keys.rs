@@ -251,7 +251,7 @@ fn list() -> AnyElement {
     let group = |when: When, heading: &'static str| {
         kit::v_flex()
             .gap(px(2.0))
-            .child(kit::text(Type::Small, c.muted, heading))
+            .child(kit::secondary_text(heading))
             .children(KEYS.iter().filter(move |row| row.when == when).map(|row| {
                 kit::flex_row()
                     .items_start()
@@ -261,12 +261,7 @@ fn list() -> AnyElement {
                         c.text,
                         row.keys,
                     )))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(kit::text(Type::Body, c.text, row.words)),
-                    )
+                    .child(div().flex_1().min_w_0().child(kit::body_text(row.words)))
             }))
     };
     kit::target(

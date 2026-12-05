@@ -75,13 +75,10 @@ impl Reloaded {
 
 impl crate::design::results::Kept for Reloaded {
     type Owner = TimelineFile;
-    const ENDS: crate::design::results::Ends = crate::design::results::Ends {
-        // The next edit ends it (`touch`).
-        owner_changed: crate::design::results::OwnerChanged::Ends,
-        // Another reload makes a new one (`record`).
-        disk_changed: crate::design::results::DiskChanged::Stays,
-        press: crate::design::results::Press::Undo,
-    };
+    // The next edit ends it (`touch`).
+    // Another reload makes a new one (`record`).
+    const ENDS: crate::design::results::Ends =
+        crate::design::results::Ends::UNDO_UNTIL_OWNER_CHANGE;
     fn owner(&self) -> TimelineFile {
         self.file.clone()
     }
@@ -103,13 +100,10 @@ impl Ruling {
 
 impl crate::design::results::Kept for Ruling {
     type Owner = TimelineFile;
-    const ENDS: crate::design::results::Ends = crate::design::results::Ends {
-        // The next edit or a reload of its file ends it (`touch`, `reload`); another
-        // campaign's ruling stays.
-        owner_changed: crate::design::results::OwnerChanged::Ends,
-        disk_changed: crate::design::results::DiskChanged::Stays,
-        press: crate::design::results::Press::Undo,
-    };
+    // The next edit or a reload of its file ends it (`touch`, `reload`); another
+    // campaign's ruling stays.
+    const ENDS: crate::design::results::Ends =
+        crate::design::results::Ends::UNDO_UNTIL_OWNER_CHANGE;
     fn owner(&self) -> TimelineFile {
         self.file.clone()
     }
@@ -160,13 +154,9 @@ impl Added {
 
 impl crate::design::results::Kept for Added {
     type Owner = AddedEvent;
-    const ENDS: crate::design::results::Ends = crate::design::results::Ends {
-        // A newer add of the same event cannot happen (a new add is a new event).
-        owner_changed: crate::design::results::OwnerChanged::Ends,
-        // An edit or a read that changed or lost its event ends it (`end_adds_that_changed`).
-        disk_changed: crate::design::results::DiskChanged::Checked,
-        press: crate::design::results::Press::Undo,
-    };
+    // A newer add of the same event cannot happen (a new add is a new event).
+    // An edit or a read that changed or lost its event ends it (`end_adds_that_changed`).
+    const ENDS: crate::design::results::Ends = crate::design::results::Ends::UNDO_WHILE_FILES_MATCH;
     fn owner(&self) -> AddedEvent {
         self.owner.clone()
     }
@@ -216,14 +206,11 @@ impl Removal {
 
 impl crate::design::results::Kept for Removal {
     type Owner = TimelineFile;
-    const ENDS: crate::design::results::Ends = crate::design::results::Ends {
-        // An edit of its event's session ends it (`end_removal_if_its_session_changed`); a
-        // newer removal, in any session, replaces it (`record`).
-        owner_changed: crate::design::results::OwnerChanged::Ends,
-        // Events read from the file are checked as an edit is (`accept_events`).
-        disk_changed: crate::design::results::DiskChanged::Stays,
-        press: crate::design::results::Press::Undo,
-    };
+    // An edit of its event's session ends it (`end_removal_if_its_session_changed`); a
+    // newer removal, in any session, replaces it (`record`).
+    // Events read from the file are checked as an edit is (`accept_events`).
+    const ENDS: crate::design::results::Ends =
+        crate::design::results::Ends::UNDO_UNTIL_OWNER_CHANGE;
     fn owner(&self) -> TimelineFile {
         self.file.clone()
     }
@@ -2289,17 +2276,11 @@ mod tests {
         fight.set_own_session(Some(Uuid::new_v4()));
         fight.run = Some(Uuid::new_v4());
         let run = SavedRunInfo {
-            path: PathBuf::new(),
             id: fight.run,
-            source: None,
-            encounter: fight.title.clone(),
             label: label.into(),
-            standing,
             // The fixture's phase, as `Run::info` sets it from the run's state.
             setup: label.split(" · ").any(|part| part == "Setup"),
-            saved_at: None,
-            unsent: Vec::new(),
-            seen: None,
+            ..SavedRunInfo::fixture(PathBuf::new(), fight.title.clone(), standing)
         };
         (fight, run)
     }

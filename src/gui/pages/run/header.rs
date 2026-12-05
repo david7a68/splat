@@ -462,7 +462,7 @@ fn notice_line(
                 .with_tooltip_words(notice.to_owned()),
         );
         if alert.is_some() {
-            left = left.child(kit::text(Type::Small, c.muted, "·"));
+            left = left.child(kit::secondary_text("·"));
         }
     }
     let mut next_shown = false;

@@ -3043,15 +3043,11 @@ impl Library {
                     uses.insert(entry.id);
                     chosen.insert(entry.id);
                 }
-                let at = l.apply(NoteChange::Add(Note {
-                    path,
-                    text: crate::design::memo::Revised::new(text.clone()),
-                    entry: Some(entry),
-                    error: None,
-                    fault: None,
-                    manifest_gone: false,
+                let at = l.apply(NoteChange::Add(Note::from_entry(
+                    entry,
+                    text.clone(),
                     owner,
-                }));
+                )));
                 let opened = at.note();
                 self.matches = None;
                 self.open_note = opened.map(|i| OpenNote::new(l.note_at(i)));

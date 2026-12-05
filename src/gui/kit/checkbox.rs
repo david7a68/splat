@@ -56,7 +56,7 @@ impl Checkbox {
         self
     }
 
-    click_handler!(on_click);
+    event_handler!(on_click(&gpui::ClickEvent));
 }
 
 impl RenderOnce for Checkbox {
@@ -120,7 +120,7 @@ impl Switch {
         self
     }
 
-    click_handler!(on_click);
+    event_handler!(on_click(&gpui::ClickEvent));
 }
 
 impl RenderOnce for Switch {

@@ -57,7 +57,7 @@ pub(super) fn render(
         "recording-settings-footer",
         &scope,
         lines,
-        super::on_press(cx, |root, press, cx| {
+        kit::messages::handler(cx, |root, press, _, cx| {
             root.app.processing.footer_press(press);
             cx.notify();
         }),
@@ -120,11 +120,10 @@ fn setting_field(
         .on_change(crate::gui::kit::on_edit(cx, move |root, words: &str| {
             root.app.processing.set_setting(setting, words);
         }));
-    let c = colors();
     kit::v_flex()
         .gap(XS)
         .pb(L)
-        .child(kit::text(Type::Small, c.muted, label))
+        .child(kit::secondary_text(label))
         .child(field)
         .when(blocks, |block| {
             block.child(Message::new(Tone::Warning, reason).small())
@@ -173,7 +172,6 @@ fn speech_section(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEleme
 }
 
 fn llm_section(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
-    let c = colors();
     let (names, current) = root.app.processing.llm_services();
     let at = names.iter().position(|name| *name == current);
     let choices = names.clone();
@@ -259,7 +257,7 @@ fn llm_section(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement 
                 kit::v_flex()
                     .gap(XS)
                     .w(FORM_WIDTH)
-                    .child(kit::text(Type::Small, c.muted, label))
+                    .child(kit::secondary_text(label))
                     .child(editor)
                     .child(kit::help(help)),
             );
@@ -332,11 +330,11 @@ fn key_row(
     let mut block = kit::v_flex()
         .gap(XS)
         .pb(L)
-        .child(kit::text(Type::Small, c.muted, "API key"))
+        .child(kit::secondary_text("API key"))
         .child(line);
     if key.not_kept.is_none() {
         if let Some(reason) = reason {
-            block = block.child(kit::text(Type::Small, c.muted, reason));
+            block = block.child(kit::secondary_text(reason));
         } else if key.saved && key.fits {
             block = block.child(kit::status(&kit::Status::new(
                 icons::OK,

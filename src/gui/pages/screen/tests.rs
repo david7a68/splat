@@ -8,10 +8,11 @@
 )]
 use crate::Page;
 use crate::fixtures::Seed;
+use crate::gui::harness::pointer;
 use crate::gui::harness::{Batched, Shell};
 use crate::gui::theme::TypeFace;
 use crate::gui::theme::{MIN_TARGET, Type, XS};
-use gpui::{Bounds, Modifiers, MouseMoveEvent, Pixels, PlatformInput, px, size};
+use gpui::{Bounds, Modifiers, Pixels, px, size};
 use std::fs;
 
 /// Half a 1080p screen, a whole one, and half a 4K screen.
@@ -63,12 +64,7 @@ fn write_screen(shell: &mut Shell, text: &str) {
 
 /// The words the page painted, joined.
 fn painted(shell: &mut Shell) -> String {
-    shell
-        .texts()
-        .into_iter()
-        .map(|(words, _)| words)
-        .collect::<Vec<_>>()
-        .join("\n")
+    shell.visible_words().collect::<Vec<_>>().join("\n")
 }
 
 /// The tile that holds the keyboard, by its id.
@@ -180,18 +176,6 @@ fn lookup_place(shell: &mut Shell) -> crate::lookup::Place {
 /// Whether the side panel is beside the page.
 fn side_panel(shell: &mut Shell) -> bool {
     shell.update(|root, window, cx| root.side_width(window, cx).is_some())
-}
-
-/// The name of the entry Lookup reads.
-fn lookup_entry(shell: &mut Shell) -> Option<String> {
-    shell.read_app(|app| {
-        let crate::lookup::panel_view::Showing::Entry(at) = app.lookup.showing() else {
-            return None;
-        };
-        app.lookup
-            .index()
-            .and_then(|index| index.items.get(at).map(|item| item.entry.name.clone()))
-    })
 }
 
 /// While a fight is open a DM screen with the party and the Fight tile (the built-in one has no
@@ -306,10 +290,8 @@ fn play_shows_the_party_and_the_fight() {
             shell.click("Done");
             let first = shell.read_app(|app| app.party.reader.members[0].name.clone());
             let row = shell
-                .texts()
-                .into_iter()
-                .find(|(words, _)| first.starts_with(words.as_str()) && !words.is_empty())
-                .map(|(_, bounds)| bounds.center())
+                .text_bounds(|words| first.starts_with(words) && !words.is_empty())
+                .map(|bounds| bounds.center())
                 .expect("the first player's name");
             shell.click_at(row);
             assert_eq!(
@@ -447,22 +429,17 @@ fn two_grids_show_dots_and_a_preview() {
         let dot = shell.expect_bounds("Show grid “Notes”", "a dot for each grid");
         assert!(dot.size.width >= px(24.0) && dot.size.height >= px(24.0));
         assert!(!shell.has_target("preview Notes"), "no preview yet");
-        shell.pointer_batch(vec![PlatformInput::MouseMove(MouseMoveEvent {
-            position: dot.center(),
-            pressed_button: None,
-            modifiers: Modifiers::default(),
-        })]);
+        shell.pointer_batch(vec![pointer::hover(dot.center())]);
         let preview = shell.expect_bounds("preview Notes", "hover shows the grid's preview");
         assert!(
             preview.bottom() <= dot.top(),
             "above the dot: {preview:?} {dot:?}"
         );
         shell.capture(&format!("screen-grids__02-preview-hover__{suffix}"));
-        shell.pointer_batch(vec![PlatformInput::MouseMove(MouseMoveEvent {
-            position: gpui::point(dot.center().x, dot.top() - px(400.0)),
-            pressed_button: None,
-            modifiers: Modifiers::default(),
-        })]);
+        shell.pointer_batch(vec![pointer::hover(gpui::point(
+            dot.center().x,
+            dot.top() - px(400.0),
+        ))]);
         assert!(!shell.has_target("preview Notes"), "the preview goes");
         // The keyboard reaches the dot by Tab, so it draws the focus ring.
         shell.update(|root, window, cx| {
@@ -991,11 +968,6 @@ fn change_note_outside(shell: &mut Shell, change: impl Fn(&str) -> String) {
     shell.settle();
 }
 
-/// The open campaign's folder.
-fn campaign_folder(shell: &mut Shell) -> std::path::PathBuf {
-    shell.read_app(|app| app.campaigns.active_campaign().expect("a campaign").path)
-}
-
 /// The planned fight `RUN`'s file (not a copy under `Old`), from the campaign's folder, and its
 /// words.
 fn planned_file(shell: &mut Shell) -> (String, String) {
@@ -1011,7 +983,7 @@ fn planned_file(shell: &mut Shell) -> (String, String) {
             .flatten()
         })
         .expect("the planned fight");
-    let text = fs::read_to_string(campaign_folder(shell).join(&path)).expect("the encounter");
+    let text = fs::read_to_string(shell.campaign().path.join(&path)).expect("the encounter");
     (path, text)
 }
 
@@ -1109,14 +1081,14 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
         shell.press("down down");
         // The fight that may continue has its encounter's name as a link too: one click reads
         // the encounter in Lookup, here, and continues nothing.
-        assert_eq!(lookup_entry(&mut shell), None, "Lookup reads nothing yet");
+        assert_eq!(shell.lookup_entry_name(), None, "Lookup reads nothing yet");
         let link = link_of(&mut shell, "continue-");
         shell.click(&link);
         assert_eq!(
             (
                 shell.read_app(|app| app.page),
                 shell.read_app(|app| app.encounters.run().is_none()),
-                lookup_entry(&mut shell).as_deref(),
+                shell.lookup_entry_name().as_deref(),
             ),
             (Page::Screen, true, Some(SHRINE)),
             "the continue row's name reads its encounter in Lookup"
@@ -1132,7 +1104,7 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
                 .id;
             app.lookup.open_id(id);
         });
-        assert_eq!(lookup_entry(&mut shell).as_deref(), Some(RUN));
+        assert_eq!(shell.lookup_entry_name().as_deref(), Some(RUN));
         // One click on a fight's name reads it in Lookup, here: it starts nothing.
         let link = link_of(&mut shell, &format!("fight-{}", SHRINE.to_lowercase()));
         shell.click(&link);
@@ -1146,7 +1118,7 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
             "a click on the name starts no fight"
         );
         assert_eq!(
-            lookup_entry(&mut shell).as_deref(),
+            shell.lookup_entry_name().as_deref(),
             Some(SHRINE),
             "the Lookup tile reads it"
         );
@@ -1459,7 +1431,7 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
             .parent()
             .expect("its folder")
             .join("Old");
-        fs::create_dir_all(campaign_folder(&mut shell).join(&old)).expect("another folder");
+        fs::create_dir_all(shell.campaign().path.join(&old)).expect("another folder");
         let id = text
             .lines()
             .find_map(|line| line.strip_prefix("splat_id: "))
@@ -1487,7 +1459,7 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
         // on the tile and in the plan. The copy from the step before goes first.
         let (path, text) = planned_file(&mut shell);
         let folder = std::path::Path::new(&path).parent().expect("its folder");
-        fs::remove_dir_all(campaign_folder(&mut shell).join(folder).join("Old"))
+        fs::remove_dir_all(shell.campaign().path.join(folder).join("Old"))
             .expect("the other folder goes");
         // The DM renamed the copy: the line finds it by its id, not by its name.
         let copy = folder
@@ -1639,10 +1611,7 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
         );
         let tile = shell.expect_bounds("tile Fights and groups", "the tile");
         let name = shell
-            .texts()
-            .into_iter()
-            .find(|(words, _)| words == LONG)
-            .map(|(_, bounds)| bounds)
+            .text_bounds(|words| words == LONG)
             .expect("the long name is drawn");
         assert!(
             name.right() <= tile.right() && name.size.width >= px(super::tiles::NAME_LEAST),
@@ -1707,7 +1676,10 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
         // and in the plan, and acts on neither.
         let groups = std::path::Path::new("Encounter Groups");
         let text = fs::read_to_string(
-            campaign_folder(&mut shell).join(groups.join(format!("{GROUP_GOBLINS}.md"))),
+            shell
+                .campaign()
+                .path
+                .join(groups.join(format!("{GROUP_GOBLINS}.md"))),
         )
         .expect("the group");
         let id = text
@@ -2018,7 +1990,9 @@ fn the_lookup_tile_is_the_windows_lookup() {
             "goblin",
             "the typed words are Lookup's search"
         );
-        let goblin = lookup_entry(&mut shell).expect("the best match opens in the tile");
+        let goblin = shell
+            .lookup_entry_name()
+            .expect("the best match opens in the tile");
         assert_eq!(lookup_place(&mut shell), Place::Tile);
         crate::gui::pages::reader::entry::assert_quiet_frame(&mut shell, "the Lookup tile");
         // #1013: each creation action that starts a line stands at the text edge, also one that
@@ -2051,7 +2025,7 @@ fn the_lookup_tile_is_the_windows_lookup() {
         shell.capture(&format!("screen-lookup__02-back__{suffix}"));
         shell.click("id:lookup-tile-back");
         assert_eq!(
-            lookup_entry(&mut shell).as_deref(),
+            shell.lookup_entry_name().as_deref(),
             Some(goblin.as_str()),
             "the tile's Back goes back to the first entry"
         );
@@ -2079,7 +2053,7 @@ fn the_lookup_tile_is_the_windows_lookup() {
             "minion",
             "Ctrl+K selects the search"
         );
-        let wolf = lookup_entry(&mut shell).expect("another entry");
+        let wolf = shell.lookup_entry_name().expect("another entry");
         assert_ne!(wolf, goblin);
         // A link opens another entry: one step on Back's trail (one search is one step).
         shell.update_app(|app| {
@@ -2092,13 +2066,13 @@ fn the_lookup_tile_is_the_windows_lookup() {
             app.lookup.open_position(at);
         });
         shell.settle();
-        assert_eq!(lookup_entry(&mut shell).as_deref(), Some("Ashfall"));
+        assert_eq!(shell.lookup_entry_name().as_deref(), Some("Ashfall"));
         // The tile itself has the keyboard (the field keeps Alt+Left for its words).
         shell.press("alt-4");
         assert_eq!(focused_tile(&mut shell).as_deref(), Some("lookup"));
         shell.press("alt-left");
         assert_eq!(
-            lookup_entry(&mut shell).as_deref(),
+            shell.lookup_entry_name().as_deref(),
             Some(wolf.as_str()),
             "Alt+Left is Lookup's Back in the tile"
         );
@@ -2110,7 +2084,7 @@ fn the_lookup_tile_is_the_windows_lookup() {
             gpui::Modifiers::default(),
         );
         assert_eq!(
-            lookup_entry(&mut shell).as_deref(),
+            shell.lookup_entry_name().as_deref(),
             Some("Ashfall"),
             "the side button over the tile steps Lookup"
         );
@@ -2130,7 +2104,7 @@ fn the_lookup_tile_is_the_windows_lookup() {
         );
         shell.press("ctrl-t");
         assert!(!shell.read_app(|app| app.lookup.on_trackers()), "back");
-        assert_eq!(lookup_entry(&mut shell).as_deref(), Some(wolf.as_str()));
+        assert_eq!(shell.lookup_entry_name().as_deref(), Some(wolf.as_str()));
         // Escape does not close a tile.
         shell.press("escape");
         assert_eq!(
@@ -2158,7 +2132,11 @@ fn the_lookup_tile_is_the_windows_lookup() {
                 .unwrap()
         });
         shell.update_app(|app| app.lookup.open_id(id.0));
-        assert_eq!(lookup_entry(&mut shell), Some(id.1), "it opens in the tile");
+        assert_eq!(
+            shell.lookup_entry_name(),
+            Some(id.1),
+            "it opens in the tile"
+        );
         assert!(!side_panel(&mut shell), "and no panel opens");
         assert!(!shell.read_app(|app| app.lookup.open));
         // In Arrange the tile is a stand-in: Lookup is drawn nowhere, and Ctrl+K and Ctrl+T do
@@ -2200,7 +2178,7 @@ fn lookup_follows_the_grid_and_the_page() {
     shell.wait_for_index();
     shell.press("ctrl-k");
     shell.type_text("goblin");
-    let goblin = lookup_entry(&mut shell).expect("an entry");
+    let goblin = shell.lookup_entry_name().expect("an entry");
     shell.press("ctrl-2");
     assert_eq!(grid_shown(&mut shell), "Notes");
     assert_eq!(lookup_place(&mut shell), Place::Closed, "no tile, no panel");
@@ -2217,7 +2195,7 @@ fn lookup_follows_the_grid_and_the_page() {
         "goblin",
         "the panel has the tile's search"
     );
-    assert_eq!(lookup_entry(&mut shell).as_deref(), Some(goblin.as_str()));
+    assert_eq!(shell.lookup_entry_name().as_deref(), Some(goblin.as_str()));
     shell.capture("screen-lookup-grids__01-panel-on-notes__1920x1080");
     shell.press("ctrl-1");
     assert_eq!(lookup_place(&mut shell), Place::Tile);
@@ -2225,7 +2203,7 @@ fn lookup_follows_the_grid_and_the_page() {
         !side_panel(&mut shell),
         "the panel does not open on the tile's grid"
     );
-    assert_eq!(lookup_entry(&mut shell).as_deref(), Some(goblin.as_str()));
+    assert_eq!(shell.lookup_entry_name().as_deref(), Some(goblin.as_str()));
     shell.press("ctrl-2");
     assert_eq!(
         lookup_place(&mut shell),
@@ -2252,7 +2230,7 @@ fn lookup_follows_the_grid_and_the_page() {
     shell.press("ctrl-k");
     assert_eq!(lookup_place(&mut shell), Place::Panel);
     assert_eq!(
-        lookup_entry(&mut shell).as_deref(),
+        shell.lookup_entry_name().as_deref(),
         Some(goblin.as_str()),
         "the entry across a change of page"
     );
@@ -2264,7 +2242,7 @@ fn lookup_follows_the_grid_and_the_page() {
         "goblin",
         "the search across a change of page"
     );
-    assert_eq!(lookup_entry(&mut shell).as_deref(), Some(goblin.as_str()));
+    assert_eq!(shell.lookup_entry_name().as_deref(), Some(goblin.as_str()));
     // #1016: a found session note keeps its reading place when Lookup changes host (the tile
     // on `Table`, the side panel on `Notes`): its scroll is kept by the note, not by the
     // result's place. A frame where nothing changed builds none of its found lines and compares
@@ -2375,7 +2353,7 @@ fn lookup_tile_spans_and_a_second_one() {
               { "id": "party", "col": 4, "row": 0, "cols": 8, "rows": 3, "kind": "party" }
             ] } ] }"#,
         );
-        assert!(lookup_entry(&mut shell).is_some(), "the entry stays");
+        assert!(shell.lookup_entry_name().is_some(), "the entry stays");
         shell.capture(&format!("screen-lookup-spans__02-tall__{suffix}"));
     }
 }
@@ -2561,7 +2539,7 @@ fn entry_tile_shows_its_pins_as_tabs() {
         assert_eq!(kept[0].tab.as_str(), "entry:gone:thing/lost-lantern");
         shell.click_through(&["tab Setting", "Edit in Lookup"]);
         assert_eq!(
-            lookup_entry(&mut shell).as_deref(),
+            shell.lookup_entry_name().as_deref(),
             Some("Setting"),
             "Edit in Lookup opens the shown entry in Lookup"
         );
@@ -2708,7 +2686,7 @@ fn entry_tile_links_open_in_lookup() {
     let link = link_at(&mut shell);
     shell.click_at(link);
     assert_eq!(
-        lookup_entry(&mut shell).as_deref(),
+        shell.lookup_entry_name().as_deref(),
         Some("Verori"),
         "a plain press opens the link in Lookup"
     );
@@ -2817,7 +2795,7 @@ fn entry_tile_links_open_in_lookup() {
     let vault = link_named(&mut shell, "the vault");
     shell.click_at(vault);
     shell.settle();
-    assert_eq!(lookup_entry(&mut shell).as_deref(), Some("Keep"));
+    assert_eq!(shell.lookup_entry_name().as_deref(), Some("Keep"));
     let look = tile(&mut shell, "Lookup");
     // Without the heading, Lookup opens Keep at its top, and the heading is far below the tile.
     assert!(
@@ -2857,7 +2835,7 @@ fn entry_tile_links_open_in_lookup() {
         Place::Panel,
         "the side panel opens"
     );
-    assert_eq!(lookup_entry(&mut shell).as_deref(), Some("Verori"));
+    assert_eq!(shell.lookup_entry_name().as_deref(), Some("Verori"));
     shell.capture("screen-entries-links__01-panel__1920x1080");
 }
 
@@ -3832,7 +3810,7 @@ fn section_tiles_are_views_of_the_notes_one_draft() {
     let path = session_file(&mut shell);
     // Tile C names the same file by its path: it shows the note's one draft, never the index's
     // copy of the file.
-    let campaign = shell.read_app(|app| app.campaigns.active_campaign().unwrap().path);
+    let campaign = shell.campaign().path;
     let relative = path
         .strip_prefix(&campaign)
         .expect("the note is in the campaign")
@@ -3993,7 +3971,7 @@ fn a_section_tile_keeps_a_composition_and_names_a_note_not_opened() {
     shell.click("DM screen");
     load_session(&mut shell, SESSION_WORDS);
     let path = session_file(&mut shell);
-    let campaign = shell.read_app(|app| app.campaigns.active_campaign().unwrap().path);
+    let campaign = shell.campaign().path;
     let relative = path
         .strip_prefix(&campaign)
         .expect("the note is in the campaign")
@@ -4127,7 +4105,7 @@ fn section_tiles_on_two_notes_keep_their_own_steps_and_rolls() {
     new_session(&mut shell);
     shell.wait_for_index();
     let ferryman = uuid::Uuid::from_u128(0x5e55_1011);
-    let root = shell.read_app(|app| app.campaigns.active_campaign().unwrap().path);
+    let root = shell.campaign().path;
     fs::create_dir_all(root.join("NPCs")).unwrap();
     fs::write(
         root.join("NPCs/Ferryman.md"),
@@ -4510,7 +4488,7 @@ fn section_tile_states() {
         shell.wait_for_index();
         // The note with the missing heading is long: a frame that read its headings again
         // would cost with its length.
-        let campaign = shell.read_app(|app| app.campaigns.active_campaign().unwrap().path);
+        let campaign = shell.campaign().path;
         let gate = campaign.join("Gate Mechanics.md");
         let lore: String = (1..=400)
             .map(|line| format!("Lore line {line}: the gate hums at dusk.\n"))
@@ -5053,31 +5031,20 @@ fn keystroke(keys: &'static str) -> Batched {
 
 /// The pointer moved to `at` with the left button held, as one platform event.
 fn moved(at: gpui::Point<Pixels>) -> Batched {
-    Batched::Input(PlatformInput::MouseMove(gpui::MouseMoveEvent {
-        position: at,
-        pressed_button: Some(gpui::MouseButton::Left),
-        modifiers: Modifiers::default(),
-    }))
+    Batched::Input(pointer::moved(
+        at,
+        Some(gpui::MouseButton::Left),
+        Modifiers::default(),
+    ))
 }
 
 /// The left button down (`down`) or up at `at`, as one platform event.
 fn button(down: bool, at: gpui::Point<Pixels>) -> Batched {
     let (button, modifiers) = (gpui::MouseButton::Left, Modifiers::default());
     Batched::Input(if down {
-        PlatformInput::MouseDown(gpui::MouseDownEvent {
-            button,
-            position: at,
-            modifiers,
-            click_count: 1,
-            first_mouse: false,
-        })
+        pointer::down(at, button, modifiers, 1)
     } else {
-        PlatformInput::MouseUp(gpui::MouseUpEvent {
-            button,
-            position: at,
-            modifiers,
-            click_count: 1,
-        })
+        pointer::up(at, button, modifiers, 1)
     })
 }
 
@@ -5294,10 +5261,8 @@ fn arrange_mode_grids_tiles_and_row_height() {
     // An item's two lines are one target: a press on the line under `Party` adds a Party tile.
     let about = crate::screen::Kind::Party.spec().about;
     let line = shell
-        .texts()
-        .into_iter()
-        .find(|(words, _)| words == about)
-        .map(|(_, bounds)| bounds.center())
+        .text_bounds(|words| words == about)
+        .map(|bounds| bounds.center())
         .expect("the Party item paints its detail line");
     shell.click_at(line);
     assert!(

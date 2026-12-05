@@ -6,7 +6,7 @@ use gpui::prelude::FluentBuilder;
 use gpui::{Div, Hsla, IntoElement, ParentElement, Pixels, SharedString, Styled, div, px};
 
 /// Words in one role of the type ramp and one colour token. Use it for any text a page shows:
-/// `text(Type::Body, colors().text, "Words")`. Long words wrap at the parent's width; add
+/// `body_text("Words")`. Long words wrap at the parent's width; add
 /// `.truncate()` for one line cut with an ellipsis, or `.whitespace_nowrap()` to keep one line.
 pub fn text(ty: Type, color: Hsla, words: impl Into<SharedString>) -> Div {
     let words = words.into();
@@ -16,6 +16,16 @@ pub fn text(ty: Type, color: Hsla, words: impl Into<SharedString>) -> Div {
         words
     };
     as_written(ty, color, words)
+}
+
+/// The main words of a control or a page.
+pub fn body_text(words: impl Into<SharedString>) -> Div {
+    text(Type::Body, colors().text, words)
+}
+
+/// Supporting information beside or below the main words.
+pub fn secondary_text(words: impl Into<SharedString>) -> Div {
+    text(Type::Small, colors().muted, words)
 }
 
 /// The DM's own words in a role of the type ramp, as they wrote them: the role's size, weight

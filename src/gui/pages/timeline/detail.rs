@@ -172,7 +172,7 @@ pub(crate) fn render(
                 .flex_1()
                 .child(kit::icon(kind_icon, Type::Small, c.muted))
                 .when(!kind_word.is_empty(), |line| {
-                    line.child(kit::text(Type::Small, c.muted, kind_word).flex_none())
+                    line.child(kit::secondary_text(kind_word).flex_none())
                 })
                 .child(kit::text::one_line(Type::Heading, c.text, title.clone()).min_w_0()),
         )
@@ -184,7 +184,7 @@ pub(crate) fn render(
         header = header.child(kit::flex_row().child(copy));
     }
     if let Some(reason) = saving_blocked(book) {
-        header = header.child(kit::text(Type::Small, c.muted, reason));
+        header = header.child(kit::secondary_text(reason));
     }
     let owner = id.to_owned();
     let title_field = kit::TextField::new(part(id, "title"), event.title.clone())
@@ -369,11 +369,14 @@ fn form(
     }
     // Starts and Ends; a length the clock cannot count takes Ends' place with its warning.
     if let Some(start) = starts.filter(|_| event.kind != Kind::Day) {
-        let mut line = kit::flex_row().flex_wrap().gap(S).pb(M).child(kit::text(
-            Type::Small,
-            c.muted,
-            format!("Starts: {}", clock_words(start)),
-        ));
+        let mut line = kit::flex_row()
+            .flex_wrap()
+            .gap(S)
+            .pb(M)
+            .child(kit::secondary_text(format!(
+                "Starts: {}",
+                clock_words(start)
+            )));
         line = match event.time_warning() {
             Some(warning) => line.child(
                 div()
@@ -381,14 +384,10 @@ fn form(
                     .child(kit::text(Type::Small, c.result.warning, warning))
                     .tooltip(kit::tooltip::tip(crate::timeline::TIME_REPAIR.into())),
             ),
-            None => line.child(kit::text(
-                Type::Small,
-                c.muted,
-                format!(
-                    "Ends: {}",
-                    clock_words(start.saturating_add(event.minutes()))
-                ),
-            )),
+            None => line.child(kit::secondary_text(format!(
+                "Ends: {}",
+                clock_words(start.saturating_add(event.minutes()))
+            ))),
         };
         form = form.child(line);
     }
@@ -487,11 +486,7 @@ fn form(
             "From the run",
             None,
             None,
-            kit::text(
-                Type::Body,
-                c.text,
-                crate::timeline::played_fight_summary(event, open),
-            ),
+            kit::body_text(crate::timeline::played_fight_summary(event, open)),
         ));
     }
     let owner = id.to_owned();

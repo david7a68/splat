@@ -13,7 +13,7 @@ pub fn page_header(
     actions: Vec<AnyElement>,
 ) -> Div {
     let context = context.map(|context| {
-        super::text::text(Type::Small, colors().muted, context)
+        super::text::secondary_text(context)
             .truncate()
             .into_any_element()
     });

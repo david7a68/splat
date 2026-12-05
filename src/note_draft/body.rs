@@ -231,16 +231,16 @@ impl NoteBody {
 
     /// Ctrl+Z: the typing history's last step, with the selection it puts back.
     pub fn undo(&mut self) -> Option<Stepped> {
-        let versions = &mut self.versions;
-        let stepped = self.text.edit(|words| versions.undo(words));
-        self.wrote();
-        stepped
+        self.step(true)
     }
 
     /// Ctrl+Y: the step Undo took back last.
     pub fn redo(&mut self) -> Option<Stepped> {
-        let versions = &mut self.versions;
-        let stepped = self.text.edit(|words| versions.redo(words));
+        self.step(false)
+    }
+
+    pub fn step(&mut self, back: bool) -> Option<Stepped> {
+        let stepped = self.text.edit(|words| self.versions.step(words, back));
         self.wrote();
         stepped
     }

@@ -19,7 +19,7 @@ fn id(prefix: &str, uuid: Uuid) -> ElementId {
 
 /// A blocked reason as a line of its own: `Small` muted words.
 pub(crate) fn blocked_reason(reason: Option<&str>) -> Option<AnyElement> {
-    reason.map(|words| kit::text(Type::Small, colors().muted, words.to_owned()).into_any_element())
+    reason.map(|words| kit::secondary_text(words.to_owned()).into_any_element())
 }
 
 /// The folder's state, said only when it matters (a missing folder), or on Link and folder.
@@ -186,12 +186,11 @@ pub(super) fn list(
 /// `To import from D&D Beyond, connect your account first.`, under the open add form in the
 /// narrow tab (`DndBeyond::import_hint`).
 fn import_hint(cx: &mut Context<SplatRoot>) -> AnyElement {
-    let c = colors();
     kit::flex_row()
         .flex_wrap()
         .items_center()
         .gap(XS)
-        .child(kit::text(Type::Body, c.text, "To import from D&D Beyond,"))
+        .child(kit::body_text("To import from D&D Beyond,"))
         .child(
             kit::Link::new("campaigns-connect-hint", "connect your account").on_click(
                 kit::clicked(cx, |root| {
@@ -199,7 +198,7 @@ fn import_hint(cx: &mut Context<SplatRoot>) -> AnyElement {
                 }),
             ),
         )
-        .child(kit::text(Type::Body, c.text, "first."))
+        .child(kit::body_text("first."))
         .into_any_element()
 }
 
@@ -272,15 +271,11 @@ pub(crate) fn add_form(
             commit(root);
             cx.notify();
         }));
-    let create = if primary {
-        Button::primary("campaign-add", "Add campaign")
-    } else {
-        Button::secondary("campaign-add", "Add campaign")
-    }
-    .blocked(locked.or(reason))
-    .on_click(kit::clicked(cx, |root| {
-        commit(root);
-    }));
+    let create = Button::primary_when(primary, "campaign-add", "Add campaign")
+        .blocked(locked.or(reason))
+        .on_click(kit::clicked(cx, |root| {
+            commit(root);
+        }));
     let browse = Button::secondary("campaign-browse-add", "Browse…")
         .density(Density::Read)
         .on_click(kit::clicked(cx, |root| {
@@ -310,7 +305,7 @@ pub(crate) fn add_form(
         );
     }
     if let Some(reason) = locked.or(reason) {
-        kept = kept.child(kit::text(Type::Small, c.muted, reason));
+        kept = kept.child(kit::secondary_text(reason));
     }
     kit::v_flex()
         .w_full()
@@ -512,31 +507,24 @@ pub(crate) fn form_error_inline(
 /// The remove dialog, while it is open (`Campaigns::remove_dialog`).
 pub(crate) fn remove_dialog(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
     let campaign = root.app.campaigns.removing()?;
-    let c = colors();
     Some(
         kit::Dialog::new("remove_campaign", format!("Remove {}?", campaign.name))
-            .child(kit::text(
-                Type::Body,
-                c.text,
-                "Splat forgets this campaign. Its encounters, runs and D&D Beyond link stay in its folder. To use it again, add the folder back.",
+            .child(kit::body_text("Splat forgets this campaign. Its encounters, runs and D&D Beyond link stay in its folder. To use it again, add the folder back.",
             ))
-            .child(kit::text(
-                Type::Small,
-                c.muted,
-                campaign.path.display().to_string(),
+            .child(kit::secondary_text(campaign.path.display().to_string(),
             ))
             .destructive(
                 Button::destructive("remove-campaign-confirm", "Remove from Splat").on_click(
                     kit::clicked(cx, |root| {
-root.app.campaigns.remove_confirmed();
-}),
+                        root.app.campaigns.remove_confirmed();
+                    }),
                 ),
             )
             .action(
                 Button::secondary("remove-campaign-keep", "Keep the campaign").on_click(
                     kit::clicked(cx, |root| {
-root.app.campaigns.keep_campaign();
-}),
+                        root.app.campaigns.keep_campaign();
+                    }),
                 ),
             )
             .on_escape(super::act(cx, |root, _, cx| {
@@ -605,11 +593,7 @@ fn import(
         .map(|remote| (remote.id.to_owned(), remote.name.to_owned()))
         .collect();
     if root.app.dndbeyond.loaded() && remotes.is_empty() {
-        section = section.child(kit::text(
-            Type::Body,
-            c.text,
-            "No campaigns returned for this account.",
-        ));
+        section = section.child(kit::body_text("No campaigns returned for this account."));
     }
     // Round 27 AN2: one action column, `L` after the widest name, so each Add or Added sits
     // near its name; a name too long for the room left ends in `…`, whole on hover.

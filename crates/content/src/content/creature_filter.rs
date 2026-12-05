@@ -7,24 +7,6 @@ use super::Entry;
 use serde_yaml_ng::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Facet {
-    Habitat,
-    Type,
-    Size,
-    Alignment,
-    Challenge,
-    Movement,
-    Senses,
-    Languages,
-    Resistances,
-    Immunities,
-    Vulnerabilities,
-    SpellLevel,
-    SpellClass,
-    Rarity,
-}
-
 /// The kinds of entry that have facts, each with its own facts in the filter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Filtered {
@@ -52,18 +34,6 @@ impl Filtered {
         }
     }
 
-    /// The kind's facts, in the menu's order: the part of [`Facet::ALL`] whose
-    /// [`Facet::filtered`] is this kind.
-    pub fn facets(self) -> &'static [Facet] {
-        let all = &Facet::ALL[..];
-        let from = all.iter().position(|facet| facet.filtered() == self);
-        let to = all.iter().rposition(|facet| facet.filtered() == self);
-        match (from, to) {
-            (Some(from), Some(to)) => &all[from..=to],
-            _ => &[],
-        }
-    }
-
     /// The kind's entries in a sentence: `No spells match these filters.`
     pub fn plural(self) -> &'static str {
         match self {
@@ -74,103 +44,65 @@ impl Filtered {
     }
 }
 
+// Keep each filter's menu order, labels, search aliases and optional note fields together.
+macro_rules! facets {
+    ($( $kind:ident { $( $facet:ident => ($label:literal, $aliases:expr, $field:expr) ),+ $(,)? } )+) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub enum Facet { $( $( $facet ),+ ),+ }
+
+        impl Filtered {
+            pub fn facets(self) -> &'static [Facet] {
+                match self { $(Self::$kind => &[$(Facet::$facet),+]),+ }
+            }
+        }
+
+        impl Facet {
+            pub const ALL: [Facet; 14] = [$( $(Self::$facet),+ ),+];
+
+            pub fn filtered(self) -> Filtered {
+                match self { $( $(Self::$facet)|+ => Filtered::$kind ),+ }
+            }
+
+            pub fn label(self) -> &'static str {
+                match self { $( $(Self::$facet => $label),+ ),+ }
+            }
+
+            fn search_names(self) -> &'static [&'static str] {
+                match self { $( $(Self::$facet => $aliases),+ ),+ }
+            }
+
+            /// The note field for a simple fact. Creature facts come from the printed stat block.
+            fn field(self) -> Option<(&'static str, &'static str)> {
+                match self { $( $(Self::$facet => $field),+ ),+ }
+            }
+        }
+    };
+}
+
+facets! {
+    Creature {
+        Habitat => ("Habitat", &["habitat", "environment", "env", "terrain"], None),
+        Type => ("Type", &["type"], None),
+        Size => ("Size", &["size"], None),
+        Alignment => ("Alignment", &["alignment", "align"], None),
+        Challenge => ("Challenge", &["cr", "challenge"], None),
+        Movement => ("Movement", &["speed", "movement", "move"], None),
+        Senses => ("Senses", &["senses", "sense"], None),
+        Languages => ("Languages", &["languages", "language", "lang"], None),
+        Resistances => ("Resistances", &["resistances", "resistance", "resists", "resist"], None),
+        Immunities => ("Immunities", &["immunities", "immunity", "immune"], None),
+        Vulnerabilities => ("Vulnerabilities", &["vulnerabilities", "vulnerability", "vulnerable", "vuln"], None),
+    }
+    Spell {
+        SpellLevel => ("Level", &["level", "lvl"], Some(("splat_spell", "level"))),
+        SpellClass => ("Class", &["class", "classes"], Some(("splat_spell", "classes"))),
+    }
+    Item {
+        Rarity => ("Rarity", &["rarity"], Some(("splat_item", "rarity"))),
+    }
+}
+
 impl Facet {
-    pub const ALL: [Facet; 14] = [
-        Facet::Habitat,
-        Facet::Type,
-        Facet::Size,
-        Facet::Alignment,
-        Facet::Challenge,
-        Facet::Movement,
-        Facet::Senses,
-        Facet::Languages,
-        Facet::Resistances,
-        Facet::Immunities,
-        Facet::Vulnerabilities,
-        Facet::SpellLevel,
-        Facet::SpellClass,
-        Facet::Rarity,
-    ];
-
-    /// The kind of entry that has this fact. [`Facet::ALL`] keeps each kind's facts together.
-    pub fn filtered(self) -> Filtered {
-        match self {
-            Facet::Habitat
-            | Facet::Type
-            | Facet::Size
-            | Facet::Alignment
-            | Facet::Challenge
-            | Facet::Movement
-            | Facet::Senses
-            | Facet::Languages
-            | Facet::Resistances
-            | Facet::Immunities
-            | Facet::Vulnerabilities => Filtered::Creature,
-            Facet::SpellLevel | Facet::SpellClass => Filtered::Spell,
-            Facet::Rarity => Filtered::Item,
-        }
-    }
-
-    /// The one field that holds this fact (its group and key), for the kinds whose facts are
-    /// plain fields. A creature's facts come from its printed Stat block (`Facets::of`).
-    fn field(self) -> Option<(&'static str, &'static str)> {
-        match self {
-            Facet::SpellLevel => Some(("splat_spell", "level")),
-            Facet::SpellClass => Some(("splat_spell", "classes")),
-            Facet::Rarity => Some(("splat_item", "rarity")),
-            Facet::Habitat
-            | Facet::Type
-            | Facet::Size
-            | Facet::Alignment
-            | Facet::Challenge
-            | Facet::Movement
-            | Facet::Senses
-            | Facet::Languages
-            | Facet::Resistances
-            | Facet::Immunities
-            | Facet::Vulnerabilities => None,
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Facet::Habitat => "Habitat",
-            Facet::Type => "Type",
-            Facet::Size => "Size",
-            Facet::Alignment => "Alignment",
-            Facet::Challenge => "Challenge",
-            Facet::Movement => "Movement",
-            Facet::Senses => "Senses",
-            Facet::Languages => "Languages",
-            Facet::Resistances => "Resistances",
-            Facet::Immunities => "Immunities",
-            Facet::Vulnerabilities => "Vulnerabilities",
-            Facet::SpellLevel => "Level",
-            Facet::SpellClass => "Class",
-            Facet::Rarity => "Rarity",
-        }
-    }
-
-    /// The words that name this fact in a search, such as `habitat:forest`.
-    fn search_names(self) -> &'static [&'static str] {
-        match self {
-            Facet::Habitat => &["habitat", "environment", "env", "terrain"],
-            Facet::Type => &["type"],
-            Facet::Size => &["size"],
-            Facet::Alignment => &["alignment", "align"],
-            Facet::Challenge => &["cr", "challenge"],
-            Facet::Movement => &["speed", "movement", "move"],
-            Facet::Senses => &["senses", "sense"],
-            Facet::Languages => &["languages", "language", "lang"],
-            Facet::Resistances => &["resistances", "resistance", "resists", "resist"],
-            Facet::Immunities => &["immunities", "immunity", "immune"],
-            Facet::Vulnerabilities => &["vulnerabilities", "vulnerability", "vulnerable", "vuln"],
-            Facet::SpellLevel => &["level", "lvl"],
-            Facet::SpellClass => &["class", "classes"],
-            Facet::Rarity => &["rarity"],
-        }
-    }
-
     fn named(word: &str) -> Option<Facet> {
         Facet::ALL
             .into_iter()

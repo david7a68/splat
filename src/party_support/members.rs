@@ -1081,11 +1081,7 @@ pub struct Dropped {
 
 impl crate::design::results::Kept for Dropped {
     type Owner = FormOf;
-    const ENDS: crate::design::results::Ends = crate::design::results::Ends {
-        owner_changed: crate::design::results::OwnerChanged::Ends,
-        disk_changed: crate::design::results::DiskChanged::Checked,
-        press: crate::design::results::Press::Undo,
-    };
+    const ENDS: crate::design::results::Ends = crate::design::results::Ends::UNDO_WHILE_FILES_MATCH;
     fn owner(&self) -> FormOf {
         self.of
     }

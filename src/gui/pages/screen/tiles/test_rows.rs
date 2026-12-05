@@ -2,7 +2,7 @@
 //! `test-rows` shows the rows the test sets ([`set`]), each with the parts it declares. Every
 //! press it takes is written down ([`pressed`]). Its state is the test thread's own.
 use super::super::tile::{self, Aside, Body, Room, RowAct, RowContent, RowList, RowParts, View};
-use crate::gui::theme::{Density, Type, colors};
+use crate::gui::theme::Density;
 use crate::gui::{SplatRoot, kit};
 use gpui::{Context, IntoElement, ParentElement, Styled, Window};
 use std::cell::RefCell;
@@ -66,7 +66,7 @@ pub(super) fn view(
                 hover: None,
                 content: kit::flex_row()
                     .gap(Density::Read.control())
-                    .child(kit::text(Type::Body, colors().text, key.clone()))
+                    .child(kit::body_text(key.clone()))
                     .children(link)
                     .into_any_element(),
                 act: press(format!("act {key}")),
@@ -101,11 +101,8 @@ pub(crate) struct Did(String, String);
 
 impl crate::design::results::Kept for Did {
     type Owner = Owner;
-    const ENDS: crate::design::results::Ends = crate::design::results::Ends {
-        owner_changed: crate::design::results::OwnerChanged::Ends,
-        disk_changed: crate::design::results::DiskChanged::Stays,
-        press: crate::design::results::Press::Undo,
-    };
+    const ENDS: crate::design::results::Ends =
+        crate::design::results::Ends::UNDO_UNTIL_OWNER_CHANGE;
     fn owner(&self) -> Owner {
         Owner(self.0.clone())
     }

@@ -27,12 +27,11 @@ fn use_box(
 /// The line under an inline form: quiet Cancel (or Clear) at its start, then the reason or the
 /// preview of what the commit will make.
 fn kept_line(cancel: Option<AnyElement>, words: Option<String>) -> impl IntoElement {
-    let c = colors();
     kit::h_flex()
         .gap(L)
         .min_h(Density::Read.control())
         .children(cancel)
-        .children(words.map(|words| kit::text(Type::Small, c.muted, words)))
+        .children(words.map(kit::secondary_text))
 }
 
 /// The New entry form.
@@ -41,7 +40,6 @@ pub(super) fn new_entry(
     _window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let c = colors();
     let view = {
         let app = &mut root.app;
         app.library.new_entry_view(&app.campaigns)
@@ -73,10 +71,7 @@ pub(super) fn new_entry(
         .w_full()
         .max_w(FORM_WIDTH)
         .child(kit::group_heading("New entry", 0, true))
-        .child(kit::text(
-            Type::Small,
-            c.muted,
-            "Creates the entry, then opens it in the editor.",
+        .child(kit::secondary_text("Creates the entry, then opens it in the editor.",
         ))
         .child(kit::gap(S))
         .child(kit::field(
@@ -88,7 +83,7 @@ pub(super) fn new_entry(
                 .focus(focus_name)
                 .on_change(kit::on_edit(cx, |root, words: &str| {
                     root.app.library.set_new_name(words);
-}))
+                }))
                 .on_enter(super::act(cx, |root, _, cx| {
                     let app = &mut root.app;
                     app.library.create_entry(&app.campaigns);
@@ -125,7 +120,7 @@ pub(super) fn new_entry(
             .on_select(kit::on_edit(cx, |root, at: &usize| {
                 let app = &mut root.app;
                 app.library.set_new_place(*at, &app.campaigns);
-})),
+            })),
         ))
         .children(view.use_box.map(|checked| {
             use_box(
@@ -305,7 +300,7 @@ pub(super) fn package_form(
         // Where the DM first meets the word: what a package is.
         .child(kit::help(crate::library::presentation::PACKAGE_MEANS))
         .child(kit::group_heading("Add a package folder", 0, false))
-        .child(kit::text(Type::Small, c.muted, "Package folder"))
+        .child(kit::secondary_text("Package folder"))
         .child(
             kit::h_flex()
                 .gap(S)
@@ -353,18 +348,15 @@ pub(super) fn package_form(
                     }),
                 ));
             }
-            let register = if copy.register_primary {
-                kit::Button::primary("library-register", "Register")
-            } else {
-                kit::Button::secondary("library-register", "Register")
-            }
-            .blocked(copy.register_blocked.clone())
-            .on_click(kit::clicked(cx, |root| {
-                let app = &mut root.app;
-                app.library.register_copied_package(&mut app.campaigns);
-            }));
+            let register =
+                kit::Button::primary_when(copy.register_primary, "library-register", "Register")
+                    .blocked(copy.register_blocked.clone())
+                    .on_click(kit::clicked(cx, |root| {
+                        let app = &mut root.app;
+                        app.library.register_copied_package(&mut app.campaigns);
+                    }));
             form = form
-                .child(kit::text(Type::Small, c.muted, "New package name"))
+                .child(kit::secondary_text("New package name"))
                 .child(
                     kit::h_flex()
                         .gap(S)
@@ -413,11 +405,11 @@ pub(super) fn package_form(
             );
     }
     if view.copy.as_ref().is_none_or(|copy| !copy.naming) {
-        let create = if view.create_primary {
-            kit::Button::primary("library-create-package", "Create package")
-        } else {
-            kit::Button::secondary("library-create-package", "Create package")
-        }
+        let create = kit::Button::primary_when(
+            view.create_primary,
+            "library-create-package",
+            "Create package",
+        )
         .blocked(view.create_blocked.clone())
         .on_click(kit::clicked(cx, |root| {
             let app = &mut root.app;
@@ -447,7 +439,7 @@ pub(super) fn package_form(
                     }),
                 )
             }))
-            .child(kit::text(Type::Small, c.muted, "Folder"))
+            .child(kit::secondary_text("Folder"))
             .child(
                 kit::h_flex()
                     .gap(S)
@@ -502,7 +494,7 @@ pub(super) fn package_form(
                             .flex_1()
                             .min_w_0()
                             .child(kit::text(Type::Strong, c.text, name.clone()))
-                            .child(kit::text(Type::Small, c.muted, path.clone())),
+                            .child(kit::secondary_text(path.clone())),
                     )
                     .child(
                         kit::MenuButton::new(
@@ -539,11 +531,10 @@ pub(super) fn unregister_dialog(
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
     let view = root.app.library.unregister_view()?;
-    let c = colors();
     Some(
         kit::Dialog::new("library-unregister", view.title)
-            .child(kit::text(Type::Body, c.text, view.words))
-            .children(view.users.map(|users| kit::text(Type::Body, c.text, users)))
+            .child(kit::body_text(view.words))
+            .children(view.users.map(kit::body_text))
             .child(kit::help(view.folder))
             .destructive(
                 kit::Button::destructive("library-unregister-confirm", "Unregister").on_click(

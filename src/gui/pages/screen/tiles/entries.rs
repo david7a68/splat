@@ -415,7 +415,7 @@ fn results(
                     .min_w_0()
                     .overflow_hidden()
                     .whitespace_nowrap()
-                    .child(kit::text(Type::Body, c.text, name).flex_none())
+                    .child(kit::body_text(name).flex_none())
                     .child(div().flex_1().min_w_0().child(kit::text::one_line(
                         Type::Small,
                         c.muted,
@@ -423,10 +423,8 @@ fn results(
                     )))
                     .children(match states[row] {
                         Row::Free => None,
-                        Row::Pinned => Some(kit::text(Type::Small, c.muted, "Pinned").flex_none()),
-                        Row::NotOne => {
-                            Some(kit::text(Type::Small, c.muted, MORE_THAN_ONE).flex_none())
-                        }
+                        Row::Pinned => Some(kit::secondary_text("Pinned").flex_none()),
+                        Row::NotOne => Some(kit::secondary_text(MORE_THAN_ONE).flex_none()),
                     })
                     .into_any_element(),
                 act: Rc::new(move |root, window, cx| {
@@ -467,11 +465,7 @@ fn files_named(index: &ContentIndex, files: &[Found]) -> String {
             path.rsplit('/').next().unwrap_or(path)
         })
         .collect();
-    match names.split_last() {
-        Some((last, [])) => (*last).to_owned(),
-        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
-        None => String::new(),
-    }
+    splat_campaign::and_list(&names)
 }
 
 /// Enter in the search: pin the chosen result (by its entry), as a press on it does.

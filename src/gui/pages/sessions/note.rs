@@ -14,7 +14,7 @@ use gpui::{
 };
 use splat_content_ui::note_editor::history::Snapshot;
 use std::collections::HashMap;
-use theme::{HAIRLINE_WIDTH, READER_MEASURE, S, Type, XS, colors};
+use theme::{HAIRLINE_WIDTH, READER_MEASURE, S, XS};
 use uuid::Uuid;
 
 /// The note editors' GPUI state, by session and view: the page's and the Notes panel's (a
@@ -650,7 +650,6 @@ fn follow_link(cx: &mut Context<SplatRoot>) -> impl Fn(&str, &mut Window, &mut A
 
 /// The note's Read view: its words as prose, `Nothing written yet.` with `Write` when empty.
 fn read(root: &mut SplatRoot, beside: bool, cx: &mut Context<SplatRoot>) -> AnyElement {
-    let c = colors();
     let index = root.app.lookup.index();
     let Some(view) = with_plan(root, |sessions, _, book, plan| {
         sessions.gv_read(index.as_deref(), plan, beside, book)
@@ -665,7 +664,7 @@ fn read(root: &mut SplatRoot, beside: bool, cx: &mut Context<SplatRoot>) -> AnyE
         column = column.child(
             kit::h_flex()
                 .gap(S)
-                .child(kit::text(Type::Small, c.muted, "Nothing written yet."))
+                .child(kit::secondary_text("Nothing written yet."))
                 .child(
                     kit::Link::new("note-read-write", "Write").on_click(kit::clicked(cx, |root| {
                         root.app.sessions.gv_write();
@@ -676,9 +675,12 @@ fn read(root: &mut SplatRoot, beside: bool, cx: &mut Context<SplatRoot>) -> AnyE
         let scroll = root.pages.sessions.note.read_scroll.clone();
         column = column.children(parts(view.before, "before", (&scroll, &find), cx));
         if let Some(summary) = view.summary {
-            column = column
-                .child(kit::text(Type::Small, c.muted, summary))
-                .children(parts(view.after, "after", (&scroll, &find), cx));
+            column = column.child(kit::secondary_text(summary)).children(parts(
+                view.after,
+                "after",
+                (&scroll, &find),
+                cx,
+            ));
         }
     }
     let column = kit::scroll::scroll_column_with(
@@ -712,7 +714,6 @@ fn parts(
     cx: &mut Context<SplatRoot>,
 ) -> Vec<AnyElement> {
     use crate::sessions::page::gpui_facade::{EmbedFrom, ReadPart};
-    let c = colors();
     parts
         .into_iter()
         .enumerate()
@@ -734,7 +735,7 @@ fn parts(
                     .child(
                         kit::h_flex()
                             .gap(S)
-                            .child(kit::text(Type::Small, c.muted, "From"))
+                            .child(kit::secondary_text("From"))
                             .child(
                                 kit::Link::new(ElementId::Name(format!("{id}-from").into()), label)
                                     .small()

@@ -107,7 +107,7 @@ pub(super) fn render(
         .min_w_0()
         // The title wraps inside its box, so it never runs under the note's state beside it.
         .child(kit::text(Type::Title, c.text, note.label()).max_w_full())
-        .child(kit::text(Type::Small, c.muted, note.date.clone()));
+        .child(kit::secondary_text(note.date.clone()));
     let title_line = kit::h_flex()
         .min_h(Density::Scan.control())
         .gap(L)
@@ -119,7 +119,7 @@ pub(super) fn render(
             .flex()
             .justify_end()
             .pb(L)
-            .child(kit::text(Type::Small, c.muted, reason))
+            .child(kit::secondary_text(reason))
     });
     let record_line = record_line(root, cx);
     let last_time = last_time(root, cx);
@@ -266,16 +266,7 @@ pub(super) fn render(
         } else {
             div().flex_1().min_h_0().child(body)
         })
-        .when(!footer.is_empty(), |pane| {
-            pane.child(
-                kit::v_flex()
-                    .gap(S)
-                    .pt(S)
-                    .border_t(theme::HAIRLINE_WIDTH)
-                    .border_color(c.hairline)
-                    .children(footer),
-            )
-        })
+        .children(footer::section(footer))
         .into_any_element()
 }
 
@@ -332,7 +323,6 @@ pub(super) fn record_control(
 
 /// The live recording's state, or the step before it.
 pub(super) fn record_line(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
-    let c = colors();
     match root.app.sessions.gv_record_line() {
         RecordLine::None => None,
         RecordLine::Live {
@@ -368,7 +358,7 @@ pub(super) fn record_line(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> 
                                 words,
                             )),
                     )
-                    .child(kit::text(Type::Small, c.muted, detail))
+                    .child(kit::secondary_text(detail))
                     .children(check)
                     .into_any_element(),
             )
@@ -389,11 +379,7 @@ pub(super) fn record_line(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> 
                         })),
                 );
             }
-            let start = if start_primary {
-                kit::Button::primary("record-start", "Start recording")
-            } else {
-                kit::Button::secondary("record-start", "Start recording")
-            };
+            let start = kit::Button::primary_when(start_primary, "record-start", "Start recording");
             message = message
                 .action(
                     start
@@ -455,7 +441,7 @@ fn last_time(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyEle
         kit::h_flex()
             .gap(XS)
             .min_w_0()
-            .child(kit::text(Type::Small, c.muted, "Last time:").flex_none())
+            .child(kit::secondary_text("Last time:").flex_none())
             .child(div().flex_none().child(link))
             .children(preview)
             .children(carry.map(|carry| div().pl(L - XS).child(carry)))
@@ -510,15 +496,6 @@ fn gone(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         )
         .children(record_line)
         .child(div().flex_1().min_h_0().children(editor))
-        .when(!footer.is_empty(), |pane| {
-            pane.child(
-                kit::v_flex()
-                    .gap(S)
-                    .pt(S)
-                    .border_t(theme::HAIRLINE_WIDTH)
-                    .border_color(c.hairline)
-                    .children(footer),
-            )
-        })
+        .children(footer::section(footer))
         .into_any_element()
 }

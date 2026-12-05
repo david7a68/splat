@@ -102,11 +102,7 @@ pub(super) fn view(
                 .items_center()
                 .gap(L)
                 .min_h(px(24.0))
-                .child(kit::text(
-                    Type::Small,
-                    c.muted,
-                    splat_party_page::class_line(record),
-                ))
+                .child(kit::secondary_text(splat_party_page::class_line(record)))
                 .child(
                     Link::new("party-sheet-ddb", "D&D Beyond ↗")
                         .small()
@@ -183,7 +179,7 @@ fn sync_footer(root: &SplatRoot, connected: bool, cx: &mut Context<SplatRoot>) -
         "party-sheet-footer",
         &scope(),
         messages.into_plain(),
-        crate::gui::pages::settings::on_press(cx, |root, press, cx| {
+        kit::messages::handler(cx, |root, press, _, cx| {
             root.app.party.combat.footer_press(Some(press));
             cx.notify();
         }),
@@ -318,12 +314,7 @@ fn tiles(children: Vec<AnyElement>) -> AnyElement {
 /// `Label: value · value` (`design::fact::line`).
 fn fact(label: &str, values: impl IntoIterator<Item = impl std::fmt::Display>) -> AnyElement {
     let values: Vec<String> = values.into_iter().map(|value| value.to_string()).collect();
-    kit::text(
-        Type::Body,
-        colors().text,
-        crate::design::fact::tile_label(label, values.join(" · ")),
-    )
-    .into_any_element()
+    kit::body_text(crate::design::fact::tile_label(label, values.join(" · "))).into_any_element()
 }
 
 /// Rows of items in columns: where six tiles fit, three columns two tiles wide; where three fit, a
@@ -361,13 +352,12 @@ fn bonus_line(
     words: impl Into<SharedString>,
     marks: Option<String>,
 ) -> AnyElement {
-    let c = colors();
     kit::h_flex()
         .gap(S)
         .min_h(px(24.0))
         .child(bonus)
-        .child(kit::text(Type::Body, c.text, words))
-        .children(marks.map(|marks| kit::text(Type::Small, c.muted, marks)))
+        .child(kit::body_text(words))
+        .children(marks.map(kit::secondary_text))
         .into_any_element()
 }
 
@@ -603,7 +593,7 @@ fn overview(record: &EntitySnapshot, live: Option<&LiveValues>, reader: &Reader)
     if let Some(words) = overview_death_saves(record, live) {
         defenses = defenses
             .child(section("Death saves", 0, false))
-            .child(kit::text(Type::Body, c.text, words));
+            .child(kit::body_text(words));
     }
     defenses = defenses.child(section("Conditions", 0, false));
     let names: Vec<String> = live.map_or_else(
@@ -628,10 +618,10 @@ fn overview(record: &EntitySnapshot, live: Option<&LiveValues>, reader: &Reader)
         },
     );
     if names.is_empty() {
-        defenses = defenses.child(kit::text(Type::Body, c.text, "None"));
+        defenses = defenses.child(kit::body_text("None"));
     }
     for name in names {
-        defenses = defenses.child(kit::text(Type::Body, c.text, name));
+        defenses = defenses.child(kit::body_text(name));
     }
     column
         .child(kit::gap(S))
@@ -652,7 +642,7 @@ fn prose(label: Option<&str>, words: &str) -> AnyElement {
     if let Some(label) = label {
         column = column
             .child(kit::gap(S))
-            .child(kit::text(Type::Small, c.muted, label.to_owned()));
+            .child(kit::secondary_text(label.to_owned()));
     }
     for paragraph in words.split("\n\n") {
         column = column.child(kit::text(Type::ProseCompact, c.text, paragraph.to_owned()));
@@ -781,7 +771,7 @@ fn background(
             column = column
                 .child(kit::gap(S))
                 .child(kit::text(Type::Strong, c.text, companion.name.clone()))
-                .child(kit::text(Type::Small, c.muted, companion_line(companion)));
+                .child(kit::secondary_text(companion_line(companion)));
             if !companion.description.is_empty() {
                 column = column.child(prose(None, &companion.description));
             }
@@ -1087,7 +1077,7 @@ fn technical(root: &SplatRoot, record: &EntitySnapshot, cx: &mut Context<SplatRo
         if let Some(options) = words::options(entry) {
             let mut lines: Vec<AnyElement> = options
                 .into_iter()
-                .map(|line| kit::text(Type::Body, c.text, line).into_any_element())
+                .map(|line| kit::body_text(line).into_any_element())
                 .collect();
             lines.push(kit::help(words::OPTIONS_HELP).into_any_element());
             content.push(quiet_lines(
@@ -1105,7 +1095,7 @@ fn technical(root: &SplatRoot, record: &EntitySnapshot, cx: &mut Context<SplatRo
                     words::CheckLine::Title(title) => {
                         kit::text(Type::Strong, c.text, title).into_any_element()
                     }
-                    words::CheckLine::Words(words) => kit::text(Type::Body, c.text, words)
+                    words::CheckLine::Words(words) => kit::body_text(words)
                         .max_w(READER_MEASURE)
                         .into_any_element(),
                 })
@@ -1119,7 +1109,7 @@ fn technical(root: &SplatRoot, record: &EntitySnapshot, cx: &mut Context<SplatRo
                 let lines = reasons
                     .into_iter()
                     .map(|reason| {
-                        kit::text(Type::Body, c.text, reason)
+                        kit::body_text(reason)
                             .max_w(READER_MEASURE)
                             .into_any_element()
                     })

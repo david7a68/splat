@@ -550,7 +550,6 @@ impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
             let state = part.state.read(cx);
             (state.words.clone(), state.layout)
         };
-        let c = colors();
         let field_state = part.state.clone();
         let field_view = part.view.clone();
         let field = TextField::new(child(&self.id, "search"), words.clone())
@@ -566,11 +565,10 @@ impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
         let field = field.list_keys(move |event, window, cx| keys.key(event, true, window, cx));
         let mut content = v_flex().min_w(MIN_WIDTH).child(div().py(XS).child(field));
         if layout.matches == 0 && !words.trim().is_empty() {
-            content = content.child(div().px(S).py(XS).child(super::text(
-                Type::Small,
-                c.muted,
-                format!("Nothing matches “{}”.", words.trim()),
-            )));
+            content = content.child(div().px(S).py(XS).child(super::secondary_text(format!(
+                "Nothing matches “{}”.",
+                words.trim()
+            ))));
         }
         if layout.count() > 0 {
             let rows = part.clone();

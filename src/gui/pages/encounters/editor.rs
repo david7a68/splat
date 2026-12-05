@@ -321,27 +321,19 @@ fn head(
             page.editor_head_act(ctx, active, campaigns.modules(), HeadAct::Back);
         }),
     );
-    let save = if view.save_primary {
-        kit::Button::primary("encounter-save", "Save encounter")
-    } else {
-        kit::Button::secondary("encounter-save", "Save encounter")
-    }
-    .blocked(view.save_blocked.clone())
-    .key("Ctrl+S")
-    .on_click(on_page(cx, |page, ctx, active, campaigns| {
-        page.editor_head_act(ctx, active, campaigns.modules(), HeadAct::Save);
-    }));
-    let start = if view.start_primary {
-        kit::Button::primary("encounter-start", view.start_word)
-    } else {
-        kit::Button::secondary("encounter-start", view.start_word)
-    }
-    .blocked(view.start_blocked.clone())
-    .hint(view.start_hint)
-    .on_click(on_page(cx, |page, ctx, active, campaigns| {
-        let save = page.encounter_dirty();
-        page.editor_head_act(ctx, active, campaigns.modules(), HeadAct::Start { save });
-    }));
+    let save = kit::Button::primary_when(view.save_primary, "encounter-save", "Save encounter")
+        .blocked(view.save_blocked.clone())
+        .key("Ctrl+S")
+        .on_click(on_page(cx, |page, ctx, active, campaigns| {
+            page.editor_head_act(ctx, active, campaigns.modules(), HeadAct::Save);
+        }));
+    let start = kit::Button::primary_when(view.start_primary, "encounter-start", view.start_word)
+        .blocked(view.start_blocked.clone())
+        .hint(view.start_hint)
+        .on_click(on_page(cx, |page, ctx, active, campaigns| {
+            let save = page.encounter_dirty();
+            page.editor_head_act(ctx, active, campaigns.modules(), HeadAct::Start { save });
+        }));
     let mut actions = kit::flex_row()
         .flex_none()
         .items_center()
@@ -527,8 +519,8 @@ fn roster_column(
                 roster.repeatable,
             )
             .on_click(kit::clicked(cx, |root| {
-root.app.encounters.edit_draft(|draft| draft.toggle_repeatable());
-})),
+                root.app.encounters.edit_draft(|draft| draft.toggle_repeatable());
+            })),
         )
         .child(kit::help(
             "Lists this encounter under Ready to run while a fight from it is unfinished, and after it ends. Without it, a played encounter leaves Ready; History keeps it. Start fight waits until no fight is open.",
@@ -551,7 +543,7 @@ root.app.encounters.edit_draft(|draft| draft.toggle_repeatable());
             .rows(5)
             .on_change(kit::on_edit(cx, |root, words: &str| {
                 root.app.encounters.edit_draft(|draft| draft.notes(words));
-})),
+            })),
         ));
     if let Some(owned) = owned {
         column = column.child(owned_groups(root, owned, cx));
@@ -1181,9 +1173,7 @@ pub(super) fn add_head(
         head = head.child(duplicate_repair(at, repair, cx));
     }
     if add.close_names {
-        head = head.child(kit::text(
-            Type::Small,
-            c.muted,
+        head = head.child(kit::secondary_text(
             "No exact match. These names are close.",
         ));
     }
@@ -1195,7 +1185,7 @@ pub(super) fn add_head(
                 .items_baseline()
                 .gap(S)
                 // The words wrap at the column's edge; they never run past it.
-                .child(kit::text(Type::Small, c.muted, unused.words.clone()).min_w_0())
+                .child(kit::secondary_text(unused.words.clone()).min_w_0())
                 .child(
                     kit::Link::new(ElementId::Name(format!("use-it:{at}").into()), "Use it")
                         .small()

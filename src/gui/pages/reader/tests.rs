@@ -262,7 +262,7 @@ fn a_note_link_opens_its_note_in_lookup() {
             Some(index.items[index.position(id)?].entry.name.clone())
         })
     };
-    let campaign = shell.read_app(|app| app.campaigns.active_campaign().unwrap().path);
+    let campaign = shell.campaign().path;
     std::fs::write(
         campaign.join("Oaken Gate.md"),
         crate::library::note_text("Oaken Gate", "rule", None),
@@ -286,11 +286,8 @@ fn a_note_link_opens_its_note_in_lookup() {
     shell.press("escape");
     let drawn = |shell: &mut Shell, words| {
         shell
-            .texts()
-            .into_iter()
-            .find(|(text, _)| text == words)
+            .text_bounds(|text| text == words)
             .expect("drawn words")
-            .1
     };
     let ravens = drawn(&mut shell, "Wide ravens fly.");
     let mut advance = px(0.0);
@@ -305,7 +302,7 @@ fn a_note_link_opens_its_note_in_lookup() {
                 &[gpui::TextRun {
                     len: 2,
                     font: crate::gui::theme::font(
-                        role.font_family(),
+                        role.family_name(),
                         gpui::FontWeight::NORMAL,
                         gpui::FontStyle::Normal,
                     ),
@@ -454,10 +451,7 @@ fn a_note_link_opens_its_note_in_lookup() {
             .into_any_element()
     });
     let words = shell
-        .texts()
-        .into_iter()
-        .find(|(words, _)| words.starts_with("Go"))
-        .map(|(_, bounds)| bounds)
+        .text_bounds(|words| words.starts_with("Go"))
         .expect("the narrow paragraph");
     let first = shell.expect_bounds("homeland", "the first link");
     let lines = (words.size.height / first.size.height).round();
@@ -813,11 +807,8 @@ fn markdown_task_boxes_take_the_press_and_words_keep_its_click_count() {
     );
     words.borrow_mut().clear();
     let drawn = shell
-        .texts()
-        .into_iter()
-        .find(|(words, _)| words == "Count the rook.")
-        .unwrap()
-        .1;
+        .text_bounds(|words| words == "Count the rook.")
+        .unwrap();
     shell.click_at_count(gpui::point(drawn.left() + px(1.0), drawn.center().y), 2);
     assert_eq!(
         words.borrow().as_slice(),
@@ -1234,10 +1225,7 @@ Read the row for your class level. A slot is spent when you cast a spell of that
         // and the note stays.
         let cell = |shell: &mut Shell| {
             shell
-                .texts()
-                .into_iter()
-                .find(|(words, _)| words == "Memorize Spell")
-                .map(|(_, bounds)| bounds)
+                .text_bounds(|words| words == "Memorize Spell")
                 .expect("a cell of the table's scrolled part")
         };
         let before = cell(&mut shell);
@@ -1374,10 +1362,7 @@ fn a_typed_jump_scrolls_to_its_heading() {
         scroll.offset()
     );
     let heading = shell
-        .texts()
-        .into_iter()
-        .find(|(text, _)| text.contains("Later that night"))
-        .map(|(_, bounds)| bounds)
+        .text_bounds(|text| text.contains("Later that night"))
         .expect("the heading is drawn after the jump");
     assert!(heading_built(), "the heading's row is row 200");
     assert!(
@@ -2429,10 +2414,8 @@ fn an_image_above_a_landed_jump_moves_its_heading() {
         }
         shell.settle();
         let heading = shell
-            .texts()
-            .into_iter()
-            .find(|(s, _)| s == "Ford")
-            .map(|(_, b)| b.top() - scroll.bounds().top());
+            .text_bounds(|s| s == "Ford")
+            .map(|b| b.top() - scroll.bounds().top());
         if dm_scrolls {
             assert_eq!(
                 (scroll.offset().y, pane_state()),
@@ -2619,10 +2602,8 @@ fn a_request_lives_through_incomplete_frames() {
     );
     assert_eq!(pane_pending(), None);
     let heading = shell
-        .texts()
-        .into_iter()
-        .find(|(words, _)| words == "Ford")
-        .map(|(_, bounds)| bounds.top() - scroll.bounds().top());
+        .text_bounds(|words| words == "Ford")
+        .map(|bounds| bounds.top() - scroll.bounds().top());
     assert!(
         heading.is_some_and(|y| y.abs() < px(6.)),
         "the view reached Ford after {incomplete} incomplete frames: {heading:?}, offset {:?}",

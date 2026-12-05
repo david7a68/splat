@@ -76,8 +76,7 @@ fn finished(content: &mut CampaignContent, checked: Checked) {
 
 /// The check completes while `active` is the open campaign.
 fn finished_in(content: &mut CampaignContent, checked: Checked, active: Option<Uuid>) {
-    let (tx, rx) = mpsc::channel();
-    content.reconcile.pending = Some(rx);
+    let tx = content.reconcile.begin(false);
     tx.send(checked).unwrap();
     content.finish_check(active);
 }
@@ -271,34 +270,26 @@ fn a_check_reaches_the_sidebar_and_the_review_list_and_changes_nothing() {
     };
     finished(
         &mut content,
-        Checked {
-            applied: None,
-            undone: None,
-            proposals: Ok(vec![
-                proposal("a", None),
-                proposal("b", Some("It has personal notes.")),
-            ]),
-        },
+        Checked::review(Ok(vec![
+            proposal("a", None),
+            proposal("b", Some("It has personal notes.")),
+        ])),
     );
     assert_eq!(content.review_detail().as_deref(), Some("2 to review"));
     // T2 (#968): a route that cannot be checked while a note cannot be read is its own row,
     // with its reason and no box.
     finished(
         &mut content,
-        Checked {
-            applied: None,
-            undone: None,
-            proposals: Ok(vec![
-                Proposal::for_tests(
-                    "c",
-                    "Wand",
-                    "item",
-                    Move::Unknown,
-                    Some("Wand.md cannot be read, so Splat cannot tell whether it uses this."),
-                ),
-                Proposal::for_tests("d", "Hearth Rules", "rule_group", Move::Forget, None),
-            ]),
-        },
+        Checked::review(Ok(vec![
+            Proposal::for_tests(
+                "c",
+                "Wand",
+                "item",
+                Move::Unknown,
+                Some("Wand.md cannot be read, so Splat cannot tell whether it uses this."),
+            ),
+            Proposal::for_tests("d", "Hearth Rules", "rule_group", Move::Forget, None),
+        ])),
     );
     let Some(view::Review::List { rows, .. }) = content.review() else {
         panic!("the review lists the row");
@@ -325,14 +316,10 @@ fn a_check_reaches_the_sidebar_and_the_review_list_and_changes_nothing() {
     );
     finished(
         &mut content,
-        Checked {
-            applied: None,
-            undone: None,
-            proposals: Ok(vec![
-                proposal("a", None),
-                proposal("b", Some("It has personal notes.")),
-            ]),
-        },
+        Checked::review(Ok(vec![
+            proposal("a", None),
+            proposal("b", Some("It has personal notes.")),
+        ])),
     );
     assert!(content.reconcile.pending.is_none());
     assert!(!content.refresh_pending);
@@ -1269,14 +1256,7 @@ pub fn applied_changes_reload_the_catalogue_and_failures_are_shown(
             },
         ),
     ]);
-    finished(
-        &mut content,
-        Checked {
-            applied: Some(Ok(report.clone())),
-            undone: None,
-            proposals: Ok(Vec::new()),
-        },
-    );
+    finished(&mut content, Checked::applied(Ok(report.clone())));
     assert!(content.refresh_pending);
     assert_eq!(content.review_detail(), None);
     let applied = kinds_and(&content, Uuid::nil(), |payload| match payload {
@@ -1321,11 +1301,7 @@ pub fn applied_changes_reload_the_catalogue_and_failures_are_shown(
     );
     finished(
         &mut content,
-        Checked {
-            applied: Some(Err("A sheet has local edits.".into())),
-            undone: None,
-            proposals: Ok(Vec::new()),
-        },
+        Checked::applied(Err("A sheet has local edits.".into())),
     );
     // Ruling Q-x: the failed Apply is the newest answer, first in the footer.
     assert_eq!(
@@ -1340,11 +1316,7 @@ pub fn applied_changes_reload_the_catalogue_and_failures_are_shown(
     content.reconcile.campaign = Some(a);
     finished_in(
         &mut content,
-        Checked {
-            applied: Some(Err("A sheet has local edits.".into())),
-            undone: None,
-            proposals: Ok(Vec::new()),
-        },
+        Checked::applied(Err("A sheet has local edits.".into())),
         Some(b),
     );
     assert!(
@@ -1366,15 +1338,11 @@ pub fn applied_changes_reload_the_catalogue_and_failures_are_shown(
     );
     content.active = Some(first.clone());
     content.reconcile.campaign = Some(first.id);
-    let (tx, rx) = mpsc::channel();
-    content.reconcile.pending = Some(rx);
+
+    let tx = content.reconcile.begin(false);
     content.forget_discards_of_other_campaigns(Some(&second));
     content.forget_discards_of_other_campaigns(Some(&first));
-    let _ = tx.send(Checked {
-        applied: Some(Err("A sheet has local edits.".into())),
-        undone: None,
-        proposals: Ok(Vec::new()),
-    });
+    let _ = tx.send(Checked::applied(Err("A sheet has local edits.".into())));
     content.finish_check(Some(first.id));
     assert!(
         content.answer.is_none() && content.reconcile.pending.is_none(),
@@ -1389,9 +1357,8 @@ pub fn applied_changes_reload_the_catalogue_and_failures_are_shown(
     for _ in 0..10 {
         content.forget_discards_of_other_campaigns(Some(&second));
         if content.check_due(second.id) {
-            let (tx, rx) = mpsc::channel::<Checked>();
             content.reconcile.campaign = Some(second.id);
-            content.reconcile.pending = Some(rx);
+            let tx = content.reconcile.begin(false);
             senders.push(tx);
             starts += 1;
         }
@@ -1413,11 +1380,7 @@ pub fn applied_changes_reload_the_catalogue_and_failures_are_shown(
     };
     finished_in(
         &mut content,
-        Checked {
-            applied: None,
-            undone: None,
-            proposals: Ok(vec![witch()]),
-        },
+        Checked::review(Ok(vec![witch()])),
         Some(second.id),
     );
     assert!(content.review_detail().is_some(), "B's proposals are B's");
@@ -1430,11 +1393,7 @@ pub fn applied_changes_reload_the_catalogue_and_failures_are_shown(
     content.set_check_owner(Some(first.id));
     finished_in(
         &mut content,
-        Checked {
-            applied: None,
-            undone: None,
-            proposals: Err("The campaign package check stopped.".into()),
-        },
+        Checked::review(Err("The campaign package check stopped.".into())),
         Some(first.id),
     );
     assert!(
@@ -1448,11 +1407,7 @@ pub fn applied_changes_reload_the_catalogue_and_failures_are_shown(
     content.set_check_owner(Some(first.id));
     finished_in(
         &mut content,
-        Checked {
-            applied: Some(Ok(report.clone())),
-            undone: None,
-            proposals: Ok(Vec::new()),
-        },
+        Checked::applied(Ok(report.clone())),
         Some(first.id),
     );
     let has_report = |content: &CampaignContent| applied_of(&content.results, first.id).is_some();
@@ -1469,22 +1424,16 @@ pub fn applied_changes_reload_the_catalogue_and_failures_are_shown(
     );
     // An Apply runs in A: the campaign switch is refused with its reason, a campaign change
     // does not cancel it, and its failure answers in A when it completes.
-    let (tx, rx) = mpsc::channel();
     content.set_check_owner(Some(first.id));
-    content.reconcile.pending = Some(rx);
-    content.reconcile.applying = true;
+    let tx = content.reconcile.begin(true);
     let mut content = observe_switch(content);
     content.forget_discards_of_other_campaigns(Some(&second));
     assert!(
         content.applying(),
         "a campaign change cancelled a running Apply"
     );
-    tx.send(Checked {
-        applied: Some(Err("A sheet has local edits.".into())),
-        undone: None,
-        proposals: Ok(Vec::new()),
-    })
-    .unwrap();
+    tx.send(Checked::applied(Err("A sheet has local edits.".into())))
+        .unwrap();
     content.finish_check(Some(first.id));
     assert_eq!(
         content

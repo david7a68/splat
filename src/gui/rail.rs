@@ -420,11 +420,11 @@ fn rail_status(
         return v_flex()
             .min_h(theme::Type::Small.line_px() * 2.0)
             .child(kit::status(&status))
-            .child(div().pl(theme::ICON_SLOT - XS).child(kit::text(
-                Type::Small,
-                colors().muted,
-                "Not remembered",
-            )))
+            .child(
+                div()
+                    .pl(theme::ICON_SLOT - XS)
+                    .child(kit::secondary_text("Not remembered")),
+            )
             .into_any_element();
     }
     let status = kit::Status::of(&state);

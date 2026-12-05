@@ -407,7 +407,34 @@ fn cells(offset: usize, number: usize, line: &str) -> Vec<Cell> {
         .collect()
 }
 
+fn next_line(text: &str, from: usize) -> usize {
+    text[from..]
+        .find('\n')
+        .map_or(text.len(), |at| from + at + 1)
+}
+
+impl Cell {
+    /// The complete source line, including its terminator if present.
+    pub(super) fn line_range(&self, text: &str) -> Range<usize> {
+        let at = self.range.start;
+        text[..at].rfind('\n').map_or(0, |end| end + 1)..next_line(text, at)
+    }
+}
+
 impl Table {
+    /// Source lines for the heading row and its separator.
+    pub(super) fn header_range(&self, text: &str) -> Range<usize> {
+        let line = self.header[0].line_range(text);
+        line.start..next_line(text, line.end)
+    }
+
+    pub(super) fn end(&self, text: &str) -> usize {
+        match self.rows.last() {
+            None => self.header_range(text).end,
+            Some(row) => row.first().unwrap_or(&self.header[0]).line_range(text).end,
+        }
+    }
+
     pub fn row(&self, name: &str) -> Option<&[Cell]> {
         self.row_any(&[name])
     }

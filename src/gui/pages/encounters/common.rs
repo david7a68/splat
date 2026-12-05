@@ -11,7 +11,6 @@ use gpui::{
     SharedString, Styled, Window, div, px,
 };
 use splat_encounters_ui::encounters::Encounters;
-use splat_encounters_ui::encounters::FooterPress;
 use splat_encounters_ui::encounters::model::{ChangesOf, GroupAt, Line};
 
 /// Run `act` on the page's state with the active campaign and the state context, in a pass of its
@@ -89,16 +88,12 @@ pub(super) fn footer(
         id,
         scope,
         lines,
-        cx.listener(
-            |root: &mut SplatRoot, pressed: &kit::messages::Pressed<FooterPress>, _, cx| {
-                if let Some(press) = pressed.take() {
-                    with_page(root, |page, ctx, active, campaigns| {
-                        page.footer_press(ctx, press, active, campaigns)
-                    });
-                    cx.notify();
-                }
-            },
-        ),
+        kit::messages::handler(cx, |root, press, _, cx| {
+            with_page(root, |page, ctx, active, campaigns| {
+                page.footer_press(ctx, press, active, campaigns)
+            });
+            cx.notify();
+        }),
     )
 }
 
@@ -171,7 +166,7 @@ pub(super) fn small_icon(glyph: &'static str, color: Hsla) -> Div {
 
 /// Small muted words that wrap: a reason or a help line in a list.
 pub(super) fn reason(words: impl Into<SharedString>) -> Div {
-    kit::text(Type::Small, colors().muted, words)
+    kit::secondary_text(words)
 }
 
 /// The list measure as a width cap.

@@ -7,7 +7,7 @@
 //! their Undo, and the history's, sit in the pane's footer, so a result never moves the text.
 use crate::design::outcome::{Messages, PaneFrame, Press};
 use crate::gui::pages::world::reader::{Host, render_reader};
-use crate::gui::theme::{S, Type, colors};
+use crate::gui::theme::S;
 use crate::gui::{SplatRoot, kit};
 use crate::world::FooterAct;
 use gpui::{
@@ -56,20 +56,16 @@ pub(super) fn render(
         cx,
         ("lookup-reader-footer", id.as_u128() as u64),
         lines,
-        cx.listener(
-            move |root: &mut SplatRoot, pressed: &kit::messages::Pressed<FooterAct>, _, cx| {
-                if let Some(press) = pressed.take() {
-                    footer_press(root, press, Some(id), cx);
-                }
-            },
-        ),
+        kit::messages::handler(cx, move |root, press, _, cx| {
+            footer_press(root, press, Some(id), cx);
+        }),
     );
     // The open action's lock, once above the entry, from the text edge (ruling R35).
     let lock = root
         .app
         .lookup
         .open_reason()
-        .map(|reason| kit::text(Type::Small, colors().muted, reason).pb(S));
+        .map(|reason| kit::secondary_text(reason).pb(S));
     let body = render_reader(
         root,
         Host::Lookup,
@@ -187,13 +183,9 @@ pub(super) fn gone_lines(
         cx,
         "lookup-footer",
         lines,
-        cx.listener(
-            |root: &mut SplatRoot, pressed: &kit::messages::Pressed<FooterAct>, _, cx| {
-                if let Some(press) = pressed.take() {
-                    footer_press(root, press, None, cx);
-                }
-            },
-        ),
+        kit::messages::handler(cx, |root, press, _, cx| {
+            footer_press(root, press, None, cx);
+        }),
     )
 }
 

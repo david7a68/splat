@@ -9,7 +9,7 @@ pub(crate) mod sync_editor;
 mod tests;
 
 use crate::gui::kit::{self, Button, Link};
-use crate::gui::theme::{Type, colors};
+use crate::gui::theme::colors;
 use crate::gui::{SplatRoot, icons};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, px};
 use splat_party_page::PartyHeader;
@@ -105,7 +105,7 @@ pub(crate) fn render(
         && connected
         && let Some(reason) = header.refresh_reason.clone()
     {
-        page = page.child(kit::text(Type::Small, c.muted, reason));
+        page = page.child(kit::secondary_text(reason));
     }
     let lines = {
         let crate::Splat {
@@ -120,7 +120,7 @@ pub(crate) fn render(
         "party-footer",
         &scope,
         lines,
-        super::settings::on_press(cx, |root, press, cx| {
+        kit::messages::handler(cx, |root, press, _, cx| {
             let crate::Splat {
                 party_page, party, ..
             } = &mut root.app;

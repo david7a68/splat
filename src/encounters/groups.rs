@@ -2689,16 +2689,14 @@ mod tests {
         );
         // The saved runs: Bridge's unfinished run, listed with the snapshot's revision kept.
         let run = crate::encounter_run::SavedRunInfo {
-            path: std::path::PathBuf::from("bridge.json"),
             id: Some(Uuid::new_v4()),
             source: Some(bridge),
-            encounter: "Bridge".into(),
             label: "Round 2".into(),
-            standing: crate::encounter_run::Standing::Unfinished,
-            setup: false,
-            saved_at: None,
-            unsent: vec![],
-            seen: None,
+            ..crate::encounter_run::SavedRunInfo::fixture(
+                "bridge.json",
+                "Bridge",
+                crate::encounter_run::Standing::Unfinished,
+            )
         };
         encounters
             .snapshot

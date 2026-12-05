@@ -5,7 +5,7 @@ use super::footer;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, SharedString,
-    Styled, Window, div, prelude::*, px,
+    Styled, Window, div, px,
 };
 use std::rc::Rc;
 use theme::{Density, L, S, Type, colors};
@@ -198,16 +198,7 @@ fn editor(
         .flex_col()
         .size_full()
         .child(div().flex_1().min_h_0().child(body))
-        .when(!footer.is_empty(), |pane| {
-            pane.child(
-                kit::v_flex()
-                    .gap(S)
-                    .pt(S)
-                    .border_t(theme::HAIRLINE_WIDTH)
-                    .border_color(c.hairline)
-                    .children(footer),
-            )
-        })
+        .children(footer::section(footer))
         .into_any_element()
 }
 
@@ -257,7 +248,7 @@ fn new_template(
                 root.app.sessions.gv_cancel_new_template();
             })),
         ))
-        .children(blocked.map(|reason| kit::text(Type::Small, colors().muted, reason).pt(px(4.0))))
+        .children(blocked.map(|reason| kit::secondary_text(reason).pt(px(4.0))))
         .into_any_element()
 }
 

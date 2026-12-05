@@ -1772,19 +1772,15 @@ fn set_cell(
     value: &str,
 ) -> Result<String, String> {
     let table = stat_table(text, kind, head);
-    let mut actual_name = name.to_owned();
     if let Some(table) = &table {
         let alias = aliases()
             .find(|(label, _)| *label == name)
             .map(|(_, alias)| alias);
         if let Some(row) = table.row_any(&[name, alias.unwrap_or(name)]) {
-            actual_name = row[0].value.clone();
-        }
-        if table.row(&actual_name).is_some() {
             let mut value = value.to_owned();
             if kind == "creature"
                 && name == "Initiative"
-                && let Some(old) = table.row(&actual_name).and_then(|r| r.get(column))
+                && let Some(old) = row.get(column)
                 && old.value.contains('(')
                 && !value.contains('(')
                 && let Ok(n) = number(&value, true)
@@ -1796,12 +1792,19 @@ fn set_cell(
                 text,
                 section(kind),
                 head,
-                &actual_name,
+                &row[0].value,
                 column,
                 &value,
                 Some(pulldown_cmark::HeadingLevel::H2),
             );
         }
+    }
+    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut cells = vec![String::new(); head.len()];
+    cells[0] = name.into();
+    cells[column] = value.into();
+    let row = format!("| {} |{newline}", cells.join(" | "));
+    let (at, insertion) = if let Some(table) = table {
         // Insert in fixed order. Existing rows and their bytes never move relative
         // to each other. A missing ability table is handled below.
         let order: Vec<_> = if head.len() == 4 {
@@ -1825,48 +1828,19 @@ fn set_cell(
             .rows
             .iter()
             .find(|r| r.first().is_some_and(|c| rank(&c.value) > rank(name)));
-        let at = if let Some(row) = next {
-            text[..row[0].range.start].rfind('\n').map_or(0, |i| i + 1)
-        } else {
-            let cell = table
-                .rows
-                .last()
-                .and_then(|r| r.last())
-                .unwrap_or(table.header.last().unwrap());
-            let end = text[cell.range.end..]
-                .find('\n')
-                .map_or(text.len(), |i| cell.range.end + i + 1);
-            // With no rows, skip the separator too.
-            if table.rows.is_empty() {
-                text[end..].find('\n').map_or(text.len(), |i| end + i + 1)
-            } else {
-                end
-            }
-        };
-        let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
-        let mut cells = vec![String::new(); head.len()];
-        cells[0] = name.into();
-        cells[column] = value.into();
-        let mut after = text.to_owned();
-        after.insert_str(at, &format!("| {} |{newline}", cells.join(" | ")));
-        return Ok(after);
-    }
-    let section = stat_section(text, kind).ok_or("Stat section not found")?;
-    let at = section.range().end;
-    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
-    let mut cells = vec![String::new(); head.len()];
-    cells[0] = name.into();
-    cells[column] = value.into();
+        let at = next.map_or_else(|| table.end(text), |row| row[0].line_range(text).start);
+        (at, row)
+    } else {
+        let section = stat_section(text, kind).ok_or("Stat section not found")?;
+        let header = head.join(" | ");
+        let separator = vec!["---"; head.len()].join(" | ");
+        (
+            section.range().end,
+            format!("{newline}| {header} |{newline}| {separator} |{newline}{row}{newline}"),
+        )
+    };
     let mut after = text.to_owned();
-    after.insert_str(
-        at,
-        &format!(
-            "{newline}| {} |{newline}| {} |{newline}| {} |{newline}{newline}",
-            head.join(" | "),
-            vec!["---"; head.len()].join(" | "),
-            cells.join(" | ")
-        ),
-    );
+    after.insert_str(at, &insertion);
     Ok(after)
 }
 
@@ -1967,22 +1941,9 @@ pub fn reading_body(entry: &Entry, body: &str) -> String {
                         layout::same_label(name, short) || layout::label(name) == key
                     })
             };
-            let start = body[..table.header[0].range.start]
-                .rfind('\n')
-                .map_or(0, |i| i + 1);
-            let header_end = body[table.header[0].range.end..].find('\n').unwrap()
-                + table.header[0].range.end
-                + 1;
-            let end = body[header_end..]
-                .find('\n')
-                .map_or(body.len(), |i| header_end + i + 1);
-            ranges.push(start..end);
+            ranges.push(table.header_range(body));
             for row in &table.rows {
                 if row.len() == head.len() && known(&row[0].value) {
-                    let start = body[..row[0].range.start].rfind('\n').map_or(0, |i| i + 1);
-                    let end = body[row[0].range.end..]
-                        .find('\n')
-                        .map_or(body.len(), |i| row[0].range.end + i + 1);
                     let raw = &row[1].value;
                     let key = vitals()
                         .find(|(names, _, _)| {
@@ -2002,7 +1963,7 @@ pub fn reading_body(entry: &Entry, body: &str) -> String {
                             .ok()
                             .is_some_and(|n| Some(n) == numeric(&entry.fields, key))
                     }) {
-                        ranges.push(start..end);
+                        ranges.push(row[0].line_range(body));
                     }
                 }
             }

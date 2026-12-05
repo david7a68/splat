@@ -52,14 +52,11 @@ impl crate::design::results::Owner for HistoryOwner {
 
 impl crate::design::results::Kept for Removed {
     type Owner = HistoryOwner;
-    const ENDS: crate::design::results::Ends = crate::design::results::Ends {
-        // An Undo that found its entries changed or gone on disk ends it.
-        owner_changed: crate::design::results::OwnerChanged::Ends,
-        // A read of the ledger keeps it: its Undo checks the entries when pressed.
-        disk_changed: crate::design::results::DiskChanged::Stays,
-        // Its Undo puts the entries back; it leaves only when that works.
-        press: crate::design::results::Press::Undo,
-    };
+    // An Undo that found its entries changed or gone on disk ends it.
+    // A read of the ledger keeps it: its Undo checks the entries when pressed.
+    // Its Undo puts the entries back; it leaves only when that works.
+    const ENDS: crate::design::results::Ends =
+        crate::design::results::Ends::UNDO_UNTIL_OWNER_CHANGE;
     fn owner(&self) -> HistoryOwner {
         self.owner.clone()
     }

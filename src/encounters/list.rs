@@ -219,7 +219,6 @@ pub(super) struct Reading<'a> {
 mod iter_2_c_tests {
     use super::*;
     use crate::timeline::{Book, Kind, SessionLink};
-    use std::path::PathBuf;
 
     /// T12.12: Remove is offered only for an encounter with no saved run: none unfinished,
     /// none ended, and no unreadable run that names it.
@@ -244,16 +243,13 @@ mod iter_2_c_tests {
         };
         let templates = ["Fresh", "Paused", "Ended", "Unreadable"].map(template);
         let run = |at: usize, standing| SavedRunInfo {
-            path: PathBuf::from(format!("run-{at}.json")),
             id: Some(Uuid::new_v4()),
             source: Some(templates[at].id),
-            encounter: templates[at].name.clone(),
-            label: String::new(),
-            standing,
-            setup: false,
-            saved_at: None,
-            unsent: vec![],
-            seen: None,
+            ..SavedRunInfo::fixture(
+                format!("run-{at}.json"),
+                templates[at].name.clone(),
+                standing,
+            )
         };
         let mut unreadable = run(3, Standing::Unreadable);
         unreadable.source = None;
@@ -280,16 +276,15 @@ mod iter_2_c_tests {
     #[test]
     fn paused_duplicates_use_session_then_one_save_time() {
         let runs = [1, 2].map(|n| SavedRunInfo {
-            path: PathBuf::from(format!("run-{n}.json")),
             id: Some(Uuid::from_u128(n)),
-            source: None,
-            encounter: "Bridge Ambush".into(),
             label: "Setup · Paused · Last: Added a wolf · Saved just now".into(),
-            standing: crate::encounter_run::Standing::Unfinished,
             setup: true,
             saved_at: Some(1_767_229_200 + n as u64 * 60),
-            unsent: vec![],
-            seen: None,
+            ..SavedRunInfo::fixture(
+                format!("run-{n}.json"),
+                "Bridge Ambush",
+                crate::encounter_run::Standing::Unfinished,
+            )
         });
         let refs = runs.iter().collect::<Vec<_>>();
         let sessions = [1, 2].map(|n| SessionLink {

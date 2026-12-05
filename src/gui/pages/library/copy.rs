@@ -102,21 +102,12 @@ pub(super) fn render(
         follow(root);
         return frame.into_any_element();
     }
-    frame = frame.child(kit::text(
-        Type::Body,
-        c.text,
-        "This makes a separate copy you can change.",
-    ));
+    frame = frame.child(kit::body_text("This makes a separate copy you can change."));
     // What the copy does to links, before the DM saves: one that keeps the name makes a link by
     // that name ask which entry it means.
     frame = frame.child(match crate::copy_dialog::same_name_warning(dialog) {
         Some(words) => kit::Message::new(kit::Tone::Warning, words).into_any_element(),
-        None => kit::text(
-            Type::Body,
-            c.text,
-            "Links to the original stay as they are.",
-        )
-        .into_any_element(),
+        None => kit::body_text("Links to the original stay as they are.").into_any_element(),
     });
     if dialog.loading() {
         frame = frame.child(kit::text(
@@ -206,7 +197,7 @@ pub(super) fn render(
     }));
     let Some(plan) = dialog.plan() else {
         if let Some(reason) = blocked {
-            frame = frame.child(kit::text(Type::Small, c.muted, reason));
+            frame = frame.child(kit::secondary_text(reason));
         }
         return frame.action(cancel).into_any_element();
     };
@@ -221,36 +212,30 @@ pub(super) fn render(
                 "Will create {}",
                 plan.root.join(&plan.relative).display()
             ))
-            .child(kit::text(
-                Type::Small,
-                c.muted,
-                format!("Will create {name}/{}", plan.relative),
-            )),
+            .child(kit::secondary_text(format!(
+                "Will create {name}/{}",
+                plan.relative
+            ))),
     );
     for dependency in &plan.shared {
         if let Ok(entry) = Entry::parse(&dependency.relative, &dependency.text) {
-            frame = frame.child(kit::text(
-                Type::Small,
-                c.muted,
-                if plan.shared.len() == 1 {
-                    format!(
-                        "Also copies {}, because {} links to it.",
-                        entry.name,
-                        dialog.source_name()
-                    )
-                } else {
-                    format!(
-                        "Also copies {}, because a copied entry links to it.",
-                        entry.name
-                    )
-                },
-            ));
+            frame = frame.child(kit::secondary_text(if plan.shared.len() == 1 {
+                format!(
+                    "Also copies {}, because {} links to it.",
+                    entry.name,
+                    dialog.source_name()
+                )
+            } else {
+                format!(
+                    "Also copies {}, because a copied entry links to it.",
+                    entry.name
+                )
+            }));
         }
-        frame = frame.child(kit::text(
-            Type::Small,
-            c.muted,
-            format!("Will create {name}/{}", dependency.relative),
-        ));
+        frame = frame.child(kit::secondary_text(format!(
+            "Will create {name}/{}",
+            dependency.relative
+        )));
     }
     let shared_names: Vec<_> = plan
         .shared
@@ -262,7 +247,7 @@ pub(super) fn render(
         })
         .collect();
     if plan.dependencies.is_empty() {
-        frame = frame.child(kit::text(Type::Small, c.muted, "Copies no other entry."));
+        frame = frame.child(kit::secondary_text("Copies no other entry."));
     } else if plan
         .dependencies
         .iter()
@@ -274,7 +259,7 @@ pub(super) fn render(
             false,
         ));
         for name in &plan.dependencies {
-            frame = frame.child(kit::text(Type::Body, c.text, name.clone()));
+            frame = frame.child(kit::body_text(name.clone()));
         }
     }
     if !plan.dependencies.is_empty() {

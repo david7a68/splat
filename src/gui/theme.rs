@@ -212,7 +212,7 @@ pub use crate::design::Type;
 pub trait TypeFace {
     fn size_px(self) -> Pixels;
     fn line_px(self) -> Pixels;
-    fn font_family(self) -> &'static str;
+    fn family_name(self) -> &'static str;
     fn weight(self) -> FontWeight;
     fn style(self) -> FontStyle;
     fn font(self) -> gpui::Font;
@@ -229,7 +229,7 @@ impl TypeFace for Type {
     }
 
     /// The family.
-    fn font_family(self) -> &'static str {
+    fn family_name(self) -> &'static str {
         match self {
             Self::Display | Self::Title | Self::Section => family::SERIF_TITLE,
             Self::Heading
@@ -263,7 +263,7 @@ impl TypeFace for Type {
 
     /// This role's font (`theme::font`).
     fn font(self) -> gpui::Font {
-        self::font(self.font_family(), self.weight(), self.style())
+        self::font(self.family_name(), self.weight(), self.style())
     }
 
     /// The icon font (`family::ICONS`) at its one weight (`theme::font`).
@@ -476,7 +476,7 @@ mod tests {
             assert_eq!(styled.text_style().font_fallbacks, order, "{ty:?} by `ty`");
             assert_eq!(
                 styled.text_style().font_family.as_deref(),
-                Some(ty.font_family()),
+                Some(ty.family_name()),
                 "{ty:?} by `ty`"
             );
             let mut icons = gpui::div().icon_font(ty);

@@ -214,7 +214,7 @@ fn line_row(
             let count_table = table.clone();
             row = row
                 .child(kit::icon(icons::DICE, Type::Body, c.muted))
-                .child(kit::text(Type::Body, c.text, "Roll"))
+                .child(kit::body_text("Roll"))
                 .child(
                     kit::TextField::new(
                         ElementId::Name(format!("loot-count:{key}:{at}").into()),
@@ -283,11 +283,10 @@ fn line_row(
                     below = Some(problem);
                 }
                 Some((None, Some(table))) => {
-                    row = row.child(kit::text(
-                        Type::Small,
-                        c.muted,
-                        format!("{} · {}", table.dice, table.path),
-                    ));
+                    row = row.child(kit::secondary_text(format!(
+                        "{} · {}",
+                        table.dice, table.path
+                    )));
                 }
                 _ => {}
             }
@@ -309,9 +308,9 @@ fn line_row(
                         })),
                     )
                 }
-                None => row.child(kit::text(Type::Body, c.text, shown)),
+                None => row.child(kit::body_text(shown)),
             };
-            row = row.child(kit::text(Type::Small, c.muted, "Library item"));
+            row = row.child(kit::secondary_text("Library item"));
         }
         _ => {
             let (k, o, s) = (key.to_owned(), owner.clone(), stored.clone());
@@ -703,7 +702,6 @@ fn suggestion(
     act: impl Fn(&mut SplatRoot) + 'static,
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement {
-    let c = colors();
     // The arrows choose it from the add field, which keeps the keyboard: a listed row, with the
     // selected look while it is chosen.
     kit::Row::new(ElementId::Name(id.into()), title.clone())
@@ -711,8 +709,8 @@ fn suggestion(
         .grows()
         .listed()
         .selected(chosen)
-        .child(kit::text(Type::Body, c.text, title))
-        .child(kit::text(Type::Small, c.muted, detail))
+        .child(kit::body_text(title))
+        .child(kit::secondary_text(detail))
         .on_click(kit::clicked(cx, move |root| {
             act(root);
         }))

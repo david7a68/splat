@@ -210,11 +210,8 @@ fn tile(
                         .map(|keys| div().ty(Type::Small).text_color(c.faint).child(keys)),
                 ),
         )
-        .child(kit::text(Type::Small, c.muted, view.detail))
-        .children(
-            view.facts
-                .map(|facts| kit::text(Type::Small, c.muted, facts)),
-        )
+        .child(kit::secondary_text(view.detail))
+        .children(view.facts.map(kit::secondary_text))
         .with_tooltip(tip)
         .on_click(move |_, window, cx| match &press {
             Press::Roll { link, occurrence } => {

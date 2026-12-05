@@ -182,7 +182,7 @@ fn row_element(
                 .flex_none()
                 .gap(XS)
                 .child(kit::icon(icons::WARN, Type::Small, c.result.warning))
-                .child(kit::text(Type::Small, c.muted, flag.clone())),
+                .child(kit::secondary_text(flag.clone())),
         );
     }
     let mut text = kit::v_flex().flex_1().min_w_0().child(first);
@@ -197,7 +197,7 @@ fn row_element(
                     .ty(Type::Small)
                     .whitespace_nowrap()
                     .overflow_hidden()
-                    .child(kit::text(Type::Small, c.muted, before.to_owned()))
+                    .child(kit::secondary_text(before.to_owned()))
                     .child(
                         kit::status_link(
                             ElementId::Name(format!("timeline-run-{id}").into()),

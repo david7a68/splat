@@ -285,7 +285,6 @@ fn pane(
     footer: Vec<AnyElement>,
     probes: Option<&Rc<RefCell<Probes>>>,
 ) -> AnyElement {
-    let c = colors();
     // The pane's probe draws last: after every row wrote its measure, a frame that measured
     // other heights or another width than the last asks for one more (until the fold settles).
     let pane_probe = probes.map(|probes| {
@@ -304,16 +303,7 @@ fn pane(
         .flex_col()
         .size_full()
         .child(div().flex_1().min_h_0().child(body))
-        .when(!footer.is_empty(), |pane| {
-            pane.child(
-                kit::v_flex()
-                    .gap(S)
-                    .pt(S)
-                    .border_t(theme::HAIRLINE_WIDTH)
-                    .border_color(c.hairline)
-                    .children(footer),
-            )
-        })
+        .children(footer::section(footer))
         .children(pane_probe)
         .into_any_element()
 }
@@ -478,7 +468,6 @@ fn add_strip(
     [fight, group]: [AnyElement; 2],
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let c = colors();
     let blocked = view.add_blocked;
     let scene = kit::Button::quiet("plan-add-scene", "Scene")
         .icon(icons::CHECK_SQUARE)
@@ -510,7 +499,7 @@ fn add_strip(
         .flex_wrap()
         .items_center()
         .py(XS)
-        .child(kit::text(Type::Small, c.muted, "Add").pr(XS))
+        .child(kit::secondary_text("Add").pr(XS))
         .child(fight)
         .child(group)
         .child(scene)
@@ -572,7 +561,6 @@ fn add_menu(
     focus: Option<&gpui::FocusHandle>,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let c = colors();
     let group = menu.group;
     let menu_id = id(menu.id);
     // The search takes the keyboard once, as the menu opens.
@@ -619,8 +607,7 @@ fn add_menu(
             })),
     );
     if let Some(note) = blocked {
-        content =
-            content.child(kit::text(Type::Small, c.muted, note.clone()).pl(S + theme::ICON_SLOT));
+        content = content.child(kit::secondary_text(note.clone()).pl(S + theme::ICON_SLOT));
     }
     // The names that hold the search's words, as a key list: a frame makes only the rows in
     // view, whatever the campaign's count; a press on a row and Enter on the active row choose
@@ -775,7 +762,6 @@ fn title_link(
 
 /// A scene's words: its links underlined (each opens its entry in Lookup), the rest plain.
 fn scene_words(line: usize, words: &str, cx: &mut Context<SplatRoot>) -> AnyElement {
-    let c = colors();
     let mut row = kit::flex_row().flex_wrap().items_center().gap_x(XS);
     let mut rest = words;
     let mut at = 0;
@@ -784,7 +770,7 @@ fn scene_words(line: usize, words: &str, cx: &mut Context<SplatRoot>) -> AnyElem
             break;
         };
         for word in rest[..start].split_whitespace() {
-            row = row.child(kit::text(Type::Body, c.text, word.to_owned()));
+            row = row.child(kit::body_text(word.to_owned()));
         }
         let inner = &rest[start + 2..start + end];
         let (target, shown) = inner.split_once('|').unwrap_or((inner, inner));
@@ -800,24 +786,24 @@ fn scene_words(line: usize, words: &str, cx: &mut Context<SplatRoot>) -> AnyElem
             .unwrap_or(rest.len())
             .min(rest.find("[[").unwrap_or(rest.len()));
         if touching > 0 {
-            row = row.child(kit::h_flex().child(link).child(kit::text(
-                Type::Body,
-                c.text,
-                rest[..touching].to_owned(),
-            )));
+            row = row.child(
+                kit::h_flex()
+                    .child(link)
+                    .child(kit::body_text(rest[..touching].to_owned())),
+            );
             rest = &rest[touching..];
         } else {
             row = row.child(link);
         }
     }
     for word in rest.split_whitespace() {
-        row = row.child(kit::text(Type::Body, c.text, word.to_owned()));
+        row = row.child(kit::body_text(word.to_owned()));
     }
     row.into_any_element()
 }
 
 fn small(words: impl Into<SharedString>) -> AnyElement {
-    kit::text(Type::Small, colors().muted, words).into_any_element()
+    kit::secondary_text(words).into_any_element()
 }
 
 fn in_notes() -> AnyElement {
@@ -847,11 +833,7 @@ fn primary_or_secondary(
     words_id: String,
     words: &'static str,
 ) -> kit::Button {
-    if free.replace(false) {
-        kit::Button::primary(id(words_id), words)
-    } else {
-        kit::Button::secondary(id(words_id), words)
-    }
+    kit::Button::primary_when(free.replace(false), id(words_id), words)
 }
 
 fn event_row(
@@ -1071,14 +1053,11 @@ fn event_details(
     _window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let c = colors();
     let mut column = kit::v_flex().gap(XS);
     if details.fight.is_some() {
         // How the fight ended (`fight_block`), or, while it runs, where its HP will show.
         column = if details.running {
-            column.child(kit::text(
-                Type::Small,
-                c.muted,
+            column.child(kit::secondary_text(
                 "This fight is running. Its final HP shows here when it ends.",
             ))
         } else {
@@ -1167,7 +1146,7 @@ fn fight_block(
                 id(format!("plan-fight-fault-{event}")),
                 &plan_scope(),
                 vec![line],
-                |_: &kit::messages::Pressed<()>, _: &mut Window, _: &mut gpui::App| {},
+                |_, _, _| {},
             );
             return Some((event, kit::v_flex().children(lines).into_any_element()));
         }
@@ -1214,13 +1193,13 @@ fn fight_block(
                     .flex()
                     .flex_row()
                     .flex_wrap()
-                    .child(kit::text(Type::Small, c.muted, first))
+                    .child(kit::secondary_text(first))
                     .child(kit::text(Type::Small, kit::hp::hp_color(state), hp))
                     .children(temp.map(|temp| kit::text(Type::Small, c.hp.temp, temp)))
                     .tooltip(kit::tooltip::tip(cell.detail.clone().into()));
                 kit::target(cell_div, cell.detail.clone())
             }));
-    let dot = || kit::text(Type::Small, c.muted, "·");
+    let dot = || kit::secondary_text("·");
     let mut links = kit::flex_row()
         .flex_wrap()
         .items_center()
@@ -1260,7 +1239,7 @@ fn fight_block(
         for (at, (shown, whole)) in rows.into_iter().enumerate() {
             let line = div()
                 .id(id(format!("plan-fight-log-{event}-{at}")))
-                .child(kit::text(Type::Small, c.muted, shown.clone()).whitespace_nowrap());
+                .child(kit::secondary_text(shown.clone()).whitespace_nowrap());
             block = block.child(if shown == whole {
                 line.into_any_element()
             } else {
@@ -1269,7 +1248,7 @@ fn fight_block(
             });
         }
         if let Some(notice) = notice {
-            block = block.child(kit::text(Type::Small, c.muted, notice));
+            block = block.child(kit::secondary_text(notice));
         }
     }
     Some((event, block.into_any_element()))
@@ -1485,7 +1464,7 @@ fn group_row(row: GroupRow, blocked: &Option<String>, cx: &mut Context<SplatRoot
 fn many_row(row: ManyRow, blocked: Option<String>, cx: &mut Context<SplatRoot>) -> AnyElement {
     let c = colors();
     let lead = kit::icon(icons::WARN, Type::Body, c.result.warning).into_any_element();
-    let title = kit::text(Type::Body, c.text, row.name.clone()).into_any_element();
+    let title = kit::body_text(row.name.clone()).into_any_element();
     let mut second = kit::v_flex()
         .gap(XS)
         .child(kit::Message::new(kit::Tone::Warning, row.words()).small());

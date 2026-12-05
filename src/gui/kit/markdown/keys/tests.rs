@@ -629,13 +629,9 @@ fn shown_of(words: &str, free: Option<&Range<usize>>) -> Shown {
         parse::prepare(
             words,
             &Inputs {
-                mode: Mode::Reader,
                 index: Some(index),
-                from: None,
                 art: &art,
-                managed: None,
-                source: Source::Written,
-                sections: None,
+                ..Inputs::reader(Source::Written)
             },
         )
     });
@@ -1099,13 +1095,8 @@ fn a_pasted_link_is_the_one_link_the_reader_draws() {
         let prepared = parse::prepare(
             words,
             &Inputs {
-                mode: Mode::Reader,
-                index: None,
-                from: None,
                 art: &art,
-                managed: None,
-                source: Source::Written,
-                sections: None,
+                ..Inputs::reader(Source::Written)
             },
         );
         prepared

@@ -235,6 +235,24 @@ pub struct Ends {
     pub press: Press,
 }
 
+impl Ends {
+    pub const UNDO_UNTIL_OWNER_CHANGE: Self = Self {
+        owner_changed: OwnerChanged::Ends,
+        disk_changed: DiskChanged::Stays,
+        press: Press::Undo,
+    };
+    pub const UNDO_WHILE_FILES_MATCH: Self = Self {
+        owner_changed: OwnerChanged::Ends,
+        disk_changed: DiskChanged::Checked,
+        press: Press::Undo,
+    };
+    pub const NOTICE_UNTIL_OWNER_CHANGE: Self = Self {
+        owner_changed: OwnerChanged::Ends,
+        disk_changed: DiskChanged::Stays,
+        press: Press::Nothing,
+    };
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OwnerChanged {
     Ends,
@@ -1006,11 +1024,7 @@ mod tests {
 
     impl Kept for Done {
         type Owner = Note;
-        const ENDS: Ends = Ends {
-            owner_changed: OwnerChanged::Ends,
-            disk_changed: DiskChanged::Checked,
-            press: Press::Undo,
-        };
+        const ENDS: Ends = Ends::UNDO_WHILE_FILES_MATCH;
         fn owner(&self) -> Note {
             self.note.clone()
         }
@@ -1362,11 +1376,7 @@ mod tests {
         struct Linked(ById, &'static str);
         impl Kept for Linked {
             type Owner = ById;
-            const ENDS: Ends = Ends {
-                owner_changed: OwnerChanged::Ends,
-                disk_changed: DiskChanged::Checked,
-                press: Press::Undo,
-            };
+            const ENDS: Ends = Ends::UNDO_WHILE_FILES_MATCH;
             fn owner(&self) -> ById {
                 self.0.clone()
             }
@@ -1678,11 +1688,7 @@ mod tests {
         struct Timed(Note, String);
         impl Kept for Timed {
             type Owner = Note;
-            const ENDS: Ends = Ends {
-                owner_changed: OwnerChanged::Ends,
-                disk_changed: DiskChanged::Stays,
-                press: Press::Undo,
-            };
+            const ENDS: Ends = Ends::UNDO_UNTIL_OWNER_CHANGE;
             const LIFE: Option<Duration> = Some(Duration::from_secs(30));
             fn owner(&self) -> Note {
                 self.0.clone()

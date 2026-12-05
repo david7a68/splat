@@ -1446,11 +1446,7 @@ impl Run {
         // group's words. `entered by the DM` stays in the Log, which is not spoken to the DM.
         let who = if origin.group.is_empty() {
             let names: Vec<_> = added.iter().map(|p| p.name.as_str()).collect();
-            match names.as_slice() {
-                [] => return None,
-                [one] => (*one).to_owned(),
-                [first @ .., last] => format!("{} and {last}", first.join(", ")),
-            }
+            splat_campaign::and_list(&names)
         } else {
             origin.group.clone()
         };

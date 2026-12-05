@@ -408,11 +408,7 @@ impl EditDraft {
                     .into_iter()
                     .map(|group| value_name(index, group, "group"))
                     .collect();
-                match names.split_last() {
-                    Some((last, [])) => last.clone(),
-                    Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
-                    None => String::new(),
-                }
+                splat_campaign::and_list(&names)
             };
             // Groups compare by target. Each list is resolved once per frame.
             let saved_keys = super::group_keys(index, &saved);
@@ -451,12 +447,7 @@ impl EditDraft {
             if parts.is_empty() {
                 parts.push("keeps the note’s groups".into());
             }
-            let last = parts.pop().unwrap_or_default();
-            let words = if parts.is_empty() {
-                last
-            } else {
-                format!("{} and {last}", parts.join(", "))
-            };
+            let words = splat_campaign::and_list(&parts);
             effects.push(("Part of", format!("Overwrite {words}.")));
         }
         if self.now.status.trim() != theirs.status.trim() {

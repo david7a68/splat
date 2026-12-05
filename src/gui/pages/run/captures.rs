@@ -94,13 +94,8 @@ fn on_run<R>(shell: &mut Shell, change: impl FnOnce(&mut Run) -> R) -> R {
     })
 }
 
-/// Read the open run.
-fn with_run<R>(shell: &mut Shell, read: impl FnOnce(&Run) -> R) -> R {
-    shell.read_app(|app| read(app.encounters.run().expect("an open run")))
-}
-
 fn index(shell: &mut Shell, name: &str) -> usize {
-    with_run(shell, |run| {
+    shell.read_run(|run| {
         run.state
             .participants
             .iter()
@@ -110,21 +105,19 @@ fn index(shell: &mut Shell, name: &str) -> usize {
 }
 
 fn phase(shell: &mut Shell) -> Phase {
-    with_run(shell, |run| run.state.phase.clone())
+    shell.read_run(|run| run.state.phase.clone())
 }
 
 fn count(shell: &mut Shell) -> usize {
-    with_run(shell, |run| run.state.participants.len())
+    shell.read_run(|run| run.state.participants.len())
 }
 
 fn selected(shell: &mut Shell) -> String {
-    with_run(shell, |run| {
-        run.state.participants[run.selected].name.clone()
-    })
+    shell.read_run(|run| run.state.participants[run.selected].name.clone())
 }
 
 fn current_name(shell: &mut Shell) -> Option<String> {
-    with_run(shell, |run| {
+    shell.read_run(|run| {
         run.current()
             .map(|at| run.state.participants[at].name.clone())
     })
@@ -132,7 +125,7 @@ fn current_name(shell: &mut Shell) -> Option<String> {
 
 fn row_text(shell: &mut Shell, name: &str) -> String {
     let at = index(shell, name);
-    with_run(shell, |run| {
+    shell.read_run(|run| {
         run.state.participants[at]
             .conditions
             .iter()
@@ -149,25 +142,9 @@ fn select(shell: &mut Shell, name: &str) {
     assert_eq!(selected(shell), name);
 }
 
-/// The first target laid out whose name starts with `prefix`.
-fn target_starting(shell: &mut Shell, prefix: &str) -> String {
-    shell.settle();
-    kit::probe::first_name(|name| name.starts_with(prefix)).unwrap_or_else(|| {
-        panic!(
-            "no target starts with {prefix:?}. Targets: {:?}",
-            kit::probe::names()
-        )
-    })
-}
-
-fn click_starting(shell: &mut Shell, prefix: &str) {
-    let name = target_starting(shell, prefix);
-    shell.click(&name);
-}
-
 /// Where the first target whose name starts with `prefix` was laid out.
 fn bounds_starting(shell: &mut Shell, prefix: &str) -> gpui::Bounds<gpui::Pixels> {
-    let name = target_starting(shell, prefix);
+    let name = shell.target_starting(prefix);
     shell.bounds(&name).unwrap_or_else(|| panic!("{name}"))
 }
 
@@ -179,14 +156,11 @@ fn has_target(shell: &mut Shell, name: &str) -> bool {
 fn open_lookup(shell: &mut Shell) {
     shell.press("ctrl-k");
     assert!(shell.read_app(|app| app.lookup.open), "Lookup opens");
-    for _ in 0..200 {
-        if shell.read_app(|app| app.lookup.index().is_some()) {
-            return;
-        }
-        shell.wait(std::time::Duration::from_millis(50));
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    panic!("Lookup’s index was not read");
+    assert!(
+        shell.poll_until(200, |shell| shell
+            .read_app(|app| app.lookup.index().is_some())),
+        "Lookup’s index was not read"
+    );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -204,7 +178,7 @@ fn library_entry(shell: &mut Shell, name: &str) {
     shell.update(|root, _, cx| root.show_page(Page::Library, cx));
     library_read(shell);
     shell.click_through(&["id:library-scope", "Ashen Marches"]);
-    click_starting(shell, &format!("{name} · "));
+    shell.click_starting(&format!("{name} · "));
     assert_eq!(
         shell.read_app(|app| app.library.open_name().map(str::to_owned)),
         Some(name.to_owned())
@@ -213,13 +187,9 @@ fn library_entry(shell: &mut Shell, name: &str) {
 
 /// Wait while the Library reads its entries (on a thread of its own) for its result.
 fn library_read(shell: &mut Shell) {
-    for _ in 0..200 {
-        if shell.read_app(|app| app.library.loaded() && !app.library.loading()) {
-            break;
-        }
-        shell.wait(std::time::Duration::from_millis(50));
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    shell.poll_until(200, |shell| {
+        shell.read_app(|app| app.library.loaded() && !app.library.loading())
+    });
     assert!(
         shell.read_app(|app| app.library.loaded() && !app.library.loading()),
         "the Library is read"
@@ -229,8 +199,8 @@ fn library_read(shell: &mut Shell) {
 fn rolls_tiles(shell: &mut Shell) {
     open_saved(shell, RUN);
     select(shell, ATTACKER);
-    assert!(with_run(shell, |run| run.panel == Panel::Reference));
-    target_starting(shell, "Bite");
+    assert!(shell.read_run(|run| run.panel == Panel::Reference));
+    shell.target_starting("Bite");
 }
 
 /// Scenario `run-rolls`: the attack tiles, an armed attack, its roll on a row, a row's menu, a
@@ -240,7 +210,7 @@ fn run_rolls() {
     let mut shell = Shell::new("run-rolls", Seed::Campaign);
     rolls_tiles(&mut shell);
     // A tile alone on its line takes the line.
-    let bite = target_starting(&mut shell, "Bite");
+    let bite = shell.target_starting("Bite");
     let width = shell.bounds(&bite).expect("the Bite tile").size.width;
     assert!(
         f32::from(width) > crate::rolls::plain::TILE_WIDTH + 40.0,
@@ -248,42 +218,36 @@ fn run_rolls() {
     );
     shell.capture("run-rolls__01-tiles-in-the-stat-block__1200x800");
 
-    click_starting(&mut shell, "Bite");
-    assert!(with_run(&mut shell, |run| run.armed.is_some()), "Bite arms");
+    shell.click_starting("Bite");
+    assert!(shell.read_run(|run| run.armed.is_some()), "Bite arms");
     // Enter on the tile (the press gave it the keyboard) does what its click does: it arms
     // Bite for the attacker, not a preview.
     shell.press("escape");
-    assert!(
-        with_run(&mut shell, |run| run.armed.is_none()),
-        "Escape stops it"
-    );
+    assert!(shell.read_run(|run| run.armed.is_none()), "Escape stops it");
     shell.press("enter");
     assert!(
-        with_run(&mut shell, |run| run.armed.is_some()),
+        shell.read_run(|run| run.armed.is_some()),
         "Enter on the tile arms Bite again"
     );
     shell.capture("run-rolls__02-attack-armed__1200x800");
 
-    let lines = with_run(&mut shell, Run::log_len);
+    let lines = shell.read_run(Run::log_len);
     shell.click(TARGET);
     assert!(
-        with_run(&mut shell, |run| run.armed.is_some()),
+        shell.read_run(|run| run.armed.is_some()),
         "the attack stays armed after its roll"
     );
-    assert!(
-        with_run(&mut shell, Run::log_len) > lines,
-        "the attack is rolled"
-    );
+    assert!(shell.read_run(Run::log_len) > lines, "the attack is rolled");
     shell.capture("run-rolls__03-attack-rolled__1200x800");
     shell.press("enter");
     // A second attack and its damage, then Escape stops the action.
     shell.click(TARGET);
     shell.press("enter escape");
-    assert!(with_run(&mut shell, |run| run.armed.is_none()));
+    assert!(shell.read_run(|run| run.armed.is_none()));
     shell.click(ATTACKER);
     // Bite armed with advantage by a Shift+click on its tile (a tile has no mode menu yet:
     // docs/design-system.md, Known gaps).
-    let bite = target_starting(&mut shell, "Bite");
+    let bite = shell.target_starting("Bite");
     let tile = shell.bounds(&bite).expect("the Bite tile");
     shell.click_at_with(
         tile.center(),
@@ -293,7 +257,7 @@ fn run_rolls() {
         },
     );
     assert_eq!(
-        with_run(&mut shell, |run| run.armed.as_ref().map(|armed| armed.mode)),
+        shell.read_run(|run| run.armed.as_ref().map(|armed| armed.mode)),
         Some(crate::rolls::Mode::Advantage),
         "Shift arms Bite with advantage"
     );
@@ -310,16 +274,16 @@ fn run_rolls() {
     // The first Escape closes the row menu, the second stops the armed action.
     shell.press("escape escape");
     assert!(
-        with_run(&mut shell, |run| run.armed.is_none()),
+        shell.read_run(|run| run.armed.is_none()),
         "Escape stops the armed action"
     );
 
     // A damage that depends on what the DM knows asks before it rolls.
     select(&mut shell, CASTER);
-    click_starting(&mut shell, "Scorching Sickle");
+    shell.click_starting("Scorching Sickle");
     shell.click(TARGET);
     assert!(
-        with_run(&mut shell, |run| run.asking.is_some()),
+        shell.read_run(|run| run.asking.is_some()),
         "the attack asks its question"
     );
     assert!(
@@ -330,19 +294,19 @@ fn run_rolls() {
     // Escape closes the question's menu, and the question with it.
     shell.press("escape");
     assert!(
-        with_run(&mut shell, |run| run.asking.is_none()),
+        shell.read_run(|run| run.asking.is_none()),
         "a closed question is cancelled"
     );
     on_run(&mut shell, |run| run.disarm());
 
     // A save: each clicked row is a target.
     select(&mut shell, CASTER);
-    click_starting(&mut shell, "Ember Burst");
+    shell.click_starting("Ember Burst");
     shell.click(ATTACKER);
     shell.click(TARGET);
-    assert_eq!(with_run(&mut shell, |run| run.save_targets().len()), 2);
+    assert_eq!(shell.read_run(|run| run.save_targets().len()), 2);
     shell.capture("run-rolls__07-save-targets__1200x800");
-    let before = with_run(&mut shell, |run| {
+    let before = shell.read_run(|run| {
         (
             run.state.participants[index_in(run, ATTACKER)].hp(),
             run.state.participants[target].hp(),
@@ -350,7 +314,7 @@ fn run_rolls() {
     });
     shell.click("Roll damage");
     shell.press("enter");
-    let after = with_run(&mut shell, |run| {
+    let after = shell.read_run(|run| {
         (
             run.state.participants[index_in(run, ATTACKER)].hp(),
             run.state.participants[target].hp(),
@@ -364,20 +328,20 @@ fn run_rolls() {
     // targets the row.
     select(&mut shell, PLAYER);
     shell.click("id:run-sheet-pages-Actions");
-    click_starting(&mut shell, "Dagger");
+    shell.click_starting("Dagger");
     assert!(
-        with_run(&mut shell, |run| run.armed.is_some()),
+        shell.read_run(|run| run.armed.is_some()),
         "a click arms Dagger"
     );
     shell.click(ATTACKER);
-    assert!(with_run(&mut shell, |run| run.armed.is_some()));
+    assert!(shell.read_run(|run| run.armed.is_some()));
     shell.capture("run-rolls__09-player-attack__1200x800");
     shell.press("enter escape");
 
     // 10: a roll made for a player, then the row's menu offers inspiration's reroll of each die.
     select(&mut shell, HERO);
     shell.click("id:run-sheet-pages-Actions");
-    click_starting(&mut shell, "Longsword");
+    shell.click_starting("Longsword");
     shell.click(ATTACKER);
     shell.click("Roll for them");
     shell.right_click(ATTACKER);
@@ -392,7 +356,7 @@ fn run_rolls() {
     let d20_words = kit::probe::first_name(|name| name.ends_with(" on the d20"))
         .unwrap_or_else(|| panic!("a reroll of the d20: {:?}", kit::probe::names()));
     shell.capture("run-rolls__10-reroll-menu__1200x800");
-    let lines = with_run(&mut shell, Run::log_len);
+    let lines = shell.read_run(Run::log_len);
     let one_d8 = kit::probe::first_name(|name| name.contains(" on 1d8")).unwrap_or_else(|| {
         panic!(
             "a reroll of the 1d8 ({d20_words}): {:?}",
@@ -400,10 +364,7 @@ fn run_rolls() {
         )
     });
     shell.click(&one_d8);
-    assert!(
-        with_run(&mut shell, Run::log_len) > lines,
-        "the reroll is logged"
-    );
+    assert!(shell.read_run(Run::log_len) > lines, "the reroll is logged");
     assert!(
         !shell.shows_text("Longsword against Cinder Wolf 1"),
         "the choice closes the row’s menu"
@@ -453,10 +414,7 @@ fn run_rolls() {
         let chip = bounds_starting(&mut shell, "id:run-compact-");
         shell.click_at_with(chip.center(), keys);
         assert_eq!(
-            with_run(&mut shell, |run| run
-                .armed
-                .as_ref()
-                .map(|armed| (armed.actor, armed.mode))),
+            shell.read_run(|run| run.armed.as_ref().map(|armed| (armed.actor, armed.mode))),
             Some((index(&mut shell, ATTACKER), mode)),
             "the compact Bite reads {keys:?}"
         );
@@ -469,7 +427,7 @@ fn run_rolls() {
 
     // 11: outside a run, a tile previews its attack and damage.
     library_entry(&mut shell, "Cinder Wolf");
-    click_starting(&mut shell, "Bite");
+    shell.click_starting("Bite");
     let preview = shell
         .texts()
         .into_iter()
@@ -499,7 +457,7 @@ fn run_rolls() {
     let mut shell = small("run-rolls", Seed::Campaign);
     rolls_tiles(&mut shell);
     shell.capture("run-rolls__01-tiles-in-the-stat-block__960x640");
-    click_starting(&mut shell, "Bite");
+    shell.click_starting("Bite");
     shell.capture("run-rolls__02-attack-armed__960x640");
 }
 
@@ -533,7 +491,7 @@ fn every_sync_state(shell: &mut Shell) {
             app.encounters.simulate_sync_state(name, state);
         }
     });
-    let states = with_run(shell, |run| run.syncs.len());
+    let states = shell.read_run(|run| run.syncs.len());
     assert!(states >= 5, "every linked row has a sync state: {states}");
 }
 
@@ -577,7 +535,7 @@ fn run_sync_states() {
             shell.click(&stop);
         }
     }
-    click_starting(&mut shell, "Undo: end encounter");
+    shell.click_starting("Undo: end encounter");
     assert_eq!(phase(&mut shell), Phase::Running, "Undo takes the end back");
     shell.update_app(|app| {
         for (name, state) in SYNC_STATES {
@@ -611,7 +569,7 @@ const FIELD: &str = "Find or name a creature";
 fn arrivals_made_up(shell: &mut Shell) {
     open_saved(shell, RUN);
     on_run(shell, Run::show_arrivals);
-    assert!(with_run(shell, |run| run.panel == Panel::Groups));
+    assert!(shell.read_run(|run| run.panel == Panel::Groups));
 }
 
 /// The target `name` in the run panel ends clear of the scroll bar's lane at the window's
@@ -638,7 +596,7 @@ fn run_add_creature() {
 
     shell.click(FIELD);
     shell.type_text("Ghost of the Mill");
-    assert!(with_run(&mut shell, |run| run.creature_add().made_up));
+    assert!(shell.read_run(|run| run.creature_add().made_up));
     shell.capture("run-add-creature__02-arrivals-made-up-needs-hp__1200x800");
 
     for (field, words) in [
@@ -649,10 +607,7 @@ fn run_add_creature() {
         shell.click(field);
         shell.type_text(words);
     }
-    assert!(with_run(&mut shell, |run| run
-        .creature_add()
-        .blocked
-        .is_none()));
+    assert!(shell.read_run(|run| run.creature_add().blocked.is_none()));
     shell.capture("run-add-creature__03-arrivals-made-up-ready__1200x800");
 
     let before = count(&mut shell);
@@ -671,7 +626,7 @@ fn run_add_creature() {
     let ghost = index(&mut shell, "Ghost of the Mill");
     on_run(&mut shell, |run| run.run_command(Command::Damage(ghost, 5)));
     assert_eq!(
-        with_run(&mut shell, |run| run.state.participants[ghost].hp()),
+        shell.read_run(|run| run.state.participants[ghost].hp()),
         Some(17)
     );
     shell.capture("run-add-creature__06-made-up-creature-after-damage__1200x800");
@@ -680,7 +635,7 @@ fn run_add_creature() {
     on_run(&mut shell, Run::show_arrivals);
     shell.click(FIELD);
     shell.type_text("wolf");
-    let (matches, _) = with_run(&mut shell, |run| run.creature_matches());
+    let (matches, _) = shell.read_run(|run| run.creature_matches());
     assert!(matches.len() > 1, "wolf finds several creatures");
     assert!(
         has_target(&mut shell, "Clear the creature search"),
@@ -695,7 +650,7 @@ fn run_add_creature() {
     shell.capture("run-add-creature__07-arrivals-found__1200x800");
 
     shell.click("id:run-creature-Wolf");
-    assert!(with_run(&mut shell, |run| run.ad_hoc.picked.is_some()));
+    assert!(shell.read_run(|run| run.ad_hoc.picked.is_some()));
     // The chosen Wolf's HP shows in the field (a field keeps its first placeholder, so the
     // new one is a new field).
     assert!(
@@ -799,12 +754,12 @@ fn run_edge_states() {
     on_run(&mut shell, |run| {
         run.run_command(Command::Concentration(at, true))
     });
-    assert!(with_run(&mut shell, |run| run.state.participants[at].concentration));
+    assert!(shell.read_run(|run| run.state.participants[at].concentration));
     shell.capture("run-edge-states__02-start-concentration-undo__1200x800");
     on_run(&mut shell, |run| {
         run.run_command(Command::Concentration(at, false))
     });
-    assert!(!with_run(&mut shell, |run| run.state.participants[at].concentration));
+    assert!(!shell.read_run(|run| run.state.participants[at].concentration));
     shell.capture("run-edge-states__03-stop-concentration-undo__1200x800");
 
     on_run(&mut shell, |run| run.panel = Panel::Reference);
@@ -814,7 +769,7 @@ fn run_edge_states() {
         on_run(&mut shell, Run::open_conditions_tab);
     }
     assert_eq!(
-        with_run(&mut shell, |run| run.panel),
+        shell.read_run(|run| run.panel),
         Panel::Conditions,
         "the full effect is read in Conditions"
     );
@@ -827,11 +782,7 @@ fn run_edge_states() {
             run.run_command(Command::Presence(at, false));
         }
     });
-    assert!(with_run(&mut shell, |run| run
-        .state
-        .participants
-        .iter()
-        .all(|p| !p.present)));
+    assert!(shell.read_run(|run| run.state.participants.iter().all(|p| !p.present)));
     shell.capture("run-edge-states__05-all-absent__1200x800");
     on_run(&mut shell, |run| {
         for at in 0..all {
@@ -840,23 +791,22 @@ fn run_edge_states() {
     });
 
     // A second instance writes the file: saving stops and says so.
-    let path = with_run(&mut shell, |run| {
-        run.path().map(std::path::Path::to_path_buf)
-    })
-    .expect("a saved run");
+    let path = shell
+        .read_run(|run| run.path().map(std::path::Path::to_path_buf))
+        .expect("a saved run");
     let text = std::fs::read_to_string(&path).expect("read the run") + "\n";
     splat_campaign::file_batch::outside::write(&path, text).expect("change the run on disk");
     shell.click(EDGE_TARGET);
     shell.type_text("3");
     shell.press("enter");
     for _ in 0..100 {
-        if with_run(&mut shell, Run::has_disk_conflict) {
+        if shell.read_run(Run::has_disk_conflict) {
             break;
         }
         shell.wait(std::time::Duration::from_millis(50));
     }
     assert!(
-        with_run(&mut shell, Run::has_disk_conflict),
+        shell.read_run(Run::has_disk_conflict),
         "the run sees the file changed on disk"
     );
     shell.capture("run-edge-states__06-changed-on-disk__1200x800");
@@ -873,7 +823,7 @@ fn run_edge_states() {
         "Escape keeps the run"
     );
     shell.click("Replace the file with this run");
-    assert!(!with_run(&mut shell, Run::has_disk_conflict));
+    assert!(!shell.read_run(Run::has_disk_conflict));
     let change_on_disk = |shell: &mut Shell, path: &std::path::Path, damage: &str| {
         let text = std::fs::read_to_string(path).expect("read the run") + "\n";
         splat_campaign::file_batch::outside::write(path, text).expect("change the run on disk");
@@ -881,7 +831,7 @@ fn run_edge_states() {
         shell.type_text(damage);
         shell.press("enter");
         for _ in 0..100 {
-            if with_run(shell, Run::has_disk_conflict) {
+            if shell.read_run(Run::has_disk_conflict) {
                 return;
             }
             shell.wait(std::time::Duration::from_millis(50));
@@ -890,10 +840,9 @@ fn run_edge_states() {
     };
     change_on_disk(&mut shell, &path, "1");
     shell.click("Save as a new run");
-    let new_path = with_run(&mut shell, |run| {
-        run.path().map(std::path::Path::to_path_buf)
-    })
-    .expect("the new run’s file");
+    let new_path = shell
+        .read_run(|run| run.path().map(std::path::Path::to_path_buf))
+        .expect("the new run’s file");
     assert!(
         new_path != path && new_path.exists(),
         "Save as a new run saves beside the changed file: {new_path:?}"
@@ -954,9 +903,7 @@ fn run_edge_states() {
         .min_by(|a, b| a.top().partial_cmp(&b.top()).unwrap())
         .expect("a Resume");
     shell.click_at(top.center());
-    let resumed = with_run(&mut shell, |run| {
-        run.path().map(std::path::Path::to_path_buf)
-    });
+    let resumed = shell.read_run(|run| run.path().map(std::path::Path::to_path_buf));
     assert!(
         resumed
             .as_ref()
@@ -1037,7 +984,7 @@ fn run_effects() {
         &format!("Hold Person 10 rounds, end of {CASTER}’s turn"),
     );
     on_run(&mut shell, Run::open_conditions_tab);
-    assert_eq!(with_run(&mut shell, |run| run.panel), Panel::Conditions);
+    assert_eq!(shell.read_run(|run| run.panel), Panel::Conditions);
     shell.capture("run-effects__04-effects-in-conditions__1200x800");
     on_run(&mut shell, |run| run.panel = Panel::Log);
     shell.capture("run-effects__05-log__1200x800");
@@ -1069,12 +1016,9 @@ fn run_overrides() {
     shell.capture("run-overrides__01-overridden-participant__1200x800");
     // The captain's attack through its tile and a target: the target row's roll words say,
     // on hover and as their name, the dice and the run change with the bonus it replaced.
-    click_starting(&mut shell, "Scorching Sickle");
-    assert!(
-        with_run(&mut shell, |run| run.armed.is_some()),
-        "the attack arms"
-    );
-    let target = with_run(&mut shell, |run| {
+    shell.click_starting("Scorching Sickle");
+    assert!(shell.read_run(|run| run.armed.is_some()), "the attack arms");
+    let target = shell.read_run(|run| {
         run.state
             .participants
             .iter()
@@ -1084,7 +1028,7 @@ fn run_overrides() {
     });
     shell.click(&target);
     // Its damage asks whether the cultist moved first.
-    click_starting(&mut shell, "No · ");
+    shell.click_starting("No · ");
     shell.settle();
     let detail = kit::probe::first_name(|name| name.contains("to hit:"))
         .unwrap_or_else(|| panic!("the roll’s detail: {:?}", kit::probe::names()));
@@ -1096,11 +1040,12 @@ fn run_overrides() {
 
     start(&mut shell, &format!("Encounters/{RUN_ARENA}.md"));
     assert_eq!(phase(&mut shell), Phase::Setup);
-    assert!(with_run(&mut shell, |run| run
-        .state
-        .participants
-        .iter()
-        .any(|p| p.name == "Rival Captain")));
+    assert!(shell.read_run(|run| {
+        run.state
+            .participants
+            .iter()
+            .any(|p| p.name == "Rival Captain")
+    }));
     shell.capture("run-overrides__04-setup-with-a-changed-row__1200x800");
 }
 
@@ -1141,7 +1086,7 @@ fn run_lookup() {
     assert_eq!(selected(&mut shell), CASTER, "the selection is kept");
     shell.capture("run-lookup__06-back-in-the-run__1200x800");
 
-    click_starting(&mut shell, "Ashfall");
+    shell.click_starting("Ashfall");
     assert!(
         shell.read_app(|app| app.lookup.open),
         "the spell opens beside the run"
@@ -1412,7 +1357,7 @@ fn npc_in_encounter() {
     assert!(shell.read_app(|app| app.encounters.editor_open()));
     shell.type_text("Rook’s ambush");
     shell.type_in("Find a creature or party member", "Rook Ambry");
-    let add = target_starting(&mut shell, "id:add:");
+    let add = shell.target_starting("id:add:");
     shell.click(&add);
     let names = shell.read_app(|app| app.encounters.roster_names().unwrap_or_default());
     assert!(names.iter().any(|name| name == "Rook Ambry"), "{names:?}");
@@ -1438,10 +1383,7 @@ fn npc_in_encounter() {
     on_run(&mut shell, |run| run.panel = Panel::Encounter);
     shell.settle();
     let title = shell
-        .texts()
-        .into_iter()
-        .find(|(words, _)| words == "No prep notes yet")
-        .map(|(_, seen)| seen)
+        .text_bounds(|words| words == "No prep notes yet")
         .expect("Prep says it has no notes");
     let action = shell.expect_bounds("Edit encounter", "Edit encounter");
     let splitter = shell.expect_bounds("Resize fight panel column", "the panel’s splitter");
@@ -1549,7 +1491,7 @@ fn run_large_roster() {
     let before = made();
     let many = shell.frame_cost(10);
     assert_eq!(made(), before, "still frames reuse the roster’s plan");
-    let first = with_run(&mut shell, |run| run.state.order[0]);
+    let first = shell.read_run(|run| run.state.order[0]);
     on_run(&mut shell, |run| {
         run.run_command(Command::Condition(first, "Prone".into()))
     });
@@ -1597,7 +1539,7 @@ fn run_large_roster() {
     );
     shell.capture("run-large-roster__05-last-row-selected__1200x800");
     // The keys step the selection through rows that were never built; each comes into view.
-    let first = with_run(&mut shell, |run| run.state.order[0]);
+    let first = shell.read_run(|run| run.state.order[0]);
     on_run(&mut shell, |run| run.select(first));
     assert!(!has_target(&mut shell, "Copy 50"));
     for _ in 0..70 {
@@ -1649,7 +1591,7 @@ fn ready_with_one_absent(shell: &mut Shell) {
         shell.click(&format!("Initiative for {name}"));
         shell.type_text(total);
     }
-    assert_eq!(with_run(shell, Run::setup_blocked), None, "ready to begin");
+    assert_eq!(shell.read_run(Run::setup_blocked), None, "ready to begin");
 }
 
 /// Scenario `run-absent-player`: setup with one absent, the fight begun without them, back with no
@@ -1688,15 +1630,15 @@ fn run_absent_player() {
         run.select(at);
         run.run_command(Command::Presence(at, true));
     });
-    assert!(with_run(&mut shell, |run| run.state.participants[at].present));
+    assert!(shell.read_run(|run| run.state.participants[at].present));
     assert_eq!(
-        with_run(&mut shell, |run| run.state.participants[at].initiative),
+        shell.read_run(|run| run.state.participants[at].initiative),
         None
     );
     shell.capture("run-absent-player__03-back-with-no-initiative__1200x800");
 
     shell.click(&format!("No initiative for {ABSENT}"));
-    assert_eq!(with_run(&mut shell, |run| run.live_initiative), Some(at));
+    assert_eq!(shell.read_run(|run| run.live_initiative), Some(at));
     fits_total(&mut shell, &format!("Initiative for {ABSENT}"));
     // The field stays in the initiative column, clear of the side's mark.
     let field = shell
@@ -1715,7 +1657,7 @@ fn run_absent_player() {
     shell.type_text("20");
     shell.press("enter");
     assert_eq!(
-        with_run(&mut shell, |run| run.state.participants[at].initiative),
+        shell.read_run(|run| run.state.participants[at].initiative),
         Some(20)
     );
     shell.capture("run-absent-player__05-initiative-set-in-combat__1200x800");
@@ -1858,7 +1800,7 @@ fn run_roster_conflict() {
         let band = kit::probe::first_name(|name| name.starts_with("Nothing to undo: "))
             .and_then(|name| shell.bounds(&name))
             .map_or(undo.left(), |reason| reason.left());
-        let empty_now = with_run(&mut shell, |run| run.history.is_empty());
+        let empty_now = shell.read_run(|run| run.history.is_empty());
         assert_eq!(
             band != undo.left(),
             empty_now,
@@ -1907,7 +1849,9 @@ fn run_roster_conflict() {
     shell.update_app(|app| app.encounters.simulate_sheet_update(LONG_MESSAGE));
     assert!(row_text(&mut shell, LOADED_ROW).contains("Restrained"));
     // The sheet's notice keeps one line: a shorter form of its changes, the Log the whole.
-    let whole = with_run(&mut shell, |run| run.notice.clone()).expect("the sheet’s notice");
+    let whole = shell
+        .read_run(|run| run.notice.clone())
+        .expect("the sheet’s notice");
     let words = shell.bounds(&whole).expect("the notice under the roster");
     assert!(
         words.size.height < crate::gui::theme::Type::Small.line_px() * 1.5,
@@ -2000,15 +1944,10 @@ fn run_folder_defect() {
     let mut shell = Shell::new("run-folder-defect", Seed::Campaign);
     shell.update(|root, _, cx| root.show_page(Page::Campaign, cx));
     shell.click("Rules and runs");
-    for _ in 0..200 {
-        if shell.read_app(|app| app.encounters.run_form().is_some()) {
-            break;
-        }
-        // The settings are read on a thread of their own, in real time.
-        shell.wait(std::time::Duration::from_millis(50));
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    let id = shell.read_app(|app| app.campaigns.active_campaign().expect("a campaign").id);
+    shell.poll_until(200, |shell| {
+        shell.read_app(|app| app.encounters.run_form().is_some())
+    });
+    let id = shell.campaign().id;
     shell.click(&format!("id:run_folder-{id}"));
     shell.press("ctrl-a");
     shell.type_text("Elsewhere");
@@ -2041,7 +1980,7 @@ fn roll_table_author() {
         "\nThe next table checks a range written as words.\n".repeat(8)
     );
     let mut shell = Shell::new("roll-table-author", Seed::World);
-    let folder = shell.read_app(|app| app.campaigns.active_campaign().expect("a campaign").path);
+    let folder = shell.campaign().path;
     splat_campaign::file_batch::outside::write(folder.join("Table Workshop.md"), body)
         .expect("write the note");
     shell.update_app(|app| app.lookup.refresh());
@@ -2063,7 +2002,7 @@ fn roll_table_author() {
     }
     assert!(note.is_some(), "the note is read");
     shell.update(|root, _, cx| root.show_page(Page::World, cx));
-    click_starting(&mut shell, "Table Workshop · ");
+    shell.click_starting("Table Workshop · ");
     assert!(
         has_target(&mut shell, "Roll 1d6"),
         "the valid table rolls: {:?}",
@@ -2158,9 +2097,7 @@ fn a_prep_link_comes_into_view_on_tab() {
         "the Prep panel builds only the rows near its view: {prep:?}"
     );
     shell.update(|root, window, cx| window.focus(&root.focus, cx));
-    let key = with_run(&mut shell, |run| {
-        run.state.participants[run.selected].key.clone()
-    });
+    let key = shell.read_run(|run| run.state.participants[run.selected].key.clone());
     let column = shell.read(|root| {
         root.pages
             .run

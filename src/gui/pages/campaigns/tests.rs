@@ -46,7 +46,7 @@ fn link_and_folder() {
     assert_eq!(open(&mut shell, first), CampaignTab::Link);
     assert_eq!(open(&mut shell, other), CampaignTab::RunSettings);
     assert_eq!(open(&mut shell, first), CampaignTab::Link);
-    let active = shell.read_app(|app| app.campaigns.active_campaign().expect("a campaign"));
+    let active = shell.campaign();
     shell.click("id:link-edit-details");
     assert_eq!(
         shell.read_app(|app| app.campaigns.editing()),
@@ -136,13 +136,9 @@ fn link_and_folder() {
 fn packages_choose_and_discard() {
     let mut shell = campaign("campaign-content");
     assert!(shell.read_app(|app| app.campaign_tab() == CampaignTab::Packages));
-    for _ in 0..200 {
-        if shell.read_app(|app| !app.campaign_content.loading()) {
-            break;
-        }
-        shell.wait(std::time::Duration::from_millis(50));
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    shell.poll_until(200, |shell| {
+        shell.read_app(|app| !app.campaign_content.loading())
+    });
     // The tab says what a package is, in the Library's words, and Add package… opens the
     // Library's package form.
     assert!(shell.shows_text(crate::library::presentation::PACKAGE_MEANS));
@@ -209,7 +205,7 @@ fn packages_choose_and_discard() {
             gpui::size(gpui::px(1200.0), gpui::px(800.0)),
         );
         restarted.click("Campaign");
-        content_loaded(&mut restarted);
+        restarted.wait_for_campaign_content();
         let edge = restarted
             .bounds(splitter)
             .expect("the splitter after a start");
@@ -363,7 +359,7 @@ fn packages_choose_and_discard() {
     assert!(!shell.has_target("Choose in Rules and runs"));
     std::fs::write(&manifest, flagged).unwrap();
     shell.click("Reload from disk");
-    content_loaded(&mut shell);
+    shell.wait_for_campaign_content();
     assert!(
         shell.has_target("Choose in Rules and runs"),
         "the issue list opened with the flag: {:?}",
@@ -391,7 +387,7 @@ fn packages_choose_and_discard() {
     )
     .unwrap();
     shell.click("Reload from disk");
-    content_loaded(&mut shell);
+    shell.wait_for_campaign_content();
     let now = shell.update_app(|app| {
         let active = app.campaigns.active_campaign().expect("a campaign");
         app.campaign_content
@@ -441,7 +437,7 @@ fn packages_choose_and_discard() {
         |shell: &mut Shell, error: &str| shell.texts().iter().any(|(text, _)| text == error);
     std::fs::write(&manifest, &flagless).unwrap();
     shell.click("Reload from disk");
-    content_loaded(&mut shell);
+    shell.wait_for_campaign_content();
     let (heading, errors, flags) = issues(&mut shell);
     assert!(
         flags == 0 && !errors.is_empty(),
@@ -458,7 +454,7 @@ fn packages_choose_and_discard() {
     // A flag comes; the DM closes the flagged list.
     std::fs::write(&manifest, flagged_manifest(&flagless)).unwrap();
     shell.click("Reload from disk");
-    content_loaded(&mut shell);
+    shell.wait_for_campaign_content();
     let (heading, _, flags) = issues(&mut shell);
     assert_eq!(flags, 1);
     if shell.has_target("Choose in Rules and runs") {
@@ -471,7 +467,7 @@ fn packages_choose_and_discard() {
     // The flag repaired: the error-only list is open as the DM left it, with no press.
     std::fs::write(&manifest, &flagless).unwrap();
     shell.click("Reload from disk");
-    content_loaded(&mut shell);
+    shell.wait_for_campaign_content();
     assert!(
         error_seen(&mut shell, &error),
         "the error-only list keeps its own setting (open)"
@@ -501,16 +497,12 @@ fn rules_and_runs_discard_and_undo() {
     let mut shell = campaign("campaign-rules");
     shell.click("Rules and runs");
     assert!(shell.read_app(|app| app.campaign_tab() == CampaignTab::RunSettings));
-    for _ in 0..200 {
-        if shell.read_app(|app| app.encounters.run_form().is_some()) {
-            break;
-        }
-        shell.wait(std::time::Duration::from_millis(50));
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    shell.poll_until(200, |shell| {
+        shell.read_app(|app| app.encounters.run_form().is_some())
+    });
     shell.capture("campaign-rules__01-rules-and-runs__1200x800");
     let saved = shell.read_app(|app| app.encounters.run_form().expect("the form").folder);
-    let id = shell.read_app(|app| app.campaigns.active_campaign().expect("a campaign").id);
+    let id = shell.campaign().id;
     shell.click(&format!("id:run_folder-{id}"));
     shell.type_text(" 2");
     assert_eq!(
@@ -539,18 +531,6 @@ fn flagged_manifest(manifest: &str) -> String {
     )
 }
 
-/// Wait for the Packages tab's load (it reads on a thread).
-fn content_loaded(shell: &mut Shell) {
-    for _ in 0..200 {
-        if shell.read_app(|app| !app.campaign_content.loading()) {
-            break;
-        }
-        shell.wait(std::time::Duration::from_millis(50));
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    shell.settle();
-}
-
 /// An invalid note in the campaign (scenario `campaign-content` 11-14): its message offers Repair,
 /// which opens the note's editor and save row; Discard brings the file's text back with an
 /// Undo, and a draft Save accepts saves with Ctrl+S, after which the page reads the campaign
@@ -559,8 +539,8 @@ fn content_loaded(shell: &mut Shell) {
 fn packages_repair_an_invalid_note() {
     const BROKEN: &str = "Notes/Broken.md";
     let mut shell = campaign("campaign-content-repair");
-    content_loaded(&mut shell);
-    let active = shell.read_app(|app| app.campaigns.active_campaign().expect("a campaign"));
+    shell.wait_for_campaign_content();
+    let active = shell.campaign();
     std::fs::create_dir_all(active.path.join("Notes")).unwrap();
     std::fs::write(
         active.path.join(BROKEN),
@@ -568,7 +548,7 @@ fn packages_repair_an_invalid_note() {
     )
     .unwrap();
     shell.click("Reload from disk");
-    content_loaded(&mut shell);
+    shell.wait_for_campaign_content();
     let open = |shell: &mut Shell| {
         shell.read(|root| {
             let open = root.pages.campaigns.repairs_open.clone();
@@ -619,7 +599,7 @@ fn packages_repair_an_invalid_note() {
     );
     // Ctrl+S saves the repair; the page reads the campaign again and the repair ends.
     shell.press("ctrl-s");
-    content_loaded(&mut shell);
+    shell.wait_for_campaign_content();
     assert_eq!(
         std::fs::read_to_string(active.path.join(BROKEN)).unwrap(),
         valid
@@ -629,13 +609,9 @@ fn packages_repair_an_invalid_note() {
 
 /// Wait for the campaign package check (and its Apply), which runs on a thread.
 fn checked(shell: &mut Shell) {
-    for _ in 0..200 {
-        if shell.read_app(|app| !app.campaign_content.busy()) {
-            break;
-        }
-        shell.wait(std::time::Duration::from_millis(50));
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    shell.poll_until(200, |shell| {
+        shell.read_app(|app| !app.campaign_content.busy())
+    });
     shell.settle();
 }
 
@@ -664,8 +640,8 @@ fn packages_review_and_apply() {
     const OLD: &str = "Campaign Package/Items/Old Rod.md";
     const KEPT: &str = "Campaign Package/Items/Kept Rod.md";
     let mut shell = campaign("campaign-content-review");
-    content_loaded(&mut shell);
-    let active = shell.read_app(|app| app.campaigns.active_campaign().expect("a campaign"));
+    shell.wait_for_campaign_content();
+    let active = shell.campaign();
     std::fs::create_dir_all(active.path.join("Campaign Package/Items")).unwrap();
     std::fs::write(
         active.path.join("Campaign Package/Package.md"),
@@ -697,7 +673,7 @@ fn packages_review_and_apply() {
     )
     .unwrap();
     shell.click("Reload from disk");
-    content_loaded(&mut shell);
+    shell.wait_for_campaign_content();
     assert!(
         shell.update_app(|app| app.campaign_content.review().is_none()),
         "no list before a check"
@@ -849,7 +825,7 @@ fn packages_review_and_apply() {
     std::fs::write(&manifest, "---\nsplat_schema: 2\nsplat_id: [\n---\n").unwrap();
     shell.click("Apply 1 change");
     checked(&mut shell);
-    content_loaded(&mut shell);
+    shell.wait_for_campaign_content();
     shell.frame_cost(3);
     let lines = toned(&mut shell);
     let (tone, failed) = lines
@@ -928,7 +904,7 @@ fn packages_review_and_apply() {
             .toggle_package(active_id(root), package.0, !package.1);
     });
     shell.press("ctrl-s");
-    content_loaded(&mut shell);
+    shell.wait_for_campaign_content();
     let saved_b = std::fs::read(&campaign_md).unwrap();
     assert_ne!(saved_b, before_b, "B wrote Campaign.md");
     assert!(
@@ -938,7 +914,7 @@ fn packages_review_and_apply() {
     );
     shell.click("Undo apply");
     checked(&mut shell);
-    content_loaded(&mut shell);
+    shell.wait_for_campaign_content();
     assert_eq!(
         std::fs::read(active.path.join(OLD)).ok(),
         Some(old_words),
@@ -974,7 +950,7 @@ fn packages_review_and_apply() {
             .toggle_package(active_id(root), package.0, package.1);
     });
     shell.press("ctrl-s");
-    content_loaded(&mut shell);
+    shell.wait_for_campaign_content();
     let ticked = |bytes: &[u8]| {
         String::from_utf8_lossy(bytes)
             .lines()
@@ -1073,7 +1049,7 @@ fn packages_review_and_apply() {
     // Apply on the Finish row finishes it: the old note goes to its archive and the record goes.
     shell.click("Apply 1 change");
     checked(&mut shell);
-    content_loaded(&mut shell);
+    shell.wait_for_campaign_content();
     assert!(!active.path.join(GONE).exists());
     assert!(
         active
@@ -1122,7 +1098,7 @@ fn packages_review_and_apply() {
             ),
         ]));
         checked(&mut shell);
-        content_loaded(&mut shell);
+        shell.wait_for_campaign_content();
         shell.frame_cost(3);
         // R11: the kept line says what was applied; a warning under it says the rest.
         let done = "1 change applied.";
@@ -1162,7 +1138,7 @@ fn packages_review_and_apply() {
                 shell.update(|root, _, _| root.app.campaign_content.hold_apply(active_id(root)));
             held.finish_undo(Applied::of_lines(Vec::new()), undone);
             checked(&mut shell);
-            content_loaded(&mut shell);
+            shell.wait_for_campaign_content();
             shell.frame_cost(3);
             assert!(
                 shell.shows_text(warning)
@@ -1201,7 +1177,7 @@ fn packages_review_and_apply() {
             NotKnown::Changed,
         ));
         checked(&mut shell);
-        content_loaded(&mut shell);
+        shell.wait_for_campaign_content();
         shell.frame_cost(3);
         let why = "1 change applied. This Apply has no Undo: another program changed Orb.md \
                    while Splat wrote it.";
@@ -1314,14 +1290,8 @@ fn data_integrity() {
     use std::fs;
     let mut shell = Shell::new("data-integrity", Seed::Campaign);
     let shown = |shell: &mut Shell, words: &str| shell.has_text(|text| text.contains(words));
-    let all_texts = |shell: &mut Shell| {
-        shell
-            .texts()
-            .into_iter()
-            .map(|(text, _)| text)
-            .collect::<Vec<_>>()
-    };
-    let campaign = shell.read_app(|app| app.campaigns.active_campaign().unwrap());
+    let all_texts = |shell: &mut Shell| shell.visible_words().collect::<Vec<_>>();
+    let campaign = shell.campaign();
     // 01: the encounter's references written as list format, then a draft of it while the file
     // changes on disk: Save compares the draft with the file.
     let entries = splat::content::read_directory(&campaign.path).unwrap().0;

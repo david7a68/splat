@@ -352,8 +352,8 @@ pub(super) fn view(
                 .into_any_element(),
         );
     }
-    let more = more_line(quick.beyond().len())
-        .map(|words| kit::text(Type::Small, colors().muted, words).into_any_element());
+    let more =
+        more_line(quick.beyond().len()).map(|words| kit::secondary_text(words).into_any_element());
     let warning = match wrong.len() {
         0 => None,
         1 => wrong.pop(),
@@ -488,10 +488,12 @@ pub(super) fn form(root: &SplatRoot, draft: &Draft, cx: &mut Context<SplatRoot>)
                 }
             },
         ));
-        column =
-            column.child(kit::h_flex().gap(S).child(checkbox).children(
-                place.map(|at| kit::text(Type::Small, c.muted, format!("Key {}", at + 1))),
-            ));
+        column = column.child(
+            kit::h_flex()
+                .gap(S)
+                .child(checkbox)
+                .children(place.map(|at| kit::secondary_text(format!("Key {}", at + 1)))),
+        );
     }
     column.into_any_element()
 }

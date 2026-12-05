@@ -116,21 +116,15 @@ fn row(row: RecordingRow, cx: &mut Context<SplatRoot>) -> AnyElement {
         .min_h(Density::Read.control())
         .child(kit::text(Type::Strong, c.text, title.clone()))
         .child(menu);
-    let mut column =
-        kit::v_flex()
-            .gap(XS)
-            .pt(S)
-            .child(head)
-            .child(kit::text(Type::Small, c.muted, size));
+    let mut column = kit::v_flex()
+        .gap(XS)
+        .pt(S)
+        .child(head)
+        .child(kit::secondary_text(size));
     if let Some(processing) = processing {
-        column = column.child(kit::text(Type::Small, c.muted, processing.words));
+        column = column.child(kit::secondary_text(processing.words));
         column = column.child(if processing.cancelling {
-            kit::text(
-                Type::Small,
-                c.muted,
-                "Cancelling. This ends after the current step.",
-            )
-            .into_any_element()
+            kit::secondary_text("Cancelling. This ends after the current step.").into_any_element()
         } else {
             kit::Button::quiet(id(format!("recording-cancel-{key}")), "Cancel")
                 .name("Cancel processing")
@@ -154,11 +148,11 @@ fn row(row: RecordingRow, cx: &mut Context<SplatRoot>) -> AnyElement {
                     theme::color(status.word_color()),
                     time,
                 ))
-                .child(kit::text(Type::Small, c.muted, sound)),
+                .child(kit::secondary_text(sound)),
         );
     }
     for (at, (words, hover)) in sentences.into_iter().enumerate() {
-        let sentence = kit::text(Type::Small, c.muted, words).max_w(READER_MEASURE);
+        let sentence = kit::secondary_text(words).max_w(READER_MEASURE);
         column = column.child(match hover {
             Some(hover) => div()
                 .id(id(format!("recording-sentence-{key}-{at}")))
@@ -204,10 +198,7 @@ fn row(row: RecordingRow, cx: &mut Context<SplatRoot>) -> AnyElement {
             line = line.child(button.on_click(click));
         }
         if let Some(why) = why {
-            line = line.child(kit::target(
-                kit::text(Type::Small, colors().muted, why.clone()),
-                why,
-            ));
+            line = line.child(kit::target(kit::secondary_text(why.clone()), why));
         }
         if let Some((words, key_needed)) = reason_link {
             line = line.child(
@@ -250,10 +241,7 @@ fn row(row: RecordingRow, cx: &mut Context<SplatRoot>) -> AnyElement {
         column = column
             .child(kit::gap(S))
             .child(kit::group_heading("Events marked in this recording", markers.len(), true))
-            .child(kit::text(
-                Type::Small,
-                c.muted,
-                "These events were suggested from the transcript. Only events you add go on the timeline.",
+            .child(kit::secondary_text("These events were suggested from the transcript. Only events you add go on the timeline.",
             ));
         for marker in markers {
             let index = marker.index;
@@ -265,7 +253,7 @@ fn row(row: RecordingRow, cx: &mut Context<SplatRoot>) -> AnyElement {
                         .on_click(on(cx, path.clone(), RecordingAct::ReadMarker(index))),
                 );
             }
-            facts = facts.child(kit::text(Type::Small, c.muted, marker.facts.clone()));
+            facts = facts.child(kit::secondary_text(marker.facts.clone()));
             let action = match &marker.added {
                 Some(event) => kit::status_link(
                     id(format!("marker-on-timeline-{key}-{index}")),
@@ -297,14 +285,10 @@ fn row(row: RecordingRow, cx: &mut Context<SplatRoot>) -> AnyElement {
                             .child(
                                 kit::v_flex()
                                     .min_w_0()
-                                    .child(kit::text(Type::Body, c.text, marker.title.clone()))
+                                    .child(kit::body_text(marker.title.clone()))
                                     .child(facts)
                                     .when(!marker.placement.is_empty(), |column| {
-                                        column.child(kit::text(
-                                            Type::Small,
-                                            c.muted,
-                                            marker.placement.clone(),
-                                        ))
+                                        column.child(kit::secondary_text(marker.placement.clone()))
                                     }),
                             ),
                     )
@@ -361,7 +345,7 @@ fn reading(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
         .gap(S)
         .max_w(READER_MEASURE)
         .child(back)
-        .child(kit::text(Type::Small, c.muted, name).flex_1())
+        .child(kit::secondary_text(name).flex_1())
         .children(notes);
     let chosen = views
         .iter()
@@ -388,11 +372,7 @@ fn reading(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
         )
     });
     let draft = draft_note.then(|| {
-        kit::text(
-            Type::Small,
-            c.muted,
-            "This draft was written automatically. Check it against your memory.",
-        )
+        kit::secondary_text("This draft was written automatically. Check it against your memory.")
     });
     let count = times.len();
     let parts = (count > 1).then(|| {
@@ -409,11 +389,7 @@ fn reading(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
                         root.app.sessions.gv_read_part(part.saturating_sub(1));
                     })),
             )
-            .child(kit::text(
-                Type::Small,
-                c.muted,
-                format!("Part {} of {count}", part + 1),
-            ))
+            .child(kit::secondary_text(format!("Part {} of {count}", part + 1)))
             .child(
                 kit::Dropdown::new("reading-part", "Go to a time", times.clone(), Some(part))
                     .width(theme::L * 7.5)
@@ -475,7 +451,7 @@ pub(super) fn delete_dialog(
     let entity = cx.entity().downgrade();
     Some(
         kit::Dialog::new("delete-recording", "Delete this recording?")
-            .child(kit::text(Type::Body, colors().text, words))
+            .child(kit::body_text(words))
             .destructive(
                 kit::Button::destructive("delete-recording-confirm", confirm).on_click(
                     kit::clicked(cx, |root| {

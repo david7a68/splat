@@ -122,19 +122,12 @@ pub(super) fn footer(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> Ve
         ElementId::Name(format!("run-reference-footer-{index}").into()),
         &super::page_scope(),
         messages.into_plain(),
-        cx.listener(
-            |root: &mut SplatRoot,
-             pressed: &kit::messages::Pressed<view::ReferencePress>,
-             _,
-             cx| {
-                if let Some(press) = pressed.take()
-                    && let Some(run) = root.app.encounters.run_mut()
-                {
-                    run.reference_press(press);
-                }
-                cx.notify();
-            },
-        ),
+        kit::messages::handler(cx, |root, press, _, cx| {
+            if let Some(run) = root.app.encounters.run_mut() {
+                run.reference_press(press);
+            }
+            cx.notify();
+        }),
     )
 }
 
@@ -155,7 +148,7 @@ pub(super) fn changes(p: &Participant, above_stat_block: bool) -> Option<AnyElem
     }
     if let Some(origin) = lines.origin {
         any = true;
-        block = block.child(kit::text(Type::Small, c.muted, origin));
+        block = block.child(kit::secondary_text(origin));
     }
     if let Some(word) = lines.status {
         any = true;
@@ -185,7 +178,7 @@ pub(super) fn changes(p: &Participant, above_stat_block: bool) -> Option<AnyElem
             ));
         }
         if let Some(note) = lines.note {
-            block = block.child(kit::text(Type::Small, c.muted, note));
+            block = block.child(kit::secondary_text(note));
         }
         block = block.child(kit::gap(theme::S));
     }

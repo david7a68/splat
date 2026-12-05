@@ -51,7 +51,7 @@ fn line_width(text: &str, role: Type, window: &Window) -> Pixels {
         .shape_line(
             SharedString::from(text.to_owned()),
             role.size_px(),
-            &run(text, role, role.font_family()),
+            &run(text, role, role.family_name()),
             None,
         )
         .width
@@ -68,7 +68,7 @@ fn lines(text: &str, role: Type, width: Pixels, window: &Window) -> usize {
         .shape_text(
             SharedString::from(text.to_owned()),
             role.size_px(),
-            &run(text, role, role.font_family()),
+            &run(text, role, role.family_name()),
             Some(width.max(px(1.0))),
             None,
         )
@@ -294,7 +294,7 @@ pub(super) fn draw(
     v_flex()
         .w_full()
         .child(super::super::target(
-            super::super::text(Type::Small, c.muted, MORE_COLUMNS),
+            super::super::secondary_text(MORE_COLUMNS),
             MORE_COLUMNS,
         ))
         .child(

@@ -16,9 +16,7 @@ use super::{DmScreen, GridId};
 use crate::design::outcome::{
     Done, FaultMessage, KeptOutcome, Messages, PaneFrame, Sentence, Severity, Verb,
 };
-use crate::design::results::{
-    DiskChanged, Ends, FailedAct, File, Kept, Limit, Owner, OwnerChanged, Press, Refusal, Ticket,
-};
+use crate::design::results::{Ends, FailedAct, File, Kept, Limit, Owner, Refusal, Ticket};
 use std::path::{Path, PathBuf};
 
 /// Why an act does not apply.
@@ -184,13 +182,9 @@ impl ScreenUndo {
 
 impl Kept for ScreenUndo {
     type Owner = ScreenFile;
-    const ENDS: Ends = Ends {
-        // Every write by Splat ends it (`DmScreen::wrote`).
-        owner_changed: OwnerChanged::Ends,
-        // A change from outside ends it, unless the file still holds what the act wrote.
-        disk_changed: DiskChanged::Checked,
-        press: Press::Undo,
-    };
+    // Every write by Splat ends it (`DmScreen::wrote`).
+    // A change from outside ends it, unless the file still holds what the act wrote.
+    const ENDS: Ends = Ends::UNDO_WHILE_FILES_MATCH;
     fn owner(&self) -> ScreenFile {
         self.file.clone()
     }

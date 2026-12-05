@@ -444,42 +444,35 @@ impl Markdown {
         self
     }
 
-    /// A press on a note, web or Lookup link, with its target: a note link's destination
-    /// (`splat-note:…`), a web link's URL, or a bold name's words. It replaces the reader's own
-    /// routing of those links; a dice link still asks for its roll.
-    pub fn on_link(mut self, handler: impl Fn(&str, &mut Window, &mut App) + 'static) -> Self {
-        self.on_link = Some(Rc::new(handler));
-        self
-    }
+    event_handler!(
+        /// A press on a note, web or Lookup link, with its target: a note link's destination
+        /// (`splat-note:…`), a web link's URL, or a bold name's words. It replaces the reader's own
+        /// routing of those links; a dice link still asks for its roll.
+        on_link(&str)
+    );
 
-    /// A press on a note link, with the note it names (the words between `[[` and `]]`, as
-    /// `markdown_view::take_note_link` gives them). Every other link keeps the reader's own
-    /// routing: a web link opens the browser, a bold name goes to Lookup, a dice link asks for
-    /// its roll. For a reader that follows its own note links (World's, the Library's).
-    pub fn on_note(mut self, handler: impl Fn(&str, &mut Window, &mut App) + 'static) -> Self {
-        self.on_note = Some(Rc::new(handler));
-        self
-    }
+    event_handler!(
+        /// A press on a note link, with the note it names (the words between `[[` and `]]`, as
+        /// `markdown_view::take_note_link` gives them). Every other link keeps the reader's own
+        /// routing: a web link opens the browser, a bold name goes to Lookup, a dice link asks for
+        /// its roll. For a reader that follows its own note links (World's, the Library's).
+        on_note(&str)
+    );
 
-    /// A press on a bold name, with its words. Like `on_note`, every other link keeps the
-    /// reader's own routing. For a reader that acts on a named entry itself (the DM screen's
-    /// entry tile pins it on Ctrl).
-    pub fn on_named(mut self, handler: impl Fn(&str, &mut Window, &mut App) + 'static) -> Self {
-        self.on_named = Some(Rc::new(handler));
-        self
-    }
+    event_handler!(
+        /// A press on a bold name, with its words. Like `on_note`, every other link keeps the
+        /// reader's own routing. For a reader that acts on a named entry itself (the DM screen's
+        /// entry tile pins it on Ctrl).
+        on_named(&str)
+    );
 
-    /// A left press on this document reports the byte of the source (the string given to
-    /// `Markdown::new`) nearest the pointer, on a character boundary; a press on one of its
-    /// controls (a link, a task box, a Roll button, the hole) reports `None`, and a press in a
-    /// field that keeps its own pointer (a typed roll) reports nothing.
-    pub fn on_press_source(
-        mut self,
-        handler: impl Fn(Option<usize>, &gpui::MouseDownEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_press_source = Some(Rc::new(handler));
-        self
-    }
+    event_handler!(
+        /// A left press on this document reports the byte of the source (the string given to
+        /// `Markdown::new`) nearest the pointer, on a character boundary; a press on one of its
+        /// controls (a link, a task box, a Roll button, the hole) reports `None`, and a press in a
+        /// field that keeps its own pointer (a typed roll) reports nothing.
+        on_press_source(Option<usize>, &gpui::MouseDownEvent)
+    );
 
     /// The rows whose source starts inside `range` are not drawn. `element` is drawn once in their
     /// place, as one row as wide as the document's column, at its left edge (inside a block
@@ -562,25 +555,17 @@ impl Markdown {
         self
     }
 
-    /// A press and release on a list item's task box (or Enter or Space on it) reports what it
-    /// does (`TaskAct`), and does nothing else. It is reported at the next draw, against the
-    /// words the document shows then: a box that is gone or changed reports nothing.
-    pub fn on_task_press(
-        mut self,
-        handler: impl Fn(TaskAct, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_task_press = Some(Rc::new(handler));
-        self
-    }
+    event_handler!(
+        /// A press and release on a list item's task box (or Enter or Space on it) reports what it
+        /// does (`TaskAct`), and does nothing else. It is reported at the next draw, against the
+        /// words the document shows then: a box that is gone or changed reports nothing.
+        on_task_press(TaskAct)
+    );
 
-    /// A press on any link, with where it goes. It replaces the reader's own routing.
-    pub fn on_target(
-        mut self,
-        handler: impl Fn(&LinkTarget, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_target = Some(Rc::new(handler));
-        self
-    }
+    event_handler!(
+        /// A press on any link, with where it goes. It replaces the reader's own routing.
+        on_target(&LinkTarget)
+    );
 
     /// The entry whose words these are: a dice link's preview roll is kept under its name, so
     /// the result shows under this entry whichever reader was drawn last (`rolls::set_entry`).
@@ -1404,17 +1389,11 @@ pub(crate) fn written_starts(
     source: &str,
     managed: Option<splat_content_ui::note_editor::Managed>,
 ) -> (Vec<(usize, bool)>, Vec<usize>) {
-    let art = |_: &str| None;
     let prepared = parse::prepare(
         source,
         &parse::Inputs {
-            mode: Mode::Reader,
-            index: None,
-            from: None,
-            source: parse::Source::Written,
-            art: &art,
             managed,
-            sections: None,
+            ..parse::Inputs::reader(parse::Source::Written)
         },
     );
     let rows = prepared
@@ -1725,7 +1704,7 @@ pub(crate) fn runs(words: &Words) -> Vec<TextRun> {
                 if look.icon {
                     icons::FAMILY
                 } else {
-                    look.role.font_family()
+                    look.role.family_name()
                 },
                 if look.icon {
                     FontWeight::NORMAL
@@ -1903,11 +1882,7 @@ impl Draw {
                         Type::Prose.line_px() * source.map_or(1, |block| block.line_count) as f32;
                     let comment = matches!(block, Block::Hidden { comment: true });
                     let body = div().w_full().h(height).when(comment, |body| {
-                        body.child(super::text(
-                            Type::Small,
-                            colors().muted,
-                            parse::COMMENT_MARK,
-                        ))
+                        body.child(super::secondary_text(parse::COMMENT_MARK))
                     });
                     Some(self.source_block(at, block, body.into_any_element()))
                 }
@@ -1920,11 +1895,10 @@ impl Draw {
                             .h(Type::Prose.line_px())
                             .flex()
                             .items_center()
-                            .child(super::text(
-                                Type::Small,
-                                colors().muted,
-                                format!("{} {name}", parse::COMMENT_MARK),
-                            ))
+                            .child(super::secondary_text(format!(
+                                "{} {name}",
+                                parse::COMMENT_MARK
+                            )))
                             .into_any_element(),
                     ),
                 ),

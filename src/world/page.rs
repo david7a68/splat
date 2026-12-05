@@ -72,11 +72,7 @@ impl design::results::Owner for PageSlot {
 
 impl design::results::Kept for PageKept {
     type Owner = PageSlot;
-    const ENDS: design::results::Ends = design::results::Ends {
-        owner_changed: design::results::OwnerChanged::Ends,
-        disk_changed: design::results::DiskChanged::Stays,
-        press: design::results::Press::Undo,
-    };
+    const ENDS: design::results::Ends = design::results::Ends::UNDO_UNTIL_OWNER_CHANGE;
     fn owner(&self) -> PageSlot {
         PageSlot
     }
@@ -99,11 +95,7 @@ impl design::results::Owner for MarkerSlot {
 
 impl design::results::Kept for MarkerCopied {
     type Owner = MarkerSlot;
-    const ENDS: design::results::Ends = design::results::Ends {
-        owner_changed: design::results::OwnerChanged::Ends,
-        disk_changed: design::results::DiskChanged::Stays,
-        press: design::results::Press::Nothing,
-    };
+    const ENDS: design::results::Ends = design::results::Ends::NOTICE_UNTIL_OWNER_CHANGE;
     fn owner(&self) -> MarkerSlot {
         MarkerSlot
     }
@@ -129,11 +121,7 @@ impl design::results::Owner for TickOwner {
 /// line.
 impl design::results::Kept for Tick {
     type Owner = TickOwner;
-    const ENDS: design::results::Ends = design::results::Ends {
-        owner_changed: design::results::OwnerChanged::Ends,
-        disk_changed: design::results::DiskChanged::Checked,
-        press: design::results::Press::Undo,
-    };
+    const ENDS: design::results::Ends = design::results::Ends::UNDO_WHILE_FILES_MATCH;
     fn owner(&self) -> TickOwner {
         TickOwner {
             campaign: self.campaign,

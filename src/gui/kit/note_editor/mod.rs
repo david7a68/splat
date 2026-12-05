@@ -257,14 +257,13 @@ impl NoteEditor {
         self
     }
 
-    /// The DM moved the caret: a key that moves it, or a press on the note (a drawn block, the
-    /// open block, below the note). Not typing, not a selection the draft's answer states, not a
-    /// program's caret. Told once per move, from the editor's one input path (`Note::dm`). The
-    /// same rule as `on_edit`.
-    pub fn on_move(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        self.on_move = Some(Rc::new(handler));
-        self
-    }
+    event_handler!(
+        /// The DM moved the caret: a key that moves it, or a press on the note (a drawn block, the
+        /// open block, below the note). Not typing, not a selection the draft's answer states, not a
+        /// program's caret. Told once per move, from the editor's one input path (`Note::dm`). The
+        /// same rule as `on_edit`.
+        on_move()
+    );
 
     /// The note these words are, so its links resolve from it.
     pub fn document(mut self, id: impl Into<Option<uuid::Uuid>>) -> Self {
@@ -433,11 +432,7 @@ impl RenderOnce for NoteEditor {
                         state.input(moves::Input::Press(moves::Press::End, event), window, cx);
                     });
                 })
-                .child(super::text(
-                    Type::Small,
-                    colors().muted,
-                    "Nothing written yet.",
-                ))
+                .child(super::secondary_text("Nothing written yet."))
                 .into_any_element()
         } else {
             document(

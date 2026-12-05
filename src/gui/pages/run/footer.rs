@@ -8,7 +8,7 @@ use gpui::{
     AnyElement, ClickEvent, Context, IntoElement, ParentElement, Styled, Window, div, prelude::*,
 };
 use splat_party::combat_sync::SyncState;
-use theme::{Density, Type, colors};
+use theme::Density;
 
 /// The words of Close run: while sync must settle first, `Close after sync`.
 fn close_word(run: &Run) -> &'static str {
@@ -191,20 +191,16 @@ pub(super) fn messages(run: &Run, setup: bool, cx: &mut Context<SplatRoot>) -> V
         "run-messages",
         &super::page_scope(),
         lines,
-        kit::on_edit(
-            cx,
-            |root, pressed: &kit::messages::Pressed<view::RunPress>| {
-                if let Some(press) = pressed.take()
-                    && let Some(run) = root.app.encounters.run_mut()
-                {
-                    let mut command = None;
-                    run.run_press(Some(press), &mut command);
-                    if let Some(command) = command {
-                        run.run_command(command);
-                    }
+        kit::messages::handler(cx, |root, press, _, cx| {
+            if let Some(run) = root.app.encounters.run_mut() {
+                let mut command = None;
+                run.run_press(Some(press), &mut command);
+                if let Some(command) = command {
+                    run.run_command(command);
                 }
-            },
-        ),
+            }
+            cx.notify();
+        }),
     )
 }
 
@@ -215,7 +211,6 @@ pub(super) fn close_dialog(
     _: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
-    let c = colors();
     let run = root.app.encounters.run()?;
     if !run.closing.is_open() {
         return None;
@@ -314,19 +309,11 @@ pub(super) fn close_dialog(
             keep(root);
             cx.notify();
         }))
-        .children(
-            words
-                .into_iter()
-                .map(|words| kit::text(Type::Body, c.text, words)),
-        )
+        .children(words.into_iter().map(kit::body_text))
         .when(any_recovery, |dialog| {
             dialog.child(kit::gap(theme::S)).child(recovery)
         })
-        .children(
-            block
-                .clone()
-                .map(|reason| kit::text(Type::Small, c.muted, reason)),
-        );
+        .children(block.clone().map(kit::secondary_text));
     if cannot_save || !lost.is_empty() {
         dialog = dialog.destructive(
             kit::Button::destructive("run-close-lose", "Close and lose changes")

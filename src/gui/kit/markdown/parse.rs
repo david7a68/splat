@@ -498,6 +498,21 @@ pub(crate) struct Inputs<'a> {
     pub sections: Option<Sections>,
 }
 
+impl Inputs<'_> {
+    /// Read prose without a link index or an image resolver.
+    pub(super) fn reader(source: Source) -> Self {
+        Self {
+            mode: Mode::Reader,
+            index: None,
+            from: None,
+            art: &|_| None,
+            managed: None,
+            sections: None,
+            source,
+        }
+    }
+}
+
 /// How a document of sections draws their headings (`Markdown::sections`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Sections {
@@ -2178,11 +2193,8 @@ mod tests {
             &Inputs {
                 mode,
                 index,
-                from: None,
                 art,
-                managed: None,
-                sections: None,
-                source: Source::Untracked,
+                ..Inputs::reader(Source::Untracked)
             },
         )
         .blocks
@@ -2192,19 +2204,11 @@ mod tests {
     fn tracked(source: &str, written: bool) -> PreparedBlocks {
         prepare(
             source,
-            &Inputs {
-                mode: Mode::Reader,
-                index: None,
-                from: None,
-                art: &|_| None,
-                managed: None,
-                sections: None,
-                source: if written {
-                    Source::Written
-                } else {
-                    Source::Tracked
-                },
-            },
+            &Inputs::reader(if written {
+                Source::Written
+            } else {
+                Source::Tracked
+            }),
         )
     }
 
@@ -2500,13 +2504,9 @@ mod tests {
         let mut prepared = prepare(
             markdown,
             &Inputs {
-                mode: Mode::Reader,
                 index: Some(&index),
-                from: None,
                 art: &|url| (url == "map.png").then(|| PathBuf::from("map.png")),
-                managed: None,
-                sections: None,
-                source: Source::Tracked,
+                ..Inputs::reader(Source::Tracked)
             },
         );
         let sources = prepared.source.unwrap();

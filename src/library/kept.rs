@@ -19,7 +19,7 @@ use crate::content_workspace::{ContentEdits, ManifestWrite};
 use crate::design::{
     self,
     outcome::{KeptLine, KeptOutcome, PaneFrame, Sentence},
-    results::{DiskChanged, Ends, Kept, Owner, OwnerChanged, Press, Ticket},
+    results::{Ends, Kept, Owner, Ticket},
 };
 use crate::persistence::Module;
 use std::path::PathBuf;
@@ -96,14 +96,10 @@ pub(super) struct KeptMark(KeptOwner);
 
 impl Kept for KeptMark {
     type Owner = KeptOwner;
-    const ENDS: Ends = Ends {
-        // Its data was taken or replaced (`take_*`, a newer `set_*`): the mark goes with it.
-        owner_changed: OwnerChanged::Ends,
-        // A reload keeps the mark; the kind's own check takes the data (`forget_changed_undos`).
-        disk_changed: DiskChanged::Stays,
-        // Its press is its Undo (a scope notice has none and is never pressed).
-        press: Press::Undo,
-    };
+    // Its data was taken or replaced (`take_*`, a newer `set_*`): the mark goes with it.
+    // A reload keeps the mark; the kind's own check takes the data (`forget_changed_undos`).
+    // Its press is its Undo (a scope notice has none and is never pressed).
+    const ENDS: Ends = Ends::UNDO_UNTIL_OWNER_CHANGE;
     fn owner(&self) -> KeptOwner {
         self.0.clone()
     }

@@ -111,7 +111,7 @@ impl Link {
         self
     }
 
-    click_handler!(on_click);
+    event_handler!(on_click(&gpui::ClickEvent));
 }
 
 impl RenderOnce for Link {

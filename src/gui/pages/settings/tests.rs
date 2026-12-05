@@ -26,13 +26,7 @@ fn after_the_account_steps(shell: &mut Shell) {
     shell.settle();
     shell.update_app(|app| app.settings.simulate(Account::Connected));
     // Combat sync starts once the party's sheet is read (on a thread).
-    for _ in 0..200 {
-        if shell.read_app(|app| app.party.combat.enabled) {
-            break;
-        }
-        shell.wait(std::time::Duration::from_millis(50));
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    shell.poll_until(200, |shell| shell.read_app(|app| app.party.combat.enabled));
     shell.update_app(|app| {
         app.settings.simulate(Account::NotConnected);
         app.settings.set_cookie("synthetic-not-a-real-cookie");
@@ -521,13 +515,7 @@ fn signed_in_remote_list_and_link() {
     if !shell.has_target("Add Salt Road from D&D Beyond") {
         shell.click("Add from D&D Beyond");
     }
-    for _ in 0..200 {
-        if shell.read_app(|app| app.dndbeyond.loaded()) {
-            break;
-        }
-        shell.wait(std::time::Duration::from_millis(50));
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    shell.poll_until(200, |shell| shell.read_app(|app| app.dndbeyond.loaded()));
     shell.settle();
     assert!(shell.has_target("Add Salt Road from D&D Beyond"));
     // The added campaign is listed, as Added, with no Add….
@@ -634,13 +622,7 @@ fn signed_in_remote_list_and_link() {
     if !shell.has_target("Add Salt Road from D&D Beyond") {
         shell.click("Add from D&D Beyond");
     }
-    for _ in 0..200 {
-        if shell.read_app(|app| app.dndbeyond.loaded()) {
-            break;
-        }
-        shell.wait(std::time::Duration::from_millis(50));
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    shell.poll_until(200, |shell| shell.read_app(|app| app.dndbeyond.loaded()));
     shell.settle();
     shell.click("Add Salt Road from D&D Beyond");
     let cancel = shell.expect_bounds("Cancel", "the import form's Cancel");
@@ -689,7 +671,7 @@ fn connect_from_the_add_form_comes_into_view() {
 fn campaign_copy_registered() {
     const NAME: &str = "Emberfall Again";
     let mut shell = settings("campaign-copy-registered", Seed::Campaign);
-    let active = shell.read_app(|app| app.campaigns.active_campaign().expect("a campaign"));
+    let active = shell.campaign();
     let copy = active.path.with_file_name("emberfall-copy");
     std::fs::create_dir_all(&copy).unwrap();
     std::fs::copy(active.path.join("Campaign.md"), copy.join("Campaign.md")).unwrap();

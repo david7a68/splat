@@ -2625,15 +2625,11 @@ mod tests {
                 body,
             )
             .expect("a fixture note");
-            Note {
-                entry: Some(Entry::parse(&path, &text).expect("it parses")),
-                path,
-                text: crate::design::memo::Revised::new(text),
-                error: None,
-                fault: None,
-                manifest_gone: false,
-                owner: Owner::Builtin,
-            }
+            Note::from_entry(
+                Entry::parse(&path, &text).expect("it parses"),
+                text,
+                Owner::Builtin,
+            )
         };
         let mut loaded = Loaded::fixture(vec![
             note("Fireball", "", "The spell.\n"),
@@ -3225,15 +3221,7 @@ mod tests {
                 .map(|name| {
                     let text = note_text(name, "rule", None);
                     let path = format!("{name}.md");
-                    Note {
-                        entry: Some(Entry::parse(&path, &text).unwrap()),
-                        path,
-                        text: crate::design::memo::Revised::new(text),
-                        error: None,
-                        fault: None,
-                        manifest_gone: false,
-                        owner: Owner::Builtin,
-                    }
+                    Note::from_entry(Entry::parse(&path, &text).unwrap(), text, Owner::Builtin)
                 })
                 .collect()
         };
@@ -3378,15 +3366,8 @@ mod tests {
         let owner = library.loaded.as_ref().unwrap().notes[0].owner.clone();
         let package = owner.id().unwrap();
         let text = note_text("First", "package", Some("first"));
-        library.loaded.as_mut().unwrap().notes.fixture_mut()[0] = Note {
-            path: "Package.md".into(),
-            entry: Some(Entry::parse("Package.md", &text).unwrap()),
-            text: crate::design::memo::Revised::new(text),
-            error: None,
-            fault: None,
-            manifest_gone: false,
-            owner,
-        };
+        library.loaded.as_mut().unwrap().notes.fixture_mut()[0] =
+            Note::from_entry(Entry::parse("Package.md", &text).unwrap(), text, owner);
         library.loaded.as_mut().unwrap().notes.fixture_mut()[1].owner =
             library.loaded.as_ref().unwrap().notes[0].owner.clone();
         library.loaded.as_mut().unwrap().fixture_changed();
@@ -4547,15 +4528,11 @@ mod tests {
         .map(|name| {
             let path = format!("definitions/{name}.md");
             let source = content::definitions::source_file(&path).unwrap();
-            Note {
-                entry: Some(Entry::parse(&path, source).unwrap()),
-                path,
-                text: crate::design::memo::Revised::new(source.into()),
-                error: None,
-                fault: None,
-                manifest_gone: false,
-                owner: Owner::Builtin,
-            }
+            Note::from_entry(
+                Entry::parse(&path, source).unwrap(),
+                source.into(),
+                Owner::Builtin,
+            )
         })
         .into_iter()
         .collect();
@@ -4794,15 +4771,11 @@ mod tests {
         // matches its name: `Make NPC note` waits for the draft, and the draft's reason is said
         // once, by the save row's slot, whatever the footer holds (here the heading warning).
         let text = note_text("Cinder Wolf", "creature", None);
-        let note = Note {
-            path: "Cinder Wolf.md".into(),
-            entry: Some(Entry::parse("Cinder Wolf.md", &text).unwrap()),
-            text: crate::design::memo::Revised::new(text.clone()),
-            error: None,
-            fault: None,
-            manifest_gone: false,
-            owner: Owner::Campaign(Campaign::local(Uuid::new_v4(), "Ashen Marches", "ashen")),
-        };
+        let note = Note::from_entry(
+            Entry::parse("Cinder Wolf.md", &text).unwrap(),
+            text.clone(),
+            Owner::Campaign(Campaign::local(Uuid::new_v4(), "Ashen Marches", "ashen")),
+        );
         let mut library = Library {
             loaded: Some(Loaded::fixture(vec![note])),
             ..Default::default()

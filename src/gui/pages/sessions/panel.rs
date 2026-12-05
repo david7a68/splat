@@ -3,7 +3,7 @@
 use super::footer;
 use crate::gui::{SplatRoot, kit, theme};
 use crate::sessions::page::gpui_facade::PanelState;
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, prelude::*};
+use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div};
 use std::rc::Rc;
 use theme::{M, S, Type, colors};
 
@@ -31,7 +31,7 @@ pub(super) fn render(
                 .flex_1()
                 .min_w_0()
                 .child(kit::text(Type::Section, c.text, title))
-                .children(date.map(|date| kit::text(Type::Small, c.muted, date))),
+                .children(date.map(kit::secondary_text)),
         )
         .child(
             kit::IconButton::new("notes-panel-close", crate::gui::icons::CLOSE, "Close notes")
@@ -43,8 +43,8 @@ pub(super) fn render(
         PanelState::NoSession => kit::Message::new(kit::Tone::Info, "No session yet.")
             .action(
                 kit::Button::primary("notes-panel-new", "New session").on_click(kit::clicked(cx, |root| {
-root.app.sessions.gv_start_new_session();
-})),
+                    root.app.sessions.gv_start_new_session();
+                })),
             )
             .into_any_element(),
         PanelState::NoCurrent => kit::Message::new(
@@ -84,16 +84,7 @@ root.app.sessions.gv_start_new_session();
         .children(status)
         .child(kit::rule().my(S))
         .child(div().flex_1().min_h_0().child(body))
-        .when(!footer.is_empty(), |panel| {
-            panel.child(
-                kit::v_flex()
-                    .gap(S)
-                    .pt(S)
-                    .border_t(theme::HAIRLINE_WIDTH)
-                    .border_color(c.hairline)
-                    .children(footer),
-            )
-        })
+        .children(footer::section(footer))
         .into_any_element();
     (panel, text)
 }

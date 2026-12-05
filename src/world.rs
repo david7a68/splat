@@ -2927,13 +2927,9 @@ enum ReaderResult {
 
 impl design::results::Kept for ReaderResult {
     type Owner = Slot;
-    const ENDS: design::results::Ends = design::results::Ends {
-        owner_changed: design::results::OwnerChanged::Ends,
-        // A reload keeps every result; a file rename's linking file that holds other bytes
-        // leaves its Undo (`Reader::check_disk`).
-        disk_changed: design::results::DiskChanged::Checked,
-        press: design::results::Press::Undo,
-    };
+    // A reload keeps every result; a file rename's linking file that holds other bytes
+    // leaves its Undo (`Reader::check_disk`).
+    const ENDS: design::results::Ends = design::results::Ends::UNDO_WHILE_FILES_MATCH;
     fn owner(&self) -> Slot {
         match self {
             Self::Change(_) => Slot::Change,

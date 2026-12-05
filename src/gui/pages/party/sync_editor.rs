@@ -110,7 +110,7 @@ pub(crate) fn panel(
             kit::h_flex()
                 .gap(S)
                 .child(kit::icon(icons::BUSY, Type::Body, c.connection.busy))
-                .child(kit::text(Type::Body, c.text, "Checking character…")),
+                .child(kit::body_text("Checking character…")),
         );
     }
     if let Some(error) = &sync.error {
@@ -134,7 +134,7 @@ pub(crate) fn panel(
                         host.with(root, CombatSync::check_now);
                     })),
             )
-            .children(state.map(|words| kit::text(Type::Body, c.text, words))),
+            .children(state.map(kit::body_text)),
     );
     column = column.child(conflicts(host, sync, None, true, cx));
     let Some(editor) = sync.editor() else {
@@ -146,9 +146,7 @@ pub(crate) fn panel(
                     .flex_wrap()
                     .items_center()
                     .max_w(READER_MEASURE)
-                    .child(kit::text(
-                        Type::Small,
-                        c.muted,
+                    .child(kit::secondary_text(
                         "If the first sheet read does not come, check the connection in ",
                     ))
                     .child(Link::new(host.id("settings"), "Settings").small().on_click(
@@ -158,7 +156,7 @@ pub(crate) fn panel(
                             root.show_page(crate::Page::Settings, cx);
                         }),
                     ))
-                    .child(kit::text(Type::Small, c.muted, ".")),
+                    .child(kit::secondary_text(".")),
             )
             .into_any_element();
     };
@@ -273,7 +271,7 @@ fn value_line(label: &'static str, value: String) -> Div {
             div()
                 .w(px(80.0))
                 .flex_none()
-                .child(kit::text(Type::Small, c.muted, label)),
+                .child(kit::secondary_text(label)),
         )
         .child(kit::text(Type::Strong, c.text, value))
 }
@@ -360,14 +358,13 @@ fn step_grid(
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
-    let c = colors();
     let well = well(window, steps.iter().map(|step| step.value));
     let labels = label_column(window, Type::Body, steps.iter().map(|s| s.label.clone()));
     let mut grid = kit::v_flex().gap(XS);
     for step in steps {
         grid = grid.child(grid_row(
             labels,
-            Some(kit::text(Type::Body, c.text, step.label.clone())),
+            Some(kit::body_text(step.label.clone())),
             stepper_and_note(host, step, well, writable, cx),
         ));
     }
@@ -382,7 +379,6 @@ fn life(
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
-    let c = colors();
     let steps = editor.life.iter().filter_map(|row| match row {
         Row::Step(step) => Some(step),
         _ => None,
@@ -410,7 +406,7 @@ fn life(
         grid = grid.child(match row {
             Row::Step(step) => grid_row(
                 labels,
-                Some(kit::text(Type::Body, c.text, step.label.clone())),
+                Some(kit::body_text(step.label.clone())),
                 stepper_and_note(host, step, well, writable, cx),
             ),
             Row::Help(words) => grid_row(labels, None, kit::help(*words)),
@@ -424,11 +420,7 @@ fn life(
                 } else {
                     check = check.blocked(Some(READ_ONLY));
                 }
-                grid_row(
-                    labels,
-                    Some(kit::text(Type::Body, c.text, "Inspiration")),
-                    check,
-                )
+                grid_row(labels, Some(kit::body_text("Inspiration")), check)
             }
         });
     }
@@ -446,7 +438,6 @@ fn rests(
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
-    let c = colors();
     let mut block = kit::v_flex()
         .gap(XS)
         .child(block_label("Rests and recovery"));
@@ -512,7 +503,7 @@ fn rests(
                 let class = hit.class;
                 grid = grid.child(grid_row(
                     labels,
-                    Some(kit::text(Type::Body, c.text, step.label.clone())),
+                    Some(kit::body_text(step.label.clone())),
                     kit::h_flex()
                         .gap(S)
                         .child(
@@ -533,7 +524,7 @@ fn rests(
             }
             block = block
                 .child(kit::heading(kit::Heading::Panel("Short rest"), true))
-                .child(kit::text(Type::Small, c.muted, "Hit dice to spend"))
+                .child(kit::secondary_text("Hit dice to spend"))
                 .child(grid);
             (
                 "Take short rest",
@@ -700,7 +691,7 @@ fn labelled(
 ) -> Div {
     grid_row(
         label_width,
-        Some(kit::text(Type::Small, colors().muted, step.label.clone())),
+        Some(kit::secondary_text(step.label.clone())),
         stepper_and_note(host, step, well, writable, cx),
     )
 }
@@ -714,7 +705,6 @@ fn named_block(
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
-    let c = colors();
     let steps = named.iter().flat_map(|n| n.steps.iter());
     let well = well(window, steps.clone().map(|step| step.value));
     let labels = label_column(window, Type::Small, steps.map(|step| step.label.clone()));
@@ -725,7 +715,7 @@ fn named_block(
             values = values.child(labelled(host, step, labels, well, writable, cx));
         }
         block = block
-            .child(kit::text(Type::Body, c.text, thing.name.clone()))
+            .child(kit::body_text(thing.name.clone()))
             .child(values)
             .child(kit::gap(XS));
     }

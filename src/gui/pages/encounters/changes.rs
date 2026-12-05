@@ -20,7 +20,7 @@ fn label(words: &'static str) -> Div {
     div()
         .w(LABEL_WIDTH)
         .flex_none()
-        .child(kit::text(Type::Small, colors().muted, words))
+        .child(kit::secondary_text(words))
 }
 
 /// A handler that sends one edit of this form.
@@ -270,7 +270,7 @@ fn change_row(of: &ChangesOf, key: &str, row: &ChangeRowView, cx: &mut Context<S
                 c.result.error,
                 format!("{} {preview}", icons::ERROR),
             ),
-            None => kit::text(Type::Small, c.muted, preview.clone()),
+            None => kit::secondary_text(preview.clone()),
         });
     }
     let mut block = kit::v_flex().gap(XS).child(line);
@@ -294,7 +294,6 @@ fn conditions_block(
     conditions: &[String],
     cx: &mut Context<SplatRoot>,
 ) -> Div {
-    let c = colors();
     let same = splat_content::content::overrides::same_condition;
     let mut grid = kit::flex_row().flex_wrap().gap(XS).max_w(FORM_WIDTH);
     for (_, name) in splat_party::combat_sync::CONDITIONS.iter() {
@@ -332,11 +331,12 @@ fn conditions_block(
                 .gap(S)
                 .max_w(FORM_WIDTH)
                 .min_h(Density::Read.control())
-                .child(div().flex_1().min_w_0().child(kit::text(
-                    Type::Body,
-                    c.text,
-                    custom.clone(),
-                )))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(kit::body_text(custom.clone())),
+                )
                 .child(super::common::row_menu(
                     ElementId::Name(format!("changes-effect:{custom}:{key}").into()),
                     custom,
@@ -420,7 +420,6 @@ pub(super) fn replacement(
     on_use: impl Fn(&mut SplatRoot, uuid::Uuid, bool) + Clone + 'static,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
-    let c = colors();
     let (query, all) = root
         .pages
         .encounters
@@ -478,7 +477,7 @@ pub(super) fn replacement(
                     kit::v_flex()
                         .flex_1()
                         .min_w_0()
-                        .child(kit::text(Type::Body, c.text, row.name.clone()))
+                        .child(kit::body_text(row.name.clone()))
                         .child(
                             kit::flex_row()
                                 .ty_small_muted()

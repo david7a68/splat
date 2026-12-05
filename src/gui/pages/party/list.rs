@@ -212,15 +212,15 @@ fn row(data: RowData, wide: bool, cx: &mut Context<SplatRoot>) -> AnyElement {
     let mut detail = kit::h_flex()
         .flex_none()
         .whitespace_nowrap()
-        .child(kit::text(Type::Small, c.muted, summary));
+        .child(kit::secondary_text(summary));
     if guest {
         detail = detail
-            .child(kit::text(Type::Small, c.muted, " · "))
+            .child(kit::secondary_text(" · "))
             .child(status(kit::Status::new(icons::PARTY, "Guest", c.muted)));
     }
     if local_edits {
         detail = detail
-            .child(kit::text(Type::Small, c.muted, " · "))
+            .child(kit::secondary_text(" · "))
             .child(status(kit::Status::new(
                 icons::DRAFT,
                 "Local edits",
@@ -230,7 +230,7 @@ fn row(data: RowData, wide: bool, cx: &mut Context<SplatRoot>) -> AnyElement {
     match crate::design::hp_state(hp, max_hp) {
         crate::design::HpState::Bloodied => {
             detail = detail
-                .child(kit::text(Type::Small, c.muted, " · "))
+                .child(kit::secondary_text(" · "))
                 .child(status(kit::Status::new(
                     icons::BLOODIED,
                     "Bloodied",
@@ -324,7 +324,7 @@ fn row(data: RowData, wide: bool, cx: &mut Context<SplatRoot>) -> AnyElement {
                 )
                 .child(detail)
                 .when_some((!wide).then_some(compared), |column, compared| {
-                    column.child(kit::text(Type::Small, c.muted, compared))
+                    column.child(kit::secondary_text(compared))
                 }),
         )
         .child(numbers([hp_cell]).ml(-S));

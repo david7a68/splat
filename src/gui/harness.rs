@@ -50,6 +50,88 @@ pub(crate) enum MouseInput {
     Up,
 }
 
+impl MouseInput {
+    pub(crate) fn event(
+        self,
+        at: Point<Pixels>,
+        modifiers: Modifiers,
+        button: MouseButton,
+    ) -> PlatformInput {
+        match self {
+            Self::Down => pointer::down(at, button, modifiers, 1),
+            Self::Move => pointer::moved(at, Some(button), modifiers),
+            Self::Exit => PlatformInput::MouseExited(gpui::MouseExitEvent {
+                position: at,
+                pressed_button: Some(button),
+                modifiers,
+            }),
+            Self::Up => pointer::up(at, button, modifiers, 1),
+        }
+    }
+}
+
+/// Raw pointer events for tests that choose when to dispatch and draw each frame.
+pub(crate) mod pointer {
+    use super::*;
+
+    pub(crate) fn down(
+        position: Point<Pixels>,
+        button: MouseButton,
+        modifiers: Modifiers,
+        click_count: usize,
+    ) -> PlatformInput {
+        PlatformInput::MouseDown(MouseDownEvent {
+            button,
+            position,
+            modifiers,
+            click_count,
+            first_mouse: false,
+        })
+    }
+
+    pub(crate) fn up(
+        position: Point<Pixels>,
+        button: MouseButton,
+        modifiers: Modifiers,
+        click_count: usize,
+    ) -> PlatformInput {
+        PlatformInput::MouseUp(MouseUpEvent {
+            button,
+            position,
+            modifiers,
+            click_count,
+        })
+    }
+
+    pub(crate) fn click(
+        position: Point<Pixels>,
+        button: MouseButton,
+        modifiers: Modifiers,
+        count: usize,
+    ) -> [PlatformInput; 2] {
+        [
+            down(position, button, modifiers, count),
+            up(position, button, modifiers, count),
+        ]
+    }
+
+    pub(crate) fn moved(
+        position: Point<Pixels>,
+        pressed_button: Option<MouseButton>,
+        modifiers: Modifiers,
+    ) -> PlatformInput {
+        PlatformInput::MouseMove(MouseMoveEvent {
+            position,
+            pressed_button,
+            modifiers,
+        })
+    }
+
+    pub(crate) fn hover(position: Point<Pixels>) -> PlatformInput {
+        moved(position, None, Modifiers::default())
+    }
+}
+
 /// The app in a headless window.
 pub(crate) struct Shell {
     cx: HeadlessAppContext,
@@ -386,14 +468,7 @@ impl Shell {
         took: impl Fn(&SplatRoot) -> bool,
         check: impl FnOnce(&mut Self),
     ) {
-        let folder = self.read(|root| {
-            root.app
-                .campaigns
-                .active_campaign()
-                .expect("a campaign is open")
-                .path
-                .clone()
-        });
+        let folder = self.campaign().path;
         assert!(
             !self.read(&took),
             "the app does not hold the new bytes of {name} before they are written"
@@ -417,6 +492,22 @@ impl Shell {
             self.read(&took),
             "the app read the new bytes of {name} through its own check of the files"
         );
+    }
+
+    /// Poll a background job. Advance the UI clock, then give the worker real time to run.
+    pub(crate) fn poll_until(
+        &mut self,
+        attempts: usize,
+        mut ready: impl FnMut(&mut Self) -> bool,
+    ) -> bool {
+        for _ in 0..attempts {
+            if ready(self) {
+                return true;
+            }
+            self.wait(Duration::from_millis(50));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        false
     }
 
     /// Let `time` pass (timers, the background poll), then settle.
@@ -460,6 +551,50 @@ impl Shell {
         self.read(|root| read(&root.app))
     }
 
+    /// The campaign the fixture has open.
+    pub(crate) fn campaign(&mut self) -> crate::persistence::Campaign {
+        self.read_app(|app| app.campaigns.active_campaign().expect("a campaign is open"))
+    }
+
+    pub(crate) fn read_run<R>(&mut self, read: impl FnOnce(&crate::encounter_run::Run) -> R) -> R {
+        self.read_app(|app| read(app.encounters.run().expect("an open run")))
+    }
+
+    pub(crate) fn lookup_entry_name(&mut self) -> Option<String> {
+        self.read_app(|app| {
+            let crate::lookup::panel_view::Showing::Entry(at) = app.lookup.showing() else {
+                return None;
+            };
+            app.lookup
+                .index()?
+                .items
+                .get(at)
+                .map(|item| item.entry.name.clone())
+        })
+    }
+
+    pub(crate) fn wait_for_campaign_content(&mut self) {
+        self.poll_until(200, |shell| {
+            shell.read_app(|app| !app.campaign_content.loading())
+        });
+        self.settle();
+    }
+
+    pub(crate) fn target_starting(&mut self, prefix: &str) -> String {
+        self.settle();
+        kit::probe::first_name(|name| name.starts_with(prefix)).unwrap_or_else(|| {
+            panic!(
+                "no target starts with {prefix:?}. Targets: {:?}",
+                kit::probe::names()
+            )
+        })
+    }
+
+    pub(crate) fn click_starting(&mut self, prefix: &str) {
+        let name = self.target_starting(prefix);
+        self.click(&name);
+    }
+
     pub(crate) fn update_app<R>(&mut self, update: impl FnOnce(&mut crate::Splat) -> R) -> R {
         self.update(|root, _, _| update(&mut root.app))
     }
@@ -489,6 +624,17 @@ impl Shell {
         kit::probe::texts()
     }
 
+    pub(crate) fn text_bounds(&mut self, matches: impl Fn(&str) -> bool) -> Option<Bounds<Pixels>> {
+        self.texts()
+            .into_iter()
+            .find(|(text, _)| matches(text))
+            .map(|(_, bounds)| bounds)
+    }
+
+    pub(crate) fn visible_words(&mut self) -> impl Iterator<Item = String> + use<> {
+        self.texts().into_iter().map(|(words, _)| words)
+    }
+
     /// Whether a whole text part shows these words.
     pub(crate) fn shows_text(&mut self, words: &str) -> bool {
         self.has_text(|text| text == words)
@@ -496,7 +642,7 @@ impl Shell {
 
     /// Whether any visible text part matches the predicate.
     pub(crate) fn has_text(&mut self, matches: impl Fn(&str) -> bool) -> bool {
-        self.texts().iter().any(|(text, _)| matches(text))
+        self.visible_words().any(|word| matches(&word))
     }
 
     pub(crate) fn show_preview(&mut self, preview: super::pages::reader::Preview) {
@@ -627,21 +773,7 @@ impl Shell {
     /// is no window left to draw.
     pub(crate) fn click_to_close(&mut self, name: &str) -> bool {
         let at = self.scroll_into_view(name);
-        for input in [
-            PlatformInput::MouseDown(MouseDownEvent {
-                button: MouseButton::Left,
-                position: at,
-                modifiers: Modifiers::default(),
-                click_count: 1,
-                first_mouse: false,
-            }),
-            PlatformInput::MouseUp(MouseUpEvent {
-                button: MouseButton::Left,
-                position: at,
-                modifiers: Modifiers::default(),
-                click_count: 1,
-            }),
-        ] {
+        for input in pointer::click(at, MouseButton::Left, Modifiers::default(), 1) {
             let _ = self.cx.update_window(self.window, |_, window, cx| {
                 window.dispatch_event(input, cx);
             });
@@ -683,21 +815,7 @@ impl Shell {
         button: MouseButton,
         modifiers: Modifiers,
     ) {
-        for input in [
-            PlatformInput::MouseDown(MouseDownEvent {
-                button,
-                position,
-                modifiers,
-                click_count: 1,
-                first_mouse: false,
-            }),
-            PlatformInput::MouseUp(MouseUpEvent {
-                button,
-                position,
-                modifiers,
-                click_count: 1,
-            }),
-        ] {
+        for input in pointer::click(position, button, modifiers, 1) {
             self.dispatch(input);
             self.cx.run_until_parked();
         }
@@ -762,53 +880,14 @@ impl Shell {
     /// (`MouseInput::Down`), the pointer moves to `at` with it held (`Move`), leaves the window
     /// (`Exit`), or the button comes up at `at` (`Up`). A test splits a click this way to change things between its parts.
     pub(crate) fn mouse(&mut self, part: MouseInput, at: Point<Pixels>, modifiers: Modifiers) {
-        let input = match part {
-            MouseInput::Down => PlatformInput::MouseDown(MouseDownEvent {
-                button: MouseButton::Left,
-                position: at,
-                modifiers,
-                click_count: 1,
-                first_mouse: false,
-            }),
-            MouseInput::Move => PlatformInput::MouseMove(MouseMoveEvent {
-                position: at,
-                pressed_button: Some(MouseButton::Left),
-                modifiers,
-            }),
-            MouseInput::Exit => PlatformInput::MouseExited(gpui::MouseExitEvent {
-                position: at,
-                pressed_button: Some(MouseButton::Left),
-                modifiers,
-            }),
-            MouseInput::Up => PlatformInput::MouseUp(MouseUpEvent {
-                button: MouseButton::Left,
-                position: at,
-                modifiers,
-                click_count: 1,
-            }),
-        };
-        self.dispatch(input);
+        self.dispatch(part.event(at, modifiers, MouseButton::Left));
         self.settle();
     }
 
     /// The `count`th press of a quick series (a double press is 2) at `at`: the button goes down
     /// and up with that click count, then settle.
     pub(crate) fn click_at_count(&mut self, at: Point<Pixels>, count: usize) {
-        for input in [
-            PlatformInput::MouseDown(MouseDownEvent {
-                button: MouseButton::Left,
-                position: at,
-                modifiers: Modifiers::default(),
-                click_count: count,
-                first_mouse: false,
-            }),
-            PlatformInput::MouseUp(MouseUpEvent {
-                button: MouseButton::Left,
-                position: at,
-                modifiers: Modifiers::default(),
-                click_count: count,
-            }),
-        ] {
+        for input in pointer::click(at, MouseButton::Left, Modifiers::default(), count) {
             self.dispatch(input);
         }
         self.settle();
@@ -818,21 +897,7 @@ impl Shell {
     /// view first as `click` does, then settle: a right-click that opens a row's menu.
     pub(crate) fn right_click(&mut self, name: &str) {
         let at = self.scroll_into_view(name);
-        for input in [
-            PlatformInput::MouseDown(MouseDownEvent {
-                button: MouseButton::Right,
-                position: at,
-                modifiers: Modifiers::default(),
-                click_count: 1,
-                first_mouse: false,
-            }),
-            PlatformInput::MouseUp(MouseUpEvent {
-                button: MouseButton::Right,
-                position: at,
-                modifiers: Modifiers::default(),
-                click_count: 1,
-            }),
-        ] {
+        for input in pointer::click(at, MouseButton::Right, Modifiers::default(), 1) {
             self.dispatch(input);
             self.settle();
         }
@@ -851,50 +916,12 @@ impl Shell {
             .unwrap_or_else(|| panic!("No target named {name:?}"))
             .center();
         let moved = point(from.x + px(40.0), from.y + px(40.0));
-        let mut started = false;
-        for (input, check) in [
-            (
-                PlatformInput::MouseDown(MouseDownEvent {
-                    button: MouseButton::Left,
-                    position: from,
-                    modifiers: Modifiers::default(),
-                    click_count: 1,
-                    first_mouse: false,
-                }),
-                false,
-            ),
-            (
-                PlatformInput::MouseMove(MouseMoveEvent {
-                    position: moved,
-                    pressed_button: Some(MouseButton::Left),
-                    modifiers: Modifiers::default(),
-                }),
-                true,
-            ),
-            (
-                PlatformInput::MouseMove(MouseMoveEvent {
-                    position: from,
-                    pressed_button: Some(MouseButton::Left),
-                    modifiers: Modifiers::default(),
-                }),
-                false,
-            ),
-            (
-                PlatformInput::MouseUp(MouseUpEvent {
-                    button: MouseButton::Left,
-                    position: from,
-                    modifiers: Modifiers::default(),
-                    click_count: 1,
-                }),
-                false,
-            ),
-        ] {
-            self.dispatch(input);
-            self.settle();
-            if check {
-                started = self.cx.update(|cx| cx.has_active_drag());
-            }
-        }
+        let modifiers = Modifiers::default();
+        self.mouse(MouseInput::Down, from, modifiers);
+        self.mouse(MouseInput::Move, moved, modifiers);
+        let started = self.cx.update(|cx| cx.has_active_drag());
+        self.mouse(MouseInput::Move, from, modifiers);
+        self.mouse(MouseInput::Up, from, modifiers);
         started
     }
 

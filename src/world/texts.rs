@@ -385,11 +385,7 @@ impl Texts {
         let Some(text) = store.find(campaign, id) else {
             return false;
         };
-        let stepped = if back {
-            text.draft.body.undo()
-        } else {
-            text.draft.body.redo()
-        };
+        let stepped = text.draft.body.step(back);
         if stepped.is_none() {
             return false;
         }

@@ -332,7 +332,6 @@ pub(crate) fn render_reader(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let c = theme::colors();
     let id = item.entry.id;
     super::super::trackers::history::reader_shows(root, host, id);
     ask_link_heading(root, host, id);
@@ -348,9 +347,7 @@ pub(crate) fn render_reader(
     let mut column = kit::v_flex().w_full().pb(theme::L);
     // A link to several notes waits for the DM's choice, above the text.
     if !reader.link_choices().is_empty() {
-        column = column.child(kit::text(
-            theme::Type::Small,
-            c.muted,
+        column = column.child(kit::secondary_text(
             "This link matches more than one note. Choose one.",
         ));
         for &position in reader.link_choices() {
@@ -404,11 +401,11 @@ pub(crate) fn render_reader(
         column = column.child(duplicate_values(host, item, index, cx));
     }
     if (item.entry.kind == "world" || item.is_world_note()) && !facts.has_prose && !writable {
-        column = column.child(div().pt(theme::L).child(kit::text(
-            theme::Type::Small,
-            c.muted,
-            "Nothing written yet.",
-        )));
+        column = column.child(
+            div()
+                .pt(theme::L)
+                .child(kit::secondary_text("Nothing written yet.")),
+        );
         empty_value_block = false;
     }
     // The note by its place in the shared index this frame reads (one load: one generation).
@@ -867,7 +864,6 @@ fn log_field(
     campaign: &Campaign,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
-    let c = theme::colors();
     let reader = &mut host.reader(root);
     let view = reader.log_view(item, index, campaign)?;
     let (campaign_id, id) = (campaign.id, item.entry.id);
@@ -920,7 +916,7 @@ fn log_field(
             .pt(theme::S)
             .max_w(theme::READER_MEASURE)
             .when_some(view.stamp, |line, stamp| {
-                line.child(kit::text(theme::Type::Small, c.muted, stamp))
+                line.child(kit::secondary_text(stamp))
             })
             .child(
                 div()
@@ -943,7 +939,6 @@ fn faults(
     campaign: &Campaign,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let c = theme::colors();
     let id = item.entry.id;
     let mut column = kit::v_flex().gap(theme::S).max_w(theme::READER_MEASURE);
     if let Some(line) = &facts.file_line {
@@ -958,7 +953,7 @@ fn faults(
                 .gap_x(theme::S)
                 .pt(theme::XS)
                 .child(
-                    kit::text(theme::Type::Small, c.muted, line.path.clone())
+                    kit::secondary_text(line.path.clone())
                         .when(!line.shared_name, |words| words.truncate()),
                 )
                 .when(line.editor, |links| {
@@ -1146,15 +1141,11 @@ fn values(
                 )
                 .into_any_element(),
             ValueShown::Missing(name) => missing(&name).into_any_element(),
-            ValueShown::NotSet => {
-                kit::text(theme::Type::Small, c.muted, "not set").into_any_element()
-            }
+            ValueShown::NotSet => kit::secondary_text("not set").into_any_element(),
             ValueShown::NotRead => {
                 kit::text(theme::Type::Small, c.result.warning, "not read").into_any_element()
             }
-            ValueShown::Words(words) => {
-                kit::text(theme::Type::Body, c.text, words).into_any_element()
-            }
+            ValueShown::Words(words) => kit::body_text(words).into_any_element(),
             ValueShown::Groups(groups) => kit::flex_row()
                 .flex_wrap()
                 .items_center()
@@ -1239,14 +1230,14 @@ fn value_row(
     width: gpui::Pixels,
     change: Option<AnyElement>,
 ) -> impl IntoElement {
-    let c = theme::colors();
     kit::h_flex()
         .min_h(theme::Density::Scan.row())
-        .child(div().w(px(LABEL_COLUMN)).flex_none().child(kit::text(
-            theme::Type::Small,
-            c.muted,
-            label.to_owned(),
-        )))
+        .child(
+            div()
+                .w(px(LABEL_COLUMN))
+                .flex_none()
+                .child(kit::secondary_text(label.to_owned())),
+        )
         .child(div().flex_none().w(width).child(value))
         .when_some(change, |row, change| {
             row.child(div().pl(theme::L).child(change))
@@ -1262,14 +1253,11 @@ fn place_chooser(
     width: gpui::Pixels,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let c = theme::colors();
     let id = item.entry.id;
     let mut column = kit::v_flex()
         .gap(theme::XS)
         .pl(px(LABEL_COLUMN))
-        .child(kit::text(
-            theme::Type::Small,
-            c.muted,
+        .child(kit::secondary_text(
             "This link matches more than one note. Choose one.",
         ));
     for at in crate::world::model::place_choices(index, id) {
@@ -1445,7 +1433,7 @@ pub(super) fn picker(
                         .on_click(pick(cx, PickAct::CreateLocation)),
                     )
                     .when_some(reason, |line, reason| {
-                        line.child(kit::text(theme::Type::Small, theme::colors().muted, reason))
+                        line.child(kit::secondary_text(reason))
                     }),
             ),
         );
@@ -1558,8 +1546,8 @@ fn join_form(
             form = form.child(
                 kit::h_flex()
                     .gap(theme::S)
-                    .child(kit::text(theme::Type::Small, c.muted, "Stat block"))
-                    .child(kit::text(theme::Type::Body, c.text, name))
+                    .child(kit::secondary_text("Stat block"))
+                    .child(kit::body_text(name))
                     .child(
                         kit::Button::quiet(host.id("world-join-change"), "Change")
                             .density(theme::Density::Read)
@@ -1665,7 +1653,6 @@ fn duplicate_values(
     index: &ContentIndex,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let c = theme::colors();
     let id = item.entry.id;
     let mut column = kit::v_flex();
     for (label, name, target) in crate::world::Reader::duplicate_rows(item, index) {
@@ -1674,9 +1661,7 @@ fn duplicate_values(
                 .wrap()
                 .on_click(on_item(cx, host, id, go(index.items[at].entry.id)))
                 .into_any_element(),
-            None if label == "Status" => {
-                kit::text(theme::Type::Body, c.text, name).into_any_element()
-            }
+            None if label == "Status" => kit::body_text(name).into_any_element(),
             None => missing(&name).into_any_element(),
         };
         column = column.child(value_row(label, value, VALUE_COLUMN, None));
@@ -1915,7 +1900,7 @@ fn related(
                     .on_click(on_item(cx, host, id, go(index.items[at].entry.id))),
             )
             .when(!page.detail.is_empty(), |row| {
-                row.child(kit::text(theme::Type::Small, c.muted, page.detail))
+                row.child(kit::secondary_text(page.detail))
             })
     };
     if !facts.here.is_empty() {
@@ -1947,11 +1932,7 @@ fn related(
                             .w(px(120.0))
                             .flex_none()
                             .pt(theme::XS)
-                            .child(kit::text(
-                                theme::Type::Small,
-                                c.muted,
-                                date.unwrap_or_default(),
-                            )),
+                            .child(kit::secondary_text(date.unwrap_or_default())),
                     )
                     .child(page_row(cx, page)),
             );
@@ -1999,11 +1980,11 @@ fn related(
                 );
             }
             if more > 0 {
-                section = section.child(kit::text(
-                    theme::Type::Small,
-                    c.muted,
-                    crate::design::count(more, "more line", "more lines"),
-                ));
+                section = section.child(kit::secondary_text(crate::design::count(
+                    more,
+                    "more line",
+                    "more lines",
+                )));
             }
         }
         column = column.child(section.default_open(group.open));
@@ -2013,7 +1994,7 @@ fn related(
             .flex_wrap()
             .items_center()
             .gap_x(theme::S)
-            .child(kit::text(theme::Type::Small, c.muted, "Also linked from"));
+            .child(kit::secondary_text("Also linked from"));
         for (source, name) in facts.also {
             line = line.child(
                 kit::Link::new(host.id(("world-also", source)), name)
@@ -2132,13 +2113,9 @@ mod both_readers {
     #[test]
     fn no_id_is_in_both_readers() {
         let mut shell = Shell::new("world-lookup-ids", Seed::Campaign);
-        for _ in 0..300 {
-            if shell.read_app(|app| app.lookup.index().is_some()) {
-                break;
-            }
-            shell.wait(std::time::Duration::from_millis(50));
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
+        shell.poll_until(300, |shell| {
+            shell.read_app(|app| app.lookup.index().is_some())
+        });
         let rook = world_entry(&mut shell, "NPCs/Rook Ambry.md", "Rook Ambry", "npc", "");
         reload(&mut shell, rook);
         shell.update(|root, _, cx| root.show_page(crate::Page::World, cx));

@@ -253,11 +253,7 @@ fn row(flat: &Flat, at: usize, entity: &WeakEntity<SplatRoot>, cx: &mut App) -> 
                         theme::Type::Small,
                         c.muted,
                     ))
-                    .child(kit::text(
-                        theme::Type::Small,
-                        c.muted,
-                        format!("{words}  {count}"),
-                    ))
+                    .child(kit::secondary_text(format!("{words}  {count}")))
                     .into_any_element()
             } else {
                 kit::group_heading(title, *count, false)
@@ -355,7 +351,7 @@ fn marked_line(detail: &str) -> impl IntoElement {
         .when_some(mark, |line, mark| {
             line.child(kit::icon(mark, theme::Type::Small, c.result.warning))
         })
-        .child(kit::text(theme::Type::Small, c.muted, words).truncate())
+        .child(kit::secondary_text(words).truncate())
 }
 
 /// A note that cannot be read: its path whole (it wraps), and under it the error mark and its
@@ -400,11 +396,7 @@ fn broken_row(
                                 .items_start()
                                 .gap(theme::XS)
                                 .child(kit::icon(icons::ERROR, theme::Type::Small, c.result.error))
-                                .child(
-                                    kit::text(theme::Type::Small, c.muted, cause.to_owned())
-                                        .flex_1()
-                                        .min_w_0(),
-                                ),
+                                .child(kit::secondary_text(cause.to_owned()).flex_1().min_w_0()),
                         ),
                 ),
         )

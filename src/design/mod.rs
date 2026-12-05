@@ -29,5 +29,6 @@ pub use layout::{
 };
 pub use results::Results;
 pub use save_row::DraftState;
+pub use splat_campaign::and_list;
 pub use status::StatusKind;
 pub use tokens::*;

@@ -184,16 +184,12 @@ fn head(view: &GroupView, column: gpui::Pixels, focus: bool, cx: &mut Context<Sp
             page.group_head_act(ctx, active, campaigns.modules(), HeadAct::Back);
         }),
     );
-    let save = if view.save_primary {
-        kit::Button::primary("group-save", "Save group")
-    } else {
-        kit::Button::secondary("group-save", "Save group")
-    }
-    .blocked(view.save_blocked.clone())
-    .key("Ctrl+S")
-    .on_click(on_page(cx, |page, ctx, active, campaigns| {
-        page.group_head_act(ctx, active, campaigns.modules(), HeadAct::Save);
-    }));
+    let save = kit::Button::primary_when(view.save_primary, "group-save", "Save group")
+        .blocked(view.save_blocked.clone())
+        .key("Ctrl+S")
+        .on_click(on_page(cx, |page, ctx, active, campaigns| {
+            page.group_head_act(ctx, active, campaigns.modules(), HeadAct::Save);
+        }));
     let name = super::editor::head_name(column).child(
         kit::TextField::new(
             ElementId::Name(format!("group-name:{}", view.id).into()),
@@ -248,7 +244,6 @@ pub(super) fn fields(
     view: &GroupFields,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
-    let c = colors();
     let key = format!("{at:?}:{}", view.id);
     let label = |words: &'static str| div().w(px(80.0)).flex_none().child(reason(words));
     let side = kit::h_flex()
@@ -292,11 +287,7 @@ pub(super) fn fields(
     );
     let mut heading = kit::label("Members", view.count);
     if !view.heading.is_empty() {
-        heading = heading.child(kit::text(
-            Type::Small,
-            c.muted,
-            format!("· {}", view.heading),
-        ));
+        heading = heading.child(kit::secondary_text(format!("· {}", view.heading)));
     }
     let mut column = kit::v_flex()
         .gap(XS)
@@ -423,7 +414,7 @@ fn member_row(
     let count = member.count;
     let mut detail = kit::flex_row().flex_wrap().items_baseline().gap(XS);
     if !member.detail.is_empty() {
-        detail = detail.child(kit::text(Type::Small, c.muted, member.detail.clone()));
+        detail = detail.child(kit::secondary_text(member.detail.clone()));
     }
     if member.hp_missing && !member.detail.contains("HP not set") {
         detail = detail.child(kit::status(&kit::Status::new(
@@ -434,7 +425,7 @@ fn member_row(
     }
     if let Some(word) = &member.change_word {
         if !member.detail.is_empty() {
-            detail = detail.child(kit::text(Type::Small, c.muted, "·"));
+            detail = detail.child(kit::secondary_text("·"));
         }
         detail = detail
             .child(kit::icon(icons::CHANGED, Type::Small, c.muted))

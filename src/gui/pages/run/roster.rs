@@ -1802,7 +1802,6 @@ fn row_menu(
     if !kit::menu::is_open(id, cx) {
         return None;
     }
-    let c = colors();
     // Each choice is known by the row's key and its words; the kit closes the menu as it acts.
     let choice = |at: String, words: String, choice: RowChoice, cx: &mut Context<SplatRoot>| {
         let act = on_run(cx, move |run| run.row_choice(index, choice.clone()));
@@ -1815,7 +1814,7 @@ fn row_menu(
                 .px(theme::S)
                 .py(theme::XS)
                 .max_w(px(320.0))
-                .child(kit::text(Type::Body, c.text, asking.question.clone())),
+                .child(kit::body_text(asking.question.clone())),
         );
         for (at, (words, _)) in asking.choices.iter().enumerate() {
             menu = menu.item(choice(

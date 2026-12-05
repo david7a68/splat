@@ -6,7 +6,7 @@
 //! ```ignore
 //! kit::Section::new("cookie-help", "How to get your sign-in cookie", state.cookie_help)
 //!     .on_toggle(cx.listener(|root, open: &bool, _, cx| { root.pages.settings.cookie_help = *open; cx.notify() }))
-//!     .child(kit::text(Type::Body, c.text, "1. Sign in…"))
+//!     .child(kit::body_text("1. Sign in…"))
 //! ```
 use super::{button::element_name, target};
 use crate::gui::icons;
@@ -59,11 +59,10 @@ impl Section {
         self
     }
 
-    /// The DM opened (`true`) or closed it.
-    pub fn on_toggle(mut self, handler: impl Fn(&bool, &mut Window, &mut App) + 'static) -> Self {
-        self.on_toggle = Some(Rc::new(handler));
-        self
-    }
+    event_handler!(
+        /// The DM opened (`true`) or closed it.
+        on_toggle(&bool)
+    );
 }
 
 impl ParentElement for Section {

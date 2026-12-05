@@ -104,11 +104,10 @@ impl FilterBar {
         child(id, "menu")
     }
 
-    /// The DM changed the filter: the handler gets the whole new filter.
-    pub fn on_change(mut self, handler: impl Fn(&Filter, &mut Window, &mut App) + 'static) -> Self {
-        self.on_change = Some(Rc::new(handler));
-        self
-    }
+    event_handler!(
+        /// The DM changed the filter: the handler gets the whole new filter.
+        on_change(&Filter)
+    );
 }
 
 fn child(id: &ElementId, name: impl Into<SharedString>) -> ElementId {
@@ -242,11 +241,7 @@ fn menu(
     if !choices.keys().any(|facet| facts.contains(facet)) {
         return div()
             .p(S)
-            .child(super::text(
-                Type::Small,
-                c.muted,
-                format!("No {entries} to filter."),
-            ))
+            .child(super::secondary_text(format!("No {entries} to filter.")))
             .into_any_element();
     }
     // The open facts, in the order they opened.
@@ -428,7 +423,6 @@ fn challenge(
     values: &[(String, usize)],
     on_change: &Option<OnChange>,
 ) -> gpui::Div {
-    let c = colors();
     let mut block = v_flex().gap(XS);
     for (title, high) in [("Lowest", false), ("Highest", true)] {
         let bound = if high {
@@ -451,9 +445,7 @@ fn challenge(
                     })),
             );
         }
-        block = block
-            .child(super::text(Type::Small, c.muted, title))
-            .child(row);
+        block = block.child(super::secondary_text(title)).child(row);
     }
     block
 }

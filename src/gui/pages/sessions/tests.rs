@@ -25,11 +25,6 @@ fn wait_for_fights(shell: &mut Shell) {
     );
 }
 
-/// A capture (`Shell::capture` saves the note, the template and the Timeline first).
-pub(crate) fn capture(shell: &mut Shell, name: &str) -> std::path::PathBuf {
-    shell.capture(name)
-}
-
 /// A session made through the form.
 fn new_session(shell: &mut Shell, title: &str) {
     shell.click("New session");
@@ -112,19 +107,19 @@ fn session_notes_main_states() {
     shell.click("Session");
     // The campaign's paused run shows in the rail once its encounters are read.
     wait_for_fights(&mut shell);
-    capture(&mut shell, "session-notes__01-sessions-empty__1200x800");
+    shell.capture("session-notes__01-sessions-empty__1200x800");
     shell.click("New session");
-    capture(&mut shell, "session-notes__02-session-form__1200x800");
+    shell.capture("session-notes__02-session-form__1200x800");
     shell.type_text(TITLE);
     shell.click("Create session");
     assert_eq!(
         selected_label(&mut shell).as_deref(),
         Some("Session 1: Ash on the Road")
     );
-    capture(&mut shell, "session-notes__04-session-write__1200x800");
+    shell.capture("session-notes__04-session-write__1200x800");
     // Read with nothing written says so, with Write.
     shell.click("Read");
-    capture(&mut shell, "session-notes__05-empty-note-read__1200x800");
+    shell.capture("session-notes__05-empty-note-read__1200x800");
     assert!(shell.has_target("Write"), "an empty Read view offers Write");
     shell.click("Write");
     let words = note_words(&mut shell);
@@ -144,28 +139,19 @@ fn session_notes_main_states() {
         !shell.has_target("Dismiss this message"),
         "Dismiss ends the notice"
     );
-    capture(&mut shell, "session-notes__06-session-written__1200x800");
+    shell.capture("session-notes__06-session-written__1200x800");
     shell.click("Read");
-    capture(&mut shell, "session-notes__07-session-read__1200x800");
+    shell.capture("session-notes__07-session-read__1200x800");
     // The note stays in Read while the DM uses the plan's Add strip (steps 09-11). The plan's Add
     // strip: the fight picker and the rarer kinds.
     shell.click("id:plan-add-fight-button");
-    capture(
-        &mut shell,
-        "session-notes__09-session-plan-fight-picker__1200x800",
-    );
+    shell.capture("session-notes__09-session-plan-fight-picker__1200x800");
     shell.press("escape");
     shell.click("id:plan-add-more-button");
-    capture(
-        &mut shell,
-        "session-notes__10-plan-more-add-actions__1200x800",
-    );
+    shell.capture("session-notes__10-plan-more-add-actions__1200x800");
     shell.press("escape");
     shell.click("Long rest");
-    capture(
-        &mut shell,
-        "session-notes__11-session-event-added__1200x800",
-    );
+    shell.capture("session-notes__11-session-event-added__1200x800");
     // Step 24: back in Write, the DM's line, a line written in Obsidian, then a save. The note as
     // last saved first.
     shell.click("Write");
@@ -211,7 +197,7 @@ fn session_notes_main_states() {
         "After the long rest",
         "the party strip keeps the planned rest"
     );
-    capture(&mut shell, "session-notes__24-note-conflict__1200x800");
+    shell.capture("session-notes__24-note-conflict__1200x800");
     // The title line ends at the note: the title wraps and keeps clear of the note's state.
     let state = shell.expect_bounds("Note state", "the note's state");
     let title = shell
@@ -231,9 +217,9 @@ fn session_notes_main_states() {
     assert_ne!(state, Some(crate::sessions::DraftState::Conflict));
     // Templates: the built-in one, a customized copy, a new one, and a deleted one.
     shell.click("Templates");
-    capture(&mut shell, "session-notes__29-templates-built-in__1200x800");
+    shell.capture("session-notes__29-templates-built-in__1200x800");
     shell.click("Customize");
-    capture(&mut shell, "session-notes__30-templates-own__1200x800");
+    shell.capture("session-notes__30-templates-own__1200x800");
     // The DM's copy is edited, and the edit is saved with it.
     shell.click("Template text");
     shell.press("ctrl-end");
@@ -255,9 +241,9 @@ fn session_notes_main_states() {
         "Ctrl+S saves the template: {saved:?}"
     );
     shell.type_in("New template", "Downtime");
-    capture(&mut shell, "session-notes__31-templates-new__1200x800");
+    shell.capture("session-notes__31-templates-new__1200x800");
     shell.click_through(&["Create template", "id:template-more-button", "Delete"]);
-    capture(&mut shell, "session-notes__32-templates-deleted__1200x800");
+    shell.capture("session-notes__32-templates-deleted__1200x800");
     let text =
         std::fs::read_to_string(own(&mut shell).expect("the DM's own Standard session")).unwrap();
     assert!(
@@ -275,8 +261,7 @@ fn read_draws_obsidian_constructs() {
     for (width, height) in [(960.0, 1080.0), (1920.0, 1080.0)] {
         let mut shell =
             Shell::with_size("session-notes", Seed::Campaign, size(px(width), px(height)));
-        let folder =
-            shell.read_app(|app| app.campaigns.active_campaign().expect("a campaign").path);
+        let folder = shell.campaign().path;
         std::fs::write(
             folder.join("Ferry Landing.md"),
             "# Ferry Landing\n\nAn iron gate on the north road. ^iron\n\n## Guards\n\nTwo guards stand watch at night.\n",
@@ -303,10 +288,7 @@ fn read_draws_obsidian_constructs() {
             shell.click("id:session-tabs-Note");
         }
         shell.click("Read");
-        capture(
-            &mut shell,
-            &format!("session-notes__obsidian-read__{width}x{height}"),
-        );
+        shell.capture(&format!("session-notes__obsidian-read__{width}x{height}"));
         // The campaign's own note shows, whole and by its heading, with its file's words;
         // `Gate` is a Library entry (a spell), so its embed stays a link to it. No comment's
         // words reach Read.
@@ -406,16 +388,13 @@ fn session_notes_small_window() {
     );
     shell.click("Session");
     new_session(&mut shell, TITLE);
-    capture(&mut shell, "session-notes__04-session-write__960x640");
+    shell.capture("session-notes__04-session-write__960x640");
     shell.click("Note");
     // E: the note in Write at this size, a block of each kind open.
     capture_note_blocks(&mut shell, "960x640");
     let note = note_handle(&mut shell);
     shell.update(move |_, window, cx| note.set_caret(0, window, cx));
-    capture(
-        &mut shell,
-        "session-notes__04-session-write-note-tab__960x640",
-    );
+    shell.capture("session-notes__04-session-write-note-tab__960x640");
     // In the tab layout, the `/` menu's Search field is the note's own: the Note tab stays, with
     // its menu and field.
     shell.click("Note text");
@@ -437,17 +416,11 @@ fn plain_evening_states() {
     let mut shell = Shell::new("plain-evening", Seed::Plain);
     shell.click("Session");
     wait_for_fights(&mut shell);
-    capture(&mut shell, "plain-evening__01-session-tonight__1200x800");
+    shell.capture("plain-evening__01-session-tonight__1200x800");
     shell.click("Road to the ford");
-    capture(
-        &mut shell,
-        "plain-evening__02-session-tonight: Travel row open__1200x800",
-    );
+    shell.capture("plain-evening__02-session-tonight: Travel row open__1200x800");
     shell.click_through(&["Road to the ford", "Shrine of Cinders"]);
-    capture(
-        &mut shell,
-        "plain-evening__03-session-tonight: planned fight open__1200x800",
-    );
+    shell.capture("plain-evening__03-session-tonight: planned fight open__1200x800");
     // Gap 4: the opened played fight shows how it ended: each player's
     // final HP, `Log · Whole run · Timeline`, and the Log under them while it is open.
     use crate::fixtures::{PLAIN_LAST, PLAIN_PLAYED};
@@ -478,25 +451,19 @@ fn plain_evening_states() {
             .any(|name| name.starts_with("Brannoch Vale: 58/62 HP")),
         "its players' final HP show, each with its whole line: {names:?}"
     );
-    capture(
-        &mut shell,
-        "plain-evening__04-session-last: played fight open__1200x800",
-    );
+    shell.capture("plain-evening__04-session-last: played fight open__1200x800");
     shell.click("Log");
     assert!(
         shell.read_app(|app| app.sessions.gv_fight_log_open()),
         "Log opens the log"
     );
-    capture(
-        &mut shell,
-        "plain-evening__04-session-last: played fight log__1200x800",
-    );
+    shell.capture("plain-evening__04-session-last: played fight log__1200x800");
     // `Add rewards` writes the block under `Loot and rewards`, and the note beside the plan
     // shows it: its caret goes to the block's last line (review 2, finding 4).
     if shell.read_app(|app| app.sessions.gv_reading_note()) {
         shell.click("id:session-read-toggle");
     }
-    let rewards = first_target(&mut shell, "Add rewards: ");
+    let rewards = shell.target_starting("Add rewards: ");
     shell.click(&rewards);
     let words = note_words(&mut shell);
     let heading = words
@@ -544,7 +511,7 @@ fn plain_evening_states() {
         selected_label(&mut shell).is_some_and(|label| label.ends_with("The Shrine")),
         "the new session is made and selected"
     );
-    capture(&mut shell, "plain-evening__16-session-new__1200x800");
+    shell.capture("plain-evening__16-session-new__1200x800");
 }
 
 /// Scenes in the plan: task lines are rows in the note's order;
@@ -618,10 +585,9 @@ fn plan_scenes_and_their_fold() {
             })
         };
         assert_eq!(folded(&mut shell), None, "{name}: the scenes fit the plan");
-        capture(
-            &mut shell,
-            &format!("session-plan-scenes__01-scenes-in-the-plan__{name}"),
-        );
+        shell.capture(&format!(
+            "session-plan-scenes__01-scenes-in-the-plan__{name}"
+        ));
         if name == "1200x800" {
             continue;
         }
@@ -650,10 +616,7 @@ fn plan_scenes_and_their_fold() {
                 .count()
         };
         assert_eq!(scene_rows(), 0, "{name}: folded scenes draw no rows");
-        capture(
-            &mut shell,
-            &format!("session-plan-scenes__08-scenes-folded__{name}"),
-        );
+        shell.capture(&format!("session-plan-scenes__08-scenes-folded__{name}"));
         // `3 scenes` opens them in place, and closes them again.
         shell.click("3 scenes");
         assert_eq!(folded(&mut shell), Some((3, false)));
@@ -692,10 +655,7 @@ fn plan_add_reveals_its_row() {
         row.top() >= px(0.0) && row.bottom() <= undo.top(),
         "the added row is in view above the footer: {row:?}, footer at {undo:?}"
     );
-    capture(
-        &mut shell,
-        "session-plan-reveal__01-added-row-in-view__960x640",
-    );
+    shell.capture("session-plan-reveal__01-added-row-in-view__960x640");
 }
 
 #[test]
@@ -703,7 +663,7 @@ fn plain_evening_small_window() {
     let mut shell = Shell::with_size("plain-evening", Seed::Plain, size(px(SMALL.0), px(SMALL.1)));
     shell.click("Session");
     wait_for_fights(&mut shell);
-    capture(&mut shell, "plain-evening__01-session-tonight__960x640");
+    shell.capture("plain-evening__01-session-tonight__960x640");
 }
 
 #[test]
@@ -715,27 +675,18 @@ fn session_recording_states() {
     new_session(&mut shell, "The Bridge");
     shell.update_app(|app| app.processing.simulate_input("table.mic"));
     shell.click("Record");
-    capture(&mut shell, "session-recording__01-record-consent__1200x800");
+    shell.capture("session-recording__01-record-consent__1200x800");
     shell.click("Start recording");
-    capture(
-        &mut shell,
-        "session-recording__02-recording-starting__1200x800",
-    );
+    shell.capture("session-recording__02-recording-starting__1200x800");
     shell.update_app(|app| app.sessions.simulate_recorder_health(Health::Hearing));
-    capture(
-        &mut shell,
-        "session-recording__03-recording-hearing__1200x800",
-    );
+    shell.capture("session-recording__03-recording-hearing__1200x800");
     shell.click("id:session-tabs-Recordings 1");
     shell.update_app(|app| app.sessions.simulate_recorder_health(Health::Hearing));
     assert!(
         shell.has_target("Stop recording first."),
         "the blocked Process says why beside it"
     );
-    capture(
-        &mut shell,
-        "session-recording__04-recording-listed__1200x800",
-    );
+    shell.capture("session-recording__04-recording-listed__1200x800");
     // Steps 05 and 06: the input goes silent; on the run, 7 damage to a cultist and its Undo; the
     // run is closed. The paused fight is played in this session, so the Timeline has it before
     // anything the recording adds.
@@ -772,10 +723,7 @@ fn session_recording_states() {
         shell.has_target("Last fight"),
         "the party strip’s state is the last fight’s"
     );
-    capture(
-        &mut shell,
-        "session-recording__11-recording-saved-no-key__1200x800",
-    );
+    shell.capture("session-recording__11-recording-saved-no-key__1200x800");
     // Both keys are saved by this step, so Process is ready.
     shell.update(|root, _, cx| {
         root.app.processing.simulate_keys();
@@ -799,10 +747,7 @@ fn session_recording_states() {
         dismiss.left() > process.right() + crate::gui::theme::LIST_MEASURE / 2.0,
         "the Dismiss {dismiss:?} is at the line's right end, far right of Process {process:?}"
     );
-    capture(
-        &mut shell,
-        "session-recording__16-recording-ready__1200x800",
-    );
+    shell.capture("session-recording__16-recording-ready__1200x800");
     assert!(
         shell.read_app(|app| app.sessions.recording_saved_shown()),
         "the stop's result shows in the session's footer"
@@ -834,7 +779,7 @@ fn session_recording_states() {
         "the added rest comes after the session’s fight: {:?}",
         shell.texts()
     );
-    capture(&mut shell, "session-recording__24-marker-added__1200x800");
+    shell.capture("session-recording__24-marker-added__1200x800");
     // The marker's event opens on the Timeline, and back to the recording. Leaving the tab ends the
     // marker's result (its owner event).
     shell.click("On the timeline");
@@ -889,10 +834,7 @@ fn session_recording_states() {
         );
     }
     assert!(!shell.read_app(|app| app.sessions.recording_saved_shown()));
-    capture(
-        &mut shell,
-        "session-recording__35-recording-delete__1200x800",
-    );
+    shell.capture("session-recording__35-recording-delete__1200x800");
     // At step 35, the party strip follows the last fight, and the rest on the Timeline comes after
     // it. (Words under the dialog are not `shown`: read the probe.)
     for name in ["Last fight", "On the timeline"] {
@@ -929,10 +871,7 @@ fn session_recording_states() {
         "the dialog says the delete is for good: {texts:?}"
     );
     assert!(shell.has_target("Delete for good"));
-    capture(
-        &mut shell,
-        "session-recording__35-recording-delete-for-good__1200x800",
-    );
+    shell.capture("session-recording__35-recording-delete-for-good__1200x800");
     shell.click("Keep the recording");
     assert_eq!(shell.read_app(|app| app.sessions.gv_recording_count()), 1);
     let data = std::path::Path::new(&path)
@@ -987,10 +926,7 @@ fn session_recording_states() {
         data.join("Trash/files").join(&*audio).exists(),
         "the audio is in the Trash"
     );
-    capture(
-        &mut shell,
-        "session-recording__36-recording-delete-kept__1200x800",
-    );
+    shell.capture("session-recording__36-recording-delete-kept__1200x800");
 }
 
 #[test]
@@ -1013,10 +949,7 @@ fn session_carry_over_offered() {
     );
     shell.update_app(|app| app.sessions.flush());
     new_session(&mut shell, "The Crossing");
-    capture(
-        &mut shell,
-        "session-carry-over__01-carry-over-offered__1200x800",
-    );
+    shell.capture("session-carry-over__01-carry-over-offered__1200x800");
     assert!(
         shell.has_target("Carry over"),
         "a prepared session offers Carry over"
@@ -1167,7 +1100,7 @@ fn recording_banner_priority() {
             shell.click("Start recording");
         }
         shell.click("Stop recording");
-        let tab = first_target(shell, "id:session-tabs-Recordings");
+        let tab = shell.target_starting("id:session-tabs-Recordings");
         shell.click(&tab);
     };
     record(&mut shell);
@@ -1205,10 +1138,7 @@ fn recording_banner_priority() {
         1,
         "the open session has its unprocessed recording"
     );
-    capture(
-        &mut shell,
-        "recording-banner-priority__01-failed-elsewhere-with-unprocessed-row__1200x800",
-    );
+    shell.capture("recording-banner-priority__01-failed-elsewhere-with-unprocessed-row__1200x800");
     // Continue processing makes only the results that are not there: a summary the DM wrote
     // while the banner waited stays byte for byte.
     let summary = failed.with_extension("summary.md");
@@ -1570,7 +1500,7 @@ fn note_typing_saves_at_ctrl_s() {
     };
     assert!(failed(&mut shell), "the write failed");
     shell.update_app(|app| app.sessions.gv_fail_note_writes(None));
-    capture(&mut shell, "session-note-typing__01-write-failed__1200x800");
+    shell.capture("session-note-typing__01-write-failed__1200x800");
     assert!(
         failed(&mut shell),
         "the capture left the failure for the DM"
@@ -1968,10 +1898,7 @@ fn plan_scene_add_and_tick() {
     );
     narrow.click("Session");
     new_session(&mut narrow, TITLE);
-    capture(
-        &mut narrow,
-        "session-plan-scene__00-created-narrow__960x640",
-    );
+    narrow.capture("session-plan-scene__00-created-narrow__960x640");
     narrow.press("enter");
     assert!(
         narrow.bounds("New encounter").is_some(),
@@ -1998,7 +1925,7 @@ fn plan_scene_add_and_tick() {
         "- [ ] Meet the ferryman\n- [ ] Pay the toll\n",
     );
     assert_ne!(outside, read(), "the outside edit changes the file");
-    let campaign = shell.read_app(|app| app.campaigns.active_campaign().unwrap().path);
+    let campaign = shell.campaign().path;
     let name = path
         .strip_prefix(&campaign)
         .expect("the note is in the campaign")
@@ -2584,7 +2511,7 @@ fn notes_panel_beside_another_page() {
         slice.starts_with("## What happened"),
         "the panel holds the note from What happened: {slice:?}"
     );
-    capture(&mut shell, "session-notes__38-notes-panel__1200x800");
+    shell.capture("session-notes__38-notes-panel__1200x800");
     // A press in the panel's padding around the note, or on its scroll bar, keeps the caret.
     let h = shell.update(|root, _, _| super::note::handle(root, &super::NoteView::Panel).unwrap());
     let frame = shell.bounds("Note text").unwrap();
@@ -3179,7 +3106,7 @@ fn notes_panel_beside_another_page() {
         !shell.has_target("Note text"),
         "no editor while the draft cannot save"
     );
-    capture(&mut shell, "session-notes-panel__02-conflict__1200x800");
+    shell.capture("session-notes-panel__02-conflict__1200x800");
     shell.click("Close notes");
     assert!(!shell.read_app(|app| app.sessions.notes_open));
     // Issue 982: a long note builds only the rows near the view, in Write, in Read and in the
@@ -3452,7 +3379,7 @@ fn slash_menu_in_the_note() {
         (search.left() - slash.left()).abs() < px(24.0),
         "the menu starts at the /: {search:?} at {slash:?}"
     );
-    capture(&mut shell, "session-notes__53-slash-menu__1200x800");
+    shell.capture("session-notes__53-slash-menu__1200x800");
     // Keys pressed while another control has the keyboard are not the menu's: Down and Enter
     // choose nothing.
     shell.update(|root, window, cx| window.focus(&root.focus, cx));
@@ -3939,10 +3866,7 @@ fn travel_checks_in_the_plan() {
         px(0.0),
         "the plan is not scrolled to the open row's top"
     );
-    capture(
-        &mut shell,
-        "travel-checks__01-travel-checks-rolled__1200x800",
-    );
+    shell.capture("travel-checks__01-travel-checks-rolled__1200x800");
     shell.click_through(&["Clear the check for Day 2", "Clear the check for Day 1"]);
     assert!(
         event(&mut shell).checks.is_empty(),
@@ -3982,10 +3906,7 @@ fn travel_checks_in_the_plan() {
         .flatten()
     });
     assert_eq!(day.as_deref(), Some("Day 2 of Travel"));
-    capture(
-        &mut shell,
-        "travel-checks-plan__04-plan-answer-in-session-plan__1200x800",
-    );
+    shell.capture("travel-checks-plan__04-plan-answer-in-session-plan__1200x800");
     // R7: a drawn note link, aliased or not, opens its note in Lookup by mouse, in Write and in
     // Read; a web link does not go to Lookup. (The keyboard does not reach the note column's
     // links on this page yet: a known gap.)
@@ -4198,13 +4119,6 @@ fn travel_checks_in_the_plan() {
     }
 }
 
-/// The first target whose name starts with `prefix`.
-fn first_target(shell: &mut Shell, prefix: &str) -> String {
-    shell.settle();
-    crate::gui::kit::probe::first_name(|name| name.starts_with(prefix))
-        .unwrap_or_else(|| panic!("no target starts with {prefix:?}"))
-}
-
 /// Copies of the campaign's `Bridge Ambush` named `Fight 1` to `Fight {count}`, each with its
 /// own id, read again at once: the Fight menu then lists more than `FIGHT_SEARCH_FROM`.
 fn more_fights(shell: &mut Shell, count: usize) {
@@ -4282,10 +4196,7 @@ fn plan_fight_picker_search() {
     assert!(shell.has_target("Plan Fight 7"));
     assert!(!shell.has_target("Plan Fight 1"));
     assert!(!shell.has_target("Plan Bridge Ambush"));
-    capture(
-        &mut shell,
-        "session-plan__02-plan-fight-picker-search__1200x800",
-    );
+    shell.capture("session-plan__02-plan-fight-picker-search__1200x800");
     shell.click("Plan Fight 7");
     assert!(
         note_words(&mut shell).contains("Fight 7"),
@@ -4359,10 +4270,7 @@ fn plan_group_assembly() {
     assert_eq!(shell.read_app(|app| app.page), crate::Page::Sessions);
     assert!(shell.has_target("Back to the plan"));
     shell.type_text("Ash Pack");
-    capture(
-        &mut shell,
-        "session-plan-groups__01-plan-group-empty__1200x800",
-    );
+    shell.capture("session-plan-groups__01-plan-group-empty__1200x800");
 
     // Discard closes it; the plan's footer has its Undo, which opens it again.
     shell.click("Discard");
@@ -4380,10 +4288,7 @@ fn plan_group_assembly() {
         shell.read_app(|app| app.encounters.group_members().map(|m| m.len())),
         Some(1)
     );
-    capture(
-        &mut shell,
-        "session-plan-groups__02-plan-group-assembled__1200x800",
-    );
+    shell.capture("session-plan-groups__02-plan-group-assembled__1200x800");
     shell.press("ctrl-s");
     assert!(
         !shell.read_app(|app| app.encounters.group_open_in_plan()),
@@ -4401,14 +4306,11 @@ fn plan_group_assembly() {
         shell.has_target("Edit group Ash Pack"),
         "the saved group is a row of the plan"
     );
-    capture(
-        &mut shell,
-        "session-plan-groups__03-plan-group-saved__1200x800",
-    );
+    shell.capture("session-plan-groups__03-plan-group-saved__1200x800");
 
     // Back waits while a new group is unsaved; once the saved group opens again unchanged,
     // Back returns to the plan.
-    let group = first_target(&mut shell, "id:plan-add-group-button");
+    let group = shell.target_starting("id:plan-add-group-button");
     shell.click(&group);
     shell.click_through(&["New group", "id:group-back"]);
     assert!(
@@ -4526,10 +4428,7 @@ fn log_from_play() {
         "the longer done scene keeps its words on the row: {:?}",
         crate::gui::kit::probe::names()
     );
-    capture(
-        &mut shell,
-        "log-from-play__01-done-scene-add-to-log__1200x800",
-    );
+    shell.capture("log-from-play__01-done-scene-add-to-log__1200x800");
     assert!(
         !shell.has_text(|text| text.contains("Logged this session")),
         "no row says Logged before the Log holds a line"
@@ -4555,10 +4454,7 @@ fn log_from_play() {
         "the session note gains none"
     );
     shell.click_through(&["Close Lookup", "Lookup"]);
-    capture(
-        &mut shell,
-        "log-from-play__02-log-line-added-in-lookup__1200x800",
-    );
+    shell.capture("log-from-play__02-log-line-added-in-lookup__1200x800");
     // Back on the plan, the entry's facts say its Log holds a line of this session, on both of
     // its rows (a Log line does not say which scene it came from), and Add to Log stays.
     shell.click("Close Lookup");
@@ -4580,7 +4476,7 @@ fn log_from_play() {
         shell.has_target(&short),
         "Add to Log stays on the row for another line"
     );
-    capture(&mut shell, "log-from-play__03-scene-logged__1200x800");
+    shell.capture("log-from-play__03-scene-logged__1200x800");
 }
 
 /// `prep-to-table` (T4.1-T4.3): a planned encounter's run from setup to its first turn: the setup,
@@ -4611,16 +4507,14 @@ fn prep_to_table() {
         shell.read_app(|app| app.encounters.run().map(|run| run.state.phase.clone()))
     };
     assert_eq!(phase(&mut shell), Some(crate::encounter_run::Phase::Setup));
-    capture(&mut shell, "prep-to-table__01-run-setup__1200x800");
+    shell.capture("prep-to-table__01-run-setup__1200x800");
     shell.click("More actions for Brannoch Vale");
-    capture(&mut shell, "prep-to-table__02-setup-row-menu__1200x800");
+    shell.capture("prep-to-table__02-setup-row-menu__1200x800");
     // 03: the menu's Correct… opens that participant's correction fields in the panel; ties
     // stay on the roster.
     shell.click("Correct…");
-    let (panel, selected) = shell.read_app(|app| {
-        let run = app.encounters.run().unwrap();
-        (run.panel, run.state.participants[run.selected].name.clone())
-    });
+    let (panel, selected) =
+        shell.read_run(|run| (run.panel, run.state.participants[run.selected].name.clone()));
     assert_eq!(panel, crate::encounter_run::Panel::Record);
     assert_eq!(selected, "Brannoch Vale");
     let (bonus, view) = crate::gui::kit::probe::find_in_view("Initiative bonus")
@@ -4641,7 +4535,7 @@ fn prep_to_table() {
             .all(|left| left.is_some() && *left == clears[0]),
         "each Clear starts at one x: {clears:?}"
     );
-    capture(&mut shell, "prep-to-table__03-correct-in-setup__1200x800");
+    shell.capture("prep-to-table__03-correct-in-setup__1200x800");
     // With values of one and four digits (HP 9 of 1,000), each Clear still starts at one x.
     shell.update(|root, _, cx| {
         let run = root.app.encounters.run_mut().unwrap();
@@ -4687,8 +4581,7 @@ fn prep_to_table() {
     let before = (fields(&mut shell), shell.bounds("Add to fight"));
     shell.click(&format!("Absent: {absent}"));
     assert!(
-        shell.read_app(|app| {
-            let run = app.encounters.run().unwrap();
+        shell.read_run(|run| {
             run.state
                 .participants
                 .iter()
@@ -4716,11 +4609,10 @@ fn prep_to_table() {
         "the absent player is not counted: {:?}",
         shell.texts()
     );
-    capture(&mut shell, "prep-to-table__04-absent-at-start__1200x800");
+    shell.capture("prep-to-table__04-absent-at-start__1200x800");
     shell.click(&format!("Absent: {absent}"));
     assert!(
-        shell.read_app(|app| {
-            let run = app.encounters.run().unwrap();
+        shell.read_run(|run| {
             run.state
                 .participants
                 .iter()
@@ -4729,7 +4621,7 @@ fn prep_to_table() {
         "one press marks {absent} back"
     );
     shell.click("Roll NPCs");
-    capture(&mut shell, "prep-to-table__05-npcs-rolled__1200x800");
+    shell.capture("prep-to-table__05-npcs-rolled__1200x800");
     for (at, (player, total)) in PLAYERS.iter().enumerate() {
         let field = format!("Initiative for {player}");
         if at != PLAYERS.len() / 2 {
@@ -4737,21 +4629,15 @@ fn prep_to_table() {
         }
         shell.type_text(total);
         if at == 0 {
-            capture(
-                &mut shell,
-                "prep-to-table__06-first-player-initiative__1200x800",
-            );
+            shell.capture("prep-to-table__06-first-player-initiative__1200x800");
         }
         // Enter goes to the next player who has no initiative.
         if at + 1 == PLAYERS.len() / 2 {
             shell.press("enter");
         }
     }
-    let totals = shell.read_app(|app| {
-        app.encounters
-            .run()
-            .unwrap()
-            .state
+    let totals = shell.read_run(|run| {
+        run.state
             .participants
             .iter()
             .filter(|p| !p.npc)
@@ -4766,7 +4652,7 @@ fn prep_to_table() {
         );
     }
     // Oren's 11 ties with the cultists' shared 11, and Setup says so under its title.
-    let tied = shell.read_app(|app| app.encounters.run().unwrap().tied_count());
+    let tied = shell.read_run(|run| run.tied_count());
     assert_eq!(tied, 3, "Oren and both cultists tie");
     assert!(
         shell.has_target("3 tied"),
@@ -4788,10 +4674,7 @@ fn prep_to_table() {
             "{player}’s field has {room:?} for {total} ({digits:?})"
         );
     }
-    capture(
-        &mut shell,
-        "prep-to-table__07-all-initiative-entered__1200x800",
-    );
+    shell.capture("prep-to-table__07-all-initiative-entered__1200x800");
     // 08: a tie arrow moves a tied row, its Undo names the row and its direction, the places
     // change, and the ready line names who goes first.
     let places = || {
@@ -4826,13 +4709,13 @@ fn prep_to_table() {
         "the ready line names {first}: {:?}",
         shell.texts()
     );
-    capture(&mut shell, "prep-to-table__08-shared-roll-order__1200x800");
+    shell.capture("prep-to-table__08-shared-roll-order__1200x800");
     shell.click("Begin combat");
     assert_eq!(
         phase(&mut shell),
         Some(crate::encounter_run::Phase::Running)
     );
-    capture(&mut shell, "prep-to-table__09-first-turn__1200x800");
+    shell.capture("prep-to-table__09-first-turn__1200x800");
 }
 
 /// M0495: the template editor's field is its template's. Words typed and erased in template A
@@ -5001,11 +4884,7 @@ fn note_frame_keeps_its_dragged_width() {
     );
     let paragraph = |shell: &mut Shell| {
         shell.settle();
-        shell
-            .texts()
-            .into_iter()
-            .find(|(text, _)| text.starts_with("The ferryman spoke"))
-            .map(|(_, at)| at)
+        shell.text_bounds(|text| text.starts_with("The ferryman spoke"))
     };
     let read = paragraph(&mut shell).expect("the long paragraph in Read");
     assert!(
@@ -5407,7 +5286,7 @@ fn the_note_editor_on_the_page() {
         shell.has_text(|drawn| drawn.contains("Rain all week.")),
         "fully drawn"
     );
-    capture(&mut shell, "session-note-write__01-at-rest__1200x800");
+    shell.capture("session-note-write__01-at-rest__1200x800");
     // R4: the history belongs to one load of the draft. In the Notes panel, an outside edit above
     // its slice (the slice's words unchanged) is a new load: Ctrl+Z reaches nothing before it.
     let path = shell
@@ -5544,9 +5423,9 @@ fn drawn_width(window: &mut gpui::Window, words: &str) -> gpui::Pixels {
     let runs = match words.strip_prefix(icon) {
         Some(rest) => vec![
             run(icon.len(), crate::gui::icons::FAMILY),
-            run(rest.len(), Type::Prose.font_family()),
+            run(rest.len(), Type::Prose.family_name()),
         ],
-        None => vec![run(words.len(), Type::Prose.font_family())],
+        None => vec![run(words.len(), Type::Prose.family_name())],
     };
     window
         .text_system()
@@ -5568,7 +5447,7 @@ fn capture_note_blocks(shell: &mut Shell, size: &str) {
             let note = note_handle(shell);
             shell.update(move |_, window, cx| note.set_caret(at, window, cx));
         }
-        capture(shell, &format!("session-note-write__{name}__{size}"));
+        shell.capture(&format!("session-note-write__{name}__{size}"));
     };
     shell_at(shell, "02-paragraph-open", words.find("crossed the ford"));
     shell_at(shell, "03-heading-open", words.find("What happened"));
@@ -5647,7 +5526,7 @@ fn find_in_the_note() {
         painted(&mut shell, "Lantern line 40 of the night watch."),
         "the current match comes into view"
     );
-    capture(&mut shell, "session-find__01-write__960x1080");
+    shell.capture("session-find__01-write__960x1080");
     crate::gui::kit::markdown::FOUND.with(|marks| marks.take());
     shell.press("escape");
     assert!(!shell.has_target("Find"), "Escape closes the bar");
@@ -5665,10 +5544,8 @@ fn find_in_the_note() {
     // its words.
     shell.click("Read");
     let line = shell
-        .texts()
-        .into_iter()
-        .find(|(text, _)| text == "The ferryman waits by the reeds.")
-        .map(|(_, at)| at.center())
+        .text_bounds(|text| text == "The ferryman waits by the reeds.")
+        .map(|at| at.center())
         .expect("the Read view's words");
     shell.click_at(line);
     shell.press("ctrl-f");
@@ -5683,7 +5560,7 @@ fn find_in_the_note() {
         painted(&mut shell, "Lantern line 40 of the night watch."),
         "the current match comes into Read's view"
     );
-    capture(&mut shell, "session-find__02-read__960x1080");
+    shell.capture("session-find__02-read__960x1080");
     // Read finds the words it shows: a phrase across a bold mark is found.
     shell.press("ctrl-a");
     shell.type_text("gulls circle the");
@@ -5697,10 +5574,7 @@ fn find_in_the_note() {
     crate::gui::kit::markdown::FOUND.with(|marks| marks.take());
     shell.settle();
     let gulls = shell
-        .texts()
-        .into_iter()
-        .find(|(text, _)| text == "Gulls circle the mast.")
-        .map(|(_, at)| at)
+        .text_bounds(|text| text == "Gulls circle the mast.")
         .expect("the bold line");
     let marks = crate::gui::kit::markdown::FOUND.with(|marks| marks.take());
     let current: Vec<_> = marks

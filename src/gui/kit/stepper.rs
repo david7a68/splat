@@ -132,11 +132,10 @@ impl Stepper {
         self
     }
 
-    /// The new value, after a − or + or a typed number.
-    pub fn on_change(mut self, handler: impl Fn(&i64, &mut Window, &mut App) + 'static) -> Self {
-        self.on_change = Some(Rc::new(handler));
-        self
-    }
+    event_handler!(
+        /// The new value, after a − or + or a typed number.
+        on_change(&i64)
+    );
 }
 
 /// What a text field takes around its words: the input's own padding (10 px a side), the

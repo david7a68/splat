@@ -346,13 +346,6 @@ fn structured_value(out: &Out<'_>, value: &serde_yaml_ng::Value, body: &mut Vec<
             structured_value(out, value, body);
         }
     } else {
-        body.push(
-            item(kit::text(
-                Type::Body,
-                colors().text,
-                reader::display_value(value),
-            ))
-            .into_any_element(),
-        );
+        body.push(item(kit::body_text(reader::display_value(value))).into_any_element());
     }
 }

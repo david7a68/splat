@@ -36,7 +36,7 @@ pub fn title(text: impl Into<SharedString>) -> Div {
 
 /// The line under an entry's name, in muted `Small`.
 pub fn subtitle(text: impl Into<SharedString>) -> Div {
-    item(kit::text(Type::Small, colors().muted, text))
+    item(kit::secondary_text(text))
 }
 
 /// A heavy rule that opens and closes a stat block.
@@ -61,7 +61,7 @@ pub fn section_heading(title: impl Into<SharedString>, first: bool) -> Div {
 
 /// Muted `Small` help words at most the reader's measure wide.
 pub fn help(text: impl Into<SharedString>) -> Div {
-    item(kit::text(Type::Small, colors().muted, text))
+    item(kit::secondary_text(text))
 }
 
 /// One detail row: a `StatLabel` label in its own column, then `value` wrapped at the detail

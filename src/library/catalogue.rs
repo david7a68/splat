@@ -182,11 +182,7 @@ pub fn name_list(names: &[String]) -> String {
     if names.len() > 3 {
         return format!("{} and {} more", shown.join(", "), names.len() - 3);
     }
-    match shown {
-        [] => String::new(),
-        [name] => name.clone(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-    }
+    splat_campaign::and_list(shown)
 }
 
 /// NPC roster rows keep their stat block and display name, rather than the NPC identity.
@@ -792,7 +788,8 @@ pub struct Note {
     pub owner: Owner,
 }
 impl Note {
-    fn from_entry(entry: Entry, text: String, owner: Owner) -> Self {
+    /// A readable entry at its parsed path, with the source its owner supplied.
+    pub fn from_entry(entry: Entry, text: String, owner: Owner) -> Self {
         Self {
             path: entry.path.clone(),
             text: crate::design::memo::Revised::new(text),
@@ -2668,13 +2665,9 @@ pub struct Registration {
 
 impl design::results::Kept for Registration {
     type Owner = RegistrationOwner;
-    const ENDS: design::results::Ends = design::results::Ends {
-        // A second registration of the same folder ends it (`register_copy`).
-        owner_changed: design::results::OwnerChanged::Ends,
-        // A reload ends it once its copy is no longer registered (`reconcile_registrations`).
-        disk_changed: design::results::DiskChanged::Checked,
-        press: design::results::Press::Undo,
-    };
+    // A second registration of the same folder ends it (`register_copy`).
+    // A reload ends it once its copy is no longer registered (`reconcile_registrations`).
+    const ENDS: design::results::Ends = design::results::Ends::UNDO_WHILE_FILES_MATCH;
     fn owner(&self) -> RegistrationOwner {
         RegistrationOwner {
             package: self.copy.module.id,
@@ -2950,13 +2943,9 @@ pub struct RostersUse {
 
 impl design::results::Kept for RostersUse {
     type Owner = RegistrationOwner;
-    const ENDS: design::results::Ends = design::results::Ends {
-        // Its registration's Undo ends it.
-        owner_changed: design::results::OwnerChanged::Ends,
-        // A reload ends it with its registration (`reconcile_registrations`).
-        disk_changed: design::results::DiskChanged::Checked,
-        press: design::results::Press::Undo,
-    };
+    // Its registration's Undo ends it.
+    // A reload ends it with its registration (`reconcile_registrations`).
+    const ENDS: design::results::Ends = design::results::Ends::UNDO_WHILE_FILES_MATCH;
     fn owner(&self) -> RegistrationOwner {
         self.owner
     }
@@ -3054,11 +3043,7 @@ impl design::results::Kept for LinkResult {
     type Owner = LinkOwner;
     /// A saved edit of its entry ends it; a reload keeps it while its Undo owns a file;
     /// it leaves by its Undo only when the Undo works.
-    const ENDS: design::results::Ends = design::results::Ends {
-        owner_changed: design::results::OwnerChanged::Ends,
-        disk_changed: design::results::DiskChanged::Checked,
-        press: design::results::Press::Undo,
-    };
+    const ENDS: design::results::Ends = design::results::Ends::UNDO_WHILE_FILES_MATCH;
     fn owner(&self) -> LinkOwner {
         LinkOwner {
             id: self.owner,

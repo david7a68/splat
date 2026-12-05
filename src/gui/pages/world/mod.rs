@@ -130,9 +130,7 @@ pub(crate) fn render(
     let Some(index) = index else {
         // The notes are still loading.
         return page
-            .child(kit::text(
-                theme::Type::Small,
-                theme::colors().muted,
+            .child(kit::secondary_text(
                 "Wait for the notes to load before creating a note.",
             ))
             .into_any_element();
@@ -232,7 +230,7 @@ fn header(
                 .gap(theme::S + theme::XS)
                 .child(kit::text(theme::Type::Title, c.text, "World").whitespace_nowrap())
                 .when_some(count, |title, count| {
-                    title.child(kit::text(theme::Type::Small, c.muted, count))
+                    title.child(kit::secondary_text(count))
                 }),
         )
         .child(new_menu("world-new", index.is_none(), cx));

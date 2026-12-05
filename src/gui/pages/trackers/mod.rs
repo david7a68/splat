@@ -18,7 +18,7 @@ use crate::gui::theme::{
     Density, HAIRLINE_WIDTH, L, M, PANEL_MIN_WIDTH, S, SCROLL_BAR_WIDTH, Type, TypeExt, XS, colors,
 };
 use crate::gui::{SplatRoot, icons, kit};
-use crate::trackers::view::{Act, AskedIn, Asker, DueRow, LineWords, RULES_ROUTE, TrackerPress};
+use crate::trackers::view::{Act, AskedIn, Asker, DueRow, LineWords, RULES_ROUTE};
 use crate::trackers::{TrackerFault, Trackers};
 use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
@@ -413,18 +413,14 @@ fn footer(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) ->
         cx,
         "trackers-footer",
         lines,
-        cx.listener(
-            |root, pressed: &kit::messages::Pressed<TrackerPress>, _, cx| {
-                if let Some(press) = pressed.take()
-                    && let Some(ticket) = &press.ticket
-                {
-                    // The ticket says the line is the one drawn; the press carries its owner.
-                    let asker = root.app.trackers.asker(AskedIn::Trackers);
-                    root.app.trackers.press_footer(press.id, ticket, asker);
-                    cx.notify();
-                }
-            },
-        ),
+        kit::messages::handler(cx, |root, press, _, cx| {
+            if let Some(ticket) = &press.ticket {
+                // The ticket says the line is the one drawn; the press carries its owner.
+                let asker = root.app.trackers.asker(AskedIn::Trackers);
+                root.app.trackers.press_footer(press.id, ticket, asker);
+                cx.notify();
+            }
+        }),
     )
 }
 
@@ -594,7 +590,6 @@ pub(crate) fn section_heading(
 /// One Due row: its words, its rolls with why each is blocked, the rolls' results, a check for
 /// each proposed change, then `Done` and the row's menu (`Dismiss`, `Dismiss all`) at its end.
 fn due_row(trackers: &Trackers, row: &DueRow, cx: &mut Context<SplatRoot>) -> impl IntoElement {
-    let c = colors();
     // Each press carries the owner the row was drawn for (`trackers::view::Asker`).
     let asker = trackers.asker(AskedIn::Trackers);
     let parts = &row.parts;
@@ -649,7 +644,7 @@ fn due_row(trackers: &Trackers, row: &DueRow, cx: &mut Context<SplatRoot>) -> im
             .child(done)
             .child(menu)
     };
-    let words = kit::text(Type::Body, c.text, parts.words.clone());
+    let words = kit::body_text(parts.words.clone());
     let plain = parts.rolls.is_empty() && parts.checks.is_empty() && parts.results.is_none();
     let mut block = kit::v_flex().gap(XS).pb(XS);
     if plain {
@@ -681,16 +676,16 @@ fn due_row(trackers: &Trackers, row: &DueRow, cx: &mut Context<SplatRoot>) -> im
                             );
                         })),
                 )
-                .children(reason.map(|reason| kit::text(Type::Small, c.muted, reason))),
+                .children(reason.map(kit::secondary_text)),
         );
     }
     if let Some(results) = &parts.results {
         block = block.child(
-            div().pl(L).flex().flex_col().children(
-                results
-                    .lines()
-                    .map(|line| kit::text(Type::Body, c.text, line.to_owned())),
-            ),
+            div()
+                .pl(L)
+                .flex()
+                .flex_col()
+                .children(results.lines().map(|line| kit::body_text(line.to_owned()))),
         );
     }
     for (slot, (words, tick)) in parts.checks.iter().zip(&parts.ticks).enumerate() {

@@ -141,7 +141,7 @@ fn review_words(proposal: &splat::character::campaign_package::Proposal) -> Stri
         Move::Finish { waiting } if waiting.is_empty() => "finish its move".to_owned(),
         Move::Finish { waiting } => format!(
             "finish its move; {} must be saved again",
-            super::and_list(waiting.iter().map(String::as_str))
+            crate::design::and_list(waiting)
         ),
     };
     // The DM's word for the kind (the one table, `dm_words`), in the sentence's case:
@@ -1039,7 +1039,7 @@ impl CampaignContent {
 
     /// The changes to review, while there are any or an Apply runs.
     pub fn review(&mut self) -> Option<Review> {
-        if self.reconcile.applying {
+        if self.applying() {
             return Some(Review::Applying);
         }
         if self.reconcile.proposals.is_empty() {

@@ -71,7 +71,7 @@ impl NavItem {
         self
     }
 
-    click_handler!(on_click);
+    event_handler!(on_click(&gpui::ClickEvent));
 }
 
 /// The run slot's detail as it fits a nav item `item_width` wide: the whole state when it fits;
@@ -215,7 +215,7 @@ impl NavToggle {
         self
     }
 
-    click_handler!(on_click);
+    event_handler!(on_click(&gpui::ClickEvent));
 }
 
 impl RenderOnce for NavToggle {

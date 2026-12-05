@@ -54,17 +54,12 @@ pub(super) fn compact(
         account,
         Account::NotConnected | Account::Failed | Account::RefreshFailing
     );
-    let c = colors();
     let status = kit::Status::of(&settings.connection_status());
     let line = kit::h_flex()
         .gap(crate::gui::theme::S)
         .child(kit::status(&status))
         .when(account == Account::RefreshFailing, |line| {
-            line.child(kit::text(
-                Type::Small,
-                c.muted,
-                "Sync works for about one more minute.",
-            ))
+            line.child(kit::secondary_text("Sync works for about one more minute."))
         })
         .when(!details, |line| {
             line.child(
@@ -140,8 +135,8 @@ fn body(
                 )
                 .action(Button::secondary("account-keyring-again", "Connect again").on_click(
                     kit::clicked(cx, |root| {
-root.app.settings.focus_sign_in();
-}),
+                        root.app.settings.focus_sign_in();
+                    }),
                 )),
             )
         } else if warning.trim().is_empty() {
@@ -182,31 +177,21 @@ root.app.settings.focus_sign_in();
         }));
         if help_open {
             help = help
-                .child(kit::text(
-                    Type::Body,
-                    c.text,
-                    "1. Sign in to D&D Beyond in your browser.",
-                ))
-                .child(kit::text(
-                    Type::Body,
-                    c.text,
+                .child(kit::body_text("1. Sign in to D&D Beyond in your browser."))
+                .child(kit::body_text(
                     "2. Open developer tools (F12), then Application or Storage → Cookies.",
                 ))
                 .child(
                     kit::flex_row()
                         .flex_wrap()
                         .items_baseline()
-                        .child(kit::text(
-                            Type::Body,
-                            c.text,
+                        .child(kit::body_text(
                             "3. Select dndbeyond.com and copy the value of ",
                         ))
                         .child(kit::text(Type::Mono, c.text, "CobaltSession"))
-                        .child(kit::text(Type::Body, c.text, ".")),
+                        .child(kit::body_text(".")),
                 )
-                .child(kit::text(
-                    Type::Body,
-                    c.text,
+                .child(kit::body_text(
                     "4. Paste only the value below and select Connect.",
                 ));
         }
@@ -236,11 +221,11 @@ root.app.settings.focus_sign_in();
         let reason = settings.connect_reason();
         let failure = settings.connect_failure().filter(|_| reason.is_none());
         let shown = reason.map(str::to_owned).or(failure.map(str::to_owned));
-        let connect = if reason.is_none() && account != Account::Connected && !campaign_form_open {
-            Button::primary("account-connect", "Connect")
-        } else {
-            Button::secondary("account-connect", "Connect")
-        }
+        let connect = Button::primary_when(
+            reason.is_none() && account != Account::Connected && !campaign_form_open,
+            "account-connect",
+            "Connect",
+        )
         .blocked(reason)
         .on_click(kit::clicked(cx, |root| {
             let SplatRoot { app, ctx, .. } = root;

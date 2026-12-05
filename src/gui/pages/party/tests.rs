@@ -3,6 +3,7 @@
 use crate::Page;
 use crate::fixtures::Seed;
 use crate::gui::harness::Shell;
+use crate::gui::harness::pointer;
 use gpui::{IntoElement, Styled, px};
 
 fn party(name: &str) -> Shell {
@@ -10,13 +11,9 @@ fn party(name: &str) -> Shell {
     shell.click("Party");
     assert_eq!(shell.read_app(|app| app.page), Page::Party);
     // The party's sheets are read in the background.
-    for _ in 0..400 {
-        if shell.read(|root| !root.app.party.reader.members.is_empty() && sheet_ready(root)) {
-            break;
-        }
-        shell.wait(std::time::Duration::from_millis(50));
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    shell.poll_until(400, |shell| {
+        shell.read(|root| !root.app.party.reader.members.is_empty() && sheet_ready(root))
+    });
     shell
 }
 
@@ -153,7 +150,7 @@ fn a_party_made_by_hand() {
         shell.click("Guest");
         shell.capture(&format!("party__13-new-character__{w}x{h}"));
         shell.press("ctrl-s");
-        let root = shell.read_app(|app| app.campaigns.active_campaign().unwrap().path);
+        let root = shell.campaign().path;
         let file = root.join("Characters/Ana Brightwater.md");
         assert!(file.exists(), "Ctrl+S writes the note");
         let (glances, order, error) = shell.read_app(|app| {
@@ -333,13 +330,7 @@ fn signed_in(name: &str, window: gpui::Size<gpui::Pixels>) -> Shell {
         app.settings.simulate(crate::settings::Account::Connected);
     });
     shell.click("Party");
-    for _ in 0..400 {
-        if shell.read(sheet_ready) {
-            break;
-        }
-        shell.wait(std::time::Duration::from_millis(50));
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    shell.poll_until(400, |shell| shell.read(sheet_ready));
     shell
 }
 
@@ -490,14 +481,7 @@ fn party_sync_editor() {
         );
         let at = shell.bounds(&item).expect("its item").center();
         shell.update(move |_, window, cx| {
-            window.dispatch_event(
-                gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
-                    position: at,
-                    pressed_button: None,
-                    modifiers: gpui::Modifiers::default(),
-                }),
-                cx,
-            );
+            window.dispatch_event(pointer::hover(at), cx);
         });
         for _ in 0..20 {
             shell.wait(std::time::Duration::from_millis(50));
@@ -807,13 +791,7 @@ fn technical_details() {
         gpui::size(gpui::px(1200.0), gpui::px(2000.0)),
     );
     shell.click("Party");
-    for _ in 0..400 {
-        if shell.read(sheet_ready) {
-            break;
-        }
-        shell.wait(std::time::Duration::from_millis(50));
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    shell.poll_until(400, |shell| shell.read(sheet_ready));
     shell.click("Technical details");
     assert!(shell.read(|root| root.pages.party.checked.is_some()));
     assert!(shell.has_target("Character check"), "the character check");
@@ -879,8 +857,7 @@ fn party_bar_holds_through_a_fight() {
         run.run_command(crate::encounter_run::Command::TempHp(at, 0));
     });
     assert_eq!(
-        shell.read_app(|app| {
-            let run = app.encounters.run().unwrap();
+        shell.read_run(|run| {
             run.state
                 .participants
                 .iter()

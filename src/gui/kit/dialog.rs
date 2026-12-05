@@ -106,11 +106,10 @@ impl Dialog {
         self
     }
 
-    /// What Escape does: the safe action's handler.
-    pub fn on_escape(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        self.on_escape = Some(Rc::new(handler));
-        self
-    }
+    event_handler!(
+        /// What Escape does: the safe action's handler.
+        on_escape()
+    );
 }
 
 impl ParentElement for Dialog {

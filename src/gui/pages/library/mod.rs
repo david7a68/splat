@@ -266,7 +266,7 @@ fn body(
                 theme::Type::Body,
                 c.muted,
             ))
-            .child(kit::text(theme::Type::Body, c.text, "Loading the Library…"))
+            .child(kit::body_text("Loading the Library…"))
             .into_any_element();
     }
     if !library.loaded() {

@@ -48,11 +48,12 @@ pub(super) fn view(
             parts = parts.child(
                 kit::flex_row()
                     .items_start()
-                    .child(div().flex_none().w(XXL * 3.0 + S).child(kit::text(
-                        Type::Small,
-                        c.muted,
-                        label.clone(),
-                    )))
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(XXL * 3.0 + S)
+                            .child(kit::secondary_text(label.clone())),
+                    )
                     .child(div().flex_1().min_w_0().child(kit::text(
                         Type::Small,
                         c.text,

@@ -7,6 +7,7 @@
 use crate::Page;
 use crate::fixtures::Seed;
 use crate::gui::harness::Shell;
+use crate::gui::harness::pointer;
 use gpui::{px, size};
 
 /// Open the Library and settle its load.
@@ -18,14 +19,9 @@ fn library(shell: &mut Shell) {
 /// Wait for a load (the first, or a reload after an act) to finish. It runs on a thread; its
 /// result arrives at a later frame.
 fn loaded(shell: &mut Shell) {
-    for _ in 0..200 {
-        let done = shell.read_app(|app| app.library.loaded() && !app.library.loading());
-        if done {
-            break;
-        }
-        shell.wait(std::time::Duration::from_millis(50));
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    shell.poll_until(200, |shell| {
+        shell.read_app(|app| app.library.loaded() && !app.library.loading())
+    });
     shell.settle();
     assert!(
         shell.read_app(|app| app.library.loaded() && !app.library.loading()),
@@ -504,8 +500,7 @@ fn library_scope() {
         .into_bytes();
     splat_campaign::file_batch::outside::write(&file, &crlf).unwrap();
     // A note that links to it and a note Splat cannot read: Delete's result names both.
-    let campaign_root =
-        shell.read_app(|app| app.campaigns.active_campaign().expect("a campaign").path);
+    let campaign_root = shell.campaign().path;
     let linking = campaign_root.join("Spell Notes.md");
     let mut linking_text = crate::library::note_text("Spell Notes", "rule", None);
     linking_text.push_str("\nThe mage casts [[Fireball]].\n");
@@ -802,13 +797,9 @@ fn library_to_encounter_copy() {
         "Copy to… opens the dialog"
     );
     // The catalogue loads on a thread.
-    for _ in 0..100 {
-        if shell.read_app(|app| app.copy_dialog.as_ref().is_some_and(|d| d.plan().is_some())) {
-            break;
-        }
-        shell.wait(std::time::Duration::from_millis(50));
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    shell.poll_until(100, |shell| {
+        shell.read_app(|app| app.copy_dialog.as_ref().is_some_and(|d| d.plan().is_some()))
+    });
     // The dialog opens with the copy's name selected: typing replaces it.
     shell.type_text("Deep Aboleth");
     assert_eq!(
@@ -1091,13 +1082,7 @@ fn library_find() {
         "Ctrl+F after a press in the entry opens its bar"
     );
     shell.type_text("THE");
-    let count = |shell: &mut Shell| {
-        shell
-            .texts()
-            .into_iter()
-            .map(|(words, _)| words)
-            .find(|words| words.contains(" of "))
-    };
+    let count = |shell: &mut Shell| shell.visible_words().find(|words| words.contains(" of "));
     let first = count(&mut shell).expect("the count");
     assert!(
         first.starts_with("1 of "),
@@ -1535,7 +1520,7 @@ fn creature_filter() {
 
     // Spell classes are the DM's words, so their number grows with the spells: a long fact
     // builds only the rows in view, and a frame shares the kept choices.
-    let spells = campaign_folder(&mut campaign).join("Spells");
+    let spells = campaign.campaign().path.join("Spells");
     std::fs::create_dir_all(&spells).unwrap();
     for n in 0..40 {
         let text = format!(
@@ -1735,7 +1720,7 @@ fn package_about() {
     shell.capture("package-about__04-package-about-edited__1200x800");
     // 05: Campaign → Packages lists it by its new name.
     shell.click("Campaign");
-    content_loaded(&mut shell);
+    shell.wait_for_campaign_content();
     assert!(
         shell.read_app(|app| app
             .campaign_content
@@ -1765,9 +1750,9 @@ fn package_about() {
     assert_ne!(broken, manifest);
     std::fs::write(&path, &broken).unwrap();
     shell.click("Reload from disk");
-    content_loaded(&mut shell);
+    shell.wait_for_campaign_content();
     shell.click("Replace with a basic Module.md");
-    content_loaded(&mut shell);
+    shell.wait_for_campaign_content();
     assert!(
         shell.has_target("Undo write Module.md"),
         "{:?}",
@@ -1785,7 +1770,7 @@ fn package_about() {
     shell.capture("package-about__06-legacy-manifest-replaced-in-campaign__1200x800");
     // 07: Undo brings the broken text back; the Library replaces it again, with its own Undo.
     shell.click("Undo write Module.md");
-    content_loaded(&mut shell);
+    shell.wait_for_campaign_content();
     assert_eq!(std::fs::read_to_string(&path).unwrap(), broken);
     shell.click("Open in Library");
     loaded(&mut shell);
@@ -1814,13 +1799,7 @@ fn package_about() {
     assert!(shell.has_target("Undo write Module.md"));
     // The footer's one order: the write's result with its live Undo first, then Save's
     // reason for refusing the draft.
-    let seen = |shell: &mut Shell, words: &str| {
-        shell
-            .texts()
-            .into_iter()
-            .find(|(text, _)| text == words)
-            .map(|(_, seen)| seen)
-    };
+    let seen = |shell: &mut Shell, words: &str| shell.text_bounds(|text| text == words);
     let written = seen(
         &mut shell,
         "Module.md was written again. It now has the package’s name and ID in the current format. Undo puts your old text back.",
@@ -1843,18 +1822,6 @@ fn package_about() {
         "{undos:?}"
     );
     shell.capture("package-about__09-manifest-footer-two-undo-results__1200x800");
-}
-
-/// Wait for Campaign → Packages' load (it reads on a thread).
-fn content_loaded(shell: &mut Shell) {
-    for _ in 0..200 {
-        if shell.read_app(|app| !app.campaign_content.loading()) {
-            break;
-        }
-        shell.wait(std::time::Duration::from_millis(50));
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    shell.settle();
 }
 
 /// Scenario `package-rename`, steps 01 to 03: an entry's reading links a spell; the spell is
@@ -2120,9 +2087,9 @@ fn package_rename() {
     let moved = package.with_file_name("watch-package");
     std::fs::rename(&package, &moved).unwrap();
     shell.click_through(&["Campaign", "id:campaign-tabs-Packages"]);
-    content_loaded(&mut shell);
+    shell.wait_for_campaign_content();
     shell.click("id:content-reload");
-    content_loaded(&mut shell);
+    shell.wait_for_campaign_content();
     let warning = "Ashen Marches moved from modules/ashen-marches/ to modules/watch-package/.";
     let shown = |shell: &mut Shell, words: &str| shell.has_text(|text| text.contains(words));
     assert!(
@@ -2131,9 +2098,7 @@ fn package_rename() {
             && shell.has_target("Find the folder…"),
         "the moved-folder warning and its ways on: {:?}",
         shell
-            .texts()
-            .into_iter()
-            .map(|(text, _)| text)
+            .visible_words()
             .filter(|text| text.contains("Ashen"))
             .collect::<Vec<_>>()
     );
@@ -2149,7 +2114,7 @@ fn package_rename() {
     .unwrap();
     crate::hermetic::closed::next_folder(wrong);
     shell.click("Find the folder…");
-    content_loaded(&mut shell);
+    shell.wait_for_campaign_content();
     assert!(
         shown(
             &mut shell,
@@ -2161,7 +2126,7 @@ fn package_rename() {
     // 10: the right folder recovers the package, with an Undo.
     crate::hermetic::closed::next_folder(moved.clone());
     shell.click("Find the folder…");
-    content_loaded(&mut shell);
+    shell.wait_for_campaign_content();
     let undo = "Undo recover Ashen Marches in modules/watch-package/";
     assert!(
         shown(
@@ -2175,9 +2140,9 @@ fn package_rename() {
     shell.capture("package-rename__10-package-correct-folder-picked__1200x800");
     // Undo, then Use this folder: the same recovery.
     shell.click(undo);
-    content_loaded(&mut shell);
+    shell.wait_for_campaign_content();
     shell.click("Use this folder");
-    content_loaded(&mut shell);
+    shell.wait_for_campaign_content();
     assert!(shell.has_target(undo));
     // Step 11: after the recovery, the reading's link still opens the renamed spell.
     let package = moved;
@@ -2373,9 +2338,7 @@ fn package_delete_entry() {
             .any(|(text, _)| *text == format!("{} Cinder Wolf", crate::design::icons::WARN)),
         "the reader lays out the missing-link mark and the deleted creature's words in view: {:?}",
         shell
-            .texts()
-            .into_iter()
-            .map(|(text, _)| text)
+            .visible_words()
             .filter(|text| text.contains("Wolf"))
             .collect::<Vec<_>>()
     );
@@ -2484,7 +2447,7 @@ fn package_delete_entry() {
         .map(|line| format!("{line}\n"))
         .collect();
     std::fs::write(
-        campaign_folder(&mut shell).join("Ash Exposure Aftermath.md"),
+        shell.campaign().path.join("Ash Exposure Aftermath.md"),
         second,
     )
     .unwrap();
@@ -2728,13 +2691,7 @@ fn package_duplicate_id() {
     shell.capture("package-duplicate-id__07-repaired-encounter-keeps-original-wolves__1200x800");
     // 08: the search finds the copy as its own creature, with its own HP.
     shell.type_in("Find a creature or party member", "Cinder Wolf");
-    for _ in 0..100 {
-        if shell.has_target("Add Cinder Wolf copy") {
-            break;
-        }
-        shell.wait(std::time::Duration::from_millis(50));
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    shell.poll_until(100, |shell| shell.has_target("Add Cinder Wolf copy"));
     assert!(
         shell.has_target("Add Cinder Wolf copy") && shell.has_target("Add Cinder Wolf"),
         "the two creatures are separate results: {:?}",
@@ -2786,11 +2743,6 @@ fn open_paused_encounter(shell: &mut Shell) {
     assert!(shell.read_app(|app| app.encounters.editor_open()));
 }
 
-/// The open campaign's folder.
-fn campaign_folder(shell: &mut Shell) -> std::path::PathBuf {
-    shell.read_app(|app| app.campaigns.active_campaign().expect("a campaign").path)
-}
-
 /// Scenario `package-file-changed`, step 01: a package creature read before its file changes.
 #[test]
 fn package_file_changed() {
@@ -2815,7 +2767,7 @@ fn package_file_changed() {
     std::fs::write(&path, &changed).unwrap();
     // A new campaign file the search finds comes with it: the list under the search follows,
     // and the open note stays open.
-    let pup = campaign_folder(&mut shell).join("Cinder Wolf Pup.md");
+    let pup = shell.campaign().path.join("Cinder Wolf Pup.md");
     let pup_text = crate::content_workspace::patch_fields(
         &before.replace("\n# Cinder Wolf\n", "\n# Cinder Wolf Pup\n"),
         &[
@@ -2872,13 +2824,9 @@ fn package_file_changed() {
     assert_eq!(open_name(&mut shell).as_deref(), Some("Cinder Wolf"));
     // 03: Lookup reads the changed file too.
     shell.press("ctrl-k");
-    for _ in 0..200 {
-        if shell.read_app(|app| app.lookup.index().is_some() && !app.lookup.busy()) {
-            break;
-        }
-        shell.wait(std::time::Duration::from_millis(50));
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    shell.poll_until(200, |shell| {
+        shell.read_app(|app| app.lookup.index().is_some() && !app.lookup.busy())
+    });
     shell.type_text("Cinder Wolf");
     shell.settle();
     let lookup_left = shell.bounds("Search everything").map(|field| field.left());
@@ -3037,9 +2985,7 @@ fn package_file_changed() {
         shown(&mut shell, fix_words) && !shown(&mut shell, "Open in Library to fix it"),
         "{:?}",
         shell
-            .texts()
-            .into_iter()
-            .map(|(text, _)| text)
+            .visible_words()
             .filter(|text| text.contains("fight"))
             .collect::<Vec<_>>()
     );
@@ -3070,9 +3016,7 @@ fn package_file_changed() {
         shown(&mut shell, "Bite") && shown(&mut shell, "Cinder Wolf.md cannot be read now."),
         "{:?}",
         shell
-            .texts()
-            .into_iter()
-            .map(|(text, _)| text)
+            .visible_words()
             .filter(|text| text.contains("Cinder"))
             .collect::<Vec<_>>()
     );
@@ -3159,8 +3103,7 @@ fn library_navigation() {
     let path = package_folder(&mut shell).join("Rules/Ash Exposure.md");
     let text = std::fs::read_to_string(&path).unwrap();
     let target_path = "Notes/Captain Varra.md";
-    let target_text =
-        std::fs::read_to_string(campaign_folder(&mut shell).join(target_path)).unwrap();
+    let target_text = std::fs::read_to_string(shell.campaign().path.join(target_path)).unwrap();
     let target = splat::content::Entry::parse(target_path, &target_text).unwrap();
     let reading = serde_yaml_ng::to_value(serde_json::json!({
         "title": "Ash Exposure",
@@ -3201,7 +3144,7 @@ fn library_navigation() {
         &[("splat_name", Some("Alpha Ashfall".into()))],
     )
     .unwrap();
-    let copy_path = campaign_folder(&mut shell).join("Spells/Ashfall.md");
+    let copy_path = shell.campaign().path.join("Spells/Ashfall.md");
     std::fs::create_dir_all(copy_path.parent().unwrap()).unwrap();
     std::fs::write(&copy_path, copy).unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
@@ -3255,10 +3198,8 @@ fn library_navigation() {
     let heading_shown = |shell: &mut Shell, heading: &str| {
         let column = shell.read(|root| root.pages.library.reader_scroll.bounds());
         shell
-            .texts()
-            .into_iter()
-            .find(|(text, _)| text == heading)
-            .is_some_and(|(_, bounds)| {
+            .text_bounds(|text| text == heading)
+            .is_some_and(|bounds| {
                 bounds.top() >= column.top() - gpui::px(1.0) && bounds.bottom() <= column.bottom()
             })
     };
@@ -3342,7 +3283,7 @@ fn library_navigation() {
 #[test]
 fn share_to_package() {
     let mut shell = Shell::new("share-to-package", Seed::Campaign);
-    let root = campaign_folder(&mut shell);
+    let root = shell.campaign().path;
     let (entries, _) = splat::content::read_directory(&root).unwrap();
     let varra = entries
         .iter()
@@ -3441,13 +3382,9 @@ fn share_to_package() {
 
 /// Wait while the copy dialog works out its plan (on a thread).
 fn wait_for_copy_plan(shell: &mut Shell) {
-    for _ in 0..100 {
-        if shell.read_app(|app| app.copy_dialog.as_ref().is_some_and(|d| d.plan().is_some())) {
-            break;
-        }
-        shell.wait(std::time::Duration::from_millis(50));
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    shell.poll_until(100, |shell| {
+        shell.read_app(|app| app.copy_dialog.as_ref().is_some_and(|d| d.plan().is_some()))
+    });
 }
 
 /// Scenario `book-to-package`, step 01: a built-in creature copied into the package, named and
@@ -3482,13 +3419,9 @@ fn book_to_package() {
     shell.click("Create copy");
     wait_for_copy(&mut shell);
     shell.click("Edit the copy");
-    for _ in 0..100 {
-        if shell.read_app(|app| app.copy_dialog.is_none() && !app.library.loading()) {
-            break;
-        }
-        shell.wait(std::time::Duration::from_millis(50));
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    shell.poll_until(100, |shell| {
+        shell.read_app(|app| app.copy_dialog.is_none() && !app.library.loading())
+    });
     loaded(&mut shell);
     assert_eq!(open_name(&mut shell).as_deref(), Some("Watch Aboleth"));
     if !shell.read_app(|app| app.library.source_open()) {
@@ -3546,9 +3479,7 @@ fn book_to_package() {
         shown(&mut shell, "150 (20d10 + 40)") && !shown(&mut shell, "180 (20d10"),
         "the reader lays out the table's HP in view, not the printed record's: {:?}",
         shell
-            .texts()
-            .into_iter()
-            .map(|(text, _)| text)
+            .visible_words()
             .filter(|text| text.contains("20d10"))
             .collect::<Vec<_>>()
     );
@@ -3578,17 +3509,13 @@ fn book_to_package() {
 
 /// Wait while the copy dialog writes the copy (on a thread).
 fn wait_for_copy(shell: &mut Shell) {
-    for _ in 0..100 {
-        if shell.read_app(|app| {
+    shell.poll_until(100, |shell| {
+        shell.read_app(|app| {
             app.copy_dialog
                 .as_ref()
                 .is_none_or(|d| d.completed().is_some())
-        }) {
-            break;
-        }
-        shell.wait(std::time::Duration::from_millis(50));
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+        })
+    });
     assert!(
         shell.read_app(|app| app
             .copy_dialog
@@ -3756,7 +3683,7 @@ fn package_folder_copied() {
     reload(&mut shell);
     // 08: Campaign → Packages lists the copy.
     shell.click_through(&["Campaign", "id:campaign-tabs-Packages"]);
-    content_loaded(&mut shell);
+    shell.wait_for_campaign_content();
     assert!(shown(&mut shell, "Ashen Reaches"));
     shell.capture("package-folder-copied__08-campaign-after-copy-registration__1200x800");
     // 09: Use the copy in encounters, with its own Undo; the registration result keeps its.
@@ -3771,7 +3698,7 @@ fn package_folder_copied() {
             }
         }
     }
-    let campaign = campaign_folder(&mut shell);
+    let campaign = shell.campaign().path;
     let notes = || {
         let mut notes = Vec::new();
         notes_in(&campaign, &mut notes);
@@ -3828,13 +3755,7 @@ fn package_folder_copied() {
     open_paused_encounter(&mut shell);
     shell.type_in("Find a creature or party member", "Cinder Wolf");
     // A result's package is its row's last fact (a named target, not kit text).
-    for _ in 0..100 {
-        if shell.has_target("Ashen Reaches") {
-            break;
-        }
-        shell.wait(std::time::Duration::from_millis(50));
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    shell.poll_until(100, |shell| shell.has_target("Ashen Reaches"));
     let source = shell.expect_bounds("Ashen Reaches", "a result names the copy");
     let field = shell.expect_bounds("Find a creature or party member", "the search");
     assert!(
@@ -3910,9 +3831,7 @@ fn package_folder_copied() {
         choices.sort();
         choices.dedup();
         let mut consequences: Vec<String> = shell
-            .texts()
-            .into_iter()
-            .map(|(text, _)| text)
+            .visible_words()
             .filter(|text| text.starts_with("Bridge Ambush"))
             .collect();
         consequences.sort();
@@ -4115,13 +4034,7 @@ fn package_to_table() {
     shell.click("id:nav-Encounters");
     shell.settle();
     shell.type_in("Find a creature or party member", "Copper Drake");
-    for _ in 0..100 {
-        if shell.has_target("Add Copper Drake") {
-            break;
-        }
-        shell.wait(std::time::Duration::from_millis(50));
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    shell.poll_until(100, |shell| shell.has_target("Add Copper Drake"));
     shell.click("Add Copper Drake");
     assert!(shell.read_app(|app| app.encounters.draft_dirty()));
     assert!(
@@ -4159,11 +4072,7 @@ fn package_to_table() {
     assert!(
         exact(&mut shell, "22") && exact(&mut shell, "15"),
         "the reader lays out the creature's HP and AC in view: {:?}",
-        shell
-            .texts()
-            .into_iter()
-            .map(|(text, _)| text)
-            .collect::<Vec<_>>()
+        shell.visible_words().collect::<Vec<_>>()
     );
     shell.capture("package-to-table__05-new-creature-read__1200x800");
     // 06: a new spell in the package opens in its editor.
@@ -4199,19 +4108,12 @@ fn package_to_table() {
     assert!(
         reader_shows(&mut shell, "Describe the spell."),
         "the reader lays out the spell's words in view: {:?}",
-        shell
-            .texts()
-            .into_iter()
-            .map(|(text, _)| text)
-            .collect::<Vec<_>>()
+        shell.visible_words().collect::<Vec<_>>()
     );
     // The DM can see them: the screenshot has ink inside the words' bounds.
     let picture = shell.screenshot();
     let words = shell
-        .texts()
-        .into_iter()
-        .find(|(text, _)| text == "Describe the spell.")
-        .map(|(_, seen)| seen)
+        .text_bounds(|text| text == "Describe the spell.")
         .expect("the spell's words laid out in view");
     assert!(
         inked(&picture, words, shell.size().width),
@@ -4305,14 +4207,7 @@ fn hover_shows(shell: &mut Shell, target: &str, words: &str) -> bool {
     let at = shell.expect_bounds(target, "the hovered control").center();
     let to = |shell: &mut Shell, position: gpui::Point<gpui::Pixels>| {
         shell.update(move |_, window, cx| {
-            window.dispatch_event(
-                gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
-                    position,
-                    pressed_button: None,
-                    modifiers: gpui::Modifiers::default(),
-                }),
-                cx,
-            );
+            window.dispatch_event(pointer::hover(position), cx);
         });
     };
     let count = |shell: &mut Shell| {

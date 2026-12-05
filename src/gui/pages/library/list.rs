@@ -58,10 +58,7 @@ fn section_row(
         .children(count.map(|count| {
             // Named by its words, so a test finds the grouped count.
             let words = crate::design::count(count, "", "");
-            kit::target(
-                kit::text(Type::Small, c.muted, words.clone()).flex_none(),
-                words,
-            )
+            kit::target(kit::secondary_text(words.clone()).flex_none(), words)
         }))
 }
 

@@ -1358,11 +1358,7 @@ impl Sessions {
         let Some(draft) = self.draft.as_mut() else {
             return false;
         };
-        let stepped = if back {
-            draft.body.undo()
-        } else {
-            draft.body.redo()
-        };
+        let stepped = draft.body.step(back);
         if stepped.is_none() {
             return false;
         }

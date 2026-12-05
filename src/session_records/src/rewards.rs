@@ -19,15 +19,7 @@ pub fn place(holder: &str, line: usize) -> String {
     format!("{holder}#{line}")
 }
 
-/// `a`, `a and b`, `a, b and c`.
-pub fn and_list<S: std::borrow::Borrow<str>>(words: &[S]) -> String {
-    match words.split_last() {
-        Some((last, rest)) if !rest.is_empty() => {
-            format!("{} and {}", rest.join(", "), last.borrow())
-        }
-        _ => words.concat(),
-    }
-}
+pub use splat_campaign::and_list;
 
 /// `gems`, or `2 × gems`, as the roster and Arrivals count creatures.
 pub fn plain_roll(times: u32, key: &str) -> String {

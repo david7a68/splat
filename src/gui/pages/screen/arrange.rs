@@ -388,9 +388,9 @@ pub(super) fn band(
         .child(
             kit::h_flex()
                 .gap(XS)
-                .child(kit::text(Type::Small, colors().muted, "Row height"))
+                .child(kit::secondary_text("Row height"))
                 .child(row_height)
-                .child(kit::text(Type::Small, colors().muted, "px")),
+                .child(kit::secondary_text("px")),
         )
         .child(done)
         .into_any_element();
@@ -672,7 +672,7 @@ pub(super) fn stand_in(
                         && tabs.iter().all(|tab| matches!(tab.kind(), Kind::Entry(_))))
                     .then(|| crate::design::count(tabs.len(), "entry", "entries"))
                 })
-                .map(|line| kit::text(Type::Small, colors().muted, line)),
+                .map(kit::secondary_text),
         )
         .on_mouse_down(MouseButton::Left, grab(key, false, cx));
     kit::target(body, format!("move {}", tile.title())).into_any_element()

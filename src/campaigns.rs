@@ -69,13 +69,10 @@ struct Removal {
 
 impl crate::design::results::Kept for FormKept {
     type Owner = FormResult;
-    const ENDS: crate::design::results::Ends = crate::design::results::Ends {
-        // The form ends its own result at each end event above (`end_result`).
-        owner_changed: crate::design::results::OwnerChanged::Ends,
-        disk_changed: crate::design::results::DiskChanged::Stays,
-        // Undo discard and Undo register campaign leave the store only when they work.
-        press: crate::design::results::Press::Undo,
-    };
+    // The form ends its own result at each end event above (`end_result`).
+    // Undo discard and Undo register campaign leave the store only when they work.
+    const ENDS: crate::design::results::Ends =
+        crate::design::results::Ends::UNDO_UNTIL_OWNER_CHANGE;
     fn owner(&self) -> FormResult {
         match self {
             Self::Discarded { campaign, .. } => FormResult::Discarded(*campaign),

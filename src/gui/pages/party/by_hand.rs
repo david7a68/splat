@@ -32,7 +32,7 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
                 Some(_) => draft.saved.name.clone(),
             },
         ))
-        .child(kit::text(Type::Small, c.muted, "Made by hand"));
+        .child(kit::secondary_text("Made by hand"));
     let save = match state.save_weight() {
         SaveWeight::Primary => kit::Button::primary("party-hand-save", "Save character"),
         SaveWeight::Secondary => kit::Button::secondary("party-hand-save", "Save character"),
@@ -67,7 +67,7 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
     let reason = div().min_h(px(18.0)).children(
         state
             .row_reason()
-            .map(|reason| kit::text(Type::Small, c.muted, reason.to_owned())),
+            .map(|reason| kit::secondary_text(reason.to_owned())),
     );
     let row = row.child(div().flex_1()).child(save);
     let text = |field: Field, caption: &'static str, width: Option<gpui::Pixels>| {
@@ -189,7 +189,7 @@ fn discarded(
         "party-hand-messages",
         scope,
         messages.into_plain(),
-        crate::gui::pages::settings::on_press(cx, |root, press, cx| {
+        kit::messages::handler(cx, |root, press, _, cx| {
             if let (HandAct::UndoDiscard, Some(ticket)) = (press.id, press.ticket) {
                 root.app.party.by_hand.undo_discard(ticket);
                 cx.notify();

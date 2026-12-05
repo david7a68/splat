@@ -92,7 +92,6 @@ pub(crate) fn render(
                 .into_any_element(),
         );
     }
-    let c = colors();
     #[cfg(test)]
     ROWS_BUILT.with(|built| built.set(0));
     let mut column = kit::v_flex().pt(S);
@@ -161,7 +160,7 @@ pub(crate) fn render(
             continue;
         }
         if let Some(start) = start {
-            column = column.child(kit::text(Type::Small, c.muted, start));
+            column = column.child(kit::secondary_text(start));
         }
         let shown = root
             .pages
@@ -325,15 +324,11 @@ pub(crate) fn footer(
         ElementId::Name(format!("tracker-history-footer-{note}").into()),
         scope,
         messages.into_plain(),
-        cx.listener(
-            |root, pressed: &kit::messages::Pressed<HistoryPress>, _, cx| {
-                if let Some(press) = pressed.take() {
-                    match press.id {
-                        HistoryPress::UndoRemove => root.app.trackers.undo_remove(press.ticket),
-                    }
-                    cx.notify();
-                }
-            },
-        ),
+        kit::messages::handler(cx, |root, press, _, cx| {
+            match press.id {
+                HistoryPress::UndoRemove => root.app.trackers.undo_remove(press.ticket),
+            }
+            cx.notify();
+        }),
     )
 }

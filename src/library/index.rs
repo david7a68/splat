@@ -890,15 +890,11 @@ mod tests {
         for package in &packages {
             let text = super::super::note_text(&package.name, "package", Some("pack"));
             let manifest = Entry::parse("Package.md", &text).expect("a manifest parses");
-            notes.push(Note {
-                path: "Package.md".into(),
-                text: crate::design::memo::Revised::new(String::new()),
-                entry: Some(manifest),
-                error: None,
-                fault: None,
-                manifest_gone: false,
-                owner: Owner::Package(package.clone()),
-            });
+            notes.push(Note::from_entry(
+                manifest,
+                String::new(),
+                Owner::Package(package.clone()),
+            ));
         }
         notes.sort_by_cached_key(|note| super::super::natural_key(note.name()));
         let mut loaded = Loaded::fixture(notes);

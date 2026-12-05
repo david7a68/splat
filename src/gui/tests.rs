@@ -1435,7 +1435,7 @@ fn frame_cost_report() {
             i.world_groups("").values().map(Vec::len).sum::<usize>()
         })
     });
-    let folder = shell.read_app(|app| app.campaigns.active_campaign().unwrap().path);
+    let folder = shell.campaign().path;
     for at in 0..2000 {
         let path = format!("World/Many/Note {at}.md");
         let id = crate::character::stable_id(&path);

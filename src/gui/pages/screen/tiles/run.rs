@@ -21,11 +21,7 @@ pub(super) fn view(root: &mut SplatRoot, room: &Room, cx: &mut Context<SplatRoot
     let mut column = kit::v_flex().gap(XS).w_full();
     if strip.running {
         column = column
-            .child(kit::text(
-                Type::Small,
-                c.muted,
-                format!("Round {}", strip.round),
-            ))
+            .child(kit::secondary_text(format!("Round {}", strip.round)))
             .child(kit::text::one_line(
                 Type::Name,
                 c.turn.current,

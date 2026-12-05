@@ -1273,28 +1273,25 @@ impl RecordingDeleted {
     /// The result in words, built from what became of each file: what went and where, what
     /// stayed and why, and where the delete stopped.
     pub fn words(&self) -> String {
-        fn names(list: &[String]) -> String {
-            match list {
-                [] => String::new(),
-                [one] => one.clone(),
-                [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-            }
-        }
+        use splat_campaign::and_list;
         let mut words = match (self.gone.is_empty(), self.trashed) {
             (true, _) => "Nothing was deleted.".to_owned(),
-            (false, true) => format!("Moved {} to the Trash.", names(&self.gone)),
-            (false, false) => format!("Deleted {}.", names(&self.gone)),
+            (false, true) => format!("Moved {} to the Trash.", and_list(&self.gone)),
+            (false, false) => format!("Deleted {}.", and_list(&self.gone)),
         };
         if !self.kept.is_empty() {
             let they = if self.kept.len() == 1 { "it" } else { "they" };
             words.push_str(&format!(
                 " Splat kept {}: {they} changed on disk after you chose Delete.",
-                names(&self.kept)
+                and_list(&self.kept)
             ));
         }
         if !self.missing.is_empty() {
             let is = if self.missing.len() == 1 { "is" } else { "are" };
-            words.push_str(&format!(" {} {is} no longer there.", names(&self.missing)));
+            words.push_str(&format!(
+                " {} {is} no longer there.",
+                and_list(&self.missing)
+            ));
         }
         if let Some(stopped) = &self.stopped {
             words.push(' ');

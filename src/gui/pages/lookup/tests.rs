@@ -7,16 +7,14 @@
 )]
 use crate::fixtures::Seed;
 use crate::gui::harness::Shell;
+use crate::gui::harness::pointer;
 
 fn wait_for_index(shell: &mut Shell) {
-    for _ in 0..200 {
-        if shell.read_app(|app| app.lookup.index().is_some()) {
-            return;
-        }
-        shell.wait(std::time::Duration::from_millis(50));
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    panic!("Lookup's index was not read");
+    assert!(
+        shell.poll_until(200, |shell| shell
+            .read_app(|app| app.lookup.index().is_some())),
+        "Lookup's index was not read"
+    );
 }
 
 #[test]
@@ -184,7 +182,7 @@ fn search_open_and_back() {
     shell.click(crate::lookup::SEARCH_NAME);
     shell.type_text("Qorvax Wharf");
     shell.click("id:lookup-new-1");
-    let campaign = shell.read_app(|app| app.campaigns.active_campaign().unwrap().path);
+    let campaign = shell.campaign().path;
     assert!(
         campaign.join("Locations/Qorvax Wharf.md").exists(),
         "New location made the note"
@@ -214,7 +212,7 @@ fn escape_in_the_field_closes() {
     let mut shell = Shell::new("lookup-escape", Seed::Campaign);
     // At its narrowest, Lookup's result rows shorten their details by whole words, never inside a
     // word. Long names leave little room for their details.
-    let campaign = shell.read_app(|app| app.campaigns.active_campaign().unwrap().path);
+    let campaign = shell.campaign().path;
     for name in [
         "Firelit Watchkeeper of the Gates",
         "Firelit Warden of the Eastern Road",
@@ -360,9 +358,7 @@ fn escape_in_the_field_closes() {
         place_shown(&mut shell, "Ford"),
         "the moved event's row says Ford: {:?}",
         shell
-            .texts()
-            .into_iter()
-            .map(|(text, _)| text)
+            .visible_words()
             .filter(|text| text.starts_with(" · "))
             .collect::<Vec<_>>()
     );
@@ -428,14 +424,7 @@ fn nothing_found_offers_new_entries() {
     let tipped = |shell: &mut Shell| shell.texts().into_iter().any(|(words, _)| words == whole);
     assert!(!tipped(&mut shell), "no hover yet");
     shell.update(|_, window, cx| {
-        window.dispatch_event(
-            gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
-                position: npc.center(),
-                pressed_button: None,
-                modifiers: gpui::Modifiers::default(),
-            }),
-            cx,
-        );
+        window.dispatch_event(pointer::hover(npc.center()), cx);
     });
     shell.wait(std::time::Duration::from_secs(1));
     shell.settle();

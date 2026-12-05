@@ -260,14 +260,11 @@ pub struct StepResult {
 
 impl crate::design::results::Kept for StepResult {
     type Owner = StepOwner;
-    const ENDS: crate::design::results::Ends = crate::design::results::Ends {
-        // The step leaves the Undo stack: undone, dropped as the oldest, or taken out.
-        owner_changed: crate::design::results::OwnerChanged::Ends,
-        // A changed run file keeps the steps (the run chooses Save as new or Replace).
-        disk_changed: crate::design::results::DiskChanged::Stays,
-        // Its Undo is the step's Undo.
-        press: crate::design::results::Press::Undo,
-    };
+    // The step leaves the Undo stack: undone, dropped as the oldest, or taken out.
+    // A changed run file keeps the steps (the run chooses Save as new or Replace).
+    // Its Undo is the step's Undo.
+    const ENDS: crate::design::results::Ends =
+        crate::design::results::Ends::UNDO_UNTIL_OWNER_CHANGE;
     fn owner(&self) -> StepOwner {
         self.owner.clone()
     }
@@ -5082,24 +5079,7 @@ impl Run {
     }
     /// Give one participant a D&D Beyond conflict, as the sync panel would show it.
     pub fn simulate_sync_conflict(&mut self, name: &str) {
-        let (index, participant) = self
-            .state
-            .participants
-            .iter()
-            .enumerate()
-            .find(|(_, p)| p.name == name)
-            .expect("participant in this run");
-        let (_, character) = remote_identity(participant).expect("D&D Beyond participant");
-        let max_hp = participant.max_hp.unwrap_or(1);
-        let damage = max_hp - participant.hp().unwrap_or(max_hp);
-        self.syncs.insert(
-            index,
-            crate::combat_sync::CombatSync::simulated_conflict(
-                character.parse().expect("numeric ID"),
-                max_hp,
-                damage,
-            ),
-        );
+        self.simulate_sync_state(name, crate::combat_sync::SyncState::Conflict);
     }
 }
 
@@ -7898,15 +7878,20 @@ mod tests {
         assert_eq!(reopened.state.participants[0].hp(), Some(max - 9));
         assert_eq!(reopened.syncs[&0].conflict_keys(), vec!["hp"]);
     }
+    #[track_caller]
+    fn damage_during_disconnect(run: &mut Run, damage: i64) {
+        offline_tick(run);
+        run.apply(Command::Damage(0, damage)).unwrap();
+        offline_tick(run);
+        reconnect(run);
+    }
+
     #[test]
     fn an_open_conflict_survives_stop_sync_and_a_close() {
         let dir = tempfile::tempdir().unwrap();
         let (mut run, name, max) = matched_with_sheet(5);
         let campaign = stored(&mut run, dir.path());
-        offline_tick(&mut run);
-        run.apply(Command::Damage(0, 4)).unwrap();
-        offline_tick(&mut run);
-        reconnect(&mut run);
+        damage_during_disconnect(&mut run, 4);
         read_sheet(&mut run, max, 5);
         assert_eq!(run.sync_word(0), Some(SyncState::Conflict));
 
@@ -7926,10 +7911,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (mut run, _, max) = matched_with_sheet(5);
         let campaign = stored(&mut run, dir.path());
-        offline_tick(&mut run);
-        run.apply(Command::Damage(0, 4)).unwrap();
-        offline_tick(&mut run);
-        reconnect(&mut run);
+        damage_during_disconnect(&mut run, 4);
         read_sheet(&mut run, max, 2);
         assert_eq!(run.sync_word(0), Some(SyncState::Conflict));
         // As last saved, with sync still on: nothing else is written at a crash.
@@ -8215,6 +8197,21 @@ mod tests {
         run.notice = None;
         (run, max)
     }
+    #[track_caller]
+    fn assert_condition_conflict(run: &Run, condition: &str, present: bool) {
+        let conditions = &run.state.participants[0].conditions;
+        assert_eq!(
+            conditions.iter().any(|c| c == condition),
+            present,
+            "{condition} in {conditions:?}"
+        );
+        let conflicts = run.syncs[&0].conflict_keys();
+        assert!(
+            conflicts.iter().any(|key| key == "conditions"),
+            "expected a condition conflict, found {conflicts:?}"
+        );
+    }
+
     #[test]
     fn a_condition_recorded_while_stopped_survives_a_close_as_a_conflict() {
         let dir = tempfile::tempdir().unwrap();
@@ -8228,17 +8225,7 @@ mod tests {
         reopened.syncs.entry(0).or_default().start();
         connected_tick(&mut reopened);
         read_full_sheet(&mut reopened, max, &sheet(5, &[]));
-        assert!(
-            reopened.state.participants[0]
-                .conditions
-                .iter()
-                .any(|c| c == "Prone")
-        );
-        assert!(
-            reopened.syncs[&0]
-                .conflict_keys()
-                .contains(&"conditions".to_owned())
-        );
+        assert_condition_conflict(&reopened, "Prone", true);
     }
     #[test]
     fn a_condition_recorded_before_the_first_read_is_kept_as_a_conflict() {
@@ -8250,17 +8237,7 @@ mod tests {
         run.syncs.entry(0).or_default().start();
         connected_tick(&mut run);
         read_full_sheet(&mut run, max, &sheet(0, &[]));
-        assert!(
-            run.state.participants[0]
-                .conditions
-                .iter()
-                .any(|c| c == "Prone")
-        );
-        assert!(
-            run.syncs[&0]
-                .conflict_keys()
-                .contains(&"conditions".to_owned())
-        );
+        assert_condition_conflict(&run, "Prone", true);
     }
     #[test]
     fn removing_a_condition_the_sheet_holds_is_kept_too() {
@@ -8276,17 +8253,7 @@ mod tests {
         connected_tick(&mut run);
         reconnect(&mut run);
         read_full_sheet(&mut run, max, &sheet(5, &[11]));
-        assert!(
-            !run.state.participants[0]
-                .conditions
-                .iter()
-                .any(|c| c == "Poisoned")
-        );
-        assert!(
-            run.syncs[&0]
-                .conflict_keys()
-                .contains(&"conditions".to_owned())
-        );
+        assert_condition_conflict(&run, "Poisoned", false);
     }
     #[test]
     fn a_sheet_update_names_conditions_and_temp_hp_from_what_to_what() {
@@ -8552,10 +8519,7 @@ mod tests {
     fn the_existing_controls_settle_a_reconnect_conflict() {
         // Keep Splat values: the DM's number goes out as an ordinary edit.
         let (mut run, _, max) = matched_with_sheet(5);
-        offline_tick(&mut run);
-        run.apply(Command::Damage(0, 4)).unwrap();
-        offline_tick(&mut run);
-        reconnect(&mut run);
+        damage_during_disconnect(&mut run, 4);
         read_sheet(&mut run, max, 5);
         run.syncs.get_mut(&0).unwrap().keep_local("hp");
         connected_tick(&mut run);
@@ -8566,10 +8530,7 @@ mod tests {
 
         // Use D&D Beyond values: the sheet's number replaces it, because the DM said so.
         let (mut run, _, max) = matched_with_sheet(5);
-        offline_tick(&mut run);
-        run.apply(Command::Damage(0, 4)).unwrap();
-        offline_tick(&mut run);
-        reconnect(&mut run);
+        damage_during_disconnect(&mut run, 4);
         read_sheet(&mut run, max, 2);
         run.syncs.get_mut(&0).unwrap().use_remote("hp");
         connected_tick(&mut run);
@@ -8597,10 +8558,7 @@ mod tests {
     #[test]
     fn a_change_the_sheet_already_has_is_not_a_conflict() {
         let (mut run, _, max) = matched_with_sheet(5);
-        offline_tick(&mut run);
-        run.apply(Command::Damage(0, 4)).unwrap();
-        offline_tick(&mut run);
-        reconnect(&mut run);
+        damage_during_disconnect(&mut run, 4);
         read_sheet(&mut run, max, 9);
         assert_eq!(run.state.participants[0].hp(), Some(max - 9));
         assert!(run.syncs[&0].conflict_keys().is_empty());
@@ -10405,35 +10363,18 @@ mod tests {
         let group = guard_group("Reserve", 2);
         let id = group.id;
         run.apply(Command::AddGroup(group, Some(9))).unwrap();
-        assert_eq!(
-            run.state
-                .participants
-                .last()
-                .unwrap()
-                .added_from
-                .as_ref()
-                .unwrap()
-                .round,
-            1
-        );
+        let last_arrival_round = |run: &Run| {
+            let last = run.state.participants.last().expect("a participant joined");
+            last.added_from.as_ref().expect("arrival details").round
+        };
+        assert_eq!(last_arrival_round(&run), 1);
         assert!(run.arrivals_in_run().contains_key(&id));
         let dir = tempfile::tempdir().unwrap();
         let campaign = stored(&mut run, dir.path());
         let mut reopened = Run::open(run.path().unwrap(), campaign).unwrap();
         assert_same_undo(&run, &reopened);
         assert_eq!(run.arrivals_in_run(), reopened.arrivals_in_run());
-        assert_eq!(
-            reopened
-                .state
-                .participants
-                .last()
-                .unwrap()
-                .added_from
-                .as_ref()
-                .unwrap()
-                .round,
-            1
-        );
+        assert_eq!(last_arrival_round(&reopened), 1);
         // Each Undo writes the file: the restart's copy finds the file as it opened it.
         let saved = fs::read(run.path().unwrap()).unwrap();
         run.undo();

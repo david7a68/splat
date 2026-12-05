@@ -477,13 +477,8 @@ mod tests {
         parse::prepare(
             source,
             &parse::Inputs {
-                mode: parse::Mode::Reader,
-                index: None,
-                from: None,
                 art,
-                managed: None,
-                sections: None,
-                source: parse::Source::Tracked,
+                ..parse::Inputs::reader(parse::Source::Tracked)
             },
         )
     }

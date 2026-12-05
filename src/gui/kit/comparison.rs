@@ -136,7 +136,6 @@ fn summary(aligned: &Aligned, current: Option<usize>) -> String {
 
 impl RenderOnce for DraftComparison {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let c = colors();
         let texts = self.texts.clone();
         let state = window.use_keyed_state(self.id.clone(), cx, |_, _| Kept::of(texts));
         state.update(cx, |kept, _| {
@@ -173,7 +172,7 @@ impl RenderOnce for DraftComparison {
             .items_center()
             .gap(S)
             .min_h(Density::Read.control())
-            .child(text(Type::Small, c.muted, summary(&aligned, current)));
+            .child(crate::gui::kit::secondary_text(summary(&aligned, current)));
         if aligned.groups.len() > 1 {
             let groups = aligned.groups.clone();
             let kept = state.clone();

@@ -10,19 +10,21 @@
 //! root method. Parts that keep GPUI state of their own (a text field's input, an open menu) keep
 //! it with `window.use_keyed_state` under their id, so the caller holds only its own data.
 
-/// A kit part stores its named click handlers as `Option<OnClick>`.
-macro_rules! click_handler {
-    ($(#[$doc:meta])* $name:ident) => {
+/// Register a kit callback that receives its event data, then the window and app.
+macro_rules! event_handler {
+    ($(#[$doc:meta])* $name:ident($($arg:ty),*)) => {
         $(#[$doc])*
         pub fn $name(
             mut self,
-            handler: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+            handler: impl Fn($($arg,)* &mut gpui::Window, &mut gpui::App) + 'static,
         ) -> Self {
             self.$name = Some(std::rc::Rc::new(handler));
             self
         }
     };
 }
+
+pub(crate) use event_handler;
 
 pub mod button;
 pub mod checkbox;
@@ -96,7 +98,10 @@ pub use section::Section;
 pub use status::{Status, status, status_link};
 pub use stepper::Stepper;
 pub use tabs::Segmented;
-pub use text::{Heading, gap, group_heading, heading, icon, label, rule, ruled_heading, text};
+pub use text::{
+    Heading, body_text, gap, group_heading, heading, icon, label, rule, ruled_heading,
+    secondary_text, text,
+};
 pub use title::{page_header, page_header_with};
 pub use tooltip::WithTooltip;
 pub use undo_key::{Undo, UndoScope};

@@ -1389,25 +1389,11 @@ pub fn patch(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, St
                         )?
                     }
                     (Some(row), None) => {
-                        let start = after[..row[0].range.start].rfind('\n').map_or(0, |n| n + 1);
-                        let end = after[row[0].range.start..]
-                            .find('\n')
-                            .map_or(after.len(), |n| row[0].range.start + n + 1);
-                        after.replace_range(start..end, "");
+                        after.replace_range(row[0].line_range(&after), "");
                     }
                     (None, Some(value)) => {
                         if let Some(t) = table(&after, "Rule choices", RULES) {
-                            let last = t
-                                .rows
-                                .last()
-                                .and_then(|r| r.first())
-                                .unwrap_or(&t.header[0]);
-                            let mut at = after[last.range.start..]
-                                .find('\n')
-                                .map_or(after.len(), |n| last.range.start + n + 1);
-                            if t.rows.is_empty() {
-                                at = after[at..].find('\n').map_or(after.len(), |n| at + n + 1);
-                            }
+                            let at = t.end(&after);
                             after.insert_str(at, &row(&[slot, value]));
                         } else {
                             after.push_str(&format!(
@@ -1475,31 +1461,10 @@ pub fn patch(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, St
                 }
             }
             for row in old.rows.iter().skip(next.rows.len()) {
-                let start = after[..row[0].range.start].rfind('\n').map_or(0, |n| n + 1);
-                let end = after[row[0].range.start..]
-                    .find('\n')
-                    .map_or(after.len(), |n| row[0].range.start + n + 1);
-                patches.push((start..end, String::new()));
+                patches.push((row[0].line_range(&after), String::new()));
             }
             if next.rows.len() > old.rows.len() {
-                let at = old.rows.last().map_or_else(
-                    || {
-                        let start = old.header[0].range.start;
-                        let header_end = after[start..]
-                            .find('\n')
-                            .map(|n| start + n + 1)
-                            .unwrap_or(after.len());
-                        after[header_end..]
-                            .find('\n')
-                            .map(|n| header_end + n + 1)
-                            .unwrap_or(after.len())
-                    },
-                    |r| {
-                        after[r[0].range.start..]
-                            .find('\n')
-                            .map_or(after.len(), |n| r[0].range.start + n + 1)
-                    },
-                );
+                let at = old.end(&after);
                 let mut addition = next
                     .rows
                     .iter()
@@ -1902,20 +1867,8 @@ fn owned_ranges(body: &str, group: bool) -> Vec<std::ops::Range<usize>> {
     let section = if group { "Members" } else { "Roster" };
     let mut ranges = Vec::new();
     if let Some(table) = table(body, section, if group { GROUP } else { ROSTER }) {
-        let start = body[..table.header[0].range.start]
-            .rfind('\n')
-            .map_or(0, |n| n + 1);
-        let last = table
-            .rows
-            .last()
-            .and_then(|r| r.first())
-            .unwrap_or(&table.header[0]);
-        let mut end = body[last.range.start..]
-            .find('\n')
-            .map_or(body.len(), |n| last.range.start + n + 1);
-        if table.rows.is_empty() {
-            end = body[end..].find('\n').map_or(body.len(), |n| end + n + 1);
-        }
+        let start = table.header[0].line_range(body).start;
+        let end = table.end(body);
         let heading = format!("## {section}");
         let start = body[..start]
             .rfind(&heading)

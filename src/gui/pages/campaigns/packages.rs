@@ -3,7 +3,6 @@
 //! package's entries (or `Needed by your entries`), and the page's footer.
 use crate::campaign_content::view::{APPLY_HINT, Ready, Review, SaveBar};
 use crate::gui::kit::{self, Button, Checkbox, Message, Pane, Row, Section, TextField, Tone};
-use crate::gui::pages::settings;
 use crate::gui::theme::{Density, L, LIST_MEASURE, M, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons};
 use gpui::{
@@ -32,24 +31,21 @@ pub(super) fn render(
     };
     let active = match ready {
         Ready::NoCampaign => {
-            return kit::text(Type::Body, c.text, "Select a campaign first.").into_any_element();
+            return kit::body_text("Select a campaign first.").into_any_element();
         }
         Ready::PreviousUnsaved => {
             return kit::v_flex()
                 .gap(XS)
                 .child(kit::heading(kit::Heading::Section("Unsaved campaign content"), true))
-                .child(kit::text(
-                    Type::Body,
-                    c.text,
-                    "The previous campaign still has pending changes. Select it again to save them, or discard and switch.",
+                .child(kit::body_text("The previous campaign still has pending changes. Select it again to save them, or discard and switch.",
                 ))
                 .child(
                     Button::destructive("content-discard-switch", "Discard and switch campaign")
                         .on_click(kit::clicked(cx, |root| {
-let crate::gui::SplatRoot { app, ctx, .. } = root;
+                            let crate::gui::SplatRoot { app, ctx, .. } = root;
                             app.campaign_content
                                 .discard_and_switch(ctx, &app.campaigns);
-})),
+                        })),
                 )
                 .into_any_element();
         }
@@ -66,7 +62,7 @@ let crate::gui::SplatRoot { app, ctx, .. } = root;
         "campaign-content-footer",
         &scope,
         lines,
-        settings::on_press(cx, move |root, press, cx| {
+        kit::messages::handler(cx, move |root, press, _, cx| {
             let crate::gui::SplatRoot { app, ctx, .. } = root;
             app.campaign_content
                 .footer_press(ctx, &app.campaigns, &footer_active, press);
@@ -137,7 +133,7 @@ let crate::gui::SplatRoot { app, ctx, .. } = root;
             kit::flex_row()
                 .gap(S)
                 .child(kit::icon(icons::BUSY, Type::Body, c.connection.busy))
-                .child(kit::text(Type::Body, c.text, "Loading campaign content…")),
+                .child(kit::body_text("Loading campaign content…")),
         );
     } else {
         column = column.children(review(root, &active, cx));
@@ -231,7 +227,6 @@ fn repairs(
     active: &crate::persistence::Campaign,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
-    let c = colors();
     let open = root.pages.campaigns.repairs_open.clone();
     let open_of = |path: &str| open.contains(path);
     let rows = root.app.campaign_content.repair_rows(&open_of);
@@ -319,14 +314,14 @@ fn repairs(
                                     })),
                             )
                         })
-                        .children(lock.map(|lock| kit::text(Type::Small, c.muted, lock)))
+                        .children(lock.map(kit::secondary_text))
                         .child(div().flex_1())
                         .child(
-                            if primary {
-                                Button::primary(("content-repair-save", at), "Save repaired note")
-                            } else {
-                                Button::secondary(("content-repair-save", at), "Save repaired note")
-                            }
+                            Button::primary_when(
+                                primary,
+                                ("content-repair-save", at),
+                                "Save repaired note",
+                            )
                             .density(Density::Read)
                             .key("Ctrl+S")
                             .blocked(blocked)
@@ -397,32 +392,29 @@ fn save_bar(
         );
     }
     if let Some(reason) = bar.switch_reason {
-        row = row.child(kit::text(Type::Small, c.muted, reason));
+        row = row.child(kit::secondary_text(reason));
     }
     let blocked = bar
         .repair
         .clone()
         .or((!bar.dirty).then(|| "No changes to save.".to_owned()));
     row = row.child(div().flex_1()).child(
-        if bar.primary {
-            Button::primary("content-save", "Save selections")
-        } else {
-            Button::secondary("content-save", "Save selections")
-        }
-        .density(Density::Read)
-        .key("Ctrl+S")
-        .blocked(blocked)
-        .on_click(kit::clicked(cx, |root| {
-            root.app.campaign_content.save_now();
-        })),
+        Button::primary_when(bar.primary, "content-save", "Save selections")
+            .density(Density::Read)
+            .key("Ctrl+S")
+            .blocked(blocked)
+            .on_click(kit::clicked(cx, |root| {
+                root.app.campaign_content.save_now();
+            })),
     );
     let mut column = kit::v_flex().child(row);
     if let Some(reason) = bar.repair {
-        column = column.child(div().flex().justify_end().child(kit::text(
-            Type::Small,
-            c.muted,
-            reason,
-        )));
+        column = column.child(
+            div()
+                .flex()
+                .justify_end()
+                .child(kit::secondary_text(reason)),
+        );
     }
     column.into_any_element()
 }
@@ -446,12 +438,8 @@ fn review_row(
     REVIEW_ROWS_BUILT.with(|built| built.set(built.get() + 1));
     let row = &rows.rows[at];
     let element = match &row.blocked {
-        Some(reason) => kit::text(
-            Type::Small,
-            colors().muted,
-            format!("{}. Not available: {reason}", row.words),
-        )
-        .into_any_element(),
+        Some(reason) => kit::secondary_text(format!("{}. Not available: {reason}", row.words))
+            .into_any_element(),
         None => {
             let (key, chosen, entity) = (row.key.clone(), row.chosen, entity.clone());
             Checkbox::new(("content-review", at), row.words.clone(), chosen)
@@ -483,11 +471,7 @@ fn review(
                     .gap(S)
                     .py(XS)
                     .child(kit::icon(icons::BUSY, Type::Body, c.connection.busy))
-                    .child(kit::text(
-                        Type::Body,
-                        c.text,
-                        "Applying changes to the campaign package…",
-                    ))
+                    .child(kit::body_text("Applying changes to the campaign package…"))
                     .into_any_element(),
             );
         }
@@ -616,7 +600,7 @@ fn issues(
             section = section.child(flag(f, at, cx));
         }
         for error in issues.errors {
-            section = section.child(kit::text(Type::Small, colors().muted, error));
+            section = section.child(kit::secondary_text(error));
         }
         for (at, (words, repairs)) in issues.missing.into_iter().enumerate() {
             let mut message = Message::new(Tone::Warning, words);
@@ -730,11 +714,7 @@ fn lists(
                 ),
         );
         if let Some(note) = row.note {
-            left = left.child(
-                div()
-                    .pl(px(48.0))
-                    .child(kit::text(Type::Small, c.muted, note)),
-            );
+            left = left.child(div().pl(px(48.0)).child(kit::secondary_text(note)));
         }
     }
     let needed = root.app.campaign_content.needed_count();
@@ -874,7 +854,6 @@ fn package_column(
     _: &crate::persistence::Campaign,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let c = colors();
     let Some(view) = root.app.campaign_content.package_view() else {
         return div().into_any_element();
     };
@@ -885,15 +864,11 @@ fn package_column(
         .gap(S)
         .min_h(Density::Read.control())
         .child(kit::label(view.name.clone(), view.count))
-        .child(kit::text(
-            Type::Small,
-            c.muted,
-            if view.all {
-                "Whole package, with future additions"
-            } else {
-                "Chosen entries only"
-            },
-        ));
+        .child(kit::secondary_text(if view.all {
+            "Whole package, with future additions"
+        } else {
+            "Chosen entries only"
+        }));
     if !view.all {
         head = head.child(
             Button::secondary("content-choose-all", view.choose_all)
@@ -947,7 +922,7 @@ fn package_column(
                                     root.app.campaign_content.open_in_lookup(entry);
                                 })),
                         )
-                        .child(kit::text(Type::Small, c.muted, row.subtitle.clone()))
+                        .child(kit::secondary_text(row.subtitle.clone()))
                         .children(row.needed.clone().map(|needed| {
                             kit::text(
                                 Type::Small,

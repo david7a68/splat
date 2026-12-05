@@ -498,7 +498,7 @@ fn row(
             kit::flex_row()
                 .min_w_0()
                 .items_baseline()
-                .child(kit::text(Type::Body, c.text, word).flex_none())
+                .child(kit::body_text(word).flex_none())
                 .child(kit::text::one_line(Type::Small, c.muted, hint).min_w_0()),
         )
 }
@@ -578,9 +578,7 @@ pub(crate) fn render(
             match root.app.lookup.index() {
                 None => column = column.child(kit::text(Type::Body, c.muted, "Reading content…")),
                 Some(_) if query.trim().is_empty() => {
-                    column = column.child(kit::text(
-                        Type::Small,
-                        c.muted,
+                    column = column.child(kit::secondary_text(
                         "Type a name, a heading or words from a note.",
                     ));
                 }
@@ -614,13 +612,9 @@ pub(crate) fn render(
                             );
                         }
                         if all > shown {
-                            column = column.child(kit::text(
-                                Type::Small,
-                                c.muted,
-                                format!(
-                                    "The best {shown} of {all}. Type more words to narrow them."
-                                ),
-                            ));
+                            column = column.child(kit::secondary_text(format!(
+                                "The best {shown} of {all}. Type more words to narrow them."
+                            )));
                         }
                     }
                 }

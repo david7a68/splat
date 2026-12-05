@@ -955,9 +955,6 @@ impl CombatSync {
     /// A sync in a state test builds cannot read from a live sheet. It only shows that.
     #[cfg(any(test, feature = "test-support"))]
     pub fn simulated_state(state: SyncState, character: u64, max_hp: i64, damage: i64) -> Self {
-        if state == SyncState::Conflict {
-            return Self::simulated_conflict(character, max_hp, damage);
-        }
         let mut sync = Self::default();
         sync.simulated = true;
         sync.enabled = state != SyncState::Off;
@@ -967,12 +964,23 @@ impl CombatSync {
         let read = simulated_sheet(character, max_hp, damage, state != SyncState::ReadOnly);
         *sync.desired.write() = read.groups.clone();
         sync.remote = Some(read);
-        if state == SyncState::Pending {
-            sync.desired.write().get_mut("hp").expect("HP group")["removedHitPoints"] =
-                (damage + 1).into();
-        }
-        if state == SyncState::Error {
-            sync.error = Some("Could not read this character from D&D Beyond.".into());
+        match state {
+            SyncState::Pending => {
+                sync.desired.write().get_mut("hp").expect("HP group")["removedHitPoints"] =
+                    (damage + 1).into();
+            }
+            SyncState::Conflict => {
+                sync.desired.write().get_mut("hp").expect("HP group")["removedHitPoints"] =
+                    (damage + 4).into();
+                let mut changed = sync.remote.clone().expect("matching sheet");
+                changed.groups.get_mut("hp").expect("HP group")["removedHitPoints"] =
+                    (damage + 9).into();
+                sync.accept_read(changed);
+            }
+            SyncState::Error => {
+                sync.error = Some("Could not read this character from D&D Beyond.".into());
+            }
+            _ => {}
         }
         sync
     }
@@ -981,18 +989,7 @@ impl CombatSync {
     /// Test builds cannot read a live sheet, so a visual test shows the panel this way.
     #[cfg(any(test, feature = "test-support"))]
     pub fn simulated_conflict(character: u64, max_hp: i64, damage: i64) -> Self {
-        let read = simulated_sheet(character, max_hp, damage, true);
-        let mut sync = Self::default();
-        sync.enabled = true;
-        sync.simulated = true;
-        sync.remote = Some(read.clone());
-        *sync.desired.write() = read.groups.clone();
-        sync.desired.write().get_mut("hp").expect("HP group")["removedHitPoints"] =
-            (damage + 4).into();
-        let mut changed = read;
-        changed.groups.get_mut("hp").expect("HP group")["removedHitPoints"] = (damage + 9).into();
-        sync.accept_read(changed);
-        sync
+        Self::simulated_state(SyncState::Conflict, character, max_hp, damage)
     }
 
     pub fn stop(&mut self) {

@@ -128,13 +128,9 @@ pub(super) struct Dropped {
 
 impl Kept for Dropped {
     type Owner = DraftFile;
-    const ENDS: Ends = Ends {
-        // The draft letting the words go ends it (`end_dropped`).
-        owner_changed: OwnerChanged::Ends,
-        // Its Undo puts the words back as the draft holds them; a file change ends the words.
-        disk_changed: DiskChanged::Stays,
-        press: Press::Undo,
-    };
+    // The draft letting the words go ends it (`end_dropped`).
+    // Its Undo puts the words back as the draft holds them; a file change ends the words.
+    const ENDS: Ends = Ends::UNDO_UNTIL_OWNER_CHANGE;
     fn owner(&self) -> DraftFile {
         self.file.clone()
     }
@@ -172,13 +168,9 @@ pub(super) struct MarkerAdd {
 
 impl Kept for MarkerAdd {
     type Owner = OfSession;
-    const ENDS: Ends = Ends {
-        // Leaving the Recordings tab ends it (`end_marker_results`).
-        owner_changed: OwnerChanged::Ends,
-        // It shows only while its event stands (the footer checks the Timeline each frame).
-        disk_changed: DiskChanged::Stays,
-        press: Press::Undo,
-    };
+    // Leaving the Recordings tab ends it (`end_marker_results`).
+    // It shows only while its event stands (the footer checks the Timeline each frame).
+    const ENDS: Ends = Ends::UNDO_UNTIL_OWNER_CHANGE;
     fn owner(&self) -> OfSession {
         self.owner.clone()
     }
@@ -202,14 +194,10 @@ pub(super) struct Moved {
 
 impl Kept for Moved {
     type Owner = Page;
-    const ENDS: Ends = Ends {
-        // A change to the Timeline or the note since the move (also one a reload brings), and
-        // the `stays in` notice of a new session, end it (`expire_move`,
-        // `say_where_the_run_stays`).
-        owner_changed: OwnerChanged::Ends,
-        disk_changed: DiskChanged::Stays,
-        press: Press::Undo,
-    };
+    // A change to the Timeline or the note since the move (also one a reload brings), and
+    // the `stays in` notice of a new session, end it (`expire_move`,
+    // `say_where_the_run_stays`).
+    const ENDS: Ends = Ends::UNDO_UNTIL_OWNER_CHANGE;
     fn owner(&self) -> Page {
         self.page.clone()
     }
@@ -240,13 +228,9 @@ pub(super) struct DeletedTemplate {
 
 impl Kept for DeletedTemplate {
     type Owner = Template;
-    const ENDS: Ends = Ends {
-        // The next action on the same template (a new file of that name, edited) ends it.
-        owner_changed: OwnerChanged::Ends,
-        // Its Undo refuses an existing file at the path, and says why.
-        disk_changed: DiskChanged::Stays,
-        press: Press::Undo,
-    };
+    // The next action on the same template (a new file of that name, edited) ends it.
+    // Its Undo refuses an existing file at the path, and says why.
+    const ENDS: Ends = Ends::UNDO_UNTIL_OWNER_CHANGE;
     fn owner(&self) -> Template {
         self.template.clone()
     }
@@ -262,13 +246,9 @@ pub(super) struct LinkUpdate {
 
 impl Kept for LinkUpdate {
     type Owner = Page;
-    const ENDS: Ends = Ends {
-        // A new update ends it. Note or Timeline edits and leaving Timeline also end it
-        // unless a partial update or refused Undo still needs a retry.
-        owner_changed: OwnerChanged::Ends,
-        disk_changed: DiskChanged::Stays,
-        press: Press::Undo,
-    };
+    // A new update ends it. Note or Timeline edits and leaving Timeline also end it
+    // unless a partial update or refused Undo still needs a retry.
+    const ENDS: Ends = Ends::UNDO_UNTIL_OWNER_CHANGE;
     fn owner(&self) -> Page {
         self.page.clone()
     }
@@ -308,14 +288,10 @@ pub(super) struct PlanMark(pub PlanOwner);
 
 impl Kept for PlanMark {
     type Owner = PlanOwner;
-    const ENDS: Ends = Ends {
-        // Its data was dropped (`end_plan_marks`).
-        owner_changed: OwnerChanged::Ends,
-        // A reload keeps the data it undoes; the data's own checks end it.
-        disk_changed: DiskChanged::Stays,
-        // Its Undo puts its data back; it leaves only when that was done.
-        press: Press::Undo,
-    };
+    // Its data was dropped (`end_plan_marks`).
+    // A reload keeps the data it undoes; the data's own checks end it.
+    // Its Undo puts its data back; it leaves only when that was done.
+    const ENDS: Ends = Ends::UNDO_UNTIL_OWNER_CHANGE;
     fn owner(&self) -> PlanOwner {
         self.0.clone()
     }

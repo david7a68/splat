@@ -4,7 +4,6 @@
 //! choices, the runs a folder change leaves with their two choices, and the errors.
 use crate::gui::SplatRoot;
 use crate::gui::kit::{self, Checkbox, Dropdown, Pane, TextField};
-use crate::gui::pages::settings;
 use crate::gui::theme::{FORM_WIDTH, L, S, Type, XS, colors};
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, SharedString, Styled, Window, div,
@@ -151,7 +150,7 @@ pub(super) fn render(
         "run-settings-footer",
         &scope,
         lines,
-        settings::on_press(cx, move |root, press, cx| {
+        kit::messages::handler(cx, move |root, press, _, cx| {
             let SplatRoot { app, ctx, .. } = root;
             app.encounters
                 .run_settings_press(ctx, &press_active, &app.campaigns, press);

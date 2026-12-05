@@ -50,11 +50,7 @@ pub(super) fn render(
                         })),
                 ),
         )
-        .child(kit::text(
-            Type::Body,
-            c.text,
-            campaign.path.display().to_string(),
-        ))
+        .child(kit::body_text(campaign.path.display().to_string()))
         .child(kit::status(&campaign_list::folder_status(&campaign.path)))
         .child(kit::gap(S))
         .child(kit::rule());
@@ -68,11 +64,7 @@ pub(super) fn render(
         }));
     if open {
         details = details
-            .child(kit::text(
-                Type::Body,
-                c.text,
-                format!("ID: {}", campaign.id),
-            ))
+            .child(kit::body_text(format!("ID: {}", campaign.id)))
             .child(kit::help("Settings are stored in the campaign manifest."));
     }
     column = column.child(details);
@@ -147,7 +139,7 @@ fn session_folder(
         "session-folder-messages",
         &scope(),
         lines,
-        settings::on_press(cx, |root, press, cx| {
+        kit::messages::handler(cx, |root, press, _, cx| {
             let crate::Splat {
                 sessions, timeline, ..
             } = &mut root.app;
@@ -184,12 +176,8 @@ fn dndbeyond(
         ))
         .into_any_element()
     } else if session.is_none() {
-        kit::text(
-            Type::Small,
-            c.muted,
-            "Not connected · showing the name saved on this computer",
-        )
-        .into_any_element()
+        kit::secondary_text("Not connected · showing the name saved on this computer")
+            .into_any_element()
     } else {
         kit::status(&kit::Status::new(
             icons::ONLINE,
@@ -210,7 +198,7 @@ fn dndbeyond(
                 .flex_wrap()
                 .items_center()
                 .gap(XS)
-                .child(kit::text(Type::Small, c.muted, "Connect your account in"))
+                .child(kit::secondary_text("Connect your account in"))
                 .child(
                     Link::new("link-open-settings", "Settings")
                         .small()
@@ -220,7 +208,7 @@ fn dndbeyond(
                             root.show_page(crate::Page::Settings, cx);
                         })),
                 )
-                .child(kit::text(Type::Small, c.muted, "to update this link.")),
+                .child(kit::secondary_text("to update this link.")),
         );
     }
     let refresh_lock = ddb.link_refresh_lock(lock, session.is_some());
@@ -245,10 +233,10 @@ fn dndbeyond(
         let mut facts = kit::flex_row().flex_wrap().items_center().gap(S);
         if let Some(remote) = root.app.dndbeyond.remotes().find(|remote| remote.id == id) {
             if let Some(dm) = remote.dm {
-                facts = facts.child(kit::text(Type::Body, c.text, format!("DM: {dm}")));
+                facts = facts.child(kit::body_text(format!("DM: {dm}")));
             }
             if let Some(count) = remote.players {
-                facts = facts.child(kit::text(Type::Body, c.text, format!("Players: {count}")));
+                facts = facts.child(kit::body_text(format!("Players: {count}")));
             }
         }
         let url = format!("https://www.dndbeyond.com/campaigns/{id}");
@@ -259,11 +247,7 @@ fn dndbeyond(
         block = block.child(facts);
     }
     if root.app.dndbeyond.loaded() && root.app.dndbeyond.remotes().next().is_none() {
-        block = block.child(kit::text(
-            Type::Body,
-            c.text,
-            "No campaigns returned for this account.",
-        ));
+        block = block.child(kit::body_text("No campaigns returned for this account."));
     }
     block.into_any_element()
 }

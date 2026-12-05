@@ -990,7 +990,7 @@ fn body(body: Body) -> AnyElement {
 pub(super) fn missing_words(words: impl Into<SharedString>) -> AnyElement {
     div()
         .min_w_0()
-        .child(kit::text(Type::Body, colors().text, words.into()))
+        .child(kit::body_text(words.into()))
         .into_any_element()
 }
 
@@ -1577,16 +1577,12 @@ pub(super) fn result_lines_at(
         id,
         &scope(key),
         lines,
-        cx.listener(
-            move |root, pressed: &kit::messages::Pressed<TileAct>, _, cx| {
-                if root.app.page == crate::Page::Screen
-                    && let Some(press) = pressed.take()
-                {
-                    tiles::press(root, &target, &owner, press, cx);
-                    cx.notify();
-                }
-            },
-        ),
+        kit::messages::handler(cx, move |root, press, _, cx| {
+            if root.app.page == crate::Page::Screen {
+                tiles::press(root, &target, &owner, press, cx);
+                cx.notify();
+            }
+        }),
     )
 }
 
