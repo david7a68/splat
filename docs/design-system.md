@@ -1685,11 +1685,17 @@ waits after a failed save: the DM presses again, and a number typed for `add: as
 or no house rule note, a definition that cannot be used, and the count of `Trackers.md` entries that name a tracker
 no note in play has, with its key, which are not counted, and a value below its `min` (`Crowd Favor is -2, below its
 min of 0.`), which an edit in Obsidian can force and Splat never changes. With no house rule note in play the view is the empty state
-(`empty_state`, the bell): `No house rules in play`, `Turn one on to see its trackers here.` and the bordered
-button `Campaign → Rules and runs` (`Action::secondary`), which shows that tab; the rail then says nothing about
-trackers. In Campaign → Rules and runs, **House rules in play** has a switch for each house rule
-note, and its help line says `Trackers (Ctrl+T) shows the trackers of each note in play.` A campaign with no house
-rule note shows neither.
+(`empty_state`, the bell): `No house rules in play`, `Turn one on to see its trackers here.` and one bordered button
+(`Action::secondary`) that `trackers::view::house_rule_step` chooses, the one function for both places: with house
+rule notes, `Campaign → Rules and runs`, which shows that tab; with none, `Make a house rule note`, which writes
+`House rules.md` (or the first free `House rules N.md`) at the campaign's top with an invented example tracker, puts it
+in play, saves Rules and runs, and opens the note in the Library's editor. It waits while Rules and runs or an
+encounter draft has unsaved changes. The rail then says nothing about trackers. In Campaign → Rules and runs, **House
+rules in play** has a switch for each house rule note, and its help line says `Trackers (Ctrl+T) shows the trackers of
+each note in play.` A campaign with no house rule note shows `Make a house rule note` there in its place.
+A tracker's value is a quiet button (`Set value: <name>`): Enter, Space or a press puts a number field in its place;
+Enter sets the value, with its Undo by the tracker (`Undo: <name> change`), and Escape or leaving the field cancels.
+A value the tracker refuses (below its `min`) keeps the field and the typed number, and says why.
 
 **A tracker's history** is in the reader of its house rule note in Lookup (a house rule note is no World entry),
 after the note's text, while the note is in play (F4). First the note's own problems, as `row_fault` warnings (a
