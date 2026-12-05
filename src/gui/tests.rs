@@ -409,7 +409,11 @@ fn the_kit_parts_work() {
     assert!(shell.bounds("Rename").is_none(), "the menu closed");
     // A menu that opens from code (`LayerMenu`, a row's Shift+F10): the same keys. Its first
     // item has the keyboard; Enter picks by key and closes it; Escape closes it.
-    for (keys, acted) in [("enter", "roll"), ("down enter", "skip"), ("up up enter", "roll")] {
+    for (keys, acted) in [
+        ("enter", "roll"),
+        ("down enter", "skip"),
+        ("up up enter", "roll"),
+    ] {
         shell.update(|root, _, _| root.gallery.as_mut().expect("the gallery").pressed.clear());
         shell.click("Row actions");
         assert!(shell.bounds("Skip the bite").is_some(), "the menu opened");

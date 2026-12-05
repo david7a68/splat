@@ -23,9 +23,8 @@ pub use splat_campaign::encounter_run::{
     AddedFrom, Carry, FightRow, MAX_PARTICIPANTS, NOBODY_PRESENT, Participant, Phase,
 };
 pub use splat_campaign::encounter_run::{FightSummary, fight_summary, party_at_end};
-use splat_campaign::encounter_run::{
-    Recovery, SheetShadow, is_player, read_saved_bytes, roll_initiative,
-};
+use splat_campaign::encounter_run::{Recovery, SheetShadow, read_saved_bytes, roll_initiative};
+pub use splat_campaign::encounter_run::{is_player, party_member};
 
 const UNDO_FILE_BYTES: usize = if cfg!(any(test, feature = "test-support")) {
     1024 * 1024
@@ -1065,9 +1064,7 @@ impl Run {
         }
         let mut saved = Vec::new();
         for (index, participant) in self.state.participants.iter_mut().enumerate() {
-            if participant.definition.fields.contains_key("splat_external")
-                && participant.max_hp.is_some()
-            {
+            if is_player(participant) && participant.max_hp.is_some() {
                 saved.push((index, participant.hp(), participant.temporary_hp));
                 participant.set_hp(participant.max_hp);
                 participant.temporary_hp = 0;

@@ -170,10 +170,7 @@ impl Participant {
     pub fn shows_death_saves(&self) -> bool {
         // A linked player sheet makes death saves on any side name the DM chose.
         self.hp == Some(0)
-            && (self.side == "party"
-                || self.definition.fields.contains_key("splat_external")
-                || self.successes > 0
-                || self.failures > 0)
+            && (self.side == "party" || is_player(self) || self.successes > 0 || self.failures > 0)
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -257,7 +254,7 @@ impl Participant {
                 .min(3) as u8
         };
         Ok(Self {
-            npc: !entry.fields.contains_key("splat_external"),
+            npc: !party_member(&entry),
             initiative_group: None,
             initiative_mode: 0,
             key,
@@ -296,7 +293,7 @@ impl Participant {
     /// Begin from where the last fight left this player, not from their sheet. Returns what
     /// the sheet would have given, if that is different.
     pub fn carry_over(&mut self, carry: &Carry) -> Option<(Option<i64>, i64)> {
-        if !self.definition.fields.contains_key("splat_external") {
+        if !is_player(self) {
             return None;
         }
         let from_a_fight = carry.values.get(&self.definition.id).copied();
@@ -885,9 +882,19 @@ pub struct FightRow {
     pub concentration: bool,
 }
 
-/// A player's character, rather than a creature.
+/// A player's character, rather than a creature: the run's one test of "is this participant a
+/// party member", the partner of `members::source` (which admits the member to the fight).
 pub fn is_player(p: &Participant) -> bool {
-    p.definition.fields.contains_key("splat_external")
+    party_member(&p.definition)
+}
+
+/// A party member's note: a D&D Beyond copy (`splat_external`) or a member made by hand on the
+/// Party page (`splat_party` with a sheet). Only sync asks for the copy alone
+/// (`remote_identity`).
+pub fn party_member(entry: &Entry) -> bool {
+    entry.fields.contains_key("splat_external")
+        || (entry.fields.contains_key("splat_party")
+            && entry.fields.contains_key("splat_character"))
 }
 
 impl From<&Participant> for FightRow {

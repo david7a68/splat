@@ -41,7 +41,7 @@ pub(super) fn render(
     } else {
         p.name.clone()
     };
-    let is_sheet = p.definition.fields.contains_key("splat_external");
+    let is_sheet = crate::encounter_run::is_player(p);
     // The panel's own room: its width less the gutter before its words.
     let inner = width - theme::L - theme::HAIRLINE_WIDTH;
     // A long name gives up whole words, keeping its copy number.

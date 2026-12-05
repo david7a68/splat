@@ -26,6 +26,8 @@ src/world/lines.rs fact-owner 1
 # bytes dropped (one guarded write, its Undo record unused). Each allow of the Library writers'
 # ban stands on the one statement that calls them (#1028): `ContentEdits::apply_checked` and the
 # Library's `undo_dependency` each write and, on a fault, write back, so each has two.
+# `members::ByHand::save` writes a party member made by hand: one guarded write, new or over the
+# bytes it read.
 crates/campaign/src/file_batch.rs ban-allow 9
 crates/campaign/src/file_batch/owned.rs ban-allow 2
 crates/campaign/src/file_batch/trash.rs ban-allow 3
@@ -46,6 +48,7 @@ src/library.rs ban-allow 5
 src/library/catalogue.rs ban-allow 3
 src/library/model.rs ban-allow 3
 src/party.rs ban-allow 1
+src/party_support/members.rs ban-allow 1
 src/processing/settings.rs ban-allow 2
 src/sessions.rs ban-allow 1
 src/sessions/page.rs ban-allow 1

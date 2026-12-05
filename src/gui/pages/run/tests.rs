@@ -261,7 +261,10 @@ fn encounter_run_live() {
         "no Undo behind the menu"
     );
     shell.press("enter");
-    assert!(shell.bounds("Save made").is_none(), "the choice closed the menu");
+    assert!(
+        shell.bounds("Save made").is_none(),
+        "the choice closed the menu"
+    );
     assert_eq!(participant(&mut shell, "Ember Cultist").hp(), before);
     assert!(conc(&mut shell), "the save is made, concentration stays");
     shell.press("ctrl-a backspace");

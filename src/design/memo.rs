@@ -273,6 +273,15 @@ mod sealed {
     impl Sealed for super::Revision {}
     impl Sealed for (super::Revision, super::Revision) {}
     impl Sealed for (super::Revision, super::Revision, super::Revision) {}
+    impl Sealed
+        for (
+            super::Revision,
+            super::Revision,
+            super::Revision,
+            super::Revision,
+        )
+    {
+    }
     impl<K: super::Key> Sealed for (K, super::Measure) {}
 }
 
@@ -282,6 +291,7 @@ pub trait Key: sealed::Sealed + Clone + Eq {}
 impl Key for Revision {}
 impl Key for (Revision, Revision) {}
 impl Key for (Revision, Revision, Revision) {}
+impl Key for (Revision, Revision, Revision, Revision) {}
 impl<K: Key> Key for (K, Measure) {}
 
 /// Several entries of one owner, each a [`Memo`] under its own id (a list's rows): each one is

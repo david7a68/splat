@@ -31,7 +31,7 @@ const PORTRAIT: f32 = 24.0;
 #[derive(Default)]
 pub(crate) struct Kept {
     inputs: Option<Revised<Inputs>>,
-    projection: Memo<(Revision, Revision, Revision), Arc<Projection>>,
+    projection: Memo<(Revision, Revision, Revision, Revision), Arc<Projection>>,
 }
 
 /// What the glances and their fit read besides the party's own revisions.
@@ -197,8 +197,8 @@ fn project(
         None => kept.inputs = Some(Revised::new(inputs)),
     }
     let revised = kept.inputs.as_ref().expect("set above");
-    let (sheets, tonight) = app.party.glance_revisions();
-    let key = (sheets, tonight, revised.revision());
+    let (sheets, tonight, by_hand) = app.party.glance_revisions();
+    let key = (sheets, tonight, by_hand, revised.revision());
     let inputs: &Inputs = revised;
     let party = &app.party;
     kept.projection

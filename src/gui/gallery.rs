@@ -169,11 +169,9 @@ pub(crate) fn render(
             div()
                 .flex()
                 .flex_col()
-                .child(
-                    kit::Button::quiet("g-layer-open", "Row actions").on_click(
-                        move |_, window, cx| kit::menu::open_popup(opener.clone(), window, cx),
-                    ),
-                )
+                .child(kit::Button::quiet("g-layer-open", "Row actions").on_click(
+                    move |_, window, cx| kit::menu::open_popup(opener.clone(), window, cx),
+                ))
                 .when(open, |column| {
                     column.child(
                         kit::LayerMenu::new(id)

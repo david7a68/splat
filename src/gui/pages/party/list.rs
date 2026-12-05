@@ -73,16 +73,13 @@ pub(super) fn list(root: &mut SplatRoot, width: Pixels, cx: &mut Context<SplatRo
         .child(numbers([(HP_WIDTH, label("HP"))]).ml(-S));
     let party = &root.app.party;
     let reader = &party.reader;
-    let selected = reader.selected.clone();
+    // One member is open: a member made by hand, else a linked member's sheet.
+    let hand_selected = party.by_hand.selected;
+    let selected = reader.selected.clone().filter(|_| hand_selected.is_none());
     let mut rows = div().flex().flex_col();
     for member in &reader.members {
         let record = reader.sheets.get(&member.id);
-        let portrait = record.and_then(|record| {
-            splat_party::party_sync::portrait_path(reader.local_scope()?, record)
-        });
         let from_fights = record.and_then(|record| party.tonight_values(record));
-        let local_edits = reader.conflicts.contains_key(&member.id);
-        let compare = splat_party_page::compare_values(record);
         let level = record.map(|r| r.character.level).or(member.level);
         let classes = record.map_or_else(String::new, |r| {
             r.character
@@ -92,144 +89,240 @@ pub(super) fn list(root: &mut SplatRoot, width: Pixels, cx: &mut Context<SplatRo
                 .collect::<Vec<_>>()
                 .join(" / ")
         });
-        let conditions = record.map_or_else(Vec::new, splat_party::party::sheet_conditions);
-        let summary = if record.is_none() {
-            "No local copy yet".to_owned()
-        } else {
-            splat_party_page::classes_and_level(&classes, level)
+        let data = RowData {
+            id: member.id.clone(),
+            name: member.name.clone(),
+            portrait: record.and_then(|record| {
+                splat_party::party_sync::portrait_path(reader.local_scope()?, record)
+            }),
+            summary: if record.is_none() {
+                "No local copy yet".to_owned()
+            } else {
+                splat_party_page::classes_and_level(&classes, level)
+            },
+            compare: splat_party_page::compare_values(record),
+            hp: from_fights
+                .map(|(hp, _)| hp)
+                .or_else(|| record.map(|r| r.initial.hp)),
+            max_hp: record.and_then(|r| r.stat("max_hp")),
+            ac: record.and_then(|r| r.stat("armor_class")),
+            temp: from_fights.map_or_else(|| record.map_or(0, |r| r.initial.temporary_hp), |v| v.1),
+            conditions: record.map_or_else(Vec::new, splat_party::party::sheet_conditions),
+            local_edits: reader.conflicts.contains_key(&member.id),
+            guest: false,
+            selected: selected.as_deref() == Some(member.id.as_str()),
         };
-        let hp = from_fights
-            .map(|(hp, _)| hp)
-            .or_else(|| record.map(|r| r.initial.hp));
-        let max_hp = record.and_then(|r| r.stat("max_hp"));
-        let ac = record.and_then(|r| r.stat("armor_class"));
-        let temp =
-            from_fights.map_or_else(|| record.map_or(0, |r| r.initial.temporary_hp), |v| v.1);
-        let compared = COMPARE_WORDS
+        rows = rows.child(row(data, wide, cx));
+    }
+    for member in party.by_hand.members() {
+        let facts = &member.facts;
+        let from_fights = party
+            .tonight
+            .as_ref()
+            .and_then(|carry| carry.values.get(&member.id).copied());
+        let known = |n: Option<i64>| n.map_or_else(|| "—".to_owned(), |n| n.to_string());
+        let data = RowData {
+            id: member.id.to_string(),
+            name: facts.name.clone(),
+            portrait: None,
+            summary: splat_party_page::classes_and_level(&facts.class, facts.level),
+            compare: [
+                known(facts.perception),
+                known(facts.insight),
+                "—".to_owned(),
+            ],
+            hp: from_fights.map(|(hp, _)| hp).or(facts.max_hp),
+            max_hp: facts.max_hp,
+            ac: facts.armor_class,
+            temp: from_fights.map_or(0, |(_, temp)| temp),
+            conditions: Vec::new(),
+            local_edits: false,
+            guest: member.guest,
+            selected: hand_selected == Some(member.id),
+        };
+        rows = rows.child(row(data, wide, cx));
+    }
+    div()
+        .flex()
+        .flex_col()
+        .size_full()
+        .pr(crate::gui::theme::M)
+        .child(header)
+        .child(kit::rule())
+        .child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .child(kit::scroll_column("party_members_list", rows)),
+        )
+        .into_any_element()
+}
+
+/// What one member's row shows, whatever the member's source.
+struct RowData {
+    /// The id `Party::choose` takes: a linked member's D&D Beyond id, or a hand-made member's.
+    id: String,
+    name: String,
+    portrait: Option<std::path::PathBuf>,
+    /// Class and level.
+    summary: String,
+    /// Passive Perception, passive Insight and spell DC (`COMPARE`).
+    compare: [String; 3],
+    hp: Option<i64>,
+    max_hp: Option<i64>,
+    ac: Option<i64>,
+    temp: i64,
+    conditions: Vec<String>,
+    local_edits: bool,
+    guest: bool,
+    selected: bool,
+}
+
+/// One member's row, with its rule under it.
+fn row(data: RowData, wide: bool, cx: &mut Context<SplatRoot>) -> AnyElement {
+    let c = colors();
+    let RowData {
+        id,
+        name: member_name,
+        portrait,
+        summary,
+        compare,
+        hp,
+        max_hp,
+        ac,
+        temp,
+        conditions,
+        local_edits,
+        guest,
+        selected,
+    } = data;
+    let compared = COMPARE_WORDS
+        .iter()
+        .zip(&compare)
+        .filter(|(word, value)| **word != "DC" || value.as_str() != "—")
+        .map(|(word, value)| format!("{word} {value}"))
+        .collect::<Vec<_>>()
+        .join(" · ");
+    let known = |n: Option<i64>| n.map_or_else(|| "?".to_owned(), |n| n.to_string());
+    let name = format!(
+        "{member_name}{}{} · {summary} · {compared} · HP {} · AC {}{}",
+        if guest { " · Guest" } else { "" },
+        if local_edits { " · Local edits" } else { "" },
+        splat_party::combat_sync::fraction(known(hp), known(max_hp)),
+        known(ac),
+        conditions
             .iter()
-            .zip(&compare)
-            .filter(|(word, value)| **word != "DC" || value.as_str() != "—")
-            .map(|(word, value)| format!("{word} {value}"))
-            .collect::<Vec<_>>()
-            .join(" · ");
-        let known = |n: Option<i64>| n.map_or_else(|| "?".to_owned(), |n| n.to_string());
-        let name = format!(
-            "{}{} · {summary} · {compared} · HP {} · AC {}{}",
-            member.name,
-            if local_edits { " · Local edits" } else { "" },
-            splat_party::combat_sync::fraction(known(hp), known(max_hp)),
-            known(ac),
-            conditions
-                .iter()
-                .map(|condition| format!(" · {condition}"))
-                .collect::<String>(),
-        );
-        // The detail's words on one line at their own width; each status keeps its words whole.
-        let status = |status: kit::Status| div().flex_none().child(kit::status(&status));
-        let mut detail = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .flex_none()
-            .whitespace_nowrap()
-            .child(kit::text(Type::Small, c.muted, summary));
-        if local_edits {
+            .map(|condition| format!(" · {condition}"))
+            .collect::<String>(),
+    );
+    // The detail's words on one line at their own width; each status keeps its words whole.
+    let status = |status: kit::Status| div().flex_none().child(kit::status(&status));
+    let mut detail = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .flex_none()
+        .whitespace_nowrap()
+        .child(kit::text(Type::Small, c.muted, summary));
+    if guest {
+        detail = detail
+            .child(kit::text(Type::Small, c.muted, " · "))
+            .child(status(kit::Status::new(icons::PARTY, "Guest", c.muted)));
+    }
+    if local_edits {
+        detail = detail
+            .child(kit::text(Type::Small, c.muted, " · "))
+            .child(status(kit::Status::new(
+                icons::DRAFT,
+                "Local edits",
+                c.document.unsaved,
+            )));
+    }
+    match crate::design::hp_state(hp, max_hp) {
+        crate::design::HpState::Bloodied => {
             detail = detail
                 .child(kit::text(Type::Small, c.muted, " · "))
                 .child(status(kit::Status::new(
-                    icons::DRAFT,
-                    "Local edits",
-                    c.document.unsaved,
+                    icons::BLOODIED,
+                    "Bloodied",
+                    c.hp.bloodied,
                 )));
         }
-        match crate::design::hp_state(hp, max_hp) {
-            crate::design::HpState::Bloodied => {
-                detail = detail
-                    .child(kit::text(Type::Small, c.muted, " · "))
-                    .child(status(kit::Status::new(
-                        icons::BLOODIED,
-                        "Bloodied",
-                        c.hp.bloodied,
-                    )));
-            }
-            crate::design::HpState::Zero => {
-                detail = detail.child(kit::text(Type::Small, c.hp.zero, " · 0 HP"));
-            }
-            _ => {}
+        crate::design::HpState::Zero => {
+            detail = detail.child(kit::text(Type::Small, c.hp.zero, " · 0 HP"));
         }
-        for condition in &conditions {
-            detail = detail.child(kit::text(
-                Type::Small,
-                c.participant.condition,
-                format!(" · {condition}"),
+        _ => {}
+    }
+    for condition in &conditions {
+        detail = detail.child(kit::text(
+            Type::Small,
+            c.participant.condition,
+            format!(" · {condition}"),
+        ));
+    }
+    let mut cells: Vec<(Pixels, AnyElement)> = Vec::new();
+    if wide {
+        for value in &compare {
+            cells.push((
+                COMPARE_WIDTH,
+                kit::text(Type::Numeral, c.muted, value.clone()).into_any_element(),
             ));
         }
-        let mut cells: Vec<(Pixels, AnyElement)> = Vec::new();
-        if wide {
-            for value in &compare {
-                cells.push((
-                    COMPARE_WIDTH,
-                    kit::text(Type::Numeral, c.muted, value.clone()).into_any_element(),
-                ));
-            }
-        }
-        cells.push((
-            AC_WIDTH,
-            kit::text(Type::Numeral, c.text, known(ac)).into_any_element(),
-        ));
-        // The compare columns and AC on the name's line, and the detail line under them, as wide as
-        // the row less HP and `M` before it, so a long detail ("Bloodied · Poisoned") is whole.
-        let detail_name = format!("{} detail", member.name);
-        let detail = kit::target(
-            div()
-                .flex()
-                .flex_row()
-                .overflow_hidden()
-                .mr(M - S)
-                .child(kit::target(detail, format!("{detail_name} words"))),
-            detail_name,
-        );
-        let mut readout = div().flex().flex_row().items_baseline().gap(S);
-        if temp > 0 {
-            readout = readout.child(kit::hp::temp(temp, Type::Numeral));
-        }
-        readout = readout.child(kit::hp::readout(
-            hp,
-            max_hp,
-            Type::NumeralLarge,
-            Type::Numeral,
-        ));
-        let hp_cell = (
-            HP_WIDTH,
-            div()
-                .flex()
-                .flex_col()
-                .items_end()
-                .gap(XS)
-                .child(readout)
-                .child(kit::hp::bar(hp, max_hp, temp, px(86.0)))
-                .into_any_element(),
-        );
-        let id = member.id.clone();
-        let is_selected = selected.as_deref() == Some(member.id.as_str());
-        let row = Row::new(
-            ElementId::Name(SharedString::from(format!("party-member-{}", member.id))),
-            name,
-        )
+    }
+    cells.push((
+        AC_WIDTH,
+        kit::text(Type::Numeral, c.text, known(ac)).into_any_element(),
+    ));
+    // The compare columns and AC on the name's line, and the detail line under them, as wide as
+    // the row less HP and `M` before it, so a long detail ("Bloodied · Poisoned") is whole.
+    let detail_name = format!("{member_name} detail");
+    let detail = kit::target(
+        div()
+            .flex()
+            .flex_row()
+            .overflow_hidden()
+            .mr(M - S)
+            .child(kit::target(detail, format!("{detail_name} words"))),
+        detail_name,
+    );
+    let mut readout = div().flex().flex_row().items_baseline().gap(S);
+    if temp > 0 {
+        readout = readout.child(kit::hp::temp(temp, Type::Numeral));
+    }
+    readout = readout.child(kit::hp::readout(
+        hp,
+        max_hp,
+        Type::NumeralLarge,
+        Type::Numeral,
+    ));
+    let hp_cell = (
+        HP_WIDTH,
+        div()
+            .flex()
+            .flex_col()
+            .items_end()
+            .gap(XS)
+            .child(readout)
+            .child(kit::hp::bar(hp, max_hp, temp, px(86.0)))
+            .into_any_element(),
+    );
+    let element = ElementId::Name(SharedString::from(format!("party-member-{id}")));
+    let row = Row::new(element, name)
         .height(if wide {
             MEMBER_ROW
         } else {
             MEMBER_ROW + px(16.0)
         })
-        .selected(is_selected)
+        .selected(selected)
         .on_click(cx.listener(move |root, _, _, cx| {
-            root.app.party.reader.select(id.clone());
+            root.app.party.choose(id.clone());
             root.pages.party.search.clear();
+            root.pages.party.sheet_open = true;
             cx.notify();
         }))
         .child(kit::portrait(
             portrait.as_deref(),
-            &member.name,
+            &member_name,
             ROW_PORTRAIT,
         ))
         .child(
@@ -246,7 +339,7 @@ pub(super) fn list(root: &mut SplatRoot, width: Pixels, cx: &mut Context<SplatRo
                         .child(div().flex_1().min_w_0().child(kit::text::one_line(
                             Type::Name,
                             c.text,
-                            member.name.clone(),
+                            member_name.clone(),
                         )))
                         .child(numbers(cells)),
                 )
@@ -256,25 +349,9 @@ pub(super) fn list(root: &mut SplatRoot, width: Pixels, cx: &mut Context<SplatRo
                 }),
         )
         .child(numbers([hp_cell]).ml(-S));
-        rows = rows.child(
-            div()
-                .border_b(crate::gui::theme::HAIRLINE_WIDTH)
-                .border_color(c.hairline)
-                .child(row),
-        );
-    }
     div()
-        .flex()
-        .flex_col()
-        .size_full()
-        .pr(crate::gui::theme::M)
-        .child(header)
-        .child(kit::rule())
-        .child(
-            div()
-                .flex_1()
-                .min_h_0()
-                .child(kit::scroll_column("party_members_list", rows)),
-        )
+        .border_b(crate::gui::theme::HAIRLINE_WIDTH)
+        .border_color(c.hairline)
+        .child(row)
         .into_any_element()
 }

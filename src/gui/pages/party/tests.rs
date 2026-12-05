@@ -121,6 +121,223 @@ fn not_linked_leads_to_link_page() {
     assert_eq!(shell.read(|root| root.app.page), Page::Settings);
 }
 
+/// T7: a campaign with no D&D Beyond link has a party made by hand. `Add a character` opens a
+/// form; Ctrl+S writes the note, and the member is in the list and the party's glances. An edit
+/// whose file changed outside Splat keeps the outside words and the DM's values, with the
+/// reason. A wrong note in the folder is named and stops only itself.
+#[test]
+fn a_party_made_by_hand() {
+    // The smallest window is 960 px wide.
+    for (w, h) in [(1200.0, 800.0), (960.0, 1080.0)] {
+        let mut shell = Shell::with_size(
+            &format!("party-by-hand-{w}"),
+            Seed::Campaign,
+            gpui::size(px(w), px(h)),
+        );
+        shell.update(|root, _, _| {
+            let _ = root.app.campaigns.link(None);
+        });
+        shell.click("Party");
+        shell.settle();
+        shell.capture(&format!("party__12-no-party-yet__{w}x{h}"));
+        shell.click("id:party-empty-add");
+        let type_in = |shell: &mut Shell, field: &str, words: &str| {
+            shell.click(field);
+            shell.press("ctrl-a");
+            shell.type_text(words);
+        };
+        for (field, words) in [
+            ("Name", "Ana Brightwater"),
+            ("Level", "3"),
+            ("Class", "Fighter"),
+            ("Armor class", "16"),
+            ("Hit points", "28"),
+            ("Initiative", "+2"),
+            ("Passive Perception", "13"),
+        ] {
+            type_in(&mut shell, field, words);
+        }
+        shell.click("Guest");
+        shell.capture(&format!("party__13-new-character__{w}x{h}"));
+        shell.press("ctrl-s");
+        let root = shell.read(|root| root.app.campaigns.active_campaign().unwrap().path);
+        let file = root.join("Characters/Ana Brightwater.md");
+        assert!(file.exists(), "Ctrl+S writes the note");
+        let (glances, order, error) = shell.read(|root| {
+            let party = &root.app.party;
+            (
+                party
+                    .glances(&Default::default())
+                    .into_iter()
+                    .map(|g| (g.name, g.ac, g.max_hp, g.hp, g.perception))
+                    .collect::<Vec<_>>(),
+                party.order(),
+                party
+                    .by_hand
+                    .form
+                    .as_ref()
+                    .and_then(|draft| draft.error.clone()),
+            )
+        });
+        assert_eq!(error, None);
+        assert_eq!(
+            glances,
+            [(
+                "Ana Brightwater".to_owned(),
+                Some(16),
+                Some(28),
+                Some(28),
+                Some(13)
+            )],
+            "the party's glances hold the new member"
+        );
+        assert_eq!(order.len(), 1);
+        assert!(
+            crate::gui::kit::probe::names()
+                .iter()
+                .any(|name| name.starts_with("Ana Brightwater · Guest · Fighter · Level 3")),
+            "the list's row"
+        );
+        shell.capture(&format!("party__14-character-saved__{w}x{h}"));
+
+        // An edit, then an outside change of the file: Save keeps the outside words.
+        type_in(&mut shell, "Level", "4");
+        let outside = format!(
+            "{}\nWords from another program.\n",
+            std::fs::read_to_string(&file).unwrap()
+        );
+        // Not yet read by the app: Save meets it.
+        splat_campaign::file_batch::outside::write(&file, outside.as_bytes()).unwrap();
+        shell.press("ctrl-s");
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            outside,
+            "Save keeps the outside words"
+        );
+        let (error, level) = shell.read(|root| {
+            let draft = root.app.party.by_hand.form.as_ref().unwrap();
+            (draft.error.clone(), draft.form.level.clone())
+        });
+        assert!(error.is_some(), "Save says why");
+        assert_eq!(level, "4", "the DM's value stays");
+        // A new form waits for the unsaved one: the values stay, and the form says why.
+        shell.click("Add a character");
+        let (error, level) = shell.read(|root| {
+            let draft = root.app.party.by_hand.form.as_ref().unwrap();
+            (draft.error.clone(), draft.form.level.clone())
+        });
+        assert_eq!(
+            (error.as_deref(), level.as_str()),
+            (Some(splat_party::members::SAVE_OR_DISCARD), "4"),
+            "an unsaved form stays open"
+        );
+        shell.capture(&format!("party__15-changed-on-disk__{w}x{h}"));
+
+        // Discard reads the folder again. Then a note whose level is mistyped lands (a sync, found
+        // at the app's check of its files): it is named, and Ana stays.
+        shell.click("Discard");
+        shell.synced_change_of(
+        "Characters/Broken.md",
+        b"---\nsplat_schema: 2\nsplat_id: 0b6c2c58-8f3e-4d0e-9a51-6c6f1b9c0a11\nsplat_kind: creature\nsplat_name: Broken\nsplat_party: {guest: false}\nsplat_creature: {}\nsplat_character: {level: three, species: '', classes: [], checks: [], senses: [], defenses: {}, casting: {}, attacks: {}, features: {}, spells: {}}\n---\n",
+        |root| !root.app.party.by_hand.faults().is_empty(),
+    );
+        let (members, faults) = shell.read(|root| {
+            let by_hand = &root.app.party.by_hand;
+            (
+                by_hand
+                    .members()
+                    .iter()
+                    .map(|m| m.facts.name.clone())
+                    .collect::<Vec<_>>(),
+                by_hand
+                    .faults()
+                    .iter()
+                    .map(|f| f.path.clone())
+                    .collect::<Vec<_>>(),
+            )
+        });
+        assert_eq!(members, ["Ana Brightwater"]);
+        // Discard shows what the file holds now: the outside words stay, and the level is 3.
+        let level = shell.read(|root| {
+            let draft = root.app.party.by_hand.form.as_ref().unwrap();
+            (
+                draft.form.level.clone(),
+                draft.of.as_ref().unwrap().2.clone(),
+            )
+        });
+        assert_eq!(level.0, "3");
+        assert!(level.1.contains("Words from another program."));
+        assert_eq!(faults, ["Characters/Broken.md"]);
+        assert!(
+            shell
+                .texts()
+                .iter()
+                .any(|(words, _)| words.starts_with("Characters/Broken.md: ")),
+            "the page names the file"
+        );
+        // The discarded level keeps its Undo, also after another note's change.
+        assert!(
+            shell
+                .texts()
+                .iter()
+                .any(|(words, _)| words == "Draft discarded."),
+            "Discard leaves its result"
+        );
+        shell.capture(&format!("party__16-wrong-note__{w}x{h}"));
+        shell.click("Undo discard of Ana Brightwater");
+        assert_eq!(
+            shell.read(|root| root
+                .app
+                .party
+                .by_hand
+                .form
+                .as_ref()
+                .unwrap()
+                .form
+                .level
+                .clone()),
+            "4",
+            "Undo discard puts the typed level back"
+        );
+
+        // Finding 10 of the review of PR 1110: at 960 px with Lookup open, the form takes the
+        // list's place with the page's width, and `Back to the party` gives the list back once
+        // the form holds no unsaved values.
+        if w < 1000.0 {
+            shell.press("ctrl-k");
+            assert!(
+                shell.update(|root, window, cx| root.side_width(window, cx).is_some()),
+                "Lookup is beside the page"
+            );
+            let name = shell.bounds("Name").expect("the form's Name field");
+            assert!(
+                name.size.width >= gpui::px(280.0),
+                "the form has room beside Lookup: {name:?}"
+            );
+            shell.capture(&format!("party__17-lookup-open__{w}x{h}"));
+            shell.click("Back to the party");
+            assert_eq!(
+                shell.read(|root| root
+                    .app
+                    .party
+                    .by_hand
+                    .form
+                    .as_ref()
+                    .and_then(|d| d.error.clone())),
+                Some(splat_party::members::SAVE_OR_DISCARD.to_owned()),
+                "Back waits for the unsaved level"
+            );
+            shell.click("Discard");
+            shell.click("Back to the party");
+            assert!(
+                shell.read(|root| root.app.party.by_hand.form.is_none()),
+                "Back gives the list back"
+            );
+            shell.capture(&format!("party__18-lookup-list__{w}x{h}"));
+        }
+    }
+}
+
 /// The selected member's sheet is read, and a signed-in Party page's sync has started.
 fn sheet_ready(root: &crate::gui::SplatRoot) -> bool {
     let party = &root.app.party;
@@ -203,6 +420,73 @@ fn party_sync_editor() {
         shell.click("Short rest…");
         assert!(shell.bounds("Take short rest").is_some());
         shell.capture(&format!("signed-in__06-party-short-rest__{size}"));
+    }
+    // A member made by hand beside the linked ones (each row's HP source, sync per member).
+    // At 960 px with Lookup open, a chosen linked sheet takes the list's place, as the form
+    // does (finding 10 of the review of PR 1110).
+    for (w, h) in [(1920.0, 1080.0), (960.0, 1080.0)] {
+        let size = format!("{w}x{h}");
+        let mut shell = signed_in(
+            &format!("signed-in-hand-{w}"),
+            gpui::size(gpui::px(w), gpui::px(h)),
+        );
+        shell.click("Add a character");
+        for (field, words) in [
+            ("Name", "Bex Hand"),
+            ("Armor class", "15"),
+            ("Hit points", "22"),
+        ] {
+            shell.click(field);
+            shell.press("ctrl-a");
+            shell.type_text(words);
+        }
+        shell.press("ctrl-s");
+        assert_eq!(
+            shell.read(|root| root.app.party.by_hand.members().len()),
+            1,
+            "the member made by hand is saved"
+        );
+        shell.capture(&format!("signed-in__09-hand-beside-linked__{size}"));
+        // The party bar: the member made by hand's hover names where its HP comes from.
+        shell.update(|root, _, _| root.app.sessions.party_bar = Some(true));
+        shell.click("Session");
+        let item = crate::gui::kit::probe::names()
+            .into_iter()
+            .find(|name| name.starts_with("Bex Hand · HP 22/22"))
+            .expect("the bar holds the member made by hand");
+        assert!(
+            item.contains(splat_party::party_bar::HpFrom::Sheet.words()),
+            "its HP is the note's: {item}"
+        );
+        let at = shell.bounds(&item).expect("its item").center();
+        shell.update(move |_, window, cx| {
+            window.dispatch_event(
+                gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                    position: at,
+                    pressed_button: None,
+                    modifiers: gpui::Modifiers::default(),
+                }),
+                cx,
+            );
+        });
+        for _ in 0..20 {
+            shell.wait(std::time::Duration::from_millis(50));
+        }
+        shell.capture(&format!("signed-in__11-hand-hp-hover__{size}"));
+        shell.click("Party");
+        if w < 1000.0 {
+            shell.press("ctrl-k");
+            shell.click("Back to the party");
+            let linked = shell.read(|root| root.app.party.reader.members[0].id.clone());
+            shell.click(&format!("id:party-member-{linked}"));
+            let overview = shell.bounds("Overview");
+            assert!(
+                shell.bounds("Back to the party").is_some()
+                    && overview.is_some_and(|tab| tab.left() < px(400.0)),
+                "the chosen sheet takes the list's place: {overview:?}"
+            );
+            shell.capture(&format!("signed-in__10-lookup-sheet__{size}"));
+        }
     }
     // At 960 the sheet's pages do not all fit beside the list: the tabs that fit, then `More sheet
     // pages` on the same line with the rest.
