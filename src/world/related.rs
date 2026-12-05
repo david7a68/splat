@@ -2,7 +2,7 @@
 //! here: what is in this place, what is part of this group, the events that concern it, and
 //! each line elsewhere that names it. See `docs/design/world-data.md`.
 #![warn(deprecated)] // Its parent allows old message functions; this file does not.
-use super::{Role, date_words, lines::Line, type_group, type_label, world_type};
+use super::{Role, WorldType, date_words, lines::Line, type_group, type_label, world_type};
 use crate::lookup::{ContentIndex, Item, Mention};
 use std::collections::BTreeMap;
 
@@ -19,11 +19,17 @@ pub(crate) fn page_group(item: &Item) -> (u8, String) {
         Some(Role::World) => (3, "Notes".into()),
         Some(Role::Session) => (4, "Sessions".into()),
         Some(Role::Transcript) => (5, "Transcripts".into()),
-        None => match world_type(&item.entry) {
-            "npc" => (0, type_group("npc")),
-            "location" => (1, type_group("location")),
-            other => (2, type_group(other)),
-        },
+        None => {
+            let kind = world_type(&item.entry);
+            let order = if kind == WorldType::NPC {
+                0
+            } else if kind == WorldType::LOCATION {
+                1
+            } else {
+                2
+            };
+            (order, type_group(&kind))
+        }
     }
 }
 
@@ -78,7 +84,7 @@ pub struct RelatedFacts {
 fn page_facts(index: &ContentIndex, position: usize) -> PageFacts {
     let item = &index.items[position];
     let detail = match item.summary() {
-        "" if item.entry.kind == "world" => type_label(world_type(&item.entry)),
+        "" if item.entry.kind == "world" => type_label(&world_type(&item.entry)),
         summary => summary.to_owned(),
     };
     PageFacts {
