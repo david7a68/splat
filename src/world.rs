@@ -926,6 +926,38 @@ fn entry_fields(id: Uuid, name: &str, kind: &str) -> Vec<(&'static str, Value)> 
     fields
 }
 
+/// A new World note of type `kind`: the campaign's template for the type (`note_template`,
+/// named as the type is, such as `NPC.md`) filled and with the entry's fields, when it has one;
+/// else the fields and the name's heading alone. The note starts with its name's heading.
+fn typed_text(campaign: &Campaign, id: Uuid, name: &str, kind: &str) -> Result<String, String> {
+    use crate::note_template::{Values, fill, named, note_from};
+    // The session folder as the index finds it (`ContentIndex::load`).
+    let folder =
+        sessions::folder(campaign).unwrap_or_else(|_| campaign.path.join(sessions::DEFAULT_FOLDER));
+    let template = named(&folder, &type_label(kind));
+    let Some(template) = template else {
+        return Ok(format!("{}\n# {name}\n", frontmatter(id, name, kind)?));
+    };
+    let stamp = crate::hermetic::local_stamp();
+    let mut filled = fill(&template.body, &Values::now(name, &stamp));
+    let (front, body) = sessions::split_note(&filled).unwrap_or(("", &filled));
+    let titled = body
+        .trim_start_matches(['\r', '\n'])
+        .lines()
+        .next()
+        .and_then(|line| line.trim_end().strip_prefix("# "))
+        .is_some_and(|title| title.trim().eq_ignore_ascii_case(name));
+    if !titled {
+        let at = front.len();
+        filled.insert_str(at, &format!("# {name}\n\n"));
+    }
+    let fields: Mapping = entry_fields(id, name, kind)
+        .into_iter()
+        .map(|(key, value)| (key.into(), value))
+        .collect();
+    note_from(&filled, &fields, &template.name)
+}
+
 fn frontmatter(id: Uuid, name: &str, kind: &str) -> Result<String, String> {
     let fields: Mapping = entry_fields(id, name, kind)
         .into_iter()
@@ -1273,7 +1305,7 @@ fn create_at(
     let mut text = if kind.is_empty() {
         format!("# {name}\n")
     } else {
-        format!("{}\n# {name}\n", frontmatter(id, name, kind)?)
+        typed_text(campaign, id, name, kind)?
     };
     if !details.is_empty() {
         text.push('\n');
@@ -4494,6 +4526,54 @@ mod tests {
         assert_eq!(
             scan(dir.path(), &dir.path().join("Sessions")).notes.len(),
             1
+        );
+        // A typed note starts from the template named for its type, filled when it is made. Its
+        // own properties stay; a type with no template starts with its heading alone.
+        let templates = dir.path().join("Sessions/Templates");
+        fs::create_dir_all(&templates).unwrap();
+        fs::write(
+            templates.join("npc.md"),
+            "---\ntags: [npc]\n---\nMet {{date:D MMMM YYYY}} ({{title}}). {{mood}}\n\n## Wants\n",
+        )
+        .unwrap();
+        let rook = create_entry(&campaign, "Rook", "npc").unwrap();
+        let text = fs::read_to_string(dir.path().join("NPCs/Rook.md")).unwrap();
+        let date = crate::note_template::Date::parse(&crate::hermetic::today()).unwrap();
+        let met = format!(
+            "Met {} {} {} (Rook). {{{{mood}}}}",
+            date.day,
+            [
+                "January",
+                "February",
+                "March",
+                "April",
+                "May",
+                "June",
+                "July",
+                "August",
+                "September",
+                "October",
+                "November",
+                "December"
+            ][date.month as usize - 1],
+            date.year
+        );
+        assert!(
+            text.starts_with("---\ntags: [npc]\nsplat_schema: 2\n")
+                && text.ends_with(&format!("---\n# Rook\n\n{met}\n\n## Wants\n")),
+            "{text}"
+        );
+        let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let item = &index.items[index.position(rook).unwrap()];
+        assert_eq!(
+            (item.entry.kind.as_str(), world_type(&item.entry)),
+            ("world", "npc")
+        );
+        create_entry(&campaign, "Gate", "location").unwrap();
+        assert!(
+            fs::read_to_string(dir.path().join("Locations/Gate.md"))
+                .unwrap()
+                .ends_with("---\n\n# Gate\n")
         );
     }
 
