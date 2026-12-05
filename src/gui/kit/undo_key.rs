@@ -59,6 +59,11 @@ impl UndoScope {
         Self(id.into().to_string().into())
     }
 
+    /// The id it was made from: its pane's name for F6 (`kit::pane_step`).
+    pub fn name(&self) -> &SharedString {
+        &self.0
+    }
+
     fn context(&self) -> KeyContext {
         let mut context = KeyContext::default();
         context.add(SCOPE);
@@ -103,6 +108,7 @@ impl UndoScope {
             .key_context(context)
             .relative()
             .child(region(self.clone()))
+            .child(super::pane_step::region(self.0.clone()))
     }
 }
 
@@ -173,7 +179,7 @@ enum Keyboard {
 }
 
 /// A menu, a dialog or another raised layer is open.
-fn layer_open(window: &Window, cx: &mut App) -> bool {
+pub(super) fn layer_open(window: &Window, cx: &mut App) -> bool {
     super::menu::any_open(cx) || super::dialog::any_open(cx) || super::find::layer_drawn(window, cx)
 }
 
@@ -191,11 +197,7 @@ fn keyboard(page: &FocusHandle, window: &Window, cx: &mut App) -> Keyboard {
     if stack.iter().any(|context| context.contains(CLAIM)) {
         return Keyboard::Claimed;
     }
-    let scope = stack
-        .iter()
-        .rev()
-        .find(|context| context.contains(SCOPE))
-        .and_then(|context| context.get(SCOPE_ID).cloned());
+    let scope = stack.iter().rev().find_map(scope_named);
     match scope {
         Some(scope) => Keyboard::Scope(UndoScope(scope)),
         None if page.is_focused(window) => drawn(window, cx, |drawn| drawn.pressed.clone())
@@ -239,6 +241,8 @@ pub fn begin_frame(view: u64, window: &Window, cx: &mut App) {
         drawn.lines.clear();
         drawn.regions.clear();
     });
+    super::pane_step::begin_frame(window, cx);
+    super::layer::begin_frame(window, cx);
 }
 
 /// The window's last paint (its root's last child), when every Undo, surface, layer and open
@@ -294,6 +298,19 @@ pub(crate) fn shows_key(id: &ElementId, window: &Window, cx: &App) -> bool {
         .and_then(|windows| windows.0.get(&window.window_handle()))
         .and_then(|drawn| drawn.labelled.as_ref())
         .is_some_and(|labelled| labelled == id)
+}
+
+/// The scope that `context` names, when it is a scope's surface.
+pub(super) fn scope_named(context: &KeyContext) -> Option<SharedString> {
+    context
+        .contains(SCOPE)
+        .then(|| context.get(SCOPE_ID).cloned())
+        .flatten()
+}
+
+/// The scope of the surface the DM's last press on the page landed in, for F6.
+pub(super) fn pressed(window: &Window, cx: &mut App) -> Option<UndoScope> {
+    drawn(window, cx, |drawn| drawn.pressed.clone())
 }
 
 /// A surface tells the window where it was painted.

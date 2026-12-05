@@ -218,6 +218,15 @@ fn world_list_and_new_npc() {
         (create.top(), create.bottom()),
         "the Name field {name:?} and Create NPC {create:?} share a top and a bottom"
     );
+    let suggestions = |shell: &mut Shell| {
+        shell.read(|root| {
+            root.app
+                .world_page
+                .checks()
+                .map(crate::world::checks::Checks::problems)
+        })
+    };
+    let before = suggestions(&mut shell);
     shell.click("Create NPC");
     let file = root(&mut shell).join("NPCs/Watchkeeper.md");
     assert!(file.exists(), "Create NPC writes {file:?}");
@@ -225,6 +234,12 @@ fn world_list_and_new_npc() {
     assert!(shell.read(|root| root.app.world_page.new_kind().is_none()));
     assert!(shell.read(|root| root.app.world_page.selected().is_some()));
     shell.capture("world__04-world-new-note-created__1200x800");
+    // A note just made, with nothing written in it, waits to be written: no suggestion.
+    assert_eq!(
+        suggestions(&mut shell),
+        before,
+        "a new note raises no suggestion"
+    );
     // A Status typed and not saved: the note's row and its title have the unsaved mark, also
     // while another note is open; Save status clears both.
     let marked = |shell: &mut Shell| {
@@ -259,6 +274,235 @@ fn world_list_and_new_npc() {
     reload(&mut shell, None);
     assert!(!marked(&mut shell), "Save clears the row's mark");
     assert!(!title(&mut shell), "and the title's");
+    for (window, label) in [
+        (size(px(960.0), px(1080.0)), "960x1080"),
+        (size(px(1920.0), px(1080.0)), "1920x1080"),
+    ] {
+        list_tools(world("world-list", window), label);
+    }
+}
+
+/// Whether the list shows the row of the note `name` (its target is `<name> · <second line>`).
+fn row_shown(shell: &mut Shell, name: &str) -> bool {
+    shell.settle();
+    let prefix = format!("{name} · ");
+    crate::gui::kit::probe::names()
+        .iter()
+        .any(|shown| shown.starts_with(&prefix))
+}
+
+/// The list's tools (scenario `world-list`): a group folds and opens by a press and by its keys,
+/// a filter by status keeps its notes, and a search's row shows the words around its match, as
+/// Lookup's result does, reading only the rows it draws.
+fn list_tools(mut shell: Shell, size: &str) {
+    let mill = entry(
+        &mut shell,
+        "NPCs/Mill Keeper.md",
+        "Mill Keeper",
+        "npc",
+        "  status: Missing\n",
+    );
+    flat_entry(
+        &mut shell,
+        "Places/Old Mill.md",
+        "Old Mill",
+        "splat_type: location\ntags: [smugglers, river]",
+        "The smugglers hide crates under the floor.\n",
+    );
+    // A second note with Lookup's words, so its result list stays open.
+    let ferry = flat_entry(
+        &mut shell,
+        "Places/Ferry.md",
+        "Ferry",
+        "splat_type: location",
+        "The ferryman saw the smugglers hide a boat.\n",
+    );
+    // A note whose place is missing keeps its fault beside a match line; a note whose only
+    // words are a comment shows none of it.
+    flat_entry(
+        &mut shell,
+        "Places/Cellar.md",
+        "Cellar",
+        "splat_type: location\nsplat_in: Nowhere",
+        "Crates rot in the cellar.\n",
+    );
+    flat_entry(
+        &mut shell,
+        "Places/Vault.md",
+        "Vault",
+        "splat_type: location",
+        "%% a private clue %%\n",
+    );
+    // More notes with the search's word than the list can show at once.
+    for at in 0..60 {
+        flat_entry(
+            &mut shell,
+            &format!("Crates/Crate {at}.md"),
+            &format!("Crate {at}"),
+            "splat_type: cargo",
+            "Crates of salt, stacked high.\n",
+        );
+    }
+    reload(&mut shell, Some(mill));
+    shell.settle();
+    let npcs = crate::gui::kit::probe::names()
+        .into_iter()
+        .find(|name| name.starts_with("NPCs "))
+        .expect("the NPCs heading");
+    assert!(row_shown(&mut shell, "Mill Keeper") && row_shown(&mut shell, "Old Mill"));
+    // A fold makes no row and copies nothing on the next quiet frame; an open makes its own
+    // group's rows only.
+    let made = || super::list::ROWS_MADE.with(std::cell::Cell::get);
+    let before = made();
+    shell.click(&npcs);
+    assert!(
+        !row_shown(&mut shell, "Mill Keeper"),
+        "a press folds the group"
+    );
+    shell.update(|_, window, _| window.refresh());
+    shell.settle();
+    assert_eq!(made() - before, 0, "a fold makes no row");
+    assert!(
+        row_shown(&mut shell, "Old Mill"),
+        "another group stays open"
+    );
+    shell.capture(&format!("world-list__01-npcs-folded__{size}"));
+    for (key, open, what) in [
+        ("right", true, "Right opens the group"),
+        ("left", false, "Left folds it"),
+        ("enter", true, "Enter opens it"),
+        ("space", false, "Space folds it"),
+        ("right", true, "Right opens it again"),
+    ] {
+        let before = made();
+        shell.press(key);
+        assert_eq!(row_shown(&mut shell, "Mill Keeper"), open, "{what}");
+        assert_eq!(
+            made() - before,
+            usize::from(open),
+            "{what}: only the group's one row is made"
+        );
+    }
+    // The filter: Status: Missing keeps the missing keeper only.
+    shell.click("Filter notes");
+    shell.click("Status");
+    shell.capture(&format!("world-list__02-filter-menu__{size}"));
+    shell.click("Filter Status: Missing");
+    // Escape closes the open fact, then the menu.
+    shell.press("escape");
+    shell.press("escape");
+    assert!(
+        row_shown(&mut shell, "Mill Keeper") && !row_shown(&mut shell, "Old Mill"),
+        "the filter keeps the notes with its status"
+    );
+    shell.capture(&format!("world-list__03-filtered__{size}"));
+    shell.click("Remove filter Status: Missing");
+    assert!(
+        row_shown(&mut shell, "Old Mill"),
+        "the chip's press ends it"
+    );
+    // A search: each row's second line holds the words around the match in its text, read for
+    // the rows drawn only, and once.
+    let read = || crate::lookup::MATCH_LINES.with(std::cell::Cell::get);
+    let from = read();
+    shell.click("Search the world");
+    shell.insert_text("crates");
+    shell.settle();
+    assert!(
+        crate::gui::kit::probe::names()
+            .contains(&"Old Mill · The smugglers hide crates under the floor.".to_owned()),
+        "the row shows the line that holds the match: {:?}",
+        crate::gui::kit::probe::names()
+    );
+    let drawn = read() - from;
+    assert!(
+        (1..61).contains(&drawn),
+        "only the rows drawn read their line, not the 61 matches: {drawn}"
+    );
+    shell.update(|_, window, _| window.refresh());
+    shell.settle();
+    assert_eq!(
+        read() - from,
+        drawn,
+        "a frame that draws again reads no note"
+    );
+    // The fault stays beside the match line.
+    assert!(
+        crate::gui::kit::probe::names().iter().any(|name| {
+            name.starts_with("Cellar · ")
+                && name.contains("Place not found")
+                && name.ends_with("Crates rot in the cellar.")
+        }),
+        "the fault stays beside the match: {:?}",
+        crate::gui::kit::probe::names()
+    );
+    shell.capture(&format!("world-list__04-search-line__{size}"));
+    // Lookup's result shows the same line under its title.
+    shell.click("Lookup");
+    shell.insert_text("smugglers hide");
+    shell.settle();
+    let rows: Vec<_> = (0..2)
+        .filter_map(|at| shell.bounds(&format!("id:lookup-result-{at}")))
+        .collect();
+    let texts = shell.texts();
+    assert!(
+        texts.iter().any(|(text, place)| {
+            text == "The smugglers hide crates under the floor."
+                && rows.iter().any(|row| row.contains(&place.center()))
+        }),
+        "Lookup's drawn row shows the line with the words: {texts:?}"
+    );
+    shell.capture(&format!("world-list__05-lookup-search-line__{size}"));
+    // A comment is not a line to show, and a title is not one either.
+    shell.click("Search the world");
+    shell.update(|root, _, _| root.app.world_page.set_search("clue"));
+    assert!(
+        row_shown(&mut shell, "Vault")
+            && !crate::gui::kit::probe::names()
+                .iter()
+                .any(|name| name.starts_with("Vault · ") && name.contains("clue")),
+        "a comment's words never show"
+    );
+    shell.update(|root, _, _| root.app.world_page.set_search("keeper"));
+    assert!(
+        crate::gui::kit::probe::names().contains(&"Mill Keeper · Missing".to_owned()),
+        "a title is not its own match line: {:?}",
+        crate::gui::kit::probe::names()
+    );
+    // Open in World of a note the filter hides: the filter lets it in and says so, and the row
+    // shows.
+    shell.update(|root, _, _| {
+        root.app.world_page.set_search("");
+        let mut filter = splat::content::creature_filter::Filter::default();
+        filter.toggle(
+            splat::content::creature_filter::Facet::WorldStatus,
+            "Missing",
+        );
+        root.app.world_page.set_filter(filter);
+    });
+    // Lookup's result rows also start with the name: the World row is found by its id.
+    let ferry_row = format!("id:world-note-{}", ferry.as_u128() as u64);
+    shell.settle();
+    assert!(
+        shell.bounds(&ferry_row).is_none(),
+        "the filter hides the ferry"
+    );
+    shell.click("Open in World");
+    shell.settle();
+    assert!(
+        shell.bounds(&ferry_row).is_some(),
+        "Open in World shows the note's row"
+    );
+    assert!(
+        shell
+            .bounds("The filter now lets in \u{201c}Ferry\u{201d} to show it.")
+            .is_some()
+            || shell
+                .texts()
+                .iter()
+                .any(|(text, _)| text.contains("lets in \u{201c}Ferry")),
+        "the page says the filter let the note in"
+    );
 }
 
 /// An NPC's place and stat block, a change with its Undo (scenario `world-places`).
@@ -877,6 +1121,42 @@ fn world_text_is_written_where_it_is_read() {
         format!("{file} Sails at dawn."),
         "2: only the text's bytes change"
     );
+    // The note editor's link picker in the World text: `[[`, words, Enter writes the link to
+    // the chosen note; Ctrl+S saves it as the text's bytes, and it reads back to that note.
+    shell.update(|root, _, _| root.app.lookup.wait_for_load());
+    shell.settle();
+    shell.type_text(" Sails with [[wre");
+    shell.press("enter");
+    shell.press("ctrl-s");
+    let linked = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(
+        linked,
+        format!("{file} Sails at dawn. Sails with [[Wren]]"),
+        "the picker wrote the link to Wren"
+    );
+    shell.read(move |root| {
+        let index = root.app.lookup.index().unwrap();
+        let crate::world::Go::Item(at, _) = index.resolve_link("Wren", Some(iselle)) else {
+            panic!("the link reads back to no note");
+        };
+        assert_eq!(
+            index.items[at].entry.id, wren,
+            "the link reads back to Wren"
+        );
+    });
+    shell.press("ctrl-z");
+    shell.press("ctrl-s");
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        format!("{file} Sails at dawn. Sails with [[wre"),
+        "one Ctrl+Z takes the link back"
+    );
+    // The words go again, so the steps below start from the saved text.
+    shell.press("ctrl-end");
+    for _ in " Sails with [[wre".chars() {
+        shell.press("backspace");
+    }
+    shell.press("ctrl-s");
     // 3. `Edit in Obsidian` saves first.
     shell.type_text(" Owes Wren.");
     shell.click("Edit in Obsidian");
@@ -2590,9 +2870,9 @@ fn world_empty_links() {
         );
         shell.click(&format!("Edit {name}"));
         let order = [
-            "Change Stat block",
-            "Change Place",
-            "Change Part of",
+            "Choose Stat block",
+            "Choose Place",
+            "Choose Part of",
             "Status",
             "Text",
         ]
@@ -3199,7 +3479,7 @@ fn world_part_of_safety() {
     );
     let pick_added = |shell: &mut Shell| {
         shell.click("Edit Safe Rook");
-        shell.click("Change Part of");
+        shell.click("Choose Part of");
         shell.type_text("Added Guild");
         shell.click("Added Guild");
     };
@@ -3252,7 +3532,7 @@ fn world_part_of_safety() {
     shell.click("Status");
     shell.press("ctrl-a");
     shell.type_text("ready");
-    shell.click("Change Part of");
+    shell.click("Choose Part of");
     shell.type_text("Added Guild");
     shell.click("Added Guild");
     write(&unread);

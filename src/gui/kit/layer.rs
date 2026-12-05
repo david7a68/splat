@@ -8,6 +8,10 @@
 //! opened: it opens from that menu's trigger in place of its own (`menu::stand_in`), so a picker
 //! that the `⋯` menu opens shows even while its own field is scrolled away.
 //!
+//! **A raised layer is open** in a window while one was drawn in its last frame: every raised
+//! layer starts from `kit::menu::raised`, which marks the window ([`raised_mark`]); F6 asks
+//! [`raised_drawn`].
+//!
 //! The room: each owner pushes its bounds as it lays out its children and pops them after
 //! (`room_start`, `room_end`), so a trigger finds the innermost owner's room. The layer is drawn
 //! after the whole window (`deferred`) and placed from what its trigger recorded in this frame.
@@ -336,5 +340,48 @@ impl Element for Placed {
             }
             child.paint(window, cx);
         }
+    }
+}
+
+/// The windows whose last frame drew a raised layer, by handle.
+#[derive(Default)]
+struct Raised(std::collections::HashMap<gpui::AnyWindowHandle, bool>);
+
+impl gpui::Global for Raised {}
+
+/// The window starts a frame (`undo_key::begin_frame`): no raised layer is drawn yet.
+pub(super) fn begin_frame(window: &Window, cx: &mut App) {
+    cx.default_global::<Raised>()
+        .0
+        .insert(window.window_handle(), false);
+}
+
+/// A raised layer was drawn (a child of `menu::raised`, the one start of every raised layer).
+pub(super) fn raised_mark() -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        |_, _, window, cx| {
+            cx.default_global::<Raised>()
+                .0
+                .insert(window.window_handle(), true);
+        },
+    )
+    .absolute()
+    .size_0()
+}
+
+/// Whether the window's last frame drew a raised layer: a menu, a popover, a picker's results, a
+/// dialog or the close prompt.
+pub fn raised_drawn(window: &Window, cx: &App) -> bool {
+    cx.try_global::<Raised>()
+        .and_then(|raised| raised.0.get(&window.window_handle()))
+        .copied()
+        .unwrap_or(false)
+}
+
+/// The window closes: its mark goes.
+pub fn forget(window: &Window, cx: &mut App) {
+    if cx.try_global::<Raised>().is_some() {
+        cx.global_mut::<Raised>().0.remove(&window.window_handle());
     }
 }

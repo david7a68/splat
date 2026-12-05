@@ -465,15 +465,13 @@ fn session_notes_small_window() {
         &mut shell,
         "session-notes__04-session-write-note-tab__960x640",
     );
-    // In the tab layout, the `/` menu's Search field is the note's own: the Note tab stays, with
-    // its menu and field.
+    // In the tab layout, the link picker is the note's own: the Note tab stays, with its picker.
     shell.click("Note text");
     shell.press("ctrl-end");
-    shell.type_text(" /");
-    shell.click("Search");
+    shell.type_text(" [[wolf");
     assert!(
-        shell.bounds("Search to link").is_some(),
-        "the note's search field stays drawn in the tab layout"
+        shell.bounds("Link picker").is_some(),
+        "the note's link picker stays drawn in the tab layout"
     );
     assert!(
         shell.bounds("Note text").is_some(),
@@ -2232,6 +2230,23 @@ fn plan_scene_add_and_tick() {
     shell.type_text("Meet the ferryman");
     shell.press("enter");
     assert!(note_words(&mut shell).contains("- [ ] Meet the ferryman"));
+    // The Scene field links a person or a place with the note editor's picker: a pick puts the
+    // link after the words, and the scene's row links the note.
+    shell.update(|root, _, _| root.app.lookup.wait_for_load());
+    shell.settle();
+    shell.click("Add a scene");
+    shell.type_text("Hunt the");
+    shell.click("Link a person or a place");
+    shell.type_text("cinder wolf");
+    capture(&mut shell, "session-plan-scenes__09-scene-link__1200x800");
+    shell.press("enter");
+    shell.click("Plan a scene: words, a person or a place");
+    shell.press("enter");
+    let words = note_words(&mut shell);
+    assert!(
+        words.contains("- [ ] Hunt the [[Cinder Wolf]]"),
+        "the scene links the note: {words:?}"
+    );
     let path = shell
         .read(|root| {
             root.app
@@ -3497,7 +3512,7 @@ fn notes_panel_beside_another_page() {
     shell.settle();
     panel_caret(&mut shell, &str::len);
     shell.type_text(" /");
-    assert!(shell.bounds("Generate NPC").is_some());
+    assert!(shell.bounds("Link picker").is_some());
     shell.press("escape");
     assert_eq!(note_words(&mut shell), format!("{sample} /"));
     let task_box = shell
@@ -3767,7 +3782,8 @@ fn notes_panel_beside_another_page() {
         handle.focus(window, cx);
         handle.select(range, window, cx);
     });
-    shell.press("ctrl-k");
+    // The rail's Lookup: Ctrl+K on selected words links them (the note editor's link picker).
+    shell.click("Lookup");
     assert!(
         shell.read(|root| root.app.lookup.open),
         "Lookup covers the notes"
@@ -4043,49 +4059,60 @@ pub(crate) fn page_blank(shell: &mut Shell, corner: Corner) -> gpui::Point<gpui:
     })
 }
 
-/// `/` at a word's start opens the command menu at the note; its letters narrow it; Escape
-/// closes it and leaves the words; letters no command has close it, and a slash in a word opens
-/// none. `Search` keeps Tab in its field and links the chosen entry where the `/` was; Escape
-/// after a command leaves no link; `Generate NPC` saves the NPC to the World with Enter and
-/// links it. The note goes on after each link.
+/// The link picker in the session note (the editor's own, `kit::NoteEditor`): `[[` opens it
+/// under the marks; the words typed after them find notes from Lookup's index; Enter writes the
+/// link, which the Reader reads back to the chosen note, and the note goes on. Two notes of one
+/// name are two rows that say their folders, and the link names the one chosen. `Create` makes a
+/// World note. `/` lists `Link a note` and `Generate NPC`; Escape leaves the words; keys
+/// pressed elsewhere choose nothing. An outside edit of the marks closes it.
 #[test]
-fn slash_menu_in_the_note() {
+fn link_picker_in_the_note() {
     let mut shell = Shell::new("session-slash", Seed::Campaign);
-    // A plain note with a heading, which the `/` search can link (`Verori`).
-    shell.update(|root, _, _| {
-        let dir = root.app.campaigns.active_campaign().unwrap().path.clone();
-        std::fs::create_dir_all(dir.join("Powers")).unwrap();
-        std::fs::write(dir.join("Powers/Verori.md"), "# Verori\n\n## Culture\n").unwrap();
-        root.app.lookup.refresh();
-    });
+    // A plain note with a heading (`Verori`), and two notes named Bran in two folders.
+    let dir = shell.read(|root| root.app.campaigns.active_campaign().unwrap().path.clone());
+    for (folder, file, words) in [
+        ("Powers", "Verori.md", "# Verori\n\n## Culture\n"),
+        ("Folk", "Bran.md", "# Bran\n\nThe smith.\n"),
+        ("Places", "Bran.md", "# Bran\n\nA village.\n"),
+    ] {
+        std::fs::create_dir_all(dir.join(folder)).unwrap();
+        std::fs::write(dir.join(folder).join(file), words).unwrap();
+    }
+    shell.update(|root, _, _| root.app.lookup.refresh());
     shell.click("Session");
     new_session(&mut shell, TITLE);
-    // A new note of the whole Standard template at this size: the menu opens under a `/` typed
-    // at Write's caret (under What happened), where there is room below it.
+    shell.update(|root, _, _| root.app.lookup.wait_for_load());
+    shell.settle();
+    let row = |prefix: &str| {
+        crate::gui::kit::probe::names()
+            .into_iter()
+            .find(|name| name.starts_with(prefix))
+    };
+    let open = |shell: &mut Shell| {
+        let note = note_handle(shell);
+        shell.update(move |_, _, cx| note.link_rows(cx))
+    };
+    // A new note of the whole Standard template at this size: the picker opens under a `/`
+    // typed at Write's caret (under What happened), where there is room below it.
     let standard = note_words(&mut shell);
     shell.click("Read");
     shell.click("Write");
     shell.type_text("/");
-    let (slash, first) = shell
-        .update(|root, _, cx| {
+    let note = note_handle(&mut shell);
+    let slash = shell
+        .update(move |root, _, cx| {
             let words = root
                 .app
                 .sessions
                 .gv_note_words(&super::NoteView::Page)
                 .unwrap_or_default();
-            let at = words.find('/').expect("the /");
-            super::note::bounds_at(root, &super::NoteView::Page, at, cx)
+            note.bounds_at(words.find('/').expect("the /"), cx)
         })
-        .zip(
-            [shell.bounds("Search"), shell.bounds("Generate NPC")]
-                .into_iter()
-                .flatten()
-                .min_by(|a, b| f32::from(a.top()).total_cmp(&f32::from(b.top()))),
-        )
-        .expect("the / and the menu are drawn");
+        .expect("the / is drawn");
+    let layer = shell.bounds("Link picker").expect("the picker is drawn");
     assert!(
-        first.top() >= slash.bottom() && first.top() - slash.bottom() < px(40.0),
-        "on a new Standard note, the menu opens under the /: {first:?} under {slash:?}"
+        layer.top() >= slash.bottom() && layer.top() - slash.bottom() < px(40.0),
+        "on a new Standard note, the picker opens under the /: {layer:?} under {slash:?}"
     );
     shell.press("escape");
     set_note(&mut shell, &standard);
@@ -4094,173 +4121,150 @@ fn slash_menu_in_the_note() {
     without_secrets(&mut shell);
     shell.click("Note text");
     shell.press("ctrl-end");
-    shell.type_text("Met /");
-    assert!(
-        shell.bounds("Generate NPC").is_some(),
-        "the / menu lists Generate NPC"
-    );
-    assert!(shell.bounds("Search").is_some(), "the / menu lists Search");
-    // The menu opens at the `/`: under it, from its left edge.
-    let slash = shell
-        .update(|root, _, cx| {
+    shell.type_text("Met [[");
+    // The picker opens at the `[[`: under it, from its left edge.
+    let note = note_handle(&mut shell);
+    let marks = shell
+        .update(move |root, _, cx| {
             let words = root
                 .app
                 .sessions
                 .gv_note_words(&super::NoteView::Page)
                 .unwrap_or_default();
-            super::note::bounds_at(root, &super::NoteView::Page, words.rfind('/').unwrap(), cx)
+            note.bounds_at(words.rfind("[[").unwrap(), cx)
         })
-        .expect("the / was drawn");
-    let search = [shell.bounds("Search"), shell.bounds("Generate NPC")]
-        .into_iter()
-        .flatten()
-        .min_by(|a, b| f32::from(a.top()).total_cmp(&f32::from(b.top())))
-        .expect("the first row");
+        .expect("the marks were drawn");
+    let layer = shell.bounds("Link picker").expect("the picker is drawn");
     assert!(
-        search.top() >= slash.bottom() && search.top() - slash.bottom() < px(40.0),
-        "the menu opens under the /: {search:?} under {slash:?}"
+        layer.top() >= marks.bottom() && layer.top() - marks.bottom() < px(40.0),
+        "the picker opens under the marks: {layer:?} under {marks:?}"
     );
     assert!(
-        (search.left() - slash.left()).abs() < px(24.0),
-        "the menu starts at the /: {search:?} at {slash:?}"
+        (layer.left() - marks.left()).abs() < px(24.0),
+        "the picker starts at the marks: {layer:?} at {marks:?}"
     );
-    capture(&mut shell, "session-notes__53-slash-menu__1200x800");
-    // Keys pressed while another control has the keyboard are not the menu's: Down and Enter
-    // choose nothing.
+    shell.type_text("cinder");
+    capture(&mut shell, "session-notes__53-link-picker__1200x800");
+    // Keys pressed while another control has the keyboard are not the picker's.
     shell.update(|root, window, cx| window.focus(&root.focus, cx));
     shell.press("down enter");
     assert!(
-        shell.bounds("id:slash-search").is_none() && note_words(&mut shell).ends_with("Met /"),
-        "keys elsewhere choose no command"
+        note_words(&mut shell).ends_with("Met [[cinder"),
+        "keys elsewhere choose nothing"
     );
     shell.click("Note text");
-    assert!(
-        shell.read(|root| root.pages.sessions.note.slash.is_closed()),
-        "a press outside the menu closes it"
-    );
-    // That press only closed the menu; the next one gives the note the keyboard.
-    shell.click("Note text");
-    shell.press("ctrl-end backspace");
-    shell.type_text("/");
-    assert!(shell.bounds("Search").is_some(), "the menu opens again");
-    // With only the `/`, Enter ends the line, and the menu goes.
-    shell.press("enter");
-    assert!(
-        shell.read(|root| root.pages.sessions.note.slash.is_closed()),
-        "Enter after a bare / closes the menu"
-    );
-    let words = note_words(&mut shell);
-    assert!(
-        words.ends_with("Met /\n"),
-        "Enter after a bare / ends the line: {words:?}"
-    );
-    shell.press("backspace backspace");
-    shell.type_text("/");
-    shell.type_text("se");
-    assert!(
-        shell.bounds("Generate NPC").is_none(),
-        "the letters narrow the menu"
-    );
+    assert_eq!(open(&mut shell), None, "a press outside closes it");
+    // Escape leaves the words as typed.
+    shell.press("ctrl-end");
+    shell.type_text(" [[wolf");
+    assert!(open(&mut shell).is_some(), "the picker opens again");
     shell.press("escape");
-    assert!(shell.bounds("Search").is_none(), "Escape closes the menu");
+    assert_eq!(open(&mut shell), None, "Escape closes it");
     assert!(
-        note_words(&mut shell).ends_with("Met /se"),
+        note_words(&mut shell).ends_with("Met [[cinder [[wolf"),
         "Escape leaves the words"
     );
-    // No command starts with these letters: the menu goes and the words stay. In a word, a
-    // slash is only a slash.
-    shell.type_text(" /zz");
-    assert!(shell.bounds("Search").is_none(), "no command: no menu");
-    shell.type_text(" and/");
-    assert!(
-        shell.bounds("Search").is_none(),
-        "a slash in a word opens no menu"
-    );
-    assert!(note_words(&mut shell).ends_with("Met /se /zz and/"));
-    // Search: the command's words go, and Tab in the search field stays there. The search
-    // and the NPC's tables read Lookup's index, a background read: wait on its result.
-    shell.update(|root, _, _| root.app.lookup.wait_for_load());
-    shell.settle();
-    shell.type_text(" /");
-    shell.click("Search");
-    let before = note_words(&mut shell);
-    assert!(
-        before.ends_with("and/ "),
-        "the command's words are gone: {before:?}"
-    );
-    shell.type_text("cinder");
-    shell.press("tab");
-    shell.press("tab");
-    shell.type_text(" wolf");
-    assert_eq!(
-        note_words(&mut shell),
-        before,
-        "Tab in the search stays there"
-    );
-    assert!(
-        shell.bounds("id:slash-result-0").is_some(),
-        "the search finds the entry"
-    );
-    // Enter links the chosen entry where the `/` was, and the note goes on after the link.
+    // Enter links the first match where the marks were; the note goes on.
+    shell.press("ctrl-end shift-home backspace");
+    shell.type_text("Met [[cinder wolf");
     shell.press("enter");
     shell.type_text(" today");
     let words = note_words(&mut shell);
     assert!(
-        words.ends_with("and/ [[Cinder Wolf]] today"),
-        "the chosen entry's link takes the / place: {words:?}"
+        words.ends_with("Met [[Cinder Wolf]] today"),
+        "the chosen entry's link takes the marks' place: {words:?}"
     );
-    // Ctrl+Z takes back the typing, then the link; Redo puts both back.
-    shell.press("ctrl-z");
-    shell.press("ctrl-z");
+    // One Ctrl+Z takes back the typing, the next the link whole; Redo puts both back.
+    shell.press("ctrl-z ctrl-z");
     assert!(
-        !note_words(&mut shell).contains("[[Cinder Wolf]]"),
-        "Ctrl+Z took the link out: {:?}",
+        note_words(&mut shell).ends_with("Met [[cinder wolf"),
+        "Ctrl+Z took the link back whole: {:?}",
         note_words(&mut shell)
     );
-    shell.press("ctrl-y");
-    shell.press("ctrl-y");
+    shell.press("ctrl-y ctrl-y");
     assert_eq!(note_words(&mut shell), words, "Redo put them back");
-    // Escape after a command goes back to the note with no link.
-    shell.type_text(" /se");
-    shell.press("enter");
-    shell.press("escape");
+    // Two notes of one name: two rows, each with its folder; the link names the one chosen, and
+    // the Reader reads it back to that note.
+    shell.type_text(" [[bran");
+    let (folk, place) = (row("Bran · Folk"), row("Bran · Places"));
     assert!(
-        shell.bounds("id:slash-result-0").is_none(),
-        "Escape closes the search"
+        folk.is_some() && place.is_some(),
+        "two rows that say their folders: {:?}",
+        crate::gui::kit::probe::names()
     );
-    shell.type_text("x");
+    shell.click(&place.unwrap());
     let words = note_words(&mut shell);
+    let link = words
+        .rsplit("[[")
+        .next()
+        .and_then(|link| link.split("]]").next())
+        .unwrap()
+        .to_owned();
+    shell.update(move |root, _, _| {
+        let index = root.app.lookup.index().unwrap();
+        let target = link.split('|').next().unwrap();
+        let crate::world::Go::Item(at, _) = index.resolve_link(target, None) else {
+            panic!("{link:?} reads back to no note");
+        };
+        assert_eq!(
+            index.items[at].entry.path, "Places/Bran.md",
+            "{link:?} reads back to the Bran chosen"
+        );
+    });
+    shell.press("ctrl-s");
+    let path = shell.read(|root| root.app.sessions.gv_selected_note().unwrap().path.clone());
+    let saved = std::fs::read_to_string(&path).unwrap();
     assert!(
-        words.ends_with("today x"),
-        "no link, the words go on: {words:?}"
+        saved.contains("[[Places/Bran|Bran]]"),
+        "the saved bytes hold the link: {saved:?}"
     );
-    // A heading in a note is a result too, and links to its place in that note.
-    shell.type_text(" /se");
+    // A heading in a note is a row too, and links to its place in that note.
+    shell.type_text(" /lin");
     shell.press("enter");
     shell.type_text("culture");
-    let heading = crate::gui::kit::probe::names()
-        .into_iter()
-        .find(|name| name.contains("Culture"))
-        .unwrap_or_else(|| {
-            panic!(
-                "the search lists the heading: {:?}",
-                crate::gui::kit::probe::names()
-            )
-        });
+    let heading = row("Culture").expect("the picker lists the heading");
     shell.click(&heading);
     let words = note_words(&mut shell);
     assert!(
-        words.ends_with("today x [[Verori#Culture]]"),
+        words.ends_with(" [[Verori#Culture]]"),
         "the heading's link takes the / place: {words:?}"
     );
+    // `/` lists the commands; its letters narrow them; with only the `/`, Enter ends the line;
+    // letters no command has close it, and in a word a slash is only a slash.
+    shell.type_text(" /");
+    assert!(row("Generate NPC").is_some() && row("Link a note").is_some());
+    shell.press("enter");
+    assert_eq!(open(&mut shell), None, "Enter after a bare / closes it");
+    assert!(
+        note_words(&mut shell).ends_with(" /\n"),
+        "and ends the line"
+    );
+    shell.press("backspace backspace");
+    shell.type_text(" /gen");
+    assert!(row("Link a note").is_none(), "the letters narrow the list");
+    shell.press("escape");
+    assert!(
+        note_words(&mut shell).ends_with(" /gen"),
+        "Escape leaves the words"
+    );
+    // Shift+Enter never chooses: the line ends and the picker goes.
+    shell.type_text(" /lin");
+    shell.press("shift-enter");
+    assert_eq!(open(&mut shell), None, "Shift+Enter closes it");
+    assert!(
+        note_words(&mut shell).ends_with(" /lin\n"),
+        "Shift+Enter ends the line and chooses nothing: {:?}",
+        note_words(&mut shell)
+    );
+    shell.press("backspace");
+    // The whole command's words, with their space, still list it.
+    shell.type_text(" /generate n");
+    assert!(row("Generate NPC").is_some(), "the whole command lists it");
+    shell.press("escape");
+    shell.type_text(" /zz and/");
+    assert_eq!(open(&mut shell), None, "no command, and a slash in a word");
     // Generate NPC: Enter saves the NPC to the World and links it; the note goes on after it.
-    let npcs = shell.read(|root| {
-        root.app
-            .campaigns
-            .active_campaign()
-            .map(|campaign| campaign.path.join("NPCs"))
-            .expect("a campaign is open")
-    });
+    let npcs = dir.join("NPCs");
     let count = || std::fs::read_dir(&npcs).map_or(0, Iterator::count);
     let made = count();
     shell.type_text(" /gen");
@@ -4274,49 +4278,47 @@ fn slash_menu_in_the_note() {
     shell.type_text(" joined");
     let words = note_words(&mut shell);
     assert!(
-        words.ends_with("]] joined") && words.contains("Culture]] [["),
+        words.ends_with("]] joined") && words.contains("and/ [["),
         "the NPC's link takes the / place: {words:?}"
     );
-    // Shift+Enter never chooses a command: the line ends and the menu goes.
-    shell.type_text(" /se");
-    shell.press("shift-enter");
-    assert!(
-        shell.read(|root| root.pages.sessions.note.slash.is_closed()),
-        "Shift+Enter closes the menu"
-    );
-    let words = note_words(&mut shell);
-    assert!(
-        words.ends_with("joined /se\n"),
-        "Shift+Enter ends the line and chooses nothing: {words:?}"
-    );
     // Words typed and taken out before a command come back with Ctrl+Z after it: the
-    // command's own change keeps the note's Undo history.
-    shell.type_text("lost");
+    // command's own step keeps the note's Undo history.
+    shell.type_text(" lost");
     shell.press("backspace backspace backspace backspace");
     shell.type_text("/gen");
     shell.press("enter");
     assert!(shell.bounds("Save to World").is_some(), "the NPC card");
     shell.press("escape");
-    let words = note_words(&mut shell);
     assert!(
-        words.ends_with("joined /se\n"),
-        "Escape leaves no command words: {words:?}"
+        note_words(&mut shell).ends_with("]] joined "),
+        "Escape leaves no command words: {:?}",
+        note_words(&mut shell)
     );
     let mut undone = Vec::new();
-    while undone.len() < 8 && !note_words(&mut shell).ends_with("/se\nlost") {
+    while undone.len() < 8 && !note_words(&mut shell).ends_with("joined lost") {
         shell.press("ctrl-z");
         undone.push(note_words(&mut shell));
     }
     assert!(
-        note_words(&mut shell).ends_with("/se\nlost"),
+        note_words(&mut shell).ends_with("joined lost"),
         "Ctrl+Z after a command brings back the words typed before it: {:?}",
         undone
             .iter()
             .map(|words| &words[words.len().saturating_sub(20)..])
             .collect::<Vec<_>>()
     );
-    // S1: marked letters after the `/`, before a letter of several bytes: the menu reads the
-    // words and the caret of one read of the editor, so the committed letters land at the caret.
+    shell.press("ctrl-y ctrl-y ctrl-y ctrl-y ctrl-y ctrl-y ctrl-y ctrl-y");
+    // Create: no note has the words; Enter makes a World note and links it.
+    shell.type_text(" [[Ash Tower");
+    assert!(row("Create “Ash Tower”").is_some(), "Create is offered");
+    shell.press("enter");
+    assert!(
+        dir.join("Notes/Ash Tower.md").exists(),
+        "the note was made: {:?}",
+        std::fs::read_dir(&dir).map(|dir| dir.count())
+    );
+    assert!(note_words(&mut shell).ends_with(" [[Ash Tower]]"));
+    // An input method's letters after the `/` land at the caret.
     new_session(&mut shell, "The long thaw");
     set_note(&mut shell, "Roll 🎲 here.");
     let note = note_handle(&mut shell);
@@ -4326,11 +4328,38 @@ fn slash_menu_in_the_note() {
         handle.focus(window, cx);
     });
     shell.type_text("/");
-    assert!(shell.bounds("Generate NPC").is_some());
+    assert!(row("Generate NPC").is_some());
     shell.update(move |_, window, cx| note.compose("か", window, cx));
     let note = note_handle(&mut shell);
     shell.update(move |_, window, cx| note.commit("か", window, cx));
     assert_eq!(note_words(&mut shell), "Roll /か🎲 here.");
+    // While an input method composes after `[[`, Ctrl+K and Escape are the composition's: the
+    // composition goes on, and the picker stays.
+    shell.press("backspace backspace");
+    shell.type_text("[[");
+    assert!(open(&mut shell).is_some(), "the picker is open");
+    let note = note_handle(&mut shell);
+    let handle = note.clone();
+    shell.update(move |_, window, cx| handle.compose("か", window, cx));
+    shell.press("ctrl-k");
+    let composing = note.clone();
+    assert!(
+        shell.update(move |_, window, cx| composing.composing(window, cx)),
+        "Ctrl+K left the composition alone"
+    );
+    assert!(open(&mut shell).is_some(), "Ctrl+K left the picker");
+    let held = note.clone();
+    shell.update(move |_, window, cx| {
+        held.compose("かな", window, cx);
+    });
+    shell.press("escape");
+    assert!(
+        open(&mut shell).is_some(),
+        "Escape in a composition left the picker"
+    );
+    shell.update(move |_, window, cx| note.commit("かな", window, cx));
+    shell.press("escape");
+    assert_eq!(open(&mut shell), None, "Escape after it closes the picker");
     // Marked letters, then a press on a task box: the press ends the composition where it is
     // (the box acts at a release in the words it was pressed in, and those changed), and the
     // autosave keeps the letters. A second press ticks the box.
@@ -4359,152 +4388,131 @@ fn slash_menu_in_the_note() {
         review_saved_body(&mut shell),
         composed.replace("[ ]", "[x]")
     );
-    // T1: an outside edit replaces the `/`: the menu closes and the file keeps the outside words.
-    {
-        shell.click("Session");
-        new_session(&mut shell, "The amber watch");
-        set_note(&mut shell, "Beacon ");
-        let note = note_handle(&mut shell);
-        shell.update(move |_, window, cx| {
-            note.set_caret(7, window, cx);
-            note.focus(window, cx);
-        });
-        shell.type_text("/");
-        assert!(shell.bounds("Generate NPC").is_some());
-        shell.press("ctrl-s");
-        let path = shell.read(|root| root.app.sessions.gv_selected_note().unwrap().path.clone());
-        let file = std::fs::read_to_string(&path).unwrap();
-        assert!(file.contains("Beacon /"));
-        std::fs::write(&path, file.replace("Beacon /", "Beacon Q")).unwrap();
-        shell.update(|root, window, cx| {
-            root.app.sessions.check_disk_now();
-            root.frame_logic(window, cx);
-            assert_eq!(
-                root.app
-                    .sessions
-                    .gv_note_words(&super::NoteView::Page)
-                    .unwrap(),
-                "Beacon Q"
-            );
-            // The click from the frame still on screen, before the next render.
-            super::slash::choose_command(root, &super::NoteView::Page, 0, window, cx);
-            cx.notify();
-        });
-        shell.press("ctrl-s");
-        assert!(
-            std::fs::read_to_string(&path).unwrap().contains("Beacon Q"),
-            "the menu saved the old frame over a reload"
-        );
-        assert_eq!(note_words(&mut shell), "Beacon Q");
-        if shell.bounds("Generate NPC").is_some() {
-            shell.click("Generate NPC");
-        }
-        shell.press("ctrl-s");
-        assert!(
-            std::fs::read_to_string(path).unwrap().contains("Beacon Q"),
-            "a stale slash command removed the synced Q"
-        );
-    }
-    // T5: the menu's place is the draft's: a write of the draft before a paint (the app's own
-    // summary) ends it, the menu reads nothing, and a press on a command still on screen changes
+    // An outside edit replaces the `/`: the picker closes, and the file keeps the outside words.
+    shell.click("Session");
+    new_session(&mut shell, "The amber watch");
+    set_note(&mut shell, "Beacon ");
+    let note = note_handle(&mut shell);
+    shell.update(move |_, window, cx| {
+        note.set_caret(7, window, cx);
+        note.focus(window, cx);
+    });
+    shell.type_text("/");
+    assert!(row("Generate NPC").is_some());
+    shell.press("ctrl-s");
+    let path = shell.read(|root| root.app.sessions.gv_selected_note().unwrap().path.clone());
+    let file = std::fs::read_to_string(&path).unwrap();
+    assert!(file.contains("Beacon /"));
+    std::fs::write(&path, file.replace("Beacon /", "Beacon Q")).unwrap();
+    let note = note_handle(&mut shell);
+    shell.update(move |root, window, cx| {
+        root.app.sessions.check_disk_now();
+        root.frame_logic(window, cx);
+        // The press from the frame still on screen, before the next paint.
+        note.link_press_active(window, cx);
+        cx.notify();
+    });
+    shell.settle();
+    shell.press("ctrl-s");
+    assert!(
+        std::fs::read_to_string(&path).unwrap().contains("Beacon Q"),
+        "a press drawn before the reload wrote over the outside words"
+    );
+    assert_eq!(note_words(&mut shell), "Beacon Q");
+    assert_eq!(open(&mut shell), None, "the outside edit closed the picker");
+    shell.press("enter");
+    shell.press("ctrl-s");
+    assert!(
+        std::fs::read_to_string(path).unwrap().contains("Beacon Q"),
+        "nothing the picker held went over the outside words"
+    );
+    // The app's own write of the draft before a paint: a press on a row still on screen changes
     // no word.
-    {
-        shell.click("Session");
-        new_session(&mut shell, "East of the moss gate");
-        without_secrets(&mut shell);
-        shell.click("Note text");
-        shell.press("ctrl-end");
-        shell.type_text("Birch /");
-        assert!(shell.bounds("Generate NPC").is_some());
-        assert!(
-            shell
-                .update(|root, _, cx| super::slash::menu_words(root, cx))
-                .is_some_and(|words| words.ends_with("Birch /")),
-            "the menu reads the draft's words at its place"
-        );
-        shell.update(|root, window, cx| {
-            assert!(root.app.sessions.simulate_add_to_note("New reading."));
-            let written = root
+    shell.click("Session");
+    new_session(&mut shell, "East of the moss gate");
+    without_secrets(&mut shell);
+    shell.click("Note text");
+    shell.press("ctrl-end");
+    shell.type_text("Birch [[cinder");
+    assert!(
+        open(&mut shell).is_some_and(|rows| rows > 1),
+        "the picker lists rows"
+    );
+    let note = note_handle(&mut shell);
+    let written = shell.update(move |root, window, cx| {
+        assert!(root.app.sessions.simulate_add_to_note("New reading."));
+        let written = root
+            .app
+            .sessions
+            .gv_note_words(&super::NoteView::Page)
+            .unwrap();
+        note.link_press_active(window, cx);
+        cx.notify();
+        written
+    });
+    shell.settle();
+    assert_eq!(
+        note_words(&mut shell),
+        written,
+        "a press drawn before the app's write changes no word"
+    );
+    // After a step of the run, `/` as the first key at the end of a line of words: the page puts
+    // its blank line before it, the picker opens under the slash, and Ctrl+Z takes back each
+    // step: the link, the words typed, the `[[` the command wrote, then the slash with its break.
+    shell.click("Note text");
+    shell.press("ctrl-end");
+    shell.type_text(" Ferns.");
+    let before = note_words(&mut shell);
+    shell.update(|root, _, cx| {
+        root.app.sessions.after_a_step_back_to_note(false);
+        cx.notify();
+    });
+    shell.type_text("/");
+    assert!(note_words(&mut shell).ends_with("Ferns.\n\n/"));
+    let note = note_handle(&mut shell);
+    let slash = shell
+        .update(move |root, _, cx| {
+            let words = root
                 .app
                 .sessions
                 .gv_note_words(&super::NoteView::Page)
-                .unwrap();
-            assert_eq!(
-                super::slash::menu_words(root, cx),
-                None,
-                "a write of the draft ends the menu's place"
-            );
-            super::slash::choose_command(root, &super::NoteView::Page, 0, window, cx);
-            assert_eq!(
-                root.app
-                    .sessions
-                    .gv_note_words(&super::NoteView::Page)
-                    .unwrap(),
-                written,
-                "a stale place changes no word"
-            );
-            cx.notify();
-        });
+                .unwrap_or_default();
+            note.bounds_at(words.rfind('/').unwrap(), cx)
+        })
+        .expect("the / was drawn");
+    let layer = shell.bounds("Link picker").expect("the picker is drawn");
+    assert!(
+        layer.top() >= slash.bottom() && (layer.left() - slash.left()).abs() < px(24.0),
+        "a slash as the first key after a step opens the picker under it"
+    );
+    shell.type_text("lin");
+    shell.press("enter");
+    shell.type_text("cinder wolf");
+    shell.press("enter");
+    let linked = note_words(&mut shell);
+    assert!(
+        linked.ends_with("Ferns.\n\n[[Cinder Wolf]]"),
+        "the link goes in after the break: {linked:?}"
+    );
+    let mut undone = Vec::new();
+    while undone.len() < 10 && note_words(&mut shell) != before {
+        shell.press("ctrl-z");
+        undone.push(note_words(&mut shell));
     }
-    // After a step of the run, `/` as the first key at the end of a line of words: the page puts
-    // its blank line before it, the menu opens under the slash, and one Ctrl+Z takes back the
-    // slash with its break.
-    {
-        shell.click("Note text");
-        shell.press("ctrl-end");
-        shell.type_text("Ferns.");
-        let before = note_words(&mut shell);
-        shell.update(|root, _, cx| {
-            root.app.sessions.after_a_step_back_to_note(false);
-            cx.notify();
-        });
-        shell.type_text("/");
-        assert!(note_words(&mut shell).ends_with("Ferns.\n\n/"));
-        let slash = shell
-            .update(|root, _, cx| {
-                let words = root
-                    .app
-                    .sessions
-                    .gv_note_words(&super::NoteView::Page)
-                    .unwrap_or_default();
-                super::note::bounds_at(root, &super::NoteView::Page, words.rfind('/').unwrap(), cx)
-            })
-            .expect("the / was drawn");
-        let menu = shell.bounds("Generate NPC");
-        assert!(
-            menu.is_some_and(|menu| menu.top() >= slash.bottom()),
-            "a slash as the first key after a step opens its menu under it"
-        );
-        // A link chosen there goes in after the break. Ctrl+Z takes back the link; the next puts
-        // back the `/` that choosing Search took out (the command's own step, as on any line);
-        // the last takes back the slash with its break.
-        shell.click("Search");
-        shell.type_text("cinder wolf");
-        shell.press("enter");
-        let linked = note_words(&mut shell);
-        assert!(
-            linked.ends_with("Ferns.\n\n[[Cinder Wolf]]"),
-            "the link goes in after the break: {linked:?}"
-        );
-        shell.press("ctrl-z");
-        let unlinked = note_words(&mut shell);
-        assert!(
-            !unlinked.contains("Ferns.\n\n[[Cinder Wolf]]") && unlinked.starts_with(&before),
-            "Ctrl+Z takes back the link: {unlinked:?}"
-        );
-        shell.press("ctrl-z");
-        assert_eq!(
-            note_words(&mut shell),
-            format!("{before}\n\n/"),
-            "the next Ctrl+Z puts back the slash the command took out"
-        );
-        shell.press("ctrl-z");
-        assert_eq!(
-            note_words(&mut shell),
-            before,
-            "the last Ctrl+Z takes back the slash with its break"
-        );
-    }
+    let tails: Vec<&str> = undone
+        .iter()
+        .map(|words| words.strip_prefix(before.as_str()).unwrap_or("?"))
+        .collect();
+    assert!(
+        tails.first() == Some(&"\n\n[[cinder wolf")
+            && tails
+                .iter()
+                .rev()
+                .nth(1)
+                .is_some_and(|tail| tail.starts_with("\n\n/"))
+            && tails.last() == Some(&""),
+        "Ctrl+Z takes back the link, then the `[[`, then the slash with its break: {tails:?}"
+    );
 }
 
 /// The event `id` as the Timeline holds it.
