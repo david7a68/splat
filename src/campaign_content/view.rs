@@ -64,7 +64,7 @@ pub struct PackageRow {
     pub detail: String,
     /// The fault mark's icon and words, when its manifest has a fault.
     pub mark: Option<(&'static str, &'static str)>,
-    /// `Ember Cultist use its creatures.`
+    /// `Ember Cultist uses its entries.` (`users_words`)
     pub note: Option<String>,
 }
 
@@ -144,7 +144,10 @@ fn review_words(proposal: &splat::character::campaign_package::Proposal) -> Stri
             super::and_list(waiting.iter().map(String::as_str))
         ),
     };
-    format!("{} ({}): {change}", proposal.name, proposal.kind)
+    // The DM's word for the kind (the one table, `dm_words`), in the sentence's case:
+    // `Hearth Rules (rule group)`, never the file's `rule_group`.
+    let kind = splat::content::dm_words::kind_word(&proposal.kind).to_lowercase();
+    format!("{} ({kind}): {change}", proposal.name)
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -492,18 +495,9 @@ impl CampaignContent {
                                     package: EntryRef::id(module.id),
                                     selection: Selection::All,
                                 };
-                                let mut users = selection.campaign_users(catalogue);
-                                users.sort_by(|a, b| a.1.cmp(&b.1));
-                                let names: Vec<&str> =
-                                    users.iter().map(|(_, name)| name.as_str()).collect();
-                                match names.as_slice() {
-                                    [] => None,
-                                    [name] => Some(format!("{name} use its creatures.")),
-                                    [rest @ .., last] => Some(format!(
-                                        "{} and {last} use its creatures.",
-                                        rest.join(", ")
-                                    )),
-                                }
+                                let users = selection.campaign_users(catalogue);
+                                super::users_words(&users, false)
+                                    .map(|words| words.as_str().to_owned())
                             })
                             .clone()
                     })
