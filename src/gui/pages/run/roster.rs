@@ -1542,7 +1542,9 @@ pub(super) fn row(
         .flex_none()
         .border_b(theme::HAIRLINE_WIDTH)
         .border_color(c.hairline)
-        .when(selected && !current, |row| row.bg(c.selected))
+        .when(selected && !current, |row| {
+            row.bg(c.selected).child(kit::selected_mark())
+        })
         .when(current, |row| {
             row.bg(c.current_row)
                 .border(theme::FOCUS_WIDTH)

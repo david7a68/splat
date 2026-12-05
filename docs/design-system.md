@@ -105,7 +105,7 @@ and `src/design/tokens.rs` tests the contrast pairs (text 4.5:1; large text and 
 
 | Family | Tokens | Words and shapes that go with them |
 |---|---|---|
-| Surface | `page rail raised well hover selected current_row` | Recessed, raised, sunken |
+| Surface | `page rail raised well hover selected selected_mark current_row` | Recessed, raised, sunken; `selected_mark` is the bar at a selected row's start |
 | Line | `hairline rule field_border` | Decorative rules, and the 3:1 field edge |
 | Text | `text muted faint disabled` | Primary, secondary, tertiary |
 | Accent | `accent accent_fill accent_hover on_accent focus` | Focus also has a 2 px ring |
@@ -604,6 +604,11 @@ package, Register a copy; the Library's New entry):
 
 - A list row has a fixed height, or a least height when its words wrap. It paints hover in the current
   frame.
+- A row's states stand apart: hover is a fill, selected is a stronger fill and a `selected_mark` bar at the
+  row's start (`kit::selected_mark`; `MARK_WIDTH`), and the current turn is a blue fill, border and bar.
+  The fill alone cannot carry selection: faint words on it keep 4.5:1, so it stays near hover, and the
+  bar meets 3:1. `tokens::row_states_stand_apart` holds the floors (hover on the page and selected on
+  hover at least 1.1:1, the current row on selected 1.2:1, the mark 3:1 on its fills).
 - A list whose rows hold facts and actions puts its actions in one column `L` after its widest facts
   (I6). Spare width lies after the actions, never between the facts and the actions. When the widest
   facts, `L` and the widest actions do not fit a row, every row keeps its actions at its far edge, or,

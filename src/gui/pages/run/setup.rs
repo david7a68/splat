@@ -496,7 +496,10 @@ fn row(
         .flex()
         .flex_col()
         .w_full()
-        .when(selected, |block| block.bg(c.selected))
+        .relative()
+        .when(selected, |block| {
+            block.bg(c.selected).child(kit::selected_mark())
+        })
         .child(line)
         .child(detail);
     if expanded {

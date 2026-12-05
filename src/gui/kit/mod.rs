@@ -60,7 +60,7 @@ pub use field::{EditorHandle, TextEditor, TextField, field, help};
 pub use find::{FindBar, FindHandle};
 pub use key_list::{KeyList, Keys, ListKey};
 pub use link::{Link, link};
-pub use list::{Row, two_line_row};
+pub use list::{Row, selected_mark, two_line_row};
 pub use markdown::{Markdown, markdown};
 pub use menu::{Dropdown, MenuButton, MenuItem, Popover, StatusMenu, raised};
 pub use nav::{NavItem, NavToggle};
