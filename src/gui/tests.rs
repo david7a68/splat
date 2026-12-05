@@ -2166,10 +2166,25 @@ fn dialogs() {
     // open first, closes, so it never covers the prompt.
     shell.press("f1");
     assert!(shell.update(|_, _, cx| super::keys::open(cx)));
+    // F6 moves the keyboard nowhere over an open layer, nor under the close prompt.
+    let focused = |shell: &mut Shell| shell.update(|_, window, cx| window.focused(cx));
+    let in_panel = focused(&mut shell);
+    shell.press("f6");
+    assert!(
+        focused(&mut shell) == in_panel && shell.update(|_, _, cx| super::keys::open(cx)),
+        "F6 keeps the keyboard in the open Keys panel"
+    );
     shell.press("ctrl-q");
     assert!(
         shell.read(|root| root.app.confirm_close),
         "Ctrl+Q asks first"
+    );
+    let under = focused(&mut shell);
+    shell.press("f6");
+    shell.press("shift-f6");
+    assert!(
+        focused(&mut shell) == under && shell.read(|root| root.app.confirm_close),
+        "F6 moves nothing under the close prompt"
     );
     assert!(
         !shell.update(|_, _, cx| super::keys::open(cx)),
