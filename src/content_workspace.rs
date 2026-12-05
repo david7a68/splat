@@ -4372,9 +4372,28 @@ mod tests {
             ("Ridge", format!("[[{wolf_id}|Cinder Wolf]] howls.")),
             ("Shrine", "A nest of [[Cinder Wolves]].".to_owned()),
             ("Vault", "%% [[Cinder Wolf]] %%".to_owned()),
+            // Relative Markdown links, as Lookup's reader follows them (`RelativePath`): from
+            // the note's folder, else from the root. A web link, a picture and a path that
+            // leaves the campaign do not count.
+            (
+                "Places/Keep",
+                "[The wolf](../creatures/Cinder%20Wolf.md#Bite) waits.".to_owned(),
+            ),
+            (
+                "Gate",
+                "[Wolf](<creatures/Cinder Wolf.md>) at the gate.".to_owned(),
+            ),
+            (
+                "Map",
+                "[Site](https://example.com/Cinder%20Wolf.md) ![Map](Cinder%20Wolf.png) [Out](../Cinder%20Wolf.md)"
+                    .to_owned(),
+            ),
         ] {
+            fs::create_dir_all(campaign.join(name).parent().unwrap()).unwrap();
+            let path = format!("{name}.md");
+            let name = name.rsplit('/').next().unwrap();
             write(
-                &format!("{name}.md"),
+                &path,
                 &format!("{}\n{body}\n", note_text(name, "world", None)),
             );
         }
@@ -4392,9 +4411,18 @@ mod tests {
         assert_eq!(
             (names(&users), users.partial),
             (
-                ["Ambush", "Den", "Pass", "Path", "Ridge", "Session 3"]
-                    .map(str::to_owned)
-                    .to_vec(),
+                [
+                    "Ambush",
+                    "Den",
+                    "Gate",
+                    "Keep",
+                    "Pass",
+                    "Path",
+                    "Ridge",
+                    "Session 3"
+                ]
+                .map(str::to_owned)
+                .to_vec(),
                 false
             ),
             "every link a reader follows counts; a hidden link and another name do not"

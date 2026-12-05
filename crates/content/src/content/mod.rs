@@ -1716,7 +1716,8 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
                         .get(&name)
                         .is_some_and(|&at| previous.texts[at].1 == kept)
                 });
-                links.push((!same).then(|| uses::of_file(text, None)));
+                let folder = name.rsplit_once('/').map_or("", |(folder, _)| folder);
+                links.push((!same).then(|| uses::of_file(text, folder, None)));
                 files.push((name, kept, note));
             }
         }
@@ -1807,7 +1808,7 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
             Some(mut links) => {
                 uses_read += 1;
                 if let Some(entry) = notes.get(path.as_str()) {
-                    let fields = uses::of_file("", Some(entry));
+                    let fields = uses::of_file("", "", Some(entry));
                     links.extend(fields);
                     links.sort_unstable();
                     links.dedup();

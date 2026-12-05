@@ -741,47 +741,6 @@ pub enum RelativeLink {
     Name(String, String),
 }
 
-/// `path` read from `folder` (both from the campaign's root), each `.` and `..` taken away:
-/// none when it leaves the campaign's folder.
-fn in_folder(folder: &str, path: &str) -> Option<String> {
-    let mut parts: Vec<&str> = folder.split('/').filter(|part| !part.is_empty()).collect();
-    for part in path.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                parts.pop()?;
-            }
-            part => parts.push(part),
-        }
-    }
-    Some(parts.join("/"))
-}
-
-/// `text` with each `%XX` escape read as its byte; none when the bytes are not UTF-8.
-pub fn percent_decoded(text: &str) -> Option<String> {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut at = 0;
-    while at < bytes.len() {
-        let byte = bytes[at];
-        let escaped = (byte == b'%')
-            .then(|| text.get(at + 1..at + 3))
-            .flatten()
-            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
-        match escaped {
-            Some(value) => {
-                out.push(value);
-                at += 3;
-            }
-            None => {
-                out.push(byte);
-                at += 1;
-            }
-        }
-    }
-    String::from_utf8(out).ok()
-}
-
 impl ContentIndex {
     /// The same campaign and packages read again from disk, as they are now: for an action
     /// that must decide on the files, not on what the last load saw.
@@ -798,49 +757,24 @@ impl ContentIndex {
     /// a note (`map.png`). The reader draws it (`relative_note`) and a file rename changes it
     /// (`world::FileRename`) by this one rule.
     pub fn relative_link(&self, destination: &str, from: Option<Uuid>) -> Option<RelativeLink> {
-        let destination = destination.trim();
-        if destination.is_empty() || destination.starts_with(['#', '/']) {
-            return None;
-        }
-        if let Some(colon) = destination.find(':')
-            && !destination[..colon].contains(['/', '#'])
-        {
-            return None;
-        }
-        let decoded = percent_decoded(destination)?;
-        let (path, heading) = match decoded.split_once('#') {
-            Some((path, heading)) => (path, Some(heading)),
-            None => (decoded.as_str(), None),
-        };
-        let file = path.rsplit('/').next().unwrap_or(path);
-        let path = match file.rsplit_once('.') {
-            Some((_, extension)) if extension.eq_ignore_ascii_case("md") => {
-                &path[..path.len() - extension.len() - 1]
-            }
-            Some(_) => return None,
-            None => path,
-        };
-        if file.is_empty() || path.is_empty() {
-            return None;
-        }
-        let section = heading.map_or_else(String::new, |heading| format!("#{heading}"));
+        let link = splat::content::links::RelativePath::of(destination)?;
         // The folder of the note the link is in, from the campaign's root.
         let folder = from
             .and_then(|id| self.position(id))
             .map(|at| self.items[at].entry.path.as_str())
             .and_then(|path| path.rsplit_once('/'))
             .map_or("", |(folder, _)| folder);
-        let placed = in_folder(folder, path);
+        let placed = link.placed(folder);
         if let Some(at) = placed.as_deref().and_then(|placed| self.at_path(placed)) {
-            return Some(RelativeLink::Note(at, section));
+            return Some(RelativeLink::Note(at, link.section));
         }
-        if path.starts_with("./") || path.starts_with("../") {
-            let shown = placed.unwrap_or_else(|| path.to_owned());
-            return Some(RelativeLink::Missing(shown, section));
+        if link.only_placed() {
+            let shown = placed.unwrap_or_else(|| link.path.clone());
+            return Some(RelativeLink::Missing(shown, link.section));
         }
-        Some(match self.at_path(path) {
-            Some(at) => RelativeLink::Note(at, section),
-            None => RelativeLink::Name(path.to_owned(), section),
+        Some(match self.at_path(&link.path) {
+            Some(at) => RelativeLink::Note(at, link.section),
+            None => RelativeLink::Name(link.path, link.section),
         })
     }
 

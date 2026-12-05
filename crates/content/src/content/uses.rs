@@ -1,7 +1,7 @@
 //! What a note uses: the entries that its visible links and embeds can open, and the entries
 //! its reference fields name. A folder reading keeps each file's uses and an index of them by
 //! target (`Folder::users`), so "which notes use this entry" reads the index, never the notes.
-use super::links::{LinkText, names_of};
+use super::links::{LinkText, RelativePath, names_of};
 use super::{Entry, Reference, Requirements, required_references};
 use uuid::Uuid;
 
@@ -50,13 +50,28 @@ impl UseTarget {
 }
 
 /// The targets of a file's text: its visible links and embeds (outside code and outside
-/// `%%` and `<!-- -->` comments, which the reader hides), and, for a note, its reference
-/// fields as written.
-pub fn of_file(text: &str, entry: Option<&Entry>) -> Vec<UseTarget> {
+/// `%%` and `<!-- -->` comments, which the reader hides), its relative Markdown links read from
+/// `folder` (the file's folder, from the campaign's root) by `links::RelativePath`, and, for a
+/// note, its reference fields as written.
+pub fn of_file(text: &str, folder: &str, entry: Option<&Entry>) -> Vec<UseTarget> {
     let mut targets: Vec<UseTarget> = visible_links(text)
         .iter()
         .flat_map(|target| UseTarget::of_link(target))
         .collect();
+    for destination in markdown_destinations(text) {
+        let Some(link) = RelativePath::of(&destination) else {
+            continue;
+        };
+        // The note at the place it gives; else, unless it starts with `./` or `../`, the note
+        // at that path from the root, or a name. Each may be the one, so each counts.
+        targets.extend(
+            link.placed(folder)
+                .map(|placed| UseTarget::Name(placed.to_lowercase())),
+        );
+        if !link.only_placed() {
+            targets.extend(UseTarget::of_link(&link.path));
+        }
+    }
     match entry.map(required_references) {
         Some(Requirements::Known(references)) => {
             targets.extend(references.iter().map(UseTarget::of_reference));
@@ -69,11 +84,10 @@ pub fn of_file(text: &str, entry: Option<&Entry>) -> Vec<UseTarget> {
     targets
 }
 
-/// The targets of the `[[links]]` and `![[embeds]]` a reader shows: outside fenced and inline
-/// code, and outside comments.
-pub fn visible_links(text: &str) -> Vec<String> {
+/// Each part of `text` a reader shows as text: outside fenced and inline code, and outside
+/// comments.
+fn visible_parts(text: &str, mut each: impl FnMut(&str)) {
     let text = without(&without(text, "%%", "%%"), "<!--", "-->");
-    let mut found = Vec::new();
     let mut fence = false;
     for line in text.lines() {
         let trimmed = line.trim_start();
@@ -85,21 +99,57 @@ pub fn visible_links(text: &str) -> Vec<String> {
             continue;
         }
         for part in line.split('`').step_by(2) {
-            let mut rest = part;
-            while let Some(start) = rest.find("[[") {
-                let inner = &rest[start + 2..];
-                let Some(end) = inner.find("]]") else {
-                    break;
-                };
-                let target = inner[..end].split('|').next().unwrap_or("");
-                let target = target.trim_end_matches('\\').trim();
-                if !target.is_empty() {
-                    found.push(target.to_owned());
-                }
-                rest = &inner[end + 2..];
-            }
+            each(part);
         }
     }
+}
+
+/// The targets of the `[[links]]` and `![[embeds]]` a reader shows: outside fenced and inline
+/// code, and outside comments.
+pub fn visible_links(text: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    visible_parts(text, |part| {
+        let mut rest = part;
+        while let Some(start) = rest.find("[[") {
+            let inner = &rest[start + 2..];
+            let Some(end) = inner.find("]]") else {
+                break;
+            };
+            let target = inner[..end].split('|').next().unwrap_or("");
+            let target = target.trim_end_matches('\\').trim();
+            if !target.is_empty() {
+                found.push(target.to_owned());
+            }
+            rest = &inner[end + 2..];
+        }
+    });
+    found
+}
+
+/// The destinations of the Markdown links a reader shows (`[words](destination)`, and
+/// `<destination>` for one with spaces), as written.
+fn markdown_destinations(text: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    visible_parts(text, |part| {
+        let mut rest = part;
+        while let Some(start) = rest.find("](") {
+            let inner = &rest[start + 2..];
+            let (destination, end) = match inner.strip_prefix('<') {
+                Some(angled) => match angled.find('>') {
+                    Some(end) => (&angled[..end], end + 2),
+                    None => break,
+                },
+                None => {
+                    let end = inner.find([')', ' ', '\t']).unwrap_or(inner.len());
+                    (&inner[..end], end)
+                }
+            };
+            if !destination.is_empty() {
+                found.push(destination.to_owned());
+            }
+            rest = &inner[end..];
+        }
+    });
     found
 }
 
@@ -145,7 +195,7 @@ mod tests {
                 "#Own heading"
             ]
         );
-        let targets = of_file(&text, None);
+        let targets = of_file(&text, "", None);
         assert!(targets.contains(&UseTarget::Id(id)));
         assert!(targets.contains(&UseTarget::Key("srd:creatures/ash_wraith".into())));
         assert!(targets.contains(&UseTarget::Name("cinder wolf".into())));
