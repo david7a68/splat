@@ -1033,9 +1033,14 @@ fn faults(
                     format!("Rename the file to {name}"),
                 )
                 .density(theme::Density::Read)
-                .on_click(on_item(cx, host, id, move |page, item, _, campaign| {
-                    page.reader.rename_file(campaign, item, &to)
-                })),
+                .on_click(on_item(
+                    cx,
+                    host,
+                    id,
+                    move |page, item, index, campaign| {
+                        page.reader.rename_file(campaign, item, index, &to)
+                    },
+                )),
             );
         }
         column = column.child(message);

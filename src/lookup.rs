@@ -1901,6 +1901,23 @@ impl ContentIndex {
         pages
     }
 
+    /// The campaign's notes that link to or name the note at `at`, other than it, for a rename
+    /// of its links (`link_rename`): its mentions, one look-up, never a walk of every note.
+    pub fn linking_notes(&self, at: usize) -> Vec<usize> {
+        self.mentions_of(self.items[at].entry.id)
+            .into_iter()
+            .filter(|&source| source != at && self.items[source].private)
+            .collect()
+    }
+
+    /// True when a link that names `name` can mean only the note at `at`: no other note has
+    /// that name, file name, path or alias (`link_names`).
+    pub fn names_only(&self, name: &str, at: usize) -> bool {
+        self.link_names
+            .get(&name.trim().to_lowercase())
+            .is_none_or(|positions| positions.iter().all(|&position| position == at))
+    }
+
     /// What play changed in a session: each Log line of a world entry that links to the
     /// session's note, with the entry it is on.
     pub fn world_changes(&self, session_note: &std::path::Path) -> Vec<(usize, &Line)> {

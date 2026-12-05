@@ -1185,10 +1185,34 @@ fn world_note_renamed_takes_the_file_name() {
         root_path.join("NPCs/Rook Vale.md"),
     )
     .unwrap();
+    // A note that links to the renamed file by its new file name, as Obsidian writes a link
+    // after its own rename, and another note's link that names nothing of it.
+    let links = "See [[Rook Vale]], [[NPCs/Rook Vale#Past|the rook]] and ![[rook vale]].\n";
+    std::fs::write(root_path.join("Harbor.md"), format!("# Harbor\n\n{links}")).unwrap();
+    std::fs::write(root_path.join("Quay.md"), "# Quay\n\n[[Rook]] waits.\n").unwrap();
     reload(&mut shell, Some(rook));
     shell.update(|root, _, _| root.app.world_page.press_note(rook));
     assert!(shell.bounds("Rename the file to Rook Ambry.md").is_some());
     shell.capture("world-note-renamed__01-renamed-npc-keeps-old-name-in-world__1200x800");
+    // `Rename the file` takes the links that named the file with it, and its Undo brings both
+    // back. The unrelated note keeps its bytes.
+    let harbor = || std::fs::read_to_string(root_path.join("Harbor.md")).unwrap();
+    shell.click("Rename the file to Rook Ambry.md");
+    assert_eq!(
+        harbor(),
+        "# Harbor\n\nSee [[Rook Ambry]], [[NPCs/Rook Ambry#Past|the rook]] and ![[Rook Ambry]].\n"
+    );
+    assert!(root_path.join("NPCs/Rook Ambry.md").exists());
+    shell.capture("world-note-renamed__02-file-renamed-with-its-links__1200x800");
+    shell.click("Undo rename file");
+    assert_eq!(harbor(), format!("# Harbor\n\n{links}"));
+    assert!(root_path.join("NPCs/Rook Vale.md").exists());
+    assert_eq!(
+        std::fs::read_to_string(root_path.join("Quay.md")).unwrap(),
+        "# Quay\n\n[[Rook]] waits.\n"
+    );
+    reload(&mut shell, Some(rook));
+    shell.update(|root, _, _| root.app.world_page.press_note(rook));
     shell.click("Rename the note to Rook Vale");
     let text = std::fs::read_to_string(root_path.join("NPCs/Rook Vale.md")).unwrap();
     assert!(text.contains("splat_name: Rook Vale"), "{text}");

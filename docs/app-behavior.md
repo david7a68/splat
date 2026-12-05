@@ -132,6 +132,12 @@ This reference describes how Splat behaves across pages. The
 - Typed World notes keep their identity when moved. Links by name also work
   after a plain note moves. If several files match, choose one or select
   **Always use this one** to remember it.
+- **Rename the file** in World, and **Update links** after a rename in the
+  Library, change the links and embeds that named the old name, and keep their
+  words, heading and block. A link by the bare file name changes only when no
+  other note has the old or the new name. A note that changed on disk since
+  Splat read it keeps its words and is named in the result. Undo puts back each
+  note that still holds what the rename wrote, and names the others.
 - Before a World group change, Splat checks **Part of** on disk. If the field is
   unreadable, it shows the source line. Saving other fields keeps that group
   text intact.
