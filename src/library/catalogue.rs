@@ -37,6 +37,8 @@ use std::{
 use uuid::Uuid;
 
 pub const BUILTIN_NAME: &str = "D&D 2024 · SRD 5.2.1";
+/// The built-in entries' source on a list row beside an entry of the same name.
+pub const BUILTIN_SHORT: &str = "SRD";
 
 /// The choice after a package copy's registration names what it changes, in its result's words.
 pub const USE_COPY: &str = "Use the copy in encounters";
@@ -2201,12 +2203,26 @@ impl Loaded {
         self.index.take();
     }
     pub fn build_subtitles(&self) -> Vec<String> {
+        // The names a built-in entry shares with an entry of a package or the campaign (a copy
+        // that kept its name): there each row names its source, so the two rows differ.
+        let mut shared_names = std::collections::HashMap::<String, (bool, bool)>::new();
+        for note in &self.notes {
+            let seen = shared_names.entry(note.name().to_lowercase()).or_default();
+            if note.owner == Owner::Builtin {
+                seen.0 = true;
+            } else {
+                seen.1 = true;
+            }
+        }
         let mut subtitles: Vec<_> = self
             .notes
             .iter()
             .map(|note| {
                 let source = match &note.owner {
-                    Owner::Builtin => None,
+                    Owner::Builtin => shared_names
+                        .get(&note.name().to_lowercase())
+                        .is_some_and(|&(_, other)| other)
+                        .then_some(BUILTIN_SHORT),
                     Owner::Package(module) => Some(module.name.as_str()),
                     Owner::Campaign(_) => Some("Campaign"),
                 };

@@ -35,9 +35,8 @@ use uuid::Uuid;
 fn place(
     loaded: &Loaded,
     selected: Option<usize>,
-    scope: Scope,
-    section: Section,
-    search: &str,
+    (scope, section, search): (Scope, Section, &str),
+    list_top: f32,
 ) -> Option<Place> {
     let current = loaded.notes.get(selected?)?;
     Some(Place {
@@ -46,6 +45,7 @@ fn place(
         scope,
         section,
         search: search.to_owned(),
+        list_top,
     })
 }
 
@@ -208,8 +208,11 @@ pub struct Library {
     /// The draft's words as one shared string, for the revision of the draft they are
     /// (`shared_draft`).
     draft_words: Option<(crate::design::memo::Revision, std::sync::Arc<str>)>,
-    /// The list should scroll to the selected entry, which arrived by a link.
-    reveal_row: bool,
+    /// How the list moves on its next draw: to the selected entry (it arrived by a link), or
+    /// back to the place Back or Forward left (`ListMove`). Taken by the list view.
+    list_move: Option<model::ListMove>,
+    /// The list's scroll offset as it was last drawn (`note_list_top`), for the trail's places.
+    list_top: f32,
     /// The selected entry's row in the matches when last found (issue #539): checked in one
     /// step on a quiet frame (`matches[row]` is still the entry), searched again only when not.
     selected_row: Option<usize>,
@@ -285,6 +288,8 @@ pub struct Library {
     name: String,
     pub run_open: bool,
     pub open_world_npc: Option<Uuid>,
+    /// `Open in World` or `Open in Encounters`: the app opens the entry there, once.
+    pub open_elsewhere: Option<model::OpenElsewhere>,
     pending_edit: Option<Entry>,
     pending_repair: Option<PathBuf>,
     /// A missing link that Campaign's repair opened this file for. Edit Markdown names it at its
@@ -295,6 +300,9 @@ pub struct Library {
     new_form: bool,
     focus_new_name: bool,
     focus_hp: bool,
+    /// Edit Markdown opened on an entry: the caret goes to its text, below the properties
+    /// (`take_editor_focus`), once.
+    focus_body: bool,
     focus_repair: bool,
     focus_markdown: bool,
     new_name: String,
@@ -383,6 +391,8 @@ struct Place {
     scope: Scope,
     section: Section,
     search: String,
+    /// The list's scroll offset when the DM left it: Back and Forward show the list there.
+    list_top: f32,
 }
 impl Place {
     fn find(&self, notes: &[Note]) -> Option<usize> {
@@ -1360,7 +1370,7 @@ impl Library {
         if self.dirty() {
             return false;
         }
-        self.reveal_row = true;
+        self.list_move = Some(model::ListMove::Reveal);
         let Some((index, in_scope)) = self.loaded.as_ref().and_then(|l| {
             let index = l
                 .notes
@@ -1697,7 +1707,9 @@ impl Library {
                                 // The draft changed: a failed Save of the old words no longer owns it.
                                 self.draft_revision += 1;
                             }
-                            self.reveal_row |= reselected.is_some();
+                            if reselected.is_some() {
+                                self.list_move = Some(model::ListMove::Reveal);
+                            }
                             self.focus_repair =
                                 reselected.is_some_and(|i| l.notes[i].error.is_some());
                             self.forget_changed_undos();
@@ -1727,6 +1739,7 @@ impl Library {
         {
             if self.reveal(&entry) {
                 self.source = true;
+                self.focus_body = true;
             } else {
                 self.pending_edit = Some(entry);
             }
@@ -2025,9 +2038,8 @@ impl Library {
         place(
             self.loaded.as_ref()?,
             self.selected(),
-            self.scope,
-            self.section,
-            &self.search,
+            (self.scope, self.section, &self.search),
+            self.list_top,
         )
     }
 
@@ -2042,7 +2054,8 @@ impl Library {
             return;
         };
         self.set_open(Some(index));
-        self.reveal_row = true;
+        // The list shows the place the DM left, not the entry centred.
+        self.list_move = Some(model::ListMove::Restore(target.list_top));
         let _ = self
             .draft
             .replace(self.loaded.as_ref().unwrap().notes[index].text.as_str());

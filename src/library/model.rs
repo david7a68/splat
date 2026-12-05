@@ -193,8 +193,8 @@ pub struct ListView {
     pub empty: Option<EmptyList>,
     pub rows: usize,
     pub selected_row: Option<usize>,
-    /// The list should scroll to the selected row (it arrived by a link).
-    pub reveal: bool,
+    /// How the list moves on this draw, once (`ListMove`).
+    pub list_move: Option<ListMove>,
     pub creatures_or_search: bool,
     /// The list is hidden: a changed file or a narrow draft needs the room.
     pub list_hidden: bool,
@@ -250,12 +250,40 @@ pub struct Toolbar {
     pub draft_reason: Option<String>,
 }
 
+/// Why `Make NPC note` waits on a creature that is not the campaign's own, with the step that
+/// makes it possible.
+const MAKE_NEEDS_COPY: &str =
+    "Copy it to this campaign first. An NPC note links to a creature the campaign owns.";
+/// Why `Make NPC note` waits with no campaign open.
+const MAKE_NEEDS_CAMPAIGN: &str = "Open a campaign first. An NPC note belongs to a campaign.";
+
+/// How the entry list moves on its next draw. One state, so a reveal and a restore never both
+/// ask.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ListMove {
+    /// The selected row comes into view, centred: it arrived by a link, a search or a create.
+    Reveal,
+    /// The list goes back to this scroll offset (Back or Forward): where the DM left it.
+    Restore(f32),
+}
+
 /// A reader toolbar extra.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReaderAct {
     Copy,
     Make,
     Choose,
+    /// A World note opens on the World page (`open_elsewhere`).
+    OpenWorld,
+    /// An encounter opens in the Encounters editor (`open_elsewhere`).
+    OpenEncounter,
+}
+
+/// A Library entry that the app opens on its own page, by its id (`Library::open_elsewhere`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpenElsewhere {
+    World(Uuid),
+    Encounter(Uuid),
 }
 
 /// The owner and file line.
@@ -375,6 +403,30 @@ pub enum EditorFocus {
     Select(std::ops::Range<usize>),
 }
 
+/// Where an entry's own words start in its Markdown: past the properties (the front matter
+/// between `---` lines), the blank lines after them and the title heading, so Edit Markdown
+/// opens on the words the DM writes, not on `splat_id`. 0 when the text has no properties.
+pub fn body_start(text: &str) -> usize {
+    let Some(rest) = text.strip_prefix("---\n") else {
+        return 0;
+    };
+    let Some(end) = rest.find("\n---\n") else {
+        return 0;
+    };
+    let mut at = "---\n".len() + end + "\n---\n".len();
+    let mut skipped_title = false;
+    for line in text[at..].split_inclusive('\n') {
+        let blank = line.trim().is_empty();
+        let title = !skipped_title && line.starts_with("# ");
+        if !blank && !title {
+            break;
+        }
+        skipped_title |= title;
+        at += line.len();
+    }
+    at.min(text.len())
+}
+
 impl Library {
     /// Whether the Library is loading.
     pub fn loading(&self) -> bool {
@@ -458,6 +510,12 @@ impl Library {
 
     pub fn search_text(&self) -> &str {
         &self.search
+    }
+
+    /// The list's scroll offset as the list drew it: the place a trail step records, so Back
+    /// shows the list where the DM left it.
+    pub fn note_list_top(&mut self, top: f32) {
+        self.list_top = top;
     }
 
     /// The creature filter. The list shows its bar while it shows creatures or search results
@@ -648,7 +706,7 @@ impl Library {
             return;
         };
         self.open_entry(at);
-        self.reveal_row = true;
+        self.list_move = Some(ListMove::Reveal);
     }
 
     /// `Add campaign` or `Choose a campaign` under the header.
@@ -713,7 +771,9 @@ impl Library {
             || self.matched_filter != self.filter
         {
             self.matched_filter = self.filter.clone();
-            self.reveal_row |= self.matches_scope != Some(scope);
+            if self.matches_scope != Some(scope) {
+                self.list_move = Some(ListMove::Reveal);
+            }
             self.matches_scope = Some(scope);
             let found = notes.find(
                 loaded,
@@ -864,7 +924,10 @@ impl Library {
             self.selected_row = row;
             row
         });
-        let reveal = std::mem::take(&mut self.reveal_row) && selected_row.is_some();
+        let list_move = self.list_move.take().filter(|step| match step {
+            ListMove::Reveal => selected_row.is_some(),
+            ListMove::Restore(_) => true,
+        });
         self.list_hidden = list_hidden;
         let _ = index;
         Some(ListView {
@@ -877,7 +940,7 @@ impl Library {
             empty,
             rows,
             selected_row,
-            reveal,
+            list_move,
             creatures_or_search,
             list_hidden,
         })
@@ -1021,9 +1084,8 @@ impl Library {
             self.trail.leave(place(
                 loaded,
                 self.selected(),
-                self.scope,
-                self.section,
-                &self.search,
+                (self.scope, self.section, &self.search),
+                self.list_top,
             ));
         }
         let text = loaded.notes[index].text.as_str().to_owned();
@@ -1079,6 +1141,9 @@ impl Library {
     /// with no line to go to takes nothing.
     pub fn take_editor_focus(&mut self, repair_line: Option<usize>) -> Option<EditorFocus> {
         let mut focus = std::mem::take(&mut self.focus_markdown).then_some(EditorFocus::Keep);
+        if std::mem::take(&mut self.focus_body) {
+            focus = Some(EditorFocus::Caret(body_start(self.draft.as_str())));
+        }
         if std::mem::take(&mut self.focus_repair)
             && let Some(line) = repair_line
         {
@@ -1569,6 +1634,25 @@ impl Library {
         let copy_waits = Places::of(campaigns).copy();
         let mut actions: Vec<(&'static str, ReaderAct, Option<String>)> = Vec::new();
         let mut reasons = Vec::new();
+        // A World note or an encounter of the open campaign has its own page, made for it: the
+        // first action opens it there.
+        if let (Owner::Campaign(owner), Some(entry)) = (&note.owner, &note.entry)
+            && campaigns.active_id() == Some(owner.id)
+        {
+            match entry.kind.as_str() {
+                "world" => actions.push((
+                    "Open in World",
+                    ReaderAct::OpenWorld,
+                    draft_reason.map(str::to_owned),
+                )),
+                "encounter" => actions.push((
+                    "Open in Encounters",
+                    ReaderAct::OpenEncounter,
+                    draft_reason.map(str::to_owned),
+                )),
+                _ => {}
+            }
+        }
         if can_copy {
             let reason = match &copy_waits {
                 Some(reason) => {
@@ -1579,17 +1663,18 @@ impl Library {
             };
             actions.push(("Copy to…", ReaderAct::Copy, reason));
         }
-        if can_make {
+        if let Some(waits) = can_make {
             actions.push((
                 "Make NPC note",
                 ReaderAct::Make,
-                draft_reason.map(str::to_owned),
+                waits.or(draft_reason).map(str::to_owned),
             ));
         }
         if let Some(label) = choose {
             actions.push((label, ReaderAct::Choose, draft_reason.map(str::to_owned)));
         }
-        let cites = can_make || choose.is_some() || (can_copy && copy_waits.is_none());
+        let cites =
+            can_make == Some(None) || choose.is_some() || (can_copy && copy_waits.is_none());
         let save_row = editable && (self.source || dirty) && !conflict;
         let toolbar = Toolbar {
             source: self.source,
@@ -2036,6 +2121,7 @@ impl Library {
         self.source = source;
         let _ = self.kept.take_scope_notice();
         self.focus_repair = self.source && error;
+        self.focus_body = self.source && !error;
     }
 
     /// The draft's new words, from the editor.
@@ -2163,6 +2249,14 @@ impl Library {
                         }
                         Err(error) => self.error = Some(error.into()),
                     }
+                }
+            }
+            ReaderAct::OpenWorld | ReaderAct::OpenEncounter => {
+                if let Some(entry) = &note.entry {
+                    self.open_elsewhere = Some(match act {
+                        ReaderAct::OpenWorld => OpenElsewhere::World(entry.id),
+                        _ => OpenElsewhere::Encounter(entry.id),
+                    });
                 }
             }
             ReaderAct::Choose => {
@@ -2309,7 +2403,7 @@ impl Library {
         } else {
             self.open_entry(index);
             // Followed from the text, so the list may not show it yet.
-            self.reveal_row = true;
+            self.list_move = Some(ListMove::Reveal);
             true
         }
     }
@@ -2358,7 +2452,8 @@ pub(super) struct ReaderPrep {
     pub failed: Option<String>,
     pub draft_state: design::DraftState<'static>,
     pub can_copy: bool,
-    pub can_make: bool,
+    /// `Make NPC note` shows (a creature), and why it waits (not the campaign's own).
+    pub can_make: Option<Option<&'static str>>,
     /// The campaign choice on the toolbar (`Choose all`, `Choose for this campaign`).
     pub choose: Option<&'static str>,
 }
@@ -2592,8 +2687,17 @@ impl Library {
             .entry
             .as_ref()
             .is_some_and(|e| !["package", "campaign", "reference"].contains(&e.kind.as_str()));
-        let can_make = matches!(note.owner, Owner::Campaign(_))
-            && note.entry.as_ref().is_some_and(|e| e.kind == "creature");
+        // Every creature shows `Make NPC note`; one that is not the campaign's own says why it
+        // waits and what step makes it possible.
+        let can_make = note
+            .entry
+            .as_ref()
+            .is_some_and(|e| e.kind == "creature")
+            .then(|| match note.owner {
+                Owner::Campaign(_) => None,
+                _ if campaigns.active_campaign().is_none() => Some(MAKE_NEEDS_CAMPAIGN),
+                _ => Some(MAKE_NEEDS_COPY),
+            });
         // Round 25 FF3: the campaign choice is a toolbar action, so it never sends the file line's
         // path to a second row: the title keeps one place for chosen and not-chosen entries.
         let choose = match &note.owner {
@@ -2739,13 +2843,9 @@ impl Library {
             return None;
         }
         let (place, _) = self.new_place_now(&places);
-        let word = |kind: &str| {
-            let word = kind.replace('_', " ");
-            format!("{}{}", word[..1].to_uppercase(), &word[1..])
-        };
-        let kinds = ["creature", "spell", "item", "effect", "rule", "rule_group"]
-            .into_iter()
-            .map(|kind| (kind.to_owned(), word(kind)))
+        let kinds = presentation::NEW_KINDS
+            .iter()
+            .map(|(kind, word, _)| ((*kind).to_owned(), (*word).to_owned()))
             .collect();
         let blocked = if self.dirty() {
             Some("Save or discard this entry first.")
@@ -2881,12 +2981,13 @@ impl Library {
                 if opened.is_some() {
                     self.trail.leave(left);
                 }
-                self.reveal_row = true;
+                self.list_move = Some(ListMove::Reveal);
                 self.search.clear();
                 self.section = Section::All;
                 self.source = true;
                 let _ = self.draft.replace(text);
                 self.focus_hp = self.new_kind == "creature";
+                self.focus_body = !self.focus_hp;
                 self.new_name.clear();
                 self.new_error = None;
                 self.new_folder.clear();

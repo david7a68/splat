@@ -20,7 +20,7 @@ use crate::Page;
 use crate::gui::{SplatRoot, kit, theme};
 use gpui::{
     AnyElement, App, Context, FocusHandle, InteractiveElement, IntoElement, KeyBinding,
-    ParentElement, Styled, UniformListScrollHandle, Window, actions, div, px,
+    ParentElement, Styled, Window, actions, div, px,
 };
 use std::sync::Arc;
 
@@ -35,6 +35,14 @@ actions!(
         RowUp,
         /// Down in the entry list: the keyboard goes to the row below.
         RowDown,
+        /// Page Up in the entry list: the keyboard goes a page of rows up.
+        RowPageUp,
+        /// Page Down in the entry list: the keyboard goes a page of rows down.
+        RowPageDown,
+        /// Home in the entry list: the keyboard goes to the first row.
+        RowFirst,
+        /// End in the entry list: the keyboard goes to the last row.
+        RowLast,
         /// Enter or Space on a row that has the keyboard: it opens.
         RowOpen,
     ]
@@ -43,17 +51,17 @@ actions!(
 /// This area's GPUI-only state, kept in `root.pages.library`.
 #[derive(Default)]
 pub struct State {
-    /// The entry list's scroll, which a link's reveal moves.
-    list_scroll: UniformListScrollHandle,
+    /// The entry list's keys (`kit::KeyList`): its scroll, which a link's reveal and a trail
+    /// step move, and the row Up and Down gave the keyboard to (the keyboard moves row to row
+    /// and the row shows whole).
+    pub(super) keys: kit::KeyList,
     /// The reader's scroll, which a typed jump to a heading moves.
     reader_scroll: gpui::ScrollHandle,
     /// The reader's typed jump to a heading, for the file it shows (two files can claim one id):
     /// it ends as `kit::markdown::jump` says, or when the reader no longer shows that file
     /// (`pages::end_heading_asks`).
     pub(crate) asked: kit::markdown::PaneJump<crate::library::model::Reading>,
-    /// The row of the entry list that Up and Down gave the keyboard to (the keyboard moves row
-    /// to row and the row shows whole), and its focus.
-    pub(super) row: Option<usize>,
+    /// The focus of the row that holds the keyboard (`keys`' active row).
     pub(super) row_focus: Option<FocusHandle>,
     /// The entry list's row count and the open entry's row, as the list drew them.
     pub(super) list_rows: usize,
@@ -77,6 +85,10 @@ pub(crate) fn init(_root: &mut SplatRoot, _window: &mut Window, cx: &mut Context
         // A text field or the editor binds these keys in its own, deeper context first.
         KeyBinding::new("up", RowUp, Some("Library")),
         KeyBinding::new("down", RowDown, Some("Library")),
+        KeyBinding::new("pageup", RowPageUp, Some("Library")),
+        KeyBinding::new("pagedown", RowPageDown, Some("Library")),
+        KeyBinding::new("home", RowFirst, Some("Library")),
+        KeyBinding::new("end", RowLast, Some("Library")),
         KeyBinding::new("enter", RowOpen, Some("Library")),
         KeyBinding::new("space", RowOpen, Some("Library")),
     ]);
@@ -187,14 +199,22 @@ pub(crate) fn page_keys(
             cx.notify();
         }))
         .on_action(cx.listener(|root, _: &RowUp, window, cx| {
-            if list_keys(root, window, cx) {
-                list::move_row(root, -1, window, cx);
-            }
+            list_key(root, "up", window, cx);
         }))
         .on_action(cx.listener(|root, _: &RowDown, window, cx| {
-            if list_keys(root, window, cx) {
-                list::move_row(root, 1, window, cx);
-            }
+            list_key(root, "down", window, cx);
+        }))
+        .on_action(cx.listener(|root, _: &RowPageUp, window, cx| {
+            list_key(root, "pageup", window, cx);
+        }))
+        .on_action(cx.listener(|root, _: &RowPageDown, window, cx| {
+            list_key(root, "pagedown", window, cx);
+        }))
+        .on_action(cx.listener(|root, _: &RowFirst, window, cx| {
+            list_key(root, "home", window, cx);
+        }))
+        .on_action(cx.listener(|root, _: &RowLast, window, cx| {
+            list_key(root, "end", window, cx);
         }))
         .on_action(cx.listener(|root, _: &RowOpen, window, cx| {
             list::open_row(root, window, cx);
@@ -207,6 +227,19 @@ pub(crate) fn page_keys(
             cx.notify();
         }))
         .on_action(cx.listener(dismiss))
+}
+
+/// A list key heard on the page (`key`, a key name), when the list takes keys now.
+fn list_key(
+    root: &mut SplatRoot,
+    key: &'static str,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) {
+    if list_keys(root, window, cx) {
+        let keystroke = gpui::Keystroke::parse(key).expect("a key name");
+        list::key(root, &keystroke, false, window, cx);
+    }
 }
 
 /// Whether Up and Down move in the entry list now: the page or a list row holds the keyboard

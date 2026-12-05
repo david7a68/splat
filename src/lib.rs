@@ -706,6 +706,23 @@ impl Splat {
             self.lookup.refresh();
             self.page = Page::World;
         }
+        // The Library's `Open in World` and `Open in Encounters`.
+        if let Some(open) = self.library.open_elsewhere.take()
+            && let Some(campaign) = self.campaigns.active_campaign()
+        {
+            match open {
+                library::model::OpenElsewhere::World(id) => {
+                    self.world_page.reveal(campaign.id, id);
+                    self.page = Page::World;
+                }
+                library::model::OpenElsewhere::Encounter(id) => {
+                    match self.encounters.edit_from_plan(id, None, &campaign) {
+                        Ok(()) => self.page = Page::Encounters,
+                        Err(reason) => self.library.report_error(reason),
+                    }
+                }
+            }
+        }
         let mut refresh = std::mem::take(&mut self.world_page.reload);
         // World texts: the timer's saves, a shown text's look at its file, and the index's
         // read of the notes the DM has left (`world::texts::Texts::poll`).
