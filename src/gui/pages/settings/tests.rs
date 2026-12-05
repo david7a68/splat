@@ -251,7 +251,7 @@ fn remove_asks_first() {
     };
     let active = |shell: &mut Shell| shell.read(|root| root.app.campaigns.active_id());
     // A: the open campaign's removal opens the first one left, and says so with Undo. The
-    // earlier removal's result (B, unrelated) ends: one removal result at a time.
+    // earlier removal's result (B, unrelated) stays, with its own Undo: one result per campaign.
     let first = shell.read(|root| root.app.campaigns.active_campaign().expect("one is open"));
     let before = order(&mut shell);
     shell.click(&format!("id:campaign-more-{}", first.id));
@@ -264,10 +264,22 @@ fn remove_asks_first() {
     assert!(
         shell
             .bounds(&format!("Undo remove {}", second.name))
-            .is_none()
+            .is_some(),
+        "B keeps its own Undo"
     );
     shell.capture("settings__15-campaign-removed__1200x800");
-    // Undo of A: its registration comes back at its place, open again.
+    // B's folder: an editor renames B in its Campaign.md after the removal.
+    let manifest = second.path.join("Campaign.md");
+    let renamed = std::fs::read_to_string(&manifest)
+        .unwrap()
+        .replacen(
+            &format!("splat_name: {}", second.name),
+            "splat_name: Renamed By Hand",
+            1,
+        );
+    assert!(renamed.contains("Renamed By Hand"), "the fixture holds the name");
+    std::fs::write(&manifest, &renamed).unwrap();
+    // Undo of A: its registration comes back at its place, open again; B stays removed.
     shell.click(&format!("Undo remove {}", first.name));
     assert_eq!(order(&mut shell), before);
     assert_eq!(active(&mut shell), Some(first.id));
@@ -275,6 +287,37 @@ fn remove_asks_first() {
         shell
             .bounds(&format!("Undo remove {}", first.name))
             .is_none()
+    );
+    assert!(
+        shell
+            .bounds(&format!("Undo remove {}", second.name))
+            .is_some(),
+        "B's Undo stays"
+    );
+    // Undo of B: only the registration comes back; the editor's words stay in its file.
+    shell.click(&format!("Undo remove {}", second.name));
+    assert!(shell.read(|root| root.app.campaigns.all().iter().any(|c| c.id == second.id)));
+    assert_eq!(
+        std::fs::read_to_string(&manifest).unwrap(),
+        renamed,
+        "Undo writes no campaign file"
+    );
+    // A Campaign.md gone since the removal: Undo refuses, and makes no file.
+    shell.click(&format!("id:campaign-more-{}", second.id));
+    shell.click("Remove…");
+    shell.click("Remove from Splat");
+    std::fs::remove_file(&manifest).unwrap();
+    shell.click(&format!("Undo remove {}", second.name));
+    assert!(
+        shell.read(|root| !root.app.campaigns.all().iter().any(|c| c.id == second.id)),
+        "a removed campaign whose Campaign.md is gone stays removed"
+    );
+    assert!(!manifest.exists(), "Undo makes no Campaign.md");
+    assert!(
+        shell
+            .bounds(&format!("Undo remove {}", second.name))
+            .is_some(),
+        "a refused Undo stays"
     );
     // The window's title names the open campaign and the page.
     assert_eq!(

@@ -4478,9 +4478,12 @@ column that owns it. The campaigns' footer holds the discard result with its liv
 open), then a registered copy with `Undo register campaign` (disabled with the reason while a run, a recording or an
 unsaved draft blocks a campaign change, as the list is), then the error (Save's error with its own recovery, the
 D&D Beyond list's error), then the add result with `Build an encounter`. `Remove from Splat` leaves
-`Removed <name> from Splat. Its folder stays.` with `Undo remove <name>` (locked as Undo register campaign is); the
-removal of the open campaign opens the first campaign left, and its Undo opens the removed one again while that
-campaign is still open. The campaign link's result is not
+`Removed <name> from Splat. Its folder stays.` with `Undo remove <name>` (locked as Undo register campaign is), one
+result for each removed campaign. The removal of the open campaign opens the first campaign left, and its Undo opens
+the removed one again while that campaign is still open. Undo puts back only the registration and writes no campaign
+file or folder: while the settings file holds the bytes the removal wrote, it gets its earlier bytes back; after
+Splat's own later saves, only that campaign's entry goes back in. A settings file changed outside Splat, and a
+folder or `Campaign.md` that is gone, refuse with the reason, and the Undo stays. The campaign link's result is not
 here: it belongs to Link and folder. The account's footer holds the account's errors that are not a failed Connect. One column's result never moves the
 other column. The stacked narrow tab keeps one footer for all of them, in that order, then the account's errors:
 two footers in one scroll would leave one in the middle of the page. So no message moves the form, Connect or

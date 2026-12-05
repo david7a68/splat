@@ -29,9 +29,10 @@ enum FormResult {
     /// The campaign just added or the copy just registered. It ends with the next add, the
     /// registered campaign's removal, and the copy's Undo.
     Added,
-    /// The campaign just removed from Splat: its Undo registers it again at its place. It ends
-    /// with the next removal (a new result) and its Undo.
-    Removed,
+    /// This campaign, just removed from Splat: its Undo registers it again at its place. Each
+    /// removed campaign keeps its own result; it ends with its Undo, or when the campaign is in
+    /// Splat again.
+    Removed(Uuid),
 }
 
 impl crate::design::results::Owner for FormResult {
@@ -49,13 +50,19 @@ enum FormKept {
         path: String,
     },
     Added(String),
-    /// What `Remove from Splat` took: the registration, its place in the list, and the campaign
-    /// it opened in its place (when the removed one was open).
-    Removed {
-        campaign: Campaign,
-        at: usize,
-        opened: Option<Option<Uuid>>,
-    },
+    /// What `Remove from Splat` took.
+    Removed(Removal),
+}
+
+/// What `Remove from Splat` took: the registration, its place in the list, the campaign it
+/// opened in its place (when the removed one was open), and the settings file's bytes before
+/// and after the removal, so an Undo with no change since puts back the exact bytes.
+struct Removal {
+    campaign: Campaign,
+    at: usize,
+    opened: Option<Option<Uuid>>,
+    before: Vec<u8>,
+    written: Vec<u8>,
 }
 
 impl crate::design::results::Kept for FormKept {
@@ -71,7 +78,7 @@ impl crate::design::results::Kept for FormKept {
         match self {
             Self::Discarded { campaign, .. } => FormResult::Discarded(*campaign),
             Self::Added(_) => FormResult::Added,
-            Self::Removed { .. } => FormResult::Removed,
+            Self::Removed(removal) => FormResult::Removed(removal.campaign.id),
         }
     }
 }
@@ -596,6 +603,13 @@ impl Campaigns {
         }
         store.save_with(&data, changes)?;
         self.replace_data(data);
+        self.hold_manifests();
+        self.error = None;
+        Ok(())
+    }
+
+    /// Each campaign's manifest as read now: the bytes a later write checks against.
+    fn hold_manifests(&mut self) {
         for campaign in &self.data.campaigns {
             if let Ok(document) = CampaignDocument::load(campaign) {
                 self.held_manifests
@@ -603,8 +617,6 @@ impl Campaigns {
                     .insert(campaign.id, (document.path, document.text));
             }
         }
-        self.error = None;
-        Ok(())
     }
 
     pub fn remember_campaign_document(&self, document: &CampaignDocument) {
@@ -813,7 +825,7 @@ impl Campaigns {
     fn added(&self) -> Option<&str> {
         match self.results.get(&FormResult::Added)?.value() {
             FormKept::Added(words) => Some(words),
-            FormKept::Discarded { .. } | FormKept::Removed { .. } => None,
+            FormKept::Discarded { .. } | FormKept::Removed(_) => None,
         }
     }
 
@@ -840,15 +852,14 @@ impl Campaigns {
             .ticket_for_caller_test()
     }
 
-    /// `Undo remove`: the removed registration comes back at its place. The campaign it was
-    /// open comes back open only while the one the removal opened in its place still is; other
-    /// changes made since stay. A folder registered again since refuses, with its reason.
-    fn register_again(
-        &mut self,
-        campaign: &Campaign,
-        at: usize,
-        opened: Option<Option<Uuid>>,
-    ) -> Result<(), String> {
+    /// `Undo remove`: only the registration comes back, at its place; no campaign file or
+    /// folder is written. While the settings file still holds the bytes the removal wrote, it
+    /// gets the bytes from before it back. After Splat's own later saves, only this campaign's
+    /// entry goes back in. The campaign comes back open only while the one the removal opened in
+    /// its place still is. A settings file changed outside Splat, a folder or `Campaign.md` that
+    /// is gone, and a campaign that is in Splat again refuse, with the reason.
+    fn register_again(&mut self, removal: &Removal) -> Result<(), String> {
+        let campaign = &removal.campaign;
         if self
             .data
             .campaigns
@@ -857,13 +868,39 @@ impl Campaigns {
         {
             return Err(format!("{} is in Splat again.", campaign.name));
         }
-        let mut data = self.data.clone();
-        data.campaigns
-            .insert(at.min(data.campaigns.len()), campaign.clone());
-        if opened.is_some_and(|opened| opened == data.active_campaign_id) {
-            data.active_campaign_id = Some(campaign.id);
+        if !campaign.path.is_dir() {
+            return Err(format!(
+                "The folder of {} is gone, so Undo cannot put it back. Add the campaign again from its new folder.",
+                campaign.name
+            ));
         }
-        self.persist(data)
+        if let Err(error) = CampaignDocument::load(campaign) {
+            return Err(format!("Undo cannot put {} back: {error}", campaign.name));
+        }
+        if !self.writable {
+            return Err("Reload valid campaign settings before saving.".into());
+        }
+        let store = self.store.as_mut().ok_or("Settings are unavailable.")?;
+        let data = if store.baseline() == Some(removal.written.as_slice()) {
+            store.put_back(&removal.written, &removal.before)?
+        } else {
+            let mut data = self.data.clone();
+            data.campaigns
+                .insert(removal.at.min(data.campaigns.len()), campaign.clone());
+            if removal
+                .opened
+                .is_some_and(|opened| opened == data.active_campaign_id)
+            {
+                data.active_campaign_id = Some(campaign.id);
+            }
+            // The registration only: no campaign file changes.
+            store.save_with(&data, Vec::new())?;
+            data
+        };
+        self.replace_data(data);
+        self.hold_manifests();
+        self.error = None;
+        Ok(())
     }
 
     fn undo_copy_files(&mut self) -> Result<(), String> {
@@ -954,28 +991,32 @@ impl Campaigns {
                 Said::new(words).undo(undo).choice(build()).into()
             }));
         }
-        if list && let Some(shown) = self.results.get(&FormResult::Removed) {
-            // Its Undo can open the campaign again, so it waits for what blocks a switch.
+        if list {
+            // Each removed campaign's own line. Its Undo can open the campaign again, so it
+            // waits for what blocks a switch.
             let reason = locked
                 .and_then(Sentence::outside)
                 .unwrap_or(splat::sentence!(
                     "Save or discard your changes to change campaigns."
                 ));
-            messages.kept(shown.outcome(frame, |kept| {
-                let name = match kept {
-                    FormKept::Removed { campaign, .. } => campaign.name.as_str(),
-                    FormKept::Discarded { .. } | FormKept::Added(_) => "",
+            for shown in self.results.newest_first(&()) {
+                let FormKept::Removed(removal) = shown.value() else {
+                    continue;
                 };
-                Said::new(footer_words(&format!(
-                    "Removed {name} from Splat. Its folder stays."
-                )))
-                .undo(
-                    UndoStep::of(Verb::Remove, name)
-                        .pressed_as(A::from(CampaignAct::UndoRemove))
-                        .locked_when(locked.is_some(), reason),
-                )
-                .into()
-            }));
+                let name = removal.campaign.name.as_str();
+                let reason = reason.clone();
+                messages.kept(shown.outcome(frame, |_| {
+                    Said::new(footer_words(&format!(
+                        "Removed {name} from Splat. Its folder stays."
+                    )))
+                    .undo(
+                        UndoStep::of(Verb::Remove, name)
+                            .pressed_as(A::from(CampaignAct::UndoRemove))
+                            .locked_when(locked.is_some(), reason),
+                    )
+                    .into()
+                }));
+            }
         }
         if let Some(error) = &self.error {
             let mut fault = FaultMessage::new(&NotDone::words(error));
@@ -1015,7 +1056,7 @@ impl Campaigns {
                         name,
                         path,
                     } if Some(*campaign) == editing => Ok((name.clone(), path.clone())),
-                    FormKept::Discarded { .. } | FormKept::Added(_) | FormKept::Removed { .. } => {
+                    FormKept::Discarded { .. } | FormKept::Added(_) | FormKept::Removed(_) => {
                         Err(())
                     }
                 });
@@ -1032,11 +1073,7 @@ impl Campaigns {
             (CampaignAct::UndoRemove, Some(ticket)) => {
                 let mut results = std::mem::take(&mut self.results);
                 let undone = results.undo_by(ticket, |kept| match kept {
-                    FormKept::Removed {
-                        campaign,
-                        at,
-                        opened,
-                    } => self.register_again(campaign, *at, *opened),
+                    FormKept::Removed(removal) => self.register_again(removal),
                     FormKept::Discarded { .. } | FormKept::Added(_) => {
                         Err("Nothing to undo.".into())
                     }

@@ -83,17 +83,31 @@ impl Campaigns {
             // Another campaign: a discarded details draft was the removed campaign's.
             self.end_discard();
         }
+        let before = self
+            .store
+            .as_ref()
+            .and_then(|store| store.baseline())
+            .map(<[u8]>::to_vec);
         match self.persist(data) {
             Ok(()) => {
                 self.clear_form();
                 // The result of registering a removed campaign ends with it.
                 self.campaign_copy = None;
                 self.results.owner_changed(&super::FormResult::Added);
-                self.results.record(FormKept::Removed {
-                    campaign,
-                    at,
-                    opened,
-                });
+                let written = self
+                    .store
+                    .as_ref()
+                    .and_then(|store| store.baseline())
+                    .map(<[u8]>::to_vec);
+                if let (Some(before), Some(written)) = (before, written) {
+                    self.results.record(FormKept::Removed(super::Removal {
+                        campaign,
+                        at,
+                        opened,
+                        before,
+                        written,
+                    }));
+                }
             }
             Err(error) => self.error = Some(error),
         }
