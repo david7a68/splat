@@ -7704,6 +7704,17 @@ mod tests {
         fs::write(&path, &foreign).unwrap();
         let mut fight = Run::open(&path, campaign).unwrap();
         assert!(!fight.needs_save(), "the run reads as its file");
+        // A reopened step has no bytes from before it, so its Undo writes the run; Redo puts
+        // back the file as it held the step.
+        assert!(!fight.history.is_empty(), "the file kept steps");
+        fight.undo();
+        assert_ne!(fs::read(&path).unwrap(), foreign);
+        fight.redo();
+        assert_eq!(
+            fs::read(&path).unwrap(),
+            foreign,
+            "Redo puts back the file as it held the step"
+        );
         // A: a step, saved.
         fight.apply(Command::Damage(0, 2)).unwrap();
         fight.save().unwrap();
