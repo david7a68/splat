@@ -1,10 +1,11 @@
-//! What a link's card says (`kit::link_card`): the object the link opens, its name and kind and
-//! its main facts, read from the index (an entry's fields and a note's first line), never from a
-//! new parse of its file. A link that opens nothing says why, in the Reader's words.
+//! Where a link goes, and what its card says (`kit::link_card`).
 //!
-//! The card finds its object with the same call a press on the link makes
-//! (`ContentIndex::resolve_link` for a link written in a note, the entry's id for a row's link),
-//! so the card and the press cannot name two objects.
+//! A link's host finds its [`Destination`] once, by the rule its press follows: a note link by
+//! the Obsidian rule (`note_link`), a bold name by its exact words (`bold_name`), a plan's or a
+//! session note's link by its exact name among the searched entries (`exact_name`), a row's
+//! link by the entry's id and file (`entry`). The press opens that value and the card shows it
+//! (`card`): the two cannot name two objects. The card's facts are the index's: an entry's
+//! fields and a kept first line, never a new parse of its file.
 use super::{ContentIndex, Item};
 use crate::library::presentation;
 use crate::world::Go;
@@ -16,14 +17,34 @@ pub const LINK_MANY: &str = "This link matches more than one note.";
 /// A link that names nothing the campaign can open: the Reader's words, on its card.
 pub const LINK_MISSING: &str = "Not found in this campaign.";
 
-/// What a link opens, as the press on it finds it.
+/// The longest first line a card keeps, in characters; a longer one ends with `…`.
+const FIRST_LINE: usize = 160;
+
+/// Where a link goes, found once by its host.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Subject {
-    /// A link written in a note (`[[name]]`, a bold name), with the note it is in: found by
-    /// `ContentIndex::resolve_link`, the call the press makes.
-    Written { target: String, from: Option<Uuid> },
-    /// An entry or note the page already found, by its id (a World reader's value link).
-    Entry(Uuid),
+pub enum Destination {
+    /// One object: its id, its file, and the heading a note link names.
+    Object {
+        id: Uuid,
+        path: String,
+        heading: Option<String>,
+    },
+    /// More than one object: the choice is the DM's.
+    Several { ids: Vec<Uuid>, words: String },
+    /// Nothing: the words that named it.
+    Nothing { words: String },
+    /// A Timeline event's link.
+    Timeline(String),
+}
+
+impl Destination {
+    /// The one object, by its id.
+    pub fn object(&self) -> Option<Uuid> {
+        match self {
+            Self::Object { id, .. } => Some(*id),
+            _ => None,
+        }
+    }
 }
 
 /// A link's card.
@@ -31,9 +52,9 @@ pub enum Subject {
 pub enum Card {
     /// The object the link opens.
     Object(Facts),
-    /// More than one note has the link's name (`LINK_MANY`).
+    /// More than one object has the link's name (`LINK_MANY`).
     Many,
-    /// No note has the link's name (`LINK_MISSING`).
+    /// No object has the link's name (`LINK_MISSING`).
     Missing,
 }
 
@@ -47,21 +68,127 @@ pub struct Facts {
 }
 
 impl ContentIndex {
-    /// The card of a link to `subject`: one look-up in the index, and the found item's own
-    /// fields. `None` for a link the card has nothing to say about (a Timeline event's link).
-    pub fn card(&self, subject: &Subject) -> Option<Card> {
-        let at = match subject {
-            Subject::Written { target, from } => match self.resolve_link(target, *from) {
-                Go::Item(at, _) => at,
-                Go::Many(_) => return Some(Card::Many),
-                Go::Missing(_) => return Some(Card::Missing),
-                Go::Timeline(_) | Go::Reload(_) | Go::Join(_) => return None,
+    fn object_at(&self, at: usize, heading: Option<String>) -> Destination {
+        let entry = &self.items[at].entry;
+        Destination::Object {
+            id: entry.id,
+            path: entry.path.clone(),
+            heading,
+        }
+    }
+
+    fn several(&self, positions: &[usize], words: &str) -> Destination {
+        Destination::Several {
+            ids: positions
+                .iter()
+                .map(|&at| self.items[at].entry.id)
+                .collect(),
+            words: words.to_owned(),
+        }
+    }
+
+    /// A note link (`[[target]]`) in the note `from`, by the Obsidian rule (`resolve_link`).
+    pub fn note_link(&self, target: &str, from: Option<Uuid>) -> Destination {
+        match self.resolve_link(target, from) {
+            Go::Item(at, heading) => self.object_at(at, heading),
+            Go::Many(positions) => self.several(&positions, target),
+            Go::Timeline(id) => Destination::Timeline(id),
+            Go::Missing(_) | Go::Reload(_) | Go::Join(_) => Destination::Nothing {
+                words: target.to_owned(),
             },
-            // An entry this index does not hold (a Library entry of a package the campaign does
-            // not see) has no card: the Library, not the campaign, opens it.
-            Subject::Entry(id) => self.position(*id)?,
-        };
-        Some(Card::Object(self.facts_of(&self.items[at])))
+        }
+    }
+
+    /// A bold name in prose: the one item whose name is the words, in any case (a `#` is part of
+    /// the name: **Room #3** is the note `Room #3`).
+    pub fn bold_name(&self, words: &str) -> Destination {
+        match self.by_lower.get(&words.to_lowercase()).map(Vec::as_slice) {
+            Some(&[at]) => self.object_at(at, None),
+            Some(positions) if positions.len() > 1 => self.several(positions, words),
+            _ => Destination::Nothing {
+                words: words.to_owned(),
+            },
+        }
+    }
+
+    /// A plan's or a session note's link: the first searched item whose name is exactly the
+    /// name, in any case (an entry of any package, a note's heading), as Lookup's search ranks
+    /// it. From the index of names: it ranks only the items of that name, which the search's
+    /// ranking orders as it orders them among all its results.
+    pub fn exact_name(&self, name: &str) -> Destination {
+        let wanted = name.to_lowercase();
+        let named = self
+            .by_lower
+            .get(&wanted)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        match self
+            .ranked(
+                &crate::matching::Typed::new(&wanted),
+                &wanted,
+                named.iter().copied(),
+            )
+            .into_iter()
+            .map(|(at, _)| at)
+            .find(|&at| self.items[at].lower == wanted)
+        {
+            Some(at) => self.object_at(at, None),
+            None => Destination::Nothing {
+                words: name.to_owned(),
+            },
+        }
+    }
+
+    /// The item a destination's object is: the file `path` of the id, or the item the id
+    /// names when that is the file (a heading's item has no file of its own).
+    pub fn place(&self, id: Uuid, path: &str) -> Option<usize> {
+        let at = self.position(id)?;
+        if self.items[at].entry.path == path {
+            return Some(at);
+        }
+        self.files_with_id(id)
+            .iter()
+            .copied()
+            .find(|&at| self.items[at].entry.path == path)
+    }
+
+    /// A link to the item `id` (a World reader's link, a plan's encounter): its file, when this
+    /// index holds it.
+    pub fn destination_of(&self, id: Uuid) -> Option<Destination> {
+        Some(self.object_at(self.position(id)?, None))
+    }
+
+    /// A Lookup result's destination: its item, or for a heading's result its note at the
+    /// heading, as choosing the result opens it.
+    pub fn result_destination(&self, position: usize) -> Destination {
+        let (at, heading) = self.target_of(position);
+        self.object_at(at, heading)
+    }
+
+    /// A row's link to the entry `id` in the file `path`: that file's item, when it is still the
+    /// same file.
+    pub fn entry_link(&self, id: Uuid, path: &str) -> Destination {
+        match self.place(id, path) {
+            Some(at) => self.object_at(at, None),
+            _ => Destination::Nothing {
+                words: path.to_owned(),
+            },
+        }
+    }
+
+    /// The card of a link to `to`: the object's facts, from the index. `None` for a link the
+    /// card has nothing to say about (a Timeline event's link, an object this index does not
+    /// hold: a Library entry of a package the campaign does not see).
+    pub fn card(&self, to: &Destination) -> Option<Card> {
+        match to {
+            Destination::Object { id, path, .. } => {
+                let at = self.place(*id, path)?;
+                Some(Card::Object(self.facts_of(&self.items[at])))
+            }
+            Destination::Several { .. } => Some(Card::Many),
+            Destination::Nothing { .. } => Some(Card::Missing),
+            Destination::Timeline(_) => None,
+        }
     }
 
     fn facts_of(&self, item: &Item) -> Facts {
@@ -94,7 +221,7 @@ impl ContentIndex {
             name: self.name_of(item).to_owned(),
             kind,
             facts,
-            line: item.summary().to_owned(),
+            line: item.first_line.get_or_init(|| first_line(item)).clone(),
         }
     }
 }
@@ -170,4 +297,29 @@ fn item_facts(item: &Value) -> Vec<(String, String)> {
         .into_iter()
         .filter_map(|(label, value)| Some((label.to_owned(), presentation::book_case(&value?))))
         .collect()
+}
+
+/// A card's first line: a World note's first paragraph, else the first line of prose in the
+/// note's words (no heading, table, quote, list mark, image or comment), at most `FIRST_LINE`
+/// characters.
+fn first_line(item: &Item) -> String {
+    let summary = item.summary();
+    let line = if summary.is_empty() {
+        item.entry
+            .body
+            .lines()
+            .map(|line| line.trim().trim_end_matches('\\').trim())
+            .find(|line| {
+                !line.is_empty()
+                    && !line.starts_with(['#', '|', '>', '!', '<', '-', '*', '%', '`'])
+                    && !presentation::hidden_provenance_line(line)
+            })
+            .unwrap_or_default()
+    } else {
+        summary.lines().next().unwrap_or_default()
+    };
+    match line.char_indices().nth(FIRST_LINE) {
+        Some((cut, _)) => format!("{}…", line[..cut].trim_end()),
+        None => line.to_owned(),
+    }
 }

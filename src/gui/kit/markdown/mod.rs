@@ -95,6 +95,10 @@ impl TaskAct {
 type OnPressSource = Rc<dyn Fn(Option<usize>, &gpui::MouseDownEvent, &mut Window, &mut App)>;
 type OnLink = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 type OnTarget = Rc<dyn Fn(&LinkTarget, &mut Window, &mut App)>;
+/// Where a link goes, as its host finds it (`Markdown::destinations`): a link's card and its
+/// press take that one value.
+type Resolve = Rc<dyn Fn(&LinkTarget, Option<uuid::Uuid>, &App) -> Option<Destination>>;
+use crate::lookup::card::Destination;
 
 /// The app's state context (`SplatRoot::ctx`): where a reader finds its link index and the art,
 /// and leaves a pressed link for the frame logic.
@@ -105,6 +109,12 @@ impl gpui::Global for Host {}
 /// The host's context, when the app installed one (a kit test may not).
 fn host(cx: &App) -> Option<StateContext> {
     cx.try_global::<Host>().map(|host| host.0.clone())
+}
+
+/// The link index the app keeps for readers, from the app's context: where a page finds an
+/// object link's destination (`lookup::card`) as it draws.
+pub fn link_index_of(cx: &App) -> Option<Arc<crate::lookup::ContentIndex>> {
+    link_index(&host(cx)?)
 }
 
 /// The link index the app keeps for readers (`requests::LINK_INDEX`), when a campaign is open.
@@ -135,6 +145,7 @@ pub struct Markdown {
     on_target: Option<OnTarget>,
     on_note: Option<OnLink>,
     on_named: Option<OnLink>,
+    destinations: Option<Resolve>,
     on_press_source: Option<OnPressSource>,
     on_task_press: Option<OnTaskPress>,
     hole: Option<Hole>,
@@ -356,6 +367,7 @@ impl Markdown {
             on_target: None,
             on_note: None,
             on_named: None,
+            destinations: None,
             on_press_source: None,
             on_task_press: None,
             hole: None,
@@ -454,6 +466,18 @@ impl Markdown {
     /// its roll. For a reader that follows its own note links (World's, the Library's).
     pub fn on_note(mut self, handler: impl Fn(&str, &mut Window, &mut App) + 'static) -> Self {
         self.on_note = Some(Rc::new(handler));
+        self
+    }
+
+    /// Where this reader's note links and bold names go, for a host that follows them by its
+    /// own rule (the Library's, which tells two files of one id apart): the link's card shows
+    /// that value. The default is the link index's (`ContentIndex::note_link`, `bold_name`),
+    /// the value a press sends to Lookup.
+    pub fn destinations(
+        mut self,
+        resolve: impl Fn(&LinkTarget, Option<uuid::Uuid>, &App) -> Option<Destination> + 'static,
+    ) -> Self {
+        self.destinations = Some(Rc::new(resolve));
         self
     }
 
@@ -833,6 +857,15 @@ fn acts_at_release<E: gpui::StatefulInteractiveElement>(
 /// figures (`jump_in`), task boxes (`on_task_press`).
 type KeptTabRows = ((bool, bool), Rc<Vec<usize>>);
 
+/// A link's hover words (a web or dice link's), its accessible name, and where it goes (a note
+/// link's or a bold name's), made once with the blocks.
+#[derive(Clone)]
+struct KeptLink {
+    tip: Option<SharedString>,
+    name: SharedString,
+    to: Option<Destination>,
+}
+
 /// What a document keeps between frames.
 #[derive(Default)]
 struct Prepared {
@@ -872,10 +905,11 @@ struct Prepared {
     /// A task box the DM pressed, as it was painted: the next draw acts on it, or drops it
     /// (`controls::Controls::task`).
     pressed: Option<controls::TaskPress>,
-    /// Each link's hover words and accessible name, by its paragraph and its place: a note
-    /// link's are found in the link index, so they are kept with the blocks (made again with
-    /// them, when the words, the document or the index change), not found on each frame.
-    words: HashMap<(usize, usize), (Option<SharedString>, SharedString)>,
+    /// Each link's hover words, accessible name and destination, by its paragraph and its
+    /// place: a note link's are found in the link index, so they are kept with the blocks (made
+    /// again with them, when the words, the document or the index change), not found on each
+    /// frame.
+    words: HashMap<(usize, usize), KeptLink>,
     /// Each linked paragraph's pressable links (their places and ranges) and their words, kept
     /// with the blocks: an unchanged redraw builds none of it again.
     targets: HashMap<usize, Rc<Targets>>,
@@ -1099,6 +1133,7 @@ impl RenderOnce for Markdown {
             document: self.document,
             on_link: self.on_link.clone(),
             on_task_press: self.on_task_press.clone(),
+            destinations: self.destinations.clone(),
             on_target: self.on_target.clone().or_else(|| {
                 let (on_note, on_named) = (self.on_note.clone(), self.on_named.clone());
                 if on_note.is_none() && on_named.is_none() {
@@ -1128,7 +1163,7 @@ impl RenderOnce for Markdown {
                                 document,
                                 entry: entry.as_ref(),
                             };
-                            follow(target, from, (None, None, ctx.as_ref()), window, cx);
+                            follow(target, None, from, (None, None, ctx.as_ref()), window, cx);
                         }
                     },
                 ) as OnTarget)
@@ -1756,6 +1791,7 @@ struct Draw {
     on_link: Option<OnLink>,
     on_target: Option<OnTarget>,
     on_task_press: Option<OnTaskPress>,
+    destinations: Option<Resolve>,
     ctx: Option<StateContext>,
     /// The entry a dice link's preview roll is kept under (`Markdown::entry`).
     entry: Option<SharedString>,
@@ -2359,33 +2395,41 @@ impl Draw {
         let reveal = (ring && !self.shown(id, ring, window, cx))
             .then(|| self.column.clone())
             .flatten();
-        // A link to a note or an entry has its card (`kit::link_card`): the object a press opens.
         let view = Arc::new(self.id.clone());
-        let card = card_subject(target, self.document).map(|subject| {
-            let link = part_id(&view, Part::Link(id, 0));
-            let drawn = super::link_card::prepare(&link, &subject, Some(&focus), window, cx);
-            (link, subject, drawn)
-        });
         let kept = self.kept.read(cx).words.get(&(at, index)).cloned();
-        let (tip, name) = match kept {
+        let KeptLink { tip, name, to } = match kept {
             Some(kept) => kept,
             None => {
-                let made = (
-                    hint(target).map(SharedString::from),
-                    SharedString::from(accessible_name(
+                let made = KeptLink {
+                    tip: hint(target).map(SharedString::from),
+                    name: SharedString::from(accessible_name(
                         words,
                         target,
                         self.ctx.as_ref(),
                         self.document,
                     )),
-                );
+                    to: match &self.destinations {
+                        Some(resolve) => resolve(target, self.document, cx),
+                        None => destination(target, self.document, self.ctx.as_ref()),
+                    },
+                };
                 self.kept.update(cx, |kept, _| {
                     kept.words.insert((at, index), made.clone());
                 });
                 made
             }
         };
+        // A link to a note or an entry has its card (`kit::link_card`): where a press on it
+        // goes, the one value its host found.
+        // The link as one, over all its boxes: its card's key.
+        let link_id = part_id(&view, Part::Card(id));
+        let card = to.clone().map(|to| {
+            let keyboard = super::link_card::keyboard_on(&focus, window);
+            let drawn = super::link_card::prepare(&link_id, &to, keyboard, window, cx);
+            (to, drawn)
+        });
         let press: super::OnAct = {
+            let to = to.clone();
             let target = target.clone();
             let on_link = self.on_link.clone();
             let on_target = self.on_target.clone();
@@ -2399,6 +2443,7 @@ impl Draw {
                 };
                 follow(
                     &target,
+                    to.as_ref(),
                     from,
                     (on_link.as_ref(), on_target.as_ref(), ctx.as_ref()),
                     window,
@@ -2415,7 +2460,12 @@ impl Draw {
         let (presses, prepared) = (self.presses.clone(), self.kept.clone());
         let words = words.clone();
         Rc::new(move |lines: &[Bounds<Pixels>]| {
-            let last = lines.len().saturating_sub(1);
+            // The card opens from the link's whole box (every line of a wrapped link), so it
+            // covers none of it; it is drawn once, beside the link's boxes.
+            let layer = card.as_ref().and_then(|(_, drawn)| {
+                let whole = lines.iter().copied().reduce(|a, b| a.union(&b))?;
+                super::link_card::layer(drawn, Some(whole))
+            });
             lines
                 .iter()
                 .enumerate()
@@ -2452,16 +2502,12 @@ impl Draw {
                         acts_at_release(element, &prepared, control, move |window, cx| {
                             press(window, cx)
                         });
-                    if let Some((link, subject, drawn)) = &card {
-                        let at = super::link_card::At {
-                            link: link.clone(),
-                            anchor: part_id(&view, Part::Link(id, line)),
-                        };
+                    if let Some((to, drawn)) = &card {
                         element = super::link_card::hook(
                             element,
-                            at,
-                            line == last,
-                            subject.clone(),
+                            link_id.clone(),
+                            part_id(&view, Part::Link(id, line)),
+                            to.clone(),
                             drawn,
                         );
                     } else if let Some(tip) = &tip {
@@ -2490,6 +2536,7 @@ impl Draw {
                         element.into_any_element()
                     }
                 })
+                .chain(layer)
                 .collect()
         })
     }
@@ -2865,6 +2912,8 @@ enum Part {
     Task(ControlId),
     /// A link's target over one wrapped line of its words.
     Link(ControlId, usize),
+    /// A link as one, over all its lines: the key of its card (`kit::link_card`).
+    Card(ControlId),
     Figure(ControlId),
     Roll(ControlId),
     Typed(ControlId),
@@ -2882,6 +2931,7 @@ fn part_id(view: &Arc<ElementId>, part: Part) -> ElementId {
         Part::Table(block) => format!("table-{block}"),
         Part::Task(id) => format!("task-{id}"),
         Part::Link(id, line) => format!("link-{id}-{line}"),
+        Part::Card(id) => format!("card-{id}"),
         Part::Figure(id) => format!("figure-{id}"),
         Part::Roll(id) => format!("roll-{id}"),
         Part::Typed(id) => format!("typed-{id}"),
@@ -2927,16 +2977,19 @@ struct From<'a> {
     entry: Option<&'a SharedString>,
 }
 
-/// Follow a pressed link: the caller's handler, else the reader's routing.
+/// Follow a pressed link: the caller's handler, else the reader's routing. `to` is where its
+/// host found it goes (its card's value): a note link or a bold name that names one object
+/// sends that to Lookup.
 fn follow(
     target: &LinkTarget,
+    to: Option<&Destination>,
     from: From<'_>,
     (on_link, on_target, ctx): (Option<&OnLink>, Option<&OnTarget>, Option<&StateContext>),
     window: &mut Window,
     cx: &mut App,
 ) {
     // The link is followed: its card goes (`kit::link_card`).
-    super::link_card::pressed(window, cx);
+    super::link_card::followed(window, cx);
     if let Some(on_target) = on_target {
         on_target(target, window, cx);
         return;
@@ -2961,12 +3014,21 @@ fn follow(
         }
         LinkTarget::Note(note) => {
             if let Some(ctx) = ctx {
-                crate::markdown_view::send_note_link(ctx, note.clone(), from.document);
+                match to {
+                    Some(to) => crate::markdown_view::send_destination(ctx, to.clone()),
+                    None => crate::markdown_view::send_note_link(ctx, note.clone(), from.document),
+                }
             }
         }
         LinkTarget::Lookup(words) => {
             if let Some(ctx) = ctx {
-                crate::markdown_view::send_lookup_link(ctx, words.clone(), from.document);
+                // One note opens; any other bold name is a search in Lookup.
+                match to {
+                    Some(to @ Destination::Object { .. }) => {
+                        crate::markdown_view::send_destination(ctx, to.clone())
+                    }
+                    _ => crate::markdown_view::send_lookup_link(ctx, words.clone()),
+                }
             }
         }
         LinkTarget::Roll(link) => {
@@ -3011,20 +3073,23 @@ fn hint(target: &LinkTarget) -> Option<String> {
     }
 }
 
-/// What a link's card shows (`kit::link_card`): the object a press on it opens, found as the
-/// press finds it (`follow`). A web or dice link has none, and a missing link has no target: its
-/// warning mark says it opens nothing.
-fn card_subject(
+/// Where a link goes in the link index, the reader's own routing: a note link by the Obsidian
+/// rule, a bold name by its whole words. Its card shows it and a press sends it (`follow`). A
+/// web or dice link goes to no object, and a missing link has no target: its warning mark says
+/// it opens nothing.
+fn destination(
     target: &LinkTarget,
     from: Option<uuid::Uuid>,
-) -> Option<super::link_card::Subject> {
+    ctx: Option<&StateContext>,
+) -> Option<Destination> {
+    let index = || ctx?.get(crate::requests::LINK_INDEX);
     match target {
-        LinkTarget::Note(words) | LinkTarget::Lookup(words) => {
-            Some(super::link_card::Subject::Written {
-                target: words.clone(),
-                from,
-            })
+        LinkTarget::Note(words) => {
+            #[cfg(test)]
+            RESOLVES.with(|count| count.set(count.get() + 1));
+            Some(index()?.note_link(words, from))
         }
+        LinkTarget::Lookup(words) => Some(index()?.bold_name(words)),
         LinkTarget::Missing(_) | LinkTarget::Url(_) | LinkTarget::Roll(_) => None,
     }
 }

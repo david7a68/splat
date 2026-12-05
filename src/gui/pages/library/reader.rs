@@ -440,7 +440,7 @@ fn entry(
         // A built-in entry's source reads and copies, but takes no typing.
         .read_only(!editable)
         .follow_links(view.entry().map(|entry| entry.id))
-        .on_note_link(follow_note(index, &view, cx))
+        .on_note_link(follow_note(index, cx))
         .on_change(cx.listener(move |root, words: &str, _, cx| {
             if editable {
                 root.app.library.edit_draft(words);
@@ -468,10 +468,21 @@ fn entry(
                 .and_then(|links| links.entry(at))
                 .map(|entry| (entry.id, entry.path.clone()));
             let owner = root.app.library.links().and_then(|links| links.owner(at));
+            // Its card shows the file, when the link index can name it (`Links::has_card`).
+            let to = chosen
+                .as_ref()
+                .filter(|_| {
+                    root.app
+                        .library
+                        .links()
+                        .is_some_and(|links| links.has_card(at))
+                })
+                .and_then(|(id, path)| Some(index.as_ref()?.entry_link(*id, path)));
             line = line.child(
-                kit::link(
+                kit::Link::object(
                     ElementId::Name(format!("library-link-choice-{at}").into()),
                     words.clone(),
+                    to,
                 )
                 .on_click(cx.listener(move |root, _, _, cx| {
                     if let Some((id, path)) = &chosen {
@@ -542,7 +553,7 @@ fn read_body(
             cx.notify();
         },
     );
-    let follow = follow_note(index, view, cx);
+    let follow = follow_note(index, cx);
     // The text is kept by the draft's parse, one for each revision of the draft's words.
     let parsed = view.parsed.clone();
     let name = view.name.clone();
@@ -567,6 +578,7 @@ fn read_body(
     .empty_value_block(false)
     .on_open(move |link, window, cx| open(link, window, cx))
     .on_note(follow)
+    .destinations(library_destination(index, cx))
     .jump_in(&root.pages.library.reader_scroll)
     .lands(root.pages.library.asked.landing())
     .find(&root.pages.library.find);
@@ -585,13 +597,38 @@ fn read_body(
 
 /// A note link pressed in the entry (its reader, or Ctrl+click in its source): the Library opens
 /// the note it names, at its heading.
+/// Where a link in the Library's reader goes, for its card: a note link by the Library's own
+/// rule (`LibraryModel::note_destination`, which its press follows), a bold name by the link
+/// index's, as Lookup opens it.
+fn library_destination(
+    index: &Option<Arc<ContentIndex>>,
+    cx: &mut Context<SplatRoot>,
+) -> impl Fn(
+    &crate::markdown_view::LinkTarget,
+    Option<uuid::Uuid>,
+    &gpui::App,
+) -> Option<crate::lookup::card::Destination>
++ 'static {
+    let (index, root) = (index.clone(), cx.entity().downgrade());
+    move |target, _, cx| {
+        let index = index.as_ref()?;
+        match target {
+            crate::markdown_view::LinkTarget::Note(note) => {
+                // The reader draws after the root's render: the root is free to read.
+                let root = root.upgrade()?;
+                Some(root.read(cx).app.library.note_destination(note, index))
+            }
+            crate::markdown_view::LinkTarget::Lookup(words) => Some(index.bold_name(words)),
+            _ => None,
+        }
+    }
+}
+
 fn follow_note(
     index: &Option<Arc<ContentIndex>>,
-    view: &ReaderView,
     cx: &mut Context<SplatRoot>,
 ) -> impl Fn(&str, &mut Window, &mut gpui::App) + 'static {
     let link_index = index.clone();
-    let from = view.entry().map(|entry| entry.id);
     cx.listener(move |root, note: &str, _, cx| {
         // A link to a heading of this note stays in the file on screen: a sync copy of it has
         // its id, and the index may know the copy by it.
@@ -609,11 +646,11 @@ fn follow_note(
         }
         let target = match link_index
             .as_ref()
-            .map(|index| index.resolve_link(note, from))
+            .map(|index| root.app.library.note_destination(note, index))
         {
-            Some(crate::world::Go::Item(at, heading)) => link_index
-                .as_ref()
-                .map(|index| (index.items[at].entry.id, heading)),
+            Some(crate::lookup::card::Destination::Object { id, heading, .. }) => {
+                Some((id, heading))
+            }
             _ => None,
         };
         // The heading is the destination's: only a link that opened its entry jumps to it, and

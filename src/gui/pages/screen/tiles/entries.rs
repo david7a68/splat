@@ -648,7 +648,7 @@ fn follow_named(
             let SplatRoot { app, ctx, .. } = root;
             app.lookup.open_note_link(&note, Some(from), ctx);
         }
-        Named::Bold(words) => root.app.lookup.open_words(&words, Some(from)),
+        Named::Bold(words) => root.app.lookup.open_words(&words),
     }
 }
 

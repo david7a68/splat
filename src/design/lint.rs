@@ -812,6 +812,19 @@ fn undo_by_hand(path: &str, line: &str) -> usize {
     code.matches("icons::UNDO").count()
 }
 
+/// An underline drawn by hand on one line of code (`hand-link`): underlined words that a press
+/// follows are a link, and a link is a `kit::Link` (`Link::object` for one to an object, which
+/// has its card, `kit::link_card`), so no page draws a clickable name with no card, no focus
+/// ring and no Tab stop. The link part is outside the rule; underlined words that are no link
+/// (a run row's act, a status word) are in the allowlist.
+fn hand_link(path: &str, line: &str) -> usize {
+    if !path.starts_with("src/gui/") || path == "src/gui/kit/link.rs" {
+        return 0;
+    }
+    let code = line.split("//").next().unwrap_or("");
+    code.matches(".underline()").count()
+}
+
 /// The selected fill written by hand on one line of code (`selected-fill`). A selected list row
 /// takes its look from the kit (`kit::Row`, `kit::selected_look`: the fill and its mark), so no
 /// page can draw the fill and leave the mark out. The kit's parts are outside the rule; a page's
@@ -1290,6 +1303,10 @@ fn scan(folder: &Path, counts: &mut BTreeMap<String, usize>) {
             if focus > 0 {
                 *counts.entry(format!("{key} page-focus")).or_default() += focus;
             }
+            let links: usize = code.lines().map(|line| hand_link(key, line)).sum();
+            if links > 0 {
+                *counts.entry(format!("{key} hand-link")).or_default() += links;
+            }
             let undo: usize = code.lines().map(|line| undo_by_hand(key, line)).sum();
             if undo > 0 {
                 *counts.entry(format!("{key} undo-by-hand")).or_default() += undo;
@@ -1364,6 +1381,9 @@ fn raw_colours_and_sizes_stay_inside_the_design_system() {
                 "arrow-label" => "Give the control its word: a back control says where it goes",
                 "page-focus" => {
                     "A page draws only its content: the shell's page area holds the keyboard while no control has it, and a page's keys go in `pages::keys`. A field, a list or a menu takes its focus from its kit part. A new focus place inside a page is a decision: raise the file's count with the reason in the PR"
+                }
+                "hand-link" => {
+                    "Draw underlined words a press follows with `kit::Link` (`Link::object` for a link to an object: it has its card). Underlined words that are no link are a decision: raise the file's count with the reason in the PR"
                 }
                 "undo-by-hand" => {
                     "Draw an Undo with `kit::Undo` in its scope (`kit::UndoScope`), or a kept result with `kit::messages`: an Undo built by hand gets no Ctrl+Z and no label"
@@ -1593,6 +1613,15 @@ fn the_lint_finds_what_it_should() {
         ),
     ] {
         assert_eq!(undo_by_hand(path, line), count, "{path}: {line}");
+    }
+    // An underline by hand on a page or a kit part; the link part's own; a comment.
+    for (path, line, count) in [
+        ("src/gui/pages/encounters/list.rs", ".hover(|style| style.underline())", 1),
+        ("src/gui/kit/status.rs", ".when(on, |word| word.underline());", 1),
+        ("src/gui/kit/link.rs", ".underline()", 0),
+        ("src/gui/pages/run/roster.rs", "// words.underline()", 0),
+    ] {
+        assert_eq!(hand_link(path, line), count, "{path}: {line}");
     }
     // A selected fill by hand on a page; the kit's look, another name ending in it, the kit.
     let page = "src/gui/pages/run/roster.rs";

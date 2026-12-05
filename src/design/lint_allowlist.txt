@@ -114,3 +114,7 @@ src/fixtures.rs raw-io-error 16
 # not a selection) and the run dock's panel under the selected participant are no list rows.
 src/gui/pages/party/sheet.rs selected-fill 1
 src/gui/pages/run/dock.rs selected-fill 1
+# Underlined words that are no link (`hand-link`): a run row's act (HP, a condition) acts in
+# place; a status word's underline marks its hover words.
+src/gui/kit/status.rs hand-link 1
+src/gui/pages/run/roster.rs hand-link 1

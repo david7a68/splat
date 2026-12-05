@@ -2317,25 +2317,46 @@ impl Library {
         let Some(index) = index else {
             return false;
         };
+        use crate::lookup::card::Destination;
+        self.link_choices.clear();
+        match self.note_destination(target, index) {
+            Destination::Object { id, path, .. } => self.open_link_to(id, &path, None),
+            Destination::Several { mut ids, .. } => {
+                // Two files of one id and path are no choice: the link opens neither.
+                ids.dedup();
+                if ids.len() > 1 {
+                    self.link_choices = ids;
+                }
+                false
+            }
+            Destination::Nothing { .. } | Destination::Timeline(_) => false,
+        }
+    }
+
+    /// Where a note link in the open note goes, for its press (`follow_link`) and its card: the
+    /// link index's destination, where an object whose id and path two loaded files have is
+    /// those files, which the link cannot choose between.
+    pub fn note_destination(
+        &self,
+        target: &str,
+        index: &crate::lookup::ContentIndex,
+    ) -> crate::lookup::card::Destination {
+        use crate::lookup::card::Destination;
         let from = self
             .open_note()
             .and_then(|note| note.entry.as_ref().map(|entry| entry.id));
-        self.link_choices = match index.resolve_link(target, from) {
-            crate::world::Go::Item(at, _) => vec![index.items[at].entry.id],
-            crate::world::Go::Many(positions) => positions
-                .iter()
-                .map(|&at| index.items[at].entry.id)
-                .collect(),
-            _ => Vec::new(),
+        let to = index.note_link(target, from);
+        let files = match (&to, self.loaded.as_ref()) {
+            (Destination::Object { id, path, .. }, Some(loaded)) => loaded.files_of(*id, path),
+            _ => 0,
         };
-        if self.link_choices.len() == 1
-            && let crate::world::Go::Item(at, _) = index.resolve_link(target, from)
-        {
-            self.link_choices.clear();
-            let entry = &index.items[at].entry;
-            return self.open_link_to(entry.id, &entry.path, None);
+        match to {
+            Destination::Object { id, .. } if files > 1 => Destination::Several {
+                ids: vec![id; files],
+                words: target.to_owned(),
+            },
+            to => to,
         }
-        false
     }
 
     /// The one way a link opens a Library entry (an entry link, a wiki link, a link's choice):

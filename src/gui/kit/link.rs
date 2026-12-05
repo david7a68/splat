@@ -26,8 +26,8 @@ pub struct Link {
     fit: Fit,
     hint: Option<SharedString>,
     name: Option<SharedString>,
-    /// The object the link opens: its card (`kit::link_card`).
-    opens: Option<super::link_card::Subject>,
+    /// Where an object link goes (`Link::object`): its card (`kit::link_card`).
+    opens: Option<super::link_card::Destination>,
     on_click: Option<OnClick>,
     /// The caller's focus handle, the reveal it carries while it takes the keyboard, and its
     /// harness name while it shows the ring (`keyboard`).
@@ -95,12 +95,19 @@ impl Link {
         self
     }
 
-    /// A link to a campaign or Library object (`subject`, the object its press opens): resting
-    /// the pointer on it, or the keyboard, shows the object's card (`kit::link_card`), in place
-    /// of `hint`.
-    pub fn opens(mut self, subject: super::link_card::Subject) -> Self {
-        self.opens = Some(subject);
-        self
+    /// A link to a campaign or Library object: `to` is where its press goes, found once by its
+    /// host (`lookup::card`), or `None` when its host has no link index (no campaign is open).
+    /// Resting the pointer on it, or the keyboard, shows the card of `to` (`kit::link_card`); it
+    /// has no `hint`. A link to an act or a web address is a `Link::new`, and has no card.
+    pub fn object(
+        id: impl Into<ElementId>,
+        words: impl Into<SharedString>,
+        to: Option<super::link_card::Destination>,
+    ) -> Self {
+        Self {
+            opens: to,
+            ..Self::new(id, words)
+        }
     }
 
     /// The accessible name, when it says more than the words. The harness finds the link by it
@@ -157,8 +164,8 @@ impl RenderOnce for Link {
             Some((focus, reveal, named)) => {
                 ring = named;
                 if let Some(subject) = self.opens.take() {
-                    let drawn =
-                        super::link_card::prepare(&self.id, &subject, Some(&focus), window, cx);
+                    let keyboard = super::link_card::keyboard_on(&focus, window);
+                    let drawn = super::link_card::prepare(&self.id, &subject, keyboard, window, cx);
                     card = Some((subject, drawn));
                 }
                 link.track_focus(&focus).children(reveal)
@@ -170,8 +177,8 @@ impl RenderOnce for Link {
                         .use_keyed_state(self.id.clone(), cx, |_, cx| cx.focus_handle())
                         .read(cx)
                         .clone();
-                    let drawn =
-                        super::link_card::prepare(&self.id, &subject, Some(&focus), window, cx);
+                    let keyboard = super::link_card::keyboard_on(&focus, window);
+                    let drawn = super::link_card::prepare(&self.id, &subject, keyboard, window, cx);
                     card = Some((subject, drawn));
                     link.track_focus(&focus.tab_stop(true))
                 }
@@ -202,12 +209,10 @@ impl RenderOnce for Link {
             shown
         };
         match card {
-            Some((subject, drawn)) => {
-                let at = super::link_card::At {
-                    link: self.id.clone(),
-                    anchor: self.id.clone(),
-                };
-                link = super::link_card::hook(link, at, true, subject, &drawn);
+            // The link is its own box: the card opens from it.
+            Some((to, drawn)) => {
+                link = super::link_card::hook(link, self.id.clone(), self.id.clone(), to, &drawn)
+                    .children(super::link_card::layer(&drawn, None));
             }
             None => {
                 if let Some(hint) = self.hint {
@@ -216,8 +221,9 @@ impl RenderOnce for Link {
             }
         }
         if let Some(on_click) = self.on_click {
+            // A press by the keyboard follows the link too: its card goes.
             link = link.on_click(move |event, window, cx| {
-                super::link_card::pressed(window, cx);
+                super::link_card::followed(window, cx);
                 on_click(event, window, cx)
             });
         }

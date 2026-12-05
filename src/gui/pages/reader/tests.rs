@@ -2805,7 +2805,7 @@ fn a_request_lives_through_incomplete_frames() {
 }
 
 /// Rest the pointer at `at` (no button held), and settle.
-fn rest_pointer(shell: &mut Shell, at: gpui::Point<gpui::Pixels>) {
+pub(crate) fn rest_pointer(shell: &mut Shell, at: gpui::Point<gpui::Pixels>) {
     shell.update(move |_, window, cx| {
         window.dispatch_event(
             gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
@@ -2820,19 +2820,24 @@ fn rest_pointer(shell: &mut Shell, at: gpui::Point<gpui::Pixels>) {
 }
 
 /// The window's link card (`kit::link_card`).
-fn card_state(shell: &mut Shell) -> kit::link_card::State {
-    shell.update(|_, window, cx| kit::link_card::state(window, cx))
+pub(crate) fn card_state(shell: &mut Shell) -> kit::link_card::State {
+    shell.read(|root| kit::link_card::state(&root.cards))
 }
 
-/// The cards made so far on this thread.
-fn card_builds() -> usize {
-    kit::link_card::BUILDS.with(std::cell::Cell::get)
+/// The cards made, and the note links read in the link index, so far on this thread.
+fn card_builds() -> (usize, usize) {
+    (
+        kit::link_card::BUILDS.with(std::cell::Cell::get),
+        kit::markdown::RESOLVES.with(std::cell::Cell::get),
+    )
 }
 
 /// A link's card: it waits `WAIT` after the pointer rests on the link or the keyboard comes to
 /// it, and reads nothing before; it is made once per show; it opens under the link (above it at
-/// the window's bottom edge, inside the window at its right edge) and never over the link; and
-/// Escape, the pointer leaving, a press and the keyboard moving on hide it.
+/// the window's bottom edge, inside the window at its right edge) and never over the link, nor
+/// over any line of a wrapped link; it takes no press; and Escape (first of the window's Escapes:
+/// over an open Lookup and an open find bar), the pointer leaving, a press of any button and the
+/// keyboard moving on hide it.
 #[test]
 fn a_link_card_waits_shows_beside_its_link_and_hides() {
     use kit::link_card::{State, WAIT};
@@ -2841,22 +2846,37 @@ fn a_link_card_waits_shows_beside_its_link_and_hides() {
     with_index(&mut shell);
     const SOURCE: &str =
         "[[Verori|The home country]] lies past the river.\n\n[[Verori|The far road]] runs north.";
-    show_scrolled(&mut shell, f32::from(READER_MEASURE), |column| {
-        kit::markdown("card-note", SOURCE)
-            .jump_in(column)
+    let find = kit::FindHandle::default();
+    let bar = find.clone();
+    show_scrolled(&mut shell, f32::from(READER_MEASURE), move |column| {
+        div()
+            .relative()
+            .child(bar.region())
+            .child(kit::FindBar::new("card-find", &bar))
+            .child(
+                kit::markdown("card-note", SOURCE)
+                    .jump_in(column)
+                    .find(&bar),
+            )
             .into_any_element()
     });
+    // Lookup is open: Escape that hides a card leaves it open.
+    shell.update(|root, _, cx| {
+        root.app.lookup.open = true;
+        cx.notify();
+    });
+    shell.settle();
     let link = shell.bounds("The home country").expect("the link");
     let away = gpui::point(px(900.0), px(1000.0));
-    // The pointer rests on the link: nothing is read or made before the wait ends.
-    let builds = card_builds();
+    // The pointer rests on the link: nothing is read in the index or made before the wait ends.
+    let (builds, resolves) = card_builds();
     rest_pointer(&mut shell, link.center());
     assert!(matches!(card_state(&mut shell), State::Waiting { .. }));
     shell.wait(WAIT - std::time::Duration::from_millis(100));
     assert_eq!(
         card_builds(),
-        builds,
-        "no card is made before the wait ends"
+        (builds, resolves),
+        "no card is made and no link read before the wait ends"
     );
     assert!(
         shell.bounds("Link card").is_none(),
@@ -2864,7 +2884,11 @@ fn a_link_card_waits_shows_beside_its_link_and_hides() {
     );
     shell.wait(std::time::Duration::from_millis(150));
     let card = shell.bounds("Link card").expect("the card after the wait");
-    assert_eq!(card_builds(), builds + 1, "one card made for one show");
+    assert_eq!(
+        card_builds(),
+        (builds + 1, resolves),
+        "one card made for one show, and no link read again"
+    );
     assert!(
         card.top() >= link.bottom() && !card.intersects(&link),
         "the card opens under its link, clear of it: {card:?} {link:?}"
@@ -2874,11 +2898,18 @@ fn a_link_card_waits_shows_beside_its_link_and_hides() {
         shell.update(|_, _, cx| cx.notify());
     }
     shell.settle();
-    assert_eq!(card_builds(), builds + 1, "a quiet frame makes no card");
-    // Escape hides it, and Lookup stays as it was; it stays hidden while the pointer stays.
+    assert_eq!(
+        card_builds(),
+        (builds + 1, resolves),
+        "a quiet frame makes no card"
+    );
+    // Escape hides it, and Lookup stays open; it stays hidden while the pointer stays.
     shell.press("escape");
     assert!(shell.bounds("Link card").is_none(), "Escape hides the card");
-    assert!(!shell.read(|root| root.app.lookup.open));
+    assert!(
+        shell.read(|root| root.app.lookup.open),
+        "the card took the Escape, not Lookup"
+    );
     shell.wait(WAIT * 2);
     assert!(
         shell.bounds("Link card").is_none(),
@@ -2895,7 +2926,37 @@ fn a_link_card_waits_shows_beside_its_link_and_hides() {
         shell.bounds("Link card").is_none(),
         "a short rest shows no card"
     );
-    assert_eq!(card_builds(), builds + 1, "a short rest makes no card");
+    assert_eq!(card_builds().0, builds + 1, "a short rest makes no card");
+    // A right press anywhere hides a card.
+    rest_pointer(&mut shell, link.center());
+    shell.wait(WAIT + std::time::Duration::from_millis(50));
+    assert!(shell.bounds("Link card").is_some());
+    shell.button_at(away, gpui::MouseButton::Right, gpui::Modifiers::default());
+    assert!(
+        shell.bounds("Link card").is_none(),
+        "a right press hides the card"
+    );
+    rest_pointer(&mut shell, away);
+    // With the find bar's field on the keyboard, Escape hides the card first; the next closes
+    // the bar.
+    shell.update(|_, window, cx| find.open(window, cx));
+    shell.settle();
+    assert!(shell.update(|_, window, _| kit::find::bar_has_keyboard(window)));
+    // The bar takes its row: the link moves down.
+    let found = shell
+        .bounds("The home country")
+        .expect("the link under the bar");
+    rest_pointer(&mut shell, found.center());
+    shell.wait(WAIT + std::time::Duration::from_millis(50));
+    assert!(shell.bounds("Link card").is_some(), "the card over a find");
+    shell.press("escape");
+    assert!(
+        shell.bounds("Link card").is_none() && find.is_open(),
+        "Escape hides the card first: the find bar stays open"
+    );
+    shell.press("escape");
+    assert!(!find.is_open(), "the next Escape is the find bar's");
+    rest_pointer(&mut shell, away);
     // A shown card goes when the pointer leaves.
     rest_pointer(&mut shell, link.center());
     shell.wait(WAIT + std::time::Duration::from_millis(50));
@@ -2952,6 +3013,64 @@ fn a_link_card_waits_shows_beside_its_link_and_hides() {
     );
     shell.press("escape");
     rest_pointer(&mut shell, away);
+    // A link that wraps, in a narrow reader: the card opens clear of every line of it, and
+    // the pointer moving from its first line to its second keeps one card.
+    // Under it, a link the card covers: a press through the card reaches it.
+    const WRAPPED: &str =
+        "[[Verori|the old home country of the river folk]] lies far.\n\n[[Verori|Below]]";
+    let followed = Rc::new(std::cell::Cell::new(0));
+    let count = followed.clone();
+    show_scrolled(&mut shell, 160.0, move |column| {
+        let count = count.clone();
+        kit::markdown("card-wrapped", WRAPPED)
+            .jump_in(column)
+            .on_note(move |_, _, _| count.set(count.get() + 1))
+            .into_any_element()
+    });
+    let first = shell
+        .bounds("the old home country of the river folk")
+        .expect("the wrapped link's first line");
+    let second = gpui::point(first.left() + px(4.0), first.bottom() + px(6.0));
+    rest_pointer(&mut shell, first.center());
+    shell.wait(WAIT / 2);
+    rest_pointer(&mut shell, second);
+    let state = card_state(&mut shell);
+    assert!(
+        matches!(state, State::Waiting { .. }),
+        "the second line is the same link: its wait goes on: {state:?} {first:?} {second:?} {:?}",
+        shell
+            .texts()
+            .into_iter()
+            .filter(|(t, _)| t.contains("river") || t.contains("Below"))
+            .collect::<Vec<_>>()
+    );
+    shell.wait(WAIT / 2 + std::time::Duration::from_millis(50));
+    let card = shell.bounds("Link card").expect("the wrapped link's card");
+    let lines =
+        gpui::Bounds::from_corners(first.origin, gpui::point(first.right(), second.y + px(4.0)));
+    assert!(
+        !card.intersects(&first) && !card.contains(&second) && !card.intersects(&lines),
+        "the card is clear of both lines: {card:?} {first:?} {second:?}"
+    );
+    // A press through the card's box lands on the link under it, not on the card.
+    // The link's own box (the paragraph's, of the same words, is wider).
+    let below = kit::probe::find_all("Below")
+        .into_iter()
+        .min_by(|a, b| f32::from(a.size.width).total_cmp(&f32::from(b.size.width)))
+        .expect("the link under the card");
+    assert!(
+        card.intersects(&below),
+        "the card covers the link under it: {card:?} {below:?}"
+    );
+    let under = card.intersect(&below).center();
+    shell.click_at(under);
+    assert_eq!(
+        followed.get(),
+        1,
+        "the press went through the card to the link"
+    );
+    assert!(shell.bounds("Link card").is_none(), "and the card went");
+    rest_pointer(&mut shell, away);
     // At the window's bottom right corner the card opens above its link, inside the window.
     let preview: super::Preview = Rc::new(|_, _, _| {
         div()
@@ -2998,7 +3117,7 @@ fn a_link_card_waits_shows_beside_its_link_and_hides() {
 #[test]
 fn a_link_card_names_what_its_press_opens() {
     use crate::lookup::card::{Card, LINK_MANY, LINK_MISSING};
-    use kit::link_card::{State, Subject, WAIT};
+    use kit::link_card::{State, WAIT};
     let mut shell = Shell::with_size(
         "link-card-kinds",
         Seed::World,
@@ -3047,15 +3166,20 @@ fn a_link_card_names_what_its_press_opens() {
     );
     // A row's link to a name no note has (a plan's scene link) is a link all the same: its card
     // says it opens nothing.
-    show_scrolled(&mut shell, f32::from(READER_MEASURE), |column| {
+    let nowhere = shell.read(|root| {
+        root.app
+            .lookup
+            .index()
+            .map(|index| crate::sessions::note_link_destination(&index, "Nowhere Hall"))
+    });
+    show_scrolled(&mut shell, f32::from(READER_MEASURE), move |column| {
         div()
             .child(kit::markdown("card-kinds", SOURCE).jump_in(column))
-            .child(
-                kit::Link::new("card-missing", "Nowhere Hall").opens(Subject::Written {
-                    target: "Nowhere Hall".to_owned(),
-                    from: None,
-                }),
-            )
+            .child(kit::Link::object(
+                "card-missing",
+                "Nowhere Hall",
+                nowhere.clone(),
+            ))
             .into_any_element()
     });
     let shown = |shell: &mut Shell, words: &str| -> Card {
@@ -3077,11 +3201,24 @@ fn a_link_card_names_what_its_press_opens() {
     };
     let drawn =
         |shell: &mut Shell, words: &str| shell.texts().iter().any(|(text, _)| text == words);
-    for (words, kind, facts) in [
+    // A link to two notes, pressed while Lookup shows no entry: Lookup opens with the choice.
+    assert_eq!(shell.read(crate::gui::pages::lookup::reading), None);
+    shell.click("Twin Ford");
+    assert!(
+        drawn(&mut shell, &format!("{LINK_MANY} Choose one.")),
+        "Lookup offers the choice with no entry open"
+    );
+    for path in ["Places/North/Twin Ford.md", "Places/South/Twin Ford.md"] {
+        assert!(drawn(&mut shell, path), "the choice {path:?}");
+    }
+    shell.press("escape");
+    rest_pointer(&mut shell, gpui::point(px(1800.0), px(1000.0)));
+    for (words, kind, facts, line) in [
         (
             "Glass Heron",
             "Creature",
             &["CR: 2", "AC: 14", "HP: 27", "Speed: 20 ft., fly 60 ft."][..],
+            "It wades in still pools.",
         ),
         (
             "Ember Thread",
@@ -3094,13 +3231,15 @@ fn a_link_card_names_what_its_press_opens() {
                 "Duration: up to 1 minute",
                 "Concentration: Yes",
             ][..],
+            "A line of light ties two foes.",
         ),
         (
             "Lantern of Quiet",
             "Magic item",
             &["Kind: Wondrous Item", "Rarity: Rare"][..],
+            "Its light makes no sound.",
         ),
-        ("Verori", "", &[][..]),
+        ("Verori", "", &[][..], ""),
     ] {
         let card = shown(&mut shell, words);
         let Card::Object(object) = &card else {
@@ -3116,18 +3255,25 @@ fn a_link_card_names_what_its_press_opens() {
             .map(|(label, value)| kit::fact::words(label, [value.as_str()]))
             .collect();
         assert_eq!(said, facts, "{words:?}: its facts");
+        if !line.is_empty() {
+            assert_eq!(object.line, line, "{words:?}: its first line");
+        }
         // Drawn while it shows.
         let link = shell.bounds(words).unwrap();
         rest_pointer(&mut shell, link.center());
         shell.wait(WAIT + std::time::Duration::from_millis(50));
-        for fact in facts {
+        for fact in facts
+            .iter()
+            .chain([&line].into_iter().filter(|line| !line.is_empty()))
+        {
             assert!(drawn(&mut shell, fact), "{words:?}: {fact:?} is drawn");
         }
         // The press opens the object the card named.
         shell.click(words);
         let opened = shell.read(|root| {
             let id = crate::gui::pages::lookup::reading(root)?;
-            root.app.lookup.index()?.card(&Subject::Entry(id))
+            let index = root.app.lookup.index()?;
+            index.card(&index.destination_of(id)?)
         });
         assert_eq!(
             opened,

@@ -1317,6 +1317,11 @@ impl Splat {
             self.notes_give_way();
             self.lookup.open_note_link(&target, from, ctx);
         }
+        if let Some(to) = markdown_view::take_destination(ctx) {
+            self.notes_give_way();
+            self.lookup.open_destination(&to);
+            ctx.request_repaint();
+        }
         if let Some((package, entry)) = ctx.take(requests::USE_PACKAGE_ENTRY)
             && let Some(campaign) = self.campaigns.active_campaign()
             && let Some(module) = self
@@ -1366,9 +1371,8 @@ impl Splat {
             self.lookup.refresh();
         }
         if let Some(words) = markdown_view::take_lookup_link(ctx) {
-            let from = ctx.take(requests::CLICKED_READER_DOCUMENT).flatten();
             self.notes_give_way();
-            self.lookup.open_words(&words, from);
+            self.lookup.open_words(&words);
         }
         if let Some(id) = self.library.peek.take() {
             self.notes_give_way();

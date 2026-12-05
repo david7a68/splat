@@ -12,6 +12,21 @@ const CLICKED_NOTE: Slot<String> = Slot::new("markdown_clicked_note");
 /// A pressed bold reference, for Lookup.
 const CLICKED_LOOKUP: Slot<String> = Slot::new("markdown_clicked_lookup");
 
+/// Where a pressed link goes, as its host found it once (`lookup::card::Destination`), for
+/// Lookup to open: the value the link's card shows.
+const CLICKED_DESTINATION: Slot<crate::lookup::card::Destination> =
+    Slot::new("markdown_clicked_destination");
+
+/// Give Lookup where a pressed link goes ([`take_destination`]).
+pub fn send_destination(ctx: &StateContext, to: crate::lookup::card::Destination) {
+    ctx.set(CLICKED_DESTINATION, to);
+}
+
+/// Where the link the DM pressed goes, for Lookup.
+pub fn take_destination(ctx: &StateContext) -> Option<crate::lookup::card::Destination> {
+    ctx.take(CLICKED_DESTINATION)
+}
+
 /// The note link the DM pressed, for whoever just drew this Markdown.
 pub fn take_note_link(ctx: &StateContext) -> Option<String> {
     ctx.take(CLICKED_NOTE)
@@ -23,8 +38,7 @@ pub fn take_lookup_link(ctx: &StateContext) -> Option<String> {
 }
 
 /// Give a pressed bold reference to Lookup, as a press in the Reader does ([`take_lookup_link`]).
-pub fn send_lookup_link(ctx: &StateContext, words: String, from: Option<uuid::Uuid>) {
-    ctx.set(crate::requests::CLICKED_READER_DOCUMENT, from);
+pub fn send_lookup_link(ctx: &StateContext, words: String) {
     ctx.set(CLICKED_LOOKUP, words);
 }
 
