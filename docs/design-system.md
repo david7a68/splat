@@ -4348,7 +4348,13 @@ in the sheet's footer, below the sheet's scroll area, with its close icon, so th
 next read move no field. The sync panel's help keeps the reader measure. Sheet pages use Small tabs on one line, with later pages in More.
 
 Local-edit notices measure the full message inset, including its bar, icon and gaps. The Party header owns Connect to refresh, except while a signed-out local-edit notice shows: then the notice's secondary `Connect D&D Beyond`, before Show file, is the one way to connect, and the header shows only the state (`Not connected · Fetched 3 h ago`). One action has one control and one name on a screen. Signed-out notices say replacement keeps the DM’s version as a copy. Local-edit warnings name the character and say replacement keeps a copy. Keep each notice within `LIST_MEASURE`. Actions follow its text after an `L` gap, or wrap below, aligned with the text. The affected row says Local edits; replacement names the character, offers Show file for the kept
-version and Dismiss. Empty Party has one Connect D&D Beyond action. An offline Party now line offers Connect
+version and Dismiss. A campaign with no D&D Beyond link and no party says `This campaign has no party yet`, with
+`Add a character` (primary) and one Connect D&D Beyond (or Link this campaign) link after it. The
+header's quiet `Add a character` shows on every Party page. A member made by hand opens a form beside
+the list (`New character` or its name, `Made by hand`), with the save row of [The save row](#the-save-row):
+its reason on a line of its own under the row, `Ctrl+S` for Save, and the campaign switch locked
+while the form has changes. Its row in the list has no portrait and says `Guest` for a guest. A note in
+`Characters` that Splat cannot read is named under the page, with its file, and stops only itself. An offline Party now line offers Connect
 to sync; first-sheet-read help keeps Settings inside its Small sentence. Spell levels have counts without an
 extra Spells heading; cantrips omit Prepared and use one-line rows. Coins sit below Equipment & coins. Party
 and encounter rosters use the run's Bloodied heart, word and colour. Closed Technical details uses plain words

@@ -58,30 +58,36 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
         .min_h(Density::Scan.control())
         .child({
             let status = state.status();
-            kit::target(
+            div().flex_none().whitespace_nowrap().child(kit::target(
                 kit::status(&kit::Status::of(&status)).relative(),
                 format!("Save row: {}", status.word),
-            )
+            ))
         });
     if state.discard_shown() {
         row = row.child(kit::Button::quiet("party-hand-discard", "Discard").on_click(discard));
     } else if state.cancel_shown() {
         row = row.child(kit::Button::quiet("party-hand-cancel", "Cancel").on_click(discard));
     }
-    let reason = state
-        .row_reason()
-        .map(|reason| kit::text(Type::Small, c.muted, reason.to_owned()));
-    let row = row.children(reason).child(div().flex_1()).child(save);
+    // The reason has a line of its own under the row, which keeps its room in every state, so
+    // the first edit moves nothing and the pane's narrow width never squeezes the row.
+    let reason = div().min_h(px(18.0)).children(
+        state
+            .row_reason()
+            .map(|reason| kit::text(Type::Small, c.muted, reason.to_owned())),
+    );
+    let row = row.child(div().flex_1()).child(save);
     let text = |field: Field, caption: &'static str, width: Option<gpui::Pixels>| {
         let mut input = kit::TextField::new(
             ElementId::Name(format!("party-hand-{caption}:{key}").into()),
             draft.form.value(field).to_owned(),
         )
         .name(caption)
-        .on_change(cx.listener(move |root: &mut SplatRoot, words: &str, _, cx| {
-            root.app.party.by_hand.edit(field, words);
-            cx.notify();
-        }));
+        .on_change(
+            cx.listener(move |root: &mut SplatRoot, words: &str, _, cx| {
+                root.app.party.by_hand.edit(field, words);
+                cx.notify();
+            }),
+        );
         if let Some(width) = width {
             input = input.width(width);
         }
@@ -97,7 +103,12 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
         .child(
             line()
                 .child(text(Field::Level, "Level", Some(number)))
-                .child(div().flex_1().min_w(px(160.0)).child(text(Field::Class, "Class", None))),
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(160.0))
+                        .child(text(Field::Class, "Class", None)),
+                ),
         )
         .child(
             line()
@@ -109,7 +120,11 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
             line()
                 .child(text(Field::Perception, "Passive Perception", Some(number)))
                 .child(text(Field::Insight, "Passive Insight", Some(number)))
-                .child(text(Field::Investigation, "Passive Investigation", Some(number))),
+                .child(text(
+                    Field::Investigation,
+                    "Passive Investigation",
+                    Some(number),
+                )),
         )
         .child(
             div()
@@ -133,7 +148,8 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
         .flex_col()
         .gap(XS)
         .child(heading)
-        .child(row);
+        .child(row)
+        .child(reason);
     if let Some(error) = &draft.error {
         column = column.child(kit::Message::new(kit::Tone::Error, error.clone()));
     }
@@ -142,7 +158,12 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
             .child(
                 div().flex_1().min_h_0().child(kit::scroll_column(
                     ElementId::Name(format!("party-hand-scroll:{key}").into()),
-                    div().flex().flex_col().pt(S).max_w(theme::LIST_MEASURE).child(fields),
+                    div()
+                        .flex()
+                        .flex_col()
+                        .pt(S)
+                        .max_w(theme::LIST_MEASURE)
+                        .child(fields),
                 )),
             )
             .size_full()

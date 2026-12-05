@@ -181,12 +181,11 @@ fn body(
     }
     let hand = hand_members || hand_open;
     if !linked && !hand {
-        let add = button("party-empty-add", "Add a character").on_click(cx.listener(
-            |root, _, _, cx| {
+        let add =
+            button("party-empty-add", "Add a character").on_click(cx.listener(|root, _, _, cx| {
                 root.app.party.by_hand.add();
                 cx.notify();
-            },
-        ));
+            }));
         let other = if !connected {
             Link::new("party-connect", "Connect D&D Beyond").on_click(cx.listener(
                 |root, _, _, cx| {
@@ -195,12 +194,10 @@ fn body(
                 },
             ))
         } else {
-            Link::new("party-link", "Link this campaign").on_click(cx.listener(
-                |root, _, _, cx| {
-                    root.app.party_page.wants_link_page = true;
-                    cx.notify();
-                },
-            ))
+            Link::new("party-link", "Link this campaign").on_click(cx.listener(|root, _, _, cx| {
+                root.app.party_page.wants_link_page = true;
+                cx.notify();
+            }))
         };
         let actions = div()
             .flex()

@@ -601,8 +601,10 @@ impl ByHand {
         }
     }
 
-    /// Put the form back to what was saved; a new member's form closes.
+    /// Put the form back to what the note holds now (read again, so a change from another
+    /// program shows); a new member's form closes.
     pub fn discard(&mut self) {
+        self.reload();
         match self.form.as_ref().and_then(|draft| draft.of.clone()) {
             Some((id, ..)) => self.select(id),
             None => self.form = None,
@@ -653,6 +655,10 @@ impl ByHand {
 
 #[cfg(test)]
 mod tests {
+    #![allow(
+        clippy::disallowed_methods,
+        reason = "a test writes its fixtures and outside changes in a temporary folder"
+    )]
     use super::*;
 
     fn form(name: &str, level: &str) -> Form {
@@ -696,7 +702,15 @@ mod tests {
                 made.perception,
                 made.investigation
             ),
-            (Some(3), "Rogue", Some(14), Some(21), Some(3), Some(13), None)
+            (
+                Some(3),
+                "Rogue",
+                Some(14),
+                Some(21),
+                Some(3),
+                Some(13),
+                None
+            )
         );
         assert_eq!(Form::of(&entry), form("Mira Vey", "3"));
         // The same note elsewhere in the campaign is not a member: the Party page reads only
@@ -718,18 +732,12 @@ mod tests {
         let entry = Entry::parse(&path, &after).unwrap();
         assert_eq!(facts(&entry).level, Some(4));
         assert_eq!(facts(&entry).perception, None);
-        assert_eq!(
-            source(&entry, None),
-            Some(Source::ByHand { guest: false })
-        );
+        assert_eq!(source(&entry, None), Some(Source::ByHand { guest: false }));
     }
 
     #[test]
     fn the_form_names_its_first_wrong_value() {
-        assert_eq!(
-            form("", "3").problem().as_deref(),
-            Some("Enter a name.")
-        );
+        assert_eq!(form("", "3").problem().as_deref(), Some("Enter a name."));
         assert_eq!(
             form("A", "21").problem().as_deref(),
             Some("Level must be a whole number from 1 to 20.")
@@ -758,22 +766,30 @@ mod tests {
         std::fs::write(folder.join("Ana.md"), &good).unwrap();
         std::fs::write(folder.join("Bex.md"), &copied).unwrap();
         std::fs::write(folder.join("Bex (conflict).md"), &copied).unwrap();
-        let broken = good
-            .replace("level: 2", "level: two")
-            .replace(&Entry::parse("a.md", &good).unwrap().id.to_string(), &Uuid::new_v4().to_string());
+        let broken = good.replace("level: 2", "level: two").replace(
+            &Entry::parse("a.md", &good).unwrap().id.to_string(),
+            &Uuid::new_v4().to_string(),
+        );
         assert_ne!(broken, good, "the fixture breaks the level");
         std::fs::write(folder.join("Cal.md"), broken).unwrap();
         std::fs::write(folder.join("Notes.md"), "Not a character.\n").unwrap();
         let read = read(root.path());
         assert_eq!(
-            read.members.iter().map(|m| m.facts.name.as_str()).collect::<Vec<_>>(),
+            read.members
+                .iter()
+                .map(|m| m.facts.name.as_str())
+                .collect::<Vec<_>>(),
             ["Ana"]
         );
         let mut faults: Vec<_> = read.faults.iter().map(|f| f.path.as_str()).collect();
         faults.sort();
         assert_eq!(
             faults,
-            ["Characters/Bex (conflict).md", "Characters/Bex.md", "Characters/Cal.md"]
+            [
+                "Characters/Bex (conflict).md",
+                "Characters/Bex.md",
+                "Characters/Cal.md"
+            ]
         );
     }
 
@@ -799,7 +815,10 @@ mod tests {
         assert_eq!(party.selected, Some(id));
         party.edit(Field::Level, "3");
         let file = root.path().join("Characters/Ana.md");
-        let outside = format!("{}\nWords from another program.\n", std::fs::read_to_string(&file).unwrap());
+        let outside = format!(
+            "{}\nWords from another program.\n",
+            std::fs::read_to_string(&file).unwrap()
+        );
         std::fs::write(&file, &outside).unwrap();
         party.save();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), outside);

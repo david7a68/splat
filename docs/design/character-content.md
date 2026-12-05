@@ -84,6 +84,26 @@ weapon actions: casting costs and effects come from their separate spell rules.
 checks its shape, local keys, stat/resource references and positive levels.
 Normal reference validation resolves all spell and inventory dependencies.
 
+## Party members made by hand
+
+A DM who does not use D&D Beyond makes a party member on the Party page (`Add a character`).
+Its note is a creature in the campaign's `Characters` folder, beside the linked copies'
+`Characters/D&D Beyond`, with the fields a linked copy has where they apply:
+`splat_character` (`level`, and the class as one `classes` row; the sheet's other parts empty),
+`splat_stats` (`armor_class`, `max_hp`, `initiative`, `passive_perception`, `passive_insight`,
+`passive_investigation`, each `{value: N}`), an empty `splat_creature`, and
+`splat_party: {guest: bool}`. It has no `splat_external`. Its data block says `Splat data (edit in
+Splat)`. Its id follows the rules of any note, so a sync conflict's second copy is two notes with
+one id: the Party page names both files, and neither is a member until the DM keeps one. A note
+there that does not read is named and stops only itself.
+
+`splat_party::members::source` is the one test of "is this note a party member, and where is it
+from" (linked or by hand); readers of the party take `members::Facts`. Only what needs D&D Beyond
+(sync, Refresh) matches on the source. The Party page reads only the `Characters` folder, so a
+by-hand note moved elsewhere is not a member anywhere.
+
+This is a new note form; no campaign needs converting.
+
 ## Inventory and dependencies
 
 One marked Markdown inventory table is authoritative for starting placements.

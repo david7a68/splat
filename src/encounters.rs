@@ -7854,7 +7854,12 @@ mod tests {
             .collect();
         assert_eq!(party, [ana, bex]);
         assert_eq!(
-            snapshot.scale.weigh(&[], [Some(250)]).rating.unwrap().budgets,
+            snapshot
+                .scale
+                .weigh(&[], [Some(250)])
+                .rating
+                .unwrap()
+                .budgets,
             [300, 450, 800]
         );
         let mut editor = Encounters {
@@ -7864,14 +7869,24 @@ mod tests {
         };
         editor.start_new_draft();
         let draft = editor.draft.as_mut().unwrap();
-        assert_eq!(draft.setup.roster.len(), 2, "a new fight starts with the party");
+        assert_eq!(
+            draft.setup.roster.len(),
+            2,
+            "a new fight starts with the party"
+        );
         draft.add(monster, false);
         draft.name = "Ambush".into();
         draft.save(&campaign, &[]).unwrap();
         let run = editor.start_run(&campaign, &[]).unwrap();
         let ana = &run.state.participants[0];
         assert_eq!(
-            (ana.name.as_str(), ana.max_hp, ana.hp, ana.armor_class, ana.initiative_bonus),
+            (
+                ana.name.as_str(),
+                ana.max_hp,
+                ana.hp,
+                ana.armor_class,
+                ana.initiative_bonus
+            ),
             ("Ana", Some(28), Some(28), Some(16), Some(2))
         );
     }

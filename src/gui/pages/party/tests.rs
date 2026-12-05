@@ -121,6 +121,141 @@ fn not_linked_leads_to_link_page() {
     assert_eq!(shell.read(|root| root.app.page), Page::Settings);
 }
 
+/// T7: a campaign with no D&D Beyond link has a party made by hand. `Add a character` opens a
+/// form; Ctrl+S writes the note, and the member is in the list and the party's glances. An edit
+/// whose file changed outside Splat keeps the outside words and the DM's values, with the
+/// reason. A wrong note in the folder is named and stops only itself.
+#[test]
+fn a_party_made_by_hand() {
+    let mut shell = Shell::new("party-by-hand", Seed::Campaign);
+    shell.update(|root, _, _| {
+        let _ = root.app.campaigns.link(None);
+    });
+    shell.click("Party");
+    shell.settle();
+    shell.capture("party__12-no-party-yet__1200x800");
+    shell.click("id:party-empty-add");
+    let type_in = |shell: &mut Shell, field: &str, words: &str| {
+        shell.click(field);
+        shell.press("ctrl-a");
+        shell.type_text(words);
+    };
+    for (field, words) in [
+        ("Name", "Ana Brightwater"),
+        ("Level", "3"),
+        ("Class", "Fighter"),
+        ("Armor class", "16"),
+        ("Hit points", "28"),
+        ("Initiative", "+2"),
+        ("Passive Perception", "13"),
+    ] {
+        type_in(&mut shell, field, words);
+    }
+    shell.click("Guest");
+    shell.capture("party__13-new-character__1200x800");
+    shell.press("ctrl-s");
+    let root = shell.read(|root| root.app.campaigns.active_campaign().unwrap().path);
+    let file = root.join("Characters/Ana Brightwater.md");
+    assert!(file.exists(), "Ctrl+S writes the note");
+    let (glances, order, error) = shell.read(|root| {
+        let party = &root.app.party;
+        (
+            party
+                .glances(&Default::default())
+                .into_iter()
+                .map(|g| (g.name, g.ac, g.max_hp, g.hp, g.perception))
+                .collect::<Vec<_>>(),
+            party.order(),
+            party
+                .by_hand
+                .form
+                .as_ref()
+                .and_then(|draft| draft.error.clone()),
+        )
+    });
+    assert_eq!(error, None);
+    assert_eq!(
+        glances,
+        [(
+            "Ana Brightwater".to_owned(),
+            Some(16),
+            Some(28),
+            Some(28),
+            Some(13)
+        )]
+    );
+    assert_eq!(order.len(), 1);
+    assert!(
+        crate::gui::kit::probe::names()
+            .iter()
+            .any(|name| name.starts_with("Ana Brightwater · Guest · Fighter · Level 3")),
+        "the list's row"
+    );
+    shell.capture("party__14-character-saved__1200x800");
+
+    // An edit, then an outside change of the file: Save keeps the outside words.
+    type_in(&mut shell, "Level", "4");
+    let outside = format!(
+        "{}\nWords from another program.\n",
+        std::fs::read_to_string(&file).unwrap()
+    );
+    // Not yet read by the app: Save meets it.
+    splat_campaign::file_batch::outside::write(&file, outside.as_bytes()).unwrap();
+    shell.press("ctrl-s");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), outside);
+    let (error, level) = shell.read(|root| {
+        let draft = root.app.party.by_hand.form.as_ref().unwrap();
+        (draft.error.clone(), draft.form.level.clone())
+    });
+    assert!(error.is_some(), "Save says why");
+    assert_eq!(level, "4", "the DM's value stays");
+    shell.capture("party__15-changed-on-disk__1200x800");
+
+    // Discard reads the folder again. Then a note whose level is mistyped lands (a sync, found
+    // at the app's check of its files): it is named, and Ana stays.
+    shell.click("Discard");
+    shell.synced_change_of(
+        "Characters/Broken.md",
+        b"---\nsplat_schema: 2\nsplat_id: 0b6c2c58-8f3e-4d0e-9a51-6c6f1b9c0a11\nsplat_kind: creature\nsplat_name: Broken\nsplat_party: {guest: false}\nsplat_creature: {}\nsplat_character: {level: three, species: '', classes: [], checks: [], senses: [], defenses: {}, casting: {}, attacks: {}, features: {}, spells: {}}\n---\n",
+        |root| !root.app.party.by_hand.faults().is_empty(),
+    );
+    let (members, faults) = shell.read(|root| {
+        let by_hand = &root.app.party.by_hand;
+        (
+            by_hand
+                .members()
+                .iter()
+                .map(|m| m.facts.name.clone())
+                .collect::<Vec<_>>(),
+            by_hand
+                .faults()
+                .iter()
+                .map(|f| f.path.clone())
+                .collect::<Vec<_>>(),
+        )
+    });
+    assert_eq!(members, ["Ana Brightwater"]);
+    // Discard shows what the file holds now: the outside words stay, and the level is 3.
+    let level = shell.read(|root| {
+        let draft = root.app.party.by_hand.form.as_ref().unwrap();
+        (
+            draft.form.level.clone(),
+            draft.of.as_ref().unwrap().2.clone(),
+        )
+    });
+    assert_eq!(level.0, "3");
+    assert!(level.1.contains("Words from another program."));
+    assert_eq!(faults, ["Characters/Broken.md"]);
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(words, _)| words.starts_with("Characters/Broken.md: ")),
+        "the page names the file"
+    );
+    shell.capture("party__16-wrong-note__1200x800");
+}
+
 /// The selected member's sheet is read, and a signed-in Party page's sync has started.
 fn sheet_ready(root: &crate::gui::SplatRoot) -> bool {
     let party = &root.app.party;

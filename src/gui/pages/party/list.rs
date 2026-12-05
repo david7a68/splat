@@ -94,8 +94,7 @@ pub(super) fn list(root: &mut SplatRoot, width: Pixels, cx: &mut Context<SplatRo
                 .or_else(|| record.map(|r| r.initial.hp)),
             max_hp: record.and_then(|r| r.stat("max_hp")),
             ac: record.and_then(|r| r.stat("armor_class")),
-            temp: from_fights
-                .map_or_else(|| record.map_or(0, |r| r.initial.temporary_hp), |v| v.1),
+            temp: from_fights.map_or_else(|| record.map_or(0, |r| r.initial.temporary_hp), |v| v.1),
             conditions: record.map_or_else(Vec::new, splat_party::party::sheet_conditions),
             local_edits: reader.conflicts.contains_key(&member.id),
             guest: false,
@@ -115,7 +114,11 @@ pub(super) fn list(root: &mut SplatRoot, width: Pixels, cx: &mut Context<SplatRo
             name: facts.name.clone(),
             portrait: None,
             summary: splat_party_page::classes_and_level(&facts.class, facts.level),
-            compare: [known(facts.perception), known(facts.insight), "—".to_owned()],
+            compare: [
+                known(facts.perception),
+                known(facts.insight),
+                "—".to_owned(),
+            ],
             hp: from_fights.map(|(hp, _)| hp).or(facts.max_hp),
             max_hp: facts.max_hp,
             ac: facts.armor_class,
@@ -304,7 +307,11 @@ fn row(data: RowData, wide: bool, cx: &mut Context<SplatRoot>) -> AnyElement {
             root.pages.party.search.clear();
             cx.notify();
         }))
-        .child(kit::portrait(portrait.as_deref(), &member_name, ROW_PORTRAIT))
+        .child(kit::portrait(
+            portrait.as_deref(),
+            &member_name,
+            ROW_PORTRAIT,
+        ))
         .child(
             div()
                 .flex()
