@@ -1637,9 +1637,27 @@ fn ctrl_s_saves_only_the_page_shown() {
     assert!(says(&mut shell), "and the list stays open");
     shell.press("escape");
     assert!(!says(&mut shell), "Escape closed it");
-    // The keyboard is back on the switcher: Enter opens it with its reason.
+    // The keyboard is back on the switcher: Enter opens it with its reason, and the keyboard
+    // goes into the list, though no choice can take it, and stays there through Tab.
     shell.press("enter");
     assert!(says(&mut shell), "a key opens it with its reason");
+    let inside = |shell: &mut Shell| {
+        shell.update(|_, window, cx| crate::gui::kit::menu::keyboard_inside(window, cx))
+    };
+    assert!(inside(&mut shell), "the keyboard is in the open list");
+    for key in ["tab", "shift-tab"] {
+        shell.press(key);
+        assert!(inside(&mut shell), "{key} keeps the keyboard in the list");
+        assert!(says(&mut shell), "{key} leaves the list open");
+    }
+    shell.press("escape");
+    assert!(!says(&mut shell), "Escape closed it");
+    // The keyboard is back on the switcher: Enter opens it again.
+    shell.press("enter");
+    assert!(
+        says(&mut shell),
+        "Escape gave the keyboard back to the switcher"
+    );
     shell.press("escape");
     // A menu over the page: Ctrl+S waits.
     shell.click(&first("id:roster-menu:"));

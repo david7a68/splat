@@ -236,6 +236,23 @@ fn open_layer(id: ElementId, window: &mut Window, cx: &mut App) {
     window.refresh();
 }
 
+/// The one way the open layer takes the keyboard as it opens: to its row (`items`), else to its
+/// frame (`open_from`). Until one of them takes it, `focus_in` stays, so a menu with no row to
+/// take it (every choice blocked) leaves it to the frame and never behind the layer.
+fn give_keyboard(to: &FocusHandle, window: &mut Window, cx: &mut App) {
+    cx.default_global::<OpenPopup>().focus_in = false;
+    window.focus(to, cx);
+}
+
+/// Tests: the open layer has the keyboard (its frame, or a row or a field inside it).
+#[cfg(test)]
+pub(crate) fn keyboard_inside(window: &Window, cx: &App) -> bool {
+    cx.try_global::<OpenPopup>()
+        .filter(|popup| popup.open.is_some())
+        .and_then(|popup| popup.frame_focus.as_ref())
+        .is_some_and(|frame| frame.contains_focused(window, cx))
+}
+
 /// The one way a layer closes on the DM's act (a choice, a press outside, Escape, its trigger).
 /// A close by a key (Escape, Enter or Space on an item) gives the keyboard back to what had it as
 /// the layer opened; a close by the pointer leaves the keyboard where the pointer put it (on a
@@ -470,15 +487,14 @@ pub(super) fn open_from(
         .frame_focus
         .clone()
         .filter(|_| popup.open.as_ref() == Some(id));
-    if popup.open.as_ref() == Some(id) && popup.focus_in {
-        popup.focus_in = false;
-        // The content did not take the keyboard as it was made: the keyboard is still where the
-        // layer opened from.
-        if focused == popup.opener
-            && let Some(focus) = &focus
-        {
-            window.focus(focus, cx);
-        }
+    // The content did not take the keyboard as it was made (no row it can take, as in a menu
+    // whose every choice is blocked): the keyboard is still where the layer opened from.
+    if popup.open.as_ref() == Some(id)
+        && popup.focus_in
+        && focused == popup.opener
+        && let Some(focus) = &focus
+    {
+        give_keyboard(focus, window, cx);
     }
     super::layer::attach(container, id, match_width, move |widest, tallest| {
         frame(layer, content, scroll, focus, widest, tallest)
@@ -906,13 +922,12 @@ fn items(menu: &ElementId, items: Vec<MenuItem>, window: &mut Window, cx: &mut A
             close_layer(window, cx);
             window.on_next_frame(|window, _| window.refresh());
         } else {
-            popup.focus_in = false;
             let first = target
                 .and_then(|target| rows.iter().find(|row| row.key == target))
                 .map(|row| row.focus.clone());
             popup.rows = Some((menu.clone(), rows.into()));
             if let Some(first) = first {
-                window.focus(&first, cx);
+                give_keyboard(&first, window, cx);
             }
         }
     }
