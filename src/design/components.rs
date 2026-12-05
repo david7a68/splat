@@ -456,7 +456,10 @@ mod tests {
             hp_state(Some(i64::MAX / 2 + 1), Some(i64::MAX)),
             HpState::Damaged
         );
-        assert_eq!(hp_state(Some(i64::MAX / 2), Some(i64::MAX)), HpState::Bloodied);
+        assert_eq!(
+            hp_state(Some(i64::MAX / 2), Some(i64::MAX)),
+            HpState::Bloodied
+        );
         assert_eq!(hp_state(Some(i64::MIN), Some(10)), HpState::Bloodied);
     }
 }

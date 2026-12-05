@@ -7851,9 +7851,16 @@ mod tests {
         for (path, text) in [
             (dir.path().join("Stray.md"), text.clone()),
             (retired.join("Cal.md"), text.clone()),
-            (retired.join("Dee.md"), text.replace("level: 3", "level: three")),
+            (
+                retired.join("Dee.md"),
+                text.replace("level: 3", "level: three"),
+            ),
         ] {
-            fs::write(path, text.replace(&ana.to_string(), &Uuid::new_v4().to_string())).unwrap();
+            fs::write(
+                path,
+                text.replace(&ana.to_string(), &Uuid::new_v4().to_string()),
+            )
+            .unwrap();
         }
         let monster = creature(dir.path(), "Monster", false);
         let snapshot = Snapshot::load(&campaign, &[]).unwrap();
@@ -7865,7 +7872,12 @@ mod tests {
             .collect();
         assert_eq!(party, [ana, bex], "the party made by hand");
         assert_eq!(
-            snapshot.scale.party.keys().copied().collect::<BTreeSet<_>>(),
+            snapshot
+                .scale
+                .party
+                .keys()
+                .copied()
+                .collect::<BTreeSet<_>>(),
             BTreeSet::from([ana, bex]),
             "the party that weighs the difficulty, with no copy outside the folder"
         );
