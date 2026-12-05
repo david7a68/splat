@@ -688,18 +688,23 @@ pub(crate) fn render(
         }
     };
     let focus = note::menu_focus(root, cx);
+    let owner = cx.entity().downgrade();
     let layer = kit::raised()
+        .relative()
         .track_focus(&focus)
         // The note under the menu takes no press meant for the menu.
         .occlude()
-        // A press outside closes the menu; what was typed stays as it is.
-        .on_mouse_down_out(cx.listener(|root, _, _, cx| {
-            root.pages.sessions.note.slash.close();
-            cx.notify();
-        }))
         .w(MENU_WIDTH)
         .p(S)
-        .child(content);
+        .child(content)
+        // A press outside closes the menu and does nothing else (the kit's one path for every
+        // layer); what was typed stays as it is.
+        .child(kit::menu::dismiss_outside(move |_, cx| {
+            let _ = owner.update(cx, |root, cx| {
+                root.pages.sessions.note.slash.close();
+                cx.notify();
+            });
+        }));
     // Under the `/`, or above it when the window has no room below: the
     // place where the `/` was last drawn. Before the note has drawn it, at the note's top.
     let place = note::bounds_at(root, view, place_range.start, cx);
@@ -709,6 +714,8 @@ pub(crate) fn render(
                 .attach(place, gpui::Anchor::BottomLeft)
                 .anchor(gpui::Anchor::TopLeft)
                 .offset(gpui::point(px(0.0), XS))
+                // Ctrl+F finds only in the open menu (`kit::find`).
+                .child(kit::find::layer_start())
                 .child(layer),
         )
         .with_priority(1)

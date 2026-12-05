@@ -367,17 +367,36 @@ fn the_kit_parts_work() {
     shell.click("id:g-kind");
     shell.click("Spell");
     assert_eq!(gallery(&mut shell, |g| format!("{:?}", g.kind)), "Some(1)");
-    // A press on another menu's trigger while one is open closes the first and opens the second
-    // with the same press.
+    // A press outside an open menu closes it and does nothing else: on another menu's trigger it
+    // opens nothing, and on a control it does not press it.
     shell.click("Packages");
     assert!(shell.bounds("Rename").is_some(), "the menu is open");
     shell.click("id:g-kind");
     assert!(shell.bounds("Rename").is_none(), "the menu closed");
     assert!(
-        shell.bounds("Spell").is_some(),
-        "the drop-down opened with the same press"
+        shell.bounds("Spell").is_none(),
+        "the press that closed the menu opened nothing"
     );
-    shell.press("escape");
+    shell.click("Packages");
+    shell.click("Remember my sign-in");
+    assert!(shell.bounds("Rename").is_none(), "the menu closed");
+    assert_eq!(
+        gallery(&mut shell, |g| g.remember.to_string()),
+        "false",
+        "the press that closed the menu pressed nothing"
+    );
+    // Nor does it give a splitter the keyboard: Right after it moves no edge.
+    let rail = |shell: &mut Shell| shell.update(|root, window, cx| root.rail_width(window, cx));
+    let before = rail(&mut shell);
+    shell.click("Packages");
+    shell.click("Resize navigation column");
+    assert!(shell.bounds("Rename").is_none(), "the menu closed");
+    shell.press("right");
+    assert_eq!(
+        rail(&mut shell),
+        before,
+        "the press that closed the menu gave the splitter no keyboard"
+    );
     // A pane that overflows shows its scroll bar all the time.
     assert_eq!(
         shell.update(|_, _, cx| gpui_component::Theme::global(cx).scrollbar_mode),
@@ -388,10 +407,76 @@ fn the_kit_parts_work() {
     shell.click("Rename");
     assert_eq!(gallery(&mut shell, |g| g.pressed.join(",")), "rename");
     assert!(shell.bounds("Rename").is_none(), "the menu closed");
+    // A menu's keys: the first enabled item has the keyboard as it opens; Down and Up skip a
+    // blocked item and wrap; End and Home go to the ends; a letter goes to the next item that
+    // starts with it; Enter acts and closes the menu.
+    for (keys, acted) in [
+        ("down enter", "remove"),
+        ("up enter", "remove"),
+        ("end up enter", "rename"),
+        ("r enter", "remove"),
+        ("end home enter", "rename"),
+    ] {
+        shell.update(|root, _, _| root.gallery.as_mut().expect("the gallery").pressed.clear());
+        shell.click("Packages");
+        shell.press(keys);
+        assert_eq!(
+            gallery(&mut shell, |g| g.pressed.join(",")),
+            acted,
+            "{keys} in the menu"
+        );
+        assert!(shell.bounds("Rename").is_none(), "{keys} closed the menu");
+    }
+    // Escape gives the keyboard back to the button that opened the menu: Enter opens it again.
+    shell.click("Packages");
+    shell.press("down");
+    shell.capture("gpui-kit__02b-menu-keys__1200x800");
+    shell.press("escape");
+    assert!(shell.bounds("Rename").is_none(), "Escape closed the menu");
+    shell.press("enter");
+    assert!(
+        shell.bounds("Rename").is_some(),
+        "Enter on its button opened it"
+    );
+    shell.press("escape");
+    // A drop-down opens on its chosen item: Down goes to the one after it.
+    shell.click("id:g-kind");
+    shell.press("down enter");
+    assert_eq!(
+        gallery(&mut shell, |g| format!("{:?}", g.kind)),
+        "Some(2)",
+        "the drop-down opened on its chosen item"
+    );
     shell.click("Remember my sign-in");
     assert_eq!(gallery(&mut shell, |g| g.remember.to_string()), "true");
     shell.click("Rules and runs");
     assert_eq!(gallery(&mut shell, |g| g.tab.to_string()), "1");
+    // With the keyboard on a tab, Right and Left choose the next and the one before, and wrap.
+    let tab = |shell: &mut Shell| gallery(shell, |g| g.tab.to_string());
+    shell.press("right");
+    assert_eq!(tab(&mut shell), "2", "Right chose the next tab");
+    shell.press("right");
+    assert_eq!(
+        tab(&mut shell),
+        "0",
+        "Right on the last tab wrapped to the first"
+    );
+    shell.press("left");
+    assert_eq!(
+        tab(&mut shell),
+        "2",
+        "Left on the first tab wrapped to the last"
+    );
+    // A text field keeps its own Left and Right: Left moves its caret, and chooses no tab.
+    shell.click("Campaign name");
+    shell.press("end left");
+    shell.type_text("X");
+    assert_eq!(tab(&mut shell), "2", "Left in a field chose no tab");
+    let name = gallery(&mut shell, |g| g.name.clone());
+    assert!(
+        name.ends_with("X!"),
+        "Left moved the field's caret back one: {name:?}"
+    );
     shell.click("Open dialog");
     shell.capture("gpui-kit__03-dialog__1200x800");
     // The safe action has the keyboard when the dialog opens: Enter keeps editing.
@@ -1028,20 +1113,64 @@ fn frame_cost_report() {
 #[test]
 fn a_menu_closes_when_its_trigger_goes() {
     use super::kit::{Button, Dropdown, MenuButton, MenuItem};
-    use gpui::{IntoElement, ParentElement};
+    use gpui::{IntoElement, ParentElement, Styled};
     use std::cell::Cell;
     use std::rc::Rc;
     let mut shell = Shell::new("gpui-menu-gone", Seed::Campaign);
     let shown = Rc::new(Cell::new(true));
     let focus = Rc::new(Cell::new(false));
+    // What the menus below chose, by the id of what they act on.
+    let acted: Rc<std::cell::RefCell<Vec<String>>> = Rc::default();
+    // The sessions of a drop-down that a sync can change while it is open.
+    let sessions: Rc<std::cell::RefCell<Vec<(&str, &str)>>> = Rc::new(
+        vec![
+            ("s1", "Session 1"),
+            ("s2", "Session 2"),
+            ("s3", "Session 3"),
+        ]
+        .into(),
+    );
     let (draws, focuses) = (shown.clone(), focus.clone());
+    let (acts, listed) = (acted.clone(), sessions.clone());
     shell.update(move |root, _, cx| {
         let (draws, focuses) = (draws.clone(), focuses.clone());
+        let (acts, listed) = (acts.clone(), listed.clone());
         root.pages.reader.preview = Some(Rc::new(move |_, _, _| {
-            let mut page = gpui::div().child(
-                Dropdown::new("focus-kind", "Kind", ["Creature", "Spell"], None)
-                    .focus(focuses.take()),
+            let act = |id: &'static str| {
+                let acts = acts.clone();
+                move |_: &gpui::ClickEvent, _: &mut gpui::Window, _: &mut gpui::App| {
+                    acts.borrow_mut().push(id.to_owned())
+                }
+            };
+            // Two encounters of one name: two items, each its own encounter's.
+            let same = MenuButton::new("same-menu", Button::secondary("same-more", "Move"))
+                .item(MenuItem::keyed("enc-a", "Move to Ambush").on_click(act("enc-a")))
+                .item(MenuItem::keyed("enc-b", "Move to Ambush").on_click(act("enc-b")));
+            let list = listed.borrow().clone();
+            let chose = acts.clone();
+            let session = Dropdown::keyed("sync-session", "Session", list.clone(), None).on_select(
+                move |at, _, _| {
+                    chose.borrow_mut().push(list[*at].0.to_owned());
+                },
             );
+            let long = Dropdown::new(
+                "long-choice",
+                "Long",
+                (1..=80).map(|n| format!("Choice {n}")),
+                None,
+            );
+            let mut page = gpui::div()
+                .flex()
+                .flex_row()
+                .child(
+                    gpui::div().child(
+                        Dropdown::new("focus-kind", "Kind", ["Creature", "Spell"], None)
+                            .focus(focuses.take()),
+                    ),
+                )
+                .child(gpui::div().w(gpui::px(140.0)).child(same))
+                .child(gpui::div().w(gpui::px(140.0)).child(session))
+                .child(gpui::div().w(gpui::px(140.0)).child(long));
             if draws.get() {
                 page = page.child(
                     MenuButton::new("gone-menu", Button::secondary("gone-more", "More"))
@@ -1070,6 +1199,54 @@ fn a_menu_closes_when_its_trigger_goes() {
         shell.bounds("Spell").is_some(),
         "the focused drop-down opened on Enter"
     );
+    shell.press("escape");
+    // Two items of one name are two: Down and Enter act on the second one's encounter.
+    shell.click("Move");
+    shell.press("down enter");
+    assert_eq!(
+        acted.borrow().as_slice(),
+        ["enc-b"],
+        "Down and Enter moved to the second encounter of the name"
+    );
+    acted.borrow_mut().clear();
+    // A sync changes the list while the keyboard is in it: the keyboard stays on its session.
+    shell.click("id:sync-session");
+    shell.press("down");
+    sessions.borrow_mut().remove(0);
+    shell.update(|_, _, cx| cx.notify());
+    shell.press("enter");
+    assert_eq!(
+        acted.borrow().as_slice(),
+        ["s2"],
+        "Enter chose the session the keyboard was on, not the one in its place"
+    );
+    acted.borrow_mut().clear();
+    // The session with the keyboard goes: the menu closes, and Enter chooses nothing.
+    shell.click("id:sync-session");
+    shell.press("down");
+    sessions.borrow_mut().remove(1);
+    shell.update(|_, _, cx| cx.notify());
+    assert!(
+        shell.bounds("Session 2").is_none(),
+        "the menu closed when its focused choice went"
+    );
+    shell.press("enter");
+    assert!(
+        !acted.borrow().iter().any(|id| id.starts_with('s')),
+        "Enter chose no other session: {:?}",
+        acted.borrow()
+    );
+    shell.press("escape");
+    // A long menu: the row the keyboard goes to comes into view, here the last.
+    shell.click("Long");
+    shell.press("end");
+    let height = shell.size().height;
+    let last = shell.bounds("Choice 80").expect("the last choice");
+    assert!(
+        last.top() >= gpui::px(0.0) && last.bottom() <= height,
+        "the row End went to is in view: {last:?}"
+    );
+    shell.press("escape");
 }
 
 /// A text editor's own edit (a command's result, words put in at the caret) keeps the DM's Undo
@@ -1330,6 +1507,10 @@ fn dialogs() {
     });
     assert_eq!(destination(&mut shell), first);
     shell.click("Copy name");
+    // Ctrl+F in the dialog finds only in it: the keyboard stays in Copy name, and the Library's
+    // search under the dialog keeps its words.
+    let query = shell.read(|root| root.app.library.search_text().to_owned());
+    shell.press("ctrl-f");
     shell.press("ctrl-a");
     shell.type_text("Watch Aboleth");
     wait_for(&mut shell, "the plan names the new file", |root| {
@@ -1338,6 +1519,11 @@ fn dialogs() {
             .as_ref()
             .is_some_and(|dialog| dialog.name() == "Watch Aboleth" && dialog.plan().is_some())
     });
+    assert_eq!(
+        shell.read(|root| root.app.library.search_text().to_owned()),
+        query,
+        "Ctrl+F in the dialog leaves the Library's search"
+    );
     shell.capture("dialogs__03-copy-renamed__1200x800");
     let before = shell.read(|root| root.app.library.total());
     shell.click("Create copy");

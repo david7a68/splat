@@ -241,6 +241,8 @@ fn party_sync_editor() {
         vec!["Background (checked)".to_owned()],
         "only the chosen page's item is checked"
     );
+    // A press outside the open menu would only close it: Escape closes it first.
+    shell.press("escape");
     shell.click("Overview");
     shell.click("More sheet pages");
     assert!(
@@ -295,6 +297,20 @@ fn party_sync_editor_edits() {
     assert!(shell.read(|root| root.app.party.combat.dirty()));
     shell.click("Increase Temporary HP");
     assert_eq!(values(&mut shell, "hp", "temporaryHitPoints"), 6);
+    // Up and Down in a stepper's well step it, as + and − do.
+    shell.click("Temporary HP");
+    shell.press("up");
+    assert_eq!(
+        values(&mut shell, "hp", "temporaryHitPoints"),
+        7,
+        "Up in the well stepped it up"
+    );
+    shell.press("down down");
+    assert_eq!(
+        values(&mut shell, "hp", "temporaryHitPoints"),
+        5,
+        "Down in the well stepped it down"
+    );
     shell.click("Has inspiration");
     assert_eq!(values(&mut shell, "inspiration", "inspiration"), false);
     shell.click("Sheet conditions");

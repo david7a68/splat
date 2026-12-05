@@ -112,7 +112,7 @@ pub(super) fn new_entry(
         ))
         .child(kit::field(
             "Kind",
-            None,
+            crate::library::presentation::kind_help(&view.kind).map(gpui::SharedString::new_static),
             None,
             kit::Dropdown::new(
                 "library-new-kind",
@@ -329,6 +329,8 @@ pub(super) fn package_form(
                         })),
                 ),
         )
+        // Where the DM first meets the word: what a package is.
+        .child(kit::help(crate::library::presentation::PACKAGE_MEANS))
         .child(kit::heading(
             kit::Heading::Group {
                 title: "Add a package folder",
