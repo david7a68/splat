@@ -1096,9 +1096,22 @@ impl RenderOnce for Markdown {
         let (hole, hole_row) = match hole_shown {
             Some(hole) => {
                 let covered = rows::in_range(&rows, &hole.range);
+                // A note editor's seat that starts at a list item's words lies inside the item's
+                // row, after the mark the row draws: the hole takes that row, and draws the mark.
+                let item = covered.start.checked_sub(1).and_then(|row| {
+                    draw.words_start_at(&rows[row], hole.range.start)
+                        .map(|at| (row, at))
+                });
+                let (covered, element) = match item {
+                    Some((row, at)) => (
+                        row..covered.end.max(row + 1),
+                        draw.open_item(at, hole.element, window, cx),
+                    ),
+                    None => (covered, hole.element),
+                };
                 let element = div()
                     .w_full()
-                    .child(hole.element)
+                    .child(element)
                     .map(|hole| source::control(hole, presses.as_ref()));
                 (
                     Some(hole.range),
@@ -1320,6 +1333,16 @@ pub(crate) fn written_starts(
 
 /// `inner` in `quotes` block quotes: a bar at the left of each, as tall as `inner`. The bars of
 /// rows one under the other join, so a quote drawn row by row has one bar.
+/// Where a list item's mark is drawn (`Draw::marked`).
+#[derive(Clone, Copy)]
+enum Marked {
+    /// On its row; `hidden`: in a hole, with no task box.
+    Row { hidden: bool },
+    /// Beside the note editor's open block, which shows the item's words as source: its task
+    /// box takes presses, and its rows are the text area's, so it records no stop.
+    Open,
+}
+
 fn quoted(inner: AnyElement, quotes: usize) -> AnyElement {
     (0..quotes).fold(inner, |inner, _| {
         div()
@@ -2020,18 +2043,68 @@ impl Draw {
         cx: &mut App,
     ) -> AnyElement {
         let words = self.words(at, paragraph, hidden, window, cx);
-        let row = matches!(self.mode, Mode::Row { .. });
         if paragraph.lead.is_none() && paragraph.depth == 0 {
             return words;
         }
-        // The mark in its own column, ending where the words start; the words wrap at their own
-        // edge. In a plan row (depth 0) the mark takes its own width.
+        self.marked(at, paragraph, Marked::Row { hidden }, words, window, cx)
+    }
+
+    /// The block of `row` that is a list item whose words start at source byte `start`
+    /// (`Paragraph::words_at`).
+    fn words_start_at(&self, row: &Row, start: usize) -> Option<usize> {
+        row.blocks.clone().find(|at| {
+            matches!(&self.blocks[*at], Block::Paragraph(paragraph)
+                if paragraph.words_at == Some(start))
+        })
+    }
+
+    /// A note editor's open block (`Markdown::hole`) that starts at the words of the list item
+    /// that is block `at`: after the item's mark, which the seat leaves to the Reader.
+    fn open_item(
+        &self,
+        at: usize,
+        element: AnyElement,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        match &self.blocks[at] {
+            Block::Paragraph(paragraph) => {
+                self.marked(at, paragraph, Marked::Open, element, window, cx)
+            }
+            _ => element,
+        }
+    }
+
+    /// A list item's words after its mark (`Paragraph::lead`), in its own column, ending where
+    /// the words start; the words wrap at their own edge. In a plan row (depth 0) the mark
+    /// takes its own width. The open block of a note editor draws its item's mark here too, so
+    /// its words stay where the Reader draws them (`Marked::Open`).
+    fn marked(
+        &self,
+        at: usize,
+        paragraph: &Paragraph,
+        marked: Marked,
+        words: AnyElement,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        let row = matches!(self.mode, Mode::Row { .. });
         let room = XL * paragraph.depth as f32;
         // Rule V: the mark is drawn, so its line's start is a stop of the item's first row, at
-        // the mark's left edge.
-        let mark_row = self
-            .recorder(at)
-            .zip(self.source_of(at).map(|block| block.range.clone()));
+        // the mark's left edge. The open block's rows are the text area's.
+        let (hidden, recorded) = match marked {
+            Marked::Row { hidden } => (hidden, true),
+            Marked::Open => (false, false),
+        };
+        let mark_row = recorded
+            .then(|| {
+                self.recorder(at)
+                    .zip(self.source_of(at).map(|block| block.range.clone()))
+            })
+            .flatten();
+        // The stop is the words' start where the item's mark is drawn while its words are open
+        // (`Paragraph::words_at`), so a step onto it keeps the mark drawn; else the line's start.
+        let stop = paragraph.words_at.map(source::SourceByte);
         let mark = paragraph.lead.as_ref().map(|lead| {
             let line = lead.line;
             div()
@@ -2044,7 +2117,7 @@ impl Draw {
                     mark.relative().child(source::position(move |bounds| {
                         let row =
                             gpui::Bounds::new(bounds.origin, gpui::size(bounds.size.width, line));
-                        presses.mark(row, range.clone(), range.start);
+                        presses.mark(row, range.clone(), stop.unwrap_or(range.start));
                     }))
                 })
                 .when_some(

@@ -200,6 +200,25 @@ fn check_cover(source: &str) {
             start == 0 || source.as_bytes()[start - 1] == b'\n',
             "{segment:?} starts at a line start in {source:?}"
         );
+        // A mark is an item's, on its first line, after its indentation and quote marks, and
+        // ends after a space or a tab.
+        if let Some(mark) = &segment.mark {
+            let first_line = source[segment.text.clone()]
+                .find('\n')
+                .map_or(segment.text.end, |newline| start + newline);
+            assert_eq!(segment.kind, BlockKind::Item, "{segment:?} in {source:?}");
+            assert!(
+                start <= mark.start && mark.start < mark.end && mark.end <= first_line,
+                "{segment:?} has its mark on its first line in {source:?}"
+            );
+            assert!(
+                source[start..mark.start]
+                    .chars()
+                    .all(|c| matches!(c, ' ' | '\t' | '>'))
+                    && source[..mark.end].ends_with([' ', '\t']),
+                "{segment:?}: only indentation before the mark, a space at its end, in {source:?}"
+            );
+        }
         if segment.kind == BlockKind::Blank {
             assert!(
                 source[segment.text.clone()]
@@ -272,6 +291,42 @@ fn each_leaf_block_and_blank_run_is_one_segment() {
             ("---", Rule),
             ("<!-- splat:check journey=j-1 at=12 sum=9f3a -->", Html),
             ("last", Paragraph),
+        ]
+    );
+    // Each item's mark: from its marker to its words, a task's box among them.
+    let marks: Vec<_> = segments(source)
+        .iter()
+        .filter_map(|segment| segment.mark.clone().map(|mark| &source[mark]))
+        .collect();
+    assert_eq!(marks, ["- ", "- [ ] ", "- ", "- "]);
+    // An item with no words after a space on its first line has none: it opens as source.
+    let source = "-
+- # h
+- > q
+- \\*x
+- [ ]
+- - a
+> - q
+1.  one
+- [x] 
+- ";
+    let marks: Vec<_> = segments(source)
+        .iter()
+        .map(|segment| segment.mark.clone().map(|mark| &source[mark]))
+        .collect();
+    assert_eq!(
+        marks,
+        [
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some("- "),
+            Some("1.  "),
+            Some("- [x] "),
+            Some("- ")
         ]
     );
     // A block the caller manages is one segment, whatever it holds: a Splat data call-out
@@ -403,7 +458,14 @@ proptest! {
             .iter()
             .filter(|s| (low..=high).any(|at| s.text.start <= at && at <= s.text.end))
             .collect();
-        prop_assert_eq!(got.start().get(), held.first().unwrap().text.start);
+        // From the first one's words when it is an item and the selection does not reach into
+        // its mark.
+        let first = held.first().unwrap();
+        let start = match &first.mark {
+            Some(mark) if low >= mark.end => mark.end,
+            _ => first.text.start,
+        };
+        prop_assert_eq!(got.start().get(), start);
         prop_assert_eq!(got.end().get(), held.last().unwrap().text.end);
     }
 
@@ -648,7 +710,8 @@ fn typing_joins_and_a_move_or_newline_starts_a_step() {
     assert_eq!(doc.model.source(), "From disk.\n");
 }
 
-/// Widen and settle: the seat grows by one segment at a time and goes back to the derived one.
+/// Widen and settle: the seat grows by one segment at a time (an item by its mark first) and
+/// goes back to the derived one.
 #[test]
 fn widen_then_settle() {
     let source = "One.\nTwo.\n\nThree.\n";
@@ -671,6 +734,27 @@ fn widen_then_settle() {
     assert!(model.widen_to_words(Toward::End));
     assert_eq!(model.view().unwrap().text, source);
     assert!(!model.widen_to_words(Toward::End), "nothing after the last");
+    // A list item opens at its words (the Reader draws its mark), unless the selection reaches
+    // into the mark. Widening toward the start takes the item's own mark first.
+    let source = "Intro.\n- [ ] Feed\n  - Pay\n";
+    let feed = source.find("Feed").unwrap();
+    let mut model = NoteModel::new(source);
+    model.set_selection(Selection::caret(feed + 2));
+    assert_eq!(model.view().unwrap().text, "Feed");
+    assert_eq!(model.seat_kind(), Some(BlockKind::Item));
+    model.set_selection(Selection::of(feed - 2..feed, false));
+    assert_eq!(model.view().unwrap().text, "- [ ] Feed");
+    model.set_selection(Selection::caret(feed));
+    assert!(model.widen_by_mark());
+    assert_eq!(model.view().unwrap().text, "- [ ] Feed");
+    assert!(!model.widen_by_mark(), "the mark is in the seat");
+    model.settle();
+    assert!(model.widen(Toward::Start));
+    assert_eq!(model.view().unwrap().text, "- [ ] Feed");
+    assert!(model.widen(Toward::Start));
+    assert_eq!(model.view().unwrap().text, "Intro.\n- [ ] Feed");
+    model.settle();
+    assert_eq!(model.view().unwrap().text, "Feed");
 }
 
 /// At rest: nothing is open and no view is shown; a write keeps it at rest; setting the

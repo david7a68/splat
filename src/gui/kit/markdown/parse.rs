@@ -243,6 +243,10 @@ pub(crate) struct Paragraph {
     pub task: Option<bool>,
     /// A task box's control, at its `[`, when the blocks keep their source.
     pub task_source: Option<Control>,
+    /// A list item's words' first byte in a written document's source, after the item's mark
+    /// (`note_editor::Segment::mark`): the stop of the mark for Up and Down (rule V), and
+    /// where a note editor's open item starts.
+    pub words_at: Option<usize>,
     /// How many lists it is in. Its words keep their item's edge.
     pub depth: usize,
     /// The space after it.
@@ -352,6 +356,7 @@ impl Paragraph {
             lead,
             task,
             task_source: _,
+            words_at: _,
             depth,
             after,
             size,
@@ -563,6 +568,7 @@ fn paragraph(blocks: &mut Blocks, words: &mut Words, target: &mut Targets, size:
             lead,
             task,
             task_source,
+            words_at: None,
             depth: target.depth,
             after: S,
             size,
@@ -1663,12 +1669,17 @@ fn fill_source_lines(
     // Each line's segment, and whether that segment is a blank run.
     let mut segment_of = Vec::with_capacity(lines.len());
     let mut blank_segment = Vec::new();
+    // Each item's mark, by the line it starts on: its words' first byte (`Paragraph::words_at`).
+    let mut marks = std::collections::HashMap::new();
     for (n, segment) in segments_with(text, managed).iter().enumerate() {
         let last = lines.line(source::SourceByte(segment.text.end));
         while segment_of.len() <= last {
             segment_of.push(n);
         }
         blank_segment.push(segment.kind == BlockKind::Blank);
+        if let Some(mark) = &segment.mark {
+            marks.insert(segment.text.start, mark.end);
+        }
     }
     let fill = |end: usize,
                 covered: &mut usize,
@@ -1698,12 +1709,17 @@ fn fill_source_lines(
             }));
         }
     };
-    for ((block, source), start) in prepared
+    for ((mut block, source), start) in prepared
         .blocks
         .into_iter()
         .zip(original)
         .zip(prepared.lines)
     {
+        if let (Block::Paragraph(paragraph), Some(source)) = (&mut block, &source)
+            && paragraph.lead.is_some()
+        {
+            paragraph.words_at = marks.get(&source.range.start.0).copied();
+        }
         if let Some(source) = &source {
             let first = lines.line(source.range.start);
             fill(first, &mut covered, &mut blocks, &mut sources, &mut starts);
