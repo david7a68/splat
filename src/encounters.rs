@@ -7805,7 +7805,11 @@ mod tests {
                     .any(|k| matches!(k, splat_party::members::Source::Linked { .. })),
             "{kinds:?}"
         );
-        assert_eq!(weigh().rating.unwrap().budgets, [450, 675, 1200]);
+        assert_eq!(
+            weigh().rating.unwrap().budgets,
+            [450, 675, 1200],
+            "both kinds weigh the difficulty"
+        );
     }
 
     /// A member made on the Party page, as the page writes it.
@@ -7852,7 +7856,7 @@ mod tests {
             .filter(|c| c.party)
             .map(|c| c.id)
             .collect();
-        assert_eq!(party, [ana, bex]);
+        assert_eq!(party, [ana, bex], "the party made by hand");
         assert_eq!(
             snapshot
                 .scale

@@ -774,7 +774,8 @@ mod tests {
                 .iter()
                 .map(|m| m.facts.name.as_str())
                 .collect::<Vec<_>>(),
-            ["Ana"]
+            ["Ana"],
+            "only the readable member with one copy"
         );
         let mut faults: Vec<_> = read.faults.iter().map(|f| f.path.as_str()).collect();
         faults.sort();
@@ -816,7 +817,11 @@ mod tests {
         );
         std::fs::write(&file, &outside).unwrap();
         party.save();
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), outside);
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            outside,
+            "the outside words stay"
+        );
         let draft = party.form.as_ref().unwrap();
         assert!(draft.error.is_some(), "the save says why");
         assert_eq!(draft.form.level, "3", "the DM’s value stays");

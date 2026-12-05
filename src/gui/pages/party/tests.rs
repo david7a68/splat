@@ -182,7 +182,8 @@ fn a_party_made_by_hand() {
             Some(28),
             Some(28),
             Some(13)
-        )]
+        )],
+        "the party's glances hold the new member"
     );
     assert_eq!(order.len(), 1);
     assert!(
@@ -202,7 +203,11 @@ fn a_party_made_by_hand() {
     // Not yet read by the app: Save meets it.
     splat_campaign::file_batch::outside::write(&file, outside.as_bytes()).unwrap();
     shell.press("ctrl-s");
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), outside);
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        outside,
+        "Save keeps the outside words"
+    );
     let (error, level) = shell.read(|root| {
         let draft = root.app.party.by_hand.form.as_ref().unwrap();
         (draft.error.clone(), draft.form.level.clone())
