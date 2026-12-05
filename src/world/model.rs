@@ -802,7 +802,12 @@ impl Reader {
                         && !(key == "part_of" && joined.contains(at))
                         && i.entry.name.to_lowercase().contains(&wanted)
                 })
-                .map(|(at, i)| (key == "in" && world_type(&i.entry) != "location", at))
+                .map(|(at, i)| {
+                    (
+                        key == "in" && world_type(&i.entry) != crate::world::WorldType::LOCATION,
+                        at,
+                    )
+                })
                 .collect();
             found.sort_by_key(|&(later, _)| later);
             found.into_iter().map(|(_, at)| at).take(5).collect()
@@ -860,7 +865,7 @@ impl Reader {
                 if name.is_empty() {
                     return None;
                 }
-                match create_entry(campaign, &name, "location") {
+                match create_entry(campaign, &name, &crate::world::WorldType::LOCATION) {
                     Ok(id) => {
                         let mut target = EntryRef::id(id);
                         target.link = Some(name);
@@ -1022,7 +1027,12 @@ impl Reader {
     }
 
     /// `Make NPC`, `Make location` or `Make <type>`: the plain note becomes an entry.
-    pub fn make_type(&mut self, campaign: &Campaign, item: &Item, kind: &str) -> Option<Nav> {
+    pub fn make_type(
+        &mut self,
+        campaign: &Campaign,
+        item: &Item,
+        kind: &crate::world::WorldType,
+    ) -> Option<Nav> {
         match make_entry(&self.held.texts, campaign, item, kind) {
             Ok(id) => self.settle(Go::Reload(id)),
             Err(error) => {
