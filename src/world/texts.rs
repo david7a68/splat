@@ -709,6 +709,16 @@ impl Texts {
             .collect()
     }
 
+    /// Whether note `id`'s draft in `place` holds words its file does not: over the drafts the
+    /// DM opened, never the notes.
+    pub fn unsaved_at(&self, id: Uuid, place: Place) -> bool {
+        self.store
+            .borrow()
+            .texts
+            .iter()
+            .any(|text| text.id == id && text.place == place && text.draft.unsaved())
+    }
+
     /// Whether any draft, in any campaign, holds words the file does not.
     pub fn any_unsaved(&self) -> bool {
         self.store
