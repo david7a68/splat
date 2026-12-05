@@ -955,31 +955,18 @@ impl Element for PlacedRows {
         cx: &mut App,
     ) {
         // The find's matches behind the words, from the hits this frame's prepaint recorded:
-        // only those of the rows built, each row's found by a binary search in the sorted
-        // matches, so a long text's matches between two far rows are never visited.
+        // only those on the rows built, each row's found by a binary search in the sorted
+        // matches (`Presses::tint_each`).
         if let (Some(presses), Some(found)) = (&self.presses, &self.found) {
             let c = crate::gui::theme::colors();
             let space = space_width(window);
-            let ranges = &found.marks.found;
-            let mut done = 0;
-            for built in presses.spans() {
-                let from = ranges
-                    .partition_point(|range| range.end <= built.start)
-                    .max(done);
-                let to = ranges.partition_point(|range| range.start < built.end);
-                for at in from..to.max(from) {
-                    #[cfg(test)]
-                    VISITED.with(|visited| visited.set(visited.get() + 1));
-                    let current = found.marks.current == Some(at);
-                    let color = if current { c.found_current } else { c.found };
-                    for bounds in presses.tint(&found.source, &ranges[at], &space) {
-                        #[cfg(test)]
-                        FOUND.with(|marks| marks.borrow_mut().push((bounds, current)));
-                        window.paint_quad(gpui::fill(bounds, color));
-                    }
-                }
-                done = done.max(to);
-            }
+            presses.tint_each(&found.source, &found.marks.found, &space, |at, bounds| {
+                let current = found.marks.current == Some(at);
+                let color = if current { c.found_current } else { c.found };
+                #[cfg(test)]
+                FOUND.with(|marks| marks.borrow_mut().push((bounds, current)));
+                window.paint_quad(gpui::fill(bounds, color));
+            });
         }
         // The selection behind the words, from the hits this frame's prepaint recorded.
         if let (Some(presses), Some((ranges, source))) = (&self.presses, &self.selection) {

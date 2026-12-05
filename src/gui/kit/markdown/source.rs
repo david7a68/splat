@@ -540,26 +540,6 @@ impl Presses {
             .or_else(|| hits().filter(|hit| hit.range.end == at).find_map(point))
     }
 
-    /// The source bytes the frame's hits cover, in order and joined where they touch: the rows
-    /// built, which may be far apart (a link's row kept near each end for Tab). O(hits log hits).
-    pub fn spans(&self) -> Vec<Range<usize>> {
-        let mut ranges: Vec<Range<usize>> = self
-            .hits
-            .borrow()
-            .iter()
-            .map(|hit| hit.range.start.0..hit.range.end.0)
-            .collect();
-        ranges.sort_unstable_by_key(|range| range.start);
-        let mut spans: Vec<Range<usize>> = Vec::with_capacity(ranges.len());
-        for range in ranges {
-            match spans.last_mut() {
-                Some(last) if range.start <= last.end => last.end = last.end.max(range.end),
-                _ => spans.push(range),
-            }
-        }
-        spans
-    }
-
     pub fn reset_control(&self) {
         self.control.set(false);
     }
@@ -830,6 +810,35 @@ impl Presses {
         let range = SourceByte(range.start)..SourceByte(range.end);
         tint(&self.hits.borrow(), source, &range, space)
     }
+
+    /// The boxes of each of `ranges` (in order, not overlapping: the find's matches) on the rows
+    /// built, as `each(index, box)`: one pass over the frame's hits, each finding its ranges by a
+    /// binary search. O(hits × log ranges + boxes), so the matches off the built rows are never
+    /// visited and no match walks every hit.
+    pub fn tint_each(
+        &self,
+        source: &str,
+        ranges: &[Range<usize>],
+        space: SpaceWidth<'_>,
+        mut each: impl FnMut(usize, Bounds<Pixels>),
+    ) {
+        for hit in self.hits.borrow().iter() {
+            let from = ranges.partition_point(|range| range.end <= hit.range.start.0);
+            for (at, range) in ranges.iter().enumerate().skip(from) {
+                if range.start >= hit.range.end.0 {
+                    break;
+                }
+                #[cfg(test)]
+                super::placed::VISITED.with(|visited| visited.set(visited.get() + 1));
+                let range = SourceByte(range.start)..SourceByte(range.end);
+                let mut boxes = Vec::new();
+                tint_hit(hit, source, &range, space, &mut boxes);
+                for bounds in boxes {
+                    each(at, bounds);
+                }
+            }
+        }
+    }
 }
 
 /// The boxes that show `range` of `source` selected, from one frame's hits: the one rule for
@@ -847,15 +856,29 @@ fn tint(
     space: SpaceWidth<'_>,
 ) -> Vec<Bounds<Pixels>> {
     let mut boxes = Vec::new();
-    let meets = |bytes: &SourceRange| bytes.start < range.end && range.start < bytes.end;
-    let holds = |at: SourceByte| range.start <= at && at < range.end;
     #[cfg(test)]
     crate::gui::kit::note_editor::TINT_VISITS.with(|visits| visits.set(visits.get() + hits.len()));
-    for hit in hits.iter().filter(|hit| meets(&hit.range)) {
+    for hit in hits {
+        tint_hit(hit, source, range, space, &mut boxes);
+    }
+    boxes
+}
+
+/// The boxes of `range` on one hit (`tint`'s rule for each kind), added to `boxes`.
+fn tint_hit(
+    hit: &Hit,
+    source: &str,
+    range: &SourceRange,
+    space: SpaceWidth<'_>,
+    boxes: &mut Vec<Bounds<Pixels>>,
+) {
+    let meets = |bytes: &SourceRange| bytes.start < range.end && range.start < bytes.end;
+    let holds = |at: SourceByte| range.start <= at && at < range.end;
+    if meets(&hit.range) {
         match &hit.kind {
             HitKind::Words(layout, text, map) => {
                 let words = Drawn { layout, text, map };
-                words.tint((source, &hit.range), range, space, &mut boxes);
+                words.tint((source, &hit.range), range, space, boxes);
             }
             HitKind::Row(line, look) => match look {
                 Look::Whole => {
@@ -868,7 +891,7 @@ fn tint(
                         let width = space(None);
                         let cell =
                             Bounds::new(hit.bounds.origin, size(width, hit.bounds.size.height));
-                        add_cell(&mut boxes, cell);
+                        add_cell(boxes, cell);
                     }
                 }
             },
@@ -884,7 +907,6 @@ fn tint(
             }
         }
     }
-    boxes
 }
 
 /// The line break that ends source line `line`, if it has one.
