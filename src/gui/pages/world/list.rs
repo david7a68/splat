@@ -228,6 +228,7 @@ pub(super) fn render(
     let filter = root.app.world_page.filter();
     // The choices are read from the index's facts only while the menu is open.
     let filter_bar = kit::FilterBar::new("world-filter", &filter, || index.world_choices(), cx)
+        .facts(splat::content::creature_filter::Filtered::World.facets())
         .entries("notes")
         .on_change(cx.listener(|root: &mut SplatRoot, filter: &Filter, _, cx| {
             root.app.world_page.set_filter(filter.clone());

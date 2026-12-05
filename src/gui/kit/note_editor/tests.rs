@@ -7218,6 +7218,35 @@ fn undo_goes_back_across_blocks() {
         if which == Which::Note {
             assert_eq!(redone, (strong.clone(), count + 2..count + 7, true));
         }
+        // A URL pasted over selected words makes them a link, one Ctrl+Z takes it back;
+        // Ctrl+Shift+V puts the URL in as text.
+        let url = "https://example.com/gate";
+        shell.update(move |_, _, cx| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(url.to_owned()));
+        });
+        pair.reset(&mut shell, which, words, count..count + 5, true);
+        shell.press("ctrl-v");
+        let linked = words.replace("Count", &format!("[Count]({url})"));
+        let end = count + "[Count]()".len() + url.len();
+        assert_eq!(
+            pair.state(&mut shell, which),
+            (linked, end..end, false),
+            "{which:?}: a URL pasted over words links them"
+        );
+        shell.press("ctrl-z");
+        assert_eq!(
+            pair.state(&mut shell, which).0,
+            words,
+            "{which:?}: one Ctrl+Z takes the link back"
+        );
+        pair.reset(&mut shell, which, words, count..count + 5, true);
+        shell.press("ctrl-shift-v");
+        let pasted = words.replace("Count", url);
+        assert_eq!(
+            pair.state(&mut shell, which).0,
+            pasted,
+            "{which:?}: Ctrl+Shift+V pastes the URL as text"
+        );
         // The keys act where the Reader agrees (`markdown_keys` holds the full table): a tab
         // indented list goes on; Enter in a fence not closed yet, or where an empty item would
         // turn the words above into a heading, is the plain line break; Ctrl+B across two items

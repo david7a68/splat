@@ -54,7 +54,8 @@ This reference describes how Splat behaves across pages. The
   shows the block with the caret as Markdown in its place. The keys and the
   mouse move through the whole note; Undo covers the whole note.
 - Ctrl+F finds where the keyboard is. In a note (Write or Read) or a Library or
-  Lookup entry, a find bar opens above the text: it marks every match, ignoring
+  Lookup entry, a find bar opens above the text: it marks every match of the
+  words the page shows (not a link's target or a hidden comment), ignoring
   case, and says `3 of 12`. Enter and Shift+Enter go to the next and previous
   match and bring it into view; Escape closes the bar and gives the keyboard
   back. After a press in a note or an entry, Ctrl+F finds in it. Elsewhere,
@@ -74,7 +75,9 @@ This reference describes how Splat behaves across pages. The
   changed since. In the search field, Down moves into the list; the list takes
   Home, End, Page Up and Page Down, and Escape clears the search's words. Back
   shows the list where you left it. A World note or an encounter of the open
-  campaign has **Open in World** or **Open in Encounters**.
+  campaign has **Open in World** or **Open in Encounters**. A creature has
+  **Compare in Lookup**: it stays in Lookup while you open another creature in
+  the Library, so you read the two side by side.
 - The World list's groups fold: press a group's heading, or use Left and
   Right, Enter or Space on it. Each window keeps its folds for each campaign
   until it closes; a search shows every group open. **Filter notes** keeps
@@ -86,12 +89,15 @@ This reference describes how Splat behaves across pages. The
 - A value's **Change** in World's or Lookup's reader writes the note at once,
   with a Log line and **Undo**. In the Edit form, **Choose** sets the form's
   value only; **Save changes** writes every value together, with one Undo.
-- Creature filters are available in Library browsing, Library search and
-  encounter search. Filter by habitat, type, size, alignment, challenge, movement,
-  senses, languages, resistances, immunities or vulnerabilities. Remove a filter
-  by selecting its chip. Search also accepts terms such as `darkvision`,
-  `habitat:forest`, `type:dragon`, `cr:5-10`, `cr:5+`, `immune:fire` and
-  `lang:"deep speech"`. Habitat `Any` matches every habitat.
+- Filters are available in the Library's Creatures, Spells and Items, in Library
+  search and in encounter search. Filter creatures by habitat, type, size,
+  alignment, challenge, movement, senses, languages, resistances, immunities or
+  vulnerabilities; spells by level and class; items by rarity. Each kind keeps
+  its own filters; a search applies all of them. Remove a filter by selecting
+  its chip. Search also accepts terms such as `darkvision`, `habitat:forest`,
+  `type:dragon`, `cr:5-10`, `cr:5+`, `immune:fire`, `lang:"deep speech"`,
+  `level:3`, `class:ranger` and `rarity:rare`. Habitat `Any` matches every
+  habitat.
 - Stat block readers show each set value once. A creature's CR supplies missing
   XP and proficiency bonus. Mismatches get a warning unless they describe a
   lair. Built-in creatures get habitat data from `scripts/srd_inputs/habitats.yaml`.
@@ -158,6 +164,23 @@ This reference describes how Splat behaves across pages. The
 - Typed World notes keep their identity when moved. Links by name also work
   after a plain note moves. If several files match, choose one or select
   **Always use this one** to remember it.
+- **Rename the file** in World, and **Update links** after a rename in the
+  Library, change the links and embeds that named the old name, and keep their
+  words, heading and block. A note that changed on disk since Splat read it
+  keeps its words and is named in the result. Undo puts back each note that
+  still holds what the rename wrote. A note that held other bytes at a reload
+  since leaves the Undo for good, and Undo names it.
+- **Rename the file** first saves typed words and reads the campaign's files
+  again, then follows each link as the reader does. It changes a link that
+  names the file by its file name or path (`[[Old]]`, `[[Folder/Old.md#Part]]`)
+  and leads to it, in a note's words and in its properties, in every kind of
+  campaign note and in the note itself, and a relative Markdown link to the
+  file (`[map](Old.md#Door)`). A bare link that also means another note stays
+  as it is; a link by an alias stays. Properties that would not read after the
+  change stay, and so does a property that names the note without a link; a
+  file that cannot be read stays. The result names each of them.
+- **Rename the note to** the file's name does not change links by the old name.
+  When other notes name the note, the result says so.
 - Before a World group change, Splat checks **Part of** on disk. If the field is
   unreadable, it shows the source line. Saving other fields keeps that group
   text intact.

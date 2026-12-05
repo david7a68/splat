@@ -2,7 +2,15 @@
 
 Splat reads `splat_schema: 2` and `timeline_version: 2`. It leaves files with
 other versions on disk and reports the path and reason. The reader hides
-front matter. A flagged row stays in its file with a line warning.
+Splat's own front matter. A flagged row stays in its file with a line warning.
+
+## Plain notes
+
+A plain note is a note Splat did not write. Splat never changes its
+properties. Read shows them in a closed **Properties** section. Its `aliases`
+(or `alias`), as one name or a list, are names that links and the search
+find. Its `tags` (or `tag`) are words the search finds. If the properties do
+not parse, the note still opens, and Read names the line.
 
 ## Check files
 
@@ -50,8 +58,21 @@ ritual and concentration rows preserve both true and false values.
 ## Sessions and runs
 
 Write plan tasks such as `- [ ] [[Bridge Ambush]]`. Splat leaves out the title
-property when a session title is empty. Obsidian's core Templates plugin can
-fill `{{date}}` and `{{title}}`.
+property when a session title is empty.
+
+## Templates
+
+Templates are Markdown files in `Templates` in the session folder. Point
+Obsidian's core Templates plugin at the same folder to use them there too.
+A new session can use any template. A new World note of a type starts from
+the template named for its type, such as `NPC.md` or `Location.md`, if there
+is one. Splat fills `{{title}}`, `{{date}}`, `{{time}}`, `{{date:<format>}}`
+and `{{time:<format>}}` with Obsidian's format words, such as
+`{{date:dddd, MMMM Do YYYY}}`. A session template also gets `{{number}}` and
+`{{campaign}}`. Splat leaves any other `{{…}}` as written. A template's own
+properties stay, and Splat adds its fields to them. A template that holds a
+note's identity (a copy of a Splat note, with `splat_id`, `splat_kind` and the
+like) makes no note: Splat names the template and those properties.
 
 Splat saves runs as JSON. In Obsidian Sync, enable **other file types** to sync
 these files.

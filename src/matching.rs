@@ -4,37 +4,72 @@ use std::ops::Range;
 /// Shown when every result was found only with a typo.
 pub const CLOSE_NAMES: &str = "No name matches as typed. These names are close.";
 
-/// The matches of `query` in `text[within]`, in order and not overlapping, ignoring case (each
-/// character compared in lower case, whole: a character whose lower case is two letters matches
-/// only both). Empty for an empty query.
-///
-/// It costs O(length of `within` + length of `query`): the text is put in lower case once, with
-/// each lower-case byte's source character, and `memchr::memmem` (Two-Way: linear time for any
-/// text and query, a pasted query that nearly matches a long run too) finds the query in it. A
-/// find that lands inside one character's lower case is not a match, and the next search starts
-/// one byte on.
+/// The matches of `query` in `text[within]`, in order and not overlapping, ignoring case
+/// (`Needle::matches`). Empty for an empty query.
 pub fn find_ignoring_case(text: &str, within: Range<usize>, query: &str) -> Vec<Range<usize>> {
-    let needle: String = query.chars().flat_map(char::to_lowercase).collect();
-    let mut found = Vec::new();
-    let (Some(hay), false) = (text.get(within.clone()), needle.is_empty()) else {
-        return found;
-    };
-    let (folded, source) = folded(hay);
-    let finder = memchr::memmem::Finder::new(needle.as_bytes());
-    let mut from = 0;
-    while let Some(at) = finder.find(&folded.as_bytes()[from..]) {
+    if query.is_empty() {
+        return Vec::new();
+    }
+    Needle::new(query).matches(text, within)
+}
+
+/// The DM's find words, made ready once for each change of them: in lower case, with their
+/// matcher (`memchr::memmem`, Two-Way). A find over many texts (each paragraph of a note) uses
+/// one, so a long pasted query is put in lower case and prepared once, not once per text.
+pub struct Needle {
+    words: String,
+    folded: String,
+    finder: memchr::memmem::Finder<'static>,
+}
+
+impl Needle {
+    /// The words as the DM typed them.
+    pub fn words(&self) -> &str {
+        &self.words
+    }
+
+    pub fn new(words: &str) -> Self {
         #[cfg(any(test, feature = "test-support"))]
-        FIND_TRIED.with(|tried| tried.set(tried.get() + 1));
-        let (start, end) = (from + at, from + at + needle.len());
-        match (source[start], source[end]) {
-            (Some(first), Some(last)) => {
-                found.push(within.start + first..within.start + last);
-                from = end;
-            }
-            _ => from = start + 1,
+        FIND_NEEDLES.with(|needles| needles.set(needles.get() + 1));
+        let folded: String = words.chars().flat_map(char::to_lowercase).collect();
+        let finder = memchr::memmem::Finder::new(folded.as_bytes()).into_owned();
+        Self {
+            words: words.to_owned(),
+            folded,
+            finder,
         }
     }
-    found
+
+    /// The matches in `text[within]`, in order and not overlapping, ignoring case (each
+    /// character compared in lower case, whole: a character whose lower case is two letters
+    /// matches only both). Empty for empty words.
+    ///
+    /// It costs O(length of `within` + length of the words): the text is put in lower case once,
+    /// with each lower-case byte's source character, and the matcher finds the words in it
+    /// (linear time for any text and words, a pasted query that nearly matches a long run too).
+    /// A find that lands inside one character's lower case is not a match, and the next search
+    /// starts one byte on.
+    pub fn matches(&self, text: &str, within: Range<usize>) -> Vec<Range<usize>> {
+        let mut found = Vec::new();
+        let (Some(hay), false) = (text.get(within.clone()), self.folded.is_empty()) else {
+            return found;
+        };
+        let (folded, source) = folded(hay);
+        let mut from = 0;
+        while let Some(at) = self.finder.find(&folded.as_bytes()[from..]) {
+            #[cfg(any(test, feature = "test-support"))]
+            FIND_TRIED.with(|tried| tried.set(tried.get() + 1));
+            let (start, end) = (from + at, from + at + self.folded.len());
+            match (source[start], source[end]) {
+                (Some(first), Some(last)) => {
+                    found.push(within.start + first..within.start + last);
+                    from = end;
+                }
+                _ => from = start + 1,
+            }
+        }
+        found
+    }
 }
 
 /// `hay` in lower case, and for each of its bytes (and its end) the byte of `hay` whose
@@ -53,8 +88,10 @@ fn folded(hay: &str) -> (String, Vec<Option<usize>>) {
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
-    /// The places `find_ignoring_case` tried a match at, for the near-miss bound.
+    /// The places `Needle::matches` tried a match at, for the near-miss bound.
     pub static FIND_TRIED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The needles made (`Needle::new`), for the bound of one per query.
+    pub static FIND_NEEDLES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// How many characters a search's match line keeps (`match_line`): the row cuts it anyway.

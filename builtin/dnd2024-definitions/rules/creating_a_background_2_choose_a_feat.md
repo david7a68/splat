@@ -3,13 +3,15 @@ splat_schema: 2
 splat_id: a8237060-0ccc-59a5-8e75-f13f410956f1
 splat_kind: rule
 splat_key: dnd2024:rules/creating_a_background_2_choose_a_feat
-splat_name: '2: Choose a Feat'
+splat_name: 'Creating a Background, Step 2: Choose a Feat'
 splat_origin: dnd2024:reference/pages/193
 splat_sources:
 - SRD 5.2.1, pp. 193, https://www.dndbeyond.com/srd
+aliases:
+- '2: Choose a Feat'
 ---
 
-# 2: Choose a Feat
+# Creating a Background, Step 2: Choose a Feat
 
 ## Source text
 

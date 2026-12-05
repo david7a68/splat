@@ -1,4 +1,5 @@
 //! Source positions for a Reader that reports presses.
+use super::found::{Match, Place};
 use super::placed::Placement;
 use super::rows::RowAt;
 use gpui::{
@@ -308,6 +309,9 @@ pub(super) enum Pressed {
 #[derive(Default)]
 pub(super) struct Presses {
     hits: RefCell<Vec<Hit>>,
+    /// The table cells drawn, by block, row and shown column: a find's match in a cell is marked
+    /// on it (`tint_found`).
+    cells: RefCell<Vec<CellHit>>,
     control: Cell<bool>,
     ignored: RefCell<Vec<Bounds<Pixels>>>,
     /// Which slots the frame placed, and where.
@@ -319,16 +323,33 @@ pub(super) struct Presses {
 pub(super) struct Recorder {
     presses: Rc<Presses>,
     row: RowAt,
+    /// The drawn block it records.
+    block: usize,
 }
 
 impl Recorder {
-    pub fn new(presses: Rc<Presses>, row: RowAt) -> Self {
-        Self { presses, row }
+    pub fn new(presses: Rc<Presses>, row: RowAt, block: usize) -> Self {
+        Self {
+            presses,
+            row,
+            block,
+        }
+    }
+
+    /// A table's cell at `row` in shown column `position`, drawn at `bounds`.
+    pub fn cell(&self, bounds: Bounds<Pixels>, row: usize, position: usize) {
+        self.presses.cells.borrow_mut().push(CellHit {
+            block: self.block,
+            row,
+            position,
+            bounds,
+        });
     }
 
     fn push(&self, bounds: Bounds<Pixels>, range: SourceRange, kind: HitKind) {
         self.presses.hits.borrow_mut().push(Hit {
             row: self.row,
+            block: self.block,
             bounds,
             range,
             kind,
@@ -381,9 +402,19 @@ impl Recorder {
     }
 }
 
+/// A table cell as one frame drew it (`Recorder::cell`).
+struct CellHit {
+    block: usize,
+    row: usize,
+    position: usize,
+    bounds: Bounds<Pixels>,
+}
+
 struct Hit {
     /// The row of the drawn block it is of.
     row: RowAt,
+    /// The drawn block it is of.
+    block: usize,
     bounds: Bounds<Pixels>,
     range: SourceRange,
     kind: HitKind,
@@ -811,30 +842,42 @@ impl Presses {
         tint(&self.hits.borrow(), source, &range, space)
     }
 
-    /// The boxes of each of `ranges` (in order, not overlapping: the find's matches) on the rows
-    /// built, as `each(index, box)`: one pass over the frame's hits, each finding its ranges by a
-    /// binary search. O(hits × log ranges + boxes), so the matches off the built rows are never
-    /// visited and no match walks every hit.
-    pub fn tint_each(
-        &self,
-        source: &str,
-        ranges: &[Range<usize>],
-        space: SpaceWidth<'_>,
-        mut each: impl FnMut(usize, Bounds<Pixels>),
-    ) {
+    /// The boxes of each of a find's `found` matches (in draw order, by block) on the rows built,
+    /// as `each(index, box)`, from where each is drawn (`found::Place`): a paragraph's words by
+    /// their shown bytes, a cell by its bounds, a block drawn whole by its rows. One pass over the
+    /// frame's hits and cells, each finding its block's matches by a binary search: O(hits × log
+    /// matches + boxes), so the matches off the built rows are never visited.
+    pub fn tint_found(&self, found: &[Match], mut each: impl FnMut(usize, Bounds<Pixels>)) {
+        let of_block = |block: usize| {
+            found.partition_point(|found| found.block < block)
+                ..found.partition_point(|found| found.block <= block)
+        };
         for hit in self.hits.borrow().iter() {
-            let from = ranges.partition_point(|range| range.end <= hit.range.start.0);
-            for (at, range) in ranges.iter().enumerate().skip(from) {
-                if range.start >= hit.range.end.0 {
-                    break;
-                }
+            for at in of_block(hit.block) {
                 #[cfg(test)]
                 super::placed::VISITED.with(|visited| visited.set(visited.get() + 1));
-                let range = SourceByte(range.start)..SourceByte(range.end);
-                let mut boxes = Vec::new();
-                tint_hit(hit, source, &range, space, &mut boxes);
-                for bounds in boxes {
-                    each(at, bounds);
+                match (&found[at].place, &hit.kind) {
+                    (Place::Words(shown), HitKind::Words(layout, text, _)) => {
+                        let origin = layout.bounds().origin;
+                        for bounds in super::words::line_boxes(layout, shown.clone(), text, origin)
+                        {
+                            each(at, Bounds::new(bounds.origin + origin, bounds.size));
+                        }
+                    }
+                    (Place::Whole, HitKind::Row(..) | HitKind::Block) => each(at, hit.bounds),
+                    _ => {}
+                }
+            }
+        }
+        for cell in self.cells.borrow().iter() {
+            for at in of_block(cell.block) {
+                if found[at].place
+                    == (Place::Cell {
+                        row: cell.row,
+                        position: cell.position,
+                    })
+                {
+                    each(at, cell.bounds);
                 }
             }
         }

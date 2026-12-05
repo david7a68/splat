@@ -60,9 +60,44 @@ pub fn bar_has_keyboard(window: &Window) -> bool {
         .any(|context| context.contains(BAR))
 }
 
-/// The matches of `query` in `text[within]`, ignoring case: the one finder of a find bar and a
-/// search's marked line (`crate::matching::find_ignoring_case`).
-pub use crate::matching::find_ignoring_case as matches;
+/// The matches of `query` in `text[within]`, in order and not overlapping, ignoring case
+/// (`Needle::matches`). Empty for an empty query. A caller that finds one query in many texts
+/// makes its `Needle` once.
+pub fn matches(text: &str, within: Range<usize>, query: &str) -> Vec<Range<usize>> {
+    if query.is_empty() {
+        return Vec::new();
+    }
+    Needle::new(query).matches(text, within)
+}
+
+/// The DM's find words, made ready (`matching::Needle`): the one finder of a find bar and a
+/// search's marked line.
+pub use crate::matching::Needle;
+
+/// The DM's words while the bar is open and holds some, made ready, as one version: a document
+/// keys its matches by its revision, so a frame that changes nothing neither copies nor compares
+/// the words.
+pub(super) type Query = Rc<Revised<Needle>>;
+
+
+/// The number of `held` in the documents drawn: the same match of its document, or the first
+/// of that document at or after its place (the last when none is). `None` when its document is
+/// not drawn or has no match.
+fn locate(held: &Held, drawing: &[Reported], starts: &HashMap<ElementId, usize>) -> Option<usize> {
+    let reported = drawing.iter().find(|reported| reported.id == held.id)?;
+    let start = *starts.get(&held.id)?;
+    let found = &reported.found;
+    let at = found
+        .iter()
+        .position(|found| *found == held.at)
+        .or_else(|| {
+            found
+                .iter()
+                .position(|found| found.anchor >= held.at.anchor)
+        })
+        .or_else(|| found.len().checked_sub(1))?;
+    Some(start + at)
+}
 
 #[cfg(test)]
 thread_local! {
@@ -73,7 +108,16 @@ thread_local! {
 
 /// One document's matches, as one version: a document makes them again when its words, the
 /// find's words or the part drawn changes, and the end of a frame compares revisions, not values.
-pub(super) type Found = Rc<Revised<Vec<Range<usize>>>>;
+pub(super) type Found = Rc<Revised<Vec<super::markdown::Match>>>;
+
+/// The current match, by what it is: its document and the match itself (`markdown::Match`).
+/// When the matches are found again (an open block in Write, an edit), the current match is
+/// this one, or the first of its document at or after its place: not the one at its number.
+#[derive(Clone, Debug, PartialEq)]
+struct Held {
+    id: ElementId,
+    at: super::markdown::Match,
+}
 
 /// One document's matches in the frame it was drawn in.
 #[derive(Clone)]
@@ -95,6 +139,9 @@ struct Open {
     /// Where the keyboard goes when the bar closes: where it was at the last Ctrl+F that came
     /// from outside the bar. Set only by `Move::Open`, ended by `Move::Close`.
     back: Option<FocusHandle>,
+    /// The current match by what it is, as the last frame's end found it (`Move::Hold`); ended
+    /// by a move that chooses the current match by number (new words, a step, an open).
+    held: Option<Held>,
 }
 
 /// A find bar's life: closed (with the words it had, for the next open), or open.
@@ -131,10 +178,14 @@ enum Move {
         forward: bool,
         total: usize,
     },
-    /// The documents reported `total` matches in a frame.
+    /// The documents reported `total` matches in a frame; `found`: the held match is at that
+    /// number now.
     Counted {
         total: usize,
+        found: Option<usize>,
     },
+    /// The current match is this one (the frame's end).
+    Hold(Option<Held>),
     /// The current match came into view.
     Revealed,
     /// The field took the keyboard.
@@ -150,6 +201,7 @@ impl Bar {
                 current: Some(0),
                 reveal: true,
                 take_keyboard: true,
+                held: None,
                 back: match from {
                     Origin::Outside(back) => back,
                     Origin::Bar => None,
@@ -169,6 +221,7 @@ impl Bar {
                 words,
                 current: Some(0),
                 reveal: true,
+                held: None,
                 ..open
             }),
             (Bar::Open(open), Move::Step { forward, total }) if total > 0 => {
@@ -181,17 +234,19 @@ impl Bar {
                 Bar::Open(Open {
                     current: Some(at),
                     reveal: true,
+                    held: None,
                     ..open
                 })
             }
-            (Bar::Open(open), Move::Counted { total }) => {
-                let current = match open.current {
+            (Bar::Open(open), Move::Counted { total, found }) => {
+                let current = match found.or(open.current) {
                     _ if total == 0 => None,
                     Some(at) => Some(at.min(total - 1)),
                     None => None,
                 };
                 Bar::Open(Open { current, ..open })
             }
+            (Bar::Open(open), Move::Hold(held)) => Bar::Open(Open { held, ..open }),
             (Bar::Open(open), Move::Revealed) => Bar::Open(Open {
                 reveal: false,
                 ..open
@@ -208,6 +263,8 @@ impl Bar {
 #[derive(Default)]
 struct State {
     bar: Bar,
+    /// The open bar's words, made ready (`Needle`), made again only when they change.
+    query: Option<Query>,
     /// The documents' matches in the last frame that drew them, in draw order.
     shown: Vec<Reported>,
     /// Each shown document's first match, counted over the documents before it, and the total:
@@ -242,6 +299,19 @@ impl FindHandle {
         let mut state = self.0.borrow_mut();
         let bar = std::mem::take(&mut state.bar);
         state.bar = bar.step(step);
+        // The query follows the open bar's words: made again only when they change.
+        let words = match &state.bar {
+            Bar::Open(open) if !open.words.is_empty() => Some(open.words.as_str()),
+            _ => None,
+        };
+        let same = match (&state.query, words) {
+            (Some(query), Some(words)) => query.words() == words,
+            (None, None) => true,
+            _ => false,
+        };
+        if !same {
+            state.query = words.map(|words| Rc::new(Revised::new(Needle::new(words))));
+        }
     }
 
     fn open_state(&self) -> Option<Open> {
@@ -255,11 +325,9 @@ impl FindHandle {
         self.open_state().is_some()
     }
 
-    /// The DM's words while the bar is open and holds some: what a document marks.
-    pub(super) fn words(&self) -> Option<String> {
-        self.open_state()
-            .map(|open| open.words)
-            .filter(|words| !words.is_empty())
+    /// The DM's words while the bar is open and holds some, made ready: what a document marks.
+    pub(super) fn query(&self) -> Option<Query> {
+        self.0.borrow().query.clone()
     }
 
     /// Ctrl+F in the host: the bar opens, or, open, its field takes the keyboard again with its
@@ -350,22 +418,24 @@ impl FindHandle {
         window: &mut Window,
         cx: &mut App,
     ) -> Marks {
-        let open = self.open_state().unwrap_or_default();
         let (current, reveal) = {
             let mut state = self.0.borrow_mut();
+            let (current, reveal) = match &state.bar {
+                Bar::Open(open) => (open.current, open.reveal),
+                Bar::Closed { .. } => (None, false),
+            };
             #[cfg(test)]
             WALKED.with(|walked| walked.set(walked.get() + 1));
             // A document the last frame did not draw starts after every match counted.
             let before = state.starts.get(id).copied().unwrap_or(state.total);
-            let current = open
-                .current
+            let current = current
                 .and_then(|at| at.checked_sub(before))
                 .filter(|at| *at < found.len());
             state.drawing.push(Reported {
                 id: id.clone(),
                 found: found.clone(),
             });
-            (current, open.reveal && current.is_some())
+            (current, reveal && current.is_some())
         };
         self.schedule(window, cx);
         Marks {
@@ -388,7 +458,7 @@ impl FindHandle {
         }
         let handle = self.clone();
         window.defer(cx, move |window, _| {
-            let changed = {
+            let (changed, found) = {
                 let mut state = handle.0.borrow_mut();
                 state.scheduled = false;
                 let drawing = std::mem::take(&mut state.drawing);
@@ -398,6 +468,7 @@ impl FindHandle {
                     && drawing.iter().zip(&state.shown).all(|(now, was)| {
                         now.id == was.id && now.found.revision() == was.found.revision()
                     });
+                let mut found = None;
                 if !same {
                     let mut total = 0;
                     state.starts.clear();
@@ -406,16 +477,46 @@ impl FindHandle {
                         total += reported.found.len();
                     }
                     state.total = total;
+                    // The held match, found again by what it is.
+                    if let Bar::Open(Open {
+                        held: Some(held), ..
+                    }) = &state.bar
+                    {
+                        found = locate(held, &drawing, &state.starts);
+                    }
                 }
                 state.shown = drawing;
-                !same
+                (!same, found)
             };
             let total = handle.total();
-            handle.step(Move::Counted { total });
+            handle.step(Move::Counted { total, found });
+            let held = handle.held();
+            handle.step(Move::Hold(held));
             if changed {
                 window.refresh();
             }
         });
+    }
+
+    /// The current match by what it is, in the documents the last frame counted.
+    fn held(&self) -> Option<Held> {
+        let state = self.0.borrow();
+        let Bar::Open(Open {
+            current: Some(current),
+            ..
+        }) = &state.bar
+        else {
+            return None;
+        };
+        state.shown.iter().find_map(|reported| {
+            let start = *state.starts.get(&reported.id)?;
+            let at = current.checked_sub(start)?;
+            let found = reported.found.get(at)?;
+            Some(Held {
+                id: reported.id.clone(),
+                at: found.clone(),
+            })
+        })
     }
 
     /// The text's place: put it in the element that holds the text and its bar (made `relative`).
@@ -757,6 +858,99 @@ mod tests {
         );
     }
 
+    /// The words are made ready (`Needle`) once for each change of them: the moves of a frame
+    /// (a count, a held match, a reveal) keep the same query, so a document's kept matches stay.
+    /// A fixed run of moves, so a fault fails here and does not loop.
+    #[test]
+    fn the_words_are_made_ready_once_for_each_change() {
+        let handle = FindHandle::default();
+        crate::matching::FIND_NEEDLES.with(|needles| needles.set(0));
+        handle.step(Move::Open(Origin::Outside(None)));
+        assert!(handle.query().is_none(), "no words, no query");
+        handle.step(Move::Words("Café 🐉".into()));
+        let first = handle.query().expect("the query").revision();
+        for _ in 0..10 {
+            handle.step(Move::Counted {
+                total: 3,
+                found: None,
+            });
+            handle.step(Move::Hold(None));
+            handle.step(Move::Revealed);
+            handle.step(Move::Step {
+                forward: true,
+                total: 3,
+            });
+        }
+        assert_eq!(
+            handle.query().expect("the query").revision(),
+            first,
+            "the frame's moves keep the query"
+        );
+        handle.step(Move::Words("ash".into()));
+        assert_ne!(handle.query().expect("the query").revision(), first);
+        assert_eq!(
+            crate::matching::FIND_NEEDLES.with(std::cell::Cell::get),
+            2,
+            "one needle per change"
+        );
+        handle.step(Move::Close);
+        assert!(handle.query().is_none(), "a closed bar has no query");
+    }
+
+    /// The current match is kept by what it is: when the open block of Write adds a match
+    /// before it, it is the same match at a new number; when it is gone, the next one of its
+    /// document.
+    #[test]
+    fn the_current_match_is_kept_by_what_it_is() {
+        use super::super::markdown::found::{Match, Place};
+        let words = |block: usize, at: usize| Match {
+            block,
+            place: Place::Words(at..at + 3),
+            anchor: at,
+        };
+        let report = |id: &str, found: Vec<Match>| Reported {
+            id: ElementId::Name(id.to_owned().into()),
+            found: Rc::new(Revised::new(found)),
+        };
+        let other = report("other", vec![words(0, 0), words(1, 9)]);
+        let note = report("note", vec![words(0, 4), words(2, 40), words(3, 70)]);
+        let held = Held {
+            id: ElementId::Name("note".into()),
+            at: words(2, 40),
+        };
+        let starts = |drawing: &[Reported]| {
+            let mut total = 0;
+            let mut starts = HashMap::new();
+            for reported in drawing {
+                starts.insert(reported.id.clone(), total);
+                total += reported.found.len();
+            }
+            starts
+        };
+        let drawing = [other.clone(), note];
+        assert_eq!(locate(&held, &drawing, &starts(&drawing)), Some(3));
+        // The open block adds a match before it (its source, in block 1).
+        let opened = report(
+            "note",
+            vec![
+                words(0, 4),
+                Match {
+                    block: 1,
+                    place: Place::Source(20..23),
+                    anchor: 20,
+                },
+                words(2, 40),
+                words(3, 70),
+            ],
+        );
+        let drawing = [other.clone(), opened];
+        assert_eq!(locate(&held, &drawing, &starts(&drawing)), Some(4));
+        // The held match is gone: the next of its document.
+        let gone = report("note", vec![words(0, 4), words(3, 70)]);
+        let drawing = [other, gone];
+        assert_eq!(locate(&held, &drawing, &starts(&drawing)), Some(3));
+    }
+
     #[test]
     fn the_bar_moves_through_the_matches_and_wraps() {
         let bar = Bar::default().step(Move::Open(Origin::Outside(None)));
@@ -778,9 +972,15 @@ mod tests {
                 forward: false,
                 total: 3,
             })
-            .step(Move::Counted { total: 2 });
+            .step(Move::Counted {
+                total: 2,
+                found: None,
+            });
         assert!(matches!(&bar, Bar::Open(open) if open.current == Some(1)));
-        let bar = bar.step(Move::Counted { total: 0 });
+        let bar = bar.step(Move::Counted {
+            total: 0,
+            found: None,
+        });
         assert!(matches!(&bar, Bar::Open(open) if open.current.is_none()));
         // Closed, it keeps the words for the next open.
         let bar = bar.step(Move::Close);

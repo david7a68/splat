@@ -541,6 +541,9 @@ pub struct Chip {
     /// and range, which come from its entry, not from the words of the stat block.
     pub facts: Option<String>,
     pub spell_occurrence: Option<SpellOccurrence>,
+    /// A spell that needs concentration, as its entry says and its list does not waive: on
+    /// the run, its tile marks the caster concentrating.
+    pub concentration: bool,
 }
 
 impl Chip {
@@ -562,6 +565,7 @@ impl Chip {
             text,
             facts: None,
             spell_occurrence: None,
+            concentration: false,
         })
     }
 }
