@@ -19,7 +19,8 @@ All source sections are included. Character creation, classes, origins, feats,
 equipment, and the gameplay toolbox are present in the page notes and full
 source; they do not yet have separate notes for every named feature.
 
-The PDF is unchanged. `source.txt` is the complete Poppler layout extraction.
+The PDF is unchanged. It stays in the repository at `builtin/srd-5.2.1.pdf`, outside the package,
+so the app does not embed it. The importer checks its hash. `source.txt` is the complete Poppler layout extraction.
 Each page note preserves that page's text and spacing in a fenced block, with
 trailing whitespace removed. `transcription_patches.json` lists the only exceptions:
 printing errors corrected in the page notes and named notes, with the reason for
@@ -106,7 +107,7 @@ font metadata; `--check` reports those differences instead of accepting them.
 ```sh
 cargo build --locked --bin format-notes
 python3 scripts/import_srd.py
-python3 scripts/import_srd.py --pdf builtin/srd-5.2.1/source.pdf --check
+python3 scripts/import_srd.py --pdf builtin/srd-5.2.1.pdf --check
 ```
 
 The importer verifies the official PDF before extraction:

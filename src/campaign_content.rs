@@ -5,7 +5,7 @@ use crate::state_context::StateContext;
 use crate::{
     campaigns::Campaigns,
     content_workspace::{
-        CampaignDocument, Catalogue, Closure, EntryRef, PackageSelection, Selection,
+        CampaignDocument, Catalogue, Closure, EntryRef, PackageSelection, PackageUsers, Selection,
     },
     design::{self, icons},
     library::{note_path, write_note},
@@ -14,10 +14,11 @@ use crate::{
 use splat::character::campaign_package::{
     self, Applied, Left, NotKnown, Outcome, Proposal, Undone,
 };
+use splat::content::{Folder, uses::UseTarget};
 use std::{
     collections::BTreeSet,
     fs,
-    sync::mpsc,
+    sync::{Arc, mpsc},
     time::{Duration, Instant},
 };
 use uuid::Uuid;
@@ -25,9 +26,102 @@ use uuid::Uuid;
 /// Sheets refresh in the background, so the campaign package needs another look now and then.
 const CHECK_EVERY: Duration = Duration::from_secs(5 * 60);
 
+/// What the campaign's notes use, for the package questions (`PackageSelection::campaign_users`),
+/// current apart from the selection draft. The page owns it; a load of the campaign replaces its
+/// files, and a change while a draft keeps the page from loading reads the campaign folder
+/// alone (`Uses::follow`). Each reading keeps the uses of the files that did not change
+/// (`Folder::users`), so a change reads only the changed files.
+/// A reading of a campaign folder, as `read_folder` gives it.
+type Reading = Result<Arc<Folder>, String>;
+
+#[derive(Default)]
+struct Uses {
+    /// The active campaign folder's last reading.
+    files: Option<Arc<Folder>>,
+    /// What could open each package's entries when a load last saw it: the answer for a
+    /// package that moved or is gone. A later load that sees the package replaces it.
+    members: std::collections::HashMap<Uuid, Arc<[UseTarget]>>,
+    /// A reading of the campaign folder under way, and its folder.
+    pending: Option<(std::path::PathBuf, mpsc::Receiver<Reading>)>,
+    /// A change came while a draft kept the page from loading.
+    stale: bool,
+    /// Each answer a frame asked for (`of`), with the files' generation it was made for: a
+    /// frame that shows one reads it here. A load clears them.
+    answers: std::sync::Mutex<Vec<(PackageSelection, u64, PackageUsers)>>,
+}
+
+impl Uses {
+    /// The answer for `selection`, kept until the files are read again or a load comes in.
+    fn of(&self, selection: &PackageSelection, catalogue: &Catalogue) -> PackageUsers {
+        let generation = self.files.as_ref().map_or(0, |files| files.generation());
+        let mut answers = self
+            .answers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((_, _, users)) = answers
+            .iter()
+            .find(|(asked, made, _)| asked == selection && *made == generation)
+        {
+            return users.clone();
+        }
+        let known = selection
+            .package
+            .id
+            .and_then(|id| self.members.get(&id))
+            .map(|members| &**members);
+        let users = selection.campaign_users(catalogue, self.files.as_deref(), known);
+        answers.retain(|(asked, made, _)| asked != selection && *made == generation);
+        answers.push((selection.clone(), generation, users.clone()));
+        users
+    }
+
+    /// A load came in: its campaign files, and the packages it saw.
+    fn loaded(&mut self, snapshot: &Snapshot) {
+        self.files = snapshot.catalogue.campaign_files.clone();
+        self.pending = None;
+        self.stale = false;
+        self.answers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+        for (id, members) in &snapshot.members {
+            self.members.insert(*id, members.clone());
+        }
+    }
+
+    /// The frame's step: a reading that came in, and a new reading after a change.
+    fn follow(&mut self, ctx: &StateContext, campaign: &Campaign) {
+        if let Some((root, rx)) = &self.pending {
+            match rx.try_recv() {
+                Ok(read) => {
+                    if *root == campaign.path
+                        && let Ok(files) = read
+                    {
+                        self.files = Some(files);
+                    }
+                    self.pending = None;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => self.pending = None,
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
+        if self.stale && self.pending.is_none() {
+            self.stale = false;
+            let (tx, rx) = mpsc::channel();
+            let root = campaign.path.clone();
+            self.pending = Some((root.clone(), rx));
+            let ctx = ctx.waker();
+            std::thread::spawn(move || {
+                let _ = tx.send(splat::content::read_folder(&root));
+                ctx.request_repaint();
+            });
+        }
+    }
+}
+
 pub struct Snapshot {
     document: CampaignDocument,
-    catalogue: Catalogue,
+    catalogue: Arc<Catalogue>,
     /// The closure of these selections. It is too slow to calculate on every frame. Only
     /// `Snapshot::close` sets it, and the needed entries' index with it.
     closure: (Vec<PackageSelection>, Closure),
@@ -47,18 +141,32 @@ pub struct Snapshot {
     /// with the snapshot, in the background load, so a search reads only the entries its words
     /// can match and a draw makes nothing. A reload makes a new snapshot, and them with it.
     entry_words: std::collections::HashMap<Uuid, splat_content::matching::WordIndex>,
+    /// What could open each chosen package's entries, as this load saw them (`Uses::members`).
+    members: Vec<(Uuid, Arc<[UseTarget]>)>,
 }
 
 impl Snapshot {
     /// The one way to make a snapshot: the closure of the document's selections, the
     /// subtitles, and each package's name index, worked out from `catalogue` once.
-    fn new(document: CampaignDocument, catalogue: Catalogue) -> Self {
+    fn new(document: CampaignDocument, catalogue: Arc<Catalogue>) -> Self {
         let entry_words = catalogue
             .modules
             .iter()
             .map(|package| (package.id, entry_words(&catalogue, package)))
             .collect();
+        let members = document
+            .selections
+            .iter()
+            .filter_map(|selection| {
+                let whole = PackageSelection {
+                    selection: Selection::All,
+                    ..selection.clone()
+                };
+                Some((selection.package.id?, whole.targets(&catalogue)?))
+            })
+            .collect();
         let mut snapshot = Self {
+            members,
             closure: (Vec::new(), Closure::default()),
             needed: Needed::default(),
             counted: Counted::default(),
@@ -104,9 +212,6 @@ struct PackageCounts {
     total: usize,
     /// Those the closure needs and the DM did not choose.
     required: usize,
-    /// `<names> use its creatures.`, for a package turned off that the campaign needs: worked
-    /// out the first time a frame shows it.
-    users: std::sync::OnceLock<Option<String>>,
 }
 
 impl Counted {
@@ -143,7 +248,6 @@ impl Counted {
                             closure.required.contains_key(id) && !closure.direct.contains(id)
                         })
                         .count(),
-                    users: std::sync::OnceLock::new(),
                 };
                 (module.id, counts)
             })
@@ -668,12 +772,12 @@ enum ContentFault<'a> {
     Unavailable {
         message: &'a str,
         it_was: Option<&'a str>,
-        /// The encounters that use its creatures (`A and B`), and how many.
-        used_by: Option<(&'a str, usize)>,
+        /// The campaign notes that use its entries, in words (`users_words`).
+        used_by: Option<&'a design::outcome::Sentence>,
         /// The package's reference, while its Technical details are open.
         reference: Option<&'a str>,
     },
-    /// Encounters a package removal left without creatures.
+    /// Campaign notes a package removal left using entries Splat cannot find.
     LeftWithout(&'a design::outcome::Sentence),
     /// What an Apply did not do, under its kept result.
     NotApplied(&'a design::outcome::Sentence),
@@ -766,15 +870,9 @@ impl design::outcome::Fault for ContentFault<'_> {
                 if let Some(folder) = it_was {
                     words = words.then(crate::sentence!("It was in {}/.", folder));
                 }
-                words = match used_by {
-                    Some((names, 1)) => {
-                        words.then(crate::sentence!("{} uses its creatures.", names))
-                    }
-                    Some((names, _)) => {
-                        words.then(crate::sentence!("{} use its creatures.", names))
-                    }
-                    None => words,
-                };
+                if let Some(used_by) = used_by {
+                    words = words.then((*used_by).clone());
+                }
                 match reference {
                     Some(reference) => {
                         words.then(crate::sentence!("Package reference: {}.", reference))
@@ -825,6 +923,8 @@ pub struct CampaignContent {
     answer: Option<Answer>,
     disabled_selections: std::collections::BTreeMap<Uuid, Selection>,
     refresh_pending: bool,
+    /// What the campaign's notes use, for the package questions. See [`Uses`].
+    uses: Uses,
     repairs: Vec<Repair>,
     /// How often a frame checked a repair draft again. Only an edit, Discard or Undo discard does.
     repair_checks: usize,
@@ -882,7 +982,7 @@ struct RemovedPackage {
     warning: Option<design::outcome::Sentence>,
     before: Vec<PackageSelection>,
     after: Vec<PackageSelection>,
-    users: Vec<(Uuid, String)>,
+    users: PackageUsers,
 }
 
 /// A folder recovery must keep the selected package's identity. `name` is the package the DM
@@ -935,21 +1035,52 @@ fn relocated_package(module: &Module, registered: &[Module]) -> Option<Module> {
     (found.len() == 1).then(|| found.into_values().next().unwrap())
 }
 
-/// A package removal's result words, and the warning's words when the removal leaves encounters
-/// without creatures. Round 27 FE5: the result is a success sentence in every case; the warning
-/// follows it. Prepared once, when the removal succeeds.
+/// The campaign notes that use a package's entries (`PackageSelection::campaign_users`: a
+/// reference field, a link or an embed), in words: `Bridge Ambush and Shrine of Cinders use its
+/// entries.` Before a removal (`now` false) or after it. When Splat cannot see all the entries
+/// (a package it cannot find and never saw), the words say so: never that nothing uses them.
+/// None when no note uses them. The one wording for the unavailable package's message, the
+/// package list and the removal's warning.
+pub fn users_words(users: &PackageUsers, now: bool) -> Option<design::outcome::Sentence> {
+    let names = and_list(users.notes.iter().map(|(_, name)| name.as_str()));
+    let known = match (users.notes.len(), now) {
+        (0, _) => None,
+        (1, false) => Some(crate::sentence!("{} uses its entries.", names)),
+        (_, false) => Some(crate::sentence!("{} use its entries.", names)),
+        (1, true) => Some(crate::sentence!(
+            "{} now uses entries Splat cannot find.",
+            names
+        )),
+        (_, true) => Some(crate::sentence!(
+            "{} now use entries Splat cannot find.",
+            names
+        )),
+    };
+    if !users.partial {
+        return known;
+    }
+    let unknown = match (known.is_some(), now) {
+        (false, false) => {
+            crate::sentence!(
+                "Splat cannot see its entries, so it cannot tell which notes use them."
+            )
+        }
+        (false, true) => {
+            crate::sentence!("Splat cannot tell which notes now use entries it cannot find.")
+        }
+        (true, _) => crate::sentence!("Other notes may use them too."),
+    };
+    Some(known.map_or(unknown.clone(), |known| known.then(unknown)))
+}
+
+/// A package removal's result words, and the warning's words when the removal leaves campaign
+/// notes using its entries. Round 27 FE5: the result is a success sentence in every case; the
+/// warning follows it. Prepared once, when the removal succeeds.
 fn removal_words(
     name: &str,
-    users: &[(Uuid, String)],
+    users: &PackageUsers,
 ) -> (design::outcome::Sentence, Option<design::outcome::Sentence>) {
-    let warning = (!users.is_empty()).then(|| {
-        let names = and_list(users.iter().map(|(_, name)| name.as_str()));
-        if users.len() == 1 {
-            crate::sentence!("{} now has creatures Splat cannot find.", names)
-        } else {
-            crate::sentence!("{} now have creatures Splat cannot find.", names)
-        }
-    });
+    let warning = users_words(users, true);
     (
         crate::sentence!("{} removed from this campaign.", name),
         warning,
@@ -1609,10 +1740,17 @@ impl CampaignContent {
             });
         });
     }
-    pub fn refresh_destination(&mut self, _root: &std::path::Path) {
+    pub fn refresh_destination(&mut self, root: &std::path::Path) {
         // A package write can also save this campaign's selection (Use in this campaign).
         if !self.dirty() && self.active.is_some() {
             self.refresh_pending = true;
+        } else if self
+            .active
+            .as_ref()
+            .is_some_and(|campaign| campaign.path == root)
+        {
+            // A draft keeps the page from loading: what the notes use is read again alone.
+            self.uses.stale = true;
         }
     }
     /// Discarded work belongs to its campaign. Undo must not save it into another: a change of
@@ -1744,6 +1882,7 @@ impl CampaignContent {
                     );
                     match result {
                         Ok(snapshot) => {
+                            self.uses.loaded(&snapshot);
                             campaigns.remember_campaign_document(&snapshot.document);
                             self.saved_selections = snapshot.document.selections.clone();
                             self.forget_changed_removal(&snapshot.document);
@@ -1863,7 +2002,9 @@ impl CampaignContent {
             .and_then(|removed| removed.warning.as_ref().map(|warning| (removed, warning)))
         {
             let mut fault = FaultMessage::new(&ContentFault::LeftWithout(warning));
-            for (id, name) in &removed.users {
+            // A note that is an entry opens; a plain file is named in the words only.
+            for (id, name) in &removed.users.notes {
+                let Some(id) = id else { continue };
                 fault = fault.choice(Choice::named_as(
                     ChoiceKind::Safe,
                     crate::choice!("Open {}", name),
@@ -2240,20 +2381,13 @@ impl CampaignContent {
                 .as_ref()
                 .filter(|_| relocated.is_none())
                 .map(|known| folder_words(&known.path));
-            let users = selection.campaign_users(catalogue);
-            let used_by = (!users.is_empty()).then(|| {
-                (
-                    and_list(users.iter().map(|(_, name)| name.as_str())),
-                    users.len(),
-                )
-            });
+            let users = self.uses.of(selection, catalogue);
+            let used_by = users_words(&users, false);
             let reference = selection.package.label();
             let mut fault = FaultMessage::new(&ContentFault::Unavailable {
                 message,
                 it_was: it_was.as_deref(),
-                used_by: used_by
-                    .as_ref()
-                    .map(|(names, count)| (names.as_str(), *count)),
+                used_by: used_by.as_ref(),
                 reference: self
                     .details
                     .contains(reference.as_str())
@@ -2295,8 +2429,10 @@ impl CampaignContent {
                     MessageChoice::Lose("Remove from this campaign"),
                     ContentPress::Remove(*i),
                 ));
-            // The encounters that use its creatures, each a way to open it.
-            for (id, name) in users {
+            // The campaign notes that use its entries, each a way to open it.
+            for (id, name) in users.notes.into_iter() {
+                // A plain file is named in the words only.
+                let Some(id) = id else { continue };
                 fault = fault.choice(Choice::named_as(
                     ChoiceKind::Safe,
                     crate::choice!("Open {}", name),
@@ -2454,7 +2590,7 @@ impl CampaignContent {
         if let Some(i) = remove {
             let selection = document.selections[i].clone();
             let before = document.selections.clone();
-            let users = selection.campaign_users(catalogue);
+            let users = self.uses.of(&selection, catalogue);
             document.selections.remove(i);
             match document.save() {
                 Ok(()) => {

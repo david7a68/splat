@@ -1,10 +1,10 @@
 //! The window's Back and Forward (`crate::places`): Alt+Left, Alt+Right and the mouse's side
-//! buttons, on every page. While the keyboard is inside Lookup, Lookup binds the two keys in its
-//! own, deeper context (`pages::lookup`), and the side buttons over it are its own; everywhere
-//! else they step the window.
+//! buttons, on every page. The app's key table binds the two keys (`gui::keys`): while the
+//! keyboard is inside Lookup, to Lookup's own Back and Forward (its deeper context), and the side
+//! buttons over it are its own; everywhere else they step the window.
 use crate::gui::SplatRoot;
 use crate::history::Step;
-use gpui::{Context, KeyBinding, Window, actions};
+use gpui::{Context, Window, actions};
 
 actions!(
     window_history,
@@ -15,14 +15,6 @@ actions!(
         Forward,
     ]
 );
-
-/// Once, when the root is built.
-pub(crate) fn init(cx: &mut Context<SplatRoot>) {
-    cx.bind_keys([
-        KeyBinding::new("alt-left", Back, Some("SplatRoot")),
-        KeyBinding::new("alt-right", Forward, Some("SplatRoot")),
-    ]);
-}
 
 /// Alt+Left at the root.
 pub(crate) fn back(root: &mut SplatRoot, _: &Back, _: &mut Window, cx: &mut Context<SplatRoot>) {

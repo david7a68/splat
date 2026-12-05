@@ -1,13 +1,15 @@
-//! The creature filter: a Filter menu with a submenu for
+//! The entry filter: a Filter menu with a submenu for
 //! each fact, a removable chip for each chosen value, and `Clear filters` when two or more are
-//! chosen. The Library and the encounter's creature search share it.
+//! chosen. The Library (creatures, spells, items and search results) and the encounter's creature
+//! search share it.
 //!
 //! The caller keeps the filter (the Encounters page: in the state context) and gives the changed
 //! filter back in
 //! `on_change`:
 //!
 //! ```ignore
-//! kit::FilterBar::new("library-filter", library.filter(), || library.filter_choices(), cx)
+//! kit::FilterBar::new("library-filter", &library.filter(), || library.filter_choices(), cx)
+//!     .entries("spells")
 //!     .on_change(cx.listener(|root, filter: &Filter, _, cx| { root.app.library.set_filter(filter.clone()); cx.notify() }))
 //! ```
 use super::button::element_name;
@@ -55,17 +57,21 @@ fn open_facts(id: &ElementId, cx: &App) -> Vec<Facet> {
 pub struct FilterBar {
     id: ElementId,
     filter: Filter,
-    choices: Option<Choices>,
+    choices: Option<Arc<Choices>>,
+    /// The facts the menu offers, of those `choices` has: every fact unless `facts` says.
+    facts: &'static [Facet],
+    /// What the bar finds, in its name and empty menu: `creatures` unless `entries` says.
+    entries: &'static str,
     on_change: Option<OnChange>,
 }
 
 impl FilterBar {
-    /// The bar of `filter`. `choices` gives the facts the menu offers; it runs only while the
-    /// menu is open.
+    /// The bar of `filter`. `choices` gives the facts the menu offers, shared with the page
+    /// that keeps them; it runs only while the menu is open.
     pub fn new(
         id: impl Into<ElementId>,
         filter: &Filter,
-        choices: impl FnOnce() -> Choices,
+        choices: impl FnOnce() -> Arc<Choices>,
         cx: &App,
     ) -> Self {
         let id = id.into();
@@ -74,8 +80,22 @@ impl FilterBar {
             id,
             filter: filter.clone(),
             choices,
+            facts: &Facet::ALL,
+            entries: "creatures",
             on_change: None,
         }
+    }
+
+    /// The facts the menu offers (`Filtered::facets`): the others in `choices` are not drawn.
+    pub fn facts(mut self, facts: &'static [Facet]) -> Self {
+        self.facts = facts;
+        self
+    }
+
+    /// What the bar finds, as the DM says it: `spells` names the button `Filter spells`.
+    pub fn entries(mut self, entries: &'static str) -> Self {
+        self.entries = entries;
+        self
     }
 
     /// The id of the Filter menu of the bar `id` (for `kit::menu::is_open`).
@@ -130,14 +150,19 @@ impl RenderOnce for FilterBar {
         // Not `line_start`: the bar starts at a pane's edge beside a splitter, and a hung frame
         // would touch it (every target clear of a splitter).
         .selected(count > 0)
-        .name("Filter creatures");
+        .name(format!("Filter {}", self.entries));
         let menu = match &self.choices {
             Some(choices) => {
                 // Escape closes the last opened fact that the menu shows first, then the menu. A
                 // fact these creatures lack is not drawn: it keeps its state for a scope that has
                 // it.
                 let bar = self.id.clone();
-                let shown: Vec<Facet> = choices.keys().copied().collect();
+                let facts = self.facts;
+                let shown: Vec<Facet> = choices
+                    .keys()
+                    .copied()
+                    .filter(|facet| facts.contains(facet))
+                    .collect();
                 super::menu::on_inner_escape(
                     &Self::menu_id(&self.id),
                     move |_, cx| {
@@ -154,7 +179,14 @@ impl RenderOnce for FilterBar {
                     },
                     cx,
                 );
-                menu(&self.id, filter, choices, &self.on_change, window, cx)
+                menu(
+                    &self.id,
+                    filter,
+                    (choices, self.facts, self.entries),
+                    &self.on_change,
+                    window,
+                    cx,
+                )
             }
             None => div().into_any_element(),
         };
@@ -197,27 +229,31 @@ impl RenderOnce for FilterBar {
     }
 }
 
-/// The menu: a row for each fact the creatures have (`design::Submenus`), whose values open
+/// The menu: a row for each fact the entries have (`design::Submenus`), whose values open
 /// under it, each on its own; the challenge opens two rows of ratings, Lowest and Highest.
 fn menu(
     id: &ElementId,
     filter: &Filter,
-    choices: &Choices,
+    (choices, facts, entries): (&Arc<Choices>, &[Facet], &str),
     on_change: &Option<OnChange>,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
     let c = colors();
-    if choices.is_empty() {
+    if !choices.keys().any(|facet| facts.contains(facet)) {
         return div()
             .p(S)
-            .child(super::text(Type::Small, c.muted, "No creatures to filter."))
+            .child(super::text(
+                Type::Small,
+                c.muted,
+                format!("No {entries} to filter."),
+            ))
             .into_any_element();
     }
     // The open facts, in the order they opened.
     let opened = open_facts(id, cx);
     let mut rows = div().flex().flex_col().w(MENU_WIDTH);
-    for facet in Facet::ALL {
+    for facet in Facet::ALL.into_iter().filter(|facet| facts.contains(facet)) {
         let Some(values) = choices.get(&facet) else {
             continue;
         };
@@ -270,9 +306,11 @@ fn menu(
         ));
         if here {
             let block = if facet == Facet::Challenge {
-                challenge(id, filter, values, on_change)
+                challenge(id, filter, values, on_change).into_any_element()
+            } else if values.len() > LONG_VALUES {
+                long_values(id, facet, filter, choices, on_change, cx)
             } else {
-                values_block(id, facet, filter, values, on_change)
+                values_block(id, facet, filter, values, on_change).into_any_element()
             };
             rows = rows.child(div().pl(S).pb(XS).child(block));
         }
@@ -287,6 +325,87 @@ fn menu(
         .into_any_element()
 }
 
+/// A fact with more values than this shows them in a column of its own height that builds
+/// only the rows in view (`long_values`): a spell's classes are the DM's words, so they can grow
+/// with the spells.
+const LONG_VALUES: usize = 40;
+
+/// How many rows a long fact's column shows at once.
+const LONG_ROWS: f32 = 10.0;
+
+/// Each long fact's column scroll, by the bar's id and the fact, as the DM left it.
+#[derive(Default)]
+struct LongScrolls(std::collections::HashMap<(ElementId, Facet), gpui::UniformListScrollHandle>);
+
+impl gpui::Global for LongScrolls {}
+
+/// A long fact's values as check boxes in a column of `LONG_ROWS` rows that builds only the
+/// rows in view (`uniform_column`); the menu shares `choices` with it, uncopied.
+fn long_values(
+    id: &ElementId,
+    facet: Facet,
+    filter: &Filter,
+    choices: &Arc<Choices>,
+    on_change: &Option<OnChange>,
+    cx: &mut App,
+) -> AnyElement {
+    let handle = cx
+        .default_global::<LongScrolls>()
+        .0
+        .entry((id.clone(), facet))
+        .or_default()
+        .clone();
+    let count = choices.get(&facet).map_or(0, Vec::len);
+    let list_id = child(id, format!("values:{}", facet.label()));
+    let (id, filter, choices, on_change) = (
+        id.clone(),
+        filter.clone(),
+        choices.clone(),
+        on_change.clone(),
+    );
+    let row_height = Density::Read.control();
+    let rows = move |range: std::ops::Range<usize>, _: &mut Window, _: &mut App| {
+        let values = choices.get(&facet).map_or(&[][..], Vec::as_slice);
+        values[range.start.min(values.len())..range.end.min(values.len())]
+            .iter()
+            .map(|(value, count)| {
+                div().h(row_height).child(value_box(
+                    &id,
+                    facet,
+                    &filter,
+                    (value, *count),
+                    &on_change,
+                ))
+            })
+            .collect::<Vec<_>>()
+    };
+    div()
+        .h(row_height * LONG_ROWS)
+        .child(super::uniform_column(list_id, &handle, count, rows))
+        .into_any_element()
+}
+
+/// One value's check box: `Underdark (12)`.
+fn value_box(
+    id: &ElementId,
+    facet: Facet,
+    filter: &Filter,
+    (value, count): (&str, usize),
+    on_change: &Option<OnChange>,
+) -> Checkbox {
+    let label = facet.label();
+    let chosen = value.to_owned();
+    Checkbox::new(
+        child(id, format!("value:{label}:{value}")),
+        format!("{value} ({count})"),
+        filter.is_chosen(facet, value),
+    )
+    .name(format!("Filter {label}: {value}"))
+    .on_click(press(filter, on_change, move |filter| {
+        filter.toggle(facet, &chosen)
+    }))
+}
+
 /// A fact's values as check boxes: `Underdark (12)`.
 fn values_block(
     id: &ElementId,
@@ -297,19 +416,7 @@ fn values_block(
 ) -> gpui::Div {
     let mut block = div().flex().flex_col();
     for (value, count) in values {
-        let label = facet.label();
-        let chosen = value.clone();
-        block = block.child(
-            Checkbox::new(
-                child(id, format!("value:{label}:{value}")),
-                format!("{value} ({count})"),
-                filter.is_chosen(facet, value),
-            )
-            .name(format!("Filter {label}: {value}"))
-            .on_click(press(filter, on_change, move |filter| {
-                filter.toggle(facet, &chosen)
-            })),
-        );
+        block = block.child(value_box(id, facet, filter, (value, *count), on_change));
     }
     block
 }

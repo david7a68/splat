@@ -53,6 +53,25 @@ impl Section {
         }
     }
 
+    /// The kind whose facts this section filters by, or None for a section with no filter.
+    pub fn filtered(self) -> Option<splat::content::creature_filter::Filtered> {
+        use splat::content::creature_filter::Filtered;
+        match self {
+            Self::Creatures => Some(Filtered::Creature),
+            Self::Spells => Some(Filtered::Spell),
+            Self::Items => Some(Filtered::Item),
+            Self::All
+            | Self::Characters
+            | Self::Rules
+            | Self::Glossary
+            | Self::Encounters
+            | Self::World
+            | Self::Other
+            | Self::Unreadable
+            | Self::PackageDetails => None,
+        }
+    }
+
     pub fn for_entry(entry: &Entry) -> Self {
         Self::for_kind(category(entry))
     }
@@ -75,69 +94,15 @@ impl Section {
     }
 }
 
-/// What a package is, in the DM's words (`CONTEXT.md`, Package and Package selection), where the
-/// DM first meets the word.
-pub const PACKAGE_MEANS: &str = "A package is a folder of entries, such as creatures, spells and rules. Each campaign chooses which entries it uses from its packages.";
-
-/// The kinds a new entry can be, each with the DM's word for it (`CONTEXT.md`) and one line on
-/// what it is. The one table of kind words: the New entry form, a list row's second line and a
-/// change review read it (`kind_word`), so no screen shows a code word such as `rule_group`.
-pub const NEW_KINDS: [(&str, &str, &str); 6] = [
-    (
-        "creature",
-        "Creature",
-        "A monster or NPC with a stat block.",
-    ),
-    (
-        "spell",
-        "Spell",
-        "A spell with its level, school and casting.",
-    ),
-    ("item", "Item", "A magic item or a piece of gear."),
-    (
-        "effect",
-        "Effect",
-        "A change that lasts for a time or a count of uses, such as a curse.",
-    ),
-    (
-        "rule",
-        "Rule",
-        "How the game works in one case, such as a house rule.",
-    ),
-    (
-        "rule_group",
-        "Rule group",
-        "Rules that a campaign turns on together.",
-    ),
-];
-
-/// The DM's word for an entry kind: the table's word, else the kind in plain words
-/// (`class_feature`: `Class feature`).
-pub fn kind_word(kind: &str) -> String {
-    if let Some((_, word, _)) = NEW_KINDS.iter().find(|(k, ..)| *k == kind) {
-        return (*word).to_owned();
-    }
-    let words = kind.replace('_', " ");
-    let mut letters = words.chars();
-    letters.next().map_or_else(String::new, |first| {
-        first.to_uppercase().collect::<String>() + letters.as_str()
-    })
-}
-
-/// What a kind of new entry is, in one line (`NEW_KINDS`).
-pub fn kind_help(kind: &str) -> Option<&'static str> {
-    NEW_KINDS
-        .iter()
-        .find(|(k, ..)| *k == kind)
-        .map(|(_, _, help)| *help)
-}
+/// The one table of kind words and the package line live with the content, so every crate that
+/// names a kind (the Library, the package change review) reads the same words.
+pub use splat::content::dm_words::{NEW_KINDS, PACKAGE_MEANS, kind_help, kind_word};
 
 pub(crate) fn category(entry: &Entry) -> &str {
     entry
         .fields
-        .get("splat_conversion")
-        .and_then(|meta| meta.get("category"))
-        .and_then(|value| value.as_str())
+        .conversion_heading()
+        .category
         .unwrap_or_else(|| entry.category())
 }
 
@@ -176,11 +141,7 @@ pub fn subtitle(entry: &Entry) -> String {
         category.push_str(" · ");
         category.push_str(&fact);
     }
-    let parent = entry
-        .fields
-        .get("splat_conversion")
-        .and_then(|meta| meta.get("parent_name"))
-        .and_then(|value| value.as_str());
+    let parent = entry.fields.conversion_heading().parent;
     // Only a real parent. A file's name is not a word for a reader.
     let line = match parent {
         Some(parent) if !parent.eq_ignore_ascii_case(&entry.name) => {
@@ -227,7 +188,7 @@ pub fn heading_fix(text: &str, entry: &Entry) -> Option<(String, String)> {
     if old == entry.name {
         return None;
     }
-    let body_at = text.rfind(&entry.body)?;
+    let body_at = text.rfind(entry.body.as_ref())?;
     let mut after = text.to_owned();
     let start = body_at + range.start + 2;
     after.replace_range(start..body_at + range.start + line.len(), &entry.name);

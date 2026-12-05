@@ -6,6 +6,7 @@ pub mod fact;
 pub mod fitting;
 pub mod icons;
 pub mod layout;
+pub mod list_place;
 pub mod memo;
 pub mod outcome;
 pub mod reader;

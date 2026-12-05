@@ -408,7 +408,7 @@ fn malformed_character_extensions_are_rejected() {
         serde_yaml_ng::from_str("{bad: {name: Broken}}").unwrap();
     let text = format!("---\n{}---\n", serde_yaml_ng::to_string(&fields).unwrap());
     assert!(Entry::parse("bad.md", &text).is_err());
-    let mut fields = entry.fields;
+    let mut fields = entry.fields.clone();
     fields["splat_import"]["version"] = serde_yaml_ng::Value::from(99);
     let text = format!("---\n{}---\n", serde_yaml_ng::to_string(&fields).unwrap());
     assert!(Entry::parse("bad.md", &text).is_err());
