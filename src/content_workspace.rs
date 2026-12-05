@@ -869,7 +869,8 @@ impl PackageSelection {
         for entry in entries {
             let copied = copies.get(&entry.id).map_or(&[][..], Vec::as_slice);
             targets.extend(UseTarget::of_entry(entry).into_iter().filter(|target| {
-                // A name that a campaign copy also has opens the copy (`links::copies_first`),
+                // A name that a campaign copy also has opens the copy
+                // (`links::campaign_copies_first`),
                 // as a reader follows it: such a link is no use of this entry.
                 let UseTarget::Name(name) = target else {
                     return true;
@@ -883,7 +884,8 @@ impl PackageSelection {
                     )
                     .collect();
                 let origin = |id: Uuid| (id != entry.id).then_some(entry.id);
-                content::links::copies_first(found, origin).contains(&entry.id)
+                let own = |id: Uuid| catalogue.entries.get(&id).is_some_and(|item| item.private);
+                content::links::campaign_copies_first(found, origin, own).contains(&entry.id)
             }));
         }
         targets.sort_unstable();

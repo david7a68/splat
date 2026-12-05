@@ -82,6 +82,8 @@ pub trait LinkIndex {
     fn named(&self, lower: &str) -> Vec<Self::At>;
     /// The note this one was copied from (`copy_origin`), when the reader has it.
     fn origin(&self, at: Self::At) -> Option<Self::At>;
+    /// The note is the campaign's own (its campaign package), not a package's.
+    fn campaign_own(&self, at: Self::At) -> bool;
 }
 
 /// Where a link leads (`leads`).
@@ -96,8 +98,9 @@ pub enum Leads<At> {
 }
 
 /// Where `link` leads in `index`: an id; else a key as written; else a name, file name, path or
-/// alias in any case. When a name finds a campaign copy and the entry it was copied from, it
-/// leads to the copy (`CONTEXT.md`, Campaign copy).
+/// alias in any case. When a name finds the campaign's own copy and the entry it was copied
+/// from, it leads to the copy (`CONTEXT.md`, Campaign copy); any other two notes with the name
+/// are a choice.
 pub fn leads<I: LinkIndex>(index: &I, link: &LinkText) -> Leads<I::At> {
     let (Some(exact), Some(lower)) = (link.exact(), link.lower()) else {
         return Leads::Own;
@@ -105,7 +108,11 @@ pub fn leads<I: LinkIndex>(index: &I, link: &LinkText) -> Leads<I::At> {
     if let Some(at) = index.exact(&exact) {
         return Leads::One(at);
     }
-    let found = copies_first(index.named(&lower), |at| index.origin(at));
+    let found = campaign_copies_first(
+        index.named(&lower),
+        |at| index.origin(at),
+        |at| index.campaign_own(at),
+    );
     match found.as_slice() {
         [] => Leads::Missing,
         &[at] => Leads::One(at),
@@ -113,14 +120,22 @@ pub fn leads<I: LinkIndex>(index: &I, link: &LinkText) -> Leads<I::At> {
     }
 }
 
-/// The notes a name found, without each one that another found note was copied from: a copy
-/// stands for its original. Notes that are not a copy and its original all stay.
-pub fn copies_first<At: Copy + Eq>(found: Vec<At>, origin: impl Fn(At) -> Option<At>) -> Vec<At> {
+/// The notes a name found, without each one that a found campaign's own copy was copied from:
+/// the campaign's copy stands for its original. Only the campaign's own copy wins: a package's
+/// copy of an entry (also one shared from this campaign) and its original stay a choice, as do
+/// notes that are not a copy and its original. The one rule for Lookup, its card, the rename
+/// writer and the use index.
+pub fn campaign_copies_first<At: Copy + Eq>(
+    found: Vec<At>,
+    origin: impl Fn(At) -> Option<At>,
+    campaign_own: impl Fn(At) -> bool,
+) -> Vec<At> {
     if found.len() < 2 {
         return found;
     }
     let originals: Vec<At> = found
         .iter()
+        .filter(|&&at| campaign_own(at))
         .filter_map(|&at| origin(at))
         .filter(|original| found.contains(original))
         .collect();

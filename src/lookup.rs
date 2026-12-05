@@ -224,6 +224,9 @@ impl splat::content::links::LinkIndex for ContentIndex {
         let origin = splat::content::links::copy_origin(&self.items[at].entry)?;
         self.position_of(&origin)
     }
+    fn campaign_own(&self, at: usize) -> bool {
+        self.items[at].private
+    }
 }
 
 /// A link to a heading of the note it is in (`[[#Ford]]`): the heading, as `resolve_link`
@@ -5252,6 +5255,53 @@ mod tests {
                 "{name}: {target} leads to another note, or to none or several"
             );
         }
+        // The reverse: the DM shares a campaign entry into a package under the same name, and
+        // the package's copy names it as its origin. Only the campaign's own copy wins, so
+        // the name is a choice of both.
+        let watch = crate::library::note_text("Watch House", "creature", None);
+        let watch_id = Entry::parse("Watch House.md", &watch).unwrap().id;
+        std::fs::write(dir.path().join("Watch House.md"), &watch).unwrap();
+        let shelf = tempfile::tempdir().unwrap();
+        let book = Uuid::new_v4();
+        std::fs::write(
+            shelf.path().join("Module.md"),
+            splat::content::formats::fixture(
+                "Module.md",
+                &format!(
+                    "splat_id: {book}\nsplat_kind: package\nsplat_name: Harbor Book\nsplat_namespace: harbor_book\n"
+                ),
+                "\n# Harbor Book\n",
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let shared = splat::content::formats::patch_model(
+            &crate::library::note_text("Watch House", "creature", None),
+            &[(
+                "splat_origin",
+                Some(serde_yaml_ng::from_str(&format!("{{id: '{watch_id}'}}")).unwrap()),
+            )],
+        )
+        .unwrap();
+        let shared_id = Entry::parse("Watch House.md", &shared).unwrap().id;
+        std::fs::write(shelf.path().join("Watch House.md"), shared).unwrap();
+        let modules = [Module {
+            id: book,
+            name: "Harbor Book".into(),
+            path: shelf.path().to_owned(),
+        }];
+        let mut shelved = ContentIndex::load(&modules, Some(&campaign)).unwrap();
+        shelved.usable.as_mut().unwrap().insert(shared_id);
+        let Go::Many(found) = shelved.resolve_link("Watch House", None) else {
+            panic!("a package's copy and the campaign's entry are a choice");
+        };
+        let mut found: Vec<Uuid> = found.iter().map(|&at| shelved.items[at].entry.id).collect();
+        found.sort();
+        let mut both = vec![watch_id, shared_id];
+        both.sort();
+        assert_eq!(found, both);
+        std::fs::remove_file(dir.path().join("Watch House.md")).unwrap();
+
         // The use index: the notes that use the original are those whose link leads to it.
         let catalogue = Catalogue::load(&[], Some(&campaign)).unwrap();
         let selection = PackageSelection {
