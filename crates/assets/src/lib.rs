@@ -56,6 +56,26 @@ pub static PHOSPHOR: &[u8] = include_bytes!("../../../assets/fonts/Phosphor-Regu
 /// GPUI UI's code and source text, so it reads the same on every computer.
 pub static MONO: &[u8] = include_bytes!("../../../assets/fonts/Hack-Regular.ttf");
 
-/// Built-in reports without layout whitespace.
-pub static COVERAGE: &str = include_str!(concat!(env!("OUT_DIR"), "/coverage.json"));
-pub static CONTRACTS: &str = include_str!(concat!(env!("OUT_DIR"), "/contracts.json"));
+/// Expand a build-time report for its reader. The full text can be released after parsing.
+fn report(bytes: &[u8]) -> String {
+    use std::io::Read;
+    let mut text = String::new();
+    flate2::read::DeflateDecoder::new(bytes)
+        .read_to_string(&mut text)
+        .expect("report compressed from bundled UTF-8");
+    text
+}
+
+pub fn coverage() -> String {
+    report(include_bytes!(concat!(
+        env!("OUT_DIR"),
+        "/coverage.deflate"
+    )))
+}
+
+pub fn contracts() -> String {
+    report(include_bytes!(concat!(
+        env!("OUT_DIR"),
+        "/contracts.deflate"
+    )))
+}

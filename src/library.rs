@@ -358,7 +358,7 @@ fn moved_note(root: &Path, id: Uuid, old: &str) -> Result<Option<(String, String
     let mut found = None;
     for path in entries
         .into_iter()
-        .map(|e| e.path)
+        .map(|e| e.path.clone())
         .chain(errors.into_iter().map(|e| e.path))
     {
         if path == old {

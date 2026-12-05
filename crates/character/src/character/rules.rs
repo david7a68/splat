@@ -1010,7 +1010,7 @@ mod conversion_tests {
             .map(|n| Entry::parse(&n.relative_path, &n.markdown).unwrap())
             .find(|e| e.kind == "rule")
             .unwrap();
-        let mut fields = rule.fields;
+        let mut fields = rule.fields.clone();
         fields["splat_rule"]["parameters"]["size"] = serde_yaml_ng::Value::from("huge");
         let text = format!("---\n{}---\n", serde_yaml_ng::to_string(&fields).unwrap());
         assert!(

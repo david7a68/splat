@@ -2,8 +2,9 @@ use super::{Reference, field_references};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_yaml_ng::{Mapping, Value, mapping::Index};
 use std::{
+    collections::{HashMap, HashSet},
     ops::{Deref, DerefMut},
-    sync::{Arc, OnceLock},
+    sync::{Arc, Mutex, OnceLock},
 };
 
 /// Parsed note fields, shared until a caller edits its copy.
@@ -20,15 +21,14 @@ enum Backing {
 /// The catalogue can still look up ordinary fields and dependencies without expanding them.
 #[derive(Debug)]
 struct Packed {
-    properties: Mapping,
-    encoded: Mapping,
-    positions: Vec<usize>,
+    layout: Arc<Mapping>,
+    values: Box<[Cell]>,
     rule_implementation: Option<Box<str>>,
     conversion_category: Option<Box<str>>,
     conversion_parent: Option<Box<str>>,
     conversion_first_line: Option<u64>,
     references: Result<Vec<Reference>, String>,
-    expanded: OnceLock<Mapping>,
+    expanded: OnceLock<Box<Mapping>>,
 }
 
 /// The parts of a definition's coverage report that list headings use.
@@ -39,45 +39,119 @@ pub struct ConversionHeading<'a> {
     pub first_line: Option<u64>,
 }
 
-impl Packed {
-    fn mapping(&self) -> &Mapping {
-        self.expanded.get_or_init(|| self.expand())
+/// A layout maps each field name to its position. Rows with the same keys in the
+/// same order share that map for the lifetime of this folder or built-in catalogue.
+#[derive(Default)]
+pub(super) struct FieldPool {
+    layouts: Mutex<HashMap<Vec<Value>, Arc<Mapping>>>,
+    scalars: Mutex<HashSet<Arc<Value>>>,
+    encoded: Mutex<HashMap<Arc<str>, Arc<Encoded>>>,
+}
+
+impl FieldPool {
+    fn of(&self, fields: &Mapping) -> Arc<Mapping> {
+        let keys = fields.keys().cloned().collect::<Vec<_>>();
+        Arc::clone(
+            self.layouts
+                .lock()
+                .expect("field layouts")
+                .entry(keys)
+                .or_insert_with_key(|keys| {
+                    Arc::new(
+                        keys.iter()
+                            .enumerate()
+                            .map(|(i, key)| (key.clone(), i.into()))
+                            .collect(),
+                    )
+                }),
+        )
     }
 
-    fn expand(&self) -> Mapping {
-        let mut mapping = Mapping::with_capacity(self.properties.len() + self.encoded.len());
-        for (key, value, encoded) in ordered_fields(&self.properties, Some(self)) {
-            let value = if encoded {
-                serde_yaml_ng::from_str(value.as_str().unwrap())
-                    .expect("a value encoded from the bundled rules")
-            } else {
-                value.clone()
-            };
-            mapping.insert(key.clone(), value);
+    fn plain(&self, value: Value) -> Cell {
+        if matches!(value, Value::Null | Value::Bool(_) | Value::String(_))
+            || value.is_i64()
+            || value.is_u64()
+        {
+            let mut scalars = self.scalars.lock().expect("field values");
+            if let Some(shared) = scalars.get(&value) {
+                return Cell::Plain(Arc::clone(shared));
+            }
+            let shared = Arc::new(value);
+            scalars.insert(Arc::clone(&shared));
+            Cell::Plain(shared)
+        } else {
+            Cell::Plain(Arc::new(value))
         }
-        mapping
+    }
+
+    fn encoded(&self, text: String, value: &Value) -> Cell {
+        let mut fields = self.encoded.lock().expect("encoded fields");
+        if let Some(field) = fields.get(text.as_str()) {
+            return Cell::Encoded(Arc::clone(field));
+        }
+        let text: Arc<str> = text.into();
+        let field = Arc::new(Encoded {
+            text: Arc::clone(&text),
+            decoded: OnceLock::new(),
+            max_hp: stat(value, "max_hp"),
+            armor_class: stat(value, "armor_class"),
+        });
+        fields.insert(text, Arc::clone(&field));
+        Cell::Encoded(field)
     }
 }
 
-fn ordered_fields<'a>(
-    properties: &'a Mapping,
-    packed: Option<&'a Packed>,
-) -> impl Iterator<Item = (&'a Value, &'a Value, bool)> {
-    let count = properties.len() + packed.map_or(0, |packed| packed.encoded.len());
-    let mut properties = properties.iter();
-    let mut encoded = packed
-        .into_iter()
-        .flat_map(|packed| packed.positions.iter().zip(packed.encoded.iter()))
-        .peekable();
-    (0..count).map(move |at| {
-        if encoded.peek().is_some_and(|(position, _)| **position == at) {
-            let (_, (key, value)) = encoded.next().unwrap();
-            (key, value, true)
-        } else {
-            let (key, value) = properties.next().unwrap();
-            (key, value, false)
+#[derive(Debug)]
+enum Cell {
+    Plain(Arc<Value>),
+    Encoded(Arc<Encoded>),
+}
+
+#[derive(Debug)]
+struct Encoded {
+    text: Arc<str>,
+    decoded: OnceLock<Value>,
+    max_hp: Option<i64>,
+    armor_class: Option<i64>,
+}
+
+impl Cell {
+    fn decode(text: &str) -> Value {
+        serde_yaml_ng::from_str(text).expect("a YAML value encoded from the bundled fields")
+    }
+
+    fn value(&self) -> &Value {
+        match self {
+            Self::Plain(value) => value,
+            Self::Encoded(field) => field.decoded.get_or_init(|| Self::decode(&field.text)),
         }
-    })
+    }
+
+    fn copy(&self) -> Value {
+        match self {
+            Self::Encoded(field) if field.decoded.get().is_none() => Self::decode(&field.text),
+            _ => self.value().clone(),
+        }
+    }
+}
+
+impl Packed {
+    fn cell<I: Index>(&self, key: I) -> Option<&Cell> {
+        let index = self.layout.get(key)?.as_u64()? as usize;
+        self.values.get(index)
+    }
+
+    fn mapping(&self) -> &Mapping {
+        self.expanded.get_or_init(|| Box::new(self.expand()))
+    }
+
+    fn expand(&self) -> Mapping {
+        self.layout
+            .keys()
+            .cloned()
+            .zip(self.values.iter().map(Cell::copy))
+            .collect()
+    }
 }
 
 impl Default for Fields {
@@ -98,28 +172,53 @@ impl Fields {
     pub fn get<I: Index>(&self, key: I) -> Option<&Value> {
         match &self.0 {
             Backing::Parsed(mapping) => mapping.get(key),
-            Backing::Packed(packed) if key.is_key_into(&packed.encoded) => {
-                packed.mapping().get(key)
-            }
-            Backing::Packed(packed) => packed.properties.get(key),
+            Backing::Packed(packed) => match packed.expanded.get() {
+                Some(mapping) => mapping.get(key),
+                None => packed.cell(key).map(Cell::value),
+            },
         }
     }
 
     pub fn contains_key<I: Index>(&self, key: I) -> bool {
         match &self.0 {
             Backing::Parsed(mapping) => mapping.contains_key(key),
-            Backing::Packed(packed) => {
-                key.is_key_into(&packed.properties) || key.is_key_into(&packed.encoded)
-            }
+            Backing::Packed(packed) => packed.layout.contains_key(key),
         }
     }
 
     pub(super) fn keys(&self) -> impl Iterator<Item = &Value> {
-        let (properties, packed) = match &self.0 {
-            Backing::Parsed(mapping) => (mapping.as_ref(), None),
-            Backing::Packed(packed) => (&packed.properties, Some(packed.as_ref())),
+        match &self.0 {
+            Backing::Parsed(mapping) => mapping.keys(),
+            Backing::Packed(packed) => packed.layout.keys(),
+        }
+    }
+
+    /// Packing follows validation of the bundled report. A write switches back to Parsed,
+    /// so edited fields always take the full validation path.
+    pub(super) fn validated_conversion(
+        &self,
+    ) -> Option<Result<super::definitions::Conversion, String>> {
+        let Backing::Packed(packed) = &self.0 else {
+            return None;
         };
-        ordered_fields(properties, packed).map(|(key, _, _)| key)
+        let Cell::Encoded(field) = packed.cell("splat_conversion")? else {
+            return None;
+        };
+        Some(serde_yaml_ng::from_str(&field.text).map_err(|error| error.to_string()))
+    }
+
+    /// Encounter rows need hit points and armor class before anyone opens the stat block.
+    pub fn stat(&self, name: &str) -> Option<i64> {
+        if let Backing::Packed(packed) = &self.0
+            && let Some(Cell::Encoded(field)) = packed.cell("splat_stats")
+        {
+            match name {
+                "max_hp" => return field.max_hp,
+                "armor_class" => return field.armor_class,
+                _ => {}
+            }
+        }
+        stat(self.get("splat_stats")?, name)
     }
 
     /// Identify a rule before unpacking its mechanics.
@@ -159,41 +258,52 @@ impl Fields {
         }
     }
 
-    /// Called once, after the bundled definition and its generated reports have been checked.
-    pub(super) fn pack(&mut self) {
+    /// Share the ordered field names after parsing. Only validated bundled reports can
+    /// use the cached conversion path.
+    pub(super) fn pack(&mut self, pool: &FieldPool, bundled_report: bool) {
         let Backing::Parsed(mapping) = &mut self.0 else {
             return;
         };
-        let mut encoded = Mapping::new();
-        let mut positions = Vec::new();
-        for (at, (key, value)) in mapping.iter().enumerate() {
-            if matches!(
-                key.as_str(),
-                Some("splat_rule" | "splat_contracts" | "splat_conversion")
-            ) && let Ok(text) = serde_yaml_ng::to_string(value)
-            {
-                encoded.insert(key.clone(), text.into());
-                positions.push(at);
-            }
-        }
-        if encoded.is_empty() {
-            return;
-        }
+        let layout = pool.of(mapping);
         let references = field_references(mapping);
         let rule_implementation = rule_implementation(mapping).map(Into::into);
         let heading = conversion_heading(mapping);
         let conversion_category = heading.category.map(Into::into);
         let conversion_parent = heading.parent.map(Into::into);
         let conversion_first_line = heading.first_line;
-        let mut properties = Arc::unwrap_or_clone(std::mem::take(mapping));
-        for key in encoded.keys() {
-            properties.shift_remove(key);
-        }
-        properties.shrink_to_fit();
+        let values = Arc::unwrap_or_clone(std::mem::take(mapping))
+            .into_iter()
+            .map(|(key, value)| {
+                let generated = bundled_report
+                    && matches!(
+                        key.as_str(),
+                        Some("splat_rule" | "splat_contracts" | "splat_conversion")
+                    );
+                let details = matches!(
+                    key.as_str(),
+                    Some(
+                        "splat_stats"
+                            | "splat_optional"
+                            | "splat_character"
+                            | "splat_import"
+                            | "splat_requires"
+                    )
+                );
+                if (generated || details)
+                    && let Ok(text) = serde_yaml_ng::to_string(&value)
+                    && (generated
+                        || serde_yaml_ng::from_str::<Value>(&text)
+                            .is_ok_and(|decoded| decoded == value))
+                {
+                    pool.encoded(text, &value)
+                } else {
+                    pool.plain(value)
+                }
+            })
+            .collect();
         self.0 = Backing::Packed(Arc::new(Packed {
-            properties,
-            encoded,
-            positions,
+            layout,
+            values,
             rule_implementation,
             conversion_category,
             conversion_parent,
@@ -202,6 +312,10 @@ impl Fields {
             expanded: OnceLock::new(),
         }));
     }
+}
+
+fn stat(stats: &Value, name: &str) -> Option<i64> {
+    stats.get(name)?.get("value")?.as_i64()
 }
 
 fn rule_implementation(mapping: &Mapping) -> Option<&str> {
@@ -260,7 +374,7 @@ impl DerefMut for Fields {
             let mapping = packed
                 .expanded
                 .get()
-                .cloned()
+                .map(|mapping| (**mapping).clone())
                 .unwrap_or_else(|| packed.expand());
             self.0 = Backing::Parsed(Arc::new(mapping));
         }
@@ -290,17 +404,27 @@ mod tests {
     #[test]
     fn packed_rules_keep_their_fields_cold_until_read() {
         let mut fields: Fields = serde_yaml_ng::from_str(
-            "splat_name: Ward\nsplat_rule: {implementation: splat:ward, parameters: {target: {key: splat:test}}}\nsplat_contracts: [{id: splat:ward}]\nsplat_conversion: {category: rule, parent_name: Wards, line_span: {first: 7}}\nsplat_kind: rule\n",
+            "splat_name: Ward\nsplat_rule: {implementation: splat:ward, parameters: {target: {key: splat:test}}}\nsplat_contracts: [{id: splat:ward}]\nsplat_conversion: {category: rule, parent_name: Wards, line_span: {first: 7}}\nsplat_kind: rule\nsplat_stats: {max_hp: {value: 21}, armor_class: {value: unknown}, speed: {value: 30}}\n",
         )
         .unwrap();
         let before = serde_json::to_string(&fields).unwrap();
         let required = fields.references().unwrap();
         let names = fields.keys().cloned().collect::<Vec<_>>();
-        fields.pack();
+        fields.pack(&FieldPool::default(), true);
         let Backing::Packed(packed) = &fields.0 else {
             panic!("the rule's fields are packed");
         };
         assert_eq!(fields.rule_implementation(), Some("splat:ward"));
+        assert_eq!(fields.stat("max_hp"), Some(21));
+        assert_eq!(fields.stat("armor_class"), None);
+        let Some(Cell::Encoded(stats)) = packed.cell("splat_stats") else {
+            panic!("the stats are packed");
+        };
+        assert!(
+            stats.decoded.get().is_none(),
+            "the encounter row leaves detailed stats packed"
+        );
+        assert_eq!(fields.stat("speed"), Some(30));
         let heading = fields.conversion_heading();
         assert_eq!(
             (heading.category, heading.parent, heading.first_line),
@@ -317,6 +441,14 @@ mod tests {
             fields.get("splat_rule").unwrap()["parameters"]["target"]["key"],
             "splat:test"
         );
-        assert!(packed.expanded.get().is_some());
+        assert!(
+            packed.expanded.get().is_none(),
+            "reading one field leaves the others packed"
+        );
+        assert_eq!(serde_json::to_string(&fields).unwrap(), before);
+        let sibling = fields.clone();
+        fields.insert("splat_name".into(), "New name".into());
+        assert_eq!(serde_json::to_string(&sibling).unwrap(), before);
+        assert_eq!(fields.get("splat_name").unwrap(), "New name");
     }
 }

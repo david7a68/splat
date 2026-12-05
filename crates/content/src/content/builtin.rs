@@ -78,6 +78,7 @@ pub fn entries() -> &'static [Entry] {
         let Ok(inventory) = read_inventory(&files) else {
             return Vec::new();
         };
+        let fields = super::fields::FieldPool::default();
         inventory
             .files
             .par_iter()
@@ -85,6 +86,10 @@ pub fn entries() -> &'static [Entry] {
                 files
                     .get(&record.path)
                     .and_then(|bytes| parse_note(record, bytes, Entry::parse_embedded).ok())
+                    .map(|mut entry| {
+                        entry.fields.pack(&fields, false);
+                        entry
+                    })
             })
             .collect::<Vec<_>>()
             .into_iter()

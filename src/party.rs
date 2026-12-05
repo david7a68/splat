@@ -54,7 +54,7 @@ impl PartyHeader {
         let fetched = reader
             .selected
             .as_ref()
-            .and_then(|id| reader.sheets.get(id))
+            .and_then(|id| reader.sheet(id))
             .filter(|_| !ready)
             .map(|record| format!(" · Fetched {}", record_age(record)))
             .unwrap_or_default();
@@ -326,7 +326,7 @@ impl design::outcome::Fault for PartyFault<'_> {
 }
 
 pub fn most_recent_sheet<'a>(party: &'a PartyState, id: &str) -> Option<&'a EntitySnapshot> {
-    match (party.combat.record(), party.reader.sheets.get(id)) {
+    match (party.combat.record(), party.reader.sheet(id)) {
         (Some(live), Some(saved)) if saved.source.fetched_at > live.source.fetched_at => {
             Some(saved)
         }

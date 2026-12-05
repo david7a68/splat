@@ -6645,6 +6645,7 @@ dependencies = [
 name = "splat-assets"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "include_dir",
 ]
 

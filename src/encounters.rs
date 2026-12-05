@@ -1581,7 +1581,7 @@ impl CreatureEditor {
             hp: stat("max_hp"),
             armor_class: stat("armor_class"),
             body: TextDraft::new(entry.body.trim()),
-            name: entry.name,
+            name: entry.name.clone(),
         };
         Ok(Self {
             recovery: Default::default(),
@@ -1706,28 +1706,11 @@ const ADD_PARTICIPANTS_FIRST: &str = "Add participants first.";
 /// `changed` holds this creature's values when a slot or member changes them.
 /// The creature's hit points, after its changes. None is the `HP not set` fault.
 pub fn max_hp(entry: &Entry, changed: Option<&Resolved>) -> Option<i64> {
-    changed.map_or_else(
-        || {
-            entry
-                .fields
-                .get("splat_stats")?
-                .get("max_hp")?
-                .get("value")?
-                .as_i64()
-        },
-        |changed| changed.max_hp,
-    )
+    changed.map_or_else(|| entry.fields.stat("max_hp"), |changed| changed.max_hp)
 }
 
 fn creature_detail(entry: &Entry, party: bool, changed: Option<&Resolved>) -> String {
-    let stat = |name: &str| {
-        entry
-            .fields
-            .get("splat_stats")?
-            .get(name)?
-            .get("value")?
-            .as_i64()
-    };
+    let stat = |name: &str| entry.fields.stat(name);
     let cr = crate::library::presentation::challenge_text(entry)
         .and_then(|text| text.split_whitespace().next());
     let mut parts = Vec::new();

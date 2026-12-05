@@ -269,10 +269,10 @@ fn indexed(root: &Path) -> Result<(Option<Uuid>, Arc<Vec<SharedEntry>>), String>
             id: entry.id,
             words: normalized(source_section(&entry.body)),
             dndbeyond_ids: listed_ids(&entry),
-            key: entry.key,
-            kind: entry.kind,
-            name: entry.name,
-            path: root.join(entry.path),
+            key: entry.key.clone(),
+            kind: entry.kind.clone(),
+            name: entry.name.clone(),
+            path: root.join(&entry.path),
         })
         .collect();
     let entries = Arc::new(entries);

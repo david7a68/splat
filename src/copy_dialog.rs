@@ -236,7 +236,7 @@ impl CopyDialog {
                         .filter_map(|p| {
                             splat::content::Entry::parse(&p.relative, &p.text)
                                 .ok()
-                                .map(|e| e.name)
+                                .map(|e| e.name.clone())
                         })
                         .collect::<Vec<_>>()
                         .join(" and ");

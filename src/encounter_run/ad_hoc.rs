@@ -95,7 +95,7 @@ fn made_up_entry(name: &str, hp: i64, ac: Option<i64>) -> Entry {
     fields.insert("splat_schema".into(), 2.into());
     fields.insert("splat_creature".into(), Value::Mapping(Mapping::new()));
     fields.insert("splat_stats".into(), Value::Mapping(stats));
-    Entry {
+    Entry::from(splat::content::EntryData {
         path: "Made up in this fight".into(),
         id: crate::hermetic::new_uuid(),
         key: None,
@@ -107,7 +107,7 @@ fn made_up_entry(name: &str, hp: i64, ac: Option<i64>) -> Entry {
         inventory: Vec::new(),
         inventory_containers: Vec::new(),
         flags: Vec::new(),
-    }
+    })
 }
 
 impl AdHoc {

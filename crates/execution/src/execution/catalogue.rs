@@ -3,7 +3,6 @@ use crate::content::definitions::{Status, conversion, entries, read_registry};
 use crate::content::{Diagnostic, Report, adapters, builtin, validate};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use splat_assets::{CONTRACTS, COVERAGE};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Serialize)]
@@ -47,7 +46,7 @@ pub fn verify() -> CatalogueReport {
         let definitions = entries()?;
         report.definitions = definitions.len();
         let manifest: serde_json::Value =
-            serde_json::from_str(COVERAGE).map_err(|e| e.to_string())?;
+            serde_json::from_str(&splat_assets::coverage()).map_err(|e| e.to_string())?;
         report.adjudications = manifest["adjudications"]
             .as_array()
             .ok_or("Missing source adjudication inventory")?
@@ -58,7 +57,7 @@ pub fn verify() -> CatalogueReport {
         if records.len() != definitions.len() {
             return Err("Definition inventory count mismatch".into());
         }
-        let registry = read_registry(CONTRACTS).map_err(|e| e.to_string())?;
+        let registry = read_registry(&splat_assets::contracts()).map_err(|e| e.to_string())?;
         if registry.format != 2 {
             return Err("Unsupported contract registry".into());
         }

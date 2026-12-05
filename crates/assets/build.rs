@@ -1,3 +1,5 @@
+use std::io::Write;
+
 fn main() {
     // include_dir embeds files at compile time. Track directory membership too,
     // so a newly converted note is included without requiring a clean build.
@@ -40,5 +42,9 @@ fn compact_json(source: &str, name: &str) {
     }
     let target =
         std::path::Path::new(&std::env::var("OUT_DIR").expect("cargo sets OUT_DIR")).join(name);
-    std::fs::write(target, out).expect("OUT_DIR is writable");
+    let file =
+        std::fs::File::create(target.with_extension("deflate")).expect("OUT_DIR is writable");
+    let mut compressed = flate2::write::DeflateEncoder::new(file, flate2::Compression::best());
+    compressed.write_all(&out).expect("write bundled report");
+    compressed.finish().expect("finish bundled report");
 }

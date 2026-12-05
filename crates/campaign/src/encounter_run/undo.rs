@@ -75,7 +75,7 @@ struct Lines {
 /// In a saved row, this stands for the definition the same row has after the step. A run does
 /// not change a creature's definition, so a saved row almost never needs its own copy.
 static SAME_DEFINITION: LazyLock<Arc<Entry>> = LazyLock::new(|| {
-    Arc::new(Entry {
+    Arc::new(Entry::from(crate::content::EntryData {
         path: String::new(),
         id: uuid::Uuid::nil(),
         key: None,
@@ -87,7 +87,7 @@ static SAME_DEFINITION: LazyLock<Arc<Entry>> = LazyLock::new(|| {
         inventory: Vec::new(),
         inventory_containers: Vec::new(),
         flags: Vec::new(),
-    })
+    }))
 });
 
 pub(super) fn same_definition() -> Arc<Entry> {

@@ -116,8 +116,7 @@ impl OfferedGroups {
 }
 #[cfg(test)]
 fn stat(entry: &Entry, name: &str) -> Option<i64> {
-    let stat = entry.fields.get("splat_stats")?.get(name)?;
-    stat.get("value").and_then(Value::as_i64)
+    entry.fields.stat(name)
 }
 /// One creature of an encounter group: at full HP, on the group's side unless it says
 /// otherwise. A run needs known HP once combat begins, so a creature with none is refused.

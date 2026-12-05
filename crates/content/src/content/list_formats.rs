@@ -1780,9 +1780,15 @@ pub fn write_references<'a>(
 
 /// Resolve Obsidian links after all files have been read; no bytes are written.
 pub fn resolve(entry: &mut Entry, entries: &[Entry], source: &str) {
-    entry
+    if entry
         .flags
-        .retain(|flag| flag.kind != FlagKind::CreatureNotFound);
+        .iter()
+        .any(|flag| flag.kind == FlagKind::CreatureNotFound)
+    {
+        entry
+            .flags
+            .retain(|flag| flag.kind != FlagKind::CreatureNotFound);
+    }
     fn visit(value: &mut Value, entries: &[Entry], kind: Option<&str>) {
         match value {
             Value::Mapping(m) => {

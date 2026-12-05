@@ -932,7 +932,7 @@ pub fn duplicate_repair_path(paths: impl IntoIterator<Item = PathBuf>) -> Option
         let copied = fs::read_to_string(path)
             .ok()
             .and_then(|text| Entry::parse("note.md", &text).ok())
-            .and_then(|entry| entry.key)
+            .and_then(|entry| entry.key.clone())
             .is_some_and(|key| {
                 let key = key.rsplit(['/', ':']).next().unwrap_or(&key);
                 let stem = path.file_stem().unwrap_or_default().to_string_lossy();
@@ -962,7 +962,7 @@ fn neighbouring_packages(modules: &[Module]) -> BTreeMap<String, String> {
             let text = fs::read_to_string(folder.path().join("Package.md")).ok()?;
             let manifest = Entry::parse("Package.md", &text).ok()?;
             let namespace = manifest.fields.get("splat_namespace")?.as_str()?.to_owned();
-            (manifest.kind == "package").then_some((namespace, manifest.name))
+            (manifest.kind == "package").then_some((namespace, manifest.name.clone()))
         })
         .collect()
 }
@@ -2092,7 +2092,7 @@ impl CampaignDocument {
                     "splat_packages",
                     Some(
                         serde_yaml_ng::to_value(vec![PackageSelection {
-                            name: Some(builtin_manifest().name),
+                            name: Some(builtin_manifest().name.clone()),
                             package: EntryRef::id(builtin_manifest().id),
                             selection: Selection::All,
                         }])

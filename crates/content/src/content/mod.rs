@@ -58,7 +58,11 @@ mod tests;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(try_from = "EntryWire")]
-pub struct Entry {
+pub struct Entry(Arc<EntryData>);
+
+/// All views of a parsed note share one record. Editing a view gives it a private copy.
+#[derive(Debug, Clone, Serialize)]
+pub struct EntryData {
     pub path: String,
     pub id: Uuid,
     pub key: Option<String>,
@@ -73,6 +77,26 @@ pub struct Entry {
     pub inventory_containers: Vec<String>,
     #[serde(default)]
     pub flags: Vec<layout::Flag>,
+}
+
+impl From<EntryData> for Entry {
+    fn from(data: EntryData) -> Self {
+        Self(Arc::new(data))
+    }
+}
+
+impl std::ops::Deref for Entry {
+    type Target = EntryData;
+
+    fn deref(&self) -> &EntryData {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Entry {
+    fn deref_mut(&mut self) -> &mut EntryData {
+        Arc::make_mut(&mut self.0)
+    }
 }
 
 // Saved runs contain parsed entry copies. They obey the same schema boundary as notes.
@@ -97,7 +121,7 @@ impl TryFrom<EntryWire> for Entry {
             Some(2) => {}
             _ => return Err("Unsupported content schema; expected 2".into()),
         }
-        let entry = Self {
+        let entry = Self::from(EntryData {
             path: wire.path,
             id: wire.id,
             key: wire.key,
@@ -109,7 +133,7 @@ impl TryFrom<EntryWire> for Entry {
             inventory: wire.inventory,
             inventory_containers: wire.inventory_containers,
             flags: wire.flags,
-        };
+        });
         entry.validate_shape()?;
         Ok(entry)
     }
@@ -326,7 +350,7 @@ impl Entry {
             stat_blocks::complete_challenge_fields(&mut fields);
         }
         let (inventory, inventory_containers) = inventory(body)?;
-        let entry = Self {
+        let entry = Self::from(EntryData {
             path: path.into(),
             id,
             key,
@@ -347,7 +371,7 @@ impl Entry {
             inventory,
             inventory_containers,
             flags,
-        };
+        });
         entry.validate_shape()?;
         entry.reading()?;
         character::validate(&entry)?;
@@ -1512,6 +1536,11 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
     for entry in &mut entries {
         let source = texts[by_path[&entry.path]].1.as_str().unwrap_or_default();
         list_formats::resolve(entry, &catalogue, source);
+    }
+    drop(catalogue);
+    let fields = fields::FieldPool::default();
+    for entry in &mut entries {
+        entry.fields.pack(&fields, false);
     }
     static READINGS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let folder = Arc::new(Folder {
