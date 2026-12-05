@@ -2528,8 +2528,9 @@ fn a_list_keeps_its_place_after_a_visit() {
     let first = |shell: &mut Shell, page: Page| -> String {
         shell.update(|root, _, _| match page {
             Page::Sessions => {
-                let rows = root.app.sessions.gv_list_rows();
-                format!("id:session-row-{}", rows.first().expect("a session").id)
+                let model = root.app.sessions.gv_list();
+                let id = root.app.sessions.gv_list_id(&model, 0).expect("a session");
+                format!("id:session-row-{id}")
             }
             Page::Party => {
                 let party = &root.app.party;
@@ -2691,7 +2692,7 @@ fn a_list_keeps_its_place_after_a_visit() {
     }
     shell.update(|root, _, _| root.app.sessions.refresh());
     wait_for(&mut shell, "the sessions are read again", |root| {
-        root.app.sessions.gv_list_rows().len() == 22
+        root.app.sessions.gv_notes().len() == 22
     });
     shell.settle();
     assert_eq!(
