@@ -10,6 +10,7 @@
 pub(crate) mod checks;
 pub(crate) mod detail;
 pub(crate) mod list;
+mod pickers;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -158,6 +159,13 @@ pub(crate) fn render(
         {
             page.reveal_checks = None;
         }
+        // The pickers' sessions and events, made again only where what they list changed.
+        let sessions = &app.sessions;
+        app.timeline_page.follow_choices(
+            sessions.notes_revision(),
+            || sessions.note_choices(),
+            &app.timeline,
+        );
     }
     let context = root.app.timeline_page.header_context(&root.app.timeline);
     let header = kit::page_header(
@@ -660,7 +668,6 @@ fn add_strip(
 fn filters(root: &SplatRoot, page_width: Pixels, cx: &mut Context<SplatRoot>) -> AnyElement {
     let c = colors();
     let page = &root.app.timeline_page;
-    let sessions = root.app.sessions.links();
     let current = root.app.sessions.current();
     let chosen = FILTERS
         .iter()
@@ -683,59 +690,60 @@ fn filters(root: &SplatRoot, page_width: Pixels, cx: &mut Context<SplatRoot>) ->
             root.app.timeline_page.search = words.to_owned();
             cx.notify();
         }));
-    let mut shown: Vec<String> = vec!["All sessions".to_owned()];
-    shown.extend(sessions.iter().map(|session| session.label.clone()));
-    let ids: Vec<uuid::Uuid> = sessions.iter().map(|session| session.id).collect();
-    let session_at = page
-        .session
-        .and_then(|id| ids.iter().position(|known| *known == id))
-        .map_or(0, |at| at + 1);
-    let session_ids = ids.clone();
-    let session = kit::Dropdown::keyed(
+    let mut session = kit::Picker::new(
         "timeline-session-filter",
         "Show one session",
-        session_keys(&ids).zip(shown),
-        Some(session_at),
+        pickers::Sessions,
+        cx,
     )
-    .width(px(150.0))
-    .on_select(cx.listener(move |root, index: &usize, _, cx| {
-        root.app.timeline_page.session = index
-            .checked_sub(1)
-            .and_then(|at| session_ids.get(at).copied());
+    .search_name("Find a session")
+    .clear("All sessions")
+    .width(px(150.0));
+    session = match page.session {
+        None => session.chosen("All sessions", None),
+        Some(id) => match pickers::session_words(root, id) {
+            Some(words) => session.chosen(words, Some(id)),
+            None => session.chosen("All sessions", None),
+        },
+    };
+    let session = session.on_pick(|root, pick, _, cx| {
+        root.app.timeline_page.session = match pick {
+            kit::Pick::Row(id) => Some(id),
+            kit::Pick::Clear | kit::Pick::Create(_) => None,
+        };
         cx.notify();
-    }));
-    let mut new_shown: Vec<String> = vec!["No session".to_owned()];
-    new_shown.extend(
-        sessions
-            .iter()
-            .map(|session| timeline::page::short_session(&session.label).to_owned()),
-    );
-    let new_at = current
-        .and_then(|id| ids.iter().position(|known| *known == id))
-        .map_or(0, |at| at + 1);
-    let new_ids = ids;
+    });
+    let mut new_events = kit::Picker::new(
+        "timeline-new-events-session",
+        "Session for new events",
+        pickers::Sessions,
+        cx,
+    )
+    .search_name("Find a session")
+    .clear("No session")
+    .width(READER_MEASURE / 4.0);
+    new_events = match current.and_then(|id| Some((id, pickers::session_words(root, id)?))) {
+        Some((id, words)) => {
+            new_events.chosen(timeline::page::short_session(&words).to_owned(), Some(id))
+        }
+        None => new_events.chosen("No session", None),
+    };
     let adds_to = div()
         .flex()
         .flex_row()
         .items_center()
         .gap(S)
         .child(kit::text(Type::Small, c.muted, "Adds to"))
-        .child(
-            kit::Dropdown::keyed(
-                "timeline-new-events-session",
-                "Session for new events",
-                session_keys(&new_ids).zip(new_shown),
-                Some(new_at),
-            )
-            .width(READER_MEASURE / 4.0)
-            .on_select(cx.listener(move |root, index: &usize, _, cx| {
-                let chosen = index.checked_sub(1).and_then(|at| new_ids.get(at).copied());
-                if chosen != root.app.sessions.current() {
-                    root.app.timeline_page.new_events_to = Some(chosen);
-                }
-                cx.notify();
-            })),
-        );
+        .child(new_events.on_pick(|root, pick, _, cx| {
+            let chosen = match pick {
+                kit::Pick::Row(id) => Some(id),
+                kit::Pick::Clear | kit::Pick::Create(_) => None,
+            };
+            if chosen != root.app.sessions.current() {
+                root.app.timeline_page.new_events_to = Some(chosen);
+            }
+            cx.notify();
+        }));
     let wide = page_width >= LIST_MEASURE;
     let row = div()
         .flex()
@@ -769,10 +777,4 @@ fn filters(root: &SplatRoot, page_width: Pixels, cx: &mut Context<SplatRoot>) ->
 
 fn tabs_box(tabs: AnyElement) -> impl IntoElement {
     div().flex_none().mr(M).child(tabs)
-}
-
-/// Each choice of a session drop-down by its value: `none`, then each session's id, so two
-/// sessions of one label stay two choices.
-pub(super) fn session_keys(ids: &[uuid::Uuid]) -> impl Iterator<Item = String> + '_ {
-    std::iter::once("none".to_owned()).chain(ids.iter().map(uuid::Uuid::to_string))
 }

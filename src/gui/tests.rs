@@ -237,6 +237,79 @@ fn the_global_keys_open_and_close_panels() {
     );
     shell.press("escape");
     assert!(!shell.read(|root| root.app.lookup.open));
+    // F1 opens the Keys panel and closes it; Escape closes it too. It lists the app's keys.
+    let keys_open = |shell: &mut Shell| shell.update(|_, _, cx| super::keys::open(cx));
+    shell.press("f1");
+    assert!(keys_open(&mut shell), "F1 opens the Keys panel");
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text == "Show or hide these keys"),
+        "the panel lists the app's keys"
+    );
+    shell.press("f1");
+    assert!(!keys_open(&mut shell), "F1 closes it");
+    shell.press("f1");
+    shell.press("escape");
+    assert!(!keys_open(&mut shell), "Escape closes it");
+    // From a field with words: the panel takes the keyboard, so what is typed under it changes
+    // nothing behind it, and its close gives the keyboard back to the field.
+    let query = |shell: &mut Shell| shell.read(|root| root.app.lookup.query().to_owned());
+    shell.press("ctrl-k");
+    shell.type_text("Ash");
+    assert_eq!(
+        query(&mut shell),
+        "Ash",
+        "the keyboard is in Lookup's search"
+    );
+    shell.press("f1");
+    shell.type_text("zz");
+    assert_eq!(
+        query(&mut shell),
+        "Ash",
+        "typing under the Keys panel reaches no field"
+    );
+    shell.press("escape");
+    assert!(!keys_open(&mut shell));
+    shell.type_text("y");
+    assert_eq!(
+        query(&mut shell),
+        "Ashy",
+        "the close gave the keyboard back to the field"
+    );
+    shell.press("escape");
+    // Each page with keys shows its own rows in the panel, above the app's.
+    for (page, action) in [
+        ("Library", "Open the entry"),
+        ("Session", "Show or hide the session list"),
+    ] {
+        shell.click(page);
+        shell.press("f1");
+        assert!(
+            shell.texts().iter().any(|(text, _)| text == action),
+            "Keys on {page} names `{action}`"
+        );
+        shell.press("escape");
+    }
+    // Ctrl+, opens Settings.
+    shell.press("ctrl-,");
+    assert_eq!(
+        shell.read(|root| root.app.page),
+        crate::Page::Settings,
+        "Ctrl+, opens Settings"
+    );
+    // Report a problem says what it put on the clipboard, and the address for when no browser
+    // opened.
+    shell.click("id:settings-report-problem");
+    let page = super::keys::issue_page();
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text.contains(page.as_str())),
+        "Report a problem shows the issue address"
+    );
 }
 
 /// Escape: the root's order (an open menu, then Lookup) runs before a page's own Escape binding.
@@ -266,6 +339,27 @@ fn escape_takes_the_menu_and_lookup_before_the_page() {
         "Escape closed Lookup"
     );
     assert!(form_open(&mut shell), "and not the form");
+    // The typed title is work a close would lose: the close button asks first, and so does
+    // Ctrl+Q from the title field. Escape (Keep editing) keeps it.
+    let close = |shell: &mut Shell| shell.update(|root, window, cx| root.should_close(window, cx));
+    assert!(!close(&mut shell), "the typed title keeps the window open");
+    shell.press("escape");
+    assert!(form_open(&mut shell), "Keep editing keeps the form");
+    shell.click("Session title");
+    shell.press("ctrl-q");
+    assert!(
+        shell.read(|root| root.app.confirm_close),
+        "Ctrl+Q asks first about the new session"
+    );
+    shell.press("escape");
+    assert!(!shell.read(|root| root.app.confirm_close));
+    assert!(form_open(&mut shell), "Keep editing keeps the form");
+    assert!(
+        shell
+            .read(|root| root.app.sessions.form_not_saved())
+            .is_some_and(|item| item.contains("Bridge night")),
+        "and its title"
+    );
     // Nothing of the root's is open: the form's own Escape cancels it.
     shell.click("Session title");
     shell.press("escape");
@@ -625,6 +719,15 @@ fn the_kit_parts_work() {
         "2",
         "Left on the first tab wrapped to the last"
     );
+    // Ctrl+Tab and Ctrl+Shift+Tab do the same, from the same table.
+    shell.press("ctrl-tab");
+    assert_eq!(
+        tab(&mut shell),
+        "0",
+        "Ctrl+Tab on the last tab wrapped to the first"
+    );
+    shell.press("ctrl-shift-tab");
+    assert_eq!(tab(&mut shell), "2", "Ctrl+Shift+Tab chose the tab before");
     // A text field keeps its own Left and Right: Left moves its caret, and chooses no tab.
     shell.click("Campaign name");
     shell.press("end left");
@@ -2058,6 +2161,22 @@ fn dialogs() {
         !shell.read(|root| root.app.confirm_close),
         "Enter keeps editing"
     );
+    assert!(shell.read(|root| root.app.library.dirty()));
+    // Ctrl+Q takes the close button's path: the same prompt, and the draft stays. The Keys panel,
+    // open first, closes, so it never covers the prompt.
+    shell.press("f1");
+    assert!(shell.update(|_, _, cx| super::keys::open(cx)));
+    shell.press("ctrl-q");
+    assert!(
+        shell.read(|root| root.app.confirm_close),
+        "Ctrl+Q asks first"
+    );
+    assert!(
+        !shell.update(|_, _, cx| super::keys::open(cx)),
+        "the Keys panel closed under the prompt"
+    );
+    shell.press("escape");
+    assert!(!shell.read(|root| root.app.confirm_close));
     assert!(shell.read(|root| root.app.library.dirty()));
     // Save and close writes the draft to its file and closes the window.
     let file = file_holding(shell.home(), "Ash Exposure");

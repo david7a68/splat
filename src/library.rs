@@ -1043,8 +1043,8 @@ impl Library {
         }) {
             let _ = self.kept.take_package_use();
         }
-        self.link_edits
-            .disk_changed(|result| result.edits.on_disk());
+        // A linking file that holds other bytes leaves its Undo for good (`LinkEdits::check`).
+        self.link_edits.disk_changed(|result| result.edits.check());
     }
 
     /// A new entry made in a package is chosen for the open campaign, unless the DM unticked
@@ -1911,30 +1911,33 @@ impl Library {
             if !loaded.offer_holds(&offer) {
                 self.error = Some(PageError::Own(LINKS_NOT_CHANGED.clone()));
             } else {
+                // The one rename of links (`link_rename`), as World's renames use it. A file
+                // that changed since the load keeps its words and is named in the result.
                 let files: Vec<_> = loaded
                     .notes
                     .iter()
                     .filter_map(|note| {
-                        let root = note.owner.root()?;
-                        let (after, changed) =
-                            crate::world::rename_note_links(&note.text, &offer.old, &offer.new);
-                        (changed > 0).then(|| {
-                            (
-                                root.to_path_buf(),
-                                note.path.clone(),
-                                note.text.to_string(),
-                                after,
-                            )
+                        Some(crate::link_rename::Linking {
+                            root: note.owner.root()?.to_path_buf(),
+                            path: note.path.clone(),
+                            text: note.text.to_string(),
                         })
                     })
                     .collect();
-                let written = crate::content_workspace::ContentEdits::write_checked(files, || {
-                    if loaded.offer_holds_on_disk(&offer) {
-                        Ok(())
-                    } else {
-                        Err(LINKS_NOT_CHANGED.as_str().into())
-                    }
-                });
+                let (old_name, new_name) = (offer.old.clone(), offer.new.clone());
+                let rule = crate::link_rename::by_name(&old_name, &new_name);
+                let renames = crate::link_rename::Renames {
+                    link: &rule,
+                    markdown: None,
+                };
+                let written =
+                    crate::link_rename::LinkEdits::write(files, Vec::new(), renames, || {
+                        if loaded.offer_holds_on_disk(&offer) {
+                            Ok(())
+                        } else {
+                            Err(LINKS_NOT_CHANGED.as_str().into())
+                        }
+                    });
                 let LinkOffer {
                     owner,
                     source,
@@ -1944,6 +1947,10 @@ impl Library {
                 } = offer;
                 match written {
                     Ok(edits) => {
+                        // A file that changed since the load keeps its words: the page names it.
+                        if !edits.kept().is_empty() {
+                            self.error = Some(crate::link_rename::kept_words(edits.kept()).into());
+                        }
                         // The owner's new update ends its earlier result.
                         self.link_edits.record(LinkResult {
                             owner,
@@ -2053,7 +2060,13 @@ impl Library {
                     .link_edits
                     .undo_by(ticket, |result| result.edits.undo())
                 {
-                    Ok((result, ())) => self.links_undone(result, campaigns),
+                    Ok((result, kept)) => {
+                        // A file that changed since keeps its words, and the page says which.
+                        if !kept.is_empty() {
+                            self.error = Some(crate::link_rename::kept_words(&kept).into());
+                        }
+                        self.links_undone(result, campaigns)
+                    }
                     Err(ByTicket::Failed(error)) => self.error = Some(error.into()),
                     Err(ByTicket::Gone) => {}
                 }

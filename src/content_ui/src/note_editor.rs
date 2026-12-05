@@ -67,6 +67,12 @@ pub fn parse(
     Parser::new_ext(words, OPTIONS).into_offset_iter()
 }
 
+/// Whether a link's destination is a web address the Reader follows (`https://` or `http://`,
+/// as written). The one rule, for the Reader's links and for a pasted link.
+pub fn web_link(destination: &str) -> bool {
+    destination.starts_with("https://") || destination.starts_with("http://")
+}
+
 /// `text` with `\r\n` and every lone `\r` turned into `\n`: line endings are not words. The
 /// one function that does it, for the model and for a session draft.
 pub fn normalise_line_endings(text: &str) -> std::borrow::Cow<'_, str> {
@@ -1703,7 +1709,40 @@ impl NoteModel {
         if !reader(&self.source, &proposal) {
             return None;
         }
-        let edit = proposal.edit;
+        self.apply_replace(proposal.edit)
+    }
+
+    /// A URL pasted over selected words (`markdown_keys::link_over`): the words become a link
+    /// to it, as one edit that comes back for the draft (one Undo step). `None`, and nothing
+    /// changes, where the rule does not apply (the paste then goes in as text), where the Reader
+    /// does not draw the one link it proposes (`reader`), in a block the caller manages, or when
+    /// nothing is open.
+    pub fn paste_link(
+        &mut self,
+        pasted: &str,
+        reader: impl FnOnce(&str, &markdown_keys::LinkProposal) -> bool,
+    ) -> Option<Edit> {
+        let selection = self.selection()?;
+        let managed =
+            |at: usize| self.segments[owner(&self.segments, at)].kind == BlockKind::Managed;
+        if managed(selection.range().start) || managed(selection.range().end) {
+            return None;
+        }
+        let proposal = markdown_keys::link_over(
+            &self.source,
+            selection.range(),
+            selection.reversed(),
+            pasted,
+        )?;
+        if !reader(&self.source, &proposal) {
+            return None;
+        }
+        self.apply_replace(proposal.edit)
+    }
+
+    /// Make one rule's replace (a Markdown key, a pasted link) and leave its selection: the one
+    /// path by which a rule's edit changes the words.
+    fn apply_replace(&mut self, edit: Edit) -> Option<Edit> {
         let Edit::Replace {
             range, text, after, ..
         } = &edit

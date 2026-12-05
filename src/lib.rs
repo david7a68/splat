@@ -795,6 +795,9 @@ impl Splat {
         for item in self.sessions.not_saved() {
             items.push((item, Page::Sessions));
         }
+        if let Some(item) = self.sessions.form_not_saved() {
+            items.push((item, Page::Sessions));
+        }
         if self.timeline.not_saved() {
             items.push(("The timeline is not saved.".to_owned(), Page::Timeline));
         }

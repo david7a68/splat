@@ -27,7 +27,7 @@ use gpui::{App, Pixels};
 use pulldown_cmark::{Event, Tag};
 use splat_content_ui::note_editor::Managed;
 use splat_content_ui::note_editor::history::Edit;
-use splat_content_ui::note_editor::markdown_keys::{Declared, Proposal};
+use splat_content_ui::note_editor::markdown_keys::{Declared, LinkProposal, Proposal};
 use std::collections::HashSet;
 use std::ops::Range;
 use std::path::PathBuf;
@@ -63,6 +63,90 @@ impl KeyReader {
         };
         accepts(words, proposal, self.index.as_deref(), from, &art, managed)
     }
+}
+
+impl KeyReader {
+    /// Whether the Reader draws the one link a pasted URL proposes (`accepts_link`).
+    pub fn accepts_link(
+        &self,
+        words: &str,
+        proposal: &LinkProposal,
+        from: Option<uuid::Uuid>,
+        managed: Option<Managed>,
+    ) -> bool {
+        let art = |url: &str| {
+            self.ctx
+                .as_ref()
+                .and_then(|ctx| crate::art::link_art(ctx, url))
+        };
+        accepts_link(words, proposal, self.index.as_deref(), from, &art, managed)
+    }
+}
+
+/// Whether the Reader agrees with a pasted link (`markdown_keys::link_over`) on `words`: every
+/// link and image keeps its destination as written, the one new destination is the URL, and
+/// the Reader draws a link to that URL over the label's bytes and no others. So a label that
+/// its words cut short, a link inside another, or a link the Reader does not follow is
+/// refused, and the paste goes in as text. It runs once for each paste, never on a frame:
+/// O(the note).
+pub(crate) fn accepts_link(
+    words: &str,
+    proposal: &LinkProposal,
+    index: Option<&crate::lookup::ContentIndex>,
+    from: Option<uuid::Uuid>,
+    art: &dyn Fn(&str) -> Option<PathBuf>,
+    managed: Option<Managed>,
+) -> bool {
+    let Edit::Replace { range, text, .. } = &proposal.edit else {
+        return false;
+    };
+    let mut after = words.to_owned();
+    after.replace_range(range.clone(), text);
+    let (old, new) = (Read::of(words), Read::of(&after));
+    let mut added = new.destinations().collect::<Vec<_>>();
+    let Some(at) = added.iter().position(|url| *url == proposal.url) else {
+        return false;
+    };
+    added.remove(at);
+    if old.destinations().ne(added) {
+        return false;
+    }
+    let target = LinkTarget::Url(proposal.url.clone());
+    let prepared = parse::prepare(
+        &after,
+        &Inputs {
+            mode: Mode::Reader,
+            index,
+            from,
+            art,
+            managed,
+            source: Source::Written,
+            sections: None,
+        },
+    );
+    let label = &proposal.label;
+    let drawn: Vec<Range<usize>> = prepared
+        .blocks
+        .iter()
+        .filter_map(|block| match block {
+            Block::Paragraph(paragraph) => Some(paragraph),
+            _ => None,
+        })
+        .flat_map(|paragraph| {
+            paragraph
+                .links
+                .iter()
+                .filter(|link| link.target == target)
+                .filter_map(|link| {
+                    let map = paragraph.words.source.as_ref()?;
+                    let start = map.at(ShownByte(link.range.start), false)?;
+                    let end = map.at(ShownByte(link.range.end), true)?;
+                    Some(start.0..end.0)
+                })
+        })
+        .collect();
+    // One link to the URL, drawn from the label's bytes: its words start and end inside them.
+    matches!(&drawn[..], [one] if label.start <= one.start && one.end <= label.end && one.start < one.end)
 }
 
 /// Whether the Reader agrees with `proposal` on `words`: what it draws after the edit is what it
