@@ -210,7 +210,10 @@ fn session_notes_main_states() {
         "the rail still says Processed"
     );
     assert_eq!(
-        shell.read(|root| root.app.party.glance_source(false).word),
+        shell.read(|root| {
+            let party = &root.app.party;
+            party.glance_source(&party.glances(&Default::default())).word
+        }),
         "After the long rest",
         "the party strip keeps the planned rest"
     );

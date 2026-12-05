@@ -265,6 +265,26 @@ fn party_sync_editor() {
         more.size.width > before.size.width,
         "the menu shows the chosen page's longer name: {before:?} then {more:?}"
     );
+    // A linked party that was read and has no member yet: connected, the page offers no
+    // Connect, and the header's Refresh party reads it again.
+    shell.update(|root, _, cx| {
+        root.app.party.reader.members.clear();
+        cx.notify();
+    });
+    shell.settle();
+    assert!(
+        shell.read(|root| root.app.party.reader.members.is_empty()),
+        "the party stays empty until a read"
+    );
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text == "This campaign has no party members")
+    );
+    assert!(shell.bounds("Connect D&D Beyond").is_none(), "connected: no Connect");
+    assert!(shell.bounds("Refresh party").is_some(), "Refresh reads it again");
+    shell.capture("signed-in__08-party-empty__960x640");
 }
 
 /// Presses through the editor change the sync's values: HP, inspiration, a condition, a coin,
@@ -336,6 +356,30 @@ fn party_sync_editor_edits() {
     assert!(!shell.read(|root| root.app.party.combat.enabled));
     shell.wait(std::time::Duration::from_millis(100));
     assert!(!shell.read(|root| root.app.party.combat.enabled));
+    // Off is this sheet's choice: another member's sheet still syncs, and this one stays off.
+    let members = shell.read(|root| {
+        let reader = &root.app.party.reader;
+        let first = reader.selected.clone().expect("a selected character");
+        let other = reader
+            .members
+            .iter()
+            .map(|member| member.id.clone())
+            .find(|id| *id != first && reader.sheets.contains_key(id))
+            .expect("a second member with a sheet");
+        (first, other)
+    });
+    shell.click(&format!("id:party-member-{}", members.1));
+    shell.wait(std::time::Duration::from_millis(100));
+    assert!(
+        shell.read(|root| root.app.party.combat.enabled),
+        "another sheet keeps its sync"
+    );
+    shell.click(&format!("id:party-member-{}", members.0));
+    shell.wait(std::time::Duration::from_millis(100));
+    assert!(
+        !shell.read(|root| root.app.party.combat.enabled),
+        "the sheet the DM turned off stays off"
+    );
 }
 
 /// The sheet's numbers roll: an ability's modifier, a save and a skill ask for their roll,

@@ -178,18 +178,24 @@ fn body(
     let reader = &root.app.party.reader;
     if reader.members.is_empty() {
         if reader.loaded {
+            // Connected, the header's Refresh party reads the party again; else connect first.
+            let connect = (!connected).then(|| {
+                Link::new("party-empty-connect", "Connect D&D Beyond")
+                    .on_click(cx.listener(|root, _, _, cx| {
+                        root.app.party_page.wants_settings = true;
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            });
             return kit::empty_state(
                 icons::PARTY,
                 "This campaign has no party members",
-                "Add characters in D&D Beyond, then refresh the party.",
-                Some(
-                    Link::new("party-empty-connect", "Connect D&D Beyond")
-                        .on_click(cx.listener(|root, _, _, cx| {
-                            root.app.party_page.wants_settings = true;
-                            cx.notify();
-                        }))
-                        .into_any_element(),
-                ),
+                if connected {
+                    "Add characters to the campaign in D&D Beyond, then select Refresh party."
+                } else {
+                    "Add characters to the campaign in D&D Beyond, then connect to read them."
+                },
+                connect,
             )
             .into_any_element();
         }
