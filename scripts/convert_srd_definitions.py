@@ -226,11 +226,15 @@ an extraction inventory, not a claim that every table is semantically decoded.
             # shows `Creating a Background, Step 1: Choose Abilities` among the C entries, not a
             # bare number first. Its key stays as it was.
             step=re.match(r'(\d+): (.+)',name)
+            aliases=[]
             if category=='rule' and step and parent and parent!=name:
+                # The printed name stays an alias, so a link by it still opens the step.
+                aliases=[name]
                 name=f'{parent}, Step {step[1]}: {step[2]}'
             seen[(category,base)]+=1
             key=base+(('_'+str(seen[(category,base)])) if seen[(category,base)]>1 else '')
             context={'category':category,'name':name,'slug':key,'parent_name':parent}
+            if aliases:context['aliases']=aliases
         current.append(line)
     if current:groups.append((context,current))
     # A black table caption is not an entry heading. Attach the inserted
@@ -451,7 +455,9 @@ def generate(lines, require_complete=True):
                     'execution_profiles':[p['splat_key'] for p in proof.get(origin,[])] if category in ['creature','spell','magic_item'] else []}
         if key in researched:
             conversion['research_path'] = researched[key]['research_path']
-            conversion['specification_sha256'] = fingerprint({k:v for k,v in fields.items() if k != 'splat_contracts'})
+            # The loader (`contracts::specification`) hashes only `splat_` fields, so an alias does
+            # not change the fingerprint.
+            conversion['specification_sha256'] = fingerprint({k:v for k,v in fields.items() if k.startswith('splat_') and k != 'splat_contracts'})
         if source.get('parent_name'):conversion['parent_name']=source['parent_name']
         for field in ['line_span','line_spans']:
             if field in source:conversion[field]=source[field]

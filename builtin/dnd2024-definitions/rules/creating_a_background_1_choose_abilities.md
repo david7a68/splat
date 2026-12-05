@@ -7,6 +7,8 @@ splat_name: 'Creating a Background, Step 1: Choose Abilities'
 splat_origin: dnd2024:reference/pages/192
 splat_sources:
 - SRD 5.2.1, pp. 192, 193, https://www.dndbeyond.com/srd
+aliases:
+- '1: Choose Abilities'
 ---
 
 # Creating a Background, Step 1: Choose Abilities

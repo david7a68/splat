@@ -7,6 +7,8 @@ splat_name: 'Creating a Background, Step 5: Choose Equipment'
 splat_origin: dnd2024:reference/pages/193
 splat_sources:
 - SRD 5.2.1, pp. 193, https://www.dndbeyond.com/srd
+aliases:
+- '5: Choose Equipment'
 ---
 
 # Creating a Background, Step 5: Choose Equipment

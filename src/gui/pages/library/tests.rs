@@ -3362,6 +3362,30 @@ fn library_navigation() {
         shell.settle();
         assert_eq!(open_name(&mut shell).as_deref(), Some("Ash Exposure"));
     }
+    // A built-in entry renamed in a later version keeps its old name as an alias: a DM's link by
+    // the old name (`[[1: Choose Abilities]]`, the background step's printed name) still opens it.
+    let text = std::fs::read_to_string(&path).unwrap().replacen(
+        "[[Missing place]]",
+        "[[Missing place]]\n\nStart with [[1: Choose Abilities]].",
+        1,
+    );
+    std::fs::write(&path, text).unwrap();
+    reload(&mut shell);
+    assert_eq!(open_name(&mut shell).as_deref(), Some("Ash Exposure"));
+    let old_name = crate::gui::kit::probe::find_all("1: Choose Abilities")
+        .into_iter()
+        .min_by(|a, b| f32::from(a.size.width).total_cmp(&f32::from(b.size.width)))
+        .expect("the link by the step's old name");
+    shell.click_at(old_name.center());
+    shell.settle();
+    assert_eq!(
+        open_name(&mut shell).as_deref(),
+        Some("Creating a Background, Step 1: Choose Abilities"),
+        "a link by the old name opens the renamed entry"
+    );
+    shell.press("alt-left");
+    shell.settle();
+    assert_eq!(open_name(&mut shell).as_deref(), Some("Ash Exposure"));
     // One placement for all of an entry's sections (issue 1003): the plain sections that follow
     // one another are one document, so 180 short linked sections build only the rows near the
     // view.

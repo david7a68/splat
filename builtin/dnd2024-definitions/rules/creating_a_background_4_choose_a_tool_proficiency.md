@@ -7,6 +7,8 @@ splat_name: 'Creating a Background, Step 4: Choose a Tool Proficiency'
 splat_origin: dnd2024:reference/pages/193
 splat_sources:
 - SRD 5.2.1, pp. 193, https://www.dndbeyond.com/srd
+aliases:
+- '4: Choose a Tool Proficiency'
 ---
 
 # Creating a Background, Step 4: Choose a Tool Proficiency
