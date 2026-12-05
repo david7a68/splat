@@ -299,6 +299,52 @@ impl Page {
             Self::Settings => "Settings",
         }
     }
+    /// What the page is for, in one line: the start of its empty state and of the no-campaign
+    /// state (`gui::pages::page_empty`). The DM's first step there is the state's action. A new
+    /// page does not compile until it has its line.
+    pub(crate) fn purpose(self) -> &'static str {
+        match self {
+            Self::Screen => {
+                "The DM screen keeps the party, the fight and your notes in view while you play."
+            }
+            Self::Run => "Run a fight turn by turn: whose turn it is, hit points and conditions.",
+            Self::Encounters => {
+                "Build fights from your party and the creatures this campaign can use, then run them at the table."
+            }
+            Self::Sessions => {
+                "Plan each session and keep its notes, from tonight’s plan to what happened."
+            }
+            Self::Timeline => {
+                "Keep what happened in the story in order: days, fights, rests and travel."
+            }
+            Self::World => "Keep notes on the people, places and things of your world.",
+            Self::Party => "See your players’ characters, from D&D Beyond or made by hand.",
+            Self::Library => {
+                "Read and edit the rules, creatures, spells and items your campaigns use."
+            }
+            Self::Campaign => {
+                "Choose what this campaign uses: its packages and rules, run settings, folder and D&D Beyond link."
+            }
+            Self::Settings => "Connect D&D Beyond, and add or choose your campaigns.",
+        }
+    }
+
+    /// Whether the page works only in a campaign: with none open, the shell draws the
+    /// no-campaign state in its place, and Ctrl+S saves nothing there.
+    pub(crate) fn needs_campaign(self) -> bool {
+        match self {
+            Self::Screen
+            | Self::Encounters
+            | Self::Sessions
+            | Self::Timeline
+            | Self::World
+            | Self::Party
+            | Self::Campaign => true,
+            // The run page sends the DM to Encounters with no campaign (`run::render`).
+            Self::Run | Self::Library | Self::Settings => false,
+        }
+    }
+
     fn from_name(name: &str) -> Option<Self> {
         // The page's name until it became the place for tonight.
         if name == "Sessions" {
@@ -348,16 +394,13 @@ impl Splat {
         self.sessions.list_hidden = saved.session_list_hidden;
         self.screen_kept = saved.dm_screen.clone();
         let active = self.campaigns.active_campaign();
-        self.page =
-            saved
-                .page
-                .as_deref()
-                .and_then(Page::from_name)
-                .unwrap_or(if active.is_some() {
-                    Page::Encounters
-                } else {
-                    Page::Library
-                });
+        // With no page kept (a first launch), the app opens on Encounters, which with no
+        // campaign is the no-campaign state and its Add campaign.
+        self.page = saved
+            .page
+            .as_deref()
+            .and_then(Page::from_name)
+            .unwrap_or_default();
         if let (Some(open), Some(active)) = (&saved.open_run, &active)
             && open.campaign == active.id
         {

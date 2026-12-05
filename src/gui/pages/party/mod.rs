@@ -206,14 +206,15 @@ fn body(
             .gap(crate::gui::theme::L)
             .child(add)
             .child(other);
-        return kit::empty_state(
+        return super::page_empty(
+            crate::Page::Party,
             icons::PARTY,
             "This campaign has no party yet",
-            if connected {
+            Some(if connected {
                 "Add each character by hand, or link this campaign to D&D Beyond under Campaign → Link and folder to read their sheets."
             } else {
                 "Add each character by hand, or connect your D&D Beyond account to read their sheets."
-            },
+            }),
             Some(actions.into_any_element()),
         )
         .into_any_element();
@@ -221,10 +222,11 @@ fn body(
     let reader = &root.app.party.reader;
     if reader.members.is_empty() && !hand {
         if reader.loaded {
-            return kit::empty_state(
+            return super::page_empty(
+                crate::Page::Party,
                 icons::PARTY,
                 "This campaign has no party members",
-                "Add characters in D&D Beyond, then refresh the party.",
+                Some("Add characters in D&D Beyond, then refresh the party."),
                 Some(
                     Link::new("party-empty-connect", "Connect D&D Beyond")
                         .on_click(cx.listener(|root, _, _, cx| {
@@ -237,10 +239,11 @@ fn body(
             .into_any_element();
         }
         if !reader.loading() {
-            return kit::empty_state(
+            return super::page_empty(
+                crate::Page::Party,
                 icons::PARTY,
                 "No characters yet",
-                "Connect to D&D Beyond in Settings to load this party.",
+                Some("Connect to D&D Beyond in Settings to load this party."),
                 Some(
                     button("party-none-connect", "Connect D&D Beyond")
                         .on_click(cx.listener(|root, _, _, cx| {
