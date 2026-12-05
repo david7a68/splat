@@ -1,10 +1,23 @@
 //! Read-only bundled bytes, separate from the code that parses or displays them.
 use include_dir::{Dir, include_dir};
 
-pub static SRD: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../../builtin/srd-5.2.1");
-pub static DEFINITIONS: Dir<'_> =
-    include_dir!("$CARGO_MANIFEST_DIR/../../builtin/dnd2024-definitions");
-pub static MECHANICS: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../../builtin/dnd2024-mechanics");
+// The built-in folders, without the files the app never reads (`APP_FOLDERS` in build.rs).
+pub static SRD: Dir<'_> = include_dir!("$OUT_DIR/srd-5.2.1");
+pub static DEFINITIONS: Dir<'_> = include_dir!("$OUT_DIR/dnd2024-definitions");
+pub static MECHANICS: Dir<'_> = include_dir!("$OUT_DIR/dnd2024-mechanics");
+
+/// The SRD files only the source checks read. The app never links those checks, so these bytes
+/// stay out of its executable.
+pub static SRD_CHECK_FILES: [(&str, &[u8]); 2] = [
+    (
+        "source.txt",
+        include_bytes!("../../../builtin/srd-5.2.1/source.txt"),
+    ),
+    (
+        "transcription_patches.json",
+        include_bytes!("../../../builtin/srd-5.2.1/transcription_patches.json"),
+    ),
+];
 
 pub static FONTS: [(&str, &[u8]); 10] = [
     (
@@ -56,6 +69,26 @@ pub static PHOSPHOR: &[u8] = include_bytes!("../../../assets/fonts/Phosphor-Regu
 /// GPUI UI's code and source text, so it reads the same on every computer.
 pub static MONO: &[u8] = include_bytes!("../../../assets/fonts/Hack-Regular.ttf");
 
-/// Built-in reports without layout whitespace.
-pub static COVERAGE: &str = include_str!(concat!(env!("OUT_DIR"), "/coverage.json"));
-pub static CONTRACTS: &str = include_str!(concat!(env!("OUT_DIR"), "/contracts.json"));
+/// Expand a build-time report for its reader. The full text can be released after parsing.
+fn report(bytes: &[u8]) -> String {
+    use std::io::Read;
+    let mut text = String::new();
+    flate2::read::DeflateDecoder::new(bytes)
+        .read_to_string(&mut text)
+        .expect("report compressed from bundled UTF-8");
+    text
+}
+
+pub fn coverage() -> String {
+    report(include_bytes!(concat!(
+        env!("OUT_DIR"),
+        "/coverage.deflate"
+    )))
+}
+
+pub fn contracts() -> String {
+    report(include_bytes!(concat!(
+        env!("OUT_DIR"),
+        "/contracts.deflate"
+    )))
+}

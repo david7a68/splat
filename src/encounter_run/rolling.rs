@@ -356,14 +356,7 @@ const ENDED: &str = "This encounter has ended. Undo the ending to continue.";
 
 /// A save bonus from a stat block: its Save value, or else its ability modifier.
 fn save_bonus(entry: &Entry, ability: &str) -> Option<i64> {
-    let stat = |key: &str| {
-        entry
-            .fields
-            .get("splat_stats")?
-            .get(key)?
-            .get("value")?
-            .as_i64()
-    };
+    let stat = |key: &str| entry.fields.stat(key);
     let ability = ability.to_lowercase();
     stat(&format!("save_{ability}"))
         .or_else(|| stat(&ability).map(|score| (score - 10).div_euclid(2)))
