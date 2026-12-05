@@ -946,6 +946,140 @@ fn allow_rules(text: &str, last_line: usize) -> Vec<&'static str> {
 /// (`AGENTS.md`, Data integrity), so only its files and the writers outside every campaign folder
 /// have an allowance. The rule does not look at an `allow` of the Clippy bans: a raw write under
 /// a function's `allow` for another ban counts here all the same.
+/// A system error turned straight into words (`raw-io-error`), so the DM would read `Permission
+/// denied (os error 13)`: a `map_err` on a file, folder, temporary-file or process call whose
+/// closure formats the error (`|e| e.to_string()`, `|e| format!("… {e}")`), or a `match` on such
+/// a call whose `Err(e)` arm formats it. Its words come from `splat_content::file_fault`
+/// (`on_read`, `on_write`, `on_make_folder`, `FileFault`, `Failed`, `program_fault`, `cause`).
+/// The lint reads the syntax only: an error that left its call (a returned `io::Error` formatted
+/// by a caller) is not found.
+fn raw_io_error_rules(text: &str, last_line: usize) -> Vec<&'static str> {
+    use quote::ToTokens;
+    use syn::spanned::Spanned;
+    use syn::visit::Visit;
+
+    /// Methods of a file, a folder or a child process whose error is a system error.
+    const METHODS: [&str; 21] = [
+        "read_dir",
+        "metadata",
+        "canonicalize",
+        "spawn",
+        "wait",
+        "try_wait",
+        "reopen",
+        "try_clone",
+        "symlink_metadata",
+        "open",
+        "seek",
+        "read_exact",
+        "read_to_end",
+        "read_to_string",
+        "write_all",
+        "sync_all",
+        "sync_data",
+        "flush",
+        "file_type",
+        "tempfile_in",
+        "try_exists",
+    ];
+    /// Whether the chain under a `map_err` holds a file or process call.
+    fn system_call(expr: &syn::Expr) -> bool {
+        match expr {
+            syn::Expr::Call(call) => {
+                let named = matches!(&*call.func, syn::Expr::Path(path) if {
+                    let names: Vec<String> =
+                        path.path.segments.iter().map(|s| s.ident.to_string()).collect();
+                    let before = names.len().checked_sub(2).map(|at| names[at].as_str());
+                    before == Some("fs")
+                        || before == Some("File")
+                        || names.iter().any(|n| n == "tempfile" || n == "NamedTempFile")
+                });
+                named || call.args.iter().any(system_call)
+            }
+            syn::Expr::MethodCall(call) => {
+                METHODS.contains(&call.method.to_string().as_str()) || system_call(&call.receiver)
+            }
+            syn::Expr::Try(inner) => system_call(&inner.expr),
+            syn::Expr::Paren(inner) => system_call(&inner.expr),
+            syn::Expr::Reference(inner) => system_call(&inner.expr),
+            _ => false,
+        }
+    }
+    /// Whether the `map_err` argument writes the error itself into words.
+    fn formats_error(argument: &syn::Expr) -> bool {
+        match argument {
+            syn::Expr::Path(path) => path
+                .path
+                .segments
+                .last()
+                .is_some_and(|last| last.ident == "to_string"),
+            syn::Expr::Closure(closure) => {
+                let Some(syn::Pat::Ident(name)) = closure.inputs.first() else {
+                    return false;
+                };
+                formats(&closure.body, &name.ident.to_string())
+            }
+            _ => false,
+        }
+    }
+    /// Whether `body` writes the value named `name` into words.
+    fn formats(body: &syn::Expr, name: &str) -> bool {
+        let body = body.to_token_stream().to_string();
+        body.contains(&format!("{name} . to_string ()"))
+            || body.contains(&format!("{{{name}}}"))
+            || body.contains(&format!("{{{name}:"))
+            || body.contains(&format!(", {name})"))
+            || body.contains(&format!(", {name} )"))
+    }
+    /// The name an `Err(name)` arm binds.
+    fn err_binding(pattern: &syn::Pat) -> Option<String> {
+        let syn::Pat::TupleStruct(pattern) = pattern else {
+            return None;
+        };
+        if !pattern.path.is_ident("Err") {
+            return None;
+        }
+        match pattern.elems.first() {
+            Some(syn::Pat::Ident(name)) => Some(name.ident.to_string()),
+            _ => None,
+        }
+    }
+    struct Raw {
+        last_line: usize,
+        found: usize,
+    }
+    impl<'ast> Visit<'ast> for Raw {
+        fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+            if call.method == "map_err"
+                && call.span().start().line <= self.last_line
+                && call.args.first().is_some_and(formats_error)
+                && system_call(&call.receiver)
+            {
+                self.found += 1;
+            }
+            syn::visit::visit_expr_method_call(self, call);
+        }
+        fn visit_expr_match(&mut self, matched: &'ast syn::ExprMatch) {
+            if matched.span().start().line <= self.last_line && system_call(&matched.expr) {
+                self.found += matched
+                    .arms
+                    .iter()
+                    .filter(|arm| {
+                        err_binding(&arm.pat).is_some_and(|name| formats(&arm.body, &name))
+                    })
+                    .count();
+            }
+            syn::visit::visit_expr_match(self, matched);
+        }
+    }
+    let mut raw = Raw {
+        last_line,
+        found: 0,
+    };
+    raw.visit_file(&syn::parse_file(text).expect("raw io error lint source parses"));
+    vec!["raw-io-error"; raw.found]
+}
+
 fn raw_write_rules(text: &str, last_line: usize) -> Vec<&'static str> {
     use syn::spanned::Spanned;
     use syn::visit::Visit;
@@ -1149,6 +1283,9 @@ fn scan(folder: &Path, counts: &mut BTreeMap<String, usize>) {
             for rule in raw_write_rules(&text, code.lines().count()) {
                 *counts.entry(format!("{key} {rule}")).or_default() += 1;
             }
+            for rule in raw_io_error_rules(&text, code.lines().count()) {
+                *counts.entry(format!("{key} {rule}")).or_default() += 1;
+            }
             // A renaming of a banned owner or function, a `CreateReasons` impl by hand (the
             // syntax tree).
             for rule in super::layout::bans::syntax_rules(&text)
@@ -1213,6 +1350,9 @@ fn raw_colours_and_sizes_stay_inside_the_design_system() {
                 }
                 "raw-write" => {
                     "Write, move or remove a campaign file through `splat_campaign::file_batch` with the bytes Splat read, or a file that holds no words of a person through `file_batch::owned`. Only the files of `file_batch` and the writers outside every campaign folder have an allowance"
+                }
+                "raw-io-error" => {
+                    "Say a file or program fault through `splat_content::file_fault` (`on_read`, `on_write`, `on_make_folder`, `FileFault`, `program_fault`, `cause`): the system's own words show `os error` numbers"
                 }
                 "ban-allow-wide" => {
                     "Put the suppression on the one function that calls the banned path: on a file, a module, an `impl` or a trait, or as `clippy::all` or `warnings`, it frees calls that no one reviewed"
@@ -1520,6 +1660,47 @@ fn the_lint_finds_what_it_should() {
     }
     assert_eq!(
         raw_write_rules("fn f() {}\nfn t() { fs::write(p, b); }", 1).len(),
+        0
+    );
+
+    // A system error formatted into words counts at its `map_err`.
+    let io = |code: &str| raw_io_error_rules(code, code.lines().count()).len();
+    for one in [
+        "fn f() { fs::read(p).map_err(|e| e.to_string())?; }",
+        "fn f() { std::fs::read_to_string(p).map_err(|error| format!(\"{}: {error}\", p))?; }",
+        "fn f() { fs::create_dir_all(a).map_err(|e| format!(\"Could not: {e}\"))?; }",
+        "fn f() { File::open(p).map_err(ToString::to_string)?; }",
+        "fn f() { root.canonicalize().map_err(|e| e.to_string())?; }",
+        "fn f() { command.spawn().map_err(|e| format!(\"{} did not start. {}\", n, e))?; }",
+        "fn f() { fs::read_dir(p).map_err(|e| e.to_string())?.count(); }",
+        "fn f() { file.seek(SeekFrom::End(0)).map_err(|e| e.to_string())?; }",
+        "fn f() { file.read_exact(&mut b).map_err(|e| e.to_string())?; }",
+        "fn f() { tempfile::tempdir().map_err(|e| e.to_string())?; }",
+        "fn f() { tempfile::NamedTempFile::new_in(d).map_err(|e| e.to_string())?; }",
+        "fn f() { options.open(p).map_err(|e| e.to_string())?; }",
+        "fn f() { from.try_exists().map_err(|e| e.to_string())?; }",
+        "fn f() { for p in ps { let t = match std::fs::read_to_string(&p) { Ok(t) => t, Err(error) => { v.push(F { reason: format!(\"x: {error}.\") }); continue; } }; } }",
+        "fn f() { match fs::read(p) { Ok(b) => b, Err(e) => return Err(e.to_string()) }; }",
+        "fn f() { match fs::read(p) { Ok(b) => b, Err(error) => return Err(format!(\"{error}\")) }; }",
+    ] {
+        assert_eq!(io(one), 1, "{one}");
+    }
+    for none in [
+        "fn f() { fs::read(p).map_err(file_fault::on_read(p))?; }",
+        "fn f() { fs::read(p).map_err(|e| FileFault::read(n, &e).message())?; }",
+        "fn f() { parse(t).map_err(|e| e.to_string())?; }",
+        "fn f() { fs::read(p).map_err(|_| \"Not read.\".to_owned())?; }",
+        "fn f() { match fs::read(p) { Ok(b) => b, Err(e) => return Err(cause(&e)) }; }",
+        "fn f() { match parse(t) { Ok(b) => b, Err(e) => return Err(e.to_string()) }; }",
+    ] {
+        assert_eq!(io(none), 0, "{none}");
+    }
+    assert_eq!(
+        raw_io_error_rules(
+            "fn f() {}\nfn t() { fs::read(p).map_err(|e| e.to_string()); }",
+            1
+        )
+        .len(),
         0
     );
 }

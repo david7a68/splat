@@ -814,7 +814,7 @@ fn search(
     field: ElementId,
     name: &'static str,
     cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+) -> TextField {
     TextField::new(field, root.app.campaign_content.search_words().to_owned())
         .search()
         .placeholder("Find an entry…")
@@ -824,7 +824,6 @@ fn search(
             root.pages.campaigns.needed.reset();
             cx.notify();
         }))
-        .into_any_element()
 }
 
 /// The needed list's greatest height, in rows.

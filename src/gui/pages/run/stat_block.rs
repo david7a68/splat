@@ -56,7 +56,7 @@ pub(super) fn render(
     let values = RunValues {
         armor_class: p.armor_class,
         hp: p.max_hp,
-        current_hp: p.hp,
+        current_hp: p.hp(),
         initiative: p.initiative_bonus,
         speed,
     };

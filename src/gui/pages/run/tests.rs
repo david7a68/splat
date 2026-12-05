@@ -112,11 +112,194 @@ fn encounter_run_live() {
         "Ember Cultist"
     );
     shell.capture("encounter-run__04-participant-selected__1200x800");
-    let hp = participant(&mut shell, "Ember Cultist").hp.unwrap();
+    let hp = participant(&mut shell, "Ember Cultist").hp().unwrap();
     shell.type_text("7");
     shell.press("enter");
-    assert_eq!(participant(&mut shell, "Ember Cultist").hp, Some(hp - 7));
+    assert_eq!(participant(&mut shell, "Ember Cultist").hp(), Some(hp - 7));
     shell.capture("encounter-run__05-hp-changed__1200x800");
+    // A leading sign is the verb, and a sum is its total: +3 heals, 1+2 deals 3. Words that
+    // do not read stay in Amount, and the dock says why.
+    shell.type_text("+3");
+    shell.press("enter");
+    assert_eq!(participant(&mut shell, "Ember Cultist").hp(), Some(hp - 4));
+    shell.type_text("1+2");
+    shell.press("enter");
+    assert_eq!(participant(&mut shell, "Ember Cultist").hp(), Some(hp - 7));
+    shell.type_text("5-");
+    shell.press("enter");
+    assert_eq!(participant(&mut shell, "Ember Cultist").hp(), Some(hp - 7));
+    assert_eq!(
+        shell.read(|root| root.app.encounters.run().unwrap().amount.clone()),
+        "5-"
+    );
+    let refused = |shell: &mut Shell| {
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text.contains("Splat cannot read \u{201c}5-\u{201d}."))
+    };
+    assert!(
+        refused(&mut shell),
+        "the dock says why: {:?}",
+        shell.texts()
+    );
+    shell.capture("encounter-run__05b-amount-refused__1200x800");
+    shell.press("backspace backspace");
+    assert!(!refused(&mut shell), "the reason ends with its words");
+    // Pasted words stay as they are, and Enter refuses what does not read: a point, a space
+    // inside a number, a digit of another script. No HP and no step change.
+    let steps = shell.read(|root| root.app.encounters.run().unwrap().history.len());
+    for pasted in ["1.5", "1 2", "\u{ff11}2"] {
+        shell.update(|_, _, cx| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(pasted.into()));
+        });
+        shell.press("ctrl-v enter");
+        assert_eq!(
+            shell.read(|root| root.app.encounters.run().unwrap().amount.clone()),
+            pasted,
+            "the words as pasted"
+        );
+        assert_eq!(participant(&mut shell, "Ember Cultist").hp(), Some(hp - 7));
+        assert_eq!(
+            shell.read(|root| root.app.encounters.run().unwrap().history.len()),
+            steps
+        );
+        shell.press("ctrl-a backspace");
+    }
+    // The ½ mark acts on the mark only: the targets stay, and only its row's half changes.
+    let other = shell.read(|root| {
+        let run = root.app.encounters.run().unwrap();
+        run.state
+            .order
+            .iter()
+            .map(|i| run.state.participants[*i].name.clone())
+            .find(|name| name != "Ember Cultist")
+            .unwrap()
+    });
+    let at = shell.bounds(&other).unwrap().center();
+    shell.click_at_with(
+        at,
+        gpui::Modifiers {
+            control: true,
+            ..Default::default()
+        },
+    );
+    let targets = |shell: &mut Shell| {
+        shell.read(|root| {
+            let run = root.app.encounters.run().unwrap();
+            (run.also.clone(), run.halved.clone(), run.selected)
+        })
+    };
+    let (also, halved, selected) = targets(&mut shell);
+    assert_eq!(also.len(), 1, "Ctrl+click adds {other} as a target");
+    assert!(halved.is_empty());
+    shell.click("Half damage for Ember Cultist");
+    assert_eq!(
+        targets(&mut shell),
+        (also.clone(), [selected].into(), selected),
+        "the mark halves its row and keeps the targets"
+    );
+    shell.click("Half damage for Ember Cultist");
+    assert_eq!(targets(&mut shell), (also, Default::default(), selected));
+    shell.press("escape");
+    shell.click("Ember Cultist");
+    // The keyboard does the same: Ctrl+Up moves the keyboard's row and keeps the selection,
+    // Space takes that row in or out of the targets, and H gives it half.
+    let key_row =
+        |shell: &mut Shell| shell.read(|root| root.app.encounters.run().unwrap().key_row());
+    shell.press("ctrl-up");
+    let row = key_row(&mut shell);
+    assert_ne!(row, selected, "Ctrl+Up moves the keyboard's row");
+    let row_name = shell.read(|root| {
+        root.app.encounters.run().unwrap().state.participants[row]
+            .name
+            .clone()
+    });
+    assert!(
+        shell.bounds(&format!("Keyboard on {row_name}")).is_some(),
+        "the roster marks the keyboard's row"
+    );
+    shell.capture("encounter-run__04b-keyboard-row__1200x800");
+    assert_eq!(
+        targets(&mut shell),
+        (Default::default(), Default::default(), selected)
+    );
+    shell.press("space");
+    shell.press("h");
+    assert_eq!(
+        targets(&mut shell),
+        ([row].into(), [row].into(), selected),
+        "Space adds the row, H halves it"
+    );
+    shell.press("space");
+    assert_eq!(
+        targets(&mut shell),
+        (Default::default(), Default::default(), selected)
+    );
+    // Shift+C marks concentration; damage makes its save due, and Shift+F10 opens the row's
+    // menu, where the DM records it. +2 heals the damage back.
+    let conc = |shell: &mut Shell| participant(shell, "Ember Cultist").concentration;
+    shell.press("shift-c");
+    assert!(conc(&mut shell), "Shift+C marks concentration");
+    shell.type_text("2");
+    shell.press("enter");
+    let due = |shell: &mut Shell| {
+        shell.read(|root| root.app.encounters.run().unwrap().conc_save_dc(selected))
+    };
+    assert!(due(&mut shell).is_some(), "the damage made a save due");
+    // While the menu is open, no run key acts behind it: Ctrl+Z (the menu passes Ctrl keys on)
+    // undoes nothing, and Enter picks the menu's choice with the keyboard (Save made) and deals
+    // nothing from Amount.
+    let before = participant(&mut shell, "Ember Cultist").hp();
+    shell.type_text("6");
+    shell.press("shift-f10");
+    assert!(shell.bounds("Save made").is_some(), "the row menu is open");
+    shell.press("ctrl-z");
+    assert_eq!(
+        participant(&mut shell, "Ember Cultist").hp(),
+        before,
+        "no Undo behind the menu"
+    );
+    shell.press("enter");
+    assert!(
+        shell.bounds("Save made").is_none(),
+        "the choice closed the menu"
+    );
+    assert_eq!(participant(&mut shell, "Ember Cultist").hp(), before);
+    assert!(conc(&mut shell), "the save is made, concentration stays");
+    shell.press("ctrl-a backspace");
+    assert_eq!(
+        shell.read(|root| root.app.encounters.run().unwrap().conc_save_dc(selected)),
+        None
+    );
+    shell.type_text("+2");
+    shell.press("enter");
+    shell.press("shift-c");
+    assert!(!conc(&mut shell));
+    // T replaces temporary HP with the amount; Shift+A marks absent and present again.
+    shell.type_text("4");
+    shell.press("t");
+    assert_eq!(participant(&mut shell, "Ember Cultist").temporary_hp, 4);
+    shell.type_text("0");
+    shell.press("t");
+    shell.press("shift-a");
+    assert!(!participant(&mut shell, "Ember Cultist").present);
+    shell.press("shift-a");
+    assert!(participant(&mut shell, "Ember Cultist").present);
+    assert_eq!(participant(&mut shell, "Ember Cultist").hp(), Some(hp - 7));
+    // C opens Conditions with the keyboard on its first toggle.
+    shell.press("c");
+    assert!(
+        shell.update(|root, window, _| root
+            .pages
+            .run
+            .conditions_focus
+            .as_ref()
+            .is_some_and(|handle| handle.is_focused(window))),
+        "C puts the keyboard in Conditions"
+    );
+    shell.press("escape");
+    shell.click("Ember Cultist");
 
     // Conditions: the dock opens the tab; a toggle adds one; U takes it back.
     shell.click("id:run-dock-conditions");
@@ -201,7 +384,7 @@ fn encounter_run_live() {
         unrelated,
         "the unrelated note keeps its bytes"
     );
-    assert_eq!(participant(&mut shell, "Ember Cultist").hp, Some(hp - 7));
+    assert_eq!(participant(&mut shell, "Ember Cultist").hp(), Some(hp - 7));
     shell.capture("encounter-run__08-undo__1200x800");
 
     // N is Next turn while nothing else has the keyboard.
@@ -232,7 +415,7 @@ fn encounter_run_live() {
         "no step while the DM types"
     );
     shell.press("enter");
-    assert_eq!(participant(&mut shell, "Ember Cultist").hp, Some(9));
+    assert_eq!(participant(&mut shell, "Ember Cultist").hp(), Some(9));
     assert_eq!(
         counts(&mut shell),
         (steps + 1, lines + 1),
@@ -251,6 +434,39 @@ fn encounter_run_small() {
         }
     });
     shell.capture("encounter-run__02-live-with-no-history__960x640");
+    // The dock's second line at the smallest window: Amount's refusal, then an attack's offer.
+    shell.click("Ember Cultist");
+    shell.type_text("5-");
+    shell.press("enter");
+    shell.capture("encounter-run__05b-amount-refused__960x640");
+    shell.press("backspace backspace");
+    shell.update(|root, _, _| {
+        root.app.encounters.run_mut().unwrap().offer_for_test(10);
+    });
+    shell.settle();
+    assert!(
+        shell
+            .bounds("If it hits: put 10 damage in Amount")
+            .is_some()
+    );
+    shell.capture("encounter-run__05c-hit-offer__960x640");
+    shell.press("i");
+    assert_eq!(
+        shell.read(|root| root.app.encounters.run().unwrap().amount.clone()),
+        "10",
+        "I puts the offer in Amount"
+    );
+
+    // The Keys panel lists the key table at the narrowest window.
+    shell.click("Keys");
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text == "Shift+F10 or Menu"),
+        "the panel names the row menu's keys"
+    );
+    shell.capture("encounter-run__09b-keys-panel__960x640");
 }
 
 /// Setup: rows with their initiative, Roll NPCs, Begin combat waits for initiative, and typed
@@ -266,7 +482,8 @@ fn encounter_run_setup() {
     shell.capture("encounter-run__12-run-setup__1200x800");
     let reason = shell.read(|root| root.app.encounters.run().unwrap().setup_blocked());
     assert!(reason.is_some_and(|reason| reason.contains("need initiative")));
-    shell.click("Roll NPCs");
+    // Ctrl+R rolls them as Roll NPCs does, from a row's initiative field too.
+    shell.press("ctrl-r");
     let npcs_rolled = shell.read(|root| {
         root.app
             .encounters
@@ -297,6 +514,17 @@ fn encounter_run_setup() {
         shell.click(&format!("Initiative for {name}"));
         shell.type_text(&format!("{}", 10 + at));
     }
+    // Enter after the last total puts the keyboard on Begin combat, one Enter from the fight.
+    shell.press("enter");
+    assert!(
+        shell.update(|root, window, _| root
+            .pages
+            .run
+            .begin_focus
+            .as_ref()
+            .is_some_and(|handle| handle.is_focused(window))),
+        "Enter goes on to Begin combat"
+    );
     // Correct: a negative initiative bonus is typed from its sign.
     let first = players[0].clone();
     shell.update(|root, _, _| {
@@ -345,10 +573,66 @@ fn encounter_run_setup() {
             "{name} is {place}"
         );
     }
+    // A player who is not here, with no HP yet: Begin allows it, and the fight saves and reads
+    // again (one rule, `State::unfit_for_combat`).
+    let late = players[1].clone();
+    let path = shell.update(|root, _, _| {
+        let run = root.app.encounters.run_mut().unwrap();
+        let at = run
+            .state
+            .participants
+            .iter()
+            .position(|p| p.name == late)
+            .unwrap();
+        run.run_command(Command::Health(at, None, None));
+        run.run_command(Command::Presence(at, false));
+        run.path().unwrap().to_path_buf()
+    });
     shell.click("Begin combat");
     assert_eq!(
         shell.read(|root| root.app.encounters.run().unwrap().state.phase.clone()),
         Phase::Running
+    );
+    let reopen = |shell: &mut Shell| {
+        shell.click("Close run");
+        assert!(!shell.read(|root| root.app.encounters.has_run()));
+        shell.update(|root, _, cx| {
+            let campaign = root.app.campaigns.active_campaign().unwrap();
+            root.app.encounters.open_saved_run(&path, &campaign);
+            root.show_page(Page::Run, cx);
+        });
+        assert!(
+            shell.read(|root| root.app.encounters.has_run()),
+            "the run reads again"
+        );
+    };
+    reopen(&mut shell);
+    // On arrival, Correct's two fields take the values one at a time, then Shift+A.
+    shell.click(&late);
+    shell.update(|root, _, _| root.app.encounters.run_mut().unwrap().panel = Panel::Record);
+    shell.settle();
+    shell.click("Enter Current HP");
+    shell.click("Current HP");
+    shell.press("ctrl-a backspace");
+    shell.type_text("9");
+    shell.press("enter");
+    shell.click("Enter Maximum HP");
+    shell.click("Maximum HP");
+    shell.press("ctrl-a backspace");
+    shell.type_text("20");
+    shell.press("enter");
+    shell.click(&late);
+    shell.press("shift-a");
+    let arrived = participant(&mut shell, &late);
+    assert_eq!(
+        (arrived.hp(), arrived.max_hp, arrived.present),
+        (Some(9), Some(20), true)
+    );
+    reopen(&mut shell);
+    let arrived = participant(&mut shell, &late);
+    assert_eq!(
+        (arrived.hp(), arrived.max_hp, arrived.present),
+        (Some(9), Some(20), true)
     );
 }
 
@@ -716,7 +1000,7 @@ fn run_sync_conflict() {
     }
     let rows = |shell: &mut Shell| PARTY.map(|name| shell.bounds(name));
     let rows_before = rows(&mut shell);
-    let hp = participant(&mut shell, "Brannoch Vale").hp.expect("HP");
+    let hp = participant(&mut shell, "Brannoch Vale").hp().expect("HP");
     let notice = format!(
         "Brannoch Vale’s sheet changed: HP {hp} → {} · 1 Undo step removed",
         hp - 3
@@ -894,7 +1178,9 @@ fn run_correct_sync_editor() {
     );
     assert!(shell.bounds("Values with − and + are editable. Splat sends a change to D&D Beyond half a second after you stop, then reads the sheet to confirm it.").is_some()
         || shell.bounds("Decrease Current HP").is_some());
-    let before = participant(&mut shell, "Iselle Marrowind").hp.expect("HP");
+    let before = participant(&mut shell, "Iselle Marrowind")
+        .hp()
+        .expect("HP");
     shell.click("Decrease Current HP");
     let removed = shell.read(|root| {
         let run = root.app.encounters.run().unwrap();
@@ -911,7 +1197,7 @@ fn run_correct_sync_editor() {
         .expect("max HP");
     assert_eq!(removed, max - before + 1, "the sync holds the new HP");
     assert_eq!(
-        participant(&mut shell, "Iselle Marrowind").hp,
+        participant(&mut shell, "Iselle Marrowind").hp(),
         Some(before - 1),
         "the run takes the sheet's new HP"
     );
@@ -1319,6 +1605,32 @@ fn run_keys_after_lookup_and_notes() {
         shell.read(|root| root.app.lookup.open),
         "Ctrl+K opens Lookup"
     );
+    // Beside Lookup: in its search field a letter is the search's; with the keyboard in no
+    // field, N moves the turn and Lookup stays open.
+    let before = current_name(&mut shell);
+    shell.press("n");
+    assert_eq!(
+        before,
+        current_name(&mut shell),
+        "N in Lookup's search is a word"
+    );
+    // Tab leaves the search for one of Lookup's controls, outside the run's page area: N is
+    // still the run's there, through the root's side listener.
+    shell.press("tab");
+    assert!(shell.read(|root| root.app.lookup.open));
+    shell.press("n");
+    let moved = current_name(&mut shell);
+    assert_ne!(before, moved, "N moves the turn from a Lookup control");
+    let before = moved;
+    let blank = crate::gui::pages::sessions::tests::run_blank(&mut shell);
+    shell.click_at(blank);
+    shell.press("n");
+    assert_ne!(
+        before,
+        current_name(&mut shell),
+        "N moves the turn beside Lookup"
+    );
+    assert!(shell.read(|root| root.app.lookup.open));
     shell.press("escape");
     assert!(
         !shell.read(|root| root.app.lookup.open),
@@ -1369,11 +1681,11 @@ fn run_keys_after_lookup_and_notes() {
     );
     // Beside Notes a click on a row takes the keyboard for one number; after the step the
     // keyboard is the note's again, so the next letter is a word of the note.
-    let hp = participant(&mut shell, "Ember Cultist").hp.unwrap();
+    let hp = participant(&mut shell, "Ember Cultist").hp().unwrap();
     shell.click("Ember Cultist");
     shell.type_text("3");
     shell.press("enter");
-    assert_eq!(participant(&mut shell, "Ember Cultist").hp, Some(hp - 3));
+    assert_eq!(participant(&mut shell, "Ember Cultist").hp(), Some(hp - 3));
     let turn = current_name(&mut shell);
     shell.type_text("n");
     assert_eq!(

@@ -1176,6 +1176,8 @@ impl Render for SplatRoot {
             )
             // The DM screen's keys, wherever the keyboard is while it is shown.
             .on_key_down(cx.listener(pages::screen::key_down))
+            // The run's letters while the keyboard is beside the run page (Lookup's entry).
+            .on_key_down(pages::run::side_listener(cx))
             // Ctrl+Z that no field, page or part took (`kit::undo_key`).
             .on_key_down(cx.listener(Self::undo_key))
             .on_key_up(|event, window, cx| kit::undo_key::key_up(event, window, cx))

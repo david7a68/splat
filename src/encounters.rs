@@ -911,7 +911,8 @@ impl Draft {
         }
     }
     fn open(root: &std::path::Path, path: &str) -> Result<Self, String> {
-        let text = fs::read_to_string(note_path(root, path)?).map_err(|e| e.to_string())?;
+        let text = fs::read_to_string(note_path(root, path)?)
+            .map_err(|e| splat_content::file_fault::FileFault::read(path, &e).message())?;
         let entry = Entry::parse(path, &text)?;
         if entry.kind != "encounter" {
             return Err("Select an encounter note.".into());
@@ -1222,8 +1223,8 @@ impl Draft {
             ));
         }
         let path = note_path(&campaign.path, &self.path)?;
-        fs::create_dir_all(path.parent().ok_or("Missing encounter folder")?)
-            .map_err(|e| e.to_string())?;
+        let folder = path.parent().ok_or("Missing encounter folder")?;
+        fs::create_dir_all(folder).map_err(splat_content::file_fault::on_make_folder(folder))?;
         // A change to a group alone leaves the encounter's note as it is.
         if self.baseline.as_deref() != Some(text.as_str()) {
             changes.push(crate::file_batch::Change::text(
@@ -1583,7 +1584,8 @@ struct CreatureEditor {
 }
 impl CreatureEditor {
     fn open(root: &std::path::Path, path: &str) -> Result<Self, String> {
-        let text = fs::read_to_string(note_path(root, path)?).map_err(|e| e.to_string())?;
+        let text = fs::read_to_string(note_path(root, path)?)
+            .map_err(|e| splat_content::file_fault::FileFault::read(path, &e).message())?;
         let entry = Entry::parse(path, &text)?;
         let stat = |name: &str| {
             entry
@@ -8158,7 +8160,7 @@ mod tests {
             (
                 first.name.as_str(),
                 first.max_hp,
-                first.hp,
+                first.hp(),
                 first.armor_class,
                 first.initiative_bonus
             ),
@@ -8221,7 +8223,7 @@ mod tests {
                 .participants
                 .iter()
                 .find(|p| p.definition.id == ana)
-                .and_then(|p| p.hp),
+                .and_then(|p| p.hp()),
             Some(7),
             "a second fight starts her at 7"
         );
