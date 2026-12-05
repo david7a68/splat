@@ -458,6 +458,14 @@ fn the_switcher_changes_the_campaign() {
         .expect("the rail's splitter");
     shell.click("id:active-campaign");
     shell.capture("gpui-switcher__01-menu__960x1080");
+    // A hovered row on the raised layer takes `raised_hover`, which stands apart from it.
+    let hovered = shell.bounds("Campaign 03").expect("a campaign row");
+    shell.mouse(
+        crate::gui::harness::MouseInput::Move,
+        hovered.center(),
+        gpui::Modifiers::default(),
+    );
+    shell.capture("gpui-switcher__01b-hovered-row__960x1080");
     let row = |shell: &mut Shell, name: &str| {
         shell
             .bounds(name)
