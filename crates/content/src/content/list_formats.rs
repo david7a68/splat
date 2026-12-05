@@ -1780,9 +1780,15 @@ pub fn write_references<'a>(
 
 /// Resolve Obsidian links after all files have been read; no bytes are written.
 pub fn resolve(entry: &mut Entry, entries: &[Entry], source: &str) {
-    entry
+    if entry
         .flags
-        .retain(|flag| flag.kind != FlagKind::CreatureNotFound);
+        .iter()
+        .any(|flag| flag.kind == FlagKind::CreatureNotFound)
+    {
+        entry
+            .flags
+            .retain(|flag| flag.kind != FlagKind::CreatureNotFound);
+    }
     fn visit(value: &mut Value, entries: &[Entry], kind: Option<&str>) {
         match value {
             Value::Mapping(m) => {
@@ -2009,7 +2015,7 @@ pub fn prose(entry: &Entry) -> String {
     if !["encounter_group", "encounter"].contains(&entry.kind.as_str()) {
         return entry.body.trim().into();
     }
-    let mut body = entry.body.clone();
+    let mut body = entry.body.to_string();
     for range in owned_ranges(&body, entry.kind == "encounter_group")
         .into_iter()
         .rev()
