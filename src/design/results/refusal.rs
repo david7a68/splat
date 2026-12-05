@@ -2222,7 +2222,7 @@ mod tests {
                     Recovery::First(Step::KeepRun),
                 ),
                 "Nothing was redone for 7 damage to Cinder Wolf. The run file changed on disk. \
-                 Keep this run first.",
+                 Choose how to keep this run first.",
                 Tone::Warning,
             ),
             (
