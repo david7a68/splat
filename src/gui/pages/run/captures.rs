@@ -1171,7 +1171,7 @@ fn run_lookup() {
             .lookup
             .panel_focus
             .clone()
-            .expect("Lookup's frame");
+            .expect("the Lookup frame");
         window.focus(&panel, cx);
     });
     shell.press("alt-left");
