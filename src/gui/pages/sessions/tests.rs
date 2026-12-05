@@ -3323,6 +3323,8 @@ fn slash_menu_in_the_note() {
         shell.read(|root| root.pages.sessions.note.slash.is_closed()),
         "a press outside the menu closes it"
     );
+    // That press only closed the menu; the next one gives the note the keyboard.
+    shell.click("Note text");
     shell.press("ctrl-end backspace");
     shell.type_text("/");
     assert!(shell.bounds("Search").is_some(), "the menu opens again");
