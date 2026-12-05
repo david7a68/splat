@@ -104,8 +104,8 @@ struct PackageCounts {
     total: usize,
     /// Those the closure needs and the DM did not choose.
     required: usize,
-    /// `<names> use its creatures.`, for a package turned off that the campaign needs: worked
-    /// out the first time a frame shows it.
+    /// `<names> use its entries.` (`users_words`), for a package turned off that the campaign
+    /// needs: worked out the first time a frame shows it.
     users: std::sync::OnceLock<Option<String>>,
 }
 
@@ -668,12 +668,12 @@ enum ContentFault<'a> {
     Unavailable {
         message: &'a str,
         it_was: Option<&'a str>,
-        /// The encounters that use its creatures (`A and B`), and how many.
-        used_by: Option<(&'a str, usize)>,
+        /// The campaign notes that use its entries, in words (`users_words`).
+        used_by: Option<&'a design::outcome::Sentence>,
         /// The package's reference, while its Technical details are open.
         reference: Option<&'a str>,
     },
-    /// Encounters a package removal left without creatures.
+    /// Campaign notes a package removal left using entries Splat cannot find.
     LeftWithout(&'a design::outcome::Sentence),
     /// What an Apply did not do, under its kept result.
     NotApplied(&'a design::outcome::Sentence),
@@ -766,15 +766,9 @@ impl design::outcome::Fault for ContentFault<'_> {
                 if let Some(folder) = it_was {
                     words = words.then(crate::sentence!("It was in {}/.", folder));
                 }
-                words = match used_by {
-                    Some((names, 1)) => {
-                        words.then(crate::sentence!("{} uses its creatures.", names))
-                    }
-                    Some((names, _)) => {
-                        words.then(crate::sentence!("{} use its creatures.", names))
-                    }
-                    None => words,
-                };
+                if let Some(used_by) = used_by {
+                    words = words.then((*used_by).clone());
+                }
                 match reference {
                     Some(reference) => {
                         words.then(crate::sentence!("Package reference: {}.", reference))
@@ -935,21 +929,35 @@ fn relocated_package(module: &Module, registered: &[Module]) -> Option<Module> {
     (found.len() == 1).then(|| found.into_values().next().unwrap())
 }
 
-/// A package removal's result words, and the warning's words when the removal leaves encounters
-/// without creatures. Round 27 FE5: the result is a success sentence in every case; the warning
-/// follows it. Prepared once, when the removal succeeds.
+/// The campaign notes that use a package's entries (`PackageSelection::campaign_users`: a
+/// reference field, a body link or an embed), in words: `Bridge Ambush and Shrine of Cinders use
+/// its entries.` Before a removal (`now` false) or after it. None when no note uses them. The
+/// one wording for the unavailable package's message, the package list and the removal's warning.
+pub fn users_words(users: &[(Uuid, String)], now: bool) -> Option<design::outcome::Sentence> {
+    let names = and_list(users.iter().map(|(_, name)| name.as_str()));
+    match (users.len(), now) {
+        (0, _) => None,
+        (1, false) => Some(crate::sentence!("{} uses its entries.", names)),
+        (_, false) => Some(crate::sentence!("{} use its entries.", names)),
+        (1, true) => Some(crate::sentence!(
+            "{} now uses entries Splat cannot find.",
+            names
+        )),
+        (_, true) => Some(crate::sentence!(
+            "{} now use entries Splat cannot find.",
+            names
+        )),
+    }
+}
+
+/// A package removal's result words, and the warning's words when the removal leaves campaign
+/// notes using its entries. Round 27 FE5: the result is a success sentence in every case; the
+/// warning follows it. Prepared once, when the removal succeeds.
 fn removal_words(
     name: &str,
     users: &[(Uuid, String)],
 ) -> (design::outcome::Sentence, Option<design::outcome::Sentence>) {
-    let warning = (!users.is_empty()).then(|| {
-        let names = and_list(users.iter().map(|(_, name)| name.as_str()));
-        if users.len() == 1 {
-            crate::sentence!("{} now has creatures Splat cannot find.", names)
-        } else {
-            crate::sentence!("{} now have creatures Splat cannot find.", names)
-        }
-    });
+    let warning = users_words(users, true);
     (
         crate::sentence!("{} removed from this campaign.", name),
         warning,
@@ -2241,19 +2249,12 @@ impl CampaignContent {
                 .filter(|_| relocated.is_none())
                 .map(|known| folder_words(&known.path));
             let users = selection.campaign_users(catalogue);
-            let used_by = (!users.is_empty()).then(|| {
-                (
-                    and_list(users.iter().map(|(_, name)| name.as_str())),
-                    users.len(),
-                )
-            });
+            let used_by = users_words(&users, false);
             let reference = selection.package.label();
             let mut fault = FaultMessage::new(&ContentFault::Unavailable {
                 message,
                 it_was: it_was.as_deref(),
-                used_by: used_by
-                    .as_ref()
-                    .map(|(names, count)| (names.as_str(), *count)),
+                used_by: used_by.as_ref(),
                 reference: self
                     .details
                     .contains(reference.as_str())
@@ -2295,7 +2296,7 @@ impl CampaignContent {
                     MessageChoice::Lose("Remove from this campaign"),
                     ContentPress::Remove(*i),
                 ));
-            // The encounters that use its creatures, each a way to open it.
+            // The campaign notes that use its entries, each a way to open it.
             for (id, name) in users {
                 fault = fault.choice(Choice::named_as(
                     ChoiceKind::Safe,

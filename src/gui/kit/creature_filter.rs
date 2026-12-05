@@ -1,13 +1,15 @@
-//! The creature filter: a Filter menu with a submenu for
+//! The entry filter: a Filter menu with a submenu for
 //! each fact, a removable chip for each chosen value, and `Clear filters` when two or more are
-//! chosen. The Library and the encounter's creature search share it.
+//! chosen. The Library (creatures, spells, items and search results) and the encounter's creature
+//! search share it.
 //!
 //! The caller keeps the filter (the Encounters page: in the state context) and gives the changed
 //! filter back in
 //! `on_change`:
 //!
 //! ```ignore
-//! kit::FilterBar::new("library-filter", library.filter(), || library.filter_choices(), cx)
+//! kit::FilterBar::new("library-filter", &library.filter(), || library.filter_choices(), cx)
+//!     .entries("spells")
 //!     .on_change(cx.listener(|root, filter: &Filter, _, cx| { root.app.library.set_filter(filter.clone()); cx.notify() }))
 //! ```
 use super::button::element_name;
@@ -56,6 +58,8 @@ pub struct FilterBar {
     id: ElementId,
     filter: Filter,
     choices: Option<Choices>,
+    /// What the bar finds, in its name and empty menu: `creatures` unless `entries` says.
+    entries: &'static str,
     on_change: Option<OnChange>,
 }
 
@@ -74,8 +78,15 @@ impl FilterBar {
             id,
             filter: filter.clone(),
             choices,
+            entries: "creatures",
             on_change: None,
         }
+    }
+
+    /// What the bar finds, as the DM says it: `spells` names the button `Filter spells`.
+    pub fn entries(mut self, entries: &'static str) -> Self {
+        self.entries = entries;
+        self
     }
 
     /// The id of the Filter menu of the bar `id` (for `kit::menu::is_open`).
@@ -130,7 +141,7 @@ impl RenderOnce for FilterBar {
         // Not `line_start`: the bar starts at a pane's edge beside a splitter, and a hung frame
         // would touch it (every target clear of a splitter).
         .selected(count > 0)
-        .name("Filter creatures");
+        .name(format!("Filter {}", self.entries));
         let menu = match &self.choices {
             Some(choices) => {
                 // Escape closes the last opened fact that the menu shows first, then the menu. A
@@ -154,7 +165,14 @@ impl RenderOnce for FilterBar {
                     },
                     cx,
                 );
-                menu(&self.id, filter, choices, &self.on_change, window, cx)
+                menu(
+                    &self.id,
+                    filter,
+                    (choices, self.entries),
+                    &self.on_change,
+                    window,
+                    cx,
+                )
             }
             None => div().into_any_element(),
         };
@@ -197,12 +215,12 @@ impl RenderOnce for FilterBar {
     }
 }
 
-/// The menu: a row for each fact the creatures have (`design::Submenus`), whose values open
+/// The menu: a row for each fact the entries have (`design::Submenus`), whose values open
 /// under it, each on its own; the challenge opens two rows of ratings, Lowest and Highest.
 fn menu(
     id: &ElementId,
     filter: &Filter,
-    choices: &Choices,
+    (choices, entries): (&Choices, &str),
     on_change: &Option<OnChange>,
     window: &mut Window,
     cx: &mut App,
@@ -211,7 +229,11 @@ fn menu(
     if choices.is_empty() {
         return div()
             .p(S)
-            .child(super::text(Type::Small, c.muted, "No creatures to filter."))
+            .child(super::text(
+                Type::Small,
+                c.muted,
+                format!("No {entries} to filter."),
+            ))
             .into_any_element();
     }
     // The open facts, in the order they opened.

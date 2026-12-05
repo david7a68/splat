@@ -294,18 +294,29 @@ fn a_check_reaches_the_sidebar_and_the_review_list_and_changes_nothing() {
         Checked {
             applied: None,
             undone: None,
-            proposals: Ok(vec![Proposal::for_tests(
-                "c",
-                "Wand",
-                "item",
-                Move::Unknown,
-                Some("Wand.md cannot be read, so Splat cannot tell whether it uses this."),
-            )]),
+            proposals: Ok(vec![
+                Proposal::for_tests(
+                    "c",
+                    "Wand",
+                    "item",
+                    Move::Unknown,
+                    Some("Wand.md cannot be read, so Splat cannot tell whether it uses this."),
+                ),
+                Proposal::for_tests("d", "Hearth Rules", "rule_group", Move::Forget, None),
+            ]),
         },
     );
     let Some(view::Review::List { rows, .. }) = content.review() else {
         panic!("the review lists the row");
     };
+    // #1096: the kind in the DM's words (the one table of kinds), not the file's code word.
+    assert_eq!(
+        rows.rows
+            .iter()
+            .map(|row| row.words.as_str())
+            .find(|words| words.starts_with("Hearth Rules")),
+        Some("Hearth Rules (rule group): remove; no current entry uses it")
+    );
     assert_eq!(
         (
             rows.rows[0].words.as_str(),

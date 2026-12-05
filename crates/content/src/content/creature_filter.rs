@@ -1,7 +1,8 @@
-//! Creature facts for finding creatures: habitat, type, size, alignment, challenge,
-//! movement, senses, languages and damage or condition defences. The values come from
-//! the creature's Stat block fields. A filter keeps the creatures that have one of the
-//! chosen values for each fact, and search words can name these facts too.
+//! Entry facts for finding entries. A creature has habitat, type, size, alignment, challenge,
+//! movement, senses, languages and damage or condition defences, from its Stat block fields. A
+//! spell has its level and classes, and an item its rarity, each read from one field
+//! ([`Facet::field`]). A filter keeps the entries that have one of the chosen values for each
+//! fact, and search words can name these facts too.
 use super::Entry;
 use serde_yaml_ng::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,10 +20,62 @@ pub enum Facet {
     Resistances,
     Immunities,
     Vulnerabilities,
+    SpellLevel,
+    SpellClass,
+    Rarity,
+}
+
+/// The kinds of entry that have facts, each with its own facts in the filter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Filtered {
+    Creature,
+    Spell,
+    Item,
+}
+
+impl Filtered {
+    pub const ALL: [Filtered; 3] = [Filtered::Creature, Filtered::Spell, Filtered::Item];
+
+    /// The kind of an entry's `splat_kind`, or None for a kind without facts.
+    pub fn of_kind(kind: &str) -> Option<Filtered> {
+        Filtered::ALL
+            .into_iter()
+            .find(|filtered| filtered.kind() == kind)
+    }
+
+    /// The entry kind, as `splat_kind` names it.
+    pub fn kind(self) -> &'static str {
+        match self {
+            Filtered::Creature => "creature",
+            Filtered::Spell => "spell",
+            Filtered::Item => "item",
+        }
+    }
+
+    /// The kind's facts, in the menu's order: the part of [`Facet::ALL`] whose
+    /// [`Facet::filtered`] is this kind.
+    pub fn facets(self) -> &'static [Facet] {
+        let all = &Facet::ALL[..];
+        let from = all.iter().position(|facet| facet.filtered() == self);
+        let to = all.iter().rposition(|facet| facet.filtered() == self);
+        match (from, to) {
+            (Some(from), Some(to)) => &all[from..=to],
+            _ => &[],
+        }
+    }
+
+    /// The kind's entries in a sentence: `No spells match these filters.`
+    pub fn plural(self) -> &'static str {
+        match self {
+            Filtered::Creature => "creatures",
+            Filtered::Spell => "spells",
+            Filtered::Item => "items",
+        }
+    }
 }
 
 impl Facet {
-    pub const ALL: [Facet; 11] = [
+    pub const ALL: [Facet; 14] = [
         Facet::Habitat,
         Facet::Type,
         Facet::Size,
@@ -34,7 +87,50 @@ impl Facet {
         Facet::Resistances,
         Facet::Immunities,
         Facet::Vulnerabilities,
+        Facet::SpellLevel,
+        Facet::SpellClass,
+        Facet::Rarity,
     ];
+
+    /// The kind of entry that has this fact. [`Facet::ALL`] keeps each kind's facts together.
+    pub fn filtered(self) -> Filtered {
+        match self {
+            Facet::Habitat
+            | Facet::Type
+            | Facet::Size
+            | Facet::Alignment
+            | Facet::Challenge
+            | Facet::Movement
+            | Facet::Senses
+            | Facet::Languages
+            | Facet::Resistances
+            | Facet::Immunities
+            | Facet::Vulnerabilities => Filtered::Creature,
+            Facet::SpellLevel | Facet::SpellClass => Filtered::Spell,
+            Facet::Rarity => Filtered::Item,
+        }
+    }
+
+    /// The one field that holds this fact (its group and key), for the kinds whose facts are
+    /// plain fields. A creature's facts come from its printed Stat block (`Facets::of`).
+    fn field(self) -> Option<(&'static str, &'static str)> {
+        match self {
+            Facet::SpellLevel => Some(("splat_spell", "level")),
+            Facet::SpellClass => Some(("splat_spell", "classes")),
+            Facet::Rarity => Some(("splat_item", "rarity")),
+            Facet::Habitat
+            | Facet::Type
+            | Facet::Size
+            | Facet::Alignment
+            | Facet::Challenge
+            | Facet::Movement
+            | Facet::Senses
+            | Facet::Languages
+            | Facet::Resistances
+            | Facet::Immunities
+            | Facet::Vulnerabilities => None,
+        }
+    }
 
     pub fn label(self) -> &'static str {
         match self {
@@ -49,6 +145,9 @@ impl Facet {
             Facet::Resistances => "Resistances",
             Facet::Immunities => "Immunities",
             Facet::Vulnerabilities => "Vulnerabilities",
+            Facet::SpellLevel => "Level",
+            Facet::SpellClass => "Class",
+            Facet::Rarity => "Rarity",
         }
     }
 
@@ -66,6 +165,9 @@ impl Facet {
             Facet::Resistances => &["resistances", "resistance", "resists", "resist"],
             Facet::Immunities => &["immunities", "immunity", "immune"],
             Facet::Vulnerabilities => &["vulnerabilities", "vulnerability", "vulnerable", "vuln"],
+            Facet::SpellLevel => &["level", "lvl"],
+            Facet::SpellClass => &["class", "classes"],
+            Facet::Rarity => &["rarity"],
         }
     }
 
@@ -122,6 +224,17 @@ const DEFENCES: [&str; 27] = [
     "Restrained",
     "Stunned",
 ];
+/// Item rarities in the order the books rank them, as the filter shows them.
+const RARITIES: [&str; 8] = [
+    "Common",
+    "Uncommon",
+    "Rare",
+    "Very Rare",
+    "Legendary",
+    "Artifact",
+    "Varies",
+    "Same",
+];
 const SENSES: [&str; 4] = ["Blindsight", "Darkvision", "Tremorsense", "Truesight"];
 const MOVEMENT: [&str; 4] = ["Burrow", "Climb", "Fly", "Swim"];
 /// A creature of any habitat is found under every habitat.
@@ -137,11 +250,27 @@ pub struct Facets {
 }
 
 impl Facets {
-    /// The facts of a creature entry, or none for any other kind of entry.
+    /// The facts of a creature, spell or item entry, or none for any other kind of entry.
     pub fn of(entry: &Entry) -> Option<Facets> {
-        if entry.kind != "creature" {
-            return None;
+        match Filtered::of_kind(&entry.kind)? {
+            Filtered::Creature => Some(Facets::of_creature(entry)),
+            filtered => {
+                let mut facets = Facets::default();
+                for &facet in filtered.facets() {
+                    let Some((group, key)) = facet.field() else {
+                        continue;
+                    };
+                    let value = entry.fields.get(group).and_then(|group| group.get(key));
+                    for word in field_words(facet, value) {
+                        facets.add(facet, word);
+                    }
+                }
+                Some(facets)
+            }
         }
+    }
+
+    fn of_creature(entry: &Entry) -> Facets {
         let creature = entry.fields.get("splat_creature");
         let text = |key: &str| {
             creature
@@ -208,7 +337,7 @@ impl Facets {
                 facets.add(Facet::Habitat, place);
             }
         }
-        Some(facets)
+        facets
     }
 
     pub fn values(&self, facet: Facet) -> impl Iterator<Item = &str> {
@@ -270,6 +399,32 @@ impl Facets {
                 self.add(facet, (*word).to_owned());
             }
         }
+    }
+}
+
+/// A field's value as the filter shows it: a spell's level 0 is `Cantrip`, a list gives each of
+/// its values, and `very_rare` is `Very Rare`.
+fn field_words(facet: Facet, value: Option<&Value>) -> Vec<String> {
+    let word = |value: &Value| match value {
+        Value::Number(n) if facet == Facet::SpellLevel => Some(match n.as_u64() {
+            Some(0) => "Cantrip".to_owned(),
+            _ => n.to_string(),
+        }),
+        Value::Number(n) => Some(n.to_string()),
+        Value::String(s) if !s.trim().is_empty() => {
+            let words = title_words(&s.trim().replace('_', " ").to_lowercase());
+            // `rarity_varies` and `varies` are one rarity.
+            Some(match words.as_str() {
+                "Rarity Varies" => "Varies".to_owned(),
+                _ => words,
+            })
+        }
+        _ => None,
+    };
+    match value {
+        Some(Value::Sequence(values)) => values.iter().filter_map(word).collect(),
+        Some(value) => word(value).into_iter().collect(),
+        None => Vec::new(),
     }
 }
 
@@ -400,6 +555,38 @@ impl Filter {
         }
     }
 
+    /// The part of the filter that names one of `facets`: what a list of one kind applies and
+    /// its bar shows. The challenge range goes with [`Facet::Challenge`].
+    pub fn part(&self, facets: &[Facet]) -> Filter {
+        Filter {
+            chosen: self
+                .chosen
+                .iter()
+                .filter(|(facet, _)| facets.contains(facet))
+                .map(|(facet, values)| (*facet, values.clone()))
+                .collect(),
+            challenge: if facets.contains(&Facet::Challenge) {
+                self.challenge
+            } else {
+                (None, None)
+            },
+        }
+    }
+
+    /// The bar of `facets` changed its part to `part`: the other facts keep their values, for
+    /// when the DM goes back to their kind.
+    pub fn set_part(&mut self, facets: &[Facet], part: Filter) {
+        self.chosen.retain(|facet, _| !facets.contains(facet));
+        self.chosen.extend(
+            part.chosen
+                .into_iter()
+                .filter(|(facet, values)| facets.contains(facet) && !values.is_empty()),
+        );
+        if facets.contains(&Facet::Challenge) {
+            self.challenge = part.challenge;
+        }
+    }
+
     pub fn is_chosen(&self, facet: Facet, value: &str) -> bool {
         self.chosen.get(&facet).is_some_and(|v| v.contains(value))
     }
@@ -447,6 +634,16 @@ pub fn choices<'a>(creatures: impl IntoIterator<Item = &'a Facets>) -> Choices {
                         .unwrap_or(std::cmp::Ordering::Equal)
                 }),
                 Facet::Size => values.sort_by_key(|(v, _)| SIZES.iter().position(|s| s == v)),
+                // Cantrip first, then by number.
+                Facet::SpellLevel => {
+                    values.sort_by_key(|(v, _)| (v != "Cantrip", v.parse::<u32>().ok()));
+                }
+                Facet::Rarity => values.sort_by_key(|(v, _)| {
+                    RARITIES
+                        .iter()
+                        .position(|r| r == v)
+                        .unwrap_or(RARITIES.len())
+                }),
                 _ => {}
             }
             (facet, values)
@@ -487,7 +684,7 @@ impl Query {
         query
     }
 
-    /// Terms that only a creature can satisfy.
+    /// Terms that only an entry with facts (a creature, spell or item) can satisfy.
     pub fn names_facts(&self) -> bool {
         !self.terms.is_empty() || self.challenge != (None, None)
     }
@@ -859,6 +1056,72 @@ mod tests {
         assert_eq!(filter.count(), 3);
     }
 
+    /// A spell's level and classes and an item's rarity are facts of their own kind, read from
+    /// their fields; a list of one kind filters by its own part of the filter only.
+    #[test]
+    fn spells_and_items_have_facts_of_their_kind() {
+        let entry = |kind: &str, table: &str, rows: &str| {
+            let text = format!(
+                "---\nsplat_schema: 2\nsplat_id: 4c1f0b2e-9d3a-5e71-8b6c-2a4f8e0d1c37\nsplat_kind: {kind}\nsplat_name: Test\n---\n\n# Test\n\n## {table}\n\n| Field | Value |\n| --- | --- |\n{rows}\n"
+            );
+            Facets::of(&Entry::parse("test.md", &text).expect("entry parses")).expect("facts")
+        };
+        let spell = entry(
+            "spell",
+            "Spell",
+            "| Level | 3 |\n| School | Evocation |\n| Classes | Ranger, Wizard |",
+        );
+        let cantrip = entry(
+            "spell",
+            "Spell",
+            "| Level | Cantrip |\n| School | Evocation |",
+        );
+        let item = entry(
+            "item",
+            "Item",
+            "| Type | Wondrous Item |\n| Rarity | Very Rare |",
+        );
+        fn values(facets: &Facets, facet: Facet) -> Vec<&str> {
+            facets.values(facet).collect()
+        }
+        assert_eq!(values(&spell, Facet::SpellLevel), ["3"]);
+        assert_eq!(values(&spell, Facet::SpellClass), ["Ranger", "Wizard"]);
+        assert_eq!(values(&cantrip, Facet::SpellLevel), ["Cantrip"]);
+        assert_eq!(values(&item, Facet::Rarity), ["Very Rare"]);
+        assert!(Query::parse("level:3 class:ranger").matches_facts(&spell));
+        assert!(!Query::parse("class:ranger").matches_facts(&cantrip));
+        assert!(Query::parse("rarity:\"very rare\"").matches_facts(&item));
+        let levels = choices([&spell, &cantrip]);
+        assert_eq!(
+            levels[&Facet::SpellLevel],
+            [("Cantrip".to_owned(), 1), ("3".to_owned(), 1)]
+        );
+
+        // Each kind owns its facts, together in `Facet::ALL`.
+        for filtered in Filtered::ALL {
+            let facets = filtered.facets();
+            assert!(!facets.is_empty());
+            assert!(facets.iter().all(|facet| facet.filtered() == filtered));
+        }
+        let mut filter = Filter::default();
+        filter.toggle(Facet::Type, "Beast");
+        filter.challenge = (Some(1.0), None);
+        filter.toggle(Facet::SpellLevel, "3");
+        let spells = Filtered::Spell.facets();
+        let part = filter.part(spells);
+        assert!(part.matches(&spell) && !part.matches(&cantrip));
+        assert_eq!(
+            part.count(),
+            1,
+            "the creature facts are not in the spells' part"
+        );
+        // The spells' bar clears its part: the creature facts stay.
+        filter.set_part(spells, Filter::default());
+        assert!(!filter.is_chosen(Facet::SpellLevel, "3"));
+        assert!(filter.is_chosen(Facet::Type, "Beast"));
+        assert_eq!(filter.part(Filtered::Creature.facets()).count(), 2);
+    }
+
     #[test]
     fn any_habitat_is_found_under_every_habitat() {
         let facets = creature("| Habitat | Any |");
@@ -888,8 +1151,38 @@ mod tests {
     #[test]
     fn every_builtin_creature_has_its_core_facts() {
         let entries = crate::content::definitions::entries().expect("built-in definitions");
-        let creatures: Vec<_> = entries.iter().filter_map(Facets::of).collect();
+        let of = |kind: &str| -> Vec<Facets> {
+            entries
+                .iter()
+                .filter(|entry| entry.kind == kind)
+                .filter_map(Facets::of)
+                .collect()
+        };
+        let creatures = of("creature");
         assert_eq!(creatures.len(), 336);
+        // Every built-in spell has its level and a class, and each magic item its rarity.
+        let spells = of("spell");
+        assert!(spells.len() > 300, "{} spells", spells.len());
+        for facet in [Facet::SpellLevel, Facet::SpellClass] {
+            let without = spells.iter().filter(|s| s.values(facet).next().is_none());
+            assert_eq!(without.count(), 0, "spells without {}", facet.label());
+        }
+        let rarities = choices(&of("item"));
+        assert_eq!(
+            rarities[&Facet::Rarity]
+                .iter()
+                .map(|(rarity, _)| rarity.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "Common",
+                "Uncommon",
+                "Rare",
+                "Very Rare",
+                "Legendary",
+                "Artifact",
+                "Varies"
+            ],
+        );
         for (facet, least) in [
             (Facet::Size, 336),
             (Facet::Type, 336),

@@ -25,6 +25,7 @@ pub mod contracts;
 pub mod creature_filter;
 pub mod definitions;
 pub mod dice_text;
+pub mod dm_words;
 pub mod encounter_group;
 pub mod inspiration;
 pub mod overrides;

@@ -674,6 +674,43 @@ fn library_scope() {
         Page::Encounters,
         "Open in Encounters opens the encounter there"
     );
+
+    // Compare in Lookup (row 18): a creature stays in Lookup beside the Library while the DM
+    // opens another one here. A creature this campaign cannot use (the package's Ash Wraith,
+    // not chosen) waits, and says why.
+    let in_lookup = |shell: &mut Shell| {
+        shell.read(|root| match root.app.lookup.showing() {
+            crate::lookup::panel_view::Showing::Entry(at) => root
+                .app
+                .lookup
+                .index()
+                .map(|index| index.items[at].entry.name.clone()),
+            _ => None,
+        })
+    };
+    library(&mut shell);
+    search(&mut shell, "Ash Wraith");
+    open_row(&mut shell, "Ash Wraith · ");
+    shell.click("Compare in Lookup");
+    assert!(
+        says(&mut shell, crate::library::model::COMPARE_NEEDS_USE)
+            && in_lookup(&mut shell).is_none(),
+        "a creature Lookup cannot show waits, and says why"
+    );
+    search(&mut shell, "Cinder Wolf");
+    open_row(&mut shell, "Cinder Wolf · ");
+    shell.click("Compare in Lookup");
+    shell.wait_for_index();
+    assert_eq!(in_lookup(&mut shell).as_deref(), Some("Cinder Wolf"));
+    search(&mut shell, "Ember Cultist");
+    open_row(&mut shell, "Ember Cultist · ");
+    assert_eq!(open_name(&mut shell).as_deref(), Some("Ember Cultist"));
+    assert_eq!(
+        in_lookup(&mut shell).as_deref(),
+        Some("Cinder Wolf"),
+        "the two creatures read side by side"
+    );
+    shell.capture("library-scope__05-compare-in-lookup__1200x800");
 }
 
 #[test]
@@ -838,6 +875,19 @@ fn library_to_encounter_copy() {
                 .and_then(|dialog| dialog.completed()?.1.map(std::path::Path::to_path_buf))
         })
         .expect("the copy's file");
+    // Row 19: the copy keeps the book's printed stat block, and says at the block that Splat
+    // reads the table above it, not the printed lines.
+    let copy_text = std::fs::read_to_string(&copied).unwrap();
+    let block = copy_text
+        .find("> [!quote]- Printed stat block (not read; edit the table above)")
+        .expect("the copy says which text Splat reads");
+    assert!(
+        copy_text
+            .find("## Stat block")
+            .is_some_and(|table| table < block)
+            && copy_text[block..].contains("> AC 17"),
+        "the note sits at the printed block, below the table it names"
+    );
     let before = shell.read(|root| {
         root.app
             .encounters
@@ -1437,15 +1487,75 @@ fn creature_filter() {
     shell.click("Filter Type: Dragon");
     shell.click("Filter creatures");
     assert!(shell.bounds("Remove filter Type: Dragon").is_some());
+
+    // Spells filter by level and class, items by rarity, each from its own facts. Another kind's
+    // chosen facts neither show nor filter there, and stay for when the DM goes back.
+    shell.click("Spells");
+    let (heading, spells) = list_heading(&mut shell);
+    assert_eq!(
+        heading, None,
+        "the creatures' filter does not filter spells"
+    );
+    assert!(shell.bounds("Remove filter Type: Dragon").is_none());
+    shell.click("Filter spells");
+    assert!(
+        shell.bounds("Habitat").is_none() && shell.bounds("Rarity").is_none(),
+        "the spells' menu has only spell facts: {:?}",
+        crate::gui::kit::probe::names()
+    );
+    shell.click("Level");
+    shell.click("Filter Level: 3");
+    shell.click("Level (1)");
+    shell.click("Class");
+    shell.click("Filter Class: Ranger");
+    shell.capture("creature-filter__03-spells__1200x800");
+    shell.click("Filter spells");
+    let (heading, rangers) = list_heading(&mut shell);
+    assert_eq!(heading, Some("Matches"));
+    assert!(
+        rangers > 0 && rangers < spells,
+        "level 3 ranger spells: {rangers} of {spells}"
+    );
+    shell.click("Remove filter Class: Ranger");
+    let third = list_heading(&mut shell).1;
+    assert!(
+        third > rangers,
+        "more level 3 spells than ranger ones: {third}"
+    );
+    shell.click("Items");
+    let items = list_heading(&mut shell).1;
+    shell.click("Filter items");
+    shell.click("Rarity");
+    shell.click("Filter Rarity: Legendary");
+    shell.click("Filter items");
+    let legendary = list_heading(&mut shell).1;
+    assert!(
+        legendary > 0 && legendary < items,
+        "legendary items: {legendary} of {items}"
+    );
+    shell.click("Creatures");
+    assert!(shell.bounds("Remove filter Type: Dragon").is_some());
+    assert!(shell.bounds("Remove filter Level: 3").is_none());
     shell.click("Clear filters");
     assert!(shell.read(|root| root.app.library.filter().is_empty()));
     assert_eq!(list_heading(&mut shell), (None, 336));
 
-    // Search terms find by facts; the bar stays under the search.
+    // Search terms find by facts; the bar stays under the search, with every kind's facts: the
+    // spells' and items' chosen values are in force there, as chips.
     shell.click("id:library-search");
     shell.type_text("immune:fire cr:17+");
+    assert!(shell.bounds("Filter entries").is_some());
+    assert!(shell.bounds("Remove filter Rarity: Legendary").is_some());
+    assert_eq!(list_heading(&mut shell), (Some("Search results"), 0));
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text.starts_with("No entries match these filters")),
+        "the empty list names the filters"
+    );
+    shell.click("Clear filters");
     assert_eq!(list_heading(&mut shell), (Some("Search results"), 8));
-    assert!(shell.bounds("Filter creatures").is_some());
     shell.capture("creature-filter__02-search-terms__1200x800");
 
     // A fact the scope's creatures lack is not in the menu, and Escape does not close it: the

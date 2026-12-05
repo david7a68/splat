@@ -406,14 +406,32 @@ fn the_end_sections_open_on_a_press() {
         "Spell · Level 3 · D&D 2024 · SRD 5.2.1",
         Rc::new(Cell::new(None)),
     );
-    assert!(
-        shell.bounds("What Splat applies").is_none(),
-        "the section starts closed"
-    );
+    // The support line: `Implemented`, `Reference only` and the like.
+    let support = |shell: &mut Shell| {
+        shell.texts().iter().any(|(words, _)| {
+            [
+                "Implemented",
+                "Incomplete",
+                "Reference only",
+                "Conversion incomplete",
+                "Not established",
+            ]
+            .contains(&words.as_str())
+        })
+    };
+    assert!(!support(&mut shell), "the section starts closed");
+    // One name for what Splat reads from the entry, as the docs name it: an end section of its
+    // own, not inside Source and identifiers, and no second "Technical details".
     scroll_to(&mut shell, &scroll, "Source and identifiers");
     shell.click("Source and identifiers");
     assert!(
-        shell.bounds("What Splat applies").is_some(),
+        shell.bounds("What Splat applies").is_some() && !support(&mut shell),
+        "where the entry comes from does not hold what Splat applies"
+    );
+    assert!(shell.bounds("Technical details").is_none());
+    shell.click("What Splat applies");
+    assert!(
+        support(&mut shell),
         "the open section shows what is inside it"
     );
 }

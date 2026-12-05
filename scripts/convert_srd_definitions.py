@@ -222,6 +222,12 @@ an extraction inventory, not a claim that every table is semantically decoded.
             if 87<=page<=88 and line['role']=='entry':category='feat';parent=subheading
             if 93<=page<=100 and line['role']=='entry' and '(' in name:category='equipment';parent=subheading
             base=slug((parent+' ' if parent and parent!=name else '')+name)
+            # A numbered step (`1: Choose Abilities`) is named with its section, so the list
+            # shows `Creating a Background, Step 1: Choose Abilities` among the C entries, not a
+            # bare number first. Its key stays as it was.
+            step=re.match(r'(\d+): (.+)',name)
+            if category=='rule' and step and parent and parent!=name:
+                name=f'{parent}, Step {step[1]}: {step[2]}'
             seen[(category,base)]+=1
             key=base+(('_'+str(seen[(category,base)])) if seen[(category,base)]>1 else '')
             context={'category':category,'name':name,'slug':key,'parent_name':parent}
