@@ -20,6 +20,7 @@ pub(super) enum RunKey {
     Damage,
     Heal,
     Undo,
+    Redo,
     Select,
     KeyboardRow,
     Target,
@@ -76,6 +77,11 @@ pub(super) const KEYS: &[KeyRow<RunKey>] = &[
         action: RunKey::Undo,
         chords: &[Chord::Plain("u"), Chord::Ctrl("z")],
         words: "Undo",
+    },
+    KeyRow {
+        action: RunKey::Redo,
+        chords: &[Chord::CtrlShift("z")],
+        words: "Redo the step Undo took back",
     },
     KeyRow {
         action: RunKey::Select,
@@ -245,7 +251,7 @@ fn take_key(
         return;
     };
     let keys = &event.keystroke;
-    let ctrl = keys.modifiers.secondary(cx) && !keys.modifiers.shift && !keys.modifiers.alt;
+    let ctrl = keys.modifiers.secondary(cx);
     let Some(action) = kit::key_table::find(KEYS, &keys.key, keys.modifiers, ctrl) else {
         return;
     };
@@ -300,7 +306,7 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
     }
     // Ctrl+Z is the run's only on its page, which claims it while the run runs (`page_keys`).
     // Beside it (Lookup), the key is the Undo of the scope the keyboard is in (`kit::undo_key`).
-    if place.beside && action == RunKey::Undo && key == "z" {
+    if place.beside && matches!(action, RunKey::Undo | RunKey::Redo) && key == "z" {
         return Took::No;
     }
     // Outside the page area only letters and Ctrl keys: arrows, Enter, Space, Escape and digits
@@ -326,6 +332,12 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
             .participants
             .get(run.key_row())
             .map_or(Took::No, |p| Took::SetupMenu(p.key.clone()));
+    }
+    // Redo is the run's in Setup too: the Undo of Begin combat leaves the fight to redo.
+    // (Setup's Ctrl+Z is the app's, `kit::undo_key`; the run claims it only while it runs.)
+    if setup && action == RunKey::Redo {
+        run.redo();
+        return Took::Yes;
     }
     if run.state.phase != Phase::Running {
         return Took::No;
@@ -354,10 +366,10 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
                 run.arm_by_number(number);
             }
         }
-        RunKey::Undo => {
-            run.undo();
-            run.follow_with_keyboard();
-        }
+        // A history key leaves the keyboard where it was, so Undo, Undo, Redo, Redo work in a
+        // row; only a click on the control sends it to Amount.
+        RunKey::Undo => run.undo(),
+        RunKey::Redo => run.redo(),
         RunKey::Next => run.run_command(crate::encounter_run::Command::Next),
         RunKey::Select => run.step_selection(if key == "up" { -1 } else { 1 }),
         RunKey::KeyboardRow => run.step_key_row(if key == "up" { -1 } else { 1 }),

@@ -16,7 +16,8 @@ use gpui::{
 use gpui_component::scroll::{ScrollableElement, ScrollableMask};
 
 /// A column that fills its parent and scrolls its `content` up and down. Its offset is kept
-/// under its id; a control in it that gains the keyboard comes into view (`scroll_column_with`).
+/// under its id; a control in it that gains the keyboard comes into view, and its view, less the
+/// bar's lane, is the room of the layers its content opens (`scroll_column_with`).
 pub fn scroll_column(id: impl Into<ElementId>, content: impl IntoElement) -> ScrollColumn {
     ScrollColumn {
         id: id.into(),
@@ -67,6 +68,8 @@ pub fn scroll_column_with(
         .size_full()
         .min_h_0()
         .child(before)
+        // Its view, less the bar's lane, is the room of the layers its content opens.
+        .child(super::layer::room_start(SCROLL_BAR_WIDTH))
         .child(
             div()
                 .id(id)
@@ -75,6 +78,7 @@ pub fn scroll_column_with(
                 .track_scroll(handle)
                 .child(lane(content)),
         )
+        .child(super::layer::room_end())
         .child(after)
         .vertical_scrollbar(handle)
 }
