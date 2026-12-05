@@ -1161,11 +1161,17 @@ impl ContentIndex {
         let each_target = |text: &str, links: &[String], found: &mut dyn FnMut(usize)| {
             text_read();
             for link in links {
-                by_key.get(link).into_iter().flatten().for_each(|&t| found(t));
+                by_key
+                    .get(link)
+                    .into_iter()
+                    .flatten()
+                    .for_each(|&t| found(t));
             }
             for hit in matcher.find_overlapping_iter(text) {
                 if matching::whole_words_at(text, hit.range()) {
-                    by_name[hit.pattern().as_usize()].iter().for_each(|&t| found(t));
+                    by_name[hit.pattern().as_usize()]
+                        .iter()
+                        .for_each(|&t| found(t));
                 }
             }
         };
@@ -4915,8 +4921,8 @@ mod tests {
             .filter(|&at| !index.items[at].lower_body.is_empty())
             .map(|at| (at, world::links_in(&index.items[at].lower_body)))
             .collect();
-        let sessions = (0..index.items.len())
-            .filter(|&at| index.items[at].note_role() == Some(Role::Session));
+        let sessions =
+            (0..index.items.len()).filter(|&at| index.items[at].note_role() == Some(Role::Session));
         for target in index.world.iter().copied().chain(sessions) {
             let item = &index.items[target];
             let keys = item.file_keys();
@@ -4995,8 +5001,20 @@ mod tests {
             "x",
         ];
         const WORDS: [&str; 14] = [
-            "the", "gate", "GATE", "gatehouse", "gates", "-", "æther", "spire", "café", "noir",
-            "öl", "здание", "ash", "keep",
+            "the",
+            "gate",
+            "GATE",
+            "gatehouse",
+            "gates",
+            "-",
+            "æther",
+            "spire",
+            "café",
+            "noir",
+            "öl",
+            "здание",
+            "ash",
+            "keep",
         ];
         let mut seed = Seed(1060);
         let body = |seed: &mut Seed, sessions: usize| {
@@ -5031,7 +5049,12 @@ mod tests {
                 _ => &[],
             };
             let text = body(&mut seed, 4);
-            items.push(world_item(&format!("Places/{name}.md"), name, aliases, &text));
+            items.push(world_item(
+                &format!("Places/{name}.md"),
+                name,
+                aliases,
+                &text,
+            ));
             // Two notes with one name, in two folders.
             let text = body(&mut seed, 4);
             items.push(world_item(&format!("{name}.md"), name, &[], &text));
@@ -5052,7 +5075,11 @@ mod tests {
         }
         let index = index_of(items);
         let found = index.find_mentions();
-        assert_eq!(found, mentions_by_pairs(&index), "the plain rule's mentions");
+        assert_eq!(
+            found,
+            mentions_by_pairs(&index),
+            "the plain rule's mentions"
+        );
         let gate = &found[&index.items[0].entry.id];
         assert!(
             gate.iter().any(|m| m.line.is_none()) && gate.iter().any(|m| m.line.is_some()),
