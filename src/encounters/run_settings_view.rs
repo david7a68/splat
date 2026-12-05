@@ -111,12 +111,18 @@ impl Encounters {
         Some(self.snapshot.as_ref()?.saved_options.house_rules.len())
     }
 
-    /// Why `Make a house rule note` waits: it saves Rules and runs, so the form's own changes
-    /// are saved or discarded first.
+    /// Why the run settings cannot change now: the one answer for Save, the folder warning's
+    /// choices and `Make a house rule note` (`settings_wait`).
+    fn change_waits(&self) -> Option<&'static str> {
+        settings_wait(self.has_run(), self.draft_dirty())
+    }
+
+    /// Why `Make a house rule note` waits: the run settings cannot change now, or the form has
+    /// changes of its own, which a later Save would write over the note's switch.
     pub fn make_house_rule_blocked(&self) -> Option<&'static str> {
         match &self.snapshot {
             None => Some("Wait for the campaign’s settings to be read."),
-            Some(_) if self.draft_dirty() => Some("Save or discard the open encounter first."),
+            Some(_) if self.change_waits().is_some() => self.change_waits(),
             Some(snapshot) if snapshot.options != snapshot.saved_options => {
                 Some("Save or discard the changes in Rules and runs first.")
             }
@@ -124,27 +130,20 @@ impl Encounters {
         }
     }
 
-    /// `Make a house rule note`: a new note with an example tracker, put in play and saved in
-    /// Rules and runs. Its entry; why not, which the tab's footer says.
+    /// `Make a house rule note`: a new note with an example tracker, put in play
+    /// (`encounter_settings::make_house_rule_note`, which writes nothing else). The settings
+    /// are read again. What it made, for its Undo; else why not.
     pub fn make_house_rule_note(
         &mut self,
-        ctx: &StateContext,
         active: &Campaign,
-        campaigns: &Campaigns,
-    ) -> Result<splat::content::Entry, String> {
+    ) -> Result<crate::encounter_settings::MadeRule, String> {
         if let Some(reason) = self.make_house_rule_blocked() {
             return Err(reason.to_owned());
         }
-        let note = crate::encounter_settings::make_house_rule_note(active)?;
-        self.set_in_play(note.id, true);
-        let Some(snapshot) = &self.snapshot else {
-            return Ok(note);
-        };
-        // A save that fails leaves the switch on in the form, for the DM's own Save.
-        let result = commit_options(snapshot, active, OptionsCommit::Save);
-        let failed = result.as_ref().err().cloned();
-        self.options_committed(ctx, active, campaigns.modules().to_vec(), result);
-        failed.map_or(Ok(note), Err)
+        let made = crate::encounter_settings::make_house_rule_note(active)?;
+        self.reload(active.clone());
+        self.house_rule_made(made.clone());
+        Ok(made)
     }
 
     /// Why an act of Rules and runs that the shell made failed: its footer says it.
@@ -204,7 +203,11 @@ impl Encounters {
         active: &Campaign,
         campaigns: &Campaigns,
     ) {
-        let Some(snapshot) = &self.snapshot else {
+        let Some(snapshot) = self
+            .snapshot
+            .as_ref()
+            .filter(|_| self.change_waits().is_none())
+        else {
             return;
         };
         let result = commit_options(snapshot, active, OptionsCommit::Save);
@@ -257,7 +260,12 @@ impl Encounters {
         let commit = match press.id {
             FooterPress::Undo => {
                 if let Some(ticket) = press.ticket {
-                    self.undo_by_ticket(ticket, None);
+                    let made = self.made_rule.is_some();
+                    self.undo_by_ticket(ticket, Some((active, campaigns.modules())));
+                    if made && self.made_rule.is_none() {
+                        // The note left the campaign: the other pages read it again.
+                        super::note_identity_changed(ctx);
+                    }
                 }
                 return;
             }
@@ -265,13 +273,24 @@ impl Encounters {
             FooterPress::SaveWithoutMoving => OptionsCommit::WithoutMoving,
             _ => return,
         };
-        if !self.has_run()
-            && !self.draft_dirty()
+        if self.change_waits().is_none()
             && let Some(snapshot) = &self.snapshot
         {
             let result = commit_options(snapshot, active, commit);
             self.options_committed(ctx, active, campaigns.modules().to_vec(), result);
         }
+    }
+}
+
+/// Why the run settings cannot change now: an open encounter draft (its Save writes the same
+/// settings), or an open run (it reads them). The one answer every change of them asks.
+pub(super) fn settings_wait(run_open: bool, draft_open: bool) -> Option<&'static str> {
+    if draft_open {
+        Some("Save or discard the open encounter first.")
+    } else if run_open {
+        Some("Close the open run to save run settings.")
+    } else {
+        None
     }
 }
 
@@ -340,15 +359,12 @@ pub(super) fn run_row_of<'a>(
     if let Some(write) = repair {
         state = state.repairs(write);
     }
-    if run_open {
-        state = state.waits("Close the open run to save run settings.");
+    if let Some(wait) = settings_wait(run_open, draft_open) {
+        state = state.waits(wait);
     } else if folder_changed && left.is_err() {
         state = state.waits("Could not read saved runs. Check the old run folder before saving.");
     } else if choose_move {
         state = state.commits_elsewhere(CHOOSE_MOVE);
-    }
-    if draft_open {
-        state = state.waits("Save or discard the open encounter first.");
     }
     if changed {
         *discarded_options = None;

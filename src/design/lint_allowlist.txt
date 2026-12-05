@@ -40,7 +40,6 @@ src/content_ui/src/roster.rs ban-allow 1
 src/content_ui/src/session_notes.rs ban-allow 1
 src/content_workspace.rs ban-allow 6
 src/encounter_run/view.rs ban-allow 1
-src/encounter_settings.rs ban-allow 1
 src/encounters.rs ban-allow 4
 src/encounters/groups.rs ban-allow 1
 src/gui/harness.rs ban-allow 2

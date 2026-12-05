@@ -495,33 +495,96 @@ Trackers for this campaign. Renown is an example: rename it, change its actions 
     )
 }
 
-/// Make a house rule note at the campaign folder's top, `House rules.md` or the first
-/// `House rules N.md` that is free. The write never replaces a file: one that appears between
-/// the check and the write refuses it. Its entry, as written.
-pub fn make_house_rule_note(campaign: &Campaign) -> Result<Entry, String> {
-    let id = crate::hermetic::new_uuid();
-    for n in 1..=99 {
-        let name = if n == 1 {
-            HOUSE_RULE_NOTE.to_owned()
-        } else {
-            format!("{HOUSE_RULE_NOTE} {n}")
-        };
-        let relative = format!("{name}.md");
-        if note_path(&campaign.path, &relative)?.exists() {
-            continue;
-        }
-        #[allow(
-            clippy::disallowed_methods,
-            reason = "the first file of a new house rule note: no text draft can hold it yet"
-        )]
-        return crate::library::write_note(
-            &campaign.path,
-            &relative,
-            None,
-            &house_rule_note_text(id, &name),
-        );
+/// A house rule note that `make_house_rule_note` made and put in play: what its Undo takes
+/// back, by these exact bytes.
+#[derive(Clone, Debug)]
+pub struct MadeRule {
+    pub entry: Entry,
+    note: PathBuf,
+    note_text: String,
+    manifest: PathBuf,
+    /// `Campaign.md`'s bytes before, as read (none when there was no file).
+    manifest_before: Option<String>,
+    manifest_after: String,
+}
+
+impl MadeRule {
+    /// The note's file name at the campaign folder's top: `House rules.md`.
+    pub fn file_name(&self) -> String {
+        format!("{}.md", self.entry.name)
     }
-    Err("Splat could not find a free name for a house rule note. Rename one of the House rules notes, then try again.".to_owned())
+}
+
+/// Make a house rule note at the campaign folder's top, `House rules.md` or the first
+/// `House rules N.md` that is free, and put it in play: one write of the new file and of
+/// `splat_in_play` in `Campaign.md`, and nothing else. The write never replaces a file, and
+/// refuses when `Campaign.md` changed since it was read.
+pub fn make_house_rule_note(campaign: &Campaign) -> Result<MadeRule, String> {
+    let id = crate::hermetic::new_uuid();
+    let Some((name, note)) = (1..=99)
+        .map(|n| {
+            if n == 1 {
+                HOUSE_RULE_NOTE.to_owned()
+            } else {
+                format!("{HOUSE_RULE_NOTE} {n}")
+            }
+        })
+        .map(|name| {
+            let path = note_path(&campaign.path, &format!("{name}.md"));
+            (name, path)
+        })
+        .find(|(_, path)| path.as_ref().map_or(true, |path| !path.exists()))
+    else {
+        return Err("Splat could not find a free name for a house rule note. Rename one of the House rules notes, then try again.".to_owned());
+    };
+    let note = note?;
+    let note_text = house_rule_note_text(id, &name);
+    let document = CampaignDocument::load(campaign)?;
+    let entry = Entry::parse(&document.path, &document.text)?;
+    let mut in_play = splat_campaign::trackers::read_in_play(entry.fields.get("splat_in_play"))?;
+    in_play.push(id);
+    let in_play = serde_yaml_ng::to_value(
+        in_play
+            .iter()
+            .map(|id| serde_json::json!({ "id": id }))
+            .collect::<Vec<_>>(),
+    )
+    .map_err(|e| e.to_string())?;
+    let manifest_after =
+        splat::content::formats::patch_model(&document.text, &[("splat_in_play", Some(in_play))])?;
+    let manifest = note_path(&campaign.path, &document.path)?;
+    crate::file_batch::apply(&[
+        crate::file_batch::Change::text(note.clone(), None, Some(&note_text)),
+        crate::file_batch::Change::text(
+            manifest.clone(),
+            document.baseline.as_deref(),
+            Some(&manifest_after),
+        ),
+    ])
+    .done()?;
+    Ok(MadeRule {
+        entry: Entry::parse(&format!("{name}.md"), &note_text)?,
+        note,
+        note_text,
+        manifest,
+        manifest_before: document.baseline,
+        manifest_after,
+    })
+}
+
+/// The Undo of `make_house_rule_note`: the new note goes and `Campaign.md` gets its bytes back,
+/// both only while they hold the bytes Splat wrote; else nothing changes, and it says why.
+pub fn undo_made_rule(made: &MadeRule) -> Result<(), String> {
+    crate::file_batch::apply(&[
+        crate::file_batch::Change::text(made.note.clone(), Some(&made.note_text), None),
+        crate::file_batch::Change::text(
+            made.manifest.clone(),
+            Some(&made.manifest_after),
+            made.manifest_before.as_deref(),
+        ),
+    ])
+    .done()
+    .map(|_| ())
 }
 
 /// The house rule notes a campaign can put in play: its own notes, and its packages' entries.

@@ -1455,12 +1455,6 @@ impl Library {
     pub fn edit_copy(&mut self, entry: Entry) {
         self.pending_edit = Some(entry);
     }
-    /// A note another page just wrote (`Make a house rule note`) opens in the editor, once the
-    /// Library read its folder again.
-    pub fn open_new_note(&mut self, entry: Entry) {
-        self.stale = true;
-        self.pending_edit = Some(entry);
-    }
     /// Open a file for repair; with a missing link's reference and words, at that link.
     /// The repair guidance has one owner, its entry. When no load and no pending repair is in
     /// progress and the selected entry is not the owner, the guidance ends, however the

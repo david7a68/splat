@@ -1688,9 +1688,12 @@ min of 0.`), which an edit in Obsidian can force and Splat never changes. With n
 (`empty_state`, the bell): `No house rules in play`, `Turn one on to see its trackers here.` and one bordered button
 (`Action::secondary`) that `trackers::view::house_rule_step` chooses, the one function for both places: with house
 rule notes, `Campaign → Rules and runs`, which shows that tab; with none, `Make a house rule note`, which writes
-`House rules.md` (or the first free `House rules N.md`) at the campaign's top with an invented example tracker, puts it
-in play, saves Rules and runs, and opens the note in the Library's editor. It waits while Rules and runs or an
-encounter draft has unsaved changes. The rail then says nothing about trackers. In Campaign → Rules and runs, **House
+`House rules.md` (or the first free `House rules N.md`) at the campaign's top with an invented example tracker and puts it
+in play: one write of the new note and of `splat_in_play` in `Campaign.md`, and nothing else. It then shows Rules and
+runs, whose footer says `Made House rules and put it in play.` with the note's file and `Undo add house rule note`; the
+Undo puts back both files' bytes, or refuses when one changed. The result ends at its Undo, at the next made note and
+at another campaign. It waits while Rules and runs has unsaved changes, and for the same reasons as Save (an open
+encounter draft, an open run): one function (`settings_wait`) answers both. The rail then says nothing about trackers. In Campaign → Rules and runs, **House
 rules in play** has a switch for each house rule note, and its help line says `Trackers (Ctrl+T) shows the trackers of
 each note in play.` A campaign with no house rule note shows `Make a house rule note` there in its place.
 A tracker's value is a quiet button (`Set value: <name>`): Enter, Space or a press puts a number field in its place;

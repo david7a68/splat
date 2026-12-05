@@ -76,8 +76,9 @@ that journey. If a result links an encounter, you can add it to the plan.
 ## Set up a house rule and its trackers
 
 1. Open **Trackers** (Ctrl+T). With no house rule note, select **Make a house
-   rule note**. Splat writes `House rules.md` with an example tracker, puts it
-   in play and opens it. Change the example to your own trackers.
+   rule note**. Splat writes `House rules.md` with an example tracker and puts
+   it in play. Rules and runs shows the result, with **Undo** and the note's
+   file. Open the note and change the example to your own trackers.
 2. Or write the note yourself: a `rule` note with
    `implementation: splat:house_rules`, its trackers in a
    `splat:yaml path=splat_members` block. In **Campaign → Rules and runs**,

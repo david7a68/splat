@@ -211,7 +211,17 @@ fn no_note_in_play_routes_to_the_rules() {
         shell.bounds(&make_in_rules).is_some(),
         "Rules and runs offers the same step"
     );
-    // The press makes the note with its example tracker, puts it in play, and opens it.
+    // The press makes the note with its example tracker and puts it in play, and writes
+    // nothing else: the initiative choice and its rule file keep their bytes. Rules and runs
+    // shows the result with its Undo.
+    let root = shell.read(|root| root.app.campaigns.active_campaign().unwrap().path);
+    let initiative = root.join("Rules/Encounter Initiative.md");
+    let read = |path: &std::path::Path| fs::read(path).ok();
+    let (initiative_before, manifest_before) = (read(&initiative), read(&root.join("Campaign.md")));
+    let grouping = |shell: &mut Shell| {
+        shell.read(|root| root.app.encounters.run_form().map(|form| form.grouping))
+    };
+    let grouping_before = grouping(&mut shell);
     shell.click(MAKE_HOUSE_RULE);
     shell.settle();
     shell.settle();
@@ -219,16 +229,27 @@ fn no_note_in_play_routes_to_the_rules() {
         shell.read(|root| root.app.trackers.in_play()),
         "the new note is in play"
     );
-    assert_eq!(shell.read(|root| root.app.page), crate::Page::Library);
-    crate::gui::pages::library::tests::loaded(&mut shell);
-    let root = shell.read(|root| root.app.campaigns.active_campaign().unwrap().path);
+    assert_eq!(shell.read(|root| root.app.page), crate::Page::Campaign);
+    assert!(shell.read(|root| root.app.campaign_tab() == crate::CampaignTab::RunSettings));
+    assert_eq!(
+        read(&initiative),
+        initiative_before,
+        "the initiative rule file keeps its bytes"
+    );
+    assert_eq!(
+        grouping(&mut shell),
+        grouping_before,
+        "the initiative choice stays"
+    );
+    assert!(
+        shell
+            .bounds("Made House rules and put it in play.")
+            .is_some()
+            && shell.bounds("Undo add house rule note").is_some(),
+        "Rules and runs shows the result with its Undo"
+    );
     let note = fs::read_to_string(root.join("House rules.md")).unwrap();
     assert!(note.contains("implementation: splat:house_rules") && note.contains("Renown"));
-    assert_eq!(
-        shell.read(|root| root.app.library.draft_text().to_owned()),
-        note,
-        "the new note is open in the Library's editor"
-    );
     let entry = splat::content::Entry::parse("House rules.md", &note).unwrap();
     let checked = splat::content::validate(std::slice::from_ref(&entry));
     assert!(
@@ -246,6 +267,26 @@ fn no_note_in_play_routes_to_the_rules() {
         "Trackers shows the example tracker"
     );
     capture(&mut shell, "trackers__00b-made-a-house-rule__1200x800");
+    // Its Undo takes back both writes, to the bytes: the note goes, and `Campaign.md` is as it
+    // was.
+    shell.click("Undo add house rule note");
+    shell.settle();
+    assert!(
+        !root.join("House rules.md").exists(),
+        "Undo removes the note"
+    );
+    assert_eq!(
+        read(&root.join("Campaign.md")),
+        manifest_before,
+        "Undo puts back the campaign's bytes"
+    );
+    assert_eq!(read(&initiative), initiative_before);
+    assert!(!shell.read(|root| root.app.trackers.in_play()));
+    // Made again, for the route below.
+    shell.click(&make_in_rules);
+    shell.settle();
+    shell.settle();
+    assert!(shell.read(|root| root.app.trackers.in_play()));
     // Switched off, the note is there to turn on: the next step is the route.
     shell.update(|root, _, cx| root.show_page(crate::Page::Campaign, cx));
     shell.update(|root, _, _| root.app.set_campaign_tab(crate::CampaignTab::RunSettings));
