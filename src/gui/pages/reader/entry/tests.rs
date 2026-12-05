@@ -548,7 +548,7 @@ fn an_entry_link_finds_its_entry_by_id_and_file() {
         dndbeyond_campaign_name: None,
     };
     for name in ["Amber Gate", "Cinder Well"] {
-        crate::world::create_entry(&campaign, name, "location").unwrap();
+        crate::world::create_entry(&campaign, name, &crate::world::WorldType::LOCATION).unwrap();
     }
     let drawn = ContentIndex::load(&[], Some(&campaign)).unwrap();
     let named = |index: &ContentIndex, name: &str| {

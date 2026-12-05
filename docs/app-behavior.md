@@ -18,7 +18,9 @@ This reference describes how Splat behaves across pages. The
   on Encounters. With no campaign, each page that needs one says what it is
   for and offers **Add campaign** (or **Choose a campaign**) and **Open the
   Library**.
-- **Lookup** (Ctrl+K) opens beside any page. It keeps up to five results above
+- **Lookup** (Ctrl+K) opens beside any page. While it is open and the keyboard
+  is outside it, Ctrl+K gives it the keyboard with its search selected; from
+  inside it, Ctrl+K closes it. It keeps up to five results above
   the reader and marks the open one. **Show all** opens the full list in place.
   While the keyboard is in Lookup, Alt+Left and Alt+Right, or the mouse Back
   and Forward buttons over it, go back and forward in Lookup.

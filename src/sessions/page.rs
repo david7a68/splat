@@ -973,7 +973,7 @@ fn keep_dropped(
 }
 
 fn processing_llm(settings: &ProcessingSettings) -> String {
-    let config = &settings.config;
+    let config = settings.in_use();
     if config.provider == processing::Provider::CodexCli {
         format!("Codex ({})", config.llm_model.trim())
     } else {
@@ -982,7 +982,7 @@ fn processing_llm(settings: &ProcessingSettings) -> String {
 }
 
 fn processing_destination(settings: &ProcessingSettings) -> String {
-    let config = &settings.config;
+    let config = settings.in_use();
     let llm = processing_llm(settings);
     format!(
         "Process sends the audio and the session and campaign names to {} for a transcript. Then the transcript, this session’s name, notes and events go to {llm} twice: once to clean them, and once to check that work against the raw words.",
@@ -3452,7 +3452,7 @@ impl Sessions {
             ctx,
             Request {
                 recording: recording.to_owned(),
-                config: settings.config.clone(),
+                config: settings.in_use().clone(),
                 context,
                 speech_hint: format!(
                     "A Dungeons & Dragons session at the table. {note}, in the campaign {}.",

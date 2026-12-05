@@ -177,7 +177,8 @@ folder before creating more files.
 1. Tell the table before you record.
 2. Select **Record** on the session. Select **Stop recording** to finish.
 3. In **Settings → Recording and processing**, choose the speech service
-   and the service for **Transcript and summary**.
+   and the service for **Transcript and summary**, then select **Save
+   settings** (Ctrl+S). Save each API key with its own **Save key**.
 4. On the recording's row, select **Process**. Check the service destination
    below the action or on hover before you send it.
 5. Review the generated text and suggested events. Use **Add** beside a

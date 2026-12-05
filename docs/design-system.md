@@ -159,9 +159,9 @@ by an accent line. Left and Right move its edge by `L`. Home restores its natura
 window again. The chosen width is saved after a drag or key press. Each handle has an accessible name and
 key help. At the table, the rail uses its natural width; a wider desk width stays saved.
 
-Lookup, Notes, Settings and the account line keep fixed places at the rail's bottom edge. The account line
-has a slot of two `Small` lines below Settings; a one-line status leaves the second line empty, so an account
-status that wraps never moves Lookup, Notes or Settings. Rail statuses (recording, processing, unsaved words,
+Lookup, Trackers (a view of Lookup; its word fills the row, so Ctrl+T is in its hint), Notes, Settings and the account line keep fixed places at the rail's
+bottom edge. The account line has a slot of two `Small` lines below Settings; a one-line status leaves the second
+line empty, so an account status that wraps never moves Lookup, Trackers, Notes or Settings. Rail statuses (recording, processing, unsaved words,
 sync) fill one slot that grows upward above Lookup, so a status that comes, goes or wraps never moves these
 targets. Tab order still follows reading order. The tracker status (F4) is one of them, and only while a
 house rule note is in play: a bell and `Due N` in the text colour while N notices are due, else `Trackers not
@@ -996,11 +996,12 @@ the primary Save; the others keep their drafts with a secondary Save. Unsaved,
 Saved and errors keep that left slot. When one cause blocks several controls, state it once at the cause: the
 save row, run strip or recording row. Other controls use its hover text and accessible description. The rail
 never repeats the sentence. Its campaign switcher keeps its height and a lock; the popup starts with the
-reason and disables campaign choices. The popup stays inside the navigation column, clear of its splitter; in a
-narrow column its choices wrap. Its last item is the command `Add campaign` (the same words as the page's
-Add campaign button: both open the same form); with no campaign it is the one item. It stays on one line with `S` on
-each side: it uses `Small`, the type of the switcher's own words, because the menu's Strong type does not fit the
-column. Package, encounter, group, repair, World edit and run-settings drafts keep their campaign-switch
+reason and disables campaign choices. The popup stays inside the navigation column, clear of its splitter. It
+lists the DM's campaigns first, the open one checked, then after a rule `No campaign` and the command `Add
+campaign` (the same words as the page's Add campaign button: both open the same form); with no campaign the
+command is the one item. Every row keeps one line with `S` on each side, in `Small`, the type of the
+switcher's own words: a long name is cut at its end and is whole on hover and in its accessible name
+(`Dropdown::one_line`), so twelve campaigns stay twelve rows in the narrowest column. Package, encounter, group, repair, World edit and run-settings drafts keep their campaign-switch
 reason after Unsaved and Discard in the save row. While Save is blocked, Discard is the one way out, so the reason
 says `Discard to switch campaign.`; while Save is open it says `Save or discard to switch campaign.` Reserve its height so the first edit moves no content. Run
 settings keep their full save actions on a second line at the right edge, so neither action is cut short.
@@ -1086,6 +1087,34 @@ words (Lookup: section and note text; Library: path, section or creature facts),
 sort by origin and then by name. Creature results keep names close to stats with an `S` gap between
 results. The CR column fits `CR 1/8` plus an `M` gap. Paths shorten before file actions wrap; hover keeps the
 full path.
+
+### How settings apply
+
+One rule for every setting, in Settings and on the Campaign page: a setting changes when the DM presses its
+form's Save, or Ctrl+S. Until then the form is a draft: its save row says `Unsaved`, `Discard` puts the saved
+settings back, the rail names the draft, and closing the window asks first. A form's save row is the kit's
+`SaveRow`, drawn from its one `DraftState`, so no form picks its own words, weight or Discard. The forms:
+Packages (`Save selections`), Rules and runs (`Save run settings`), the session folder (`Save folder`), a campaign's
+details (`Save details`) and Recording and processing (`Save settings`, the form's save row first under the tabs,
+so it stays in view). An API key is a small form of its own with `Save key`, and Connect is the account's.
+A setting that cannot wait for a Save says so beside it, in the words of `kit::APPLIES_AT_ONCE`: Touchpad's
+scrolling speed (the DM feels it while scrolling) and the D&D Beyond campaign link (an act on the campaign with its
+own result and Undo). A form whose setting saves elsewhere is not a fourth way: it is a bug.
+
+Each form is registered once, in `SettingsForm`: its save row's ids, its rail words, its page and tab, whether it
+holds changes, and its line in the close prompt. The rail, the close guard, the close prompt and its Keep editing all
+read that list, and `SaveRow` is built only for a registered form, so a form cannot have a save row and be missing
+from the rail or the close prompt, and Keep editing opens the tab that holds the draft. `Discard` of the Recording
+form keeps the whole draft in one result with Undo, until the form's next edit, Save or Discard, or a read of its
+file. Its view reads only the draft; the settings in use (`in_use`) are for recording and processing.
+
+The Recording form's file (`session-processing.json`) changes outside Splat too. Save writes only over the bytes
+Splat read, and keeps the fields Splat does not know. When the file changed: fields changed on one side merge, and
+Save writes them; a field the DM and the file both changed shows the file's words in the footer, with `Keep mine` and
+`Use the file’s words`, and Save waits for the choice. A file that does not parse stays, named, and Save waits until
+it reads again or the DM chooses `Replace it with these settings`. A gone file is named, and Save waits for
+`Make it again`. An API key goes only to the service it was saved for, and a `Save key` that cannot write the file
+changes nothing: the key in use stays, and the typed key waits for another try.
 
 ## Keeping a draft
 
@@ -2318,8 +2347,8 @@ name; full hover and accessible text includes name and state. It resumes in one 
 runs and `2 fights` open Encounters. An open run keeps Run and its round or Setup. Rail details never end on a
 separator; a short rail shows Ended or Paused with full state on hover. Every unsaved-draft status in the rail
 (`Encounter draft`, `Group draft`, `Creature draft`, `Run settings draft`, `Library draft`, `World draft`, `World repair
-draft`, `Campaign draft`) is a `status_link`, as `Unsaved NPC` is: it opens the page, and the Campaign tab, that holds the
-draft.
+draft`, `Campaign draft`, `Session folder draft`, `Campaign details draft`, `Recording settings draft`) is a `status_link`, as `Unsaved NPC` is: it opens the page, and the
+tab, that holds the draft.
 
 **Encounter difficulty** (F1) is passive words at the end of a line that exists: `Low`, `Moderate`, `High` or
 `Above High`, from `difficulty::Scale::weigh`, the one computation. It compares the XP of every creature against
@@ -4721,8 +4750,9 @@ summary key (OpenAI). Put them below key state at the left edge.
 ### Touchpad
 
 The Touchpad tab has one TOUCHPAD group. Scrolling speed is a segmented choice of 1×, 2×, 4×, 8× and 12×,
-default 4×, with Small help `Mouse wheels keep their speed.` Save it with the computer in ui-state.json, not
-with the campaign.
+default 4×, with Small help `Applies at once. Try it as you scroll. Mouse wheels keep their speed.`: the one
+setting that does not wait for a Save ([How settings apply](#how-settings-apply)). Save it with the computer in
+ui-state.json, not with the campaign.
 
 ## Icons
 

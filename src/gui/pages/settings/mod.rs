@@ -75,6 +75,21 @@ pub(crate) fn revealed(root: &mut SplatRoot, which: Reveal, element: AnyElement)
     )
 }
 
+/// Ctrl+S on Settings (`pages::save_key`): the shown tab's Save, exactly when its button can.
+pub(crate) fn save_key(root: &mut SplatRoot) {
+    match root.app.settings_tab {
+        crate::SettingsTab::Account => {
+            campaign_list::save_details_key(root);
+        }
+        crate::SettingsTab::Recording => {
+            if root.app.processing.settings_state().can_save() {
+                root.app.processing.save_settings();
+            }
+        }
+        crate::SettingsTab::Touchpad => {}
+    }
+}
+
 /// Once, when the root is built.
 pub(crate) fn init(_root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context<SplatRoot>) {}
 

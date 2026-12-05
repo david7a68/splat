@@ -609,6 +609,14 @@ fn text_editor(
         texts.writing(campaign_id, id);
     }
     let focus = host.jump(root).field(Field::Text, cx);
+    // An empty note at rest offers one clear way in: `Write` puts the keyboard in its text.
+    let write = (view.snapshot.words.trim().is_empty() && !handle.focused(window, cx)).then(|| {
+        let handle = handle.clone();
+        kit::Button::quiet(host.id(("world-write", id.as_u128() as u64)), "Write")
+            .density(theme::Density::Read)
+            .line_start()
+            .on_click(move |_, window, cx| handle.focus(window, cx))
+    });
     let (failed, missing) = match view.state {
         TextState::Conflict { draft, disk } => {
             return text_conflict(host, item, (draft, disk), cx);
@@ -691,6 +699,7 @@ fn text_editor(
         .gap(theme::S)
         .w_full()
         .children(warning)
+        .children(write)
         .child(
             div()
                 .w_full()
@@ -2071,8 +2080,8 @@ fn make_type(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let id = item.entry.id;
-    let other = host.reader(root).other_type().trim().to_lowercase();
-    let make = move |cx: &mut Context<SplatRoot>, kind: String| {
+    let other = crate::world::WorldType::from_words(host.reader(root).other_type());
+    let make = move |cx: &mut Context<SplatRoot>, kind: crate::world::WorldType| {
         on_item::<gpui::ClickEvent>(cx, host, id, move |page, item, _, campaign| {
             page.reader.make_type(campaign, item, &kind)
         })
@@ -2085,10 +2094,10 @@ fn make_type(
     .child(kit::button::line([
         kit::Button::quiet(host.id("world-make-npc"), "Make NPC")
             .density(theme::Density::Read)
-            .on_click(make(cx, "npc".to_owned())),
+            .on_click(make(cx, crate::world::WorldType::NPC)),
         kit::Button::quiet(host.id("world-make-location"), "Make location")
             .density(theme::Density::Read)
-            .on_click(make(cx, "location".to_owned())),
+            .on_click(make(cx, crate::world::WorldType::LOCATION)),
     ]))
     .child(
         div().max_w(theme::FORM_WIDTH).child(kit::field(
@@ -2105,12 +2114,15 @@ fn make_type(
             })),
         )),
     );
-    if !other.is_empty() {
+    if !other.as_str().is_empty() {
         section = section.child(
-            kit::Button::quiet(host.id("world-make-other"), format!("Make {other}"))
-                .density(theme::Density::Read)
-                .line_start()
-                .on_click(make(cx, other.clone())),
+            kit::Button::quiet(
+                host.id("world-make-other"),
+                format!("Make {}", other.as_str()),
+            )
+            .density(theme::Density::Read)
+            .line_start()
+            .on_click(make(cx, other.clone())),
         );
     }
     section = section.child(

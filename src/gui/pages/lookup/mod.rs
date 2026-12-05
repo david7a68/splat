@@ -33,6 +33,8 @@ pub struct State {
     /// The panel's keyboard place: a press in Lookup gives it the keyboard, so its keys
     /// (`init`) reach it, and Back by key and Ctrl+K know whether the keyboard is in Lookup.
     pub(crate) panel_focus: Option<FocusHandle>,
+    /// The result list's scroll, which follows the row an arrow key chose.
+    pub(super) results_scroll: gpui::UniformListScrollHandle,
     /// A pure memo of the result rows' fitted details (`panel::fitted_detail`): by a row's own
     /// words (its title, which takes its room's first part, and its detail), for the rows' room
     /// in whole pixels. A changed detail is a new key, so no row reads another's words; the
