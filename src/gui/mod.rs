@@ -365,7 +365,9 @@ impl SplatRoot {
             || app.world_page.has_generated()
             || app.lookup.generated_name().is_some()
             || app.any_unsaved_edits()
-            || app.campaign_content.dirty()
+            || crate::SettingsForm::ALL
+                .into_iter()
+                .any(|form| form.unsaved(app))
             || app.encounters.unsaved()
             || app.encounters.pending_sync()
             || app.party.unconfirmed()
@@ -935,7 +937,14 @@ impl SplatRoot {
             ))
             .child(kit::field(
                 "Scrolling speed",
-                Some("Mouse wheels keep their speed.".into()),
+                // The one setting that does not wait for a Save: the DM feels it while scrolling.
+                Some(
+                    format!(
+                        "{} Try it as you scroll. Mouse wheels keep their speed.",
+                        kit::APPLIES_AT_ONCE
+                    )
+                    .into(),
+                ),
                 None,
                 choice,
             ))
@@ -945,7 +954,7 @@ impl SplatRoot {
     /// The Campaign page: its header (`Campaign entries` opens the Library) and tabs are the
     /// shell's; each tab's body is the Campaigns page area's.
     fn campaign_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let context = (self.app.campaign_tab == CampaignTab::Packages)
+        let context = (self.app.campaign_tab() == CampaignTab::Packages)
             .then(|| self.app.campaign_content.context().into());
         let entries = kit::Button::quiet("campaign-entries", "Campaign entries")
             .icon(icons::DOCUMENT)
@@ -954,7 +963,7 @@ impl SplatRoot {
                 root.app.library.show_campaign_entries();
                 root.show_page(Page::Library, cx);
             }));
-        let tab = match self.app.campaign_tab {
+        let tab = match self.app.campaign_tab() {
             CampaignTab::Packages => 0,
             CampaignTab::RunSettings => 1,
             CampaignTab::Link => 2,
@@ -965,14 +974,14 @@ impl SplatRoot {
             tab,
         )
         .on_select(cx.listener(|root, index: &usize, _, cx| {
-            root.app.campaign_tab = match index {
+            root.app.set_campaign_tab(match index {
                 0 => CampaignTab::Packages,
                 1 => CampaignTab::RunSettings,
                 _ => CampaignTab::Link,
-            };
+            });
             cx.notify();
         }));
-        let body = match self.app.campaign_tab {
+        let body = match self.app.campaign_tab() {
             CampaignTab::Packages => pages::campaigns::render_packages(self, window, cx),
             CampaignTab::RunSettings => pages::campaigns::render_run_settings(self, window, cx),
             CampaignTab::Link => pages::campaigns::render_link(self, window, cx),
