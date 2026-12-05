@@ -291,7 +291,8 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Virtual list (`virtual_list`) | `uniform_column(id, &UniformListScrollHandle, count, cx.processor(\|root, range, window, cx\| Vec<row>))`, `measured_column(id, &ListState, \|at, window, cx\| AnyElement)` | A long list that builds only the rows in view, in a column that keeps its bar's lane. `uniform_column` when every row has one height (Library entries, Timeline events); `measured_column` when rows have their own heights (World's headings and notes; `splice` the `ListState` when the rows change). Keep the handle or state in the page's GPUI state |
 | Key list (`key_list`) | `Keys::new(count, page, \|root\| &mut root.pages.…list, \|root, row, window, cx\| …)`, `keys.field(search_field, cx)`, `keys.list(id, name, root, row_height, cx.processor(\|root, range, window, cx\| Vec<Row::listed()>), cx)`, `keys.active(root)`, `keys.act(root, row, window, cx)`; a page's list adds `.rows(id, position, commands)` (its rows' objects, and each row's `RowCommand::keyed(RowKey, words, act)` or `RowCommand::menu(words, act)`) and `.start_at(open_row)`, and draws with `keys.fill(…)` (it fills its column) or `keys.measured(id, name, root, &list_state, row, cx)` (rows of their own heights); the page keeps a `KeyList` in its GPUI state and calls `reset()` when the rows change | Every list of a page (World, Timeline, Party, the encounter creature search), and a long list with a search (an Add menu's names, Packages' needed entries). The design lint counts a page's pressed `Row` that is not `listed` (`list-row-by-hand`). One active row (the `selected` one) and one Tab stop for the list. Up, Down, Page Up and Page Down move the active row from the search and from the list; Home and End from the list. Enter acts on it from both, Space from the list; a press on a row does the same. `keys.field` gives the search the list's keys only while no input method composes, and lets every other key reach the field. The active row comes into view. Tab leaves the list. Its rows are `Row::listed()`, which take no focus of their own. With `.rows`, the active row belongs to its object: when the rows change it follows the object, and goes when the object went; a row with no object (a heading) is no stop. The row keys are one table (`ROW_KEYS`): F2 renames, Ctrl+C copies a `[[link]]`, Delete removes (with its Undo or its question), each where the row has that command. Shift+F10 or the Menu key (from the list, or from its search on the active row) and a right-click open one menu under the row, with the row's commands and their keys; a row with no commands opens none. Ctrl+click or a middle click opens the row's object beside, in Lookup, where it has that command. While the list has the keyboard, the active row has the focus ring inside its edge and the list has none |
 | Key table (`key_table`) | `const KEYS: &[KeyRow<Action>] = &[KeyRow { action, chords: &[Chord::Plain("n")], words }, …]`; `key_table::find(KEYS, key, modifiers, ctrl)` in the page's key listener; `key_table::panel(KEYS)` in its Keys panel | A page's keys as one table: each row an action, its chords (`Plain`, `Shift`, `Ctrl`, `Digit`, `CtrlDigit`, or a listed-only `Click`) and its words. The dispatch and the Keys panel read the same rows, so a key cannot exist without its row. The run page is its first user (`run/keys.rs`) |
-| Panes (`panes`) | `Pane::new(id).header(..).footer(element).fixed().flush().scroll(&ScrollHandle).child(..)`, `Columns::new(id).column(width, min..max, pane).saved(key).rest(pane)` | Task columns with splitters; messages in the footer. `.saved(key)` keeps the DM's width after a restart (`library_entries`, `world_list_panel`, …). A saved column is the harness target `column <key>`. See [Panes and footers](#panes-and-footers) |
+| Panes (`panes`) | `Pane::new(id).header(..).footer(element).fixed().flush().scope(&UndoScope).scroll(&ScrollHandle).child(..)`, `Columns::new(id).column(width, min..max, pane).saved(key).rest(pane)` | Task columns with splitters; messages in the footer. `.saved(key)` keeps the DM's width after a restart (`library_entries`, `world_list_panel`, …). A saved column is the harness target `column <key>`. See [Panes and footers](#panes-and-footers) |
+| Undo (`undo_key`) | `UndoScope::new(id)`, `scope.surface(element)`, `scope.surface_in(element, "Context")`, `scope.surface_claimed(element, "Context", claims)`; `Undo::new(&scope, order, Button::quiet(id, words), press).blocked(Option<reason>).fixed_width()` | The one Undo control: the Undo icon, its press by click, Enter or Space, and by Ctrl+Z where the keyboard shares its scope, with `Ctrl+Z` after its words while the key presses it. A kept result's Undo comes from `kit::messages`, which makes one. See [Messages and results](#messages-and-results) (Ctrl+Z) |
 | Edge column (`edge`) | `EdgeColumn::new(key, Side, natural, min..=max).page_keeps(px).name(words)`, `.width(room, cx)`, `.render(room, content, window, cx)`; `edge::column_width(key, cx)`, `set_column_width` | A side column with a splitter on its inner edge: the rail, the side panel, the run's panel, the package list on Campaign → Packages, the Timeline's open event (`timeline_detail_panel`), the note beside the plan (`session_note_frame`). See [Columns and side panels](#columns-and-side-panels) |
 | Layer (`layer`) | `layer::attach(container, &id, match_width, \|widest, tallest\| element)`, `layer::room_start(lane)` / `room_end()` | Where a raised layer opens (menus, drop-downs and popovers use it). A part that owns a room other than `Pane` and `EdgeColumn` wraps its children in `room_start`/`room_end` |
 | Markdown (`markdown`) | `markdown(id, source)` / `Markdown::new(id, source)` | Every Markdown document. See [Reader parts](#reader-parts) |
@@ -797,6 +798,26 @@ object. The only Undo of its verb in its footer (ruling M9, `UndoStep::alone`) s
 wherever it fits, and else gives up its whole object. An Undo with no object (`UndoStep::verb`) is counted
 for each file. A result whose object comes first (`“…” ticked in Horn Rings.`) is
 `Done::new(Verb::Tick, …).object_first().within(name)`.
+
+**Ctrl+Z.** Ctrl+Z presses an Undo only when the control that has the keyboard and the Undo share one
+explicit scope (`kit::UndoScope`): no shared scope, no act. A focus surface (a pane, a column, a tile's box, a
+side panel, the run strip, a form) takes part only through `UndoScope::surface` (or `kit::Pane::scope`), and
+an Undo only as a `kit::Undo`, which takes its scope when it is made; `kit::messages` takes the scope of its
+lines the same way, so a result drawn away from its surface (a DM screen tile's result in the shared footer)
+keeps its surface's scope. Nothing is derived from the nearest pane or the page. The key presses the
+newest Undo of the keyboard's scope, as a press on it does: the same press, so the same refusal and its
+reason when a file changed since. Where the keyboard is: a control inside a surface, that surface's scope
+(the innermost); the page itself (no control has it), the innermost surface that the last press
+on the page landed in (a press on a menu or a dialog does not count); else none. A text field, a note editor
+or an open find bar keeps Ctrl+Z for its own edits; an open menu, dialog or other layer takes none; the Run
+page claims the key while the run runs (`UndoScope::surface_claimed`): the run's one Undo, and no other
+there. A held key acts once until it comes up, and a key for a page or modal state that the last frame did
+not draw acts on nothing. An Undo out of view (scrolled away) is never pressed, and a waiting Undo takes the
+key and does nothing, as its button does. The Undo the key presses shows `Ctrl+Z` after its words, by its
+button's element id, so two views of one result never both show it; a measured Undo (the run's header) keeps
+its width and shows its own `U`. Every Undo is a `kit::Undo` or a kept line drawn by `kit::messages`: the
+Undo icon anywhere else is the design lint's `undo-by-hand`. Ctrl+Shift+Z does nothing here: no Undo leaves
+a Redo.
 
 **Choices and locks.** Choices follow `L` after the Undo on its line when all fit, else on the lines under
 it from the words. A `Choice` is bordered, a `Primary` filled, a `Lose` red with exactly `L` before it, a
@@ -2643,7 +2664,10 @@ starts with this choice. You can change it there for one roll. Groups that arriv
 ### Roster and setup
 
 The roster is the screen. Fixed columns hold initiative, side mark, name, AC, temporary HP, HP and bar, then
-Bloodied, 0 HP and sync state. A lone sync state sits beside HP; a second state uses line two. Sheet loading
+Bloodied, 0 HP and sync state. While several rows are targets, a target row's ½ mark (a check, or `½` once it saved)
+takes the side mark's and the picture's slot (`roster::half_mark`), so it covers neither the initiative nor the name
+at any width. While it shows, that row's side mark and picture do not; the name, the side in the row's hover and
+the colours stay. A lone sync state sits beside HP; a second state uses line two. Sheet loading
 says Reading sheet…. When every linked row has sync off by the DM, header line two says Sync off for the party and the rows omit it. When linked rows differ, disabled rows retain Sync off and its icon. Sync that restarts by itself never says Sync off. Unlinked creatures have no sync word. Header and row conflict words are underlined review links. The sheet colours only its connection
 icon and Connected; sheet and HP facts use muted Small.
 
@@ -2693,8 +2717,14 @@ totals or tie rulings, and the ready line
 names who goes first. Setup names its Undo action. Unread-row warnings sit below the setup header, in the notice place.
 Each setup row that came from an unread line marks it first on its detail line, in the warning tone: `⚠ Line 20 not
 read`. Their file actions follow on the same line when they fit. Begin combat says `Fix the unread row first.` below its blocked button; the
-row menu opens Correct. A setup row's menu says what each choice does: `Correct…` and `Change NPC and roll mode`
-(`Hide NPC and roll mode` while they show). Unread-row notices use compact message type and the unused ready-line space
+row menu opens Correct. A setup row's menu says what each choice does: `Correct…`, `Heal…` and `Change NPC and roll
+mode` (`Hide NPC and roll mode` while they show). `Heal…` opens Correct with the keyboard in its `Heal` field: in
+setup only, Correct HP has `Heal`, an amount and a `Heal` button, for a heal before combat (a short rest). Enter or the
+button heals by the run's one heal step (`Run::heal_in_setup`), up to the maximum, as one Undo step. One check
+(`Run::setup_heal`) decides for both: it reads the words with Amount's reader as a heal, so words it cannot read
+(`1.5`), a number that is not above 0, or a row at full HP heal nothing, the button says why, and Enter puts the reason
+in the footer. The field keeps the words as typed. The amount belongs to its row, by its key. Shift+F10 or Menu
+opens the keyboard's row's Setup menu, as it opens the row menu in combat. Unread-row notices use compact message type and the unused ready-line space
 so the roster keeps its height. Overflow uses the live list's band and counts hidden missing initiatives and ties.
 
 A made-up creature shows current and maximum HP and typed initiative as a total, without printed values, in the
@@ -2801,8 +2831,17 @@ Conditions tab's field says `Other effect, such as Bless 10 rounds`. With severa
 with keys only, keyed by its participant, so the row keeps its height: Enter adds and Escape clears, and both put focus in Amount; another selection or Next turn closes it, and its
 words wait for that row. `E` opens that field, or the Conditions tab's `Other effect…` field with focus when
 `Effect` has no room. Both fields read one rule: `10 rounds`; `1 minute`, as 10 rounds; `on its turn`; `3 uses`;
-`recharge 6`, `recharge 5–6` or `recharge 5-6` at the end. Anything else stays words. An official condition's
-name with a time is that condition with a count, and words already on the row change their time.
+`recharge 6`, `recharge 5–6` or `recharge 5-6` at the end; after the time, the turn that moves it: `, start of
+turn`, `, end of Mara’s turn` (`until the` and `next` may stand in it; with no time it covers one turn); and
+`at 20`, a reminder when the turn passes that initiative count. Anything else stays words. An official condition's
+name with a time is that condition with a count, and words already on the row change their time. An effect's life
+is one state machine (`effect::Time` its states, `Effect::step` its one move function): its `Clock` says whose
+turn and which edge moves it. With none, rounds go down at the end of the bearer's turn and nothing else moves
+by itself; a clocked count of uses comes all back, and a clocked spent recharge rolls, its words in the turn's
+Log line. A creature's stat block gives its counters when it joins (`effect::from_stat_block`): legendary
+actions and each `(Recharge X–Y)` on a start-of-its-turn clock, each `(N/Day)` with none. Conditions lists an
+effect's clock after its words, `Hold Person 9 · goes down at the end of Mara’s turn`, and the clock's
+turn reminds of it, `Ogre: Hold Person 9`.
 
 A row's effects never add a line or change its height: the row has the lines and the height of the same row
 with each time taken away, where each effect is its plain words and an official condition with a time is that
@@ -2818,22 +2857,40 @@ after it move only at `last round` and `time is up`, when the DM must look. Its 
 round`, `Bless · time is up` (the `result.warning` icon, words in `text`), `Legendary actions 2 of 3`, `Fire
 Breath ready`, `Fire Breath spent ⚄`. An official condition's name opens its rule; the count is its own
 target of at least `XL`: a running count or words shown on each turn open Conditions, `time is up` removes,
-uses spend one (at none, give all back), a ready recharge is marked spent and a spent one rolls 1d6: its die
+uses spend one (at none it stays at 0 and opens the row's menu, where `Refill` gives the uses back), a ready
+recharge is marked spent and a spent one rolls 1d6: its die
 shows in the dice total's place, named `Rolled 2 for Cinder Drake: Fire Breath`, and the run's footer and the
 total's hover say `Rolled 2 for Cinder Drake: Fire Breath still spent.` until the DM's next act: any step, roll or
-Undo. The row's
+Undo. The row's menu (Shift+F10) has the same moves under `Counters`: `Spend one use of Legendary actions (2 of 3
+left)`, `Refill Legendary actions`, `Mark Fire Breath spent`, `Roll the recharge of Fire Breath` and `Mark Fire Breath
+ready`, each the same command as the press. A press on a counter or a concentration DC acts on its own row and
+changes no selection, target, ½ mark or Amount. The row's
 hover and accessible name hold every whole word. After damage to a row marked Conc, `Conc save DC 12` ends
 its second line while that row's save is due, only in the room that the effects leave; else only in the hover and the
 accessible name. The save is the row's, in the run's state (`State::conc_checks`): it ends when the DM records it
-from the row's menu (`Save made`, or `Save failed: concentration ends`), when the row's concentration ends, or when
+from the row's menu (`Roll the save (+3)` when the stat block gives a Constitution save, then `Save made`, or `Save
+failed: concentration ends`), or by a press on the DC, which rolls that save (or, with no bonus, opens the row's
+menu), when the row's concentration ends, or when
 new damage replaces it with a new DC. Another row's step never ends it, and Undo puts it back. Right after the row's own `Conc` mark it says `save DC 12` (`✧ Conc · save DC 12`); the hover and
 the accessible name keep `Conc save DC 12`. R27 (amended): where the DC gives way and a roll's result follows the mark, the mark reads
 `✧ Conc save due`, never a bare `Conc` and never `Conc save` before a result word (`Conc Saved` reads as a save that
 passed); where `due` would not keep the row's place, the row shows its DC and the result takes its own line. The roll's
 result is its own block after the row's laid-out line, so the mark keeps its place in the line. In Conditions an official condition's count is on its tick, `✓ Frightened 10`, while the
 grid fits its room; else it is listed under Other effects, which lists other words with their whole words. The
-tab's help says `No HP, AC or roll changes by itself. A time you type counts down at the end of that creature’s turn: Bless 10 rounds goes from 10 to 9.` An
+tab's help says `No HP, AC or roll changes by itself. A time you type counts down at the end of that creature’s turn: Bless 10 rounds goes from 10 to 9. Add “, start of turn” or “, end of Mara’s turn” to count on another turn, or type “Lair action at 20” for a reminder at that count.` An
 ended run shows them as words, and a click does nothing.
+
+Rolled damage of a type keeps its parts by type with its result (an attack's badge, an armed save's damage), and
+a target row whose defences name that type ends its roll words with them and the damage after them, `· Resists
+fire: 6` (`Run::defence`, from `creature_filter::defences`, the one reader the filters use too; immune is 0,
+resistance halves, vulnerability doubles, on the target's own share of a save). It ends with the result it reads.
+For the only target, the row's menu offers `Use 6 in Amount`; the DM decides. A defence with words that limit it
+(`Piercing damage from magic weapons`; in a group such as `Bludgeoning, Piercing, and Slashing from nonmagical
+attacks` the last words limit each piece) says them and both numbers, `· Resists piercing from magic weapons: 10 or
+20`, and the menu offers `Use 10 in Amount: it holds` and `Use 20 in Amount: it does not`, never one number as fact.
+The Log tab's `Copy log` (quiet, `line_start`) copies the run's name and its whole Log, oldest first, as plain text,
+made at the press; `Log copied.` stands beside it while the Log is the one it copied: the run's next step, Undo or
+any new line, such as a dock roll's, ends it.
 
 The notice line has a third part after the state notice and the sheet summary: the current turn's reminders,
 from effects with a time, `Tone::Info` icon `PIN` and `text` words. They show whole in the room that the state
@@ -3003,7 +3060,18 @@ who are present against every present creature and the group. R1: it never gives
 then its XP number do (`difficulty::Line::fight_after`), and it never widens the group block or adds a line. The drag
 handle's accessible description says the group's totals, `Adds 400 XP. Fight after: Moderate.`, and its hover adds the
 budget line.
-Dragging outlines the roster in accent. Added groups retain Add and name their joining round. Setup additions
+Dragging outlines the roster in accent. A group whose Add waits (`add_waits`) does not drag and shows no grab
+cursor; its drag handle is muted, and its hover and accessible name (`aria_label`) say why (`Lost Patrol cannot
+join now …`).
+Add, a drop and Enter in the total go through one step (`add_group_from_panel`), which refuses a waiting group with
+the same reason in the footer. Above the groups, `Party not in the fight` lists each party member
+(`members::source`) who is not present: one not in the run has Initiative and Add (blank rolls that player's own
+initiative, never a side's total), and joins on the party side with the HP the session carries
+(`Participant::carry_over`), by one step (`Run::member_joins`); one in the run as absent has `Mark present`. The
+fight's one rule (`unfit_for_combat`) refuses an arrival with no valid HP. Each arrival step (a group, a creature
+added by hand, a late member, a tie's move) records what it was (`Run::arrival_steps`), and the footer's result
+and its Move read that, never the log's words. A late member's sheet reaches only the Undo steps that hold them.
+Added groups retain Add and name their joining round. Setup additions
 say Added in setup. A status that cannot fit the member slot whole takes a full-width line above the members
 and controls, and wraps there at its spaces, never inside a word. Every row keeps the shape of the widest join status
 it can show (`Added in round NN`, or its own longer status), so a join puts `Added in round N` on the members' line and

@@ -64,8 +64,10 @@ pub(super) fn render(
         .campaign_content
         .footer_lines(&root.app.campaigns, &active, &|path| open.contains(path));
     let footer_active = active.clone();
+    let scope = kit::UndoScope::new("campaign-content");
     let footer = kit::messages::lines(
         "campaign-content-footer",
+        &scope,
         lines,
         settings::on_press(cx, move |root, press, cx| {
             let crate::gui::SplatRoot { app, ctx, .. } = root;
@@ -154,7 +156,10 @@ pub(super) fn render(
                 .child(lists(root, &active, window, cx));
         }
     }
-    let mut pane = Pane::new("campaign-content").flush().child(column);
+    let mut pane = Pane::new("campaign-content")
+        .flush()
+        .scope(&scope)
+        .child(column);
     for line in footer {
         pane = pane.footer(line);
     }
