@@ -455,6 +455,75 @@ fn chosen_inspiration(
     rules.iter().any(|rule| rule.id == id).then_some(id)
 }
 
+/// The name of a house rule note that Splat makes (`make_house_rule_note`); a second one is
+/// `House rules 2`, and so on.
+pub const HOUSE_RULE_NOTE: &str = "House rules";
+
+/// A new house rule note's text: its fields, a line that says what it is for, and one example
+/// tracker with two quick actions, which the DM renames or replaces.
+pub fn house_rule_note_text(id: Uuid, name: &str) -> String {
+    format!(
+        "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: rule\nsplat_name: {name}\n---\n\n\
+# {name}\n\n\
+Trackers for this campaign. Renown is an example: rename it, change its actions or add more.\n\n\
+> [!note]- Splat data (edit in Splat)\n\
+> <!-- splat:yaml path=splat_members -->\n\
+> \n\
+> ```yaml\n\
+> trackers:\n\
+>   renown:\n\
+>     name: Renown\n\
+>     start: 0\n\
+>     min: 0\n\
+>     pin: true\n\
+>     quick:\n\
+>     - label: Good deed\n\
+>       add: 1\n\
+>     - label: Bad deed\n\
+>       add: -1\n\
+> ```\n\
+> \n\
+> <!-- splat:yaml path=splat_rule -->\n\
+> \n\
+> ```yaml\n\
+> mechanic: campaign:house_rules\n\
+> mode: augment\n\
+> implementation: {implementation}\n\
+> parameters: {{}}\n\
+> ```\n",
+        implementation = splat_campaign::trackers::IMPLEMENTATION,
+    )
+}
+
+/// Make a house rule note at the campaign folder's top, `House rules.md` or the first
+/// `House rules N.md` that is free. The write never replaces a file: one that appears between
+/// the check and the write refuses it. Its entry, as written.
+pub fn make_house_rule_note(campaign: &Campaign) -> Result<Entry, String> {
+    let id = crate::hermetic::new_uuid();
+    for n in 1..=99 {
+        let name = if n == 1 {
+            HOUSE_RULE_NOTE.to_owned()
+        } else {
+            format!("{HOUSE_RULE_NOTE} {n}")
+        };
+        let relative = format!("{name}.md");
+        if note_path(&campaign.path, &relative)?.exists() {
+            continue;
+        }
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "the first file of a new house rule note: no text draft can hold it yet"
+        )]
+        return crate::library::write_note(
+            &campaign.path,
+            &relative,
+            None,
+            &house_rule_note_text(id, &name),
+        );
+    }
+    Err("Splat could not find a free name for a house rule note. Rename one of the House rules notes, then try again.".to_owned())
+}
+
 /// The house rule notes a campaign can put in play: its own notes, and its packages' entries.
 fn house_rule_notes(
     campaign: &Campaign,

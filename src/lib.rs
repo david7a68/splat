@@ -912,6 +912,31 @@ impl Splat {
         }
     }
 
+    /// `Make a house rule note`: the note is made and put in play (`Encounters`), and opens in
+    /// the Library's editor once the Library read it again (`Library::open_new_note`). Why it
+    /// failed shows in Rules and runs, whose footer holds the settings' errors.
+    fn make_house_rule_note(&mut self, ctx: &StateContext) {
+        let Some(campaign) = self.campaigns.active_campaign() else {
+            return;
+        };
+        match self
+            .encounters
+            .make_house_rule_note(ctx, &campaign, &self.campaigns)
+        {
+            Ok(note) => {
+                self.lookup.refresh();
+                self.lookup.files_changed = true;
+                self.library.open_new_note(note);
+                self.page = Page::Library;
+            }
+            Err(error) => {
+                self.encounters.say_settings_error(error);
+                self.page = Page::Campaign;
+                self.campaign_tab = CampaignTab::RunSettings;
+            }
+        }
+    }
+
     /// A fight that nobody planned, from a reader's `Start fight`: it starts, or Encounters says
     /// why it cannot, as a planned fight's `Start fight` does.
     fn start_fight_with(&mut self, fight: &world::StartFight) {
@@ -1382,6 +1407,9 @@ impl Splat {
         if std::mem::take(&mut self.trackers.wants_rules) {
             self.page = Page::Campaign;
             self.campaign_tab = CampaignTab::RunSettings;
+        }
+        if std::mem::take(&mut self.trackers.wants_house_rule_note) {
+            self.make_house_rule_note(ctx);
         }
         if std::mem::take(&mut self.encounters.wants_run_folder) {
             self.page = Page::Campaign;

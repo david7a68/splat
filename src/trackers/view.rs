@@ -174,6 +174,44 @@ fn change_keys(notice: &super::Notice, mark: Says<'_>) -> Vec<ChangeKey> {
 /// The empty state's route to the switches of the house rules in play.
 pub const RULES_ROUTE: &str = "Campaign → Rules and runs";
 
+/// The button that makes a house rule note with an example tracker and puts it in play.
+pub const MAKE_HOUSE_RULE: &str = "Make a house rule note";
+
+/// The next step toward a tracker on screen when no house rule note is in play: the one answer
+/// for the Trackers empty state and for Rules and runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HouseRuleStep {
+    /// The campaign has no house rule note: make one.
+    MakeNote,
+    /// The campaign has house rule notes, and none is in play: turn one on.
+    TurnOn,
+}
+
+impl HouseRuleStep {
+    /// The empty state's title and words for this step.
+    pub fn words(self) -> (&'static str, &'static str) {
+        match self {
+            Self::MakeNote => (
+                "No house rule notes yet",
+                "A house rule note holds trackers, such as renown or a countdown. Make one with an example tracker to start.",
+            ),
+            Self::TurnOn => (
+                "No house rules in play",
+                "Turn one on to see its trackers here.",
+            ),
+        }
+    }
+}
+
+/// The next step for a campaign with `notes` house rule notes (`None`: its settings are not
+/// read yet, and the step that needs no list is to turn one on).
+pub fn house_rule_step(notes: Option<usize>) -> HouseRuleStep {
+    match notes {
+        Some(0) => HouseRuleStep::MakeNote,
+        _ => HouseRuleStep::TurnOn,
+    }
+}
+
 /// The Due list's words after the Timeline's own, while the day count is not known.
 pub(crate) const DAY_MARKS_WAIT: Sentence =
     crate::sentence!("No day mark shows until the Timeline is read.");

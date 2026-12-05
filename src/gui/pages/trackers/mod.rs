@@ -19,7 +19,8 @@ use crate::gui::theme::{
 };
 use crate::gui::{SplatRoot, icons, kit};
 use crate::trackers::view::{
-    Act, Asked, AskedIn, Asker, DueRow, LineWords, RULES_ROUTE, TrackerLine, TrackerPress,
+    Act, Asked, AskedIn, Asker, DueRow, HouseRuleStep, LineWords, MAKE_HOUSE_RULE, RULES_ROUTE,
+    TrackerLine, TrackerPress, house_rule_step,
 };
 use crate::trackers::{TrackerFault, Trackers};
 use gpui::{
@@ -374,21 +375,27 @@ pub(crate) fn render_body(
     let footer = footer(root, window, cx);
     let trackers = &root.app.trackers;
     let body = if !trackers.in_play() {
+        // The one next step, as Rules and runs says it (`house_rule_step`).
+        let step = house_rule_step(root.app.encounters.house_rule_notes());
+        let (title, words) = step.words();
+        let button = match step {
+            HouseRuleStep::MakeNote => {
+                kit::Button::secondary("trackers-make-rule", MAKE_HOUSE_RULE)
+                    .blocked(root.app.encounters.make_house_rule_blocked())
+                    .on_click(cx.listener(|root, _, _, cx| {
+                        root.app.trackers.wants_house_rule_note = true;
+                        cx.notify();
+                    }))
+            }
+            HouseRuleStep::TurnOn => kit::Button::secondary("trackers-rules", RULES_ROUTE)
+                .on_click(cx.listener(|root, _, _, cx| {
+                    root.app.trackers.wants_rules = true;
+                    cx.notify();
+                })),
+        };
         div()
             .pt(S)
-            .child(kit::empty_state(
-                icons::BELL,
-                "No house rules in play",
-                "Turn one on to see its trackers here.",
-                Some(
-                    kit::Button::secondary("trackers-rules", RULES_ROUTE).on_click(cx.listener(
-                        |root, _, _, cx| {
-                            root.app.trackers.wants_rules = true;
-                            cx.notify();
-                        },
-                    )),
-                ),
-            ))
+            .child(kit::empty_state(icons::BELL, title, words, Some(button)))
             .into_any_element()
     } else {
         if root.app.lookup.take_trackers_from_top() {

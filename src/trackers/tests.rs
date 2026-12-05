@@ -448,7 +448,11 @@ fn the_tournament_note_is_read_as_written_and_a_race_runs_between_fights() {
     t.end_asking(&TRACKERS, true);
     t.apply_pressed();
     assert_eq!(t.unrecorded(), None);
-    assert_eq!(value(&race, "seals", Some("Party")), 3, "Enter sets the value");
+    assert_eq!(
+        value(&race, "seals", Some("Party")),
+        3,
+        "Enter sets the value"
+    );
     assert_eq!(value(&race, "seals", Some("Old Guard")), old_guard);
     let t = &race.trackers;
     let on_disk = ledger::parse_bytes(Some(file(&race).as_bytes())).unwrap();
@@ -465,20 +469,32 @@ fn the_tournament_note_is_read_as_written_and_a_race_runs_between_fights() {
     t.set_typed(&TRACKERS, "9");
     t.end_asking(&TRACKERS, false);
     t.apply_pressed();
-    assert_eq!(value(&race, "seals", Some("Party")), 3, "Escape sets nothing");
+    assert_eq!(
+        value(&race, "seals", Some("Party")),
+        3,
+        "Escape sets nothing"
+    );
     let t = &mut race.trackers;
     t.ask_value(party.clone(), 3, t.asker(TRACKERS));
     t.set_typed(&TRACKERS, "-2");
     t.end_asking(&TRACKERS, true);
     t.apply_pressed();
     assert!(t.unrecorded().is_some(), "a value below min sets nothing");
-    assert_eq!(t.test_typed(), Some("-2"), "the field keeps the number typed");
+    assert_eq!(
+        t.test_typed(),
+        Some("-2"),
+        "the field keeps the number typed"
+    );
     t.end_asking(&TRACKERS, false);
     assert_eq!(value(&race, "seals", Some("Party")), 3);
     let t = &mut race.trackers;
     let set = t.newest().to_vec();
     t.undo(&set, &t.asker(TRACKERS));
-    assert_eq!(value(&race, "seals", Some("Party")), 0, "Undo puts the old value back");
+    assert_eq!(
+        value(&race, "seals", Some("Party")),
+        0,
+        "Undo puts the old value back"
+    );
     assert_eq!(value(&race, "seals", Some("Old Guard")), old_guard);
 
     // An act reads the definitions on disk at the click. Done on a mark whose `at` changed

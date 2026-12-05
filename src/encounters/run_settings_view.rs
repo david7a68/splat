@@ -105,6 +105,53 @@ impl Encounters {
         }
     }
 
+    /// How many house rule notes the campaign can put in play, once its settings are read: the
+    /// input of the one next step toward a tracker (`trackers::view::house_rule_step`).
+    pub fn house_rule_notes(&self) -> Option<usize> {
+        Some(self.snapshot.as_ref()?.saved_options.house_rules.len())
+    }
+
+    /// Why `Make a house rule note` waits: it saves Rules and runs, so the form's own changes
+    /// are saved or discarded first.
+    pub fn make_house_rule_blocked(&self) -> Option<&'static str> {
+        match &self.snapshot {
+            None => Some("Wait for the campaign’s settings to be read."),
+            Some(_) if self.draft_dirty() => Some("Save or discard the open encounter first."),
+            Some(snapshot) if snapshot.options != snapshot.saved_options => {
+                Some("Save or discard the changes in Rules and runs first.")
+            }
+            Some(_) => None,
+        }
+    }
+
+    /// `Make a house rule note`: a new note with an example tracker, put in play and saved in
+    /// Rules and runs. Its entry; why not, which the tab's footer says.
+    pub fn make_house_rule_note(
+        &mut self,
+        ctx: &StateContext,
+        active: &Campaign,
+        campaigns: &Campaigns,
+    ) -> Result<splat::content::Entry, String> {
+        if let Some(reason) = self.make_house_rule_blocked() {
+            return Err(reason.to_owned());
+        }
+        let note = crate::encounter_settings::make_house_rule_note(active)?;
+        self.set_in_play(note.id, true);
+        let Some(snapshot) = &self.snapshot else {
+            return Ok(note);
+        };
+        // A save that fails leaves the switch on in the form, for the DM's own Save.
+        let result = commit_options(snapshot, active, OptionsCommit::Save);
+        let failed = result.as_ref().err().cloned();
+        self.options_committed(ctx, active, campaigns.modules().to_vec(), result);
+        failed.map_or(Ok(note), Err)
+    }
+
+    /// Why an act of Rules and runs that the shell made failed: its footer says it.
+    pub fn say_settings_error(&mut self, error: String) {
+        self.error = Some(error);
+    }
+
     /// A house rule note's switch.
     pub fn set_in_play(&mut self, id: Uuid, on: bool) {
         if let Some(options) = self.options_mut() {

@@ -116,6 +116,25 @@ pub(super) fn render(
             ));
         }
     }
+    // The one next step, as the Trackers empty state says it (`house_rule_step`).
+    if crate::trackers::view::house_rule_step(Some(form.house_rules.len()))
+        == crate::trackers::view::HouseRuleStep::MakeNote
+    {
+        let (_, words) = crate::trackers::view::HouseRuleStep::MakeNote.words();
+        column = column.child(kit::field(
+            "House rules in play",
+            Some(words.into()),
+            None,
+            div().child(
+                Button::secondary(id("run-make-rule"), crate::trackers::view::MAKE_HOUSE_RULE)
+                    .blocked(root.app.encounters.make_house_rule_blocked())
+                    .on_click(cx.listener(|root, _, _, cx| {
+                        root.app.trackers.wants_house_rule_note = true;
+                        cx.notify();
+                    })),
+            ),
+        ));
+    }
     if !form.house_rules.is_empty() {
         let mut switches = div().flex().flex_col().gap(XS);
         for (at, (note, name, on)) in form.house_rules.into_iter().enumerate() {

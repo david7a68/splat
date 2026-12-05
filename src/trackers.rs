@@ -572,6 +572,9 @@ pub struct Trackers {
     pub(crate) revision: crate::design::memo::Revised<u64>,
     /// `Campaign → Rules and runs` in the empty state: the shell shows that page.
     pub wants_rules: bool,
+    /// `Make a house rule note`, from the empty state or from Rules and runs: the shell makes
+    /// it, puts it in play and opens it.
+    pub wants_house_rule_note: bool,
     /// Each tracker's history, by key: worked out when the ledger or the definitions change.
     history: HashMap<String, Vec<history::Row>>,
     /// The problems list, each with the house rule note it belongs to: worked out with the
