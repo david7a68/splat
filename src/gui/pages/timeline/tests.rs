@@ -922,11 +922,13 @@ fn long_timeline_of(
 }
 
 /// A key in the event list costs the rows on screen (`kit::Keys`), not the timeline's
-/// length: the same keys visit as many rows at 5,000 events as at 10,000.
+/// length: the same keys visit as many rows at 5,000 events as at 10,000. The last event is
+/// active; an event above it goes, so it moves to another row between draws; Ctrl+C then
+/// reaches it, and finding it reads as many ids at 10,000 events as at 5,000.
 #[test]
 fn a_key_in_a_long_list_costs_the_rows_on_screen() {
     let visits = |count: usize| {
-        let (mut shell, _) = long_timeline_of(
+        let (mut shell, ids) = long_timeline_of(
             &format!("timeline-keys-{count}"),
             size(px(1200.0), px(800.0)),
             count,
@@ -938,11 +940,40 @@ fn a_key_in_a_long_list_costs_the_rows_on_screen() {
         shell.press("down");
         crate::gui::kit::key_list::take_visits();
         shell.press("down pagedown end up home");
-        crate::gui::kit::key_list::take_visits()
+        let keys = crate::gui::kit::key_list::take_visits();
+        shell.press("end");
+        let last = shell.update(|root, _, _| {
+            let view = root.app.timeline_page.view(&root.app.timeline);
+            let index = *view.rows.last().expect("rows");
+            root.app.timeline.events()[index].id.clone()
+        });
+        let first = ids[0].clone();
+        shell.update(move |root, _, _| root.app.timeline.remove_linked(&first, 0));
+        shell.settle();
+        crate::gui::kit::key_list::take_visits();
+        shell.press("ctrl-c");
+        let found = crate::gui::kit::key_list::take_visits();
+        let link = shell.update(move |root, _, _| {
+            let events = root.app.timeline.events();
+            let days = crate::timeline::day_numbers(events);
+            let at = events
+                .iter()
+                .position(|event| event.id == last)
+                .expect("the last event");
+            crate::timeline::reference(&events[at], days[at])
+        });
+        let clipboard =
+            shell.update(|_, _, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+        assert_eq!(clipboard, Some(link), "Ctrl+C reached the moved event");
+        (keys, found)
     };
     let (small, large) = (visits(5_000), visits(10_000));
-    assert!(small > 0, "the keys drew rows");
-    assert_eq!(small, large, "a key costs the rows on screen");
+    assert!(small.0 > 0, "the keys drew rows");
+    assert_eq!(small.0, large.0, "a key costs the rows on screen");
+    assert_eq!(
+        small.1, large.1,
+        "finding the moved event reads as many ids at 10,000 events"
+    );
 }
 
 /// Narrow (the open event takes the list's place). Review of #817 (`m-p0-back-keeps-list`): an

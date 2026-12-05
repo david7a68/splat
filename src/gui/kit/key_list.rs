@@ -118,6 +118,18 @@ impl KeyList {
     pub fn select(&mut self, row: usize) {
         self.active = Some(row);
         match &self.objects.measured {
+            // A row the list has measured comes into view at the nearest edge. GPUI counts a row
+            // it has not measured yet as no height, so its reveal stops short: such a row comes
+            // to the top, by its index, which is exact.
+            Some(state)
+                if row > state.logical_scroll_top().item_ix
+                    && state.bounds_for_item(row).is_none() =>
+            {
+                state.scroll_to(gpui::ListOffset {
+                    item_ix: row,
+                    offset_in_item: Pixels::ZERO,
+                });
+            }
             Some(state) => state.scroll_to_reveal_item(row),
             None => self
                 .scroll

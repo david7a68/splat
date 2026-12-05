@@ -1351,6 +1351,70 @@ fn world_note_duplicated_offers_each_repair() {
 }
 
 /// The main states at the smallest window.
+/// The World list finds a note's row in the kit's index (`kit::RowIndex`), not by a scan: with
+/// the last of many notes active, a note added above it moves it to another row; the row's menu
+/// (Shift+F10, from the search) then copies that note's link, and finding it reads as many ids
+/// with 300 notes as with 150.
+#[test]
+fn world_list_finds_a_moved_note_by_its_id() {
+    let visits = |count: usize| {
+        let mut shell = world(&format!("world-keys-{count}"), small_size());
+        let notes: Vec<Uuid> = (0..count)
+            .map(|at| {
+                entry(
+                    &mut shell,
+                    &format!("Stops/Stop {at:03}.md"),
+                    &format!("Stop {at:03}"),
+                    "location",
+                    "",
+                )
+            })
+            .collect();
+        let last = *notes.last().expect("notes");
+        reload(&mut shell, Some(last));
+        shell.update(move |root, _, _| root.app.world_page.press_note(last));
+        shell.settle();
+        // The first move from the search starts at the open note.
+        shell.click("Search the world");
+        shell.press("down");
+        let added = entry(
+            &mut shell,
+            "Stops/Stop 000a.md",
+            "Stop 000a",
+            "location",
+            "",
+        );
+        reload(&mut shell, Some(added));
+        shell.settle();
+        crate::gui::kit::key_list::take_visits();
+        shell.press("shift-f10");
+        let found = crate::gui::kit::key_list::take_visits();
+        assert!(
+            shell.bounds("Open in Lookup").is_some(),
+            "the moved note's menu is open"
+        );
+        shell.press("enter");
+        let link = shell.read(move |root| {
+            let index = root.app.lookup.index().expect("the notes");
+            index.link_to(index.position(last).expect("the note"))
+        });
+        let clipboard =
+            shell.update(|_, _, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+        assert_eq!(
+            clipboard,
+            Some(link),
+            "the menu copied the moved note's link"
+        );
+        found
+    };
+    let (small, large) = (visits(150), visits(300));
+    assert!(small > 0, "the keys looked the note up");
+    assert_eq!(
+        small, large,
+        "finding the moved note reads as many ids with 300 notes"
+    );
+}
+
 #[test]
 fn world_at_960() {
     let mut shell = world("world-places", small_size());
