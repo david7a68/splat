@@ -954,7 +954,6 @@ impl Run {
                 last_change: None,
                 loot: BTreeMap::new(),
                 roll_results: BTreeMap::new(),
-                conc_checks: BTreeMap::new(),
                 cast: None,
                 random: Random::seeded(seed),
             },
@@ -2578,6 +2577,10 @@ impl Run {
             }
             Command::Concentration(_, value) => {
                 p.concentration = value;
+                // Saves owed end with the concentration they were for.
+                if !value {
+                    p.conc_saves.clear();
+                }
                 format!(
                     "Concentration {}.",
                     if value { "marked" } else { "cleared" }
@@ -6342,15 +6345,34 @@ mod tests {
             run.undo_label(),
             format!("Undo: recharge roll for {}", names[1])
         );
-        // T17.6: damage to a row marked Conc gives its save's DC, read from the newest step:
-        // 10, or half the damage if that is more, and at most 30, until the next step.
+        // T17.6, #1138: each hit on a row marked Conc gives it one more save, its DC 10, or
+        // half the damage if that is more, and at most 30. The saves are made oldest first,
+        // and Undo of a hit takes its save back.
         run.apply(Command::Concentration(2, true)).unwrap();
         assert_eq!(run.conc_save_dc(2), None);
         run.apply(Command::TempHp(2, 100)).unwrap();
         for (damage, dc) in [(5, 10), (30, 15), (80, 30)] {
             run.apply(Command::Damage(2, damage)).unwrap();
-            assert_eq!(run.conc_save_dc(2), Some(dc), "{damage}");
+            assert_eq!(
+                run.state.participants[2].conc_saves.last(),
+                Some(&dc),
+                "{damage}"
+            );
             assert_eq!(run.conc_save_dc(1), None, "only the row that took it");
+        }
+        assert_eq!(run.state.participants[2].conc_saves, [10, 15, 30]);
+        assert_eq!(run.conc_save_dc(2), Some(10), "the oldest save first");
+        assert_eq!(run.state.conc_saves_after(2), 2);
+        run.undo();
+        assert_eq!(
+            run.state.participants[2].conc_saves,
+            [10, 15],
+            "Undo of a hit"
+        );
+        run.apply(Command::Damage(2, 80)).unwrap();
+        for next in [15, 30] {
+            run.apply(Command::ConcSave(2, true)).unwrap();
+            assert_eq!(run.conc_save_dc(2), Some(next), "in order");
         }
         // The save belongs to its row: another row's step does not end it.
         run.apply(Command::Note(1, "Next step".into())).unwrap();
@@ -6432,9 +6454,17 @@ mod tests {
             (Some(20), Some(30))
         );
         run.apply(Command::Damage(2, 24)).unwrap();
-        assert_eq!(run.conc_save_dc(2), Some(12), "new damage, new DC");
+        assert_eq!(
+            (run.conc_save_dc(2), run.state.conc_saves_after(2)),
+            (Some(30), 1),
+            "new damage, a new save after the one owed"
+        );
         run.apply(Command::ConcSave(2, false)).unwrap();
         assert!(!run.state.participants[2].concentration);
+        assert!(
+            run.state.participants[2].conc_saves.is_empty(),
+            "a failed save ends the saves owed"
+        );
         assert_eq!((run.conc_save_dc(1), run.conc_save_dc(2)), (Some(20), None));
         run.apply(Command::Concentration(1, false)).unwrap();
         assert_eq!(run.conc_save_dc(1), None);
@@ -7315,6 +7345,18 @@ mod tests {
         let path = run.path().unwrap().to_path_buf();
         let state = |run: &Run| serde_json::to_value(&run.state).unwrap();
         let on_disk = |path: &Path| state(&Run::open(path, campaign).unwrap());
+        // #1138: the concentration saves a row owes are saved with the run, oldest first.
+        run.apply(Command::Concentration(1, true)).unwrap();
+        run.apply(Command::Damage(1, 40)).unwrap();
+        run.apply(Command::Damage(1, 4)).unwrap();
+        run.save().unwrap();
+        let reopened = Run::open(&path, campaign).unwrap();
+        assert_eq!(reopened.state.participants[1].conc_saves, [20, 10]);
+        assert_eq!(
+            reopened.conc_save_dc(1),
+            Some(20),
+            "a reopened fight keeps its saves"
+        );
         // A step that rolls: its dice are part of what Redo puts back.
         run.apply(Command::Condition(0, "Fire Breath recharge 5-6".into()))
             .unwrap();

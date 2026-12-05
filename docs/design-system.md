@@ -2779,7 +2779,12 @@ Nothing to undo with full hover and accessible text. Every Undo of a step (the h
 bytes the run last wrote or read is the run without the step written whole, and only then does the step leave
 the roster. Otherwise Undo changes nothing and the run's footer says so: `Nothing was undone for add Frightened
 on Ember Cultist. The run file changed on disk. Choose how to keep this run first.`, beside the changed file's
-own message and its choices. Sheet updates name whose sheet changed; only sheet reads
+own message and its choices. Redo (`Run::redo`, Ctrl+Shift+Z, and a secondary `Redo` with the `REDO` icon after the
+header's Undo, its name `Redo: <step>`, shown only while there is a step to redo) puts back the step Undo took last,
+with the exact state and dice, by the same file check (`Nothing was redone for …`). Undo and Redo are one state
+machine (`Redo`, `Run::travelled`): a new step, a roll or any new Log line since, a sheet's change of the steps, and
+the Undo of an ending or of a planned group's add end it. Redo lasts the session and is not saved. Sheet updates
+name whose sheet changed; only sheet reads
 say sheet changed. Sync-panel choices stay in Log and Undo.
 
 Notice priority is conflict, recording silence, other sync notices, next name. Silence and short sync state
@@ -2876,11 +2881,13 @@ ready`, each the same command as the press. A press on a counter or a concentrat
 changes no selection, target, ½ mark or Amount. The row's
 hover and accessible name hold every whole word. After damage to a row marked Conc, `Conc save DC 12` ends
 its second line while that row's save is due, only in the room that the effects leave; else only in the hover and the
-accessible name. The save is the row's, in the run's state (`State::conc_checks`): it ends when the DM records it
+accessible name. The saves are the row's, saved with the run (`Participant::conc_saves`): each hit while the row
+concentrates adds one, and they are made oldest first; the DC shown is the oldest, and the row menu's heading says how
+many more are due (`Concentration save, DC 12, 1 more due after it`). One ends when the DM records it
 from the row's menu (`Roll the save (+3)` when the stat block gives a Constitution save, then `Save made`, or `Save
 failed: concentration ends`), or by a press on the DC, which rolls that save (or, with no bonus, opens the row's
-menu), when the row's concentration ends, or when
-new damage replaces it with a new DC. Another row's step never ends it, and Undo puts it back. Right after the row's own `Conc` mark it says `save DC 12` (`✧ Conc · save DC 12`); the hover and
+menu). A failed save and the end of the row's concentration end all of them. Another row's step never ends one, and
+Undo of a hit takes back the save it added. Right after the row's own `Conc` mark it says `save DC 12` (`✧ Conc · save DC 12`); the hover and
 the accessible name keep `Conc save DC 12`. R27 (amended): where the DC gives way and a roll's result follows the mark, the mark reads
 `✧ Conc save due`, never a bare `Conc` and never `Conc save` before a result word (`Conc Saved` reads as a save that
 passed); where `due` would not keep the row's place, the row shows its DC and the result takes its own line. The roll's

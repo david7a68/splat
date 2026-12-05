@@ -911,8 +911,13 @@ impl Run {
                     RowChoice::ConcRoll,
                 )
             });
+            let more = match self.state.conc_saves_after(row) {
+                0 => String::new(),
+                1 => ", 1 more due after it".to_owned(),
+                n => format!(", {n} more due after it"),
+            };
             sections.push((
-                format!("Concentration save, DC {dc}"),
+                format!("Concentration save, DC {dc}{more}"),
                 roll.into_iter()
                     .chain([
                         ("Save made".to_owned(), RowChoice::ConcSave(true)),

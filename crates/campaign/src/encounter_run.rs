@@ -88,6 +88,12 @@ pub struct Participant {
     pub present: bool,
     pub conditions: Vec<Condition>,
     pub concentration: bool,
+    /// The concentration saves this participant still owes, oldest first, each by its DC: one
+    /// for each hit while it concentrates (`State::take_damage`). They are made in order. A
+    /// failed save or the end of concentration clears them. Saved with the run: a file
+    /// without it has none pending.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub conc_saves: Vec<u32>,
     pub successes: u8,
     pub failures: u8,
     pub notes: String,
@@ -275,6 +281,7 @@ impl Participant {
             present,
             conditions: conditions.clone(),
             concentration: false,
+            conc_saves: Vec::new(),
             successes: counter("successes"),
             failures: counter("failures"),
             notes: String::new(),
@@ -462,12 +469,6 @@ pub struct State<C = ()> {
     /// belongs to the step, so Undo takes it back with the HP. Not saved.
     #[serde(skip)]
     pub roll_results: BTreeMap<usize, String>,
-    /// Each concentrating row's pending concentration save, by row: its DC. It belongs to that
-    /// row and to no step: it ends when its save is recorded, when its concentration ends,
-    /// or when new damage replaces it with a new DC (`State::take_damage`). Another row's
-    /// step never ends it. Undo puts it back with the state. Not saved.
-    #[serde(skip)]
-    pub conc_checks: BTreeMap<usize, u32>,
     /// The save as it stood before the next step applied its damage, so Undo of that step
     /// arms the save again with its results. Only the state before a save's damage step has
     /// one. Not saved.
@@ -477,26 +478,38 @@ pub struct State<C = ()> {
 
 impl<C> State<C> {
     /// A step dealt this damage to these rows, before temporary HP or 0 HP took any of it. A
-    /// concentrating row's save is due again, at 10 or half the damage if that is more, and
-    /// at most 30. A row no longer concentrating has no save due.
+    /// concentrating row owes one more save for each hit, at 10 or half the damage if that is
+    /// more, and at most 30, after the saves it owes already (`Participant::conc_saves`). A
+    /// row no longer concentrating owes none.
     pub fn take_damage(&mut self, dealt: impl IntoIterator<Item = (usize, i64)>) {
         for (row, damage) in dealt {
-            if damage > 0 && self.participants.get(row).is_some_and(|p| p.concentration) {
-                self.conc_checks
-                    .insert(row, (damage / 2).clamp(10, 30) as u32);
+            if let Some(p) = self.participants.get_mut(row).filter(|p| p.concentration)
+                && damage > 0
+            {
+                p.conc_saves.push((damage / 2).clamp(10, 30) as u32);
             }
         }
-        let participants = &self.participants;
-        self.conc_checks
-            .retain(|row, _| participants.get(*row).is_some_and(|p| p.concentration));
+        for p in &mut self.participants {
+            if !p.concentration {
+                p.conc_saves.clear();
+            }
+        }
     }
 
-    /// The DC of this row's pending concentration save, if one is due.
+    /// The DC of this row's next concentration save, the oldest it owes, if one is due.
     pub fn conc_check(&self, row: usize) -> Option<u32> {
-        self.conc_checks
-            .get(&row)
-            .copied()
-            .filter(|_| self.participants.get(row).is_some_and(|p| p.concentration))
+        self.participants
+            .get(row)
+            .filter(|p| p.concentration)
+            .and_then(|p| p.conc_saves.first().copied())
+    }
+
+    /// How many concentration saves this row owes after the next one.
+    pub fn conc_saves_after(&self, row: usize) -> usize {
+        self.participants
+            .get(row)
+            .filter(|p| p.concentration)
+            .map_or(0, |p| p.conc_saves.len().saturating_sub(1))
     }
 
     /// Record this row's concentration save: made, or failed so that concentration ends.
@@ -504,12 +517,13 @@ impl<C> State<C> {
         let dc = self
             .conc_check(row)
             .ok_or("No concentration save is due for this participant.")?;
-        self.conc_checks.remove(&row);
         let p = &mut self.participants[row];
+        p.conc_saves.remove(0);
         if made {
             Ok(format!("{}: concentration save made (DC {dc}).", p.name))
         } else {
             p.concentration = false;
+            p.conc_saves.clear();
             Ok(format!(
                 "{}: concentration save failed (DC {dc}). Concentration ends.",
                 p.name
