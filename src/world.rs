@@ -4051,7 +4051,7 @@ mod tests {
             message.starts_with(
                 "The file is now Rook.md. Links in 4 notes now name it. Kept Locked.md: "
             ),
-            "{message}"
+            "unread-named: {message}"
         );
         // Review repair 3: the Undo belongs to its campaign. Another campaign with a note at the
         // same relative path neither shows it nor moves anything.
@@ -5221,6 +5221,19 @@ mod tests {
             "Hob guards [[Hob]].\n",
             "a bare link that means two notes now stays"
         );
+        // `Rename the note to Rook` (the file's name now) changes no link by the old name, and
+        // its result says so, as Gate names Hob.
+        let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let item = &index.items[index.position(hob).unwrap()];
+        assert!(reader.rename_note(&campaign, item, &index, "Rook").is_some());
+        match reader.result(Slot::Name) {
+            Some(ReaderResult::Name(change)) => assert_eq!(
+                change.word,
+                "Name changed to Rook. Links that use the old name were not changed.",
+                "name-rename-words"
+            ),
+            _ => panic!("no Name result"),
+        }
     }
 
     /// The heart of the one-writer rule (`texts::Texts::write`): with words the DM typed in a
