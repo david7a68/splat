@@ -843,6 +843,39 @@ fn world_text_is_written_where_it_is_read() {
         format!("{file} Sails at dawn."),
         "2: only the text's bytes change"
     );
+    // The note editor's link picker in the World text: `[[`, words, Enter writes the link to
+    // the chosen note; Ctrl+S saves it as the text's bytes, and it reads back to that note.
+    shell.update(|root, _, _| root.app.lookup.wait_for_load());
+    shell.settle();
+    shell.type_text(" Sails with [[wre");
+    shell.press("enter");
+    shell.press("ctrl-s");
+    let linked = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(
+        linked,
+        format!("{file} Sails at dawn. Sails with [[Wren]]"),
+        "the picker wrote the link to Wren"
+    );
+    shell.read(move |root| {
+        let index = root.app.lookup.index().unwrap();
+        let crate::world::Go::Item(at, _) = index.resolve_link("Wren", Some(iselle)) else {
+            panic!("the link reads back to no note");
+        };
+        assert_eq!(index.items[at].entry.id, wren, "the link reads back to Wren");
+    });
+    shell.press("ctrl-z");
+    shell.press("ctrl-s");
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        format!("{file} Sails at dawn. Sails with [[wre"),
+        "one Ctrl+Z takes the link back"
+    );
+    // The words go again, so the steps below start from the saved text.
+    shell.press("ctrl-end");
+    for _ in " Sails with [[wre".chars() {
+        shell.press("backspace");
+    }
+    shell.press("ctrl-s");
     // 3. `Edit in Obsidian` saves first.
     shell.type_text(" Owes Wren.");
     shell.click("Edit in Obsidian");
