@@ -248,7 +248,9 @@ pub const XL: f32 = 24.0;
 pub const XXL: f32 = 32.0;
 
 /// The room an icon takes before an action's words: the Body-size glyph, its `XS` gap and 2 px.
-pub const ICON_SLOT: f32 = 20.0;
+pub const ICON_SLOT: f32 = Type::Body.size() + XS + 2.0;
+/// The minimum size of every target (WCAG 2.5.8).
+pub const MIN_TARGET: f32 = 24.0;
 
 pub const RADIUS_CONTROL: f32 = 3.0;
 pub const RADIUS_LAYER: f32 = 6.0;
@@ -284,14 +286,16 @@ pub enum Density {
     Read,
 }
 impl Density {
-    pub fn control(self) -> f32 {
+    pub const ALL: [Self; 3] = [Self::Glance, Self::Scan, Self::Read];
+
+    pub const fn control(self) -> f32 {
         match self {
             Self::Glance => 36.0,
             Self::Scan => 30.0,
             Self::Read => 28.0,
         }
     }
-    pub fn row(self) -> f32 {
+    pub const fn row(self) -> f32 {
         match self {
             Self::Glance => 36.0,
             Self::Scan => 32.0,
@@ -299,6 +303,16 @@ impl Density {
         }
     }
 }
+
+// Every control and row meets the minimum target; a smaller one does not build.
+const _: () = {
+    let mut at = 0;
+    while at < Density::ALL.len() {
+        let density = Density::ALL[at];
+        assert!(density.control() >= MIN_TARGET && density.row() >= MIN_TARGET);
+        at += 1;
+    }
+};
 
 /// The live run's own type sizes. They grow with the room each row can have, because
 /// the DM reads this screen from a seated distance (brief, principle 2).
@@ -439,7 +453,7 @@ impl Type {
         }
     }
 
-    pub fn size(self) -> f32 {
+    pub const fn size(self) -> f32 {
         match self {
             Self::Display => 26.0,
             Self::Title => 20.0,
@@ -456,7 +470,7 @@ impl Type {
     }
 
     /// The line height, for prose and for fixed rows.
-    pub fn line(self) -> f32 {
+    pub const fn line(self) -> f32 {
         match self {
             Self::Display => 32.0,
             Self::Title => 26.0,
@@ -509,12 +523,6 @@ pub const ENTRY_ROW_HEIGHT: f32 = 44.0;
 
 #[cfg(test)]
 mod tests {
-    /// The icon slot follows the parts it is made of.
-    #[test]
-    fn iter18_a_the_icon_slot_is_the_body_glyph_and_its_gap() {
-        assert_eq!(super::ICON_SLOT, super::Type::Body.size() + super::XS + 2.0);
-    }
-
     use super::*;
 
     fn all_text(c: &Colors) -> Vec<(&'static str, Color)> {
@@ -711,13 +719,6 @@ mod tests {
         for color in [c.page, c.rail, c.well, c.text, c.focus, c.on_accent] {
             assert_ne!(color, Color::BLACK);
             assert_ne!(color, Color::WHITE);
-        }
-    }
-
-    #[test]
-    fn every_control_height_meets_the_minimum_target() {
-        for density in [Density::Glance, Density::Scan, Density::Read] {
-            assert!(density.control() >= 24.0 && density.row() >= 24.0);
         }
     }
 }
