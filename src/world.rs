@@ -54,7 +54,7 @@ use splat_campaign::timeline;
 use std::{
     collections::HashMap,
     fs,
-    hash::{Hash, Hasher},
+    hash::Hash,
     path::{Component, Path, PathBuf},
     sync::Arc,
 };
@@ -242,6 +242,76 @@ fn transcript_name(path: &Path) -> Option<String> {
         .then(|| format!("{stem}, transcript"))
 }
 
+/// The plain note at `path` as a scan reads it: None for a file that is not one (an image, a
+/// Splat file, a recording's other files). The one reading of a plain note, for the scan of the
+/// campaign and for one changed file (`ContentIndex::followed`).
+pub fn plain_note(root: &Path, sessions_folder: &Path, path: &Path) -> Option<PlainNote> {
+    let extension = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let file_name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let recordings = sessions_folder.join(sessions::RECORDINGS);
+    if extension != "md"
+        || (file_name.eq_ignore_ascii_case(timeline::FILE)
+            && path.parent() == Some(sessions_folder))
+    {
+        return None;
+    }
+    // A recording leaves several files. Only one is worth reading.
+    let transcript = if path.starts_with(&recordings) {
+        match transcript_name(path) {
+            Some(name) => Some(name),
+            None => return None,
+        }
+    } else {
+        None
+    };
+    let Ok(text) = fs::read_to_string(path) else {
+        return None;
+    };
+    let text = text.trim_start_matches('\u{feff}').replace("\r\n", "\n");
+    let (front, body) =
+        sessions::split_note(&text).map_or((None, text.as_str()), |(f, b)| (Some(f), b));
+    // The tracker ledger is Splat's own file, not a world note. A note of the DM's that has
+    // that name and is no ledger stays a world note.
+    if path.parent() == Some(root) && splat_campaign::trackers::ledger::is_ledger(&file_name, front)
+    {
+        return None;
+    }
+    let (name, role) = match transcript {
+        Some(name) => (name, Role::Transcript),
+        None => {
+            let role = role_of(front, path.strip_prefix(sessions_folder).ok())?;
+            let stem = path
+                .file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            (stem, role)
+        }
+    };
+    let properties = if role == Role::World {
+        properties::Properties::read(front)
+    } else {
+        properties::Properties::None
+    };
+    Some(PlainNote {
+        path: path
+            .strip_prefix(root)
+            .unwrap_or(path)
+            .to_string_lossy()
+            .replace('\\', "/"),
+        name,
+        role,
+        body: body.to_owned(),
+        properties,
+    })
+}
+
 pub fn scan(root: &Path, sessions_folder: &Path) -> Scan {
     let mut scan = Scan::default();
     let mut files = Vec::new();
@@ -250,15 +320,10 @@ pub fn scan(root: &Path, sessions_folder: &Path) -> Scan {
     if !sessions_folder.starts_with(root) {
         walk(sessions_folder, &mut files);
     }
-    let recordings = sessions_folder.join(sessions::RECORDINGS);
     for path in files {
         let extension = path
             .extension()
             .map(|e| e.to_string_lossy().to_lowercase())
-            .unwrap_or_default();
-        let file_name = path
-            .file_name()
-            .map(|n| n.to_string_lossy().to_lowercase())
             .unwrap_or_default();
         if FORMATS.contains(&extension.as_str()) {
             let place = path
@@ -270,73 +335,37 @@ pub fn scan(root: &Path, sessions_folder: &Path) -> Scan {
             scan.images.add(&place, path.clone());
             continue;
         }
-        if extension != "md"
-            || (file_name.eq_ignore_ascii_case(timeline::FILE)
-                && path.parent() == Some(sessions_folder))
-        {
-            continue;
-        }
-        // A recording leaves several files. Only one is worth reading.
-        let transcript = if path.starts_with(&recordings) {
-            match transcript_name(&path) {
-                Some(name) => Some(name),
-                None => continue,
-            }
-        } else {
-            None
-        };
-        let Ok(text) = fs::read_to_string(&path) else {
-            continue;
-        };
-        let text = text.trim_start_matches('\u{feff}').replace("\r\n", "\n");
-        let (front, body) =
-            sessions::split_note(&text).map_or((None, text.as_str()), |(f, b)| (Some(f), b));
-        // The tracker ledger is Splat's own file, not a world note. A note of the DM's that has
-        // that name and is no ledger stays a world note.
-        if path.parent() == Some(root)
-            && splat_campaign::trackers::ledger::is_ledger(&file_name, front)
-        {
-            continue;
-        }
-        let (name, role) = match transcript {
-            Some(name) => (name, Role::Transcript),
-            None => {
-                let Some(role) = role_of(front, path.strip_prefix(sessions_folder).ok()) else {
-                    continue;
-                };
-                let stem = path
-                    .file_stem()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned();
-                (stem, role)
-            }
-        };
-        let properties = if role == Role::World {
-            properties::Properties::read(front)
-        } else {
-            properties::Properties::None
-        };
-        scan.notes.push(PlainNote {
-            path: path
-                .strip_prefix(root)
-                .unwrap_or(&path)
-                .to_string_lossy()
-                .replace('\\', "/"),
-            name,
-            role,
-            body: body.to_owned(),
-            properties,
-        });
+        scan.notes.extend(plain_note(root, sessions_folder, &path));
     }
     scan
 }
 
 /// Changes when a note is edited, so returning from Obsidian can refresh what Splat shows.
-pub fn fingerprint(root: &Path) -> u64 {
+/// What one file looked like: its length and its last change. The content index keeps one for
+/// each file it read, taken with the read (`lookup::FilesSeen`), and reads a file again when its
+/// stamp moves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stamp {
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+}
+
+impl Stamp {
+    /// The file's stamp now; `None` when it cannot be read.
+    pub fn of(path: &Path) -> Option<Self> {
+        let meta = fs::metadata(path).ok()?;
+        Some(Self {
+            len: meta.len(),
+            modified: meta.modified().ok(),
+        })
+    }
+}
+
+/// Each file under `root` whose change the content index must see, with its stamp: notes, run
+/// files (`.json`) and images.
+pub fn stamps(root: &Path, into: &mut HashMap<PathBuf, Stamp>) {
     let mut files = Vec::new();
     walk(root, &mut files);
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
     for path in files {
         // Images count too: an image that sync adds, moves or removes changes what a short
         // embed finds (`Images`).
@@ -345,15 +374,10 @@ pub fn fingerprint(root: &Path) -> u64 {
                 || e == "json"
                 || FORMATS.contains(&e.to_string_lossy().to_lowercase().as_str())
         });
-        if counted && let Ok(meta) = fs::metadata(&path) {
-            path.hash(&mut hasher);
-            meta.len().hash(&mut hasher);
-            if let Ok(modified) = meta.modified() {
-                modified.hash(&mut hasher);
-            }
+        if counted && let Some(stamp) = Stamp::of(&path) {
+            into.insert(path, stamp);
         }
     }
-    hasher.finish()
 }
 
 /// A note has no UUID. This one is stable for its path, and it never reaches a file.
@@ -1317,26 +1341,54 @@ impl NoteFault {
 /// The faults of one index's World notes, worked out once per index
 /// (`ContentIndex::note_faults`): the list rows, the header's count and the count's menu read
 /// these records, so they never disagree and nothing that grows with the notes runs each frame.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct NoteFaults {
     by_position: HashMap<usize, NoteFault>,
     /// The notes with a fault, in the World list's order: the count's menu.
     listed: Vec<usize>,
     /// Every World note in the list, for the header's note count.
     notes: usize,
+    /// Each listed note's row in the World list, so one note's changed fault goes to its place
+    /// in `listed` (`changed`). Shared by the faults of later indexes: a change that moves a row
+    /// makes a new load.
+    rows: std::sync::Arc<HashMap<usize, usize>>,
 }
 
 impl NoteFaults {
     pub fn of(index: &ContentIndex) -> Self {
         let mut faults = Self::default();
+        let mut rows = HashMap::new();
         for &(at, _) in index.world_groups("").values().flatten() {
+            rows.insert(at, faults.notes);
             faults.notes += 1;
             if let Some(fault) = NoteFault::of(at, index) {
                 faults.by_position.insert(at, fault);
                 faults.listed.push(at);
             }
         }
+        faults.rows = std::sync::Arc::new(rows);
         faults
+    }
+
+    /// The note at `at` changed, and its row did not move: its fault is read again from
+    /// `index`, which holds the changed note.
+    pub(crate) fn changed(&mut self, at: usize, index: &ContentIndex) {
+        let Some(&row) = self.rows.get(&at) else {
+            return;
+        };
+        self.listed.retain(|&listed| listed != at);
+        match NoteFault::of(at, index) {
+            Some(fault) => {
+                self.by_position.insert(at, fault);
+                let place = self
+                    .listed
+                    .partition_point(|listed| self.rows[listed] < row);
+                self.listed.insert(place, at);
+            }
+            None => {
+                self.by_position.remove(&at);
+            }
+        }
     }
 
     /// The fault of the note at `at` in the index.
@@ -2964,6 +3016,9 @@ pub struct Reader {
     /// Whether the entry on show has prose, for the entry and the index's load: its body is
     /// parsed for it once, not in every frame (layout PR 9b-R1a).
     prose: Option<(Uuid, u64, bool)>,
+    /// The place loop's warning of the entry on show, for the entry and the index's load: made
+    /// once, not in every frame (#1100).
+    loop_words: Option<(Uuid, u64, Option<String>)>,
 }
 
 /// A reader's `Add to fight`: what joins the open run, by the run's own add
@@ -5037,6 +5092,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let runs = dir.path().join("Encounter Runs");
         fs::create_dir_all(&runs).unwrap();
+        let fingerprint = |root: &Path| {
+            let mut seen = HashMap::new();
+            stamps(root, &mut seen);
+            seen
+        };
         let before = fingerprint(dir.path());
         let path = runs.join("fight.json");
         fs::write(&path, "run").unwrap();
@@ -6359,7 +6419,10 @@ mod tests {
         texts.edited(campaign.id, hob, Place::World, &format!("{}y", view.words));
         let now = std::time::Instant::now();
         for _ in 0..3 {
-            assert!(!texts.poll(now), "X3: no reload while the DM writes");
+            assert!(
+                matches!(texts.poll(now), crate::lookup::Changed::Nothing),
+                "X3: no reload while the DM writes"
+            );
         }
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
