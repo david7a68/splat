@@ -6023,6 +6023,11 @@ mod tests {
             .collect();
         book.events_mut()[0].title = "Rest at the mill".into();
         book.touch();
+        assert_eq!(
+            updated_event_links(&format!("| [[Timeline#^{id}\\|Long rest]] |\n"), &book).0,
+            format!("| [[Timeline#^{id}\\|Rest at the mill]] |\n"),
+            "a link in a table keeps its escaped bar"
+        );
         // Merely renaming never writes a note.
         for (note, before) in notes.iter().zip(&original) {
             assert_eq!(fs::read(&note.path).unwrap(), *before);

@@ -4915,6 +4915,12 @@ mod tests {
             after, "[[Calendar]] [[Calendar#Days]] [[Timeline#^t-1|Storm]]\n",
             "an event's link is not a link to the note named Timeline"
         );
+        let (after, _) =
+            rename_note_links("| [[Cinder Wolf\\|fang]] |\n", "Cinder Wolf", "Ash Wolf");
+        assert_eq!(
+            after, "| [[Ash Wolf\\|fang]] |\n",
+            "a link in a table keeps its escaped bar"
+        );
     }
 
     #[test]
@@ -5162,6 +5168,11 @@ mod tests {
         assert_eq!(
             links_in(body),
             ["verori", "gate mechanics", "kaun", "map.png", "gone.png"]
+        );
+        assert_eq!(
+            links_in("[[Timeline#^t-1|Storm]] [[Timeline]]"),
+            ["timeline"],
+            "an event's link names no note"
         );
     }
 
