@@ -37,6 +37,8 @@ mod links;
 #[cfg(test)]
 pub(crate) use links::ROWS_ASKED;
 
+mod folds;
+
 /// The mouse on the note: the one state of every press and drag (`NoteState::pointer` is its
 /// one function of moves, and it names every pair of state and step). The editor owns every
 /// drag: a left press in the open block is the editor's, and it prevents the default, so the text
@@ -564,6 +566,8 @@ pub(super) struct Frame {
     /// The words this frame draws (`words`), stamped: a replace made from the matches drawn
     /// on them is refused once they change (`NoteState::replace`).
     pub drawn: Stamped<()>,
+    /// The headings that fold, and their press (`folds`).
+    pub headings: super::super::markdown::HeadingFolds,
 }
 
 /// What one note's editor keeps: the model and its text area (`Note`, the only way to them),
@@ -617,6 +621,8 @@ pub struct NoteState {
     held_drop: Option<HeldDrop>,
     /// The link picker (`links`): `[[`, `/` and Ctrl+K.
     links_state: links::Links,
+    /// What this view keeps of the note's heading folds between frames (`folds::Kept`).
+    folded: folds::Kept,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -694,6 +700,7 @@ impl NoteState {
             file: None,
             held_drop: None,
             links_state: links::Links::default(),
+            folded: folds::Kept::default(),
             _subscriptions: subscriptions,
         }
     }
@@ -888,6 +895,7 @@ impl NoteState {
         }
         self.follow(snapshot, window, cx);
         self.links_given(note_links, cx);
+        let headings = self.keep_folds(snapshot, window, cx);
         // The drawn blocks this frame lays out are those of these words, this seat, this
         // selection and this window.
         let model = self.note.read();
@@ -922,6 +930,7 @@ impl NoteState {
             probe: self.probe.clone(),
             reveal: self.note.reveal(),
             drawn: model.stamp(()),
+            headings,
         }
     }
 
@@ -1886,6 +1895,11 @@ impl NoteState {
         match key {
             Key::FollowLink => {
                 self.follow_link_at_caret(window, cx);
+                true
+            }
+            Key::Fold(fold) => {
+                self.dm(window, cx, |_, _, _| ());
+                self.fold_key(fold, window, cx);
                 true
             }
             Key::Native => {
@@ -2917,6 +2931,9 @@ pub(super) enum Key {
     Paste {
         plain: bool,
     },
+    /// Ctrl+Shift+[ (`true`): the section the caret is in folds under its heading;
+    /// Ctrl+Shift+]: the heading at the caret opens (`folds`).
+    Fold(bool),
 }
 
 impl Key {
@@ -3101,6 +3118,8 @@ pub(super) fn keys(frame: Div, state: &Entity<NoteState>) -> Div {
     let frame = take::<library::MovePageDown>(frame, state, Key::Page(End));
     let frame = take::<gpui_base::input::AddCursorAbove>(frame, state, Key::Swallow);
     let frame = take::<gpui_base::input::AddCursorBelow>(frame, state, Key::Swallow);
+    let frame = take::<super::FoldSection>(frame, state, Key::Fold(true));
+    let frame = take::<super::OpenSection>(frame, state, Key::Fold(false));
     let frame = take::<ToggleStrong>(frame, state, Key::Markdown(MarkdownKey::Strong));
     let frame = take::<ToggleEmphasis>(frame, state, Key::Markdown(MarkdownKey::Emphasis));
     // Enter: a list, a task list or a quote goes on (`markdown_keys`), else a new line natively;

@@ -3877,6 +3877,185 @@ fn section_tiles_are_views_of_the_notes_one_draft() {
     shell.click("Undo add “Ford.png”");
     assert_eq!(session_words(&mut shell), before);
     shell.update(|root, _, _| root.app.sessions.save_pending());
+    // Heading folds: the note's one owner, which every view of it asks. The words get a heading
+    // inside `What happened`, which tiles A, A2 and C and the Notes panel all draw.
+    let unfolded = session_words(&mut shell);
+    let ford = unfolded.replace(
+        "Hobb paid the toll.",
+        "### At the ford\n\nHobb paid the toll.",
+    );
+    load_session(&mut shell, &ford);
+    let mut happened = crate::gui::kit::probe::find_all("tile What happened");
+    happened.sort_by(|x, y| {
+        (x.top(), x.left())
+            .partial_cmp(&(y.top(), y.left()))
+            .expect("a place")
+    });
+    let (a, a2, c) = (happened[0], happened[1], happened[2]);
+    let in_panel = move |bounds: Bounds<Pixels>| bounds.center().x > grid_right;
+    let shows = |shell: &mut Shell, words: &str, inside: &dyn Fn(Bounds<Pixels>) -> bool| {
+        shell
+            .texts()
+            .iter()
+            .any(|(text, bounds)| text.contains(words) && inside(*bounds))
+    };
+    // The Notes panel folds `Open threads` by its control: its words go from the panel. Tile
+    // B's window is that section's words (its heading is not in it): B shows them still, so no
+    // tile is left with nothing and no way to open it.
+    let threads = crate::gui::kit::probe::find_all("Section: Open threads");
+    let [control] = threads[..] else {
+        panic!("only the panel draws the heading of Open threads: {threads:?}");
+    };
+    assert!(in_panel(control), "the control is the panel's");
+    assert!(
+        control.size.width >= px(24.0) && control.size.height >= px(24.0),
+        "the control is a full target: {control:?}"
+    );
+    shell.click_at(control.center());
+    assert!(
+        !shows(&mut shell, "Who cut the ropes?", &in_panel),
+        "the panel hides the folded section"
+    );
+    assert!(
+        painted_in(&mut shell, "Open threads").contains("Who cut the ropes?"),
+        "tile B shows the words of its own section"
+    );
+    // A fold at the end of a tile's words: `At the ford` runs to the end of tile A's window.
+    // Every view that draws the heading draws its control.
+    let ford_controls = crate::gui::kit::probe::find_all("Section: At the ford");
+    assert_eq!(ford_controls.len(), 4, "tiles A, A2 and C, and the panel");
+    let a2_control = *ford_controls
+        .iter()
+        .find(|bounds| a2.contains(&bounds.center()))
+        .expect("A2's control");
+    type Inside<'a> = &'a dyn Fn(Bounds<Pixels>) -> bool;
+    let inside: [(&str, Inside<'_>); 4] = [
+        ("A", &|bounds| a.contains(&bounds.center())),
+        ("A2", &|bounds| a2.contains(&bounds.center())),
+        ("C", &|bounds| c.contains(&bounds.center())),
+        ("the panel", &in_panel),
+    ];
+    // Each view checks its own selection against the folds, also against a fold another
+    // view made: tile A's caret is in the section's words (after `Rain.`), so A opens the
+    // fold A2's control made, and no word A's caret can type into is hidden.
+    let heading_end = ford.find("### At the ford").unwrap() + "### At the ford".len();
+    assert!(
+        section_read(&mut shell, "a").0.start > heading_end,
+        "A's caret is in the section"
+    );
+    shell.click_at(a2_control.center());
+    for (view, inside) in &inside {
+        assert!(
+            shows(&mut shell, "Hobb paid the toll.", inside),
+            "{view}: A's caret opened the fold again"
+        );
+    }
+    // With A's caret above the heading, A2's control folds the section, and every view that
+    // draws the heading hides its words and keeps the heading and its control. A's caret
+    // stays: a fold moves only the caret of the view whose act closed it.
+    let wolves = ford.find("Wolves at the ford.").unwrap();
+    let note = section_note(&mut shell, "a");
+    let handle = note.clone();
+    shell.update(move |_, window, cx| handle.set_caret(wolves, window, cx));
+    shell.click_at(a2_control.center());
+    for (view, inside) in &inside {
+        assert!(
+            !shows(&mut shell, "Hobb paid the toll.", inside),
+            "{view} hides the folded words"
+        );
+    }
+    for (view, inside) in &inside[1..] {
+        assert!(
+            shows(&mut shell, "Wolves at the ford.", inside),
+            "{view} shows the words above the heading"
+        );
+    }
+    assert_eq!(section_read(&mut shell, "a").0, wolves..wolves);
+    assert_eq!(
+        open_in(&mut shell, "a"),
+        "Wolves at the ford.",
+        "A's open block, above the heading, is as it was"
+    );
+    assert_eq!(
+        crate::gui::kit::probe::find_all("Section: At the ford").len(),
+        4,
+        "every view keeps the control"
+    );
+    // The folded lines take no room: in the panel, `Open threads` comes right under the
+    // folded heading.
+    let panel_line = |shell: &mut Shell, words: &str| {
+        shell
+            .texts()
+            .into_iter()
+            .find(|(text, bounds)| text == words && in_panel(*bounds))
+            .map(|(_, bounds)| bounds)
+            .expect("the panel's line")
+    };
+    let (ford_line, threads_line) = (
+        panel_line(&mut shell, "At the ford"),
+        panel_line(&mut shell, "Open threads"),
+    );
+    assert!(
+        threads_line.top() - ford_line.bottom() < px(40.0),
+        "no room where the folded lines were: {ford_line:?} {threads_line:?}"
+    );
+    shell.capture("screen-section-draft__01b-folded-in-every-view__1920x1080");
+    // A caret that enters the folded words opens the fold in every view: Right in tile A, from
+    // the end of the heading line (which opens nothing), then Down to the hidden line.
+    shell.press("alt-1 enter");
+    assert_eq!(focused_tile(&mut shell).as_deref(), Some("a"));
+    let handle = note.clone();
+    shell.update(move |_, window, cx| handle.set_caret(heading_end, window, cx));
+    assert!(
+        !shows(&mut shell, "Hobb paid the toll.", inside[1].1),
+        "a caret at the end of the heading line opens nothing"
+    );
+    shell.press("right down");
+    let hobb = ford.find("Hobb paid").unwrap();
+    assert_eq!(
+        section_read(&mut shell, "a").0,
+        hobb..hobb,
+        "A's caret is on the line that was hidden"
+    );
+    assert!(
+        open_in(&mut shell, "a").contains("Hobb paid the toll."),
+        "A's open block holds the words: {:?}",
+        open_in(&mut shell, "a")
+    );
+    for (view, inside) in &inside[1..] {
+        assert!(
+            shows(&mut shell, "Hobb paid the toll.", inside),
+            "{view} shows the words again"
+        );
+    }
+    // Ctrl+Shift+[ in tile A folds the section the caret is in, and the caret goes to the end
+    // of its heading line; a typed word goes there, never into the hidden words, and that edit
+    // of the heading opens the fold. Ctrl+Shift+] opens a fold.
+    shell.press("ctrl-shift-[");
+    assert_eq!(section_read(&mut shell, "a").0, heading_end..heading_end);
+    assert!(
+        !shows(&mut shell, "Hobb paid the toll.", inside[1].1),
+        "A2 hides the words A folded"
+    );
+    shell.press("ctrl-shift-]");
+    assert!(
+        shows(&mut shell, "Hobb paid the toll.", inside[1].1),
+        "Ctrl+Shift+] opens it"
+    );
+    shell.press("ctrl-shift-[");
+    shell.type_text("!");
+    let now = session_words(&mut shell);
+    assert_eq!(
+        now,
+        ford.replace("### At the ford", "### At the ford!"),
+        "the word went on the heading line"
+    );
+    assert!(
+        shows(&mut shell, "Hobb paid the toll.", inside[1].1),
+        "the edit of the heading line opened the fold"
+    );
+    load_session(&mut shell, &unfolded);
+    shell.update(|root, _, _| root.app.sessions.save_pending());
     // The capture saved the note, as the autosave would.
     let file = fs::read_to_string(&path).unwrap();
     let a = section_read(&mut shell, "a");

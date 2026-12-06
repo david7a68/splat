@@ -42,6 +42,7 @@ use std::ops::Range;
 
 pub mod callout;
 pub mod comments;
+pub mod folds;
 pub mod history;
 pub mod markdown_keys;
 pub mod structure;

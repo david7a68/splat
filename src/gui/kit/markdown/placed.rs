@@ -19,6 +19,10 @@
 //!   side of it, and the Tab-stop rows the keyboard can reach next (`TabRows`). A placed row from
 //!   the flow is drawn where the flow put it; another is built now, laid out alone at the true
 //!   width and put at its top. A flow row that is not placed is not drawn.
+//! - **Hidden rows** (`Hidden`): the rows of a folded heading's section (`Markdown::heading_folds`)
+//!   stay in the document, with their blocks, controls and matches. They take no height, are not
+//!   built or measured, and hold no Tab stop the keyboard reaches; their kept heights stay, so an
+//!   opened section needs no new measure.
 //! - **A width change**: the key was made at the last frame's width, so its heights are not
 //!   complete; the frame draws the placed rows at the true width at the old tops, keeps the new
 //!   width and asks for a frame, whose new key knows no height.
@@ -109,10 +113,43 @@ pub(crate) struct PlacedReport {
     pub unlisted: Vec<usize>,
 }
 
+/// The rows a document hides (a folded section's, `Markdown::heading_folds`): ranges of rows, in
+/// order and apart. Every placement question walks them in order or searches them once.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Hidden(pub Rc<Vec<Range<usize>>>);
+
+impl Hidden {
+    /// The hidden range that holds row `at`.
+    fn holding(&self, at: usize) -> Option<&Range<usize>> {
+        let after = self.0.partition_point(|range| range.start <= at);
+        self.0[..after].last().filter(|range| at < range.end)
+    }
+
+    pub fn holds(&self, at: usize) -> bool {
+        self.holding(at).is_some()
+    }
+
+    /// The first shown row at or after `at`.
+    fn shown_from(&self, at: usize) -> usize {
+        self.holding(at).map_or(at, |range| range.end)
+    }
+
+    /// The last shown row before `at`, if any.
+    fn shown_before(&self, at: usize) -> Option<usize> {
+        let row = at.checked_sub(1)?;
+        match self.holding(row) {
+            Some(range) => range.start.checked_sub(1),
+            None => Some(row),
+        }
+    }
+}
+
 /// Each row's height at one measure key, kept between frames.
 #[derive(Default)]
 pub(super) struct Heights {
     key: Option<MeasureKey>,
+    /// The rows hidden (`hide`): they count no height.
+    hidden: Hidden,
     /// Each row's height at `key`, or `None` while it is not known.
     rows: Vec<Option<Pixels>>,
     /// The rows not known, in order.
@@ -136,20 +173,31 @@ struct Provisional {
     sums: Rc<Vec<Pixels>>,
 }
 
-/// The tops of `rows` (a row not known counts as no height), with the `provisional` heights (in
-/// row order) in place of the kept ones: the one place that sums the rows.
-fn tops(rows: &[Option<Pixels>], provisional: &[(usize, Pixels)]) -> Rc<Vec<Pixels>> {
+/// The tops of `rows` (a row not known counts as no height, a `hidden` one none), with the
+/// `provisional` heights (in row order) in place of the kept ones: the one place that sums the
+/// rows. It walks the hidden ranges once, in order.
+fn tops(
+    rows: &[Option<Pixels>],
+    provisional: &[(usize, Pixels)],
+    hidden: &Hidden,
+) -> Rc<Vec<Pixels>> {
     #[cfg(test)]
     ROWS_SUMMED.with(|count| count.set(count.get() + rows.len()));
     let mut provisional = provisional.iter().peekable();
+    let mut hidden = hidden.0.iter().peekable();
     let mut sums = Vec::with_capacity(rows.len() + 1);
     let mut top = px(0.0);
     sums.push(top);
     for (at, height) in rows.iter().enumerate() {
-        top += match provisional.next_if(|(row, _)| *row == at) {
+        while hidden.next_if(|range| range.end <= at).is_some() {}
+        let shown = hidden.peek().is_none_or(|range| at < range.start);
+        let height = match provisional.next_if(|(row, _)| *row == at) {
             Some((_, height)) => *height,
             None => height.unwrap_or_default(),
         };
+        if shown {
+            top += height;
+        }
         sums.push(top);
     }
     Rc::new(sums)
@@ -159,6 +207,7 @@ fn tops(rows: &[Option<Pixels>], provisional: &[(usize, Pixels)]) -> Rc<Vec<Pixe
 /// pass (`Heights::measure`) makes one.
 pub(super) struct Measured {
     sums: Rc<Vec<Pixels>>,
+    hidden: Hidden,
 }
 
 /// One part of the document's flow, top to bottom (`Heights::plan`).
@@ -205,8 +254,17 @@ impl Heights {
 
     fn sums(&mut self) -> Rc<Vec<Pixels>> {
         self.sums
-            .get_or_insert_with(|| tops(&self.rows, &[]))
+            .get_or_insert_with(|| tops(&self.rows, &[], &self.hidden))
             .clone()
+    }
+
+    /// The rows a folded section hides now: a change sums the tops again, and keeps every
+    /// height (an opened section's rows are known still).
+    pub fn hide(&mut self, hidden: Hidden) {
+        if self.hidden != hidden {
+            self.hidden = hidden;
+            self.changed();
+        }
     }
 
     /// The flow of a frame at `key`: the drawn rows (`drawn`: from the first up to the row after
@@ -236,10 +294,12 @@ impl Heights {
             }
         };
         let skip = self.unknown.partition_point(|at| *at < first);
+        let hidden = &self.hidden;
         let mut unknown = self.unknown[skip..]
             .iter()
             .copied()
             .take_while(|at| *at < len)
+            .filter(|at| !hidden.holds(*at))
             .peekable();
         let mut hole = covers;
         loop {
@@ -296,22 +356,27 @@ impl Heights {
             self.unknown.retain(|at| rows[*at].is_none());
             self.changed();
         }
+        let hidden = self.hidden.clone();
         if this_frame.is_empty() {
-            return Measured { sums: self.sums() };
+            return Measured {
+                sums: self.sums(),
+                hidden,
+            };
         }
         if let Some(kept) = &self.provisional
             && kept.heights == this_frame
         {
             return Measured {
                 sums: kept.sums.clone(),
+                hidden,
             };
         }
-        let sums = tops(&self.rows, &this_frame);
+        let sums = tops(&self.rows, &this_frame, &self.hidden);
         self.provisional = Some(Provisional {
             heights: this_frame,
             sums: sums.clone(),
         });
-        Measured { sums }
+        Measured { sums, hidden }
     }
 
     /// Row `at`, built in this frame, holds a figure whose image size is not known yet.
@@ -357,6 +422,8 @@ pub(super) struct Layout {
     end: usize,
     /// The rows the hole covers (from `first` on), and its height.
     hole: Option<(Range<usize>, Pixels)>,
+    /// The rows hidden: no height, never placed.
+    pub hidden: Hidden,
 }
 
 impl Layout {
@@ -370,6 +437,7 @@ impl Layout {
             sums: measured.sums.clone(),
             first: drawn.start,
             hole,
+            hidden: measured.hidden.clone(),
         }
     }
 
@@ -438,10 +506,18 @@ impl Layout {
         let y = y.max(px(0.0));
         let base = self.sums[self.first];
         // The row of `rows` whose span holds `at` (a sum), else the last of them.
+        // A hidden row has no height, so the search lands on a shown row, but for the clamp to
+        // the last row: then the last shown one.
         let find = |rows: Range<usize>, at: Pixels| {
             (!rows.is_empty()).then(|| {
                 let after = self.sums[rows.start + 1..=rows.end].partition_point(|top| *top <= at);
-                Slot::Row((rows.start + after).min(rows.end - 1))
+                let row = (rows.start + after).min(rows.end - 1);
+                let row = if self.hidden.holds(row) {
+                    self.hidden.shown_before(row).unwrap_or(row).max(rows.start)
+                } else {
+                    row
+                };
+                Slot::Row(row)
             })
         };
         match &self.hole {
@@ -477,10 +553,16 @@ impl Placed {
             .hole
             .as_ref()
             .map_or(0..0, |(covered, _)| covered.clone());
+        let shown = |at: usize| !layout.hidden.holds(at);
         slots.extend(
             stops
                 .iter()
-                .filter(|at| **at >= layout.first && **at < layout.len() && !covered.contains(*at))
+                .filter(|at| {
+                    **at >= layout.first
+                        && **at < layout.len()
+                        && !covered.contains(*at)
+                        && shown(**at)
+                })
                 .map(|at| Slot::Row(*at)),
         );
         let band = band.start.max(px(0.0))..band.end.min(layout.total());
@@ -488,7 +570,9 @@ impl Placed {
             && let (Some(mut slot), Some(last)) = (layout.at(band.start), layout.at(band.end))
         {
             loop {
-                slots.push(slot);
+                if !matches!(slot, Slot::Row(at) if !shown(at)) {
+                    slots.push(slot);
+                }
                 if slot == last || layout.top(slot) >= band.end {
                     break;
                 }
@@ -500,11 +584,16 @@ impl Placed {
         }
         if let Some((covered, _)) = &layout.hole {
             slots.push(Slot::Hole);
-            if covered.start > layout.first {
-                slots.push(Slot::Row(covered.start - 1));
+            if let Some(before) = layout
+                .hidden
+                .shown_before(covered.start)
+                .filter(|at| *at >= layout.first)
+            {
+                slots.push(Slot::Row(before));
             }
-            if covered.end < layout.len() {
-                slots.push(Slot::Row(covered.end));
+            let after = layout.hidden.shown_from(covered.end);
+            if after < layout.len() {
+                slots.push(Slot::Row(after));
             }
         }
         slots.sort_by_key(|slot| layout.order(*slot));
@@ -550,22 +639,24 @@ impl Placement {
             Slot::Row(at) => Some(*at),
             Slot::Hole => None,
         };
+        // A hidden row is never built, and no gap: the rows on its other side are next.
+        let hidden = &self.layout.hidden;
         if down {
-            let mut end = covered.end;
+            let mut end = hidden.shown_from(covered.end);
             for at in slots[hole + 1..].iter().filter_map(rows) {
                 if at != end {
                     break;
                 }
-                end += 1;
+                end = hidden.shown_from(at + 1);
             }
             RowAt(covered.end)..RowAt(end)
         } else {
             let mut start = covered.start;
             for at in slots[..hole].iter().rev().filter_map(rows) {
-                if at + 1 != start {
+                if Some(at) != hidden.shown_before(start) {
                     break;
                 }
-                start -= 1;
+                start = at;
             }
             RowAt(start)..RowAt(covered.start)
         }
@@ -585,20 +676,32 @@ impl TabRows {
         &self,
         drawn: Range<usize>,
         focused: Option<usize>,
-        hole: Option<&Range<usize>>,
+        (hole, hidden): (Option<&Range<usize>>, &Hidden),
     ) -> Vec<usize> {
         let rows = &self.0[self.0.partition_point(|at| *at < drawn.start)
             ..self.0.partition_point(|at| *at < drawn.end)];
-        let mut reach = Vec::new();
-        reach.extend(rows.first());
-        reach.extend(rows.last());
-        // The last stop row before `before`, and the first at or after `after`.
-        let mut around = |before: usize, after: usize| {
-            let at = rows.partition_point(|row| *row < before);
-            if let Some(row) = at.checked_sub(1) {
-                reach.push(rows[row]);
+        // The last shown stop row before `before`, and the first shown at or after `after`: a
+        // hidden range is stepped over with one search.
+        let before = |mut before: usize| loop {
+            let row = *rows.get(rows.partition_point(|row| *row < before).checked_sub(1)?)?;
+            match hidden.holding(row) {
+                Some(range) => before = range.start,
+                None => return Some(row),
             }
-            reach.extend(rows.get(rows.partition_point(|row| *row < after)));
+        };
+        let after = |mut after: usize| loop {
+            let row = *rows.get(rows.partition_point(|row| *row < after))?;
+            match hidden.holding(row) {
+                Some(range) => after = range.end,
+                None => return Some(row),
+            }
+        };
+        let mut reach = Vec::new();
+        reach.extend(after(drawn.start));
+        reach.extend(before(drawn.end));
+        let mut around = |until: usize, from: usize| {
+            reach.extend(before(until));
+            reach.extend(after(from));
         };
         if let Some(focused) = focused {
             around(focused, focused + 1);
@@ -629,6 +732,8 @@ pub(super) struct Jump {
     /// The note the document is (`Markdown::document`): a jump is landed only by its note.
     pub document: Option<uuid::Uuid>,
     pub landing: super::Landing,
+    /// The row is hidden by a fold, which opens: not landed as settled this frame.
+    pub opening: bool,
 }
 
 /// The find's matches in the document (`Markdown::find`): its marks, the source they are of, and
@@ -885,7 +990,10 @@ impl Element for PlacedRows {
         let mut stops = self.tab_rows.reach(
             self.first..self.end,
             self.focused,
-            layout.hole.as_ref().map(|(covered, _)| covered),
+            (
+                layout.hole.as_ref().map(|(covered, _)| covered),
+                &layout.hidden,
+            ),
         );
         stops.extend(self.viewing);
         let placed = Placed::new(&layout, band, &stops);
@@ -930,6 +1038,7 @@ impl Element for PlacedRows {
             });
             let top = line.flatten().unwrap_or(row_top);
             let settled = settled_above
+                && !jump.opening
                 && self.heights.borrow().settled_above(Some(jump.row))
                 && line.is_none_or(|line| line.is_some());
             jump.landing

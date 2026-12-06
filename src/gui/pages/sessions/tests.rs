@@ -7128,10 +7128,21 @@ fn find_in_the_note() {
         heading,
         "the outline puts the caret on the heading"
     );
+    // Ctrl+Shift+[ on the heading folds its section: its lines go from the page.
+    shell.press("ctrl-shift-[");
+    assert!(
+        !painted(&mut shell, "Lantern line 1 of the night watch."),
+        "the section is folded"
+    );
+    shell.capture("session-fold__01-folded__960x1080");
     shell.expect_no_target("Find", "the bar is closed");
     shell.press("ctrl-f");
     shell.expect_bounds("Find", "Ctrl+F in the note opens its bar");
     shell.type_text("lantern");
+    assert!(
+        painted(&mut shell, "Lantern line 1 of the night watch."),
+        "the find opens the fold that holds its words"
+    );
     assert!(
         painted(&mut shell, "1 of 40"),
         "the count: {:?}",
@@ -7178,6 +7189,68 @@ fn find_in_the_note() {
             .is_empty(),
         "no mark stays after the bar closes"
     );
+    // Folds at two depths, a heading with no words under it, and a phrase across a mark.
+    // Ctrl+Shift+[ on `Bare` (no words under it) folds nothing and moves no caret; on `Gulls`
+    // it folds `On deck`, and on the `What happened` heading that section, around it. The find
+    // reads the whole note as shown (`circle the` across `**circle** the`), counts the match
+    // in the hidden words, and opens both folds.
+    let unfolded = note_words(&mut shell);
+    let decked = unfolded.replace(
+        "Gulls **circle** the mast.",
+        "### Bare\n\n### On deck\n\nGulls **circle** the mast.",
+    );
+    set_note(&mut shell, &decked);
+    let caret_at = |shell: &mut Shell, at: usize| {
+        let placed = note.clone();
+        shell.update(move |_, window, cx| placed.set_caret(at, window, cx));
+    };
+    let caret = |shell: &mut Shell| {
+        let note = note.clone();
+        shell.update(move |_, _, cx| note.read(cx).caret())
+    };
+    let bare = decked.find("### Bare").unwrap() + 4;
+    caret_at(&mut shell, bare);
+    shell.press("ctrl-shift-[");
+    assert_eq!(
+        caret(&mut shell),
+        bare,
+        "a heading with no words folds nothing"
+    );
+    assert!(
+        painted(&mut shell, "Gulls circle the mast."),
+        "{:?}",
+        shell.texts()
+    );
+    caret_at(&mut shell, decked.find("Gulls").unwrap());
+    shell.press("ctrl-shift-[");
+    let deck = decked.find("### On deck").unwrap() + "### On deck".len();
+    assert_eq!(
+        caret(&mut shell),
+        deck,
+        "the caret goes to the folded heading's end"
+    );
+    caret_at(&mut shell, heading);
+    shell.press("ctrl-shift-[");
+    assert_eq!(caret(&mut shell), heading, "a caret on the heading stays");
+    assert!(
+        !painted(&mut shell, "Lantern line 1 of the night watch."),
+        "What happened is folded"
+    );
+    shell.press("ctrl-f");
+    shell.press("ctrl-a");
+    shell.type_text("circle the");
+    assert!(painted(&mut shell, "1 of 1"), "{:?}", shell.texts());
+    assert!(
+        painted(&mut shell, "Lantern line 1 of the night watch.")
+            && painted(&mut shell, "Gulls circle the mast."),
+        "the find opens both folds: {:?}",
+        shell.texts()
+    );
+    // The bar keeps its words for the next open: `lantern` again.
+    shell.press("ctrl-a");
+    shell.type_text("lantern");
+    shell.press("escape");
+    set_note(&mut shell, &unfolded);
     // Ctrl+H in Write: the bar opens with its replace row. Enter in the row replaces the
     // current match, Ctrl+Alt+Enter every match, each through the note's edit path: each is one
     // Ctrl+Z in the note, which puts back the exact words.
