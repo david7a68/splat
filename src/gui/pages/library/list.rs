@@ -70,7 +70,10 @@ fn about_row(
     label: String,
     selected: bool,
     unsaved: bool,
-    press: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+    (press, listed): (
+        impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+        kit::Listed,
+    ),
 ) -> kit::Row {
     let c = colors();
     // The mark has the fault's tone (`about_label`): an unreadable manifest is an error, a
@@ -101,7 +104,7 @@ fn about_row(
                 .truncate()
                 .child(words),
         )
-        .listed()
+        .listed(listed)
         .on_click(press)
 }
 
@@ -212,7 +215,7 @@ fn sections_list(
                 label.clone(),
                 *selected,
                 root.app.library.note_unsaved(*note),
-                press(at),
+                (press(at), keys.listed()),
             )
             .into_any_element(),
         );
@@ -240,7 +243,7 @@ fn sections_list(
                         row.painted.then_some(row.count),
                         row.selected,
                     )
-                    .listed()
+                    .listed(keys.listed())
                     .on_click(press(at))
                     .into_any_element(),
                 );
@@ -534,7 +537,7 @@ pub(super) fn entries_column(
                                         ElementId::Name(format!("library-row-{id}").into()),
                                         format!("{} · {}", entry.name, entry.subtitle),
                                     )
-                                    .listed()
+                                    .listed(press.listed())
                                     .height(px(crate::design::ENTRY_ROW_HEIGHT))
                                     .selected(entry.selected)
                                     .unsaved(unsaved == Some(entry.id))

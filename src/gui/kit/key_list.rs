@@ -554,6 +554,11 @@ fn menu_id(list: &ElementId, id: &str) -> ElementId {
 }
 
 impl<V: 'static> Keys<V> {
+    /// The mark its rows take (`Row::listed`): a row with it is one of this list's.
+    pub fn listed(&self) -> super::list::Listed {
+        super::list::Listed::made()
+    }
+
     /// A list of `count` rows, `page` of them in view at most, kept at `owner`; `act` is what a
     /// row does (a press on the row does the same).
     pub fn new(

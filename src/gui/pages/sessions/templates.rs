@@ -100,7 +100,7 @@ fn list(root: &mut SplatRoot, alone: bool, cx: &mut Context<SplatRoot>) -> AnyEl
                             row.kind,
                             row.selected,
                         )
-                        .listed()
+                        .listed(press.listed())
                         .on_click(cx.listener(
                             move |root, _, window, cx| {
                                 press.act(root, at, window, cx);

@@ -757,7 +757,7 @@ fn add_menu(
                                 id(format!("{}-name:{name}", menu.id)),
                                 format!("Plan {name}"),
                             )
-                            .listed()
+                            .listed(row_keys.listed())
                             .height(row_height)
                             .selected(active == Some(row))
                             .on_click(cx.listener(move |root, _, window, cx| {

@@ -800,7 +800,7 @@ fn lists(
                         .child(
                             div().flex_1().min_w_0().child(
                                 Row::new(id("content-package", module), spoken)
-                                    .listed()
+                                    .listed(press.listed())
                                     .height(Density::Glance.row() + XS)
                                     .selected(row.selected)
                                     .on_click(cx.listener(move |root, _, window, cx| {
@@ -851,7 +851,7 @@ fn lists(
                     },
                     needed_shown,
                 )
-                .listed()
+                .listed(press.listed())
                 .height(Density::Glance.row() + XS)
                 .on_click(cx.listener(move |root, _, window, cx| {
                     press.act(root, at, window, cx);
@@ -1001,7 +1001,7 @@ fn needed_column(
                         id("content-needed-row", row.id),
                         format!("{} · {}", row.name, row.detail),
                     )
-                    .listed()
+                    .listed(press.listed())
                     .height(row_height)
                     .selected(active == Some(at))
                     .on_click(cx.listener(move |root, _, window, cx| {

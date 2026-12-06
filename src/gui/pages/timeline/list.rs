@@ -358,7 +358,7 @@ fn row_element(
         ElementId::Name(format!("timeline-row-{id}").into()),
         words.name.clone(),
     )
-    .listed()
+    .listed(keys.listed())
     .height(ROW)
     .selected(selected)
     .on_click(cx.listener(move |root, _, window, cx| keys.act(root, at, window, cx)))

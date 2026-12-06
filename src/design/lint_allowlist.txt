@@ -82,8 +82,6 @@ src/ui_state.rs raw-write 2
 # own place of the keyboard, so the keyboard there is with that control, not with the page.
 # A handle's or an element's `.tab_stop(true)` counts as well: in these files each is on a handle
 # or an element counted on the same line or made focusable just before it.
-# Library: the entry list's row handle, on the row's cell (Up and Down move it).
-src/gui/pages/library/list.rs page-focus 2
 # Lookup: its frame in the side panel or its tile, so a press in Lookup gives it its keys.
 src/gui/pages/lookup/mod.rs page-focus 2
 # Party bar: the `N more` count, a Tab stop that shows the hidden members.
@@ -158,14 +156,20 @@ src/gui/pages/settings/campaign_list.rs dropdown-from-data 1
 src/gui/pages/settings/recording.rs dropdown-from-data 3
 src/gui/pages/world/reader.rs dropdown-from-data 1
 src/gui/rail.rs dropdown-from-data 1
-# Page list rows built by hand, not on `kit::Keys` (`list-row-by-hand`). Each is a list that
-# has keys of its own or waits for its page's PR: Campaign → Packages' package rows, Library's
-# entry list (its own key list, #1079), its section rows and its About row,
-# Lookup's results and its recent notes (its own arrows), the run panel's list, a DM screen
-# tile's rows (Row::steady, arrows of the tile), and the Sessions templates list.
-src/gui/pages/campaigns/packages.rs list-row-by-hand 2
-src/gui/pages/library/list.rs list-row-by-hand 3
-src/gui/pages/lookup/panel.rs list-row-by-hand 2
+# Page lists not on `kit::Keys` (`list-row-by-hand`: a pressed row that is not `listed`, the
+# key list's mark made by hand, or a page's own column of rows). The named exceptions:
+# - Campaign → Packages' review of a change (`packages.rs` 1): a measured column of the rows of
+#   one review, each with its own controls; a small list, not one the DM picks from.
+# - An encounter's loot suggestions (`loot.rs` 1): the add field's Up, Down and Enter choose
+#   them, and the field keeps the keyboard.
+# - The run panel's list (`run/panel.rs` 1): it draws from `&Run` with no `SplatRoot` for the
+#   key list's state; it moves when the run panel's draw gets the root.
+# - The DM screen section settings' heading picker (`screen/settings.rs` 1): its state is the
+#   open dialog's draft, which a window owns, so no `Keys` owner function reaches it.
+# - A DM screen tile's rows (`screen/tile.rs` 4): Row::steady, two columns of rows whose arrows
+#   and row focus are the tile's, per window.
+src/gui/pages/campaigns/packages.rs list-row-by-hand 1
+src/gui/pages/encounters/loot.rs list-row-by-hand 1
 src/gui/pages/run/panel.rs list-row-by-hand 1
-src/gui/pages/screen/tile.rs list-row-by-hand 2
-src/gui/pages/sessions/templates.rs list-row-by-hand 1
+src/gui/pages/screen/settings.rs list-row-by-hand 1
+src/gui/pages/screen/tile.rs list-row-by-hand 4

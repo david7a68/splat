@@ -181,7 +181,7 @@ fn row(
         ElementId::Name(SharedString::from(format!("session-row-{id}"))),
         name.clone(),
     )
-    .listed()
+    .listed(keys.listed())
     .height(row_height())
     .selected(row.selected)
     .unsaved(row.unsaved)

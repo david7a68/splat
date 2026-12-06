@@ -383,7 +383,7 @@ fn row(
         } else {
             MEMBER_ROW + px(16.0)
         })
-        .listed()
+        .listed(keys.listed())
         .selected(selected)
         .unsaved(unsaved)
         .on_click({

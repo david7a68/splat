@@ -650,7 +650,7 @@ fn section_choices(
                         heading.clone(),
                     )
                     .height(Density::Read.control())
-                    .listed()
+                    .listed(kit::Listed::by_hand())
                     .selected(at == active)
                     .child(mark)
                     .child(

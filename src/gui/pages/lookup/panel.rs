@@ -477,6 +477,7 @@ fn results(
     }
     // Only the rows in view are built, so a list after `Show all` costs what five rows do.
     if count > 0 {
+        let listed = keys.listed();
         let column = keys.list(
             "lookup_results",
             "Results",
@@ -485,7 +486,7 @@ fn results(
             cx.processor(
                 move |root: &mut SplatRoot, range: std::ops::Range<usize>, window, cx| {
                     range
-                        .filter_map(|at| result_row(root, at, room, window, cx))
+                        .filter_map(|at| result_row(root, (at, listed), room, window, cx))
                         .collect::<Vec<_>>()
                 },
             ),
@@ -516,7 +517,7 @@ fn results(
 /// (measured once per row's words and room, `State::fitted`).
 fn result_row(
     root: &mut SplatRoot,
-    at: usize,
+    (at, listed): (usize, kit::Listed),
     room: gpui::Pixels,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
@@ -550,7 +551,7 @@ fn result_row(
     };
     Some(
         Row::new(("lookup-result", at), full.clone())
-            .listed()
+            .listed(listed)
             .height(RESULT_ROW)
             .selected(row.selected)
             .object(row.to, row.active)
@@ -633,7 +634,7 @@ fn recent(
         let press = keys.clone();
         rows.push(
             Row::new(("lookup-recent", at), name)
-                .listed()
+                .listed(press.listed())
                 .height(Density::Read.row())
                 .on_click(cx.listener(move |root, _, window, cx| {
                     press.act(root, at, window, cx);

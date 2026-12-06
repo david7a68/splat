@@ -73,7 +73,7 @@ pub use key_list::{
 };
 pub use key_table::{Chord, Held, KeyRow};
 pub use link::{Link, link};
-pub use list::{Row, selected_look, selected_mark, two_line_row, unsaved_mark};
+pub use list::{Listed, Row, selected_look, selected_mark, two_line_row, unsaved_mark};
 pub use list_place::{ListPlace, ListPlaces, PlaceKey, RowKey, kept_column};
 pub use markdown::{Markdown, markdown};
 pub use menu::{Dropdown, LayerMenu, MenuButton, MenuItem, Popover, StatusMenu, raised};
