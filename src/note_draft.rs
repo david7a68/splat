@@ -920,7 +920,7 @@ pub fn write_guarded(
     }
     // The one conditional write: it checks the very file it replaces (`file_batch`).
     use splat_campaign::file_batch::{self, Written};
-    let outcome = file_batch::write(path, expected.map(str::as_bytes), Some(text.as_bytes()));
+    let outcome = file_batch::write(path, expected.map(str::as_bytes), text.as_bytes());
     let unsynced = match outcome {
         Written::Done(()) => None,
         // The bytes are on disk: the write is done, and its fault rides with it.

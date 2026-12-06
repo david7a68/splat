@@ -17,18 +17,37 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 /// Puts `after` at `path` (`None`: removes the file) only while the file holds `expected`
-/// (`None`: no file): the one conditional write (`splat_campaign::file_batch::write`), which
-/// checks the very file it replaces or removes.
+/// (`None`: no file): the one conditional write (`splat_campaign::file_batch::write`, and
+/// `remove_read` for a removal), which checks the very file it replaces or removes. The
+/// recording keeps the bytes a removal took (`Removed`), for the Apply's Undo.
 pub(super) fn write(path: &Path, expected: Option<&[u8]>, after: Option<&[u8]>) -> Written {
     if let Err(error) = point() {
         return Written::Refused(Refusal::Io(splat_campaign::file_batch::Failed::new(
             splat_campaign::file_batch::Act::Save,
         )(error)));
     }
-    let written = file_batch::write(path, expected, after);
+    let (written, before) = match (after, expected) {
+        (Some(after), expected) => (
+            file_batch::write(path, expected, after),
+            Before::of(expected),
+        ),
+        (None, Some(expected)) => match file_batch::remove_read(path, expected) {
+            Written::Done(removed) => (Written::Done(()), Before::Bytes(removed.into_undo())),
+            Written::Unsynced(removed, error) => (
+                Written::Unsynced((), error),
+                Before::Bytes(removed.into_undo()),
+            ),
+            Written::Refused(refusal) => (Written::Refused(refusal), Before::Absent),
+            Written::NotRestored { kept, error } => {
+                (Written::NotRestored { kept, error }, Before::Absent)
+            }
+        },
+        // No file wanted, and none read.
+        (None, None) => return Written::Done(()),
+    };
     match &written {
         Written::Done(()) | Written::Unsynced((), _) => {
-            record(|writes| writes.note(path, Before::of(expected), after, Made::File));
+            record(|writes| writes.note(path, before, after, Made::File));
         }
         // What is at the path now is not known: an Undo cannot say what it would put back.
         Written::NotRestored { .. } => {
@@ -279,7 +298,12 @@ impl Writes {
             if !path.exists() {
                 continue;
             }
-            match file_batch::write(path, net.after.as_deref(), None) {
+            // The archive this Apply made: it goes while it holds the bytes it was made with.
+            let Some(made) = net.after.as_deref() else {
+                kept.push(path.clone());
+                continue;
+            };
+            match file_batch::remove_read(path, made).forget_own(file_batch::OwnFile::Undone) {
                 Written::Done(()) => {}
                 Written::Refused(Refusal::Changed | Refusal::Exists) => kept.push(path.clone()),
                 outcome => faults.extend(outcome.words(path)),

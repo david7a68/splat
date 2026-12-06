@@ -995,7 +995,7 @@ impl Book {
         }
         // The one conditional write: it checks the very file it replaces (`file_batch`).
         use splat_campaign::file_batch::{Refusal, Written, write};
-        let unsynced = match write(path, current.as_deref(), Some(text.as_bytes())) {
+        let unsynced = match write(path, current.as_deref(), text.as_bytes()) {
             Written::Done(()) => None,
             // On disk: the baseline below moves, then the fault is shown.
             outcome @ Written::Unsynced(..) => outcome.words(path),

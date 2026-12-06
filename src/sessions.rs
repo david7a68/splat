@@ -650,7 +650,7 @@ fn transfer_file(
     before_delete();
     // The one conditional write: the source goes only while it holds the bytes copied
     // (`file_batch`), checked on the very file it removes.
-    use splat_campaign::file_batch::{Refusal, Written, write};
+    use splat_campaign::file_batch::{OwnFile, Refusal, Written, remove_read};
     let removed = {
         #[cfg(test)]
         if let Some(error) = failing_transfer("remove") {
@@ -658,10 +658,10 @@ fn transfer_file(
                 file_batch::Act::Delete,
             )(error)))
         } else {
-            write(source, Some(&bytes), None)
+            remove_read(source, &bytes).forget_own(OwnFile::Moved)
         }
         #[cfg(not(test))]
-        write(source, Some(&bytes), None)
+        remove_read(source, &bytes).forget_own(OwnFile::Moved)
     };
     match removed {
         Written::Done(()) => {}
