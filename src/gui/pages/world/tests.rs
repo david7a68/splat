@@ -224,12 +224,52 @@ fn a_saved_note_costs_the_page_the_same_at_any_size() {
         shell.settle();
         let after = counts();
         work.push((after.0 - before.0, after.1 - before.1, after.2 - before.2));
+        if count == 200 {
+            tab_leaves_the_long_list(&mut shell);
+        }
     }
     assert_eq!(
         work[0], work[1],
         "the page's work after a save is the same at 20 notes and at 200: (rows made, notes \
          ranked for the groups, pages checked) {work:?}"
     );
+}
+
+/// The notes list is a key list (`kit::key_list`): the arrows walk its rows, and Tab leaves it.
+/// Its column makes only the rows in view, but it does not carry Tab on to them
+/// (`virtual_list::measured_rows`), so Tab and Shift+Tab through its one stop and its fold
+/// heading leave the list where it is. A control with the keyboard is whole in the window; the
+/// list's own stop draws its active row, not a ring, so it shows as no control.
+fn tab_leaves_the_long_list(shell: &mut Shell) {
+    let first = crate::gui::kit::probe::names()
+        .into_iter()
+        .find(|name| name.starts_with("Crate 0 · "))
+        .expect("Crate 0's row");
+    let row = shell.bounds(&first).expect("the row");
+    let height = shell.size().height;
+    for key in ["tab", "shift-tab"] {
+        let mut heading = false;
+        for _ in 0..12 {
+            shell.press(key);
+            let Some((bounds, _)) = crate::gui::kit::probe::focused() else {
+                continue;
+            };
+            assert!(
+                bounds.top() >= px(0.0) && bounds.bottom() <= height,
+                "the control with the keyboard is in the window: {bounds:?}"
+            );
+            // The group's fold heading stands just above the first row.
+            heading |= bounds.bottom() <= row.top() + px(1.0)
+                && bounds.top() >= row.top() - px(40.0)
+                && bounds.left() < row.right();
+        }
+        assert!(heading, "{key} passed the list's heading");
+        assert_eq!(
+            shell.bounds(&first),
+            Some(row),
+            "{key} leaves the key list where it is"
+        );
+    }
 }
 
 /// The list, New's menu, an NPC's form and the note it makes (scenario `world`).

@@ -67,6 +67,39 @@ pub fn measured_column(
     row: impl FnMut(usize, &mut Window, &mut App) -> AnyElement + 'static,
 ) -> impl IntoElement {
     let id = column_id(&id.into());
+    carries(&id, state, measured(id.clone(), state, row)).vertical_scrollbar(state)
+}
+
+/// `measured_column` for a key list (`kit::key_list`), whose rows the arrows walk: Tab leaves the
+/// list, so the column does not carry it on (a fold heading in it would scroll the list away).
+pub(super) fn measured_rows(
+    id: impl Into<ElementId>,
+    state: &ListState,
+    row: impl FnMut(usize, &mut Window, &mut App) -> AnyElement + 'static,
+) -> impl IntoElement {
+    measured(column_id(&id.into()), state, row).vertical_scrollbar(state)
+}
+
+/// The column `id` of the rows of `state` (`measured_column`), before its scroll bar.
+fn measured(
+    id: ElementId,
+    state: &ListState,
+    row: impl FnMut(usize, &mut Window, &mut App) -> AnyElement + 'static,
+) -> gpui::Stateful<gpui::Div> {
+    div().id(id).size_full().min_h_0().child(
+        gpui::list(state.clone(), row)
+            .with_sizing_behavior(gpui::ListSizingBehavior::Auto)
+            .size_full()
+            .pr(SCROLL_BAR_WIDTH),
+    )
+}
+
+/// `column` (the column `id` of `state`'s rows) with its own Tab and Shift+Tab (`carry`).
+fn carries(
+    id: &ElementId,
+    state: &ListState,
+    column: gpui::Stateful<gpui::Div>,
+) -> gpui::Stateful<gpui::Div> {
     let name = SharedString::from(id.to_string());
     let mut context = KeyContext::default();
     context.add(CARRY);
@@ -83,20 +116,10 @@ pub fn measured_column(
         }
     };
     let (next, last) = (on(true), on(false));
-    div()
-        .id(id)
+    column
         .key_context(context)
         .on_action(move |_: &NextStop, window, cx| next(window, cx))
         .on_action(move |_: &LastStop, window, cx| last(window, cx))
-        .size_full()
-        .min_h_0()
-        .child(
-            gpui::list(state.clone(), row)
-                .with_sizing_behavior(gpui::ListSizingBehavior::Auto)
-                .size_full()
-                .pr(SCROLL_BAR_WIDTH),
-        )
-        .vertical_scrollbar(state)
 }
 
 /// The rows of a `scroll_column_with` on `handle` whose tops and bottoms are `spans` (in order,

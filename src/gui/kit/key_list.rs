@@ -1025,7 +1025,7 @@ impl<V: 'static> Keys<V> {
         let handler = self.handler(false, cx);
         let element =
             self.frame(view, &id, &name, handler)
-                .child(super::virtual_list::measured_column(
+                .child(super::virtual_list::measured_rows(
                     id,
                     state,
                     move |at, window, cx| {
