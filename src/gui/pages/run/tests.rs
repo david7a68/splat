@@ -248,7 +248,7 @@ fn encounter_run_live() {
     );
     // Shift+C marks concentration; damage makes its save due, and Shift+F10 opens the row's
     // menu, where the DM records it. +2 heals the damage back.
-    let conc = |shell: &mut Shell| participant(shell, "Ember Cultist").concentration;
+    let conc = |shell: &mut Shell| participant(shell, "Ember Cultist").concentrates();
     shell.press("shift-c");
     assert!(conc(&mut shell), "Shift+C marks concentration");
     shell.type_text("2");
@@ -519,6 +519,44 @@ fn encounter_run_live() {
         "the row shows the tag: {tagged:?}"
     );
     shell.capture("encounter-run__09c-tag-on-the-row__1200x800");
+    // The tag shows wherever the row's name does (`Participant::shown_name`): the dock, the
+    // Log, and the turn strip that the header and the DM screen's run tile read.
+    assert!(
+        shell.bounds("Selected: Ember Cultist · Blue").is_some(),
+        "the dock shows the tag"
+    );
+    let (line, current) = shell.update(|root, _, cx| {
+        let run = root.app.encounters.run_mut().unwrap();
+        let at = run
+            .state
+            .participants
+            .iter()
+            .position(|p| p.name == "Ember Cultist")
+            .unwrap();
+        run.run_command(Command::Damage(at, 1));
+        let line = run.state.log.last().cloned().unwrap_or_default();
+        let current = run.current().unwrap();
+        run.run_command(Command::Tag(current, "Green".into()));
+        cx.notify();
+        (line, run.strip().current)
+    });
+    assert!(
+        line.starts_with("Ember Cultist · Blue: "),
+        "the Log: {line}"
+    );
+    assert!(
+        current.is_some_and(|name| name.ends_with(" · Green")),
+        "the strip names the current row with its tag"
+    ); // The header's turn heading, as drawn, names the current row with its tag.
+    shell.settle();
+    let drawn: Vec<String> = names()
+        .into_iter()
+        .filter(|name| name.starts_with("Turn heading: "))
+        .collect();
+    assert!(
+        drawn.len() == 1 && drawn[0].ends_with(" · Green"),
+        "the heading shows the tag: {drawn:?}"
+    );
 }
 
 /// The live run at the smallest window.
@@ -592,6 +630,63 @@ fn encounter_run_small() {
             .all(|(text, _)| text != "Shift+F10 or Menu"),
         "Escape closes the Keys panel"
     );
+
+    // Cast at the smallest window: Tab reaches it and scrolls it into the stat block's view,
+    // and Enter casts. Undo, then S casts it from the keyboard too. A longer stat block puts
+    // Cast below the panel's edge: the tile above it, revealed by its own Tab, ends at the edge.
+    shell.update(|root, _, cx| {
+        let run = root.app.encounters.run_mut().unwrap();
+        let row = run
+            .state
+            .participants
+            .iter()
+            .position(|p| p.name == "Ember Cultist")
+            .unwrap();
+        let mut entry = (*run.state.participants[row].definition).clone();
+        let long = "Ash Shroud. Smoke hangs around the cultist and drifts with it. ".repeat(12);
+        entry.body = entry
+            .body
+            .replacen("Spellcasting.", &format!("{long}\n\nSpellcasting."), 1)
+            .into();
+        run.state.participants[row].definition = std::sync::Arc::new(entry);
+        cx.notify();
+    });
+    shell.settle();
+    let hidden = crate::gui::kit::probe::find_in_view("Cast Ashfall").is_none_or(|(cast, view)| {
+        view.size.height < cast.size.height || cast.top() >= view.bottom()
+    });
+    assert!(hidden, "Cast starts out of view");
+    let focused = format!("{}Cast Ashfall", crate::gui::kit::markdown::FOCUSED);
+    let mut presses = 0;
+    while crate::gui::kit::probe::find_in_view(&focused).is_none() {
+        assert!(presses < 120, "Tab reaches Cast Ashfall");
+        shell.press("tab");
+        presses += 1;
+    }
+    let (cast, view) = crate::gui::kit::probe::find_in_view(&focused).unwrap();
+    assert!(
+        // Its whole height is seen (a quiet button hangs its padding into the gutter).
+        view.top() <= cast.top() && cast.bottom() <= view.bottom(),
+        "Tab scrolls Cast into view: {cast:?} in {view:?}"
+    );
+    let ember = |shell: &mut Shell| {
+        participant(shell, "Ember Cultist")
+            .conc_spell()
+            .map(str::to_owned)
+    };
+    assert_eq!(ember(&mut shell), None);
+    shell.press("enter");
+    assert_eq!(ember(&mut shell).as_deref(), Some("Ashfall"), "Enter casts");
+    shell.update(|root, _, cx| {
+        root.app.encounters.run_mut().unwrap().undo();
+        cx.notify();
+    });
+    shell.settle();
+    assert_eq!(ember(&mut shell), None);
+    let blank = crate::gui::pages::sessions::tests::run_blank(&mut shell);
+    shell.click_at(blank);
+    shell.press("s");
+    assert_eq!(ember(&mut shell).as_deref(), Some("Ashfall"), "S casts");
 }
 
 /// Setup: rows with their initiative, Roll NPCs, Begin combat waits for initiative, and typed
@@ -1598,6 +1693,71 @@ fn run_correct_sync_editor() {
         log + 1,
         "the check rolls for this row, into the run's Log"
     );
+    // #1099 on the run: a long rest waits for this row's sync, then the DM stops sync in
+    // Correct. Correct's footer says the rest did not go; another row's Correct does not show
+    // it; back on this row, Dismiss ends it there.
+    shell.click("Correct");
+    let at = shell.read(|root| {
+        let run = root.app.encounters.run().unwrap();
+        run.state
+            .participants
+            .iter()
+            .position(|p| p.name == "Iselle Marrowind")
+            .unwrap()
+    });
+    // A sync with nothing unsent, so the rest can wait for the next exchange.
+    shell.update(|root, _, _| {
+        root.app
+            .encounters
+            .simulate_sync_state("Iselle Marrowind", SyncState::Matching);
+    });
+    let queued = shell.update(|root, _, cx| {
+        let sync = root
+            .app
+            .encounters
+            .run_mut()
+            .unwrap()
+            .syncs
+            .get_mut(&at)
+            .unwrap();
+        cx.notify();
+        sync.request(splat_party::combat_sync::SheetAction::LongRest {
+            reset_max_hp_bonus: false,
+            reduce_exhaustion: false,
+        })
+    });
+    assert_eq!(queued, Ok(()), "the rest waits for the next exchange");
+    shell.click("Sync this sheet with D&D Beyond");
+    let dropped = "Sync stopped. The long rest did not go to D&D Beyond.";
+    assert!(
+        shell.bounds(dropped).is_some(),
+        "Correct says the rest did not go"
+    );
+    let other = shell.read(|root| {
+        let run = root.app.encounters.run().unwrap();
+        run.state
+            .participants
+            .iter()
+            .find(|p| p.name != "Iselle Marrowind")
+            .map(|p| p.name.clone())
+            .unwrap()
+    });
+    shell.click(&other);
+    assert_eq!(
+        shell.read(|root| root.app.encounters.run().unwrap().panel),
+        Panel::Record
+    );
+    assert!(
+        shell.bounds(dropped).is_none(),
+        "the result stays with its row"
+    );
+    shell.click("Iselle Marrowind");
+    assert!(
+        shell.bounds(dropped).is_some(),
+        "back on its row, it shows again"
+    );
+    shell.click("Dismiss this message");
+    assert!(shell.bounds(dropped).is_none(), "Dismiss ends it");
 }
 /// Every harness name now drawn.
 fn names() -> Vec<String> {
@@ -2156,6 +2316,58 @@ fn run_effects_on_rows() {
         cx.notify();
     });
     assert_eq!(level(&mut shell), Some(6), "Undo takes back one level");
+
+    // A concentration spell with no roll (Ashfall) has Cast under its tile in the stat block:
+    // its caster concentrates on it, as one step with a Log line and Undo. An unrelated step
+    // after it is its own.
+    shell.update(|root, _, cx| {
+        root.app.encounters.run_mut().unwrap().panel = Panel::Reference;
+        cx.notify();
+    });
+    shell.settle();
+    let on = |shell: &mut Shell| {
+        let p = participant(shell, "Ember Cultist");
+        (p.concentrates(), p.conc_spell().map(str::to_owned))
+    };
+    assert_eq!(on(&mut shell), (false, None));
+    shell.click("Cast Ashfall");
+    assert_eq!(
+        on(&mut shell),
+        (true, Some("Ashfall".to_owned())),
+        "Cast marks the caster"
+    );
+    let run = |shell: &mut Shell| {
+        shell.read(|root| {
+            let run = root.app.encounters.run().unwrap();
+            (
+                run.undo_label(),
+                run.state.log.last().cloned().unwrap_or_default(),
+            )
+        })
+    };
+    let (label, line) = run(&mut shell);
+    assert_eq!(label, "Undo: concentration on Ashfall for Ember Cultist");
+    assert!(line.ends_with("Concentrating on Ashfall."), "{line}");
+    let at_cast = steps(&mut shell);
+    shell.click("Cast Ashfall");
+    assert_eq!(
+        steps(&mut shell),
+        at_cast,
+        "the same spell again is no step"
+    );
+    remove_last(&mut shell);
+    assert_eq!(
+        on(&mut shell).1.as_deref(),
+        Some("Ashfall"),
+        "an unrelated step keeps it"
+    );
+    shell.update(|root, _, cx| {
+        let run = root.app.encounters.run_mut().unwrap();
+        run.undo();
+        run.undo();
+        cx.notify();
+    });
+    assert_eq!(on(&mut shell), (false, None), "Undo takes the Cast back");
 }
 
 /// A creature the encounter changed: its card says what to add by hand

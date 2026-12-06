@@ -1060,6 +1060,8 @@ pub(crate) const STAGED: &[Staged] = &[
             ("src/gui/kit/edge.rs", 2),
             // Each window's targets, by handle.
             ("src/gui/kit/find.rs", 1),
+            // Each window's focus as its last frame saw it, by window id.
+            ("src/gui/kit/focus.rs", 1),
             // Each window's layers, by handle.
             ("src/gui/kit/layer.rs", 1),
             // The app's state context.

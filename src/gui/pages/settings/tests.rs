@@ -451,15 +451,7 @@ fn recording_tab() {
     // Reset puts Splat's own instructions back, and the DM's words wait in a result with Undo.
     // A: the first pass; an unrelated B: the second pass. Undo of A brings A's words back on
     // screen and in the settings, and B's reset stays.
-    // (A window tall enough for both editors: the tab does not scroll yet.)
-    drop(shell);
-    let mut shell = Shell::with_size(
-        "settings-recording-tall",
-        Seed::Campaign,
-        size(px(1200.0), px(1600.0)),
-    );
-    shell.click("Settings");
-    shell.click("Recording and processing");
+    // The tab scrolls at 1200 × 800: each press below brings its control into view first.
     use crate::processing::settings::view::Prompt;
     let prompt = |shell: &mut Shell, which: Prompt| {
         shell.read(move |root| root.app.processing.prompt(which).to_owned())
@@ -469,22 +461,108 @@ fn recording_tab() {
         prompt(&mut shell, Prompt::Review),
     );
     shell.click("Transcript and summary instructions");
+    // A control that gains the keyboard by Tab comes whole into view, and the DM's own wheel
+    // is not pulled back: the wheel takes the speech model's field, which has the keyboard,
+    // out of view; each Tab after it brings the next control whole into view.
+    let beside = gpui::point(px(1150.0), px(400.0));
+    let wheel = |by: f32| gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(by)));
+    let whole = |shell: &mut Shell| {
+        shell.settle();
+        let (bounds, view) = crate::gui::kit::probe::focused().expect("a control has the keyboard");
+        // In its clip, and in the window (a button's clip is its own box).
+        let window = gpui::Bounds::new(gpui::Point::default(), shell.size());
+        [view, window].iter().all(|room| {
+            bounds.top() >= room.top()
+                && bounds.bottom() <= room.bottom()
+                && bounds.left() >= room.left()
+                && bounds.right() <= room.right()
+        })
+    };
+    shell.click("Speech model");
+    shell.scroll(beside, wheel(-2000.0), gpui::Modifiers::default());
+    assert!(
+        !whole(&mut shell),
+        "the wheel took the field out of view, and it stays out"
+    );
+    // Before each Tab the wheel takes the view to the tab's top, so the next control, further
+    // down, is out of view; the walk passes text fields (gpui-base asks) and kit controls (one
+    // canvas).
+    let mut canvases = 0;
+    let mut moved = 0;
+    for _ in 0..8 {
+        shell.scroll(beside, wheel(2000.0), gpui::Modifiers::default());
+        crate::gui::kit::probe::most_scroll_moves();
+        let (_, before) = crate::gui::kit::probe::reveals();
+        shell.press("tab");
+        assert!(
+            whole(&mut shell),
+            "the control with the keyboard is whole in view: {:?}",
+            crate::gui::kit::probe::focused()
+        );
+        // A reveal costs one canvas, in the one frame the keyboard moved, and none after (a
+        // text field asks through gpui-base, with no canvas).
+        let (last, all) = crate::gui::kit::probe::reveals();
+        assert!(
+            all - before <= 1,
+            "at most one reveal for one Tab: {}",
+            all - before
+        );
+        assert_eq!(
+            last, 0,
+            "a frame where the keyboard stayed builds no reveal"
+        );
+        canvases += all - before;
+        moved += usize::from(all > before && crate::gui::kit::probe::most_scroll_moves() > 0);
+    }
+    assert!(
+        canvases > 0 && moved > 0,
+        "the walk reached a kit control out of view: {canvases} canvases, {moved} moved"
+    );
     shell.click("First pass: clean and mark");
     shell.type_text(" Keep the bard’s rhymes.");
+    // The first editor's long text takes the wheel over it, as any text with room to scroll
+    // does; beside the form, the wheel scrolls the tab.
+    shell.scroll(beside, wheel(-2000.0), gpui::Modifiers::default());
     shell.click("Second pass: check and summarize");
     shell.type_text(" Short.");
+    // The keyboard is never caught in an editor of several lines: Tab leaves it and types no
+    // indent, and Shift+Tab comes back to it.
+    let typed = prompt(&mut shell, Prompt::Review);
+    let in_editor = |shell: &mut Shell| {
+        shell.settle();
+        let editor = shell
+            .bounds("Second pass: check and summarize")
+            .expect("the editor");
+        crate::gui::kit::probe::focused()
+            .is_some_and(|(bounds, _)| editor.contains(&bounds.center()))
+    };
+    assert!(in_editor(&mut shell), "the editor has the keyboard");
+    shell.press("tab");
+    assert_eq!(
+        prompt(&mut shell, Prompt::Review),
+        typed,
+        "Tab typed nothing"
+    );
+    assert!(!in_editor(&mut shell), "Tab left the editor");
+    shell.press("shift-tab");
+    assert!(in_editor(&mut shell), "Shift+Tab came back to it");
+    assert_eq!(
+        prompt(&mut shell, Prompt::Review),
+        typed,
+        "Shift+Tab typed nothing"
+    );
     let mine = prompt(&mut shell, Prompt::Clean);
     assert!(mine.contains("Keep the bard’s rhymes."), "{mine}");
     shell.click("Reset: First pass: clean and mark");
     shell.click("Reset: Second pass: check and summarize");
     assert_eq!(prompt(&mut shell, Prompt::Clean), defaults.0);
     assert_eq!(prompt(&mut shell, Prompt::Review), defaults.1);
-    shell.capture("settings-recording__02-instructions-reset__1200x1600");
+    shell.capture("settings-recording__02-instructions-reset__1200x800");
     shell.click("Undo change to first pass instructions");
     assert_eq!(prompt(&mut shell, Prompt::Clean), mine);
     assert_eq!(prompt(&mut shell, Prompt::Review), defaults.1, "B stays");
     // The editor follows the setting (`kit::field`'s `follow`): A's words are back on screen.
-    shell.capture("settings-recording__03-reset-undone__1200x1600");
+    shell.capture("settings-recording__03-reset-undone__1200x800");
     assert!(
         shell
             .bounds("Undo change to first pass instructions")
@@ -514,7 +592,7 @@ fn recording_tab() {
         "an edit is not in use before Save"
     );
     assert!(rail(&mut shell), "the rail names the draft");
-    shell.capture("settings-recording__04-unsaved__1200x1600");
+    shell.capture("settings-recording__04-unsaved__1200x800");
     // Closing asks first, and Keep editing comes back to this tab, from another one.
     shell.click("Touchpad");
     assert!(!shell.update(|root, window, cx| root.should_close(window, cx)));
@@ -564,13 +642,8 @@ fn recording_tab() {
     );
 }
 
-/// Signed in (scenario `signed-in` 02, 03): Add from D&D Beyond lists the account's campaigns, an
-/// added one as Added and the others with Add…, which opens the import form under its row.
-/// On Link and folder, a D&D Beyond campaign linked to another campaign is a blocked choice
-/// with its reason: choosing it changes nothing.
-#[test]
-fn signed_in_remote_list_and_link() {
-    let mut shell = settings("signed-in", Seed::Campaign);
+/// Signed in, with Add from D&D Beyond's list of the account's campaigns read.
+fn remote_list(shell: &mut Shell) {
     shell.update(|root, _, _| root.app.settings.simulate(Account::Connected));
     if shell.bounds("Add Salt Road from D&D Beyond").is_none() {
         shell.click("Add from D&D Beyond");
@@ -584,6 +657,16 @@ fn signed_in_remote_list_and_link() {
     }
     shell.settle();
     assert!(shell.bounds("Add Salt Road from D&D Beyond").is_some());
+}
+
+/// Signed in (scenario `signed-in` 02, 03): Add from D&D Beyond lists the account's campaigns, an
+/// added one as Added and the others with Add…, which opens the import form under its row.
+/// On Link and folder, a D&D Beyond campaign linked to another campaign is a blocked choice
+/// with its reason: choosing it changes nothing.
+#[test]
+fn signed_in_remote_list_and_link() {
+    let mut shell = settings("signed-in", Seed::Campaign);
+    remote_list(&mut shell);
     // The added campaign is listed, as Added, with no Add….
     assert!(
         shell.read(|root| root
@@ -727,6 +810,63 @@ fn signed_in_remote_list_and_link() {
     assert!(
         after.top() > top,
         "the page scrolls back up and stays: {after:?}"
+    );
+
+    // Add… opened by a key with its row at the column's bottom edge, in a window short enough
+    // that the list scrolls: the form comes into view in one move of the column, its reveal in
+    // place of its name field's own ask.
+    let mut shell = Shell::with_size(
+        "signed-in-short",
+        Seed::Campaign,
+        size(px(960.0), px(480.0)),
+    );
+    // Shorter than the smallest Splat is built for: the page opens as a link opens it.
+    shell.update(|root, _, cx| root.show_page(Page::Settings, cx));
+    remote_list(&mut shell);
+    // The last campaign with Add…, its row at the column's bottom edge.
+    let last = shell.read(|root| {
+        root.app
+            .dndbeyond
+            .remotes()
+            .filter(|remote| !root.app.campaigns.is_added(remote.id))
+            .last()
+            .map(|remote| remote.name.to_string())
+            .expect("a campaign to add")
+    });
+    let add = format!("Add {last} from D&D Beyond");
+    let add = add.as_str();
+    let on_add = |shell: &mut Shell| {
+        shell.settle();
+        let row = shell.bounds(add);
+        crate::gui::kit::probe::focused()
+            .zip(row)
+            .is_some_and(|((focused, _), row)| row.contains(&focused.center()))
+    };
+    for _ in 0..80 {
+        if on_add(&mut shell) {
+            break;
+        }
+        shell.press("tab");
+    }
+    assert!(on_add(&mut shell), "Tab reaches Add…");
+    let view = shell.read(|root| root.pages.settings.scroll.bounds());
+    let row = shell.bounds(add).expect("Add…");
+    assert!(
+        row.bottom() <= view.bottom() && view.bottom() - row.bottom() < row.size.height * 2.0,
+        "the row is in view at the bottom edge, with no room for the form under it: {row:?} in \
+         {view:?}"
+    );
+    crate::gui::kit::probe::most_scroll_moves();
+    shell.press("enter");
+    let name = shell.bounds("Campaign name").expect("the import form");
+    assert_eq!(
+        crate::gui::kit::probe::most_scroll_moves(),
+        1,
+        "the column moved once in a frame: {name:?} in {view:?}, row {row:?}"
+    );
+    assert!(
+        view.contains(&name.origin) && view.contains(&name.bottom_right()),
+        "the form's name field is in view: {name:?} in {view:?}"
     );
 }
 

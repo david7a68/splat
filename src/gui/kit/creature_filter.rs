@@ -262,9 +262,11 @@ fn menu(
         let here = opened.contains(&facet);
         let bar = id.clone();
         let word: SharedString = facet_word(filter, facet).into();
+        let row_id = child(id, format!("fact:{}", facet.label()));
+        let keyboard = super::focus::own_handle(&row_id, window, cx).tab_stop(true);
         let row =
             div()
-                .id(child(id, format!("fact:{}", facet.label())))
+                .id(row_id.clone())
                 .flex()
                 .flex_row()
                 .items_center()
@@ -273,11 +275,7 @@ fn menu(
                 .px(S)
                 .rounded(RADIUS_CONTROL)
                 .when(here, |row| row.bg(c.selected))
-                .hover(|row| row.bg(c.hover))
                 .cursor_pointer()
-                .focusable()
-                .tab_stop(true)
-                .focus_visible(|s| s.border(FOCUS_WIDTH).border_color(c.focus))
                 .aria_label(word.clone())
                 .aria_expanded(here)
                 .child(
@@ -302,11 +300,14 @@ fn menu(
                     }
                     window.refresh();
                 });
+        let row = super::focus::tab_stop(row, &keyboard, super::focus::Ring::Border, window, cx);
         let row = target(row, word);
-        rows = rows.child(target(
+        let row = target(
             row,
             element_name(&child(id, format!("fact:{}", facet.label()))),
-        ));
+        );
+        // Its hover is its layer's (`kit::surface`), chosen as the layer draws it.
+        rows = rows.child(super::surface::hovered(row, true));
         if here {
             let block = if facet == Facet::Challenge {
                 challenge(id, filter, values, on_change).into_any_element()

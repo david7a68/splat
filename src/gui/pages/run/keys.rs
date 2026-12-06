@@ -33,6 +33,7 @@ pub(super) enum RunKey {
     Effect,
     TempHp,
     Concentration,
+    Cast,
     Absent,
     HitOffer,
     Arm,
@@ -122,6 +123,11 @@ pub(super) const KEYS: &[KeyRow<RunKey>] = &[
         action: RunKey::Concentration,
         chords: &[Chord::Shift("c")],
         words: "Mark or clear concentration",
+    },
+    KeyRow {
+        action: RunKey::Cast,
+        chords: &[Chord::Plain("s")],
+        words: "Cast a concentration spell that rolls nothing from the stat block; again for the next",
     },
     KeyRow {
         action: RunKey::Absent,
@@ -399,8 +405,13 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
         RunKey::TempHp => run.use_amount(Press::TempHp),
         RunKey::Concentration => {
             let row = run.selected;
-            let on = run.state.participants[row].concentration;
+            let on = run.state.participants[row].concentrates();
             run.run_command(crate::encounter_run::Command::Concentration(row, !on));
+        }
+        RunKey::Cast => {
+            if !run.cast_next() {
+                return Took::No;
+            }
         }
         RunKey::Absent => {
             let row = run.selected;
