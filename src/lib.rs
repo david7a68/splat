@@ -1847,6 +1847,14 @@ impl Splat {
             }
         }
         self.lookup.poll(ctx, &self.campaigns);
+        // The portraits of the members made by hand, found through the index's images: only
+        // when the index or the members changed.
+        let index = self.lookup.index();
+        self.party
+            .by_hand
+            .find_portraits(index.as_ref().map(|index| index.generation()), |text| {
+                index.as_ref()?.portrait(text)
+            });
         if std::mem::take(&mut self.lookup.files_changed) {
             let roots: Vec<_> = self
                 .campaigns
