@@ -869,7 +869,7 @@ impl Run {
                 // press of an older step's line (the body added a step in the same frame) does
                 // nothing, and its line stays. The newest step's line goes by the run's one
                 // Undo, which ends it once the step is gone (#1020).
-                let newest = self.history_steps.last().copied();
+                let newest = self.newest_step_id();
                 if self
                     .step_results
                     .get_by(&ticket)
@@ -1057,13 +1057,8 @@ impl Run {
         let changes: Vec<_> = self
             .history
             .iter()
-            .zip(&self.history_labels)
-            .enumerate()
-            .filter(|(_, (state, _))| state.log.len() >= saved_lines)
-            .map(|(at, (_, label))| {
-                let target = self.history_targets.get(at).and_then(Option::as_deref);
-                Self::change_with_result(&self.state, label, target)
-            })
+            .filter(|step| step.before.log.len() >= saved_lines)
+            .map(|step| Self::change_with_result(&self.state, &step.label, step.target.as_deref()))
             .collect();
         if changes.is_empty() {
             vec!["Everything since the last save.".to_owned()]
@@ -1162,7 +1157,7 @@ impl Run {
     /// step's result: a step made in the same frame (the body added another arrival) ends it,
     /// and the press does nothing.
     pub fn arrival_press(&mut self, press: design::outcome::Press<ArrivalPress>) {
-        let newest = self.history_steps.last().copied();
+        let newest = self.newest_step_id();
         let live = press.ticket.as_ref().is_some_and(|ticket| {
             self.step_results
                 .get_by(ticket)
@@ -1357,7 +1352,7 @@ impl Run {
             .last()
             .filter(|_| self.arrival_now() == Some(super::Arrival::Joined))
         {
-            let start = previous.participants.len();
+            let start = previous.before.participants.len();
             let tied = self
                 .state
                 .participants

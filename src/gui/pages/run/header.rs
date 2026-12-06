@@ -81,7 +81,7 @@ fn sync_alert(run: &Run, width: Pixels, window: &Window) -> Option<SyncAlert> {
     let small = |words: &str| measure::width(window, Type::Small, words);
     // The Undo the line really draws at its shortest (with `Nothing to undo` beside it while
     // the history is empty), and a recording notice before the alert.
-    let undo = if run.history.is_empty() {
+    let undo = if run.step_count() == 0 {
         // Its reason gives way down to the short words (`undo`'s rule).
         empty_undo_width(run, window)
             + theme::S
@@ -686,7 +686,7 @@ fn undo_words(run: &Run, room: Pixels, window: &Window) -> (String, bool) {
 /// The width Undo takes on the line in `room`: its button, or `Nothing to undo` beside it.
 fn undo_shown_width(run: &Run, room: Pixels, window: &Window) -> Pixels {
     let redo = redo_width(run, window);
-    if run.history.is_empty() {
+    if run.step_count() == 0 {
         return empty_undo_width(run, window)
             + theme::S
             + measure::width(window, Type::Small, run.empty_undo_words())
@@ -772,7 +772,7 @@ fn undo(run: &Run, room: Pixels, window: &Window, cx: &mut Context<SplatRoot>) -
         .items_center()
         .gap(theme::S)
         .flex_none();
-    if run.history.is_empty() {
+    if run.step_count() == 0 {
         let full = run.empty_undo_reason().to_owned();
         // Its words give way to the line's notice (Undo shortens first): cut to the room
         // beside the button, whole on hover.

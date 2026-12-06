@@ -477,7 +477,7 @@ fn encounter_run_live() {
     let counts = |shell: &mut Shell| {
         shell.read(|root| {
             let run = root.app.encounters.run().unwrap();
-            (run.history.len(), run.state.log.len())
+            (run.step_count(), run.state.log.len())
         })
     };
     let (steps, lines) = counts(&mut shell);
@@ -2387,7 +2387,7 @@ fn run_effects_on_rows() {
             .map(|c| crate::encounter_run::view::exhaustion_level(c.name()))
     };
     let steps =
-        |shell: &mut Shell| shell.read(|root| root.app.encounters.run().unwrap().history.len());
+        |shell: &mut Shell| shell.read(|root| root.app.encounters.run().unwrap().step_count());
     shell.click("Exhaustion");
     assert_eq!(level(&mut shell), Some(1));
     for _ in 0..5 {

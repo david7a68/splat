@@ -182,7 +182,7 @@ fn undo_or_continue(run: &Run, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {
             );
         }
     }
-    if !run.history.is_empty() && run.undo_blocked().is_none() {
+    if run.step_count() > 0 && run.undo_blocked().is_none() {
         let label = run.undo_label();
         parts.push(
             super::undo_button(

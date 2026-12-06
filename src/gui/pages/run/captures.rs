@@ -1978,7 +1978,7 @@ fn run_roster_conflict() {
         on_run(&mut shell, |run| {
             run.state.participants[at].name = name.into();
             if empty_history {
-                run.history.clear();
+                run.simulate_no_steps();
             } else {
                 run.run_command(Command::Condition(at, "Prone".into()));
             }
@@ -2019,7 +2019,7 @@ fn run_roster_conflict() {
             .find(|name| name.starts_with("Nothing to undo: "))
             .and_then(|name| shell.bounds(&name))
             .map_or(undo.left(), |reason| reason.left());
-        let empty_now = with_run(&mut shell, |run| run.history.is_empty());
+        let empty_now = with_run(&mut shell, |run| run.step_count() == 0);
         assert_eq!(
             band != undo.left(),
             empty_now,
