@@ -311,7 +311,7 @@ impl Sessions {
             Part::Events(ids) => {
                 let id = &ids[plan_move.from];
                 let target = &ids[plan_move.to];
-                if book.unreadable.is_some() {
+                if book.unreadable().is_some() {
                     Err(Refused::Timeline(
                         "The timeline file must be repaired first. Nothing moved.",
                     ))
@@ -402,7 +402,7 @@ impl Sessions {
                 }
             },
             Wrote::Story { before, after } => {
-                if book.unreadable.is_some() {
+                if book.unreadable().is_some() {
                     Err(Refused::Timeline(
                         "The timeline file must be repaired first. Nothing moved.",
                     ))

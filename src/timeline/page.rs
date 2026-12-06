@@ -730,7 +730,7 @@ pub fn file_messages<'f, A: 'static>(
             )
         }));
     }
-    if book.unreadable.is_none()
+    if book.unreadable().is_none()
         && !book.conflict
         && let Some(error) = &book.error
     {
@@ -1377,8 +1377,7 @@ impl Default for DetailActs {
 /// Why the open event cannot save now: the file cannot be read, a save failed, or it changed on
 /// disk under the draft.
 pub fn saving_blocked(book: &Book) -> Option<String> {
-    book.unreadable
-        .as_deref()
+    book.unreadable()
         .or(book.error.as_deref())
         .or(if book.conflict {
             Some("Changed on disk. Choose what to keep above.")

@@ -4750,7 +4750,7 @@ impl Encounters {
             }
             crate::encounter_run::continue_blocked(
                 timeline.events(),
-                timeline.unreadable.is_none(),
+                timeline.unreadable().is_none(),
                 id,
             )
         };
