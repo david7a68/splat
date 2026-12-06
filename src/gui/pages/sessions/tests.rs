@@ -2260,59 +2260,6 @@ fn plan_order(shell: &mut Shell) {
     });
     shell.settle();
 
-    // A move whose own save failed is written by Try to save again; its Undo then puts back the
-    // file's bytes at once, as a move saved at once does.
-    shell.update(|root, _, _| root.app.sessions.gv_fail_note_writes(Some(28)));
-    let handle = focus_row(shell, dusk_row.clone());
-    shell.press("alt-up");
-    drop(handle);
-    assert_eq!(read(&path), start, "the failed save wrote nothing");
-    shell.update(|root, _, _| root.app.sessions.gv_fail_note_writes(None));
-    shell.click("Try to save again");
-    assert_eq!(
-        read(&path),
-        order([meet, dawn, dusk, bridge]),
-        "Try to save again wrote the move"
-    );
-    shell.click("Undo move Cross the ford");
-    assert_eq!(
-        read(&path),
-        start,
-        "the Undo of a move saved late puts back the file's bytes at once"
-    );
-    // A move whose save failed, then words typed after it, saved together: the last save is not
-    // the move's write, so its Undo refuses, keeps the file, and never puts back the bytes from
-    // before that save.
-    shell.update(|root, _, _| root.app.sessions.gv_fail_note_writes(Some(28)));
-    let handle = focus_row(shell, dusk_row.clone());
-    shell.press("alt-up");
-    drop(handle);
-    shell.update(|root, _, _| root.app.sessions.gv_fail_note_writes(None));
-    let typed = format!("{}Words typed after the move.\n", note_words(shell));
-    set_note(shell, &typed);
-    shell.update(|root, _, _| root.app.sessions.flush());
-    let saved = read(&path);
-    assert!(saved.contains("Words typed after the move."), "{saved}");
-    shell.click("Undo move Cross the ford");
-    assert_eq!(
-        read(&path),
-        saved,
-        "the Undo refuses: the last save holds words typed after the move"
-    );
-    assert!(
-        shell
-            .texts()
-            .iter()
-            .any(|(text, _)| text.contains("was not moved")),
-        "the refused Undo says so: {:?}",
-        shell.texts()
-    );
-    std::fs::write(&path, &start).expect("the plan as it was");
-    shell.update(|root, _, cx| {
-        root.app.sessions.check_disk_now();
-        cx.notify();
-    });
-    shell.settle();
     // A jump to another session (Lookup, a link) saves the note first; the list's rows wait
     // while a save failed, so they are not this path.
     let jump = |shell: &mut Shell, session: uuid::Uuid| {
@@ -2368,6 +2315,59 @@ fn plan_order(shell: &mut Shell) {
         "the Undo puts back the bytes from before the move's own write"
     );
 
+    // A move whose own save failed is written by Try to save again; its Undo then puts back the
+    // file's bytes at once, as a move saved at once does.
+    shell.update(|root, _, _| root.app.sessions.gv_fail_note_writes(Some(28)));
+    let handle = focus_row(shell, dusk_row.clone());
+    shell.press("alt-up");
+    drop(handle);
+    assert_eq!(read(&path), start, "the failed save wrote nothing");
+    shell.update(|root, _, _| root.app.sessions.gv_fail_note_writes(None));
+    shell.click("Try to save again");
+    assert_eq!(
+        read(&path),
+        order([meet, dawn, dusk, bridge]),
+        "Try to save again wrote the move"
+    );
+    shell.click("Undo move Cross the ford");
+    assert_eq!(
+        read(&path),
+        start,
+        "the Undo of a move saved late puts back the file's bytes at once"
+    );
+    // A move whose save failed, then words typed after it, saved together: the last save is not
+    // the move's write, so its Undo refuses, keeps the file, and never puts back the bytes from
+    // before that save.
+    shell.update(|root, _, _| root.app.sessions.gv_fail_note_writes(Some(28)));
+    let handle = focus_row(shell, dusk_row.clone());
+    shell.press("alt-up");
+    drop(handle);
+    shell.update(|root, _, _| root.app.sessions.gv_fail_note_writes(None));
+    let typed = format!("{}Words typed after the move.\n", note_words(shell));
+    set_note(shell, &typed);
+    shell.update(|root, _, _| root.app.sessions.flush());
+    let saved = read(&path);
+    assert!(saved.contains("Words typed after the move."), "{saved}");
+    shell.click("Undo move Cross the ford");
+    assert_eq!(
+        read(&path),
+        saved,
+        "the Undo refuses: the last save holds words typed after the move"
+    );
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text.contains("was not moved")),
+        "the refused Undo says so: {:?}",
+        shell.texts()
+    );
+    std::fs::write(&path, &start).expect("the plan as it was");
+    shell.update(|root, _, cx| {
+        root.app.sessions.check_disk_now();
+        cx.notify();
+    });
+    shell.settle();
     // Events A, X, B, with X of the other session: A down goes after B, and its Undo gives
     // back the whole story order.
     let story = |shell: &mut Shell| shell.read(|root| root.app.timeline.story_order().to_vec());
