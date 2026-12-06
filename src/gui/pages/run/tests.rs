@@ -2374,7 +2374,8 @@ fn run_effects_on_rows() {
         "a click away closes the field"
     );
     shell.click("Ember Cultist");
-    // Exhaustion moves one level a press, each its own Undo step, and stops at 6 with the reason
+    // Exhaustion moves one level a press. Its rule (one Undo step a press, a stop at 6 with the
+    // reason) is the run's: `Run::step_exhaustion` and its model test.
     shell.update(|root, _, cx| {
         root.app.encounters.run_mut().unwrap().panel = Panel::Conditions;
         cx.notify();
@@ -2388,30 +2389,15 @@ fn run_effects_on_rows() {
     };
     let steps =
         |shell: &mut Shell| shell.read(|root| root.app.encounters.run().unwrap().history.len());
+    // Here, each button reaches it.
     shell.click("Exhaustion");
     assert_eq!(level(&mut shell), Some(1));
     for _ in 0..5 {
         shell.click("Raise exhaustion");
     }
     assert_eq!(level(&mut shell), Some(6));
-    let at_six = steps(&mut shell);
-    shell.click("Raise exhaustion");
-    assert_eq!(level(&mut shell), Some(6), "a press at 6 changes nothing");
-    assert_eq!(steps(&mut shell), at_six);
-    assert_eq!(
-        shell
-            .read(|root| root.app.encounters.run().unwrap().error.clone())
-            .as_deref(),
-        Some("Exhaustion stops at 6.")
-    );
     shell.click("Lower exhaustion");
     assert_eq!(level(&mut shell), Some(5));
-    assert_eq!(steps(&mut shell), at_six + 1, "one step a press");
-    shell.update(|root, _, cx| {
-        root.app.encounters.run_mut().unwrap().undo();
-        cx.notify();
-    });
-    assert_eq!(level(&mut shell), Some(6), "Undo takes back one level");
 
     // A concentration spell with no roll (Ashfall) has Cast under its tile in the stat block:
     // its caster concentrates on it, as one step with a Log line and Undo. An unrelated step
