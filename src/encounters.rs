@@ -2019,10 +2019,7 @@ fn creature_detail(
         parts.push(format!("CR {cr}"));
         // XP beside CR, as the note prints it or as its rating gives it.
         if let Some(xp) = challenge.and_then(splat::content::stat_blocks::challenge_xp) {
-            parts.push(format!(
-                "XP {}",
-                design::components::grouped_number(xp as usize)
-            ));
+            parts.push(crate::difficulty::xp_words(xp));
         }
     }
     if let Some(hp) = max_hp(entry, changed) {
@@ -3636,7 +3633,10 @@ pub struct Encounters {
     ledger_inputs: crate::design::memo::Revised<Option<model::LedgerInputs>>,
     /// The ledger's data (`ledger_data`), made once for each change of its inputs. This page
     /// owns it; a new revision of `ledger_inputs` ends it.
-    ledger: crate::design::memo::Memo<crate::design::memo::Revision, Arc<model::Body>>,
+    ledger: crate::design::memo::Memo<
+        crate::design::memo::Revision,
+        crate::design::memo::Revised<Arc<model::Body>>,
+    >,
     /// The clock the kept ledger's age words (`Saved 5 min ago`) were made at, and the time the
     /// first of them changes: while the clock is between the two, it stays an unchanged input.
     ledger_clock: crate::encounter_run::WordsClock,
@@ -10625,7 +10625,7 @@ mod tests {
             revision: None,
         };
         let body = page.ledger_data(&story);
-        let model::Body::Ledger(ledger) = &*body else {
+        let model::Body::Ledger(ledger) = &**body else {
             panic!("the ledger is read");
         };
         let ready = &ledger.ready[0];

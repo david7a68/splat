@@ -1,6 +1,7 @@
 //! The Encounters list: the header, In
 //! progress, Ready to run, Groups and History, one facts column across them, and the footer.
 use super::common::{detail_line, footer, on_page, reason, row_menu, small_icon};
+use crate::design::memo::Revised;
 use crate::gui::theme::{Density, ICON_SLOT, L, M, S, Type, TypeExt, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use gpui::{
@@ -39,7 +40,8 @@ pub(super) fn render(
         planned,
         revision,
     };
-    let body = root.app.encounters.ledger_data(&story);
+    let revised = root.app.encounters.ledger_data(&story);
+    let body = (*revised).clone();
     let lines = root.app.encounters.list_footer();
     let empty = matches!(*body, Body::Empty { .. });
     let issues_open = root.pages.encounters.issues_open;
@@ -121,7 +123,7 @@ pub(super) fn render(
                 ),
             ))
             .into_any_element(),
-        Body::Ledger(ledger) => ledger_body(root, &body, ledger, window, cx),
+        Body::Ledger(ledger) => ledger_body(root, &revised, ledger, window, cx),
     };
     let scope = kit::UndoScope::new("encounters-list");
     let mut pane = kit::Pane::new("encounters-list")
@@ -328,8 +330,8 @@ fn columns(window: &mut Window, ledger: &Ledger) -> Columns {
 /// display's scale did. A quiet frame lists and measures nothing, and GPUI's list makes only
 /// the blocks in view.
 pub(crate) struct LedgerColumn {
-    body: Arc<Body>,
-    found: Arc<LedgerFound>,
+    body: Revised<Arc<Body>>,
+    found: Revised<Arc<LedgerFound>>,
     /// Groups and History open, as the blocks were listed.
     open: (bool, bool),
     /// The display's scale and rem size the widths were measured at.
@@ -343,7 +345,7 @@ impl LedgerColumn {
     /// Whether the column lists a row named `name`, in view or not (for a test).
     #[cfg(test)]
     pub(crate) fn lists(&self, name: &str) -> bool {
-        let Body::Ledger(ledger) = &*self.body else {
+        let Body::Ledger(ledger) = &**self.body else {
             return false;
         };
         let history = &ledger.history;
@@ -389,7 +391,7 @@ fn work(_: impl FnOnce(&mut LedgerWork)) {}
 
 fn ledger_body(
     root: &mut SplatRoot,
-    body: &Arc<Body>,
+    body: &Revised<Arc<Body>>,
     ledger: &Ledger,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
@@ -404,9 +406,9 @@ fn ledger_body(
     let open = (state.groups_open, state.history_open);
     let scale = (window.scale_factor(), window.rem_size());
     let kept = root.pages.encounters.ledger.as_ref();
-    let same_body = kept.is_some_and(|kept| Arc::ptr_eq(&kept.body, body));
-    let same =
-        same_body && kept.is_some_and(|kept| Arc::ptr_eq(&kept.found, &found) && kept.open == open);
+    let same_body = kept.is_some_and(|kept| kept.body.revision() == body.revision());
+    let same = same_body
+        && kept.is_some_and(|kept| kept.found.revision() == found.revision() && kept.open == open);
     if !same || kept.is_some_and(|kept| kept.scale != scale) {
         let columns = match kept {
             Some(kept) if same_body && kept.scale == scale => kept.columns.clone(),
@@ -443,7 +445,7 @@ fn ledger_body(
         .encounters
         .ledger
         .as_ref()
-        .expect("the ledger's column was just kept");
+        .expect("the ledger column was just kept");
     let (blocks, columns, list) = (kept.blocks.clone(), kept.columns.clone(), kept.list.clone());
     // The list's place in the window, by the block at its top: asked for one block on a quiet
     // frame.
@@ -453,7 +455,7 @@ fn ledger_body(
             .map(|slot| kit::RowKey::of(&slot.block(ledger)))
     });
     let entity = cx.entity();
-    let body = body.clone();
+    let body = Arc::clone(body);
     // The search stays above the list, in view while the list scrolls.
     div()
         .flex()

@@ -370,15 +370,19 @@ impl Scale {
 /// other parts are muted).
 pub type Part = (String, bool);
 
+/// The one form of an XP value, `XP 1,100`: a fight's, and a creature's beside its CR.
+pub fn xp_words(xp: u64) -> String {
+    format!("XP {}", crate::encounter_run::grouped_number(xp))
+}
+
 /// T5.7, FB6, FH7: the one form of a fight's difficulty, on every screen that shows it:
 /// `XP 400 · Low (up to 2,800)`. The number in brackets is the word's limit; Above High has
 /// none. `limit: false` leaves it out, where the line names what the XP is for (Arrivals'
 /// `Fight after: XP 450 · Low`).
 impl Rating {
     pub fn parts(&self, limit: bool) -> Vec<Part> {
-        let xp = crate::encounter_run::grouped_number(self.xp);
         let mut parts = vec![
-            (format!("XP {xp} · "), false),
+            (format!("{} · ", xp_words(self.xp)), false),
             (self.word.text().to_owned(), true),
         ];
         if limit && self.word != Word::AboveHigh {

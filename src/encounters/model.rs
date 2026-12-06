@@ -229,7 +229,7 @@ pub(super) struct LedgerSearch {
         Option<crate::design::memo::Revision>,
         Option<SavedRunInfo>,
     )>,
-    kept: Option<(String, u64, Arc<LedgerFound>)>,
+    kept: Option<(String, u64, Revised<Arc<LedgerFound>>)>,
 }
 
 impl LedgerSearch {
@@ -271,8 +271,9 @@ impl LedgerSearch {
         self.names.sync(runs.chain(ready).chain(groups));
     }
 
-    /// The rows whose names hold `words` (in any case); every row without words.
-    fn found(&mut self, words: &str) -> Arc<LedgerFound> {
+    /// The rows whose names hold `words` (in any case); every row without words. A new search
+    /// is a new revision.
+    fn found(&mut self, words: &str) -> Revised<Arc<LedgerFound>> {
         let words = words.trim().to_lowercase();
         let revision = self.names.revision();
         if let Some((kept, at, found)) = &self.kept
@@ -281,9 +282,9 @@ impl LedgerSearch {
         {
             return found.clone();
         }
-        let found = Arc::new(LedgerFound::of(
+        let found = Revised::new(Arc::new(LedgerFound::of(
             (!words.is_empty()).then(|| self.names.holding(&words)),
-        ));
+        )));
         self.kept = Some((words, revision, found.clone()));
         found
     }
@@ -507,8 +508,9 @@ impl Encounters {
 
     /// The list's body (`ledger_body`), as data: made once for each change of what it is made
     /// from (`LedgerInputs`), and kept by this page until the next one (issue #1048). A frame
-    /// where none changed gets the kept data and walks no row.
-    pub fn ledger_data(&mut self, story: &Story<'_>) -> Arc<Body> {
+    /// where none changed gets the kept data and walks no row. Its revision names that build: a
+    /// page keys its own work on the body by it.
+    pub fn ledger_data(&mut self, story: &Story<'_>) -> Revised<Arc<Body>> {
         let now = crate::hermetic::now();
         let inputs = LedgerInputs {
             snapshot: self.snapshot.as_ref().map(|snapshot| snapshot.revision),
@@ -529,7 +531,7 @@ impl Encounters {
         if story.revision.is_none() {
             // A story with no sources (a test's fixed lists): nothing can say it is unchanged.
             let names = self.plan_kept().names;
-            return Arc::new(self.build_ledger(story, clock, &names).0);
+            return Revised::new(Arc::new(self.build_ledger(story, clock, &names).0));
         }
         self.ledger_inputs.set(Some(inputs));
         let key = self.ledger_inputs.revision();
@@ -541,7 +543,10 @@ impl Encounters {
         let names = self.plan_kept().names;
         let (body, until) = self.build_ledger(story, clock, &names);
         self.ledger_clock = crate::encounter_run::WordsClock::new(clock, until);
-        let body = self.ledger.get_or(key, || Arc::new(body)).clone();
+        let body = self
+            .ledger
+            .get_or(key, || Revised::new(Arc::new(body)))
+            .clone();
         self.sync_search(&body);
         body
     }
@@ -563,7 +568,7 @@ impl Encounters {
 
     /// The rows the list's search keeps for `words` (`LedgerSearch`): kept by the words and the
     /// index's revision, so a frame where neither changed does no search work.
-    pub fn ledger_search(&mut self, words: &str) -> Arc<LedgerFound> {
+    pub fn ledger_search(&mut self, words: &str) -> Revised<Arc<LedgerFound>> {
         self.ledger_search.found(words)
     }
 

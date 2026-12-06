@@ -58,10 +58,13 @@ pub fn tone(tone: crate::design::Tone) -> Tone {
 /// Undo is still a Tab away.
 pub const KEPT_SHOWN: usize = 3;
 
+/// Lines with their places in a footer's lines.
+type Placed<A> = Vec<(usize, PlainLine<A>)>;
+
 /// The lines a footer shows at once, and the kept results it folds (`KEPT_SHOWN`): those
 /// older than the newest `KEPT_SHOWN` by their tickets. Each keeps its place in `lines`, for
 /// its id (`line_id`). A line that is not a kept result always shows.
-fn fold<A>(lines: Vec<PlainLine<A>>) -> (Vec<(usize, PlainLine<A>)>, Vec<(usize, PlainLine<A>)>) {
+fn fold<A>(lines: Vec<PlainLine<A>>) -> (Placed<A>, Placed<A>) {
     let mut orders: Vec<_> = lines.iter().filter_map(PlainLine::ticket_order).collect();
     orders.sort_unstable_by(|a, b| b.cmp(a));
     let oldest_shown = orders.get(KEPT_SHOWN - 1).copied();
