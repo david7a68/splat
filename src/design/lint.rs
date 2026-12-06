@@ -1015,6 +1015,50 @@ fn selected_fill(path: &str, line: &str) -> usize {
         .sum()
 }
 
+/// The names of the design tokens' sizes (`pub const NAME: f32` in `src/design/tokens.rs`).
+fn token_sizes(tokens: &str) -> Vec<&str> {
+    tokens
+        .lines()
+        .filter_map(|line| {
+            line.strip_prefix("pub const ")?
+                .split_once(": f32 =")?
+                .0
+                .into()
+        })
+        .collect()
+}
+
+/// A size the GPUI theme writes as a number (`theme-copies-token`). The tokens own every size:
+/// the theme reads them (`px(tokens::L)`, `px(self.token().size())`), so a changed token cannot
+/// leave a GPUI copy behind. A number in `px(..)` or as a match arm (a size table by role or by
+/// density) is a copy. Only a `pub const` that the tokens do not have (`MARK_WIDTH`) is a number
+/// in the theme; `px(0.0)` is no size.
+fn theme_copies_token(path: &str, line: &str, tokens: &[&str]) -> usize {
+    if path != "src/gui/theme.rs" {
+        return 0;
+    }
+    let code = line.split("//").next().unwrap_or("");
+    let theme_only = code
+        .strip_prefix("pub const ")
+        .and_then(|rest| rest.split_once(':'))
+        .is_some_and(|(name, _)| !tokens.contains(&name));
+    if theme_only {
+        return 0;
+    }
+    let sizes = code
+        .match_indices("px(")
+        .filter(|(at, _)| {
+            let inside = &code[at + 3..];
+            followed_by_number(inside) && !inside.starts_with("0.0)")
+        })
+        .count();
+    let arms = code
+        .match_indices("=>")
+        .filter(|(at, _)| followed_by_number(&code[at + 2..]))
+        .count();
+    sizes + arms
+}
+
 /// The design system owns raw drawing values.
 fn design_or_capture(path: &str) -> bool {
     path.starts_with("src/design/")
@@ -1594,6 +1638,21 @@ fn scan(folder: &Path, counts: &mut BTreeMap<String, usize>) {
                     .entry(format!("{key} font-without-fallbacks"))
                     .or_default() += by_hand;
             }
+            let copies: usize = if theme {
+                let tokens = fs::read_to_string(crate::workspace().join("src/design/tokens.rs"))
+                    .expect("read the tokens");
+                let names = token_sizes(&tokens);
+                code.lines()
+                    .map(|line| theme_copies_token(key, line, &names))
+                    .sum()
+            } else {
+                0
+            };
+            if copies > 0 {
+                *counts
+                    .entry(format!("{key} theme-copies-token"))
+                    .or_default() += copies;
+            }
             let fills: usize = code.lines().map(|line| selected_fill(key, line)).sum();
             if fills > 0 && !theme {
                 *counts.entry(format!("{key} selected-fill")).or_default() += fills;
@@ -1722,6 +1781,9 @@ fn raw_colours_and_sizes_stay_inside_the_design_system() {
                 }
                 "list-row-by-hand" => {
                     "Make a page list with `kit::Keys` (`list`, `fill` or `measured`) and its rows `Row::listed(keys.listed())`: the kit gives it the arrows, Enter, the row command keys and the row menu"
+                }
+                "theme-copies-token" => {
+                    "Read the size from `design::tokens` (`px(tokens::NAME)`, `px(self.token().size())`): a number in the theme is a second copy that a changed token leaves behind"
                 }
                 "font-without-fallbacks" => {
                     "Make the font with `theme::font` or `Type::font`: it has the fallbacks, Source Serif 4 then Phosphor"
@@ -2029,6 +2091,30 @@ fn the_lint_finds_what_it_should() {
     assert_eq!(selected_fill(page, ".when(spec.selected)"), 0);
     assert_eq!(
         selected_fill("src/gui/kit/list.rs", "row.bg(colors().selected)"),
+        0
+    );
+    // A token's size copied into the GPUI theme; the theme's own sizes, a read token, zero.
+    let theme = "src/gui/theme.rs";
+    let tokens = token_sizes("pub const L: f32 = 16.0;\npub const ICON_SLOT: f32 = L + 4.0;");
+    assert_eq!(tokens, ["L", "ICON_SLOT"]);
+    for (line, count) in [
+        ("pub const L: Pixels = px(16.0);", 1),
+        ("pub const ICON_SLOT: Pixels = px(16.0 + 4.0);", 1),
+        ("            Self::Glance => px(36.0),", 1),
+        ("            Self::Display => 26.0,", 1),
+        ("pub const L: Pixels = px(tokens::L);", 0),
+        ("        px(self.token().size())", 0),
+        ("pub const MARK_WIDTH: Pixels = px(3.0);", 0),
+        ("style.width(SCROLL_BAR_WIDTH).inset(px(0.0));", 0),
+    ] {
+        assert_eq!(theme_copies_token(theme, line, &tokens), count, "{line}");
+    }
+    assert_eq!(
+        theme_copies_token(
+            "src/gui/kit/list.rs",
+            "pub const L: Pixels = px(16.0);",
+            &tokens
+        ),
         0
     );
     assert_eq!(
