@@ -4507,12 +4507,13 @@ fn section_tile_states() {
         shell.capture(&format!("screen-section-states__01-states__{suffix}"));
         shell.press("alt-1 enter");
         shell.capture(&format!("screen-section-states__02-focused__{suffix}"));
-        // The capture saved the note, and the index reads the saved file again: a change.
-        shell.wait_for_index();
+        // The capture saves the note. Draw with an index that includes that save before
+        // measuring a quiet frame, so a late reload cannot count as work on an idle screen.
+        shell.new_index_in_one_frame();
+        shell.settle();
         let read = splat_content_ui::note_draft::headings::headings_read();
         crate::sessions::page::NOTE_SCANS.set(0);
-        shell.update(|_, _, cx| cx.notify());
-        shell.settle();
+        assert!(!shell.closed_after_a_frame(), "the quiet frame was drawn");
         assert_eq!(
             splat_content_ui::note_draft::headings::headings_read(),
             read,

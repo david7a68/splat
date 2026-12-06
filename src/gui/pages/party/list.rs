@@ -36,7 +36,7 @@ fn numbers(cells: impl IntoIterator<Item = (Pixels, AnyElement)>) -> gpui::Div {
 pub(super) fn list(
     root: &mut SplatRoot,
     width: Pixels,
-    window: &mut Window,
+    _window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
@@ -76,7 +76,7 @@ pub(super) fn list(
     let hand_selected = party.by_hand.selected;
     let unsaved = party.by_hand.unsaved();
     let selected = reader.selected.clone().filter(|_| hand_selected.is_none());
-    let mut rows: Vec<AnyElement> = Vec::new();
+    let mut rows = Vec::new();
     for member in &reader.members {
         let record = reader.sheet(&member.id);
         let from_fights = record.and_then(|record| party.tonight_values(record));
@@ -113,7 +113,7 @@ pub(super) fn list(
             selected: selected.as_deref() == Some(member.id.as_str()),
             unsaved: false,
         };
-        rows.push(row(data, wide, cx));
+        rows.push(data);
     }
     for member in party.by_hand.members() {
         let facts = &member.facts;
@@ -142,10 +142,58 @@ pub(super) fn list(
             selected: hand_selected == Some(member.id),
             unsaved: unsaved == Some(splat_party::members::FormOf::Member(member.id)),
         };
-        rows.push(row(data, wide, cx));
+        rows.push(data);
     }
-    let by_hand = party.by_hand.members();
-    let key = kit::PlaceKey::new("party_members_list", root.app.campaigns.active_id());
+    let open = rows
+        .iter()
+        .find(|data| data.selected)
+        .map(|data| data.id.clone());
+    // A party is small (exempt from the scale rules): its index is built with its rows.
+    let index = std::rc::Rc::new(kit::RowIndex::new(
+        rows.iter()
+            .map(|data| Some(SharedString::from(data.id.clone()))),
+    ));
+    let opened = index.clone();
+    let rows = std::rc::Rc::new(rows);
+    // The list's place in the window, by the row at its top (`kit::ListPlaces`).
+    let place = kit::PlaceKey::new("party_members_list", root.app.campaigns.active_id());
+    let placed = index.clone();
+    root.pages.lists.keep(
+        &place,
+        root.pages.party.members.scroll(),
+        rows.len(),
+        |at| placed.id(at).map(|id| kit::RowKey::of(&id.to_string())),
+    );
+    // The members as a key list (`kit::Keys`): Up and Down move, Enter opens the sheet. A
+    // member has no row command of its own, so its row opens no menu.
+    let keys = kit::Keys::new(
+        rows.len(),
+        8,
+        |root: &mut SplatRoot| &mut root.pages.party.members,
+        move |root: &mut SplatRoot, row, _, cx| {
+            if let Some(id) = opened.id(row) {
+                open_member(root, id.to_string());
+                cx.notify();
+            }
+        },
+    )
+    .start_at(open)
+    .rows(move |_| index.clone(), |_, _| Vec::new());
+    let row_keys = keys.clone();
+    let list = keys.fill(
+        "party_members_list",
+        "Party members",
+        root,
+        cx.processor(move |_root, range: std::ops::Range<usize>, _, cx| {
+            range
+                .filter_map(|at| {
+                    let data = rows.get(at)?.clone();
+                    Some(row(data, wide, (&row_keys, at), cx))
+                })
+                .collect::<Vec<_>>()
+        }),
+        cx,
+    );
     div()
         .flex()
         .flex_col()
@@ -153,26 +201,19 @@ pub(super) fn list(
         .pr(crate::gui::theme::M)
         .child(header)
         .child(kit::rule())
-        .child(div().flex_1().min_h_0().child(kit::kept_column(
-            &mut root.pages.lists,
-            &key,
-            px(0.0),
-            rows,
-            // A row's id by its number: the linked members, then those made by hand.
-            |at| {
-                match reader.members.get(at) {
-                    Some(member) => Some(kit::RowKey::of(&member.id)),
-                    None => by_hand
-                        .get(at - reader.members.len())
-                        .map(|member| kit::RowKey::of(&member.id)),
-                }
-            },
-            window,
-        )))
+        .child(div().flex_1().min_h_0().child(list))
         .into_any_element()
 }
 
+/// Open the member `id`'s sheet, as a press on its row does.
+fn open_member(root: &mut SplatRoot, id: String) {
+    root.app.party.choose(id);
+    root.pages.party.search.clear();
+    root.pages.party.sheet_open = true;
+}
+
 /// What one member's row shows, whatever the member's source.
+#[derive(Clone)]
 struct RowData {
     /// The id `Party::choose` takes: a linked member's D&D Beyond id, or a hand-made member's.
     id: String,
@@ -195,7 +236,12 @@ struct RowData {
 }
 
 /// One member's row, with its rule under it.
-fn row(data: RowData, wide: bool, cx: &mut Context<SplatRoot>) -> AnyElement {
+fn row(
+    data: RowData,
+    wide: bool,
+    (keys, at): (&kit::Keys<SplatRoot>, usize),
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let c = colors();
     let RowData {
         id,
@@ -323,13 +369,13 @@ fn row(data: RowData, wide: bool, cx: &mut Context<SplatRoot>) -> AnyElement {
         } else {
             MEMBER_ROW + px(16.0)
         })
+        .listed()
         .selected(selected)
         .unsaved(unsaved)
-        .on_click(kit::clicked(cx, move |root| {
-            root.app.party.choose(id.clone());
-            root.pages.party.search.clear();
-            root.pages.party.sheet_open = true;
-        }))
+        .on_click({
+            let keys = keys.clone();
+            cx.listener(move |root, _, window, cx| keys.act(root, at, window, cx))
+        })
         .child(kit::portrait(
             portrait.as_deref(),
             &member_name,

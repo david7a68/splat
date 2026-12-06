@@ -460,7 +460,7 @@ pub(super) fn key(
     cx: &mut Context<SplatRoot>,
 ) -> bool {
     let library = &mut root.pages.library;
-    let held = library.keys.is_focused(window);
+    let held = library.keys.focused(window);
     let count = library.list_rows;
     let cursor = if held {
         library.keys.active(count).into()

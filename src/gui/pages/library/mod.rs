@@ -162,7 +162,7 @@ fn list_key_allowed(
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> bool {
-    let holds_row = root.pages.library.keys.is_focused(window);
+    let holds_row = root.pages.library.keys.focused(window);
     if command == kit::ListCommand::Open {
         holds_row
     } else {

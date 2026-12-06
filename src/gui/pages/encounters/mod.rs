@@ -48,8 +48,10 @@ pub struct State {
     pub other_effects: std::collections::HashMap<String, String>,
     /// The width the open editor is laid out at (`common::room_probe`).
     pub room: std::rc::Rc<std::cell::Cell<Option<gpui::Pixels>>>,
-    /// The search results' scroll (`kit::virtual_list::uniform_column`).
-    pub results_scroll: gpui::UniformListScrollHandle,
+    /// The search results' keys and scroll (`kit::KeyList`).
+    pub results: crate::gui::kit::KeyList,
+    /// The results by their creatures (`editor::results_index`).
+    pub results_index: crate::gui::kit::KeptIndex,
     /// The results' facts width, by the ranking it was measured for (`editor::results_facts`).
     pub results_facts: Option<((usize, usize), gpui::Pixels)>,
     /// The roster's facts and action columns, by the hash of the words they were measured

@@ -158,3 +158,14 @@ src/gui/pages/settings/campaign_list.rs dropdown-from-data 1
 src/gui/pages/settings/recording.rs dropdown-from-data 2
 src/gui/pages/world/reader.rs dropdown-from-data 1
 src/gui/rail.rs dropdown-from-data 1
+# Page list rows built by hand, not on `kit::Keys` (`list-row-by-hand`). Each is a list that
+# has keys of its own or waits for its page's PR: Campaign → Packages' package rows, Library's
+# entry list (its own key list, #1079), its section rows and its About row,
+# Lookup's results and its recent notes (its own arrows), the run panel's list, a DM screen
+# tile's rows (Row::steady, arrows of the tile), and the Sessions templates list.
+src/gui/pages/campaigns/packages.rs list-row-by-hand 2
+src/gui/pages/library/list.rs list-row-by-hand 3
+src/gui/pages/lookup/panel.rs list-row-by-hand 2
+src/gui/pages/run/panel.rs list-row-by-hand 1
+src/gui/pages/screen/tile.rs list-row-by-hand 2
+src/gui/pages/sessions/templates.rs list-row-by-hand 1

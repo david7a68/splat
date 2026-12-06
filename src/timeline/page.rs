@@ -1174,7 +1174,10 @@ impl TimelinePage {
                 .filter(|session| session.mentions.contains(&id))
                 .count();
             book.remove_linked(&id, mentions);
-            self.select(None);
+            // A row's Delete can remove another event than the open one, which stays open.
+            if self.selected.as_deref() == Some(id.as_str()) {
+                self.select(None);
+            }
         }
     }
 }

@@ -15,7 +15,7 @@ use gpui::{
 use std::time::{Duration, Instant};
 
 /// How long `Copied` shows after Copy link.
-const COPIED_FOR: Duration = Duration::from_secs(2);
+pub(super) const COPIED_FOR: Duration = Duration::from_secs(2);
 
 /// An element id of a part of the form of the event `id`.
 fn part(id: &str, name: &str) -> ElementId {
