@@ -621,6 +621,40 @@ fn encounter_run_small() {
             .all(|(text, _)| text != "Shift+F10 or Menu"),
         "Escape closes the Keys panel"
     );
+
+    // Cast at the smallest window: Tab reaches it and scrolls it into the stat block's view,
+    // and Enter casts. Undo, then S casts it from the keyboard too.
+    let focused = format!("{}Cast Ashfall", crate::gui::kit::markdown::FOCUSED);
+    let mut presses = 0;
+    while crate::gui::kit::probe::find_in_view(&focused).is_none() {
+        assert!(presses < 120, "Tab reaches Cast Ashfall");
+        shell.press("tab");
+        presses += 1;
+    }
+    let (cast, view) = crate::gui::kit::probe::find_in_view(&focused).unwrap();
+    assert!(
+        // Its whole height is seen (a quiet button hangs its padding into the gutter).
+        view.top() <= cast.top() && cast.bottom() <= view.bottom(),
+        "Tab scrolls Cast into view: {cast:?} in {view:?}"
+    );
+    let ember = |shell: &mut Shell| {
+        participant(shell, "Ember Cultist")
+            .conc_spell()
+            .map(str::to_owned)
+    };
+    assert_eq!(ember(&mut shell), None);
+    shell.press("enter");
+    assert_eq!(ember(&mut shell).as_deref(), Some("Ashfall"), "Enter casts");
+    shell.update(|root, _, cx| {
+        root.app.encounters.run_mut().unwrap().undo();
+        cx.notify();
+    });
+    shell.settle();
+    assert_eq!(ember(&mut shell), None);
+    let blank = crate::gui::pages::sessions::tests::run_blank(&mut shell);
+    shell.click_at(blank);
+    shell.press("s");
+    assert_eq!(ember(&mut shell).as_deref(), Some("Ashfall"), "S casts");
 }
 
 /// Setup: rows with their initiative, Roll NPCs, Begin combat waits for initiative, and typed

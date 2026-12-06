@@ -933,6 +933,20 @@ fn hand_link(path: &str, line: &str) -> usize {
     code.matches(".underline()").count()
 }
 
+/// A kit button made by hand in a Reader entry part (`reader-button`): Tab to a button in a
+/// long stat block must scroll it into view, so each one is made with its keyboard
+/// (`Keyboard::quiet` in `gui::pages::reader::entry`, the rule's one owner). The armed
+/// action's buttons under a tile row are in the allowlist.
+fn reader_button(path: &str, line: &str) -> usize {
+    if !path.starts_with("src/gui/pages/reader/entry/")
+        || path == "src/gui/pages/reader/entry/mod.rs"
+    {
+        return 0;
+    }
+    let code = line.split("//").next().unwrap_or("");
+    code.matches("Button::").count()
+}
+
 /// The selected fill written by hand on one line of code (`selected-fill`). A selected list row
 /// takes its look from the kit (`kit::Row`, `kit::selected_look`: the fill and its mark), so no
 /// page can draw the fill and leave the mark out. The kit's parts are outside the rule; a page's
@@ -1410,6 +1424,10 @@ fn scan(folder: &Path, counts: &mut BTreeMap<String, usize>) {
             let focus: usize = code.lines().map(|line| page_focus(key, line)).sum();
             if focus > 0 {
                 *counts.entry(format!("{key} page-focus")).or_default() += focus;
+            }
+            let buttons: usize = code.lines().map(|line| reader_button(key, line)).sum();
+            if buttons > 0 {
+                *counts.entry(format!("{key} reader-button")).or_default() += buttons;
             }
             let links: usize = code.lines().map(|line| hand_link(key, line)).sum();
             if links > 0 {

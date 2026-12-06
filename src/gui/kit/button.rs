@@ -102,7 +102,7 @@ impl Button {
 
     /// A part that takes no room, laid over the button: an absolute element that tells the
     /// window where the button was painted (`kit::undo_key::Undo`).
-    pub(super) fn mark(mut self, mark: impl IntoElement) -> Self {
+    pub(crate) fn mark(mut self, mark: impl IntoElement) -> Self {
         self.mark = Some(mark.into_any_element());
         self
     }

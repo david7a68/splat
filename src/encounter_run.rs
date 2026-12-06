@@ -24,8 +24,10 @@ use splat_campaign::encounter_run::Changes;
 pub use splat_campaign::encounter_run::{
     AddedFrom, Carry, FightRow, MAX_PARTICIPANTS, NOBODY_PRESENT, Participant, Phase,
 };
+use splat_campaign::encounter_run::{
+    ConcMove, Recovery, SheetShadow, read_saved_bytes, roll_initiative,
+};
 pub use splat_campaign::encounter_run::{FightSummary, fight_summary, party_at_end};
-use splat_campaign::encounter_run::{ConcMove, Recovery, SheetShadow, read_saved_bytes, roll_initiative};
 pub use splat_campaign::encounter_run::{is_player, party_member};
 
 const UNDO_FILE_BYTES: usize = if cfg!(any(test, feature = "test-support")) {

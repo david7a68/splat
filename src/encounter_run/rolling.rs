@@ -1825,6 +1825,31 @@ impl Run {
         crate::library::spells::ordered_actions(definition, links)
     }
 
+    /// The spells the row's Cast marks, in its stat block's order (`spells::run_casts`).
+    pub fn run_casts(&self, row: usize) -> Vec<String> {
+        let (Some(index), Some(p)) = (self.content.as_deref(), self.state.participants.get(row))
+        else {
+            return Vec::new();
+        };
+        crate::library::spells::run_casts(&p.definition, index)
+    }
+
+    /// The Cast key: the panel's participant concentrates on its next spell that Cast marks,
+    /// after the one it concentrates on, so each press reaches the next (`run_casts`).
+    pub fn cast_next(&mut self) -> bool {
+        let row = self.panel_row();
+        let spells = self.run_casts(row);
+        let now = self.state.participants[row].conc_spell();
+        let at = now
+            .and_then(|now| spells.iter().position(|spell| spell == now))
+            .map_or(0, |at| (at + 1) % spells.len().max(1));
+        let Some(spell) = spells.get(at).cloned() else {
+            return false;
+        };
+        self.concentrate_on(row, &spell);
+        true
+    }
+
     /// Ctrl+1 to Ctrl+9 arm the panel's participant's actions, in tile order.
     pub fn arm_by_number(&mut self, number: usize) {
         let row = self.panel_row();
@@ -2973,7 +2998,10 @@ mod tests {
         let moonbeam = run.armed.as_ref().map(|armed| armed.occurrence);
         assert!(moonbeam.is_some(), "Moonbeam is armed");
         run.concentrate_on(row, "Hold Person");
-        assert!(run.armed.is_none(), "the spell that ended is no longer armed");
+        assert!(
+            run.armed.is_none(),
+            "the spell that ended is no longer armed"
+        );
         assert_eq!(on(&run).as_deref(), Some("Hold Person"));
         assert!(
             run.state.participants[row].conc_saves().is_empty(),

@@ -749,27 +749,31 @@ impl SpellLinks<'_> {
             .map(|_| {
                 line.tiles
                     .iter()
-                    .filter(|spell| spell.chip.is_none() && spell.concentration)
+                    .filter(|spell| spell.cast_on_run())
                     .map(|spell| spell.name.clone())
                     .collect()
             })
             .unwrap_or_default();
         if let (false, Some(ctx)) = (casts.is_empty(), out.ctx.clone()) {
-            let buttons = casts.into_iter().enumerate().map(|(at, spell)| {
-                let ctx = ctx.clone();
-                kit::Button::quiet(
-                    parts::child(&id, format!("cast-{at}")),
-                    format!("Cast {spell}"),
-                )
-                .density(crate::gui::theme::Density::Read)
-                .hint(format!(
-                    "{spell} needs concentration: mark it on the caster"
-                ))
-                .on_click(move |_, window, _| {
-                    crate::rolls::ask_cast(&ctx, &spell);
-                    window.refresh();
+            let buttons: Vec<_> = casts
+                .into_iter()
+                .enumerate()
+                .map(|(at, spell)| {
+                    let ctx = ctx.clone();
+                    let name = format!("Cast {spell}");
+                    // Tab reaches it with the ring, and scrolls it into view (`Out::keyboard`).
+                    out.keyboard(&format!("{id}-cast-{at}"))
+                        .quiet(parts::child(&id, format!("cast-{at}")), &name)
+                        .density(crate::gui::theme::Density::Read)
+                        .hint(format!(
+                            "{spell} needs concentration: mark it on the caster"
+                        ))
+                        .on_click(move |_, window, _| {
+                            crate::rolls::ask_cast(&ctx, &spell);
+                            window.refresh();
+                        })
                 })
-            });
+                .collect();
             out.push(item(kit::button::line(buttons)));
         }
         self.shown.extend(line.tiles.iter().map(|spell| spell.open));

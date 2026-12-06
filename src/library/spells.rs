@@ -32,6 +32,15 @@ pub struct SpellTile {
     item: usize,
 }
 
+impl SpellTile {
+    /// On the run, Cast marks its caster concentrating on it: it needs concentration and
+    /// rolls nothing (a tile that rolls marks it when it arms). The one rule for the stat
+    /// block's Cast and the run's Cast key.
+    pub fn cast_on_run(&self) -> bool {
+        self.chip.is_none() && self.concentration
+    }
+}
+
 /// One line of a Spellcasting list: its label and its spells.
 pub struct SpellLine {
     /// `At Will`, `2/Day Each`.
@@ -736,6 +745,20 @@ fn build(entry: &Entry, links: &dyn Links) -> Resolved {
     }
     end_group(&mut group, &mut resolved);
     resolved
+}
+
+/// The spells a creature's Cast marks (`SpellTile::cast_on_run`), in printed order, once each.
+pub fn run_casts(entry: &Entry, links: &dyn Links) -> Vec<String> {
+    let resolved = resolve(entry, links);
+    let lines = resolved.lines.iter().map(|(_, _, line)| line);
+    let casts = resolved.casts.iter().filter_map(|(_, line)| line.as_ref());
+    let mut names: Vec<String> = Vec::new();
+    for spell in lines.chain(casts).flat_map(|line| &line.tiles) {
+        if spell.cast_on_run() && !names.contains(&spell.name) {
+            names.push(spell.name.clone());
+        }
+    }
+    names
 }
 
 /// A creature's action tiles in Run order. Its own actions come first, then each rolling spell
