@@ -56,6 +56,7 @@ use gpui::{
 };
 use gpui_component::Sizable as _;
 use gpui_component::input::{self as library, InputEvent, Textarea, TextareaState};
+use splat_content_ui::note_editor::folds::NoteFolds;
 use splat_content_ui::note_editor::history::{Applied, BodyRevision, Edit, Snapshot};
 use splat_content_ui::note_editor::{
     BlockKind, NoteByte, NoteModel, Seat, SeatByte, Stamped, Toward, floor_boundary, slice,
@@ -174,6 +175,8 @@ pub struct NoteEditor {
     note_links: NoteLinks,
     /// The note's file, for a pasted or dropped image (`file`).
     file: Option<Rc<std::path::Path>>,
+    /// The note's one owner of its heading folds, shared by its views (`folds`).
+    folds: Option<Entity<NoteFolds>>,
 }
 
 /// What the caller gives the editor's state each frame besides its words.
@@ -186,6 +189,8 @@ pub(super) struct Given {
     pub managed: Option<splat_content_ui::note_editor::Managed>,
     pub note_links: NoteLinks,
     pub file: Option<Rc<std::path::Path>>,
+    pub folds: Option<Entity<NoteFolds>>,
+    pub find: Option<super::find::FindHandle>,
 }
 
 impl NoteEditor {
@@ -214,7 +219,16 @@ impl NoteEditor {
             find: None,
             note_links: links,
             file: None,
+            folds: None,
         }
+    }
+
+    /// The note's one owner of its heading folds (`NoteFolds`), which the host keeps while the
+    /// note is open and gives every view of the note: a fold made in one view shows in each
+    /// view that draws its heading. Without one, the view keeps its own.
+    pub fn folds(mut self, folds: &Entity<NoteFolds>) -> Self {
+        self.folds = Some(folds.clone());
+        self
     }
 
     /// Use the caller's state (`NoteHandle`) in place of one kept under the id.
@@ -383,6 +397,8 @@ impl RenderOnce for NoteEditor {
             managed: self.managed,
             note_links: self.note_links.clone(),
             file: self.file.clone(),
+            folds: self.folds.clone(),
+            find: self.find.clone(),
         };
         let snapshot = self.snapshot.clone();
         let moves::Frame {
@@ -401,6 +417,7 @@ impl RenderOnce for NoteEditor {
             probe,
             reveal,
             drawn,
+            headings,
         } = state.update(cx, |state, cx| state.frame(&snapshot, given, window, cx));
         let name = self.name.clone().unwrap_or_default();
         let at_rest = seat.is_none();
@@ -476,7 +493,7 @@ impl RenderOnce for NoteEditor {
             document(
                 &self.id,
                 (words, window_start..window_end),
-                (seat, selection),
+                (seat, selection, headings),
                 area,
                 &self.links,
                 (
@@ -649,7 +666,7 @@ impl RenderOnce for NoteEditor {
         .key_context(if moves::link_open(&state, cx) {
             "NoteEditor LinkPicker"
         } else {
-            "NoteEditor"
+            NOTE_EDITOR
         })
         .track_focus(&focus.clone().tab_stop(at_rest))
         .items_start()
@@ -696,6 +713,55 @@ impl RenderOnce for NoteEditor {
                 .into_any_element(),
         }
     }
+}
+
+gpui::actions!(
+    note_editor,
+    [
+        /// Ctrl+Shift+[ in a note: the section the caret is in folds under its heading.
+        FoldSection,
+        /// Ctrl+Shift+] in a note: the folded section of the heading at the caret opens.
+        OpenSection,
+    ]
+);
+
+/// What a key of a note's words does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoteKeyAct {
+    Fold,
+    Open,
+}
+
+/// The key context of a note editor, its words and its text area.
+const NOTE_EDITOR: &str = "NoteEditor";
+
+/// A note's own keys (the context `NoteEditor`), as the Keys panel lists them.
+pub const KEYS: &[super::KeyRow<NoteKeyAct>] = &[
+    super::KeyRow {
+        action: NoteKeyAct::Fold,
+        chords: &[super::Chord::CtrlShift("[")],
+        words: "Fold the section the caret is in under its heading",
+    },
+    super::KeyRow {
+        action: NoteKeyAct::Open,
+        chords: &[super::Chord::CtrlShift("]")],
+        words: "Open the folded section of the heading at the caret",
+    },
+];
+
+/// GPUI's bindings of a note's own keys (`KEYS`), in its key context.
+pub fn bindings(cx: &App) -> Vec<gpui::KeyBinding> {
+    super::key_table::bindings(
+        KEYS,
+        |key| {
+            let action: Box<dyn Action> = match key {
+                NoteKeyAct::Fold => Box::new(FoldSection),
+                NoteKeyAct::Open => Box::new(OpenSection),
+            };
+            vec![(action, Some(NOTE_EDITOR))]
+        },
+        cx,
+    )
 }
 
 /// Whether the keyboard is in a note editor whose link picker is open, as last drawn: its
@@ -756,7 +822,11 @@ type Documents = (Option<uuid::Uuid>, Option<uuid::Uuid>);
 fn document(
     id: &ElementId,
     (words, window): (SharedString, Range<usize>),
-    (seat, selection): (Option<Range<usize>>, Vec<Range<usize>>),
+    (seat, selection, headings): (
+        Option<Range<usize>>,
+        Vec<Range<usize>>,
+        super::markdown::HeadingFolds,
+    ),
     area: Option<AnyElement>,
     links: &Links,
     ((from, rolls), entry, managed, heading_rules): (
@@ -797,6 +867,7 @@ fn document(
                 }))
         })
         .source_probe(probe)
+        .heading_folds(headings)
         // The Reader says only what the press is on; the byte comes from the editor's one
         // answer for a point (`moves::byte_at`), as for a press in the open block and a drag.
         .on_press_source(move |at, event, window, cx| {

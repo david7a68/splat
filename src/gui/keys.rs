@@ -218,6 +218,7 @@ pub(crate) fn bind(cx: &mut App) {
     let mut all = key_table::bindings(APP_KEYS, bound, cx);
     all.extend(pages::library::bindings(cx));
     all.extend(pages::sessions::bindings(cx));
+    all.extend(kit::note_editor::bindings(cx));
     cx.bind_keys(all);
 }
 
@@ -278,6 +279,14 @@ pub(crate) fn sections(page: Page) -> Vec<Section> {
         "the find bar’s Replace with field has the keyboard",
         kit::find::REPLACE_KEYS,
     ));
+    // A note's own keys, while its words have the keyboard (Write).
+    if matches!(page, Page::Sessions | Page::World | Page::Screen) {
+        all.push(Section::in_field(
+            "In a note",
+            "a note’s words have the keyboard",
+            kit::note_editor::KEYS,
+        ));
+    }
     all.push(Section::new("On every page", APP_KEYS).orders(ORDERED));
     all
 }

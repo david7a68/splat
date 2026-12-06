@@ -59,9 +59,9 @@ pub fn heading_sections(source: &str) -> Vec<HeadingSection> {
             }
             Event::Start(Tag::Heading { level, .. })
                 if depth == 0
-                    && !hidden
-                        .iter()
-                        .any(|comment| comment.start <= range.start && range.start < comment.end) =>
+                    && !hidden.iter().any(|comment| {
+                        comment.start <= range.start && range.start < comment.end
+                    }) =>
             {
                 let line = source[range.clone()].trim_end_matches(['\n', '\r']).len();
                 found.push((level as u8, range.start..range.start + line));
@@ -116,6 +116,14 @@ impl Fold {
     /// too, when that is the end of the words: nothing visible comes after it).
     fn hides(&self, at: usize, len: usize) -> bool {
         (self.body.start <= at && at < self.body.end) || (at == self.body.end && at == len)
+    }
+
+    /// Whether a selection of `range` (bytes of words `len` long) reaches into the hidden body:
+    /// an end inside it (`hides`), or the range across some of it.
+    pub fn holds(&self, range: Range<usize>, len: usize) -> bool {
+        (range.start < self.body.end && self.body.start < range.end)
+            || self.hides(range.start, len)
+            || self.hides(range.end, len)
     }
 }
 
@@ -262,16 +270,16 @@ impl NoteFolds {
         hidden
     }
 
-    /// Every fold a view hides (`hidden`, for `window`) whose body holds a selection end of
-    /// `range` (a caret that entered, a find's match, a jump's target) opens, and a fold inside
-    /// it that also holds it. `len`: the words' length. True when one did.
+    /// Every fold a view hides (`hidden`, for `window`) that a selection of `range` reaches
+    /// (`Fold::holds`: a caret that entered, a selection across it, a jump's target) opens, and
+    /// a fold inside it that it also reaches. `len`: the words' length. True when one did.
     pub fn open_at(&mut self, window: Range<usize>, range: Range<usize>, len: usize) -> bool {
         let mut opened = false;
         loop {
             let found = self
                 .hidden(window.clone())
                 .into_iter()
-                .find(|fold| fold.hides(range.start, len) || fold.hides(range.end, len))
+                .find(|fold| fold.holds(range.clone(), len))
                 .map(|fold| fold.key);
             match found {
                 Some(key) => opened |= self.open(key),
@@ -292,9 +300,7 @@ mod tests {
     fn section<'a>(sections: &'a [HeadingSection], words: &str, nth: u32) -> &'a HeadingSection {
         sections
             .iter()
-            .find(|section| {
-                section.key.title == hash_of(words) && section.key.nth == nth
-            })
+            .find(|section| section.key.title == hash_of(words) && section.key.nth == nth)
             .expect("the heading")
     }
 
@@ -316,12 +322,19 @@ mod tests {
         let second = section(&sections, "## Clues", 1);
         assert!(NOTE[second.body.clone()].starts_with("\nSecond."));
         assert!(NOTE[second.body.clone()].ends_with("%% ## Hidden %%\n\n"));
-        assert_eq!(&NOTE[section(&sections, "# Session", 0).body.clone()], &NOTE[10..]);
+        assert_eq!(
+            &NOTE[section(&sections, "# Session", 0).body.clone()],
+            &NOTE[10..]
+        );
         assert_eq!(&NOTE[section(&sections, "## End", 0).body.clone()], "");
     }
 
     fn at<'a>(folds: &NoteFolds, words: &'a str, key: HeadingKey) -> (&'a str, &'a str) {
-        let fold = folds.folds().iter().find(|fold| fold.key == key).expect("folded");
+        let fold = folds
+            .folds()
+            .iter()
+            .find(|fold| fold.key == key)
+            .expect("folded");
         (&words[fold.line.clone()], &words[fold.body.clone()])
     }
 
@@ -352,13 +365,22 @@ mod tests {
         assert_eq!(keys(&folds, all(&words)), [first.key]);
         // A change above: the fold moves with its words, and a quiet follow changes nothing.
         versions.reset(&mut words, &NOTE.replace("Intro.", "Intro, longer."));
-        assert!(!folds.fold(versions.revision(), &words, section(&sections, "# Session", 0)),
-            "a press from older words");
+        assert!(
+            !folds.fold(
+                versions.revision(),
+                &words,
+                section(&sections, "# Session", 0)
+            ),
+            "a press from older words"
+        );
         let revision = folds.revision();
         folds.follow(&versions.snapshot(&words));
         folds.follow(&versions.snapshot(&words));
         assert_eq!(folds.revision(), revision);
-        assert_eq!(at(&folds, &words, first.key), ("## Clues", "\nA ford.\n\n### Detail\n\nRopes.\n\n"));
+        assert_eq!(
+            at(&folds, &words, first.key),
+            ("## Clues", "\nA ford.\n\n### Detail\n\nRopes.\n\n")
+        );
         // The caret at the heading's end does not open it; one byte inside the body does.
         let line = folds.folds()[0].line.end;
         assert!(!folds.open_at(all(&words), line..line, words.len()));
@@ -373,7 +395,10 @@ mod tests {
         assert!(!folds.is_folded(first.key));
         versions.reset(&mut words, NOTE);
         folds.follow(&versions.snapshot(&words));
-        assert!(!folds.is_folded(first.key), "the Undo's bytes are not folded again");
+        assert!(
+            !folds.is_folded(first.key),
+            "the Undo's bytes are not folded again"
+        );
         // A change of the heading line opens it: its key is another one now.
         assert!(folds.fold(versions.revision(), &words, &first));
         versions.reset(&mut words, &NOTE.replacen("## Clues", "## Clues!", 1));

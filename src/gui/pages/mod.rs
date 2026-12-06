@@ -54,6 +54,47 @@ pub struct States {
     pub world: world::State,
     /// Each list's place in this window (`kit::list_place`).
     pub lists: crate::gui::kit::ListPlaces,
+    /// Each note's one owner of its heading folds in this window (`NoteFolds`).
+    pub note_folds: NoteFolds,
+}
+
+/// A note whose words a view writes in, by its one draft: the Sessions draft of a session's
+/// note, or a campaign note's (`world::texts`, shared by World, Lookup and a tile).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum NoteOf {
+    Session(uuid::Uuid),
+    World {
+        campaign: uuid::Uuid,
+        id: uuid::Uuid,
+    },
+}
+
+/// Each note's one owner of its heading folds in this window, by its note
+/// (`kit::NoteEditor::folds`): every view of the note in Write (the Session page and the Notes
+/// panel, World and Lookup, a DM screen tile) draws the same folds. An owner lives as long as
+/// the window: a fold is kept while the note is open and while it is closed, never saved; its
+/// key and its body's bytes say whether it still holds (`NoteFolds::follow`).
+#[derive(Default)]
+pub struct NoteFolds(
+    std::collections::HashMap<
+        NoteOf,
+        gpui::Entity<splat_content_ui::note_editor::folds::NoteFolds>,
+    >,
+);
+
+impl NoteFolds {
+    /// The owner of `note`'s folds in this window: made the first time a view asks.
+    pub(crate) fn of(
+        &mut self,
+        note: NoteOf,
+        cx: &mut gpui::App,
+    ) -> gpui::Entity<splat_content_ui::note_editor::folds::NoteFolds> {
+        use gpui::AppContext as _;
+        self.0
+            .entry(note)
+            .or_insert_with(|| cx.new(|_| Default::default()))
+            .clone()
+    }
 }
 
 /// Each area's `init`, once, when the root is built.

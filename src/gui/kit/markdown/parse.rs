@@ -8,6 +8,7 @@ use crate::markdown_view::{FILE_LINK, LinkTarget};
 use gpui::{Hsla, Pixels};
 use pulldown_cmark::{CowStr, Event, HeadingLevel, Tag, TagEnd};
 use splat_content_ui::note_editor::callout;
+use splat_content_ui::note_editor::folds::HeadingKey;
 use std::borrow::Cow;
 use std::ops::Range;
 use std::path::PathBuf;
@@ -267,7 +268,7 @@ pub(crate) struct Paragraph {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct FoldMark {
     pub control: Control,
-    pub key: FoldKey,
+    pub key: FoldOf,
     pub open: bool,
     /// Open only because a find's words match in its body: the DM's own state is closed.
     pub found: bool,
@@ -279,6 +280,37 @@ impl FoldMark {
     pub(crate) fn closed_by_dm(&self) -> bool {
         !self.open || self.found
     }
+}
+
+/// What a fold control folds: a callout the reader holds (Read), or a heading's section, which
+/// the note's one fold owner holds (Write, `HeadingMark`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum FoldOf {
+    Callout(FoldKey),
+    Heading(HeadingKey),
+}
+
+#[cfg(test)]
+impl FoldOf {
+    /// The callout's key, for a test that has only callouts.
+    pub(crate) fn callout(self) -> FoldKey {
+        match self {
+            Self::Callout(key) => key,
+            Self::Heading(_) => panic!("a heading's fold, not a callout's"),
+        }
+    }
+}
+
+/// A heading of the words that heads a section with words under it, as the note's fold owner
+/// gives it (`Markdown::heading_folds`): its line and body (`note_editor::folds::heading_sections`),
+/// its key, and whether this view hides the body (`NoteFolds::hidden`). The parse draws the
+/// heading's fold control, and leaves out the body of a folded one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct HeadingMark {
+    pub line: Range<usize>,
+    pub key: HeadingKey,
+    pub body: Range<usize>,
+    pub folded: bool,
 }
 
 /// One foldable callout of a document's words: its place among every foldable callout of the
@@ -616,6 +648,8 @@ pub(crate) struct Inputs<'a> {
     /// How the reader holds each foldable callout, by its key (`as_written` for none held
     /// another way). Write draws every callout whole.
     pub folds: &'a dyn Fn(FoldKey) -> FoldState,
+    /// The headings that fold, by their line's start (`HeadingMark`): none outside Write.
+    pub headings: &'a [HeadingMark],
     /// The notes shown around this document's embeds, the outermost first and this document
     /// last (`lookup::embed::shown`): a paragraph that is only an embed of a note draws the
     /// note's words. None: every embed is a link.
@@ -654,6 +688,18 @@ struct Targets {
     heading: Option<(Type, bool)>,
     /// The fold control of the callout whose title these words hold.
     fold: Option<FoldMark>,
+}
+
+/// A heading's own marker bytes, its fold control's (`HeadingMark`): its `#` marks, or the
+/// underline of an underlined heading. No link starts there.
+fn heading_marker(parsed: &str, line: &Range<usize>) -> Range<usize> {
+    let words = parsed.get(line.clone()).unwrap_or_default();
+    let marks = words.len() - words.trim_start_matches('#').len();
+    if marks > 0 {
+        return line.start..line.start + marks;
+    }
+    let under = words.rfind('\n').map_or(0, |at| at + 1);
+    line.start + under..line.end
 }
 
 /// The words waiting to be drawn become a paragraph block.
@@ -1464,8 +1510,11 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
         written: inputs.source.written(),
     };
     let mark_look = Look::plain(prose, c.muted);
-    // A managed block's end: the events inside it draw nothing of their own.
+    // A managed block's end, or a folded section's: the events inside it draw nothing of
+    // their own.
     let mut skip_to = 0;
+    // The end of the folded section whose heading is being read.
+    let mut folded_heading: Option<usize> = None;
     // The end of a callout's first line (`callout_title`): its own words are drawn as the
     // callout's title, so the parse's inline events before it draw nothing, and the line break
     // after it always breaks the line.
@@ -1908,6 +1957,24 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                 if !inputs.source.written() {
                     blocks.push_at(Block::Gap(gap), Some(range.clone()));
                 }
+                // A heading that folds: its control, and a folded one's body left out
+                // after it (`HeadingMark`).
+                if let Ok(at) = inputs
+                    .headings
+                    .binary_search_by_key(&range.start, |mark| mark.line.start)
+                {
+                    let mark = &inputs.headings[at];
+                    if let Some(control) = blocks.control(heading_marker(parsed, &mark.line)) {
+                        target.fold = Some(FoldMark {
+                            control,
+                            key: FoldOf::Heading(mark.key),
+                            open: !mark.folded,
+                            found: false,
+                            body: mark.body.clone(),
+                        });
+                    }
+                    folded_heading = mark.folded.then_some(mark.body.end);
+                }
                 target.span = Some(range);
                 heading = Some(level);
                 let role = heading_type(level, dense);
@@ -1928,6 +1995,9 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                 }
                 heading = None;
                 size = prose.size();
+                if let Some(end) = folded_heading.take() {
+                    skip_to = skip_to.max(end);
+                }
             }
             Event::Start(Tag::CodeBlock(kind)) => {
                 paragraph(&mut blocks, &mut words, &mut target, size);
@@ -2052,7 +2122,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                     {
                         target.fold = Some(FoldMark {
                             control,
-                            key,
+                            key: FoldOf::Callout(key),
                             open: !folded,
                             found: !by_dm && state.found,
                             body: (line_end + 1).min(range.end)..range.end,
@@ -2430,6 +2500,7 @@ mod tests {
                 managed: None,
                 sections: None,
                 folds: &crate::gui::kit::markdown::parse::as_written,
+                headings: &[],
                 embeds: None,
                 source: Source::Untracked,
             },
@@ -2458,6 +2529,7 @@ mod tests {
                 managed: None,
                 sections: None,
                 folds,
+                headings: &[],
                 embeds: None,
                 source: if written {
                     Source::Written
@@ -2649,8 +2721,8 @@ mod tests {
         let tip = callouts.find("[!tip]-").unwrap();
         let [fold] = folds(&read.blocks).try_into().unwrap();
         assert_eq!((fold.control.source().0, fold.open), (tip, false));
-        assert_eq!((read.folds.as_slice(), fold.key.at), (&[fold.key][..], 0));
-        let tip = fold.key;
+        let tip = fold.key.callout();
+        assert_eq!((read.folds.as_slice(), tip.at), (&[tip][..], 0));
         assert_eq!(&callouts[fold.body.clone()], "> Hidden words.\n");
         // Held open by the DM (or by a find), the callout draws its body under its title.
         for held in [
@@ -2698,7 +2770,10 @@ mod tests {
                 found: false,
             });
             assert_eq!(read.folds.len(), 3, "outer open: {outer}");
-            let shown: Vec<usize> = folds(&read.blocks).iter().map(|fold| fold.key.at).collect();
+            let shown: Vec<usize> = folds(&read.blocks)
+                .iter()
+                .map(|fold| fold.key.callout().at)
+                .collect();
             assert_eq!(
                 shown,
                 if outer { vec![0, 1, 2] } else { vec![0, 2] },
@@ -2840,6 +2915,7 @@ mod tests {
                 managed: None,
                 sections: None,
                 folds: &crate::gui::kit::markdown::parse::as_written,
+                headings: &[],
                 embeds: None,
                 source: Source::Tracked,
             },
@@ -3144,6 +3220,7 @@ mod tests {
                     managed: None,
                     sections: None,
                     folds: &as_written,
+                    headings: &[],
                     embeds: chain,
                     source: Source::Tracked,
                 },

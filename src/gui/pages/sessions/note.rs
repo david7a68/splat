@@ -557,6 +557,11 @@ fn drawn_editor(
         let note = root.app.sessions.gv_note_of(session)?;
         Some(std::rc::Rc::<std::path::Path>::from(note.path.as_path()))
     });
+    let folds = session.map(|session| {
+        root.pages
+            .note_folds
+            .of(crate::gui::pages::NoteOf::Session(session), cx)
+    });
     let editor = kit::NoteEditor::new(id, now, crate::gui::links::note_links(root, cx))
         .handle(&handle)
         .name("Note text")
@@ -580,6 +585,10 @@ fn drawn_editor(
         });
     let editor = match file {
         Some(file) => editor.file(file),
+        None => editor,
+    };
+    let editor = match &folds {
+        Some(folds) => editor.folds(folds),
         None => editor,
     };
     let find = match frame {

@@ -64,6 +64,7 @@ use gpui::{
 #[cfg(test)]
 pub(crate) use jump::{Ended, State as JumpState};
 pub use jump::{Landing, PaneJump};
+pub(crate) use parse::HeadingMark;
 pub use parse::SectionLook;
 use parse::{Block, Control, Look, Mode, Paragraph, Words};
 use rows::Row;
@@ -169,6 +170,8 @@ pub struct Markdown {
     on_press_source: Option<OnPressSource>,
     on_task_press: Option<OnTaskPress>,
     on_table: Option<OnTable>,
+    /// The headings that fold, and where a press on a fold control goes (`heading_folds`).
+    heading_folds: Option<HeadingFolds>,
     hole: Option<Hole>,
     /// The source bytes shown selected on the drawn rows (`selection`), none empty.
     selection: Vec<Range<usize>>,
@@ -405,6 +408,7 @@ impl Markdown {
             destinations: None,
             on_press_source: None,
             on_task_press: None,
+            heading_folds: None,
             on_table: None,
             hole: None,
             selection: Vec::new(),
@@ -651,6 +655,15 @@ impl Markdown {
     /// above it.
     pub fn sections(mut self, look: SectionLook, at_top: bool) -> Self {
         self.sections = Some(parse::Sections { look, at_top });
+        self
+    }
+
+    /// The headings that fold in Write, as the note's one fold owner gives them
+    /// (`HeadingFolds`): each draws its fold control after its words, and a folded one's body
+    /// is not drawn. The marks are compared by their pointer: the caller makes them again only
+    /// when the words, the folds or the window change.
+    pub(crate) fn heading_folds(mut self, folds: HeadingFolds) -> Self {
+        self.heading_folds = Some(folds);
         self
     }
 
@@ -957,6 +970,19 @@ struct KeptLink {
     to: Option<Destination>,
 }
 
+/// The headings that fold in a note's Write view (`Markdown::heading_folds`): the marks, by
+/// their line's start, and the press of a fold control (the heading's key, and whether its
+/// section is open now).
+#[derive(Clone)]
+pub(crate) struct HeadingFolds {
+    pub marks: Rc<[parse::HeadingMark]>,
+    pub on_press: OnHeadingFold,
+}
+
+/// A press on a heading's fold control: its key, and whether its section was open.
+pub(crate) type OnHeadingFold =
+    Rc<dyn Fn(splat_content_ui::note_editor::folds::HeadingKey, bool, &mut Window, &mut App)>;
+
 /// What a document keeps between frames.
 #[derive(Default)]
 struct Prepared {
@@ -1015,6 +1041,8 @@ struct Prepared {
     found: Option<KeptFound>,
     /// The foldable callouts held another way than written (`Folds`).
     folds: Folds,
+    /// The heading marks the blocks were made with (`Markdown::heading_folds`).
+    heading_marks: Option<Rc<[parse::HeadingMark]>>,
     /// The state of each embed's reader, by its element id (`Part::Embed`): owned here, so the
     /// embed's matches are found while it is not drawn, and dropped with the embed.
     embedded: HashMap<ElementId, Entity<Prepared>>,
@@ -1133,7 +1161,10 @@ impl Folds {
             // Open here only because every callout is: the DM keeps it closed.
             .filter(|fold| fold.found)
             .filter(|fold| anchors.iter().any(|at| fold.body.contains(at)))
-            .map(|fold| fold.key)
+            .filter_map(|fold| match fold.key {
+                parse::FoldOf::Callout(key) => Some(key),
+                parse::FoldOf::Heading(_) => None,
+            })
             .filter(|key| !self.shut.contains(key))
             .collect();
         if found == self.found {
@@ -1265,6 +1296,7 @@ impl Markdown {
             .clone()
             .or_else(|| self.document.map(|document| Rc::from([document])));
         kept.update(cx, |kept, _| kept.folds.of(fold_owner));
+        let heading_marks = self.heading_folds.as_ref().map(|folds| folds.marks.clone());
         // The words' blocks with each callout held as `folds` says: the drawn ones, or the
         // ones the find searches (`Folds::find`).
         let prepare_with = |folds: &dyn Fn(parse::FoldKey) -> parse::FoldState| {
@@ -1280,6 +1312,7 @@ impl Markdown {
                     sections: self.sections,
                     source: parsed_source,
                     folds,
+                    headings: heading_marks.as_deref().unwrap_or_default(),
                     embeds: embeds.as_deref(),
                 },
             )
@@ -1340,6 +1373,7 @@ impl Markdown {
                 kept.words.clear();
                 kept.targets.clear();
                 kept.folds.kept(&all_folds);
+                kept.heading_marks = heading_marks.clone();
                 if words || kept.words_made.is_none() {
                     kept.words_made = kept.blocks_made;
                 }
@@ -1364,7 +1398,15 @@ impl Markdown {
             });
         };
         let words_or_context = words_changed.is_some() || kept.read(cx).context != Some(context);
-        if words_or_context || kept.read(cx).folds.changed {
+        // Other heading marks (a fold, or a window that draws other headings): by pointer.
+        let marks_changed = {
+            let kept = &kept.read(cx).heading_marks;
+            match (kept, &heading_marks) {
+                (Some(kept), Some(now)) => !Rc::ptr_eq(kept, now),
+                (kept, now) => kept.is_some() != now.is_some(),
+            }
+        };
+        if words_or_context || kept.read(cx).folds.changed || marks_changed {
             // A new context or a fold keeps the words: every control stays.
             make(
                 words_changed.unwrap_or_else(|| Some(Change::none())),
@@ -1767,6 +1809,10 @@ impl RenderOnce for Markdown {
                 ctx: ctx.clone(),
             },
             on_task_press: self.on_task_press.clone(),
+            on_heading_fold: self
+                .heading_folds
+                .as_ref()
+                .map(|folds| folds.on_press.clone()),
             on_table: self.on_table.clone(),
             words: self.source.clone(),
             destinations: self.destinations.clone(),
@@ -2077,6 +2123,7 @@ pub(crate) fn written_starts(
             managed,
             sections: None,
             folds: &parse::as_written,
+            headings: &[],
             embeds: None,
         },
     );
@@ -2448,6 +2495,8 @@ struct Draw {
     /// Where a press on a link goes (`follow`).
     follow: Follow,
     on_task_press: Option<OnTaskPress>,
+    /// A press on a heading's fold control (`Markdown::heading_folds`).
+    on_heading_fold: Option<OnHeadingFold>,
     /// The words drawn, as given: the press of `Add to roll tables` names its table by its
     /// bytes in them and their revision (`roll_table::mark_choice`).
     words: SharedString,
@@ -2918,7 +2967,12 @@ impl Draw {
         let id = self.id_of(fold.control);
         let focus = self.focus_of(id, window, cx);
         self.report_stop_row(at);
-        let name = fold_name(&paragraph.words.text);
+        let heading = matches!(fold.key, parse::FoldOf::Heading(_));
+        let name = if heading {
+            section_fold_name(&paragraph.words.text)
+        } else {
+            fold_name(&paragraph.words.text)
+        };
         let caret = if fold.open { icons::DOWN } else { icons::NEXT };
         let control = div()
             .id(self.part(Part::Fold(id)))
@@ -2951,8 +3005,18 @@ impl Draw {
         );
         let control = super::expanded(control, &name, fold.open);
         let (kept, open, key) = (self.kept.clone(), fold.open, fold.key);
+        let on_heading = self.on_heading_fold.clone();
         let control = acts_at_release(control, &self.kept, fold.control, move |window, cx| {
-            kept.update(cx, |kept, _| kept.folds.press(key, open));
+            match key {
+                parse::FoldOf::Callout(key) => {
+                    kept.update(cx, |kept, _| kept.folds.press(key, open));
+                }
+                parse::FoldOf::Heading(key) => {
+                    if let Some(on_heading) = &on_heading {
+                        on_heading(key, open, window, cx);
+                    }
+                }
+            }
             window.refresh();
         });
         // The harness sees which fold control has the keyboard (`Focus: <name>`).
@@ -2961,13 +3025,16 @@ impl Draw {
         } else {
             control
         };
-        div()
-            .flex()
-            .flex_row()
-            .items_start()
-            .child(super::target(control, name))
-            .child(div().flex_1().min_w_0().child(words))
-            .into_any_element()
+        // A heading's control comes after its words, so the words start where the open
+        // block's source does; a callout's before its title.
+        let control = super::target(control, name);
+        let words = div().flex_1().min_w_0().child(words);
+        let row = div().flex().flex_row().items_start();
+        if heading {
+            row.child(words).child(control).into_any_element()
+        } else {
+            row.child(control).child(words).into_any_element()
+        }
     }
 
     /// One paragraph: its words, its links, a list item's mark or a task's box.
@@ -3768,6 +3835,12 @@ pub(crate) fn task_name(done: bool, words: &str) -> String {
 /// A callout's fold control's name: `Callout: ` and its title line, cut as a task's name is.
 pub(crate) fn fold_name(words: &str) -> String {
     short_name("Callout", words.lines().next().unwrap_or_default())
+}
+
+/// A heading's fold control's name: `Section: ` and the heading's words, without its marks.
+pub(crate) fn section_fold_name(words: &str) -> String {
+    let line = words.lines().next().unwrap_or_default();
+    short_name("Section", line.trim_start_matches('#').trim_start())
 }
 
 /// `state: words`, the words cut after a whole word to at most `LONGEST` characters.

@@ -651,12 +651,20 @@ fn text_editor(
     // the note's one draft (`world::texts`), and each follows the draft's logged changes.
     let snapshot = move |root: &mut SplatRoot| host.reader(root).texts().snapshot(campaign_id, id);
     let (on_edit, on_step) = (cx.weak_entity(), cx.weak_entity());
+    let folds = root.pages.note_folds.of(
+        crate::gui::pages::NoteOf::World {
+            campaign: campaign_id,
+            id,
+        },
+        cx,
+    );
     let editor = kit::NoteEditor::new(
         host.id(("world-text", id.as_u128() as u64)),
         view.snapshot.clone(),
         crate::gui::links::note_links(root, cx),
     )
     .handle(&handle)
+    .folds(&folds)
     .name("Text")
     .document(id)
     .file(std::path::Path::new(&item.entry.path))
