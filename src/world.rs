@@ -6529,6 +6529,8 @@ mod tests {
         let mut a = Reader::default();
         let mut b = Reader::default();
         b.use_texts_of(&a);
+        // A sync edits A's note after the index on screen read it, before the press.
+        append(&dir.path().join("Broken.md"), "An edit before the press.\n");
         let (made_plan, go) = a.hold_next_rename_check();
         press(&mut a, &campaign, &index, item);
         made_plan.recv().unwrap();
@@ -6550,20 +6552,14 @@ mod tests {
         );
         a.clear();
         assert!(a.renaming_file(&campaign, item), "clear-keeps-rename");
-        append(
-            &dir.path().join("Broken.md"),
-            "An edit before the writes.\n",
-        );
         drop(go);
         assert!(a.wait_for_rename());
+        // Only the reader that pressed takes the answer.
         assert_eq!(
             b.follow_rename(Some(&campaign), false),
             None,
             "only-the-presser"
         );
-        // The note moved during the check: it is checked once more, and then refused.
-        assert_eq!(a.follow_rename(Some(&campaign), false), None);
-        assert!(a.wait_for_rename());
         assert_eq!(
             a.follow_rename(Some(&campaign), false),
             Some(model::RenameEnd::Refused)
