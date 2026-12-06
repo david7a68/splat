@@ -111,34 +111,6 @@ impl ContentIndex {
         }
     }
 
-    /// A plan's or a session note's link: the first searched item whose name is exactly the
-    /// name, in any case (an entry of any package, a note's heading), as Lookup's search ranks
-    /// it. From the index of names: it ranks only the items of that name, which the search's
-    /// ranking orders as it orders them among all its results.
-    pub fn exact_name(&self, name: &str) -> Destination {
-        let wanted = name.to_lowercase();
-        let named = self
-            .by_lower
-            .get(&wanted)
-            .map(Vec::as_slice)
-            .unwrap_or_default();
-        match self
-            .ranked(
-                &crate::matching::Typed::new(&wanted),
-                &wanted,
-                named.iter().copied(),
-            )
-            .into_iter()
-            .map(|(at, _)| at)
-            .find(|&at| self.items[at].lower == wanted)
-        {
-            Some(at) => self.object_at(at, None),
-            None => Destination::Nothing {
-                words: name.to_owned(),
-            },
-        }
-    }
-
     /// The item a destination's object is: the file `path` of the id, or the item the id
     /// names when that is the file (a heading's item has no file of its own).
     pub fn place(&self, id: Uuid, path: &str) -> Option<usize> {

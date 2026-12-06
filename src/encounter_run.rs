@@ -1418,13 +1418,13 @@ impl Run {
     /// stays, which is right for a file that holds nothing of the run. `Some(words)`: a fault
     /// the page shows (the system did not confirm the folder, or a file it could not put back).
     pub fn remove_untouched_setup(&self) -> Option<String> {
-        use splat_campaign::file_batch::{Refusal, Written, write};
+        use splat_campaign::file_batch::{OwnFile, Refusal, Written, remove_read};
         if !self.untouched_setup() {
             return None;
         }
         let storage = self.storage.as_ref()?;
         let bytes = storage.baseline()?;
-        match write(&storage.path, Some(&**bytes), None) {
+        match remove_read(&storage.path, bytes).forget_own(OwnFile::Generated) {
             Written::Done(()) | Written::Refused(Refusal::Changed | Refusal::Exists) => None,
             outcome => outcome.words(&storage.path),
         }
@@ -5313,7 +5313,7 @@ impl Run {
             WriteFault::Failed(splat_content::file_fault::on_make_folder(parent)(e))
         })?;
         let path = &storage.path;
-        let written = match write(path, storage.baseline().map(|bytes| &**bytes), Some(bytes)) {
+        let written = match write(path, storage.baseline().map(|bytes| &**bytes), bytes) {
             Written::Done(()) => Ok(None),
             // On disk: the caller moves the baseline, then shows the folder's fault.
             outcome @ Written::Unsynced(..) => Ok(outcome.words(path)),

@@ -388,12 +388,18 @@ impl Sessions {
         let done = match &moved.wrote {
             Wrote::Note(undo) => match &mut self.draft {
                 None => Err(Refused::Nothing),
-                Some(draft) => match undo.undo(draft) {
-                    // The words are back in the draft; only the save failed, which the note's
-                    // own state says.
-                    Ok(()) | Err(ActFault::NotSaved(..)) => Ok(()),
-                    Err(fault) => Err(Refused::Note(fault)),
-                },
+                // The move owns its write's record: the write that wrote it (its own save, or
+                // a later one by any path) handed it over (`note_draft::ActWrite`). Written, the
+                // Undo puts back that write's bytes at once; still waiting in the draft that made
+                // it, the move leaves that draft.
+                Some(draft) => {
+                    match undo.undo(draft) {
+                        // The words are back in the draft; only the save failed, which the
+                        // note's own state says.
+                        Ok(()) | Err(ActFault::NotSaved(..)) => Ok(()),
+                        Err(fault) => Err(Refused::Note(fault)),
+                    }
+                }
             },
             Wrote::Story { before, after } => {
                 if book.unreadable.is_some() {
@@ -415,30 +421,6 @@ impl Sessions {
                 }
             }
             Err(why) => self.say_not_moved(&before, &name, why, true),
-        }
-    }
-
-    /// The open draft was just saved: a move whose own save failed is written now, and its Undo
-    /// is made from what this save's writer did (`NoteUndo::follow_save`). Call it at the save.
-    pub(super) fn moves_follow_save(&mut self) {
-        let (Some(draft), Some(session)) = (self.draft.as_ref(), self.selected) else {
-            return;
-        };
-        if draft.unsaved() {
-            return;
-        }
-        let key = (self.page().root, session);
-        if let Some(moves) = self.moved_rows.get_mut(&key) {
-            // The save the result rests on: each move keeps its result; one whose own save
-            // failed takes the record of this save.
-            moves.source_changed(|moved| {
-                if let Wrote::Note(undo) = &mut moved.wrote
-                    && !undo.written()
-                {
-                    undo.follow_save(draft);
-                }
-                true
-            });
         }
     }
 

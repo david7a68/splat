@@ -1453,7 +1453,7 @@ impl ByHand {
                 id,
                 name: member.facts.name.clone(),
                 path,
-                bytes,
+                bytes: bytes.into_undo(),
             });
             self.dropped.owner_changed(&FormOf::Member(id));
             // The form and the selection have their own owners: the form closes only when it
@@ -1507,7 +1507,7 @@ impl ByHand {
                 let name = Name::new(&deleted.name).unwrap_or_else(fallback);
                 return Err(refused(Cause::CharacterElsewhere(name), Step::MoveAside));
             }
-            match write(&deleted.path, None, Some(&deleted.bytes)) {
+            match write(&deleted.path, None, &deleted.bytes) {
                 Written::Done(()) | Written::Unsynced(..) => Ok(()),
                 Written::Refused(Refused::Exists | Refused::Changed) => Err(refused(
                     Cause::Occupied(File::CharacterNote),
