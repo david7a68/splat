@@ -4054,7 +4054,11 @@ mod tests {
             fs::read_to_string(&path).unwrap()
         );
         fs::write(&path, &synced).unwrap();
-        assert_eq!(press_footer_undo(&mut book, TestUndo::Placed), None);
+        assert_eq!(
+            press_footer_undo(&mut book, TestUndo::Placed),
+            None,
+            "Undo refuses: the file changed after the move"
+        );
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
             synced,
