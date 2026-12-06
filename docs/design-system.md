@@ -4929,7 +4929,10 @@ sheet read does not come, check the connection in Settings.`), so the state has 
 The Party header states the connection and the sheet's age: `Connected · Fetched 3 h ago`, never `Cached`.
 The sheet's `D&D Beyond ↗` link follows its kind line (`Dwarf · Fighter · Level 6`), `L` after the words, so it
 stays with the sheet at any width. In the list, temporary HP keeps `S` before the HP it adds to, so the two numbers
-read apart. The sync panel's help for the maximum HP modifier sits directly under its stepper, before the death
+read apart. The compare headings `PER`, `INS` and `DC` are keyboard stops: each shows its whole name
+on hover and, the same box, while Tab has it (`kit::tooltip::on_focus`), and its name is its whole name; a member's row gives the values with the whole names
+(`Passive Perception 13 · Passive Insight 12 · Spell save DC 14`), so the keys that reach the row reach the words.
+Where the list is too narrow for the columns, a row's own line says `Perception 13 · Insight 12 · DC 14`. The sync panel's help for the maximum HP modifier sits directly under its stepper, before the death
 saves.
 
 The Party page's notices and results that come and go sit in the page's one footer, below the list and the
@@ -4959,7 +4962,15 @@ of that form or a change of its note; a Discard of another member leaves it. A n
 form, and Cancel closes it. Where less than 320 px would stay for the form beside the list (Lookup open in a
 small window), the open form, or the sheet of a member chosen in the list or the party bar, takes the list's place,
 with the quiet `Back to the party` above it, its arrow inside the pane's text edge, which waits like
-`Add a character` for unsaved values; with no pane open, the list then takes the page's width. Its row in the list has no portrait and says `Guest` for a guest. A note in
+`Add a character` for unsaved values; with no pane open, the list then takes the page's width. A member made by hand
+has Delete by its row's Delete key and its row menu (a linked member has none); it waits with `Save or discard
+this character first.` while that member's form has unsaved values. Delete removes the note only while it holds
+the bytes Splat read, and leaves `Deleted <name>.` with `Undo delete <name>` in the page's footer, one per member,
+until its Undo or a change of campaign. Undo writes the exact bytes back where no file stands; a file there stays,
+and the line says `The character <name> was not put back into Characters. Another file now stands where the
+character note was. Move the other file away first.` Its portrait, in its row and the party bar, is the
+first image its note embeds outside code (`![[ana.png]]`), found as Obsidian finds it; a missing image, two
+images with that name or a file that is not an image shows the initial. Its row says `Guest` for a guest. A note in
 `Characters` that Splat cannot read is named under the page, with its file, and stops only itself. An offline Party now line offers Connect
 to sync; first-sheet-read help keeps Settings inside its Small sentence. Spell levels have counts without an
 extra Spells heading; cantrips omit Prepared and use one-line rows. Coins sit below Equipment & coins. Party
