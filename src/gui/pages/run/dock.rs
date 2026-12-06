@@ -394,7 +394,7 @@ fn effect_line(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
         .map(|field| field.words.clone())
         .unwrap_or_default();
     let focus = run.effect_fields.get(&key).is_some_and(|field| field.focus);
-    let hint = format!("Effect on {}, such as Bless 10 rounds", p.name);
+    let hint = format!("Effect on {}, such as Bless 10 rounds", p.shown_name());
     let typing = key.clone();
     let entering = key.clone();
     let escaping = key.clone();

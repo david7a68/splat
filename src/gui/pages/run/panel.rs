@@ -36,7 +36,7 @@ pub(super) fn render(
     let title = if fight {
         fight_title(run.panel).to_owned()
     } else {
-        p.name.clone()
+        p.shown_name()
     };
     let is_sheet = crate::encounter_run::is_player(p);
     // The panel's own room: its width less the gutter before its words.
@@ -992,7 +992,7 @@ fn conditions(
             .participants
             .iter()
             .find(|other| other.key == key)
-            .map(|other| other.name.clone())
+            .map(crate::encounter_run::Participant::shown_name)
     });
     if !custom.is_empty() {
         column = column.child(kit::heading(

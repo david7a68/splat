@@ -547,6 +547,15 @@ fn encounter_run_live() {
     assert!(
         current.is_some_and(|name| name.ends_with(" · Green")),
         "the strip names the current row with its tag"
+    ); // The header's turn heading, as drawn, names the current row with its tag.
+    shell.settle();
+    let drawn: Vec<String> = names()
+        .into_iter()
+        .filter(|name| name.starts_with("Turn heading: "))
+        .collect();
+    assert!(
+        drawn.len() == 1 && drawn[0].ends_with(" · Green"),
+        "the heading shows the tag: {drawn:?}"
     );
 }
 

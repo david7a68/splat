@@ -93,6 +93,12 @@ src/gui/pages/reader/entry/mod.rs page-focus 3
 # Reader: the armed action's buttons under a tile row (Roll, Stop), made by the tile row
 # with no `Out`; Tab reaches them, and they stand right under the tile that armed them.
 src/gui/pages/reader/entry/tiles.rs reader-button 2
+# Run: a participant's plain name, staged (`plain-name`): the accessible names of a row's
+# controls (`Heal Guard 2`, `Initiative for Guard 2`), which tests find the row's controls by,
+# the roster plan's hash, and Setup's rows. What the DM reads shows the tag (`shown_name`).
+src/gui/pages/run/panel.rs plain-name 8
+src/gui/pages/run/roster.rs plain-name 12
+src/gui/pages/run/setup.rs plain-name 5
 # Run: Begin combat's button (Enter after the last initiative goes there) and the first
 # Conditions toggle (C moves the keyboard there).
 src/gui/pages/run/mod.rs page-focus 2

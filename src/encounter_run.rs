@@ -3979,7 +3979,8 @@ impl Run {
                     !shadow_differences(&before, &after).is_empty() || maximum_before != p.max_hp;
                 if changed {
                     changed_participants.push((*index, participant_before));
-                    let line = change_line(&p.name, &before, &after, (maximum_before, p.max_hp));
+                    let line =
+                        change_line(&p.shown_name(), &before, &after, (maximum_before, p.max_hp));
                     if !sync.chose_remote && (sync.updated || first_read) {
                         sheet_indices.push(*index);
                         from_sheet.push(line);
