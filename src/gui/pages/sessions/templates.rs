@@ -60,7 +60,8 @@ fn list(root: &mut SplatRoot, alone: bool, cx: &mut Context<SplatRoot>) -> AnyEl
     let rows = Rc::new(root.app.sessions.gv_template_rows());
     // A list of templates is small (exempt from the scale rules): its index is built with it.
     let index = Rc::new(kit::RowIndex::new(
-        rows.iter().map(|row| Some(SharedString::from(row.name.clone()))),
+        rows.iter()
+            .map(|row| Some(SharedString::from(row.name.clone()))),
     ));
     let open = rows
         .iter()
@@ -100,9 +101,11 @@ fn list(root: &mut SplatRoot, alone: bool, cx: &mut Context<SplatRoot>) -> AnyEl
                             row.selected,
                         )
                         .listed()
-                        .on_click(cx.listener(move |root, _, window, cx| {
-                            press.act(root, at, window, cx);
-                        })),
+                        .on_click(cx.listener(
+                            move |root, _, window, cx| {
+                                press.act(root, at, window, cx);
+                            },
+                        )),
                     )
                 })
                 .collect::<Vec<_>>()
@@ -149,10 +152,14 @@ fn commands(root: &mut SplatRoot, name: &str) -> Vec<kit::RowCommand<SplatRoot>>
     };
     let name = name.to_owned();
     vec![
-        kit::RowCommand::keyed(kit::RowAction::Delete, word, move |root: &mut SplatRoot, _, cx| {
-            root.app.sessions.gv_delete_template_named(&name);
-            cx.notify();
-        })
+        kit::RowCommand::keyed(
+            kit::RowAction::Delete,
+            word,
+            move |root: &mut SplatRoot, _, cx| {
+                root.app.sessions.gv_delete_template_named(&name);
+                cx.notify();
+            },
+        )
         .destructive(),
     ]
 }

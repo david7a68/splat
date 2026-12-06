@@ -417,7 +417,6 @@ impl RowIndex {
     pub fn is_empty(&self) -> bool {
         self.ids.is_empty()
     }
-
 }
 
 impl RowIds for RowIndex {
@@ -513,6 +512,15 @@ impl Holder {
     fn is_row(&self) -> bool {
         !matches!(self, Self::Frame)
     }
+}
+
+/// Where a list's rows find the open row menu as they are made.
+enum Menus {
+    /// The view is asked, as each row comes into view (a virtual list lays out its rows after
+    /// the view's draw).
+    Asked,
+    /// Made with the rows, in the view's own draw (`Keys::column`): the open row and its menu.
+    Made(std::cell::RefCell<Option<(usize, AnyElement)>>),
 }
 
 /// The id of the menu of the row of object `id` in the list `list`.
@@ -822,6 +830,7 @@ impl<V: 'static> Keys<V> {
         view: &mut V,
         holder: Holder,
         rows: impl Fn(Range<usize>, &mut Window, &mut App) -> Vec<R> + 'static,
+        menus: Menus,
         cx: &mut Context<V>,
     ) -> impl Fn(Range<usize>, &mut Window, &mut App) -> Vec<AnyElement> + 'static {
         let keys = self.clone();
@@ -915,10 +924,22 @@ impl<V: 'static> Keys<V> {
                                 cx.stop_propagation();
                             }
                         });
-                    let menu = entity
-                        .update(cx, |view, cx| keys.menu(view, &list_id, at, cx))
-                        .ok()
-                        .flatten();
+                    let menu = match &menus {
+                        Menus::Asked => entity
+                            .update(cx, |view, cx| keys.menu(view, &list_id, at, cx))
+                            .ok()
+                            .flatten(),
+                        Menus::Made(made) => {
+                            let mut made = made.borrow_mut();
+                            match made.take() {
+                                Some((row, menu)) if row == at => Some(menu),
+                                other => {
+                                    *made = other;
+                                    None
+                                }
+                            }
+                        }
+                    };
                     frame.children(menu).into_any_element()
                 })
                 .collect()
@@ -941,7 +962,7 @@ impl<V: 'static> Keys<V> {
         let id = id.into();
         self.follow(view);
         (self.owner)(view).objects.id = Some(id.clone());
-        let rows = self.framed(&id, view, Holder::Frame, rows, cx);
+        let rows = self.framed(&id, view, Holder::Frame, rows, Menus::Asked, cx);
         let handler = self.handler(false, cx);
         (self.owner)(view).draw(id, name, row_height, (self.count, self.page), rows, handler)
     }
@@ -959,7 +980,7 @@ impl<V: 'static> Keys<V> {
         let id = id.into();
         self.follow(view);
         (self.owner)(view).objects.id = Some(id.clone());
-        let rows = self.framed(&id, view, Holder::FirstInRange, rows, cx);
+        let rows = self.framed(&id, view, Holder::FirstInRange, rows, Menus::Asked, cx);
         let handler = self.handler(false, cx);
         let name = name.into();
         let element = self.frame(view, &id, &name, handler).child(uniform_column(
@@ -995,6 +1016,56 @@ impl<V: 'static> Keys<V> {
             .size_full()
     }
 
+    /// A short list whose rows are all built (a column of packages, a page's sections): `rows`
+    /// holds one element for each of the list's `count` rows, of any heights, in a column as tall
+    /// as they are. The column around it scrolls.
+    pub fn column(
+        &self,
+        id: impl Into<ElementId>,
+        name: impl Into<SharedString>,
+        view: &mut V,
+        rows: Vec<AnyElement>,
+        window: &mut Window,
+        cx: &mut Context<V>,
+    ) -> AnyElement {
+        let id = id.into();
+        let name = name.into();
+        let count = rows.len();
+        self.follow(view);
+        (self.owner)(view).objects.id = Some(id.clone());
+        let built = std::cell::RefCell::new(rows);
+        // The rows are made now, in the view's own draw: the open menu is made here too, not
+        // asked of the view while it draws.
+        let open = (self.owner)(view).objects.menu.clone();
+        let made = self.rows.clone().and_then(|rows| {
+            let row = (rows.index)(view).row_of(open.as_deref()?)?;
+            Some((row, self.menu(view, &id, row, cx)?))
+        });
+        let framed = self.framed(
+            &id,
+            view,
+            Holder::FirstInRange,
+            move |range: Range<usize>, _: &mut Window, _: &mut App| {
+                let rows = std::mem::take(&mut *built.borrow_mut());
+                rows.into_iter()
+                    .skip(range.start)
+                    .take(range.len())
+                    .collect::<Vec<_>>()
+            },
+            Menus::Made(std::cell::RefCell::new(made)),
+            cx,
+        );
+        let handler = self.handler(false, cx);
+        let rows = framed(0..count, window, cx);
+        let element = self
+            .frame(view, &id, &name, handler)
+            .h_auto()
+            .flex()
+            .flex_col()
+            .children(rows);
+        super::target(element, name).into_any_element()
+    }
+
     /// `fill`, for rows of their own heights (World's headings and notes): `state` is the
     /// page's `ListState`, spliced when the rows change; `row` makes one row as it comes into
     /// view. A row whose object is `None` (a heading) is no stop for the keys.
@@ -1023,6 +1094,7 @@ impl<V: 'static> Keys<V> {
             move |range: Range<usize>, window: &mut Window, cx: &mut App| {
                 range.map(|at| row(at, window, cx)).collect::<Vec<_>>()
             },
+            Menus::Asked,
             cx,
         );
         let handler = self.handler(false, cx);
