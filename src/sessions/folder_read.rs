@@ -102,6 +102,18 @@ impl Stamp {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    static PARSED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many times a read of the folder on this thread parsed a file's words (`found_in`): a test
+/// reads it.
+#[cfg(any(test, feature = "test-support"))]
+pub fn files_parsed() -> usize {
+    PARSED.with(std::cell::Cell::get)
+}
+
 /// What the last read of one Markdown file of the folder found.
 #[derive(Clone, Debug, PartialEq)]
 enum Found {
@@ -127,17 +139,6 @@ enum Found {
     Unopened { last: Option<Note> },
     /// Another Markdown file: not a session.
     Other,
-}
-
-impl Found {
-    /// A session note's file, read or not: its words are a note's that a reader may show.
-    fn is_a_note(&self) -> bool {
-        match self {
-            Self::Note { .. } | Self::Unread { .. } => true,
-            Self::Unopened { last } => last.is_some(),
-            Self::Other => false,
-        }
-    }
 }
 
 struct Kept {
@@ -181,9 +182,6 @@ pub struct SessionFolder {
     remember_due: bool,
     /// Each file's searched words, in an index that follows each read (`Words`).
     words: Words,
-    /// Changes when a read finds other bytes in a file that is or was a session note, or such a
-    /// file comes or goes (`notes_revision`): what a reader of the notes' words follows.
-    notes_bytes: u64,
 }
 
 /// The words of each file of the folder as last read, for the list's search: a session's label,
@@ -292,7 +290,6 @@ impl SessionFolder {
         if fresh {
             *self = Self {
                 folder: Some(folder.to_owned()),
-                notes_bytes: self.notes_bytes + 1,
                 ..Self::default()
             };
         }
@@ -317,14 +314,11 @@ impl SessionFolder {
         }
         // A file left only when fewer were listed than are kept.
         if listed != self.files.len() {
-            let (words, notes_bytes) = (&mut self.words, &mut self.notes_bytes);
+            let words = &mut self.words;
             self.files.retain(|path, kept| {
                 let stays = kept.seen == scan;
                 if !stays {
                     words.remove(path);
-                    if kept.found.is_a_note() {
-                        *notes_bytes += 1;
-                    }
                 }
                 stays
             });
@@ -357,10 +351,7 @@ impl SessionFolder {
             kept.seen = self.scans;
             return false;
         }
-        let (before, before_print) = self
-            .files
-            .remove(&path)
-            .map_or((None, None), |kept| (Some(kept.found), kept.print));
+        let before = self.files.remove(&path).map(|kept| kept.found);
         // A note's last read is kept only for the file that was its row: a second copy that
         // breaks must not bring back its older words when the row's file goes.
         let last = match &before {
@@ -392,11 +383,6 @@ impl SessionFolder {
             _ => self.words.remove(&path),
         }
         let changed = before.as_ref() != Some(&found);
-        if (changed || before_print != print)
-            && (before.as_ref().is_some_and(Found::is_a_note) || found.is_a_note())
-        {
-            self.notes_bytes += 1;
-        }
         // A file that did not open is tried again at every scan.
         let settled = stamp.settled(now) && !matches!(found, Found::Unopened { .. });
         self.files.insert(
@@ -419,13 +405,6 @@ impl SessionFolder {
             .get(path)
             .filter(|kept| matches!(kept.found, Found::Note { .. }))
             .and_then(|kept| kept.print)
-    }
-
-    /// A count that changes when a read finds other bytes in a file that is or was a session
-    /// note, or such a file comes or goes; a scan that finds the same bytes leaves it. Read's
-    /// prepared words and the Last time recap read notes from the disk, and follow it.
-    pub fn notes_revision(&self) -> u64 {
-        self.notes_bytes
     }
 
     /// Read one listed file again at `now`, after Splat wrote it, so its row and links follow
@@ -673,6 +652,8 @@ fn found_in(
         };
         return (found, None);
     };
+    #[cfg(any(test, feature = "test-support"))]
+    PARSED.with(|parsed| parsed.set(parsed.get() + 1));
     if let Some(note) = parse_note(path, &text) {
         let mentions = crate::timeline::referenced_ids(&text);
         let body = super::body_of(&text).to_owned();

@@ -1,6 +1,7 @@
 //! The Session page's plan: its rows (planned, open and played fights, groups and events), the
 //! Add strip, a row's menu and its opened detail.
 #![allow(deprecated)] // Old message functions; Wave 2 moves this file to `design::outcome`.
+use super::DiskLook;
 use super::{Plan, Sessions, kept, kept::PlanKind};
 use crate::{
     design::{
@@ -24,7 +25,7 @@ use crate::{
         removed_event_words,
     },
 };
-use std::{collections::BTreeMap, path::Path, sync::Arc, time::Instant};
+use std::{collections::BTreeMap, path::Path, sync::Arc};
 use uuid::Uuid;
 
 /// The inputs of the plan's Add words besides its store: the book's revision (the event's rest
@@ -1779,7 +1780,7 @@ struct Watched {
     body: Option<String>,
     generation: u64,
     /// The disk check (`Sessions::last_check`) that read it.
-    tick: Option<Instant>,
+    tick: Option<DiskLook>,
 }
 
 /// Where a note's words come from for Timeline: the open draft (its revision), or the file as
@@ -1906,7 +1907,7 @@ type FollowKey = (
     Option<Uuid>,
     Option<Uuid>,
     Option<(u64, bool)>,
-    Option<Instant>,
+    Option<DiskLook>,
 );
 
 #[cfg(any(test, feature = "test-support"))]
@@ -5178,7 +5179,7 @@ mod tests {
             notes: crate::design::memo::Revised::new(vec![a_note.clone(), b_note.clone()]),
             draft: Some(Draft::open(&a_note.path, a_note.id).unwrap()),
             open_event: Some("an event of A".into()),
-            last_check: Some(Instant::now()),
+            last_check: Some(DiskLook::after(None, 0.0)),
             ..Sessions::default()
         };
         // A's scene Undo, and unsent Scene words.
@@ -5281,7 +5282,7 @@ mod tests {
             "## Plan for tonight\n",
             "## Plan for tonight\n- [[Shrine of Cinders]]\n",
         ));
-        sessions.last_check = Some(Instant::now());
+        sessions.last_check = Some(DiskLook::after(sessions.last_check, 0.0));
         assert_eq!(
             sessions
                 .journey_plan(&book, &road, &names)
@@ -5290,7 +5291,7 @@ mod tests {
             "an outside edit with the same file time changes the offer"
         );
         edit_keeping_time(text.clone());
-        sessions.last_check = Some(Instant::now());
+        sessions.last_check = Some(DiskLook::after(sessions.last_check, 0.0));
         assert_eq!(
             sessions
                 .journey_plan(&book, &road, &names)
@@ -5323,7 +5324,7 @@ mod tests {
         // Point 5: B changed on disk; the failed Undo names its journey.
         let changed = b_file(1).replace("[[Shrine of Cinders]]", "[[Shrine of Cinders]] (moved)");
         fs::write(&b_note.path, changed).unwrap();
-        sessions.last_check = Some(Instant::now());
+        sessions.last_check = Some(DiskLook::after(sessions.last_check, 0.0));
         let words = sessions.try_plan_undo().expect("the Undo is refused");
         assert_eq!(
             words,
@@ -5332,7 +5333,7 @@ mod tests {
         );
         // Review 3, point 4: the answer stays while its journey stands, also after the change
         // that caused it is seen; it ends with its journey.
-        sessions.last_check = Some(Instant::now());
+        sessions.last_check = Some(DiskLook::after(sessions.last_check, 0.0));
         sessions.follow_plan_line();
         sessions.end_plan_answers_of_lost_journeys(&book);
         assert_eq!(
@@ -5528,7 +5529,7 @@ mod tests {
         // reader.
         let home_campaign = sessions.campaign.clone();
         let frame = |sessions: &mut Sessions| {
-            sessions.last_scan = Some(Instant::now());
+            sessions.last_scan = Some(crate::frame_clock::now());
             sessions.poll(
                 &crate::state_context::StateContext::new(),
                 home_campaign.as_ref(),
@@ -5598,7 +5599,7 @@ mod tests {
         sessions.open_campaign(Some(&home));
         sessions.notes = crate::design::memo::Revised::new(vec![a_note.clone(), b_note.clone()]);
         sessions.notes_revision += 1;
-        sessions.last_check = Some(Instant::now());
+        sessions.last_check = Some(DiskLook::after(sessions.last_check, 0.0));
         assert!(!sessions.planned_live(), "the result ended at the change");
         assert_eq!(sessions.try_plan_undo(), None);
         b_file(1);
@@ -5616,7 +5617,7 @@ mod tests {
             .unwrap();
         let as_left = b_file(1);
         fs::write(&b_note.path, format!("{as_left}Outside.\n")).unwrap();
-        sessions.last_check = Some(Instant::now());
+        sessions.last_check = Some(DiskLook::after(sessions.last_check, 0.0));
         let refused = sessions.try_plan_undo_for(Some(b)).expect("A is refused");
         let before = a_file();
         read_only(true);
@@ -5718,7 +5719,7 @@ mod tests {
             .map(|line| format!("{line}\n"))
             .collect();
         fs::write(&b_note.path, &by_hand).unwrap();
-        sessions.last_check = Some(Instant::now());
+        sessions.last_check = Some(DiskLook::after(sessions.last_check, 0.0));
         sessions.follow_plan_line();
         assert_eq!(
             sessions.plan_line_refusal_for(Some(b)),
@@ -5740,7 +5741,7 @@ mod tests {
             .unwrap();
         let as_left = b_file(1);
         fs::write(&b_note.path, format!("{as_left}Outside.\n")).unwrap();
-        sessions.last_check = Some(Instant::now());
+        sessions.last_check = Some(DiskLook::after(sessions.last_check, 0.0));
         let refused = sessions.try_plan_undo_for(Some(b)).expect("refused");
         sessions.select(Some(a));
         let dirty = format!(
@@ -5825,7 +5826,7 @@ mod tests {
         // (`Try to save again`), not a plan refusal. A's unrelated answer stays.
         let before_a = a_file();
         fs::write(&a_note.path, format!("{before_a}Outside A.\n")).unwrap();
-        sessions.last_check = Some(Instant::now());
+        sessions.last_check = Some(DiskLook::after(sessions.last_check, 0.0));
         let a_refused = sessions.try_plan_undo_for(Some(a)).expect("A is refused");
         fs::write(&b_note.path, &text).unwrap();
         sessions.select(Some(b));
