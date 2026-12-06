@@ -3680,23 +3680,33 @@ list alone, in the list's footer), never under the list. A campaign change or an
 
 Every note editor (`NoteEditor`: the session note, World's and Lookup's notes, a DM screen tile) has one
 link picker, owned by the editor part (`moves::links`). It reads the campaign's notes from the content
-index (`LinkSource`), never every note: `find` ranks only the best rows (`ContentIndex::search_best`, 8)
-and gives the count, and a key asks for the rows in view only. The source holds the index weakly, so an
-old index is freed when the campaign is read again.
+index and its Timeline events from the Timeline's name index (`LinkSource`), never every note or event:
+`find` ranks only the best rows (`ContentIndex::search_best`, 8; `EventNames::find`) and gives the count,
+and a key asks for the rows in view only. The source holds both indexes weakly, so an old one is freed
+when the campaign or the events are read again.
 
 - `[[` opens it under the marks, where a link can go: not in code, inline code, HTML, a `%%` comment or
   the front matter. The words typed after them find notes, World notes, creatures, sessions, encounters
-  and book entries by name, heading or words in the note, best first. While the campaign is read, the list
+  and Library entries by name, heading or words in the note, best first; then Timeline events by name
+  (the row says `Timeline · Day N`). While the campaign is read, the list
   says so. Up and Down choose, Enter writes the link in place of the marks and the words. The footer says
   how many it found when it shows only the best.
 - A row is a FILE (`NoteKey`: id and path): two copies of one note, or two notes of one name, are two rows,
   each with its path. The link is checked before the pick: it must lead back to that file by the rule
   every link host uses (`ContentIndex::note_link`, the card's `Destination`). A link the vault reads too
   is plain; one only Splat reads (a book's entry, a file no name or path can name alone) says
-  `Splat only` on its row before the pick. In a table the link's bar is `\|`.
+  `Splat only` on its row before the pick. In a table the link's bar is `\|`. An event's link is the
+  Timeline's own form, `[[Timeline#^<id>|<name>]]`, and reads back through the same rule
+  (`Destination::Timeline`).
+- A heading's part of a link is its words with the marks a link cannot hold (`#`, `|`, `[`, `]`, `^`)
+  taken out (`link_words`); the Reader finds a heading by the same rule (`HeadingKey`), so every heading
+  that has a word is linked as a heading.
 - `Create “words”` plans a World note of the words first (the World's create path; it never writes over a
   file), writes the link, then makes the file. When the file cannot be made, the picker says why and the
-  link is taken back.
+  link is taken back. A made note leaves a line under the editor, `Added “X” to the World and linked it.`,
+  with `Undo add “X”`: it removes the file only while it holds the bytes Splat wrote, and takes the link
+  out only while the note holds it once. Otherwise it does nothing and says why. Each made note has its
+  own line until its Undo; a line whose Undo ended goes with its Dismiss or at the next make.
 - `/` where a line or a word starts lists the commands: `Link a note` (the `/` becomes `[[`) and
   `Generate NPC` (a card with `Save to World`, `Roll again` and `Discard`; Enter saves it and links it).
   The letters typed after the `/` narrow the list (`/generate n` too); with only the `/`, Enter ends the
@@ -3713,6 +3723,9 @@ old index is freed when the campaign is read again.
   Ctrl+K are the composition's.
 - The written link is one step of its own: one Ctrl+Z takes it back, and leaves the marks and the
   words as typed.
+- `NoteHandle::insert_link(key)` is the one way to put a note's link in a note from elsewhere: at the
+  caret, over the words selected on one line (they are the words shown), or at the end of a note at
+  rest, by the same write as a pick.
 
 ### The session's plan
 
