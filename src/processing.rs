@@ -512,7 +512,9 @@ impl Output {
 
     /// `text` at the file's path (`None`: no file there), as `base` allows.
     fn put(&mut self, text: Option<&str>) {
-        use splat_campaign::file_batch::{Refusal, Written, discard_seen, replace_seen, write};
+        use splat_campaign::file_batch::{
+            OwnFile, Refusal, Written, discard_seen, remove_read, replace_seen, write,
+        };
         let after = text.map(str::as_bytes);
         let written = match &self.base {
             Base::Kept(_) => {
@@ -520,8 +522,15 @@ impl Output {
                 return;
             }
             Base::Absent if after.is_none() => return,
-            Base::Absent => write(&self.path, None, after),
-            Base::Wrote(bytes) => write(&self.path, Some(bytes), after),
+            Base::Absent => match after {
+                Some(after) => write(&self.path, None, after),
+                None => return,
+            },
+            Base::Wrote(bytes) => match after {
+                Some(after) => write(&self.path, Some(bytes), after),
+                // A result Splat wrote and makes again: no person typed in it.
+                None => remove_read(&self.path, bytes).forget_own(OwnFile::Generated),
+            },
             Base::Agreed(print, bin) => match after {
                 Some(bytes) => replace_seen(&self.path, print, bytes),
                 // The DM's file (a review edited by hand) goes to the Trash, or for good as
@@ -670,7 +679,7 @@ impl Transcript {
         );
         // The one conditional write: it checks the very file it replaces (`file_batch`).
         use splat_campaign::file_batch::{Refusal, Written, write};
-        match write(path, baseline, Some(text.as_bytes())) {
+        match write(path, baseline, text.as_bytes()) {
             // On disk: the next part's baseline is these bytes. A folder the system did not
             // confirm is not shown: a transcript part has no notice for a done write (a gap
             // the PR names), and the next part's write meets the same folder.
