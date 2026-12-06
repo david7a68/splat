@@ -178,6 +178,60 @@ fn small_size() -> gpui::Size<gpui::Pixels> {
     size(px(960.0), px(640.0))
 }
 
+/// A save of one note is followed in the index (#1168), and the page follows it too: the work
+/// on the page's own thread, from the save through the frames drawn after it lands, is the
+/// same at 20 notes and at 200. The World checks are made with the index on its own thread.
+#[test]
+fn a_saved_note_costs_the_page_the_same_at_any_size() {
+    let mut work = Vec::new();
+    for count in [20, 200] {
+        let mut shell = world(&format!("world-save-cost-{count}"), default_size());
+        let crates: Vec<Uuid> = (0..count)
+            .map(|at| {
+                flat_entry(
+                    &mut shell,
+                    &format!("Crates/Crate {at}.md"),
+                    &format!("Crate {at}"),
+                    "splat_type: cargo",
+                    "Salt, stacked high.\n",
+                )
+            })
+            .collect();
+        let first = crates[0];
+        reload(&mut shell, Some(first));
+        shell.update(move |root, _, _| root.app.world_page.press_note(first));
+        shell.settle();
+        let counts = || {
+            (
+                super::list::ROWS_MADE.with(std::cell::Cell::get),
+                crate::lookup::RANKED.with(std::cell::Cell::get),
+                crate::world::checks::PAGES_CHECKED.with(std::cell::Cell::get),
+            )
+        };
+        let before = counts();
+        shell.click("Edit Crate 0");
+        shell.click("Status");
+        shell.type_text("full");
+        shell.press("ctrl-s");
+        until(&mut shell, "the save lands in the index", move |root| {
+            root.app.lookup.index().is_some_and(|index| {
+                index.position(first).is_some_and(|at| {
+                    format!("{:?}", index.items[at].entry.fields).contains("full")
+                })
+            })
+        });
+        shell.update(|_, window, _| window.refresh());
+        shell.settle();
+        let after = counts();
+        work.push((after.0 - before.0, after.1 - before.1, after.2 - before.2));
+    }
+    assert_eq!(
+        work[0], work[1],
+        "the page's work after a save is the same at 20 notes and at 200: (rows made, notes \
+         ranked for the groups, pages checked) {work:?}"
+    );
+}
+
 /// The list, New's menu, an NPC's form and the note it makes (scenario `world`).
 #[test]
 fn world_list_and_new_npc() {

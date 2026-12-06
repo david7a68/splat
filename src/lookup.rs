@@ -145,7 +145,7 @@ impl WrittenSearches {
 // for a test that a search ranks the results its words can match and no other.
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
-    pub(crate) static RANKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub static RANKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// The items whose match line was read (`ContentIndex::match_line`), for a cost check.
     pub static MATCH_LINES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -557,6 +557,11 @@ pub struct ContentIndex {
     /// Different for each index this process loads, so a cache of its answers can tell when
     /// the index changed.
     generation: u64,
+    /// What changed from the index before this one (`changed_since`).
+    change: IndexChange,
+    /// What the World notes still need (`world::checks`), made with the index on its own
+    /// thread, so a page takes them with no work in proportion to the notes.
+    world_checks: Arc<world::checks::Checks>,
     /// Creatures' Spellcasting resolved through this index. The index never changes, so it
     /// keeps them until it is replaced.
     spell_cache: crate::library::spells::SpellCache,
@@ -857,6 +862,28 @@ impl Changed {
             (Self::Notes(..), Self::Notes(..)) => Self::Everything,
         };
     }
+}
+
+/// What changed from one index to the next, for a page that keeps what it made from the index:
+/// these World notes changed in the index of generation `since`, and nothing else; or anything.
+/// A page whose index is not `since` takes everything (`ContentIndex::changed_since`).
+#[derive(Clone, Debug, Default, PartialEq)]
+enum IndexChange {
+    #[default]
+    Everything,
+    Notes {
+        since: u64,
+        at: Vec<usize>,
+    },
+}
+
+/// The words a search and the World list find an item by: its name and its text. A load
+/// (`index_words`) and a patch (`world_note_changed`) both read an item's words here; its facts
+/// come from `world::facets`, its mentions from `MentionMatcher::of_source` and its history
+/// from `find_history`, the same for both.
+fn note_words(item: &Item, add: &mut dyn FnMut(&str)) {
+    add(&item.lower);
+    add(item.lower_body.as_str());
 }
 
 /// What the index does with one changed campaign file (`ContentIndex::follow_step`).
@@ -1451,6 +1478,7 @@ impl ContentIndex {
             }
         }
         index.find_place_loops(&parents);
+        index.world_checks = Arc::new(world::checks::run(&index));
         index.files_seen = FilesSeen::around(stamps_before, &walk_stamps(modules, campaign));
         Ok(index)
     }
@@ -1461,16 +1489,12 @@ impl ContentIndex {
         self.words = matching::WordIndex::new(items.len(), |at, add| {
             let item = &items[at];
             if item.searched() {
-                add(&item.lower);
-                add(item.lower_body.as_str());
+                note_words(item, add);
             }
         });
         let world = &self.world;
-        self.world_words = matching::WordIndex::new(world.len(), |doc, add| {
-            let item = &items[world[doc]];
-            add(&item.lower);
-            add(item.lower_body.as_str());
-        });
+        self.world_words =
+            matching::WordIndex::new(world.len(), |doc, add| note_words(&items[world[doc]], add));
         self.world_facets = world
             .iter()
             .map(|&at| world::facets(&items[at].entry))
@@ -1540,6 +1564,7 @@ impl ContentIndex {
     /// read; the rest of the index is copied (`copy_for_change`).
     pub fn followed(&self, paths: &BTreeSet<String>) -> Result<Self, String> {
         let mut next = self.copy_for_change();
+        let mut changed = Vec::new();
         for path in paths {
             match next.follow_step(path) {
                 FollowStep::Patch {
@@ -1549,6 +1574,7 @@ impl ContentIndex {
                     seen: (file, stamp),
                 } => {
                     next.world_note_changed(at, *item, errors);
+                    changed.push(at);
                     // Only the file read here gets a new stamp: another file that changed
                     // keeps its old one, so the next files check still follows it.
                     next.files_seen.read(file, stamp);
@@ -1558,6 +1584,13 @@ impl ContentIndex {
                 }
             }
         }
+        changed.sort_unstable();
+        changed.dedup();
+        next.change = IndexChange::Notes {
+            since: self.generation,
+            at: changed,
+        };
+        next.world_checks = Arc::new(world::checks::run(&next));
         Ok(next)
     }
 
@@ -1581,6 +1614,8 @@ impl ContentIndex {
             link_names,
             by_lower,
             generation: _,
+            change: _,
+            world_checks: _,
             spell_cache: _,
             images,
             world,
@@ -1626,6 +1661,9 @@ impl ContentIndex {
             link_names: link_names.clone(),
             by_lower: by_lower.clone(),
             generation: next_generation(),
+            // `followed` says what changed and makes the checks again once its notes are in.
+            change: IndexChange::Everything,
+            world_checks: Arc::default(),
             // Resolved through the creatures, which a World note's change does not touch; a
             // new cache is the simple, safe start.
             spell_cache: crate::library::spells::SpellCache::default(),
@@ -1752,6 +1790,27 @@ impl ContentIndex {
             }
             _ => return FullLoad("the file changed between a Splat note and a plain note"),
         };
+        // The catalogue resolves requirements and references across every file: which entries
+        // the campaign may use (`usable`), and the flags of a requirement that is missing. A
+        // patch keeps both, so it follows only a note that has no requirement and whose
+        // references stay as they were.
+        let references = |entry: &Entry| match splat::content::required_references(entry) {
+            splat::content::Requirements::Known(references) => Some(references),
+            splat::content::Requirements::Unknown(_) => None,
+        };
+        if old.entry.fields.contains_key("splat_requires")
+            || item.entry.fields.contains_key("splat_requires")
+        {
+            return FullLoad("the note has requirements, which the catalogue resolves");
+        }
+        match (references(&old.entry), references(&item.entry)) {
+            (Some(old), Some(new)) if old == new => {}
+            _ => return FullLoad("its references to other entries (a stat block) changed"),
+        }
+        // A date orders the rows of events: in a history, and in the menu of notes with faults.
+        if world::when(&old.entry) != world::when(&item.entry) {
+            return FullLoad("an event's date changed, which moves rows in date order");
+        }
         if identity(old) != identity(&item) {
             return FullLoad("its identity, names, place, groups, type or headings changed");
         }
@@ -1776,17 +1835,18 @@ impl ContentIndex {
         )]
         let doc = self.world.binary_search(&at).expect("a World note");
         // The words a search and the World list find it by.
-        let texts = |item: &Item| {
-            let (lower, body) = (item.lower.clone(), item.lower_body.as_str().to_owned());
-            move |add: &mut dyn FnMut(&str)| {
-                add(&lower);
-                add(&body);
-            }
-        };
         if old.searched() {
-            self.words.apply(at, texts(&old), texts(&item));
+            self.words.apply(
+                at,
+                |add| note_words(&old, add),
+                |add| note_words(&item, add),
+            );
         }
-        self.world_words.apply(doc, texts(&old), texts(&item));
+        self.world_words.apply(
+            doc,
+            |add| note_words(&old, add),
+            |add| note_words(&item, add),
+        );
         // Its facts, their postings and their counts.
         let facets = world::facets(&item.entry);
         #[allow(
@@ -1825,32 +1885,11 @@ impl ContentIndex {
             let place = list.partition_point(|mention| mention.source < at);
             list.splice(place..place, mentions);
         }
-        let old_when = world::when(&old.entry).map(str::to_owned);
-        let new_when = world::when(&item.entry).map(str::to_owned);
+        // An event's date stays (`follow_step`), so the histories it is in are those of each
+        // note it names or named.
+        let event = world::when(&item.entry).is_some();
         self.items[at] = Arc::new(item);
-        // The histories it is in: of each note it names or named, when it is an event, and of
-        // its place and groups, when its date changed.
-        let mut histories = if old_when.is_some() || new_when.is_some() {
-            named
-        } else {
-            Vec::new()
-        };
-        if old_when != new_when {
-            let id = self.items[at].entry.id;
-            histories.extend(
-                self.parent(at)
-                    .into_iter()
-                    .chain(
-                        self.groups_of(&self.items[at].entry)
-                            .iter()
-                            .filter_map(|(_, group)| *group),
-                    )
-                    .map(|place| self.items[place].entry.id),
-            );
-            histories.push(id);
-        }
-        histories.sort_unstable();
-        histories.dedup();
+        let histories = if event { named } else { Vec::new() };
         for id in histories {
             if !self
                 .position(id)
@@ -2487,6 +2526,22 @@ impl ContentIndex {
     }
 
     /// Which load of the index this is. See `generation` on the struct.
+    /// The World notes that changed since the index of `generation`, when this index is that
+    /// one with those notes followed (`followed`) and nothing else changed: a page that made
+    /// its rows from that index makes only these rows again. `None` means anything may have
+    /// changed.
+    pub fn changed_since(&self, generation: u64) -> Option<&[usize]> {
+        match &self.change {
+            IndexChange::Notes { since, at } if *since == generation => Some(at),
+            _ => None,
+        }
+    }
+
+    /// What the World notes still need, made with this index (`world::checks::run`).
+    pub fn world_checks(&self) -> &Arc<world::checks::Checks> {
+        &self.world_checks
+    }
+
     pub fn generation(&self) -> u64 {
         self.generation
     }
@@ -4776,20 +4831,72 @@ mod tests {
                 .chain(marks.iter().map(|row| format!("{row:?}")))
                 .collect()
         }
+        // Every field by name: a new one does not compile until it is compared here or named
+        // as one that belongs to one index alone.
+        let ContentIndex {
+            campaign,
+            modules,
+            items,
+            usable,
+            package_owners,
+            by_id,
+            by_key,
+            key_files,
+            id_files,
+            spells,
+            creatures,
+            files,
+            link_names,
+            by_lower,
+            // What belongs to one index alone: its number, what changed before it, its caches,
+            // and the stamps of its reads (the stamp test checks those).
+            generation: _,
+            change: _,
+            spell_cache: _,
+            loot: _,
+            files_seen: _,
+            // Made from the notes' names, places and groups, which a patch keeps (`identity`).
+            mention_matcher: _,
+            images,
+            world,
+            mentions,
+            groups,
+            members,
+            inside,
+            history,
+            place_loop,
+            place_loops,
+            errors,
+            // Compared through what a page reads of them, below.
+            link_problems: _,
+            note_faults: _,
+            broken_world,
+            duplicate_world,
+            shared_world_names,
+            session_names,
+            words,
+            sections,
+            world_words,
+            world_facets,
+            world_facts,
+            world_counts,
+            world_choices,
+            exact_names,
+            world_checks,
+        } = index;
         let link_problems: BTreeMap<usize, Option<&str>> = index
             .world
             .iter()
             .map(|&at| (at, index.link_problem_words(at)))
             .collect();
         let faults = index.note_faults();
-        let mut errors = index.errors.clone();
+        let mut errors = errors.clone();
         // The order of the errors is the order the files were read in, which says nothing.
         errors.sort();
         vec![
             (
                 "items",
-                index
-                    .items
+                items
                     .iter()
                     .map(|item| {
                         format!(
@@ -4834,44 +4941,35 @@ mod tests {
                     })
                     .collect::<Vec<_>>(),
             ),
-            (
-                "campaign",
-                one(format!("{:?} {:?}", index.campaign, index.modules)),
-            ),
+            ("campaign", one(format!("{:?} {:?}", campaign, modules))),
             (
                 "usable",
                 one(format!(
                     "{:?}",
-                    index
-                        .usable
-                        .as_ref()
-                        .map(|u| u.iter().collect::<BTreeSet<_>>())
+                    usable.as_ref().map(|u| u.iter().collect::<BTreeSet<_>>())
                 )),
             ),
-            ("package_owners", sorted(index.package_owners.iter())),
-            ("by_id", sorted(index.by_id.iter())),
-            ("by_key", sorted(index.by_key.iter())),
-            ("key_files", sorted(index.key_files.iter())),
-            ("id_files", sorted(index.id_files.iter())),
-            (
-                "spells",
-                one(format!("{:?} {:?}", index.spells, index.creatures)),
-            ),
-            ("files", sorted(index.files.iter())),
-            ("link_names", sorted(index.link_names.iter())),
-            ("by_lower", sorted(index.by_lower.iter())),
-            ("images", one(format!("{:?}", index.images))),
-            ("world", one(format!("{:?}", index.world))),
-            ("mentions", sorted(index.mentions.iter())),
-            ("groups", sorted(index.groups.iter())),
-            ("members", sorted(index.members.iter())),
-            ("inside", sorted(index.inside.iter())),
-            ("history", sorted(index.history.iter())),
+            ("package_owners", sorted(package_owners.iter())),
+            ("by_id", sorted(by_id.iter())),
+            ("by_key", sorted(by_key.iter())),
+            ("key_files", sorted(key_files.iter())),
+            ("id_files", sorted(id_files.iter())),
+            ("spells", one(format!("{:?} {:?}", spells, creatures))),
+            ("files", sorted(files.iter())),
+            ("link_names", sorted(link_names.iter())),
+            ("by_lower", sorted(by_lower.iter())),
+            ("images", one(format!("{:?}", images))),
+            ("world", one(format!("{:?}", world))),
+            ("mentions", sorted(mentions.iter())),
+            ("groups", sorted(groups.iter())),
+            ("members", sorted(members.iter())),
+            ("inside", sorted(inside.iter())),
+            ("history", sorted(history.iter())),
             (
                 "place_loop",
-                sorted(index.place_loop.iter())
+                sorted(place_loop.iter())
                     .into_iter()
-                    .chain(one(format!("{:?}", index.place_loops)))
+                    .chain(one(format!("{:?}", place_loops)))
                     .collect(),
             ),
             ("errors", one(format!("{errors:?}"))),
@@ -4891,43 +4989,34 @@ mod tests {
             ),
             (
                 "broken_world",
-                one(format!(
-                    "{:?} {:?}",
-                    index.broken_world, index.duplicate_world
-                )),
+                one(format!("{:?} {:?}", broken_world, duplicate_world)),
             ),
             (
                 "shared_world_names",
                 one(format!(
                     "{:?}",
-                    index.shared_world_names.iter().collect::<BTreeSet<_>>()
+                    shared_world_names.iter().collect::<BTreeSet<_>>()
                 )),
             ),
-            ("session_names", sorted(index.session_names.iter())),
-            ("words", word_rows(&index.words)),
-            ("sections", sorted(index.sections.iter())),
-            ("world_words", word_rows(&index.world_words)),
-            ("world_facets", one(format!("{:?}", index.world_facets))),
+            ("session_names", sorted(session_names.iter())),
+            ("words", word_rows(&words)),
+            ("sections", sorted(sections.iter())),
+            ("world_words", word_rows(&world_words)),
+            ("world_facets", one(format!("{:?}", world_facets))),
             (
                 "world_facts",
-                index
-                    .world_facts
+                world_facts
                     .postings()
                     .iter()
                     .map(|row| format!("{row:?}"))
                     .collect(),
             ),
-            (
-                "world_counts",
-                one(format!("{:?}", index.world_counts.choices())),
-            ),
-            ("world_choices", one(format!("{:?}", index.world_choices))),
+            ("world_counts", one(format!("{:?}", world_counts.choices()))),
+            ("world_choices", one(format!("{:?}", world_choices))),
+            ("world_checks", one(format!("{world_checks:?}"))),
             (
                 "exact_names",
-                one(format!(
-                    "{:?}",
-                    index.exact_names.iter().collect::<BTreeSet<_>>()
-                )),
+                one(format!("{:?}", exact_names.iter().collect::<BTreeSet<_>>())),
             ),
         ]
     }
@@ -4946,7 +5035,8 @@ mod tests {
 
     #[test]
     fn a_changed_world_note_is_followed_as_a_load_reads_it() {
-        let (mill, ferry, rook, raid) = (
+        let (mill, ferry, rook, raid, vell) = (
+            Uuid::new_v4(),
             Uuid::new_v4(),
             Uuid::new_v4(),
             Uuid::new_v4(),
@@ -4968,14 +5058,40 @@ mod tests {
                 "Rook keeps the mill.\n",
             )
         };
+        // Two events with a fault each (a link to no note), so a date that moves one moves its
+        // row in the menu of faults.
         let raid_file = |when: &str| {
             world_file(
                 raid,
                 "Raid",
                 &format!("  type: event\n  when: {when}\n"),
-                "Smugglers raid the [[Old Mill]] and the Ferry.\n",
+                "Smugglers raid the [[Old Mill]] and the Ferry, from the [[Lost Pier]].\n",
             )
         };
+        let storm = world_file(
+            Uuid::new_v4(),
+            "Storm",
+            "  type: event\n  when: Day 5\n",
+            "A storm floods the [[Drowned Road]].\n",
+        );
+        let vell_file = |body: &str| {
+            splat::content::formats::fixture(
+                "World.md",
+                &format!(
+                    "splat_id: {vell}\nsplat_kind: world\nsplat_name: Vell\nsplat_requires:\n  - '[[Missing Book]]'\nsplat_world:\n  type: npc\n"
+                ),
+                body,
+            )
+            .expect("schema-2 fixture")
+        };
+        // A keyed Library creature that the campaign has not chosen: a stat block that names
+        // it makes it usable (`usable`).
+        let built_in = ContentIndex::load(&[], None).unwrap();
+        let creature_key = built_in
+            .items
+            .iter()
+            .find_map(|item| (item.entry.kind == "creature").then_some(item.entry.key.clone()?))
+            .expect("a keyed creature");
         let harbour = |front: &str, body: &str| format!("---\n{front}---\n# Harbour\n\n{body}");
         let (_dir, campaign) = campaign_with(&[
             (
@@ -4996,6 +5112,8 @@ mod tests {
                 &rook_file("Rook", "  status: Missing\n  in: '[[Old Mill]]'\n"),
             ),
             ("Events/Raid.md", &raid_file("Day 3")),
+            ("Events/Storm.md", &storm),
+            ("NPCs/Vell.md", &vell_file("Vell sells maps.\n")),
             (
                 "Notes/Harbour.md",
                 &harbour(
@@ -5062,7 +5180,7 @@ mod tests {
                 world_file(ferry, "Ferry", "  type: location\n", ""),
                 patch,
             ),
-            ("a date", "Events/Raid.md", raid_file("Day 1"), patch),
+            ("a date", "Events/Raid.md", raid_file("Day 9"), load),
             (
                 "a plain note that stops parsing",
                 "Notes/Harbour.md",
@@ -5094,6 +5212,34 @@ mod tests {
                 load,
             ),
             (
+                "a body edit in a note with requirements",
+                "NPCs/Vell.md",
+                vell_file("Vell sells old maps.\n"),
+                load,
+            ),
+            (
+                "a stat block chosen",
+                "NPCs/Rook.md",
+                rook_file(
+                    "Rook Ambry",
+                    &format!(
+                        "  status: Found\n  in: '[[Ferry]]'\n  creature: {{key: {creature_key}}}\n"
+                    ),
+                ),
+                load,
+            ),
+            (
+                "a fact of a note with a stat block",
+                "NPCs/Rook.md",
+                rook_file(
+                    "Rook Ambry",
+                    &format!(
+                        "  status: Lost\n  in: '[[Ferry]]'\n  creature: {{key: {creature_key}}}\n"
+                    ),
+                ),
+                patch,
+            ),
+            (
                 "a Splat note that stops parsing",
                 "Locations/Ferry.md",
                 "---\nsplat_schema: 2\nsplat_id: [\n---\n".to_owned(),
@@ -5110,16 +5256,6 @@ mod tests {
             // The answers a page asked for already follow the change too.
             let _ = index.note_faults();
             let _ = index.link_problem_words(index.world[0]);
-            let step = index.follow_step(path);
-            assert_eq!(
-                matches!(step, FollowStep::Patch { .. }),
-                follows,
-                "{what}: {}",
-                match step {
-                    FollowStep::FullLoad(why) => why,
-                    FollowStep::Patch { .. } => "followed",
-                }
-            );
             let followed = index.followed(&BTreeSet::from([path.to_owned()])).unwrap();
             let loaded = ContentIndex::load(&[], Some(&campaign)).unwrap();
             for ((table, followed), (_, loaded)) in
@@ -5136,6 +5272,17 @@ mod tests {
                     loaded.len()
                 );
             }
+            // The table above is the proof; the step says which way each case went.
+            let step = index.follow_step(path);
+            assert_eq!(
+                matches!(step, FollowStep::Patch { .. }),
+                follows,
+                "{what}: {}",
+                match step {
+                    FollowStep::FullLoad(why) => why,
+                    FollowStep::Patch { .. } => "followed",
+                }
+            );
             index = followed;
         }
     }
@@ -5277,7 +5424,10 @@ mod tests {
         outside(4, "A misty place, far from the road.");
         land();
         settle(&mut lookup);
-        assert!(!finds(&lookup, "windy", 3), "the patch reads only the saved note");
+        assert!(
+            !finds(&lookup, "windy", 3),
+            "the patch reads only the saved note"
+        );
         lookup.check_files();
         settle(&mut lookup);
         assert!(
