@@ -82,8 +82,11 @@ This reference describes how Splat behaves across pages. The
 - In Library, **Create entry**, **Copy to…**, **Choose for this campaign** and
   **Delete entry** (on an entry the campaign owns) each leave a result with
   Undo. Undo refuses, with its reason, when a file or the campaign's choices
-  changed since. In the search field, Down moves into the list; the list takes
-  Home, End, Page Up and Page Down, and Escape clears the search's words. Back
+  changed since. In the search field, Up, Down, Page Up and Page Down move the
+  list's active row from the open entry's row, and Enter opens it; the list
+  takes Home and End too, and Escape clears the search's words. An entry's row
+  copies its link on Ctrl+C, and its menu (Shift+F10 or a right-click) has Copy
+  link and Open in Lookup. Back
   shows the list where you left it. A World note or an encounter of the open
   campaign has **Open in World** or **Open in Encounters**. A creature has
   **Compare in Lookup**: it stays in Lookup while you open another creature in
