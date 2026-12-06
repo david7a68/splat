@@ -328,6 +328,7 @@ pub(super) fn fields(
                             .encounters
                             .edit_group_at(at, |group| group.belongs(encounter));
                         cx.notify();
+                        kit::Answer::Took
                     }),
             ),
         );

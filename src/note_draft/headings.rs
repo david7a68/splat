@@ -28,8 +28,9 @@ pub fn heading_of(line: &str) -> Option<(usize, &str)> {
 }
 
 /// One heading of a note, as the Reader's parse finds it (`note_editor::parse`): a block of the
-/// note itself. A `#` line in a code block, a quote, a list item or an HTML block is not one; a
-/// setext heading (`What happened` over `---`) is.
+/// note itself. A `#` line in a code block, a quote, a list item, an HTML block or a hidden
+/// comment (`%%`, which no reader shows) is not one; a setext heading (`What happened` over
+/// `---`) is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Heading {
     /// 1 to 6.
@@ -196,6 +197,9 @@ pub fn headings(body: &str) -> Headings {
     let mut depth = 0usize;
     // The heading being read at the top level: its level, its range and its words so far.
     let mut open: Option<(u8, Range<usize>, String)> = None;
+    // A heading in a hidden comment is no heading: no reader shows it, so no section, jump or
+    // outline finds it.
+    let hidden = crate::note_editor::comments::Commented::of(body);
     for (event, range) in crate::note_editor::parse(body) {
         match event {
             Event::Start(tag) => {
@@ -206,7 +210,9 @@ pub fn headings(body: &str) -> Headings {
                     });
                     code.push(range.clone());
                 }
-                if let (0, Tag::Heading { level, .. }) = (depth, &tag) {
+                if let (0, Tag::Heading { level, .. }) = (depth, &tag)
+                    && !hidden.holds(range.start)
+                {
                     open = Some((*level as u8, range, String::new()));
                 }
                 depth += 1;

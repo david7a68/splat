@@ -57,9 +57,9 @@ pub struct State {
     /// The plan's Add menus (Fight, Group) were open last frame: a search takes the keyboard
     /// as its menu opens.
     pub(super) add_menu_open: [bool; 2],
-    /// Each Add menu's list of names (Fight, Group): its scroll and its active row. A new
-    /// search or a new opening clears the row.
-    pub(super) add_menu: [crate::gui::kit::KeyList; 2],
+    /// Each Add menu's picker (Fight, Group): its words, scroll and active row, made new as its
+    /// menu opens.
+    pub(super) add_menu: [Option<plan::AddPicker>; 2],
     /// The session list's scroll, its active row and its keyboard (`list::render`).
     pub(super) list_keys: crate::gui::kit::KeyList,
     /// The build of the list the active row is a place in (`ListModel::made`, `list::render`).
@@ -110,6 +110,8 @@ thread_local! {
     pub(super) static SAVED_RUNS_COPIED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+pub(crate) use note::toggle_reading;
+
 /// Once, when the root is built.
 pub(crate) fn init(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     note::init(root, window, cx);
@@ -119,14 +121,22 @@ pub(crate) fn init(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SessionKey {
     List,
+    ReadWrite,
 }
 
 /// The Session page's keys: GPUI binds each row to its action (`bindings`).
-const KEYS: &[kit::KeyRow<SessionKey>] = &[kit::KeyRow {
-    action: SessionKey::List,
-    chords: &[kit::Chord::Ctrl("\\")],
-    words: "Show or hide the session list",
-}];
+const KEYS: &[kit::KeyRow<SessionKey>] = &[
+    kit::KeyRow {
+        action: SessionKey::List,
+        chords: &[kit::Chord::Ctrl("\\")],
+        words: "Show or hide the session list",
+    },
+    kit::KeyRow {
+        action: SessionKey::ReadWrite,
+        chords: &[kit::Chord::Ctrl("e")],
+        words: "Read or write the note, at the same place",
+    },
+];
 
 /// GPUI's bindings of the page's keys (`gui::keys::bind`). The action acts only on this page
 /// (`SplatRoot::toggle_session_list`).
@@ -136,6 +146,10 @@ pub(crate) fn bindings(cx: &gpui::App) -> Vec<gpui::KeyBinding> {
         |key| match key {
             SessionKey::List => vec![(
                 Box::new(crate::gui::ToggleSessionList) as Box<dyn gpui::Action>,
+                None,
+            )],
+            SessionKey::ReadWrite => vec![(
+                Box::new(crate::gui::ToggleReading) as Box<dyn gpui::Action>,
                 None,
             )],
         },

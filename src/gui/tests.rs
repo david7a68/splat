@@ -982,6 +982,28 @@ fn the_picker_works(shell: &mut Shell) {
         shell.bounds(search).is_some(),
         "Enter on its trigger opened it"
     );
+    // A pick the act refuses keeps the picker open, with its words and the keyboard, and says
+    // why; new words end the reason.
+    let before = picked(shell);
+    shell.type_text("fight 7");
+    shell.press("enter");
+    let says = |shell: &mut Shell| {
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text == "Fight 7 is in use. Pick another.")
+    };
+    assert!(
+        says(shell) && shell.bounds("Fight 7").is_some() && shell.bounds("Fight 2").is_none(),
+        "the refused pick kept its words and said why: {:?}",
+        shell.texts()
+    );
+    assert_eq!(picked(shell), before, "and picked nothing");
+    shell.press("backspace");
+    assert!(
+        !says(shell) && shell.bounds("Fight 2").is_some(),
+        "the search kept the keyboard"
+    );
     // A press outside closes it and presses nothing.
     let pressed = gallery_pressed(shell);
     shell.click("Start fight");

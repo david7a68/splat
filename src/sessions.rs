@@ -17,6 +17,8 @@ use splat_content_ui::note_draft::{
 pub mod folder_read;
 #[path = "sessions/page.rs"]
 pub mod page;
+#[path = "sessions/spliced.rs"]
+pub mod spliced;
 
 /// A view of the open session's note, each with its own editor and caret: the Sessions page's,
 /// the Notes panel's, or a DM screen section tile's on this session's note (by the tile's key,
@@ -1449,6 +1451,12 @@ pub fn without_own_heading(body: &str, note: &Note) -> String {
 /// A note's headings with something under them, for reading. A template leaves headings the
 /// DM never filled, and a page of empty headings hides the few words there are.
 pub fn without_empty_sections(text: &str) -> String {
+    without_empty_sections_spliced(text).0
+}
+
+/// `without_empty_sections`, with what it took out (`spliced::Splices`): Read's lines keep the
+/// note's bytes they came from.
+pub fn without_empty_sections_spliced(text: &str) -> (String, spliced::Splices) {
     let found = headings(text);
     let list: Vec<&Heading> = found.iter().collect();
     // From the last heading up: a heading is empty when only blanks lie between it and the
@@ -1472,30 +1480,46 @@ pub fn without_empty_sections(text: &str) -> String {
         .filter(|(_, removed)| **removed)
         .map(|(heading, _)| heading.lines.clone())
         .peekable();
+    // Each line kept, by its words' bytes (without its line end): a removed section's lines
+    // go, and a blank line after a blank line (or at the start) goes.
     let mut next = 0;
-    let lines: Vec<&str> = text
-        .split_inclusive('\n')
-        .filter(|line| {
-            let at = next;
-            next += line.len();
-            while cut.peek().is_some_and(|range| range.end <= at) {
-                cut.next();
-            }
-            !cut.peek().is_some_and(|range| range.contains(&at))
-        })
-        .map(|line| line.trim_end_matches(['\n', '\r']))
-        .collect();
-    let mut kept = String::new();
     let mut blank = true;
-    for line in lines {
-        let is_blank = line.trim().is_empty();
+    let mut kept: Vec<Range<usize>> = Vec::new();
+    for line in text.split_inclusive('\n') {
+        let at = next;
+        next += line.len();
+        while cut.peek().is_some_and(|range| range.end <= at) {
+            cut.next();
+        }
+        if cut.peek().is_some_and(|range| range.contains(&at)) {
+            continue;
+        }
+        let words = at..at + line.trim_end_matches(['\n', '\r']).len();
+        let is_blank = text[words.clone()].trim().is_empty();
         if !(is_blank && blank) {
-            kept.push_str(line);
-            kept.push('\n');
+            kept.push(words);
         }
         blank = is_blank;
     }
-    format!("{}\n", kept.trim_end())
+    // No blank line at the end, and no blanks after the last words.
+    while kept
+        .last()
+        .is_some_and(|words| text[words.clone()].trim().is_empty())
+    {
+        kept.pop();
+    }
+    if let Some(last) = kept.last_mut() {
+        last.end = last.start + text[last.clone()].trim_end().len();
+    }
+    // One line end after each line kept, in place of what lay between them.
+    let mut made = spliced::Splicer::new(text);
+    let mut end = 0;
+    for (at, words) in kept.iter().enumerate() {
+        made.replace(end..words.start, if at == 0 { "" } else { "\n" });
+        end = words.end;
+    }
+    made.replace(end..text.len(), "\n");
+    made.finish()
 }
 
 /// The words under the heading `heading` (`section`), when it has any.
@@ -5053,6 +5077,13 @@ mod tests {
         );
         assert_eq!(section_text(blocks, "Open threads").unwrap(), "B.");
         assert_eq!(section_text(blocks, "Dial"), None);
+        // Nor a `#` line in a hidden comment, which no reader shows.
+        let commented = "## What happened\n\nA.\n\n%%\n## Open threads\n%%\n\nB.\n";
+        assert_eq!(section_text(commented, "Open threads"), None);
+        assert_eq!(
+            section_text(commented, "What happened").as_deref(),
+            Some("A.\n\n%%\n## Open threads\n%%\n\nB.")
+        );
         // #990: a heading is matched by its words as the Reader shows them (`Heading::words`):
         // inline marks are no words, and a run of blanks, a no-break space too, is one space.
         // The Notes panel's part starts there.

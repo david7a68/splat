@@ -5,7 +5,7 @@ use super::{
     Template, body_of, create_note, create_template, folder_setting, insert_in_note,
     insert_in_plan, linked_names, list_recordings, list_templates, new_recording_path, parts_of,
     plain_links, recording_title, rename_links, rename_links_in_file, save_folder, update_details,
-    without_empty_sections, without_own_heading,
+    without_own_heading,
 };
 use crate::design::Color;
 use crate::design::save_row::SaveWord;
@@ -48,6 +48,7 @@ mod kept;
 mod plan;
 #[path = "plan_order.rs"]
 mod plan_order;
+pub use plan::FIGHT_SEARCH_FROM;
 pub use plan_order::{Mover, PlanMove, RowId, RowOrder};
 
 const MOVE_FILES: &str = "Move files and save";
@@ -804,16 +805,8 @@ pub struct Sessions {
     events_to: Option<Option<Uuid>>,
     /// The session chosen when the app last closed, until its campaign opens.
     pub restored_session: Option<(Uuid, Option<Uuid>)>,
-    fight_search: String,
-    /// The Add menus' names, kept for the read of the fights they are (`plan::AddNames`).
+    /// The Add menus' lists, kept for the read of the fights they are (`plan::AddNames`).
     add_names: design::memo::Memo<design::memo::Revision, std::sync::Arc<plan::AddNames>>,
-    /// Each Add menu's search answer (Fight, Group), kept for the names and the words it was
-    /// found for: a frame with the menu open searches nothing.
-    menu_shown: [Option<(
-        design::memo::Revision,
-        String,
-        splat_content::matching::Shown,
-    )>; 2],
     draft: Option<Draft>,
     form: Option<Form>,
     /// The template the last session made in this run of the app used, by campaign. The New
@@ -963,7 +956,6 @@ pub struct Sessions {
     pub wants_arrivals: bool,
     /// The path of a group to edit in the plan.
     pub wants_group: Option<String>,
-    group_search: String,
     /// What tonight's note links, kept while another session's note is open.
     tonight_links: Option<(Uuid, u64, Vec<String>)>,
     pub wants_back_to_run: bool,
@@ -1178,8 +1170,15 @@ impl RecordingStatus {
 }
 
 fn words_to_read(body: &str, book: &Book) -> String {
+    words_to_read_spliced(body, book).0
+}
+
+/// `words_to_read`, with what its two steps replaced, in order (`spliced::Splices`).
+fn words_to_read_spliced(body: &str, book: &Book) -> (String, [super::spliced::Splices; 2]) {
     let _ = book;
-    without_empty_sections(&crate::world::with_links(body, &Default::default()))
+    let (linked, links) = crate::world::with_links_recorded(body, &Default::default());
+    let (read, sections) = super::without_empty_sections_spliced(&linked);
+    (read, [super::spliced::Splices::of(links), sections])
 }
 
 fn updated_event_links(body: &str, book: &Book) -> (String, usize) {
@@ -1335,19 +1334,24 @@ pub(super) fn compact_plan_for_reading(
 }
 
 /// The same, with the range of the summary it put in place of the plan's words (none beside
-/// the plan, or when the plan stays as it is): Read takes the summary from there.
+/// the plan, or when the plan stays as it is): Read takes the summary from there. And the part
+/// of `body` it replaced, with the length it became (`spliced::Splices`).
 pub(super) fn compact_plan(
     body: &str,
     fights: &[PlanFight],
     groups: &[std::sync::Arc<crate::encounter_run::RunGroup>],
     scenes: &[&str],
     beside: bool,
-) -> (String, Option<std::ops::Range<usize>>) {
+) -> (
+    String,
+    Option<std::ops::Range<usize>>,
+    super::spliced::Splices,
+) {
     // The plan's heading and words, from one call: what is cut or replaced below is what was
     // read here.
     let headings = super::headings(body);
     let Some(found) = headings.section(body, super::PLAN) else {
-        return (body.to_owned(), None);
+        return (body.to_owned(), None, Default::default());
     };
     let plan = body[found.words.clone()].trim();
     // The plan's blocks (`Headings::blocks`): a heading or a code block in it is the DM's own,
@@ -1392,7 +1396,7 @@ pub(super) fn compact_plan(
             })
         });
     if !only_planned_links {
-        return (body.to_owned(), None);
+        return (body.to_owned(), None, Default::default());
     }
     let fight_count = lines
         .iter()
@@ -1444,10 +1448,12 @@ pub(super) fn compact_plan(
     let mut reading = body.to_owned();
     if beside {
         reading.replace_range(found.heading.start..end, "");
-        return (reading, None);
+        let cut = super::spliced::Splices::of([(found.heading.start..end, 0)]);
+        return (reading, None, cut);
     }
     reading.replace_range(start..end, &words);
-    (reading, Some(start..start + words.len()))
+    let cut = super::spliced::Splices::of([(start..end, words.len())]);
+    (reading, Some(start..start + words.len()), cut)
 }
 
 /// Whether `body` has written words (`Headings::blocks`): a code block, or a line of words that
@@ -4268,13 +4274,24 @@ impl Sessions {
 
     /// Words at the end of the plan in this session's note, so that the file holds the plan.
     pub fn add_to_plan(&mut self, name: &str) {
-        let (Some(draft), Some(session)) = (&mut self.draft, self.selected) else {
+        if self.draft.is_none() || self.selected.is_none() {
             return;
+        }
+        if let Err(why) = self.add_link_to_plan(&format!("[[{name}]]")) {
+            self.say(Tone::Warning, why, None);
+        }
+    }
+
+    /// A plan line of `link` (`[[…]]`), added to the open note's plan. `Err`: nothing was
+    /// written, and why.
+    pub fn add_link_to_plan(&mut self, link: &str) -> Result<(), String> {
+        let (Some(draft), Some(session)) = (&mut self.draft, self.selected) else {
+            return Err("Open a session first, then add it.".to_owned());
         };
-        let line = format!("- [[{name}]]");
+        let line = format!("- {link}");
         // A picker's line: no result line, no Undo of its own. The note's own write: Ctrl+Z takes
         // it back. Read back (`insert_in_plan`): a line that would not show in the plan is not
-        // written, and the page says why.
+        // written, and the caller says why.
         let mut not_shown = None;
         let result = draft.apply_own(session, Apply::WithTyping, |words| {
             let mut words = words.to_owned();
@@ -4283,10 +4300,9 @@ impl Sessions {
                 .ok()?;
             Some(words)
         });
-        if let Err(fault @ crate::sessions::ActFault::NotShown(_)) =
-            crate::sessions::with_shown(result, not_shown)
-        {
-            self.say(Tone::Warning, fault.words().to_owned(), None);
+        match crate::sessions::with_shown(result, not_shown) {
+            Err(fault @ crate::sessions::ActFault::NotShown(_)) => Err(fault.words().to_owned()),
+            _ => Ok(()),
         }
     }
 

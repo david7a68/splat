@@ -5467,8 +5467,23 @@ fn arrange_mode_grids_tiles_and_row_height() {
         "a press on the line under `Party` adds a Party tile"
     );
     // `Keys` lists every key of the page's tables, the ones the keys dispatch by, and the app's.
+    // The list is taller than the window: its rows are read at the top and again scrolled to
+    // the end.
     shell.click("Keys");
-    let words = painted(&mut shell);
+    let top = painted(&mut shell);
+    shell.capture("screen-arrange-band__01c-keys__1920x1080");
+    let inside = shell
+        .texts()
+        .into_iter()
+        .find(|(words, _)| words == "Show or hide these keys")
+        .map(|(_, bounds)| bounds.center())
+        .expect("the Keys panel paints its rows");
+    shell.scroll(
+        inside,
+        gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-4000.0))),
+        Modifiers::default(),
+    );
+    let words = format!("{top}\n{}", painted(&mut shell));
     for section in crate::gui::keys::sections(crate::Page::Screen) {
         for (keys, row) in section.lines() {
             assert!(
@@ -5477,7 +5492,7 @@ fn arrange_mode_grids_tiles_and_row_height() {
             );
         }
     }
-    shell.capture("screen-arrange-band__01c-keys__1920x1080");
+    shell.capture("screen-arrange-band__01d-keys-end__1920x1080");
     shell.click("Keys");
     let added = shell.read(|root| {
         root.app.screen.screen().unwrap().grids()[1]
