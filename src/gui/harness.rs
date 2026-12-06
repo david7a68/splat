@@ -50,6 +50,11 @@ pub(crate) enum MouseInput {
     Up,
 }
 
+/// The harness's leave to change the DM screen's file as a sync or an editor would
+/// (`screen::ScreenFile::outside_write`). Only this module makes one, so a test lands a change of
+/// `DM screen.json` only through [`Shell::outside_change`] and [`Shell::unread_screen_change`].
+pub(crate) struct OutsideWriter(());
+
 /// The app in a headless window.
 pub(crate) struct Shell {
     cx: HeadlessAppContext,
@@ -314,14 +319,15 @@ impl Shell {
     /// page must have read the file then, before any frame is drawn: no sleep, no other part's
     /// timer, no frame logic run by the test. One frame after it shows what it took.
     pub(crate) fn outside_change(&mut self, bytes: &[u8]) {
-        let (path, before) = self.read(|root| {
+        let (file, before) = self.read(|root| {
             let screen = &root.app.screen;
             (
-                screen.path().expect("a campaign is open"),
+                screen.file().expect("a campaign is open"),
                 screen.revision(),
             )
         });
-        splat_campaign::file_batch::outside::write(&path, bytes).expect("the DM screen file");
+        file.outside_write(&OutsideWriter(()), bytes)
+            .expect("the DM screen file");
         // No settle here: a frame drawn now would read the file before the poll does.
         let root = self.root.clone();
         let (asked, waker) = self
@@ -350,10 +356,11 @@ impl Shell {
     /// The page holds the bytes it read until a commit or an Undo finds the change, or the window
     /// comes back. Call it inside one update with the act that must meet the change, so no frame
     /// and no look reads the file first. Only this and [`Self::outside_change`] write the file
-    /// (`only_the_harness_writes_the_dm_screen_file`).
+    /// ([`OutsideWriter`]).
     pub(crate) fn unread_screen_change(root: &SplatRoot, bytes: &[u8]) {
-        let path = root.app.screen.path().expect("a campaign is open");
-        splat_campaign::file_batch::outside::write(&path, bytes).expect("the DM screen file");
+        let file = root.app.screen.file().expect("a campaign is open");
+        file.outside_write(&OutsideWriter(()), bytes)
+            .expect("the DM screen file");
     }
 
     /// An outside change of the campaign's file `name` (a note edited in Obsidian, a sync), read

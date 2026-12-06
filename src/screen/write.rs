@@ -12,14 +12,14 @@
 //!   (`DmScreen::read_file`), as does the end of the session.
 //! - **Exact bytes.** An Undo puts back the file's bytes from before its act (no file, when the
 //!   act made it), only while the file holds the bytes the act wrote: the same checked write.
-use super::{DmScreen, GridId};
+use super::{DmScreen, GridId, ScreenFile};
 use crate::design::outcome::{
     Done, FaultMessage, KeptOutcome, Messages, PaneFrame, Sentence, Severity, Verb,
 };
 use crate::design::results::{
-    DiskChanged, Ends, FailedAct, File, Kept, Limit, Owner, OwnerChanged, Press, Refusal, Ticket,
+    DiskChanged, Ends, FailedAct, File, Kept, Limit, OwnerChanged, Press, Refusal, Ticket,
 };
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// Why an act does not apply.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -155,17 +155,6 @@ impl crate::design::outcome::Fault for RefusalFault<'_> {
     }
 }
 
-/// The file of one campaign's DM screen: the owner of its Undo.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ScreenFile(pub PathBuf);
-
-impl Owner for ScreenFile {
-    type Scope = Path;
-    fn scope(&self) -> &Path {
-        &self.0
-    }
-}
-
 /// The Undo of one written act: the bytes before it and the bytes it wrote.
 pub struct ScreenUndo {
     file: ScreenFile,
@@ -177,8 +166,8 @@ pub struct ScreenUndo {
 
 impl ScreenUndo {
     /// Whether the file now holds what its act wrote.
-    pub(super) fn holds(&self, path: &Path, bytes: Option<&[u8]>) -> bool {
-        self.file.0 != path || bytes == Some(self.after.as_slice())
+    pub(super) fn holds(&self, file: &ScreenFile, bytes: Option<&[u8]>) -> bool {
+        self.file != *file || bytes == Some(self.after.as_slice())
     }
 }
 
@@ -334,13 +323,12 @@ impl DmScreen {
     /// Undo, and the bytes written are what Splat read.
     pub(super) fn wrote(
         &mut self,
-        path: PathBuf,
+        file: ScreenFile,
         told: Told,
         shows: Shows,
         before: Option<Vec<u8>>,
         after: Vec<u8>,
     ) {
-        let file = ScreenFile(path);
         self.undos.owner_changed(&file);
         self.undos.record(ScreenUndo {
             file,
@@ -395,14 +383,14 @@ impl DmScreen {
     /// write, and its result with Undo kept.
     #[cfg(test)]
     pub(crate) fn test_tile_act(&mut self, name: &str, bytes: Vec<u8>) {
-        let path = self.path().expect("a campaign is open");
+        let file = self.file().expect("a campaign is open");
         let read = self.bytes.clone().expect("the file was read");
         assert!(matches!(
-            write_checked(&path, read.clone(), Some(bytes.clone())),
+            write_checked(file.path(), read.clone(), Some(bytes.clone())),
             Checked::Written
         ));
         self.wrote(
-            path,
+            file,
             Told::of(Verb::Change, name),
             Shows::Nothing,
             read,
@@ -425,12 +413,12 @@ impl DmScreen {
             return Undone::Gone;
         };
         let undo = shown.value();
-        let (path, shows) = (undo.file.0.clone(), undo.shows.clone());
+        let (file, shows) = (undo.file.clone(), undo.shows.clone());
         let (before, after) = (undo.before.clone(), undo.after.clone());
-        if self.path().as_deref() != Some(path.as_path()) {
+        if self.file().as_ref() != Some(&file) {
             return Undone::Gone;
         }
-        let checked = write_checked(&path, Some(after), before.clone());
+        let checked = write_checked(file.path(), Some(after), before.clone());
         // The one transition from the checked write's outcome: the ticket ends when the bytes
         // went back or the file holds others; a refused write or a file that could not be read
         // keeps it, with its own words.
@@ -460,8 +448,8 @@ impl DmScreen {
         messages: &mut Messages<'f, A>,
         undo: A,
     ) {
-        if let Some(path) = self.path()
-            && let Some(shown) = self.undos.get(&ScreenFile(path))
+        if let Some(file) = self.file()
+            && let Some(shown) = self.undos.get(&file)
         {
             messages.kept(shown.outcome(frame, |kept| {
                 KeptOutcome::Done(Done::new(kept.told.verb, kept.told.object.clone()).undo(undo))

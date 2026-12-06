@@ -10,8 +10,88 @@ use crate::state_context::StateContext;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-/// The file's name, in the campaign's root.
-pub const FILE: &str = "DM screen.json";
+/// The file's name, in the campaign's root. Only the model joins it to a folder
+/// ([`ScreenFile`]); the GUI shows it as [`FileName`].
+pub(super) const FILE: &str = "DM screen.json";
+
+/// The DM screen file's name, in the DM's words: it shows, and it makes no path.
+///
+/// ```compile_fail
+/// let _ = std::path::Path::new("Heralds").join(splat::screen_file::FileName); // <- a path
+/// ```
+///
+/// ```
+/// let _ = format!("Splat cannot read {}.", splat::screen_file::FileName);
+/// ```
+pub struct FileName;
+
+impl std::fmt::Display for FileName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(FILE)
+    }
+}
+
+/// The DM screen file of one campaign: what the page and the keys compare, and the owner of
+/// the file's Undo. It gives no path outside the model, so only the model writes the file (its
+/// one commit, `DmScreen::commit`, and its Undo) and, in tests, the harness
+/// (`ScreenFile::outside_write`).
+///
+/// ```compile_fail
+/// fn f(screen: &splat::screen_file::DmScreen) {
+///     std::fs::write(screen.file().unwrap(), b"{}").unwrap(); // <- a write around the model
+/// }
+/// ```
+///
+/// ```
+/// fn f(screen: &splat::screen_file::DmScreen) {
+///     let _same = screen.file() == screen.file();
+/// }
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ScreenFile(PathBuf);
+
+impl ScreenFile {
+    /// The DM screen file of the campaign in folder `root`.
+    fn in_folder(root: &Path) -> Self {
+        Self(root.join(FILE))
+    }
+
+    /// The path, for the model's own reads and writes.
+    pub(super) fn path(&self) -> &Path {
+        &self.0
+    }
+
+    /// Tests only: the file's bytes.
+    #[cfg(test)]
+    pub(crate) fn read(&self) -> std::io::Result<Vec<u8>> {
+        std::fs::read(&self.0)
+    }
+
+    /// Tests only: the file's words.
+    #[cfg(test)]
+    pub(crate) fn read_to_string(&self) -> std::io::Result<String> {
+        std::fs::read_to_string(&self.0)
+    }
+
+    /// Tests only: `bytes` go into the file as a sync or an editor would put them. Only the
+    /// harness has the leave (`gui::harness::OutsideWriter`), so only its two ways write the
+    /// file (`Shell::outside_change`, `Shell::unread_screen_change`).
+    #[cfg(test)]
+    pub(crate) fn outside_write(
+        &self,
+        _leave: &crate::gui::harness::OutsideWriter,
+        bytes: &[u8],
+    ) -> std::io::Result<()> {
+        splat_campaign::file_batch::outside::write(&self.0, bytes)
+    }
+}
+
+impl crate::design::results::Owner for ScreenFile {
+    type Scope = ScreenFile;
+    fn scope(&self) -> &ScreenFile {
+        self
+    }
+}
 
 /// How often a shown DM screen looks at its file for a change from outside.
 const CHECK_EVERY: Duration = Duration::from_secs(1);
@@ -233,7 +313,7 @@ pub struct DmScreen {
     revision: crate::design::memo::Revised<u64>,
     /// The Undo of the last write. It belongs to this campaign's DM screen: a campaign switch
     /// drops it with the rest (`follow`), so no ticket can reach another campaign's file.
-    pub(super) undos: crate::design::Results<super::write::ScreenFile, super::write::ScreenUndo>,
+    pub(super) undos: crate::design::Results<ScreenFile, super::write::ScreenUndo>,
     /// The answer to the last act that did not land, until a write lands.
     pub(super) answer: Option<super::write::Answer>,
     /// A tile act's refusal, its tile's own (`DmScreen::refused`).
@@ -285,7 +365,7 @@ impl DmScreen {
     fn advance_file(&mut self) {
         use super::write::{Checked, write_checked};
         let (Some(path), Some(Some(before)), Ok(screen)) =
-            (self.path(), &self.bytes, self.read.as_ref())
+            (self.file(), &self.bytes, self.read.as_ref())
         else {
             return;
         };
@@ -293,7 +373,7 @@ impl DmScreen {
             return;
         }
         let after = file::write(screen);
-        match write_checked(&path, Some(before.clone()), Some(after.clone())) {
+        match write_checked(path.path(), Some(before.clone()), Some(after.clone())) {
             Checked::Written => self.take(Some(after)),
             Checked::ChangedSince => self.read_file(),
             Checked::Unread(_) | Checked::NotSaved(_) => {}
@@ -303,8 +383,8 @@ impl DmScreen {
     /// Read the file now, and take what it holds when its bytes changed.
     pub(super) fn read_file(&mut self) {
         self.follow.read_now();
-        let Some(path) = self.path() else { return };
-        let bytes = match std::fs::read(&path) {
+        let Some(file) = self.file() else { return };
+        let bytes = match std::fs::read(file.path()) {
             Ok(bytes) => Some(bytes),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
             Err(error) => {
@@ -321,7 +401,7 @@ impl DmScreen {
         }
         // A change from outside ends the Undo of an act whose bytes the file no longer holds.
         self.undos
-            .source_changed(|undo| undo.holds(&path, bytes.as_deref()));
+            .source_changed(|undo| undo.holds(&file, bytes.as_deref()));
         self.take(bytes);
     }
 
@@ -365,9 +445,9 @@ impl DmScreen {
         self.read.as_ref()
     }
 
-    /// The file's path, while a campaign is open.
-    pub fn path(&self) -> Option<PathBuf> {
-        self.root.as_ref().map(|root| root.join(FILE))
+    /// The file, while a campaign is open.
+    pub fn file(&self) -> Option<ScreenFile> {
+        self.root.as_deref().map(ScreenFile::in_folder)
     }
 
     /// Tests only: bring the follower to the wake it asked for (see `Follow::go_to_its_wake`).

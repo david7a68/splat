@@ -1,8 +1,7 @@
 //! What the DM screen page shows: one value, made by one function ([`DmScreen::view`]), that
 //! drawing matches on and the keys take. A grid's tile is named for the window's own state
 //! (focus, scroll) by a [`TileKey`], which only the shown grid makes.
-use super::{DmScreen, Grid, GridId, Kept, Tab, TabId, Tile, TileId, Unreadable};
-use std::path::{Path, PathBuf};
+use super::{DmScreen, Grid, GridId, Kept, ScreenFile, Tab, TabId, Tile, TileId, Unreadable};
 use uuid::Uuid;
 
 /// One tile of one campaign's DM screen, for the window's state kept for it. Only a
@@ -10,7 +9,7 @@ use uuid::Uuid;
 /// never share state.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TileKey {
-    file: PathBuf,
+    file: ScreenFile,
     grid: GridId,
     tile: TileId,
 }
@@ -25,7 +24,7 @@ impl TileKey {
     }
 
     /// The DM screen file this tile is in.
-    pub fn file(&self) -> &Path {
+    pub fn file(&self) -> &ScreenFile {
         &self.file
     }
 }
@@ -50,7 +49,7 @@ impl TabKey {
     pub fn tile(&self) -> &TileId {
         self.tile.tile()
     }
-    pub fn file(&self) -> &Path {
+    pub fn file(&self) -> &ScreenFile {
         self.tile.file()
     }
 
@@ -85,7 +84,7 @@ impl TileKey {
 /// [`ShownGrid`] makes one.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct GridKey {
-    file: PathBuf,
+    file: ScreenFile,
     grid: GridId,
 }
 
@@ -94,7 +93,7 @@ impl GridKey {
         &self.grid
     }
 
-    pub fn file(&self) -> &Path {
+    pub fn file(&self) -> &ScreenFile {
         &self.file
     }
 }
@@ -103,11 +102,11 @@ impl GridKey {
 /// makes one.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ScreenKey {
-    file: PathBuf,
+    file: ScreenFile,
 }
 
 impl ScreenKey {
-    pub fn file(&self) -> &Path {
+    pub fn file(&self) -> &ScreenFile {
         &self.file
     }
 }
@@ -128,7 +127,7 @@ pub struct ShownGrid {
     pub at: usize,
     pub grid: Grid,
     pub grids: Vec<(GridId, String)>,
-    file: PathBuf,
+    file: ScreenFile,
 }
 
 impl ShownGrid {
@@ -187,7 +186,7 @@ impl DmScreen {
     /// (`Kept::shown`).
     pub fn view(&self, campaign: Option<Uuid>, grid: bool, kept: &Kept) -> Option<View> {
         let campaign = campaign?;
-        let file = self.path()?;
+        let file = self.file()?;
         if !grid {
             return Some(View::NotPlayed);
         }
@@ -220,7 +219,7 @@ impl DmScreen {
 
     /// The tile `key` names, while this DM screen still has it.
     pub fn tile(&self, key: &TileKey) -> Option<&Tile> {
-        if self.path().as_deref() != Some(key.file.as_path()) {
+        if self.file().as_ref() != Some(&key.file) {
             return None;
         }
         let screen = self.screen().ok()?;

@@ -55,6 +55,11 @@ pub use design::layout;
 /// `design`.
 /// The DM screen's rule of a tile kind's kept state (`view_state!`), public only so that its
 /// macro and its compile-fail doc tests can name it.
+/// The DM screen's file, public only so that its compile-fail doc tests can name it.
+#[doc(hidden)]
+pub mod screen_file {
+    pub use crate::screen::{DmScreen, FileName, ScreenFile};
+}
 #[doc(hidden)]
 pub mod tile_state {
     pub use crate::gui::pages::screen::ViewState;
