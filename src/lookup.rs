@@ -1754,7 +1754,7 @@ impl ContentIndex {
         let facets = world::facets(&item.entry);
         #[allow(
             clippy::cast_possible_truncation,
-            reason = "the index's own documents are numbered in u32 (`FactIndex`)"
+            reason = "the documents of the index are numbered in u32 (`FactIndex`)"
         )]
         let number = doc as u32;
         self.world_facts
