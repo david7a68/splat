@@ -21,7 +21,7 @@
 //! the list was drawn for (`history::Exact`), and a note is made only after the draft took the
 //! link (else the step is taken back). One Ctrl+Z takes a written link back. While an input
 //! method composes, keys are the composition's.
-use super::super::link_source::{BEST, Made, MadeFile, NoteKey, NoteLinks};
+use super::super::link_source::{BEST, Made, MadeFile, NewImage, NoteKey, NoteLinks};
 use super::{Key, NoteState};
 use crate::gui::kit::picker::{Detail, Hosted, Pick, PickerRow, PickerSource};
 use crate::gui::theme::{self, S, Type, XS, colors};
@@ -305,6 +305,9 @@ pub(in crate::gui::kit::note_editor) struct Links {
     made: Vec<MadeLink>,
     /// The last `MadeLink::serial` given.
     serial: u64,
+    /// Why the last pasted or dropped image went in as no embed (`attach`), under the note. It
+    /// ends at its Dismiss or at the next paste or drop of an image.
+    refused: Option<String>,
 }
 
 /// A note the picker made and the link it wrote to it: the result line under the note.
@@ -814,18 +817,17 @@ impl NoteState {
             .and_then(|kept| model.read(kept))
             .map(|range| range.start.get()..range.end.get())
             .filter(|range| model.source().get(range.clone()) == Some(line.link.as_str()));
+        let kind = line.made.kind.clone();
         let checked = match range {
-            None => Err(format!(
-                "The link to “{name}” changed since Splat wrote it, so Undo cannot put the words back. “{name}” stays in the World."
-            )),
+            None => Err(kind.words_changed(&name)),
             Some(range) => (line.made.check)(cx).map(|()| range),
         };
         let (unmake, replaced) = (line.made.unmake.clone(), line.replaced.clone());
         let ended = match checked.and_then(|range| unmake(cx).map(|()| range)) {
             Err(reason) => Some(reason),
-            Ok(range) => (!self.write_exact(range, &replaced, window, cx)).then(|| {
-                format!("Removed “{name}”. Its link stays: the note changed as Splat took it out.")
-            }),
+            Ok(range) => {
+                (!self.write_exact(range, &replaced, window, cx)).then(|| kind.words_stay(&name))
+            }
         };
         match ended {
             Some(reason) => self.links_state.made[at].stage = MadeStage::Ended(reason),
@@ -833,6 +835,93 @@ impl NoteState {
                 self.links_state.made.remove(at);
             }
         }
+        cx.notify();
+    }
+
+    /// Images the DM pasted or dropped: each saved for this note (`LinkSource::attach`) and
+    /// embedded over the selected words, else at the caret, else at the end of a note at rest,
+    /// as one step of its own (`write_exact`), with its result line and Undo (`links_made`). A
+    /// dropped file already in the campaign is embedded as it is, with no file and no line: its
+    /// Ctrl+Z is the step's. An image saved whose embed the draft did not take goes again. Why
+    /// one went in as no embed goes on the notice line (`refused`).
+    pub(super) fn attach(
+        &mut self,
+        images: Vec<NewImage>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.links_state.refused = None;
+        // The model takes the text area before the place is read.
+        self.dm(window, cx, |_, _, _| ());
+        let source = self.links_source(cx);
+        let file = self.file.clone();
+        for (count, image) in images.into_iter().enumerate() {
+            let done = match (&source, &file) {
+                (None, _) => {
+                    Err("The campaign is still loading. Try again in a moment.".to_owned())
+                }
+                (_, None) => {
+                    Err("Images go into a note’s file, and this text has none.".to_owned())
+                }
+                (Some(source), Some(file)) => {
+                    self.attach_one(source, file, image, count > 0, window, cx)
+                }
+            };
+            if let Err(why) = done {
+                self.links_state.refused = Some(why);
+            }
+        }
+        cx.notify();
+    }
+
+    /// One image of `attach`: `after` puts it on a line of its own after the one before.
+    fn attach_one(
+        &mut self,
+        source: &NoteLinks,
+        file: &std::path::Path,
+        image: NewImage,
+        after: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let model = self.note.read();
+        let range = model
+            .selection()
+            .map_or(model.source().len()..model.source().len(), |selection| {
+                selection.range()
+            });
+        let context = model.link_context(range.start).ok_or_else(|| {
+            "No image can go here: it is code, a comment or the front matter.".to_owned()
+        })?;
+        let replaced = model.source()[range.clone()].to_owned();
+        let attached = source.attach(file, image, cx)?;
+        // In a table cell a line break would end the table: a space parts two embeds there.
+        let gap = match (after, context) {
+            (false, _) => "",
+            (true, splat_content_ui::note_editor::LinkContext::Prose) => "\n",
+            (true, splat_content_ui::note_editor::LinkContext::Table) => " ",
+        };
+        let written = format!("{gap}{}", attached.embed);
+        if !self.write_exact(range.clone(), &written, window, cx) {
+            let took_back = attached.made.as_ref().map(|made| (made.unmake)(cx));
+            return Err(match took_back {
+                Some(Err(kept)) => {
+                    format!("The note changed as the image went in, so no embed was added. {kept}")
+                }
+                _ => "The note changed as the image went in, so nothing was added.".to_owned(),
+            });
+        }
+        if let Some(made) = attached.made {
+            let model = self.note.read();
+            let at = model.stamp(model.byte(range.start)..model.byte(range.start + written.len()));
+            self.links_made(made, written, replaced, at);
+        }
+        Ok(())
+    }
+
+    /// The notice line goes (its Dismiss).
+    fn links_dismiss_refused(&mut self, cx: &mut Context<Self>) {
+        self.links_state.refused = None;
         cx.notify();
     }
 
@@ -1015,21 +1104,36 @@ pub(super) fn made_lines(
 ) -> Option<AnyElement> {
     use crate::design::outcome::{UndoStep, Verb};
     use crate::gui::kit;
-    let lines = &state.read(cx).links_state.made;
-    if lines.is_empty() {
+    let links = &state.read(cx).links_state;
+    let lines = &links.made;
+    if lines.is_empty() && links.refused.is_none() {
         return None;
     }
     let scope = kit::UndoScope::new(id.clone());
     let child = |part: String| ElementId::NamedChild(std::sync::Arc::new(id.clone()), part.into());
     let mut column = div().flex().flex_col().gap(XS).pt(XS);
+    if let Some(refused) = &links.refused {
+        let dismisses = state.clone();
+        column = column.child(
+            kit::Message::new(kit::Tone::Warning, refused.clone())
+                .small()
+                .dismiss(
+                    kit::IconButton::new(
+                        child("attach-dismiss".to_owned()),
+                        crate::gui::icons::CLOSE,
+                        "Dismiss",
+                    )
+                    .on_click(move |_, _, cx| {
+                        dismisses.update(cx, |state, cx| state.links_dismiss_refused(cx));
+                    }),
+                ),
+        );
+    }
     for line in lines {
         let serial = line.serial;
         let name = &line.made.name;
         let (tone, words) = match &line.stage {
-            MadeStage::Made => (
-                kit::Tone::Success,
-                format!("Added “{name}” to the World and linked it."),
-            ),
+            MadeStage::Made => (kit::Tone::Success, line.made.kind.done(name)),
             MadeStage::Ended(reason) => (kit::Tone::Warning, reason.clone()),
         };
         let mut message = kit::Message::new(tone, words).small();

@@ -206,11 +206,67 @@ impl super::LinkSource for TestLinks {
         let super::Made::Note(name) = &new.made else {
             return Err("No World in a test.".to_owned());
         };
+        Ok(self.made(name, super::MadeKind::Note))
+    }
+
+    /// A pasted PNG is `Pasted image.png`, a dropped file keeps its name; both are saved in
+    /// `Art`. Another kind is refused with the app's words.
+    fn attach(
+        &self,
+        _: &std::path::Path,
+        image: super::NewImage,
+        _: &mut gpui::App,
+    ) -> Result<super::Attached, String> {
+        let name = match image {
+            super::NewImage::Pasted { extension, .. } if extension == "png" => {
+                "Pasted image.png".to_owned()
+            }
+            super::NewImage::Pasted { extension, .. } => {
+                return Err(crate::world::attach::not_shown(&format!(
+                    "a {} image",
+                    extension.to_uppercase()
+                )));
+            }
+            super::NewImage::File(path) => path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+        };
+        let made = self.made(
+            &name,
+            super::MadeKind::Image {
+                folder: "Art".to_owned(),
+            },
+        );
+        Ok(super::Attached {
+            embed: format!("![[{name}]]"),
+            made: Some(made),
+        })
+    }
+
+    fn roll_npc(&self) -> Result<splat_content_ui::npc_generator::Generated, String> {
+        Err("No tables in a test.".to_owned())
+    }
+
+    fn reroll_npc_part(
+        &self,
+        _: &mut splat_content_ui::npc_generator::Generated,
+        _: splat_content_ui::npc_generator::Part,
+    ) -> Result<(), String> {
+        Err("No tables in a test.".to_owned())
+    }
+}
+
+impl TestLinks {
+    /// A file made: kept in `created` until its Undo takes it out.
+    fn made(&self, name: &str, kind: super::MadeKind) -> super::MadeFile {
+        let name = name.to_owned();
         self.created.borrow_mut().push(name.clone());
         let (created, made) = (self.created.clone(), name.clone());
         let (seen, checked) = (self.created.clone(), name.clone());
-        Ok(super::MadeFile {
+        super::MadeFile {
             name: name.clone(),
+            kind,
             check: Rc::new(move |_| {
                 if seen.borrow().contains(&checked) {
                     Ok(())
@@ -231,19 +287,7 @@ impl super::LinkSource for TestLinks {
                 created.remove(at);
                 Ok(())
             }),
-        })
-    }
-
-    fn roll_npc(&self) -> Result<splat_content_ui::npc_generator::Generated, String> {
-        Err("No tables in a test.".to_owned())
-    }
-
-    fn reroll_npc_part(
-        &self,
-        _: &mut splat_content_ui::npc_generator::Generated,
-        _: splat_content_ui::npc_generator::Part,
-    ) -> Result<(), String> {
-        Err("No tables in a test.".to_owned())
+        }
     }
 }
 
@@ -434,7 +478,8 @@ fn show(shell: &mut Shell, words: &str) -> Pair {
                             {
                                 let links: super::NoteLinks =
                                     LINKS.with(|links| links.borrow().clone());
-                                let editor = NoteEditor::new("note-editor", snapshot, links);
+                                let editor = NoteEditor::new("note-editor", snapshot, links)
+                                    .file(std::path::Path::new("Notes/Note.md"));
                                 match MANAGED.with(Cell::get) {
                                     Some(managed) => editor.managed(managed),
                                     None => editor,
@@ -10955,6 +11000,61 @@ fn the_link_picker() {
         "The link to “Cold Ford” changed since Splat wrote it"
     ));
     shell.capture("note-editor-link-picker__03-made-note-ended__1200x800");
+    // A pasted image: saved for the note and embedded over the selected words, one step, with
+    // its result line and its Undo, which puts the words back and removes the file.
+    let clip = |shell: &mut Shell, format: gpui::ImageFormat| {
+        let image = gpui::Image::from_bytes(format, b"image".to_vec());
+        shell.update(move |_, _, cx| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_image(&image));
+        });
+    };
+    links.created.borrow_mut().clear();
+    pair.reset(&mut shell, Which::Note, "Map: here", 5..9, false);
+    clip(&mut shell, gpui::ImageFormat::Png);
+    shell.press("ctrl-shift-v");
+    assert_eq!(words(&pair), "Map: here", "Ctrl+Shift+V pastes words only");
+    shell.press("ctrl-v");
+    assert_eq!(words(&pair), "Map: ![[Pasted image.png]]");
+    assert!(says(
+        &mut shell,
+        "Saved “Pasted image.png” in Art and embedded it."
+    ));
+    shell.capture("note-editor-link-picker__04-pasted-image__1200x800");
+    shell.click("Undo add “Pasted image.png”");
+    assert_eq!(
+        words(&pair),
+        "Map: here",
+        "Undo put the selected words back"
+    );
+    assert!(links.created.borrow().is_empty(), "Undo removed the image");
+    // A kind Splat does not show: nothing goes in, and the line under the note says why.
+    pair.reset(&mut shell, Which::Note, "Map: here", 9..9, false);
+    clip(&mut shell, gpui::ImageFormat::Gif);
+    shell.press("ctrl-v");
+    assert_eq!(words(&pair), "Map: here");
+    assert!(says(
+        &mut shell,
+        "This is a GIF image, so nothing was added."
+    ));
+    // Two files dropped: each on a line of its own, each with its own Undo. Undo of A leaves
+    // B's file and B's embed.
+    pair.reset(&mut shell, Which::Note, "Seen", 4..4, false);
+    let note = shell.bounds("Note editor").expect("the note").center();
+    shell.drop_files(note, &["/elsewhere/Ford.png", "/elsewhere/Mill.png"]);
+    assert_eq!(words(&pair), "Seen![[Ford.png]]\n![[Mill.png]]");
+    assert!(
+        !says(&mut shell, "so nothing was added"),
+        "a new paste or drop ends the line that said why the last went in as nothing"
+    );
+    shell.click("Undo add “Ford.png”");
+    assert_eq!(words(&pair), "Seen\n![[Mill.png]]", "B's embed stays");
+    assert_eq!(
+        links.created.borrow().as_slice(),
+        ["Mill.png"],
+        "B's file stays"
+    );
+    shell.click("Undo add “Mill.png”");
+    assert_eq!(words(&pair), "Seen");
     // `NoteHandle::insert_link`: over the selected words, which it shows, as one step.
     pair.reset(&mut shell, Which::Note, "Met wolf today", 4..8, false);
     let (note, wolf) = (

@@ -2612,6 +2612,11 @@ impl ContentIndex {
         self.generation
     }
 
+    /// The image an embed's target names, as the Reader finds it (`world::Images::find`).
+    pub fn image(&self, target: &str) -> world::ImageFound<'_> {
+        self.images.find(target)
+    }
+
     /// The portrait of a note with `text`: the file of its first embedded image
     /// (`world::first_image`), found as Obsidian finds it (`world::Images`). An embed that
     /// names no image, or one that two images answer to, gives none: the initials show.

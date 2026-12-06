@@ -6769,6 +6769,76 @@ fn the_note_editor_on_the_page() {
         updated,
         "Ctrl+Z leaves the link update to its own Undo"
     );
+    // An image pasted into the note: saved beside it (the campaign names no attachment folder)
+    // under a free name, written whole, and embedded at the caret, with its result line and
+    // Undo. A second paste in the same second takes the next free name.
+    shell.click("Session");
+    if shell.bounds("Note text").is_none() {
+        shell.click("Note");
+    }
+    set_note(&mut shell, "Map:\n");
+    let note = note_handle(&mut shell);
+    shell.update(move |_, window, cx| {
+        note.set_caret(5, window, cx);
+        note.focus(window, cx);
+    });
+    let paste = |shell: &mut Shell, bytes: &[u8]| {
+        let image = gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes.to_vec());
+        shell.update(move |_, _, cx| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_image(&image));
+        });
+        shell.press("ctrl-v");
+    };
+    let folder = path.parent().expect("the note's folder").to_path_buf();
+    let stamp = crate::hermetic::image_stamp();
+    let (first, second) = (
+        format!("Pasted image {stamp}.png"),
+        format!("Pasted image {stamp} 1.png"),
+    );
+    paste(&mut shell, b"first");
+    assert_eq!(note_words(&mut shell), format!("Map:\n![[{first}]]"));
+    assert_eq!(
+        std::fs::read(folder.join(&first)).ok().as_deref(),
+        Some(&b"first"[..])
+    );
+    let says =
+        |shell: &mut Shell, part: &str| shell.texts().iter().any(|(words, _)| words.contains(part));
+    assert!(says(
+        &mut shell,
+        &format!("Saved “{first}” in the note’s folder and embedded it.")
+    ));
+    paste(&mut shell, b"second");
+    assert_eq!(
+        note_words(&mut shell),
+        format!("Map:\n![[{first}]]![[{second}]]")
+    );
+    assert_eq!(
+        std::fs::read(folder.join(&second)).ok().as_deref(),
+        Some(&b"second"[..])
+    );
+    shell.capture("session-note-image__01-pasted__1200x800");
+    // Undo of A takes back A's embed and A's file; B's stay.
+    shell.click(&format!("Undo add “{first}”"));
+    assert_eq!(note_words(&mut shell), format!("Map:\n![[{second}]]"));
+    assert!(!folder.join(&first).exists(), "A's file went");
+    assert!(folder.join(&second).exists(), "B's file stays");
+    // B's file changed by another program since: its Undo refuses and keeps the file and the
+    // embed.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a test's outside change to the campaign"
+    )]
+    std::fs::write(folder.join(&second), b"edited").expect("an outside edit");
+    shell.click(&format!("Undo add “{second}”"));
+    assert_eq!(note_words(&mut shell), format!("Map:\n![[{second}]]"));
+    assert_eq!(
+        std::fs::read(folder.join(&second)).ok().as_deref(),
+        Some(&b"edited"[..])
+    );
+    assert!(says(
+        &mut shell,
+        &format!("“{second}” changed or moved since Splat saved it, so it stays.")
+    ));
 }
 
 /// The drawn width of a Reader line's first words, in its faces: Prose, and the icon font for a

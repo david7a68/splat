@@ -165,8 +165,7 @@ pub fn device() -> (Uuid, String) {
 
 #[cfg(any(test, feature = "test-support"))]
 pub use closed::{
-    character_cache, device, file_time, image_stamp, local_stamp, new_uuid, now, pick_folder,
-    today,
+    character_cache, device, file_time, image_stamp, local_stamp, new_uuid, now, pick_folder, today,
 };
 
 #[cfg(any(test, feature = "test-support"))]

@@ -691,6 +691,29 @@ impl Shell {
         self.settle();
     }
 
+    /// Files from another program dropped at `at` (`ExternalPaths`), as the platform sends a
+    /// drop: they enter the window, move over it, and land. Then settle.
+    pub(crate) fn drop_files(&mut self, at: Point<Pixels>, paths: &[&str]) {
+        use gpui::{ExternalPaths, FileDropEvent};
+        let paths = ExternalPaths(paths.iter().map(std::path::PathBuf::from).collect());
+        for event in [
+            FileDropEvent::Entered {
+                position: at,
+                paths,
+            },
+            FileDropEvent::Pending { position: at },
+            FileDropEvent::Submit { position: at },
+        ] {
+            self.cx
+                .update_window(self.window, |_, window, cx| {
+                    window.dispatch_event(PlatformInput::FileDrop(event), cx);
+                })
+                .expect("the window");
+            self.cx.run_until_parked();
+        }
+        self.settle();
+    }
+
     /// Press at `from`, move to `to` in a few steps with the button held, and let go (a splitter's
     /// drag), then settle.
     pub(crate) fn drag(&mut self, from: Point<Pixels>, to: Point<Pixels>) {

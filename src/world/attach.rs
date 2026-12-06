@@ -31,10 +31,7 @@ enum Setting {
 
 /// The vault's attachment setting (`attachmentFolderPath`), read now.
 fn setting(vault: &Path) -> Setting {
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "reads Obsidian's settings, which Splat never writes"
-    )]
+    // Obsidian's settings: Splat reads them and never writes them.
     let text = std::fs::read_to_string(vault.join(".obsidian").join("app.json"));
     let value = text
         .ok()
@@ -235,7 +232,11 @@ mod tests {
         // The campaign is a folder of a larger vault.
         fs::remove_dir_all(campaign.join(".obsidian")).unwrap();
         app_json(vault, None);
-        assert_eq!(folder_for(&campaign, &note), beside, "the vault's own folder");
+        assert_eq!(
+            folder_for(&campaign, &note),
+            beside,
+            "the vault’s own folder"
+        );
         assert_eq!(vault_attachments(&campaign), Some(vault.to_path_buf()));
         app_json(vault, Some("Campaign/Art"));
         assert_eq!(folder_for(&campaign, &note), campaign.join("Art"));

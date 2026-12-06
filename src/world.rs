@@ -5637,7 +5637,14 @@ mod tests {
         );
         assert_eq!(
             links_in(body),
-            ["verori", "gate mechanics", "kaun", "map.png", "gone.png", "art.png"]
+            [
+                "verori",
+                "gate mechanics",
+                "kaun",
+                "map.png",
+                "gone.png",
+                "art.png"
+            ]
         );
         assert_eq!(
             links_in("[[Timeline#^t-1|Storm]] [[Timeline]]"),

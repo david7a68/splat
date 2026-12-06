@@ -659,6 +659,7 @@ fn text_editor(
     .handle(&handle)
     .name("Text")
     .document(id)
+    .file(std::path::Path::new(&item.entry.path))
     .entry(item.entry.name.clone())
     .managed(crate::world::texts::managed_block)
     .scroll_in(scroll)

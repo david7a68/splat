@@ -1280,7 +1280,10 @@ with `Copy`, and `Add to Log` where the host gives `on_table`. The result is its
 table's next roll or a change of that table (its words, marker or rows), and stays through any other change of
 the note (typing elsewhere, a Log line, a save); a table with no marker also offers `Add to roll
 tables`, which writes its marker through `roll_table::mark_table`, and the host's guarded note write), inventory and `Field`/`Value` tables,
-figures (local art in place; a press, or Enter with the keyboard on it, opens one full size over a
+figures (local art in place; an embedded image is found as Obsidian finds it, `world::Images::find`, and one
+that shows nothing says why in its place: `(Image not found: x.png)`, two images of the name, or, for an
+image in the vault's attachment folder outside the campaign, `(Image outside the campaign: x.png. Move it
+into the campaign folder to show it here.)`; a press, or Enter with the keyboard on it, opens one full size over a
 rail-coloured backdrop, at its own size or shrunk to fit, with `Close` (`Esc`) and its name; a press on the
 image, `Close` or Escape closes it) and links. A callout (`> [!kind] Title`, as `note_editor::callout` reads it; the one function that decides one) is its quote's bar with a title line in place of its marker: the kind in muted words, then the title in the strong prose face (`Warning · Bridge out`; the kind alone when it has no title). A foldable one (`[!kind]-` starts closed, `[!kind]+` open) has a fold control before its title in Read, in every reader: a caret that points right while closed (only the title shows) and down while open, a Tab stop that a click, Enter or Space opens or closes. The open state is that reader's, kept by the callout's control (its marker's bytes, `controls::Controls`): it ends when the callout is gone, its marker changes, the reader shows other words, or the reader closes, and nothing is written to the note. The rows below are placed again. While a find's words match inside a closed callout, the callout opens and its matches are counted; it closes again with the bar, or at the DM's press until the bar closes. Write draws all its words, the marker as written and faint, as markup is. In a note's reader (World, Lookup, an entry's), a paragraph that is only an embed of a note (`![[Note]]`, `![[Note#Heading]]`), outside lists and quotes, draws as Sessions' Read draws one (`kit::markdown::embedded`): the words under `From` and a link to the note (`kit::Link::object`, with its card), read-only and in a reader of their own. `lookup::embed` is the one rule for every reader: the index's link resolver finds the note, and the words are the index's (a new index after a change draws them again). A note that embeds itself, one already shown around the embed, a name no note has, a name two notes share and a heading the note lacks each show a compact warning that says why. The embedded words show their own embeds down to three levels (`embed::DEPTH`); one level deeper, an embed is a link. The index keeps a note's embeds as written; any embed the reader does not show is a link. An Obsidian comment (`%% … %%`, in a line or over many blocks; one with no closing `%%` runs to the note's end), as `note_editor::comments` finds it, draws nothing in Read: no word of it, no block inside it and no part of a callout's title. Write keeps its lines and shows it as one muted mark, as an HTML comment. Each step that reads a note's words for reading (a callout's title, a session note's embeds and chunks, the plan's lines that Carry over reads) asks that one answer, found for the whole note before any split. A note link (`[[Name]]`, resolved in the link index) goes to Lookup. A relative Markdown link to a note (`[Gate](Gate.md)`, `[door](../Places/Gate%20House.md#Door)`) is a note link too: its path is read from the folder of the note it is in. A path that starts with `./` or `../` names only that place, and one that leaves the campaign's folder is a missing link; any other path that names no note there is read from the campaign's root, then as a name. A link to a block (`[[Note#^id]]`) opens the note at that block: a block id (` ^id` at the end of a paragraph or a list item, in its own plain words after its last link, code or mark) is a landing for a typed jump, as a heading is, and Read leaves the id out.
 A bold name that resolves to one entry goes to Lookup. A missing link shows its warning and goes nowhere. A
@@ -3872,6 +3875,20 @@ Timeline work.
   Then it removes the file and puts the replaced words back. It never searches the note for the link.
   Each made note has its own line until its Undo; a line whose Undo ended goes with its Dismiss or at the
   next make.
+- An image pasted (Ctrl+V of a clipboard that holds an image and no words) or files dropped on the note
+  go in as embeds, `![[name.png]]`, over the selected words, else at the caret (`NoteState::attach`).
+  Each image is saved first through the campaign's one create path (`world::attach::save`: a free name,
+  a temporary file, then a rename that never replaces a file) where Obsidian puts the vault's
+  attachments (`attachmentFolderPath` in `.obsidian/app.json`), while Splat can show an image there;
+  else beside the note. A pasted image is named as Obsidian names one, `Pasted image 20261206153000.png`;
+  a dropped file keeps its name. The image's line under the editor is a made file's, `Saved “X” in Art
+  and embedded it.`, with `Undo add “X”`, which takes back the embed and removes the file only while it
+  holds the bytes Splat wrote. A dropped file already in the campaign is embedded as it is, with no copy
+  and no line (Ctrl+Z takes it back). Splat shows PNG, JPEG and WebP: another kind, a write that
+  fails, or a place with no embed (code, a comment, the front matter) puts nothing in, and a warning
+  line under the editor says why until its Dismiss or the next image. Ctrl+Shift+V pastes words only.
+  Files held over the note show its ring; the note keeps them while they are held over it, and takes
+  them at the release, so a drop right after typing lands too (`moves::drop_files`).
 - `/` where a line or a word starts lists the commands: `Link a note` (the `/` becomes `[[`) and
   `Generate NPC` (a card with `Save to World`, `Roll again` and `Discard`; Enter saves it and links it).
   The letters typed after the `/` narrow the list (`/generate n` too); with only the `/`, Enter ends the

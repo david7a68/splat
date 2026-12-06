@@ -1118,6 +1118,21 @@ fn editing(
     if let NoteDraft::Session(session) = draft {
         editor = editor.rolls_of(session);
     }
+    // The note's file, where a pasted or dropped image is saved beside (`NoteEditor::file`).
+    let file: Option<std::rc::Rc<std::path::Path>> = match draft {
+        NoteDraft::Session(session) => root
+            .app
+            .sessions
+            .gv_note_of(session)
+            .map(|note| note.path.as_path().into()),
+        NoteDraft::World { id, .. } => root.app.lookup.index().and_then(|index| {
+            let at = index.position(id)?;
+            Some(std::path::Path::new(&index.items[at].entry.path).into())
+        }),
+    };
+    if let Some(file) = file {
+        editor = editor.file(file);
+    }
     if let (NoteDraft::World { id, .. }, Some(name)) = (draft, name) {
         editor = editor
             .document(id)
