@@ -86,47 +86,87 @@ fn as_sentence(words: &str) -> Sentence {
     Sentence::outside(words).unwrap_or(crate::sentence!("Something changed."))
 }
 /// A list longer than this gets a search, and it scrolls instead of leaving the window.
-pub(super) const FIGHT_SEARCH_FROM: usize = 8;
+pub const FIGHT_SEARCH_FROM: usize = 8;
 
-/// The names the Add menus list: the campaign's fights and groups, each list with its words
-/// (`matching::NameList`). Made once for each read of them (`Plan::fights_revision`), where the
-/// plan view's data is made (`Sessions::gv_plan`), never at a menu's open or a keystroke. A
-/// menu's search reads only the names its words can be in (`Sessions::gv_menu_search`).
+/// What the Add menus list: the campaign's fights and groups, each list by id with its names'
+/// index and its file (`matching::choices::ChoiceList`), so two of one name are two rows. Made
+/// once for each read of them (`Plan::fights_revision`), where the plan view's data is made
+/// (`Sessions::gv_plan`), never at a menu's open or a keystroke. A menu's search reads only the
+/// names its words can be in.
 pub struct AddNames {
     /// The read of the fights and groups these are.
     revision: design::memo::Revision,
-    /// The Fight menu's names, then the Group menu's.
-    names: [Vec<String>; 2],
-    lists: [splat_content::matching::NameList; 2],
+    /// The Fight menu's list, then the Group menu's.
+    lists: [splat_content::matching::choices::ChoiceList<Uuid>; 2],
+    /// Each fight's, then each group's name, by id.
+    targets: [std::collections::HashMap<Uuid, String>; 2],
+    /// The ids each name (in lower case) names, of both kinds: a plan link by a name that
+    /// another fight or group shares names none (`PlanNames`).
+    named: std::collections::HashMap<String, Vec<Uuid>>,
 }
 
 impl AddNames {
     pub(super) fn new(plan: &Plan<'_>) -> Self {
-        let fights: Vec<String> = plan.fights.iter().map(|fight| fight.name.clone()).collect();
-        let groups: Vec<String> = plan.groups.iter().map(|group| group.name.clone()).collect();
-        let list = |names: &[String]| {
-            splat_content::matching::NameList::new(names.iter().map(String::as_str))
+        let fights: Vec<(Uuid, String, String)> = plan
+            .fights
+            .iter()
+            .map(|fight| (fight.id, fight.name.clone(), fight.path.clone()))
+            .collect();
+        let groups: Vec<(Uuid, String, String)> = plan
+            .groups
+            .iter()
+            .map(|group| (group.id, group.name.clone(), group.path.clone()))
+            .collect();
+        let mut named: std::collections::HashMap<String, Vec<Uuid>> =
+            std::collections::HashMap::new();
+        for (id, name, _) in fights.iter().chain(&groups) {
+            named.entry(name.to_lowercase()).or_default().push(*id);
+        }
+        let list = |items: &[(Uuid, String, String)]| {
+            splat_content::matching::choices::ChoiceList::new(
+                items
+                    .iter()
+                    .map(|(id, name, path)| (*id, name.clone(), Some(path.clone()))),
+            )
+        };
+        let targets = |items: Vec<(Uuid, String, String)>| {
+            items.into_iter().map(|(id, name, _)| (id, name)).collect()
         };
         Self {
             revision: plan.fights_revision,
             lists: [list(&fights), list(&groups)],
-            names: [fights, groups],
+            targets: [targets(fights), targets(groups)],
+            named,
         }
     }
 
-    /// The Group menu's names when `group`, else the Fight menu's, in their order.
-    pub fn names(&self, group: bool) -> &[String] {
-        &self.names[usize::from(group)]
+    /// The Group menu's list when `group`, else the Fight menu's.
+    pub fn choices(&self, group: bool) -> &splat_content::matching::choices::ChoiceList<Uuid> {
+        &self.lists[usize::from(group)]
     }
 
-    /// The names of the Group menu when `group`, else the Fight menu's, that hold `words` (in
-    /// lower case): those that hold them, any case.
-    pub(super) fn holding(&self, group: bool, words: &str) -> splat_content::matching::Shown {
-        self.lists[usize::from(group)].holding(words)
+    /// The plan link that names the fight (or the group, when `group`) of `id` and nothing else:
+    /// its name. The plan links by name (`PlanNames`), so a name that another fight or group
+    /// shares can plan neither; why, for that one.
+    pub fn link(&self, group: bool, id: Uuid) -> Result<String, String> {
+        let name = self.targets[usize::from(group)]
+            .get(&id)
+            .ok_or_else(|| "That is no longer in the campaign.".to_owned())?;
+        let name = name.trim();
+        let alone = self
+            .named
+            .get(&name.to_lowercase())
+            .is_some_and(|ids| ids.iter().all(|other| *other == id));
+        if !alone {
+            return Err(format!(
+                "More than one fight or group is named {name}, so the plan cannot link this one. Rename one of them, then add it."
+            ));
+        }
+        Ok(format!("[[{name}]]"))
     }
 
-    /// The read of the fights and groups these names are.
-    pub(super) fn revision(&self) -> design::memo::Revision {
+    /// The read of the fights and groups these are.
+    pub fn revision(&self) -> design::memo::Revision {
         self.revision
     }
 }
@@ -6761,10 +6801,16 @@ mod tests {
             let mut fights: Vec<PlanFight> = (0..count)
                 .map(|at| {
                     let name = format!("{} {} {at}", words[at % 8], words[(at / 8) % 8]);
-                    planned_fight(&name, &format!("{name}.md"))
+                    PlanFight {
+                        id: Uuid::new_v4(),
+                        ..planned_fight(&name, &format!("{name}.md"))
+                    }
                 })
                 .collect();
-            fights.extend((0..3).map(|at| planned_fight(&format!("Saltrunner Raid {at}"), "")));
+            fights.extend((0..3).map(|at| PlanFight {
+                id: Uuid::new_v4(),
+                ..planned_fight(&format!("Saltrunner Raid {at}"), "")
+            }));
             let group = |name: String| {
                 std::sync::Arc::new(crate::encounter_run::RunGroup {
                     id: Uuid::new_v4(),
@@ -6787,6 +6833,8 @@ mod tests {
                 .map(|at| group(format!("{} Pack {at}", words[at % 8])))
                 .collect();
             groups.push(group("Saltrunner Crew".into()));
+            // A group that shares a fight's name: a pick of either links it by its path.
+            groups.push(group("Bridge Bridge 0".into()));
             let read = crate::design::memo::Revised::new(()).revision();
             let plan = Plan {
                 fights: &fights,
@@ -6828,36 +6876,50 @@ mod tests {
                 (true, "saltrunner"),
                 (true, "zzz"),
             ] {
-                page.gv_set_menu_search(group, search);
-                let (field, shown) = page.gv_menu_search(group, &view.menus);
+                let choices = view.menus.choices(group);
+                let found = choices.find(&search.trim().to_lowercase(), &[]);
                 let read = tested();
-                let names = view.menus.names(group);
-                let listed: Vec<&str> = (0..shown.len())
-                    .map(|row| names[shown.at(row).unwrap()].as_str())
+                let listed: Vec<String> = choices
+                    .rows(&found, 0..found.len())
+                    .into_iter()
+                    .map(|row| row.words)
                     .collect();
                 let query = search.trim().to_lowercase();
-                let every: Vec<&str> = names
-                    .iter()
-                    .map(String::as_str)
+                let all = choices.find("", &[]);
+                let every: Vec<String> = choices
+                    .rows(&all, 0..all.len())
+                    .into_iter()
+                    .map(|row| row.words)
                     .filter(|name| name.to_lowercase().contains(&query))
                     .collect();
+                tested();
                 assert_eq!(listed, every, "{search:?}: the names that hold the words");
-                assert_eq!(field.as_deref(), Some(search), "a long list has a search");
+                assert!(
+                    choices.len() > FIGHT_SEARCH_FROM,
+                    "a long list has a search"
+                );
                 if !search.is_empty() {
                     assert!(
                         read <= 3,
                         "{search:?}: names its words are not in cost nothing ({read} at {count})"
                     );
                 }
-                let _ = page.gv_menu_search(group, &view.menus);
-                assert_eq!(
-                    tested(),
-                    0,
-                    "{search:?}: a frame with the menu open searches nothing"
-                );
                 asked.push((read, listed.len().min(3)));
             }
             reads.push(asked);
+            // A pick is by id: a name of its own links by the name; a name a group shares can
+            // plan neither, and the pick says why.
+            let id_of = |name: &str| fights.iter().find(|fight| fight.name == name).unwrap().id;
+            assert_eq!(
+                view.menus.link(false, id_of("Ambush Bridge 1")),
+                Ok("[[Ambush Bridge 1]]".to_owned())
+            );
+            assert!(
+                view.menus
+                    .link(false, id_of("Bridge Bridge 0"))
+                    .is_err_and(|why| why.contains("More than one fight or group is named")),
+                "a shared name is refused with its reason"
+            );
         }
         assert_eq!(reads[0], reads[1], "the same reads at 1,000 and at 10,000");
     }

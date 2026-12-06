@@ -5229,7 +5229,7 @@ fn plan_fight_picker_search() {
     new_session(&mut shell, TITLE);
     wait_for_fights(&mut shell);
     shell.click("id:plan-add-fight-button");
-    assert!(shell.bounds("Plan Bridge Ambush").is_some());
+    assert!(shell.bounds("Bridge Ambush").is_some());
     assert!(
         shell.bounds("Find a fight").is_none(),
         "two fights need no search"
@@ -5244,7 +5244,7 @@ fn plan_fight_picker_search() {
     // #979: the list is one Tab stop with one active row. Down in the search makes the first
     // row active; Tab moves to the list (not to a row), End brings the last row into view, and
     // Enter chooses the active row.
-    let last = "Plan Shrine of Cinders";
+    let last = "Shrine of Cinders";
     assert!(
         shell.bounds(last).is_none(),
         "the last row is out of view at first: {:?}",
@@ -5254,7 +5254,7 @@ fn plan_fight_picker_search() {
     shell.press("tab");
     shell.press("end");
     let (list, shown) = (
-        shell.bounds("Fights").expect("the list"),
+        shell.bounds("Fights choices").expect("the list"),
         shell
             .bounds(last)
             .expect("End brings the last row into view"),
@@ -5270,21 +5270,21 @@ fn plan_fight_picker_search() {
     );
     shell.click("id:plan-add-fight-button");
     shell.type_text("fight 7");
-    assert!(shell.bounds("Plan Fight 7").is_some());
-    assert!(shell.bounds("Plan Fight 1").is_none());
-    assert!(shell.bounds("Plan Bridge Ambush").is_none());
+    assert!(shell.bounds("Fight 7").is_some());
+    assert!(shell.bounds("Fight 1").is_none());
+    assert!(shell.bounds("Bridge Ambush").is_none());
     capture(
         &mut shell,
         "session-plan__02-plan-fight-picker-search__1200x800",
     );
-    shell.click("Plan Fight 7");
+    shell.click("Fight 7");
     assert!(
         note_words(&mut shell).contains("Fight 7"),
         "the chosen fight joins the plan"
     );
     shell.click("id:plan-add-fight-button");
     assert!(
-        shell.bounds("Plan Bridge Ambush").is_some(),
+        shell.bounds("Bridge Ambush").is_some(),
         "the search emptied"
     );
     shell.press("escape");
@@ -5300,7 +5300,7 @@ fn plan_fight_picker_search() {
     shell.type_text("Birch ");
     let before = note_words(&mut shell);
     shell.click("id:plan-add-fight-button");
-    shell.click("Plan Bridge Ambush");
+    shell.click("Bridge Ambush");
     assert_ne!(note_words(&mut shell), before, "the picker wrote its line");
     shell.update(move |_, window, cx| note.focus(window, cx));
     shell.press("ctrl-z");
@@ -5317,11 +5317,11 @@ fn plan_fight_picker_search() {
     );
     shell.click("Read");
     shell.click("id:plan-add-fight-button");
-    shell.click("Plan Bridge Ambush");
+    shell.click("Bridge Ambush");
     let first = note_words(&mut shell);
     shell.click("id:plan-add-fight-button");
     shell.type_text("fight 8");
-    shell.click("Plan Fight 8");
+    shell.click("Fight 8");
     let second = note_words(&mut shell);
     assert_ne!(first, second);
     shell.click("Write");
@@ -5341,6 +5341,87 @@ fn plan_fight_picker_search() {
         first,
         "Undo of Fight 8 keeps the prior pick"
     );
+    // Two fights of one name are two rows, told apart by their folders. The plan links by name,
+    // so a pick of either is refused with its reason, and the note keeps its words.
+    shell.update(|root, _, _| {
+        let active = root.app.campaigns.active_campaign().unwrap().clone();
+        let folder = active.path.join("Encounters");
+        let words = std::fs::read_to_string(folder.join("Bridge Ambush.md")).unwrap();
+        let copy: String = words
+            .lines()
+            .map(|line| {
+                if line.starts_with("splat_id:") {
+                    format!("splat_id: {}", uuid::Uuid::new_v4())
+                } else {
+                    line.to_owned()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        std::fs::create_dir_all(folder.join("North")).unwrap();
+        std::fs::write(folder.join("North/Bridge Ambush.md"), copy).unwrap();
+        let modules = root.app.campaigns.modules().to_vec();
+        root.app.encounters.refresh_now(&active, &modules);
+    });
+    shell.settle();
+    shell.click("id:plan-add-fight-button");
+    shell.type_text("bridge ambush");
+    for name in [
+        "Bridge Ambush · Encounters",
+        "Bridge Ambush · Encounters/North",
+    ] {
+        assert!(
+            shell.bounds(name).is_some(),
+            "{name} is a row: {:?}",
+            crate::gui::kit::probe::names()
+        );
+    }
+    capture(
+        &mut shell,
+        "session-plan__03-two-fights-of-one-name__1200x800",
+    );
+    let before = note_words(&mut shell);
+    shell.press("down");
+    shell.press("enter");
+    assert_eq!(
+        note_words(&mut shell),
+        before,
+        "a shared name plans nothing"
+    );
+    assert!(
+        crate::gui::kit::probe::names()
+            .iter()
+            .any(|name| name.contains("More than one fight or group is named Bridge Ambush")),
+        "the pick says why: {:?}",
+        crate::gui::kit::probe::names()
+    );
+    // Escape gives the keyboard back to the menu's button: Enter opens it again.
+    shell.click("id:plan-add-fight-button");
+    shell.press("escape");
+    assert!(
+        shell.bounds("Find a fight").is_none(),
+        "Escape closed the menu"
+    );
+    shell.press("enter");
+    assert!(
+        shell.bounds("Find a fight").is_some(),
+        "Enter on the button opened it again"
+    );
+    // At the smallest window both menus open clear of the window's edge and the splitter.
+    let mut shell = Shell::with_size("session-plan", Seed::Groups, size(px(960.0), px(1080.0)));
+    shell.click("Session");
+    new_session(&mut shell, TITLE);
+    wait_for_fights(&mut shell);
+    shell.click("id:plan-add-fight-button");
+    capture(&mut shell, "session-plan__05-fight-menu__960x1080");
+    shell.press("escape");
+    shell.click("id:plan-add-group-button");
+    assert!(
+        shell.bounds("Groups choices").is_some(),
+        "the Group menu lists the groups: {:?}",
+        crate::gui::kit::probe::names()
+    );
+    capture(&mut shell, "session-plan__06-group-menu__960x1080");
 }
 
 /// A group assembled in the plan: New group opens the group editor

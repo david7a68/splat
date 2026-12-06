@@ -886,48 +886,16 @@ impl Sessions {
         plan.group_open && self.group_session == self.selected
     }
 
-    /// An Add menu's search, of the Group menu when `group`, else the Fight menu's: its words
-    /// while the menu lists more than `FIGHT_SEARCH_FROM` names (`None`: no search), and the
-    /// rows it lists for them (places in `names`), kept for these names and words.
-    pub fn gv_menu_search(
-        &mut self,
-        group: bool,
-        names: &super::plan::AddNames,
-    ) -> (Option<String>, splat_content::matching::Shown) {
-        let search = if group {
-            &self.group_search
-        } else {
-            &self.fight_search
+    /// The fight (or the group, when `group`) of `id`, chosen in an Add menu, joins the plan by a
+    /// link that names it and nothing else (`AddNames::link`).
+    pub fn gv_menu_choose(&mut self, group: bool, id: Uuid) {
+        let Some(names) = self.add_names_shown.clone() else {
+            return;
         };
-        let field =
-            (names.names(group).len() > super::plan::FIGHT_SEARCH_FROM).then(|| search.clone());
-        let words = search.trim().to_lowercase();
-        let kept = &mut self.menu_shown[usize::from(group)];
-        if let Some((revision, kept_words, shown)) = kept.as_ref()
-            && *revision == names.revision()
-            && *kept_words == words
-        {
-            return (field, shown.clone());
+        match names.link(group, id) {
+            Ok(link) => self.add_link_to_plan(&link),
+            Err(why) => self.say(crate::design::Tone::Warning, why, None),
         }
-        let shown = names.holding(group, &words);
-        *kept = Some((names.revision(), words, shown.clone()));
-        (field, shown)
-    }
-
-    /// The DM typed in an Add menu's search.
-    pub fn gv_set_menu_search(&mut self, group: bool, words: &str) {
-        let search = if group {
-            &mut self.group_search
-        } else {
-            &mut self.fight_search
-        };
-        words.clone_into(search);
-    }
-
-    /// A name chosen in an Add menu: it joins the plan, and the menu's search empties.
-    pub fn gv_menu_choose(&mut self, group: bool, name: &str) {
-        self.add_to_plan(name);
-        self.gv_set_menu_search(group, "");
     }
 }
 
@@ -2464,9 +2432,14 @@ impl Sessions {
                 .then_some("The timeline file must be repaired first."),
             fight_blocked: plan.blocked.map(str::to_owned),
             group_blocked: plan.group_blocked.map(str::to_owned),
-            menus: std::sync::Arc::clone(self.add_names.get_or(plan.fights_revision, || {
-                std::sync::Arc::new(super::plan::AddNames::new(plan))
-            })),
+            menus: {
+                let menus =
+                    std::sync::Arc::clone(self.add_names.get_or(plan.fights_revision, || {
+                        std::sync::Arc::new(super::plan::AddNames::new(plan))
+                    }));
+                self.add_names_shown = Some(std::sync::Arc::clone(&menus));
+                menus
+            },
             scene_field: self.scenes.field.as_ref().map(|field| field.words.clone()),
             scene_link_error: self.scenes.link_error.clone(),
             scene_focus: std::mem::take(&mut self.scenes.focus_now),

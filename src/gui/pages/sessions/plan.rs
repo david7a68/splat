@@ -602,7 +602,6 @@ pub(super) struct AddMenu {
     name: &'static str,
     new: &'static str,
     find: &'static str,
-    hint: &'static str,
 }
 
 impl AddMenu {
@@ -615,7 +614,6 @@ impl AddMenu {
         name: "Add a fight",
         new: "New encounter",
         find: "Find a fight",
-        hint: "Find a fight…",
     };
     const GROUP: Self = Self {
         group: true,
@@ -626,13 +624,11 @@ impl AddMenu {
         name: "Add a group",
         new: "New group",
         find: "Find a group",
-        hint: "Find a group…",
     };
 }
 
-/// The menu's width and its list's greatest height.
+/// The menu's width.
 const MENU_WIDTH: gpui::Pixels = gpui::px(240.0);
-const MENU_LIST_HEIGHT: gpui::Pixels = gpui::px(240.0);
 
 /// An Add menu: the new one first, in a fixed place, with its reason under it
 /// when it is blocked; a search once the campaign has more than `FIGHT_SEARCH_FROM`; then the
@@ -668,12 +664,50 @@ fn add_menu(
     } else {
         &view.fight_blocked
     };
-    let names = std::sync::Arc::clone(&view.menus);
-    let (search, shown) = root.app.sessions.gv_menu_search(group, &names);
     let at = usize::from(group);
-    if !was_open {
-        root.pages.sessions.add_menu[at].reset();
+    // The picker's search and list (`kit::picker::Hosted`), made new as the menu opens, so its
+    // words start empty. It reads the lists from its own small view (`AddView`), which this
+    // frame gives the plan view's lists; a pick is by the fight's or the group's id, and acts
+    // once the picker's own update ends.
+    if !was_open || root.pages.sessions.add_menu[at].is_none() {
+        let names = cx.new(|_| AddView { names: None });
+        let host = cx.weak_entity();
+        let picker = kit::picker::Hosted::new(
+            id(format!("{}-picker", menu.id)),
+            menu.list,
+            (AddChoices { group }, names.clone()),
+            None,
+            move |_: &mut AddView, pick, window, cx| {
+                let kit::picker::Pick::Row(chosen) = pick else {
+                    return;
+                };
+                let host = host.clone();
+                window.defer(cx, move |window, cx| {
+                    let _ = host.update(cx, |root, cx| {
+                        root.app.sessions.gv_menu_choose(group, chosen);
+                        kit::menu::close_open_popup(window, cx);
+                        cx.notify();
+                    });
+                });
+            },
+            cx,
+        );
+        root.pages.sessions.add_menu[at] = Some((names, picker));
     }
+    let Some((names, picker)) = root.pages.sessions.add_menu[at].clone() else {
+        return kit::Popover::new(menu_id, trigger, div()).into_any_element();
+    };
+    let menus = std::sync::Arc::clone(&view.menus);
+    names.update(cx, |names, cx| {
+        if names
+            .names
+            .as_ref()
+            .is_none_or(|names| names.revision() != menus.revision())
+        {
+            names.names = Some(menus);
+            cx.notify();
+        }
+    });
     let new_act = if group {
         PlanAct::NewGroup
     } else {
@@ -694,90 +728,88 @@ fn add_menu(
         content =
             content.child(kit::text(Type::Small, c.muted, note.clone()).pl(S + theme::ICON_SLOT));
     }
-    // The names that hold the search's words, as a key list: a frame makes only the rows in
-    // view, whatever the campaign's count; a press on a row and Enter on the active row choose
-    // it alike.
-    let count = shown.len();
-    let row_height = Density::Read.control();
-    let page = (f32::from(MENU_LIST_HEIGHT) / f32::from(row_height)).floor() as usize;
-    let (act_names, act_shown) = (std::sync::Arc::clone(&names), shown.clone());
-    let keys = kit::Keys::new(
-        count,
-        page,
-        move |root: &mut SplatRoot| &mut root.pages.sessions.add_menu[at],
-        move |root: &mut SplatRoot, row, window, cx| {
-            let chosen = act_shown
-                .at(row)
-                .and_then(|place| act_names.names(group).get(place).cloned());
-            if let Some(name) = chosen {
-                root.app.sessions.gv_menu_choose(group, &name);
-                kit::menu::close_open_popup(window, cx);
-                cx.notify();
-            }
-        },
-    );
-    if let Some(words) = search {
-        let field = kit::TextField::new(id(format!("{}-search", menu.id)), words)
-            .search()
-            .placeholder(menu.hint)
-            .name(menu.find)
-            .width(MENU_WIDTH)
-            .focus(open && !was_open)
-            .on_change(cx.listener(move |root, words: &str, _, cx| {
-                root.app.sessions.gv_set_menu_search(group, words);
-                root.pages.sessions.add_menu[at].reset();
-                cx.notify();
-            }));
-        content = content.child(div().py(XS).child(keys.field(field, cx)));
+    // A search once the menu lists more than a page of names; the list, rows in view only.
+    if view.menus.choices(group).len() > crate::sessions::page::FIGHT_SEARCH_FROM {
+        content = content.child(div().py(XS).w(MENU_WIDTH).child(picker.field(
+            menu.find,
+            open && !was_open,
+            cx,
+        )));
     }
-    let row_names = std::sync::Arc::clone(&names);
-    let row_keys = keys.clone();
-    let list = keys.list(
-        id(format!("{}-list", menu.id)),
-        menu.list,
-        root,
-        row_height,
-        cx.processor(
-            move |root: &mut SplatRoot, range: std::ops::Range<usize>, _, cx| {
-                let active = row_keys.active(root);
-                range
-                    .filter_map(|row| {
-                        let place = shown.at(row)?;
-                        let name = row_names.names(group).get(place)?.clone();
-                        let press = row_keys.clone();
-                        Some(
-                            kit::Row::new(
-                                id(format!("{}-name:{name}", menu.id)),
-                                format!("Plan {name}"),
-                            )
-                            .listed()
-                            .height(row_height)
-                            .selected(active == Some(row))
-                            .on_click(cx.listener(move |root, _, window, cx| {
-                                press.act(root, row, window, cx);
-                            }))
-                            // The names start under the New line's words, after its icon slot:
-                            // the row's padding is the button's, and the list's ring and the
-                            // row's gap come out of the slot.
-                            .child(
-                                div()
-                                    .w(theme::ICON_SLOT - S - theme::FOCUS_WIDTH)
-                                    .flex_none(),
-                            )
-                            .child(kit::text::one_line(
-                                Type::Body,
-                                colors().text,
-                                name,
-                            )),
-                        )
-                    })
-                    .collect()
-            },
-        ),
-        cx,
-    );
-    content = content.child(kit::rule().my(XS)).child(list);
+    if let Some(list) = picker.list(cx) {
+        content = content.child(kit::rule().my(XS)).child(list);
+    }
     kit::Popover::new(menu_id, trigger, content).into_any_element()
+}
+
+/// An Add menu's picker: the view it reads, and the picker.
+pub(in crate::gui::pages) type AddPicker = (
+    gpui::Entity<AddView>,
+    kit::picker::Hosted<AddView, AddChoices>,
+);
+
+/// The lists an Add menu's picker reads (`AddChoices`): the plan view's, as the last frame gave
+/// them.
+pub(in crate::gui::pages) struct AddView {
+    names: Option<std::sync::Arc<crate::sessions::page::gpui_facade::AddNames>>,
+}
+
+/// An Add menu's rows: the campaign's fights, or its groups (`AddNames`), each by its id; two of
+/// one name show their files.
+pub(in crate::gui::pages) struct AddChoices {
+    group: bool,
+}
+
+impl kit::PickerSource<AddView> for AddChoices {
+    type Key = uuid::Uuid;
+    type Matches = Option<splat_content::matching::choices::Found>;
+    type Revision = Option<crate::design::memo::Revision>;
+
+    fn revision(&self, view: &AddView) -> Self::Revision {
+        view.names.as_ref().map(|names| names.revision())
+    }
+
+    fn find(&self, view: &AddView, words: &str) -> Self::Matches {
+        let names = view.names.as_ref()?;
+        Some(names.choices(self.group).find(words, &[]))
+    }
+
+    fn count(&self, found: &Self::Matches) -> usize {
+        found
+            .as_ref()
+            .map_or(0, splat_content::matching::choices::Found::len)
+    }
+
+    fn rows(
+        &self,
+        view: &AddView,
+        found: &Self::Matches,
+        range: std::ops::Range<usize>,
+    ) -> Vec<kit::PickerRow<uuid::Uuid>> {
+        let (Some(names), Some(found)) = (view.names.as_ref(), found) else {
+            return Vec::new();
+        };
+        names
+            .choices(self.group)
+            .rows(found, range)
+            .into_iter()
+            .map(|row| kit::PickerRow {
+                key: row.key,
+                words: row.words.into(),
+                detail: row.detail.and_then(|detail| match detail {
+                    splat_content::matching::choices::ChoiceDetail::File(path) => {
+                        Some(kit::picker::Detail::Path(path.into()))
+                    }
+                    splat_content::matching::choices::ChoiceDetail::Place(_) => None,
+                }),
+            })
+            .collect()
+    }
+
+    fn position(&self, view: &AddView, found: &Self::Matches, key: &uuid::Uuid) -> Option<usize> {
+        let names = view.names.as_ref()?;
+        names.choices(self.group).position(found.as_ref()?, key)
+    }
 }
 
 /// A Timeline kind's icon in the plan.

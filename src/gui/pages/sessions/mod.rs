@@ -57,9 +57,9 @@ pub struct State {
     /// The plan's Add menus (Fight, Group) were open last frame: a search takes the keyboard
     /// as its menu opens.
     pub(super) add_menu_open: [bool; 2],
-    /// Each Add menu's list of names (Fight, Group): its scroll and its active row. A new
-    /// search or a new opening clears the row.
-    pub(super) add_menu: [crate::gui::kit::KeyList; 2],
+    /// Each Add menu's picker (Fight, Group): its words, scroll and active row, made new as its
+    /// menu opens.
+    pub(super) add_menu: [Option<plan::AddPicker>; 2],
     /// The session list's scroll, its active row and its keyboard (`list::render`).
     pub(super) list_keys: crate::gui::kit::KeyList,
     /// The build of the list the active row is a place in (`ListModel::made`, `list::render`).
