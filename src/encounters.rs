@@ -29,12 +29,22 @@ use std::{
 };
 use uuid::Uuid;
 
+/// Where party members come from, as both messages below say it: one literal, so their words
+/// cannot drift apart.
+macro_rules! from_saved_sheets {
+    () => {
+        "from the sheets Splat saved last."
+    };
+}
 /// Where the Add participants pane's party members come from (the GPUI editor's help).
-pub const PARTY_SOURCE: &str = "Party members come from the sheets Splat saved last.";
+pub const PARTY_SOURCE: &str = concat!("Party members come ", from_saved_sheets!());
 /// Where an encounter that this editor cannot change is repaired.
 const REPAIR_IN_ENTRIES: &str = "Repair this encounter in Campaign → Campaign entries.";
 /// An encounter whose party rows the campaign fills, which this editor and the run cannot change.
-const PARTY_FROM_CAMPAIGN: &str = "This encounter fills some rows from the campaign’s party. Edit those rows in Campaign → Campaign entries. This editor adds party members from the sheets Splat saved last.";
+const PARTY_FROM_CAMPAIGN: &str = concat!(
+    "This encounter fills some rows from the campaign’s party. Edit those rows in Campaign → Campaign entries. This editor adds party members ",
+    from_saved_sheets!()
+);
 
 /// Why an encounter cannot be saved or run, with the tone that its kind of fault takes. The tone is
 /// set where the fault is found, never read back from the words.
@@ -10426,10 +10436,6 @@ mod tests {
             assert!(!PARTY_SOURCE.contains(code), "{PARTY_SOURCE}");
             assert!(!PARTY_FROM_CAMPAIGN.contains(code), "{PARTY_FROM_CAMPAIGN}");
         }
-        assert!(PARTY_FROM_CAMPAIGN.ends_with(&format!(
-            "This editor adds party members {}",
-            PARTY_SOURCE.strip_prefix("Party members come ").unwrap()
-        )));
     }
 
     #[test]

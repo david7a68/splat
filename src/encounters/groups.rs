@@ -29,13 +29,24 @@ pub use view::{GroupFields, MemberRow};
 
 const FOLDER: &str = "Encounter Groups";
 const DEFAULT_SIDE: &str = "enemies";
+/// Belongs to's words for no encounter, which `GONE_ENCOUNTER` names too: one literal, so the
+/// repair it names is the choice Belongs to shows.
+macro_rules! any_encounter {
+    () => {
+        "Any encounter"
+    };
+}
 /// Belongs to's words for no encounter: a run of any encounter offers the group.
-pub const ANY_ENCOUNTER: &str = "Any encounter";
+pub const ANY_ENCOUNTER: &str = any_encounter!();
 const MISSING_ENCOUNTER: &str = "Deleted encounter";
 /// G122: the one message for a group whose encounter is gone, under Belongs to: the cause and
 /// the repair together. Save's check refuses with the same words, in place, so the footer does
 /// not say them again.
-const GONE_ENCOUNTER: &str = "Its encounter was deleted, so no fight offers this group. Choose another encounter, or Any encounter.";
+const GONE_ENCOUNTER: &str = concat!(
+    "Its encounter was deleted, so no fight offers this group. Choose another encounter, or ",
+    any_encounter!(),
+    "."
+);
 /// The same fault beside Save, while the line under Belongs to is not on screen: the cause and
 /// where to repair it.
 const GONE_BESIDE_SAVE: &str = "Its encounter was deleted. See Belongs to.";
@@ -3725,10 +3736,7 @@ mod tests {
         assert_eq!(error, GONE_ENCOUNTER);
         // G122: one message, under Belongs to, says the cause and the repair; the footer does
         // not say the refusal again.
-        assert!(
-            error.contains("deleted") && error.contains(ANY_ENCOUNTER),
-            "{error}"
-        );
+        assert!(error.contains("deleted"), "{error}");
         assert_eq!(
             reopened.check(&snapshot, None),
             Err(Refusal::missing(GONE_ENCOUNTER, RefusalPlace::BelongsTo))
