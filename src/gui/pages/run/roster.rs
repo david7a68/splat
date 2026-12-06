@@ -335,7 +335,7 @@ fn plan_key(run: &Run, order: &[usize], width: f32, room: f32, spare: Spare) -> 
         p.side.hash(&mut hash);
         p.present.hash(&mut hash);
         p.initiative.is_some().hash(&mut hash);
-        p.concentration.hash(&mut hash);
+        p.concentrates().hash(&mut hash);
         (p.hp(), p.max_hp).hash(&mut hash);
         p.conditions.hash(&mut hash);
         p.npc_identity().hash(&mut hash);
@@ -444,7 +444,7 @@ fn columns(run: &Run, scale: RunScale, fit: Fit, width: f32, window: &Window) ->
         ))
     };
     let longest = run.state.participants.iter().fold(0.0_f32, |longest, p| {
-        longest.max(name(&crate::encounter_run::start::shown_name(p)) + 1.0)
+        longest.max(name(&p.shown_name()) + 1.0)
     });
     let state = px(scale.mark.max(12.0));
     let state_width = [
@@ -488,7 +488,7 @@ fn row_plan(
         window,
         Type::Name,
         Some(px(scale.name)),
-        &crate::encounter_run::start::shown_name(p),
+        &p.shown_name(),
     )) > columns.name_width;
     let name_line = name_line(scale, fit);
     let name_extra = if name_wraps { scale.name * 1.25 } else { 0.0 };
@@ -588,7 +588,7 @@ fn parts(
             ..part("No initiative".into(), c.accent, Act::Initiative)
         });
     }
-    let conc = p.concentration.then(|| {
+    let conc = p.concentrates().then(|| {
         part(
             format!("{} Conc", icons::CONCENTRATING),
             c.participant.concentrating,
@@ -1133,23 +1133,24 @@ fn second_line(
 /// The name of a part's press, as its hover and the accessibility tree give it.
 fn act_name(p: &Participant, act: &Act, words: &str) -> String {
     let condition = |at: usize| p.conditions.get(at);
+    let who = p.shown_name();
     match act {
         Act::ConcSave(bonus) => match bonus {
             Some(bonus) => format!(
                 "Roll the concentration save of {} ({})",
-                p.name,
+                who,
                 crate::design::signed(*bonus)
             ),
-            None => format!("Record the concentration save of {}", p.name),
+            None => format!("Record the concentration save of {who}"),
         },
-        Act::Initiative => format!("No initiative for {}", p.name),
+        Act::Initiative => format!("No initiative for {who}"),
         Act::Rule(name) => format!("Rule: {name}"),
         Act::Effect(EffectAct::Remove, _, name) => format!("Remove {name}"),
         Act::Effect(EffectAct::Spend, at, name) => match condition(*at).and_then(Condition::time) {
             Some(Time::Uses { left: 0, .. }) => {
-                format!("No use of {name} of {} is left: open its menu", p.name)
+                format!("No use of {name} of {who} is left: open its menu")
             }
-            _ => format!("Spend one use of {name} of {}", p.name),
+            _ => format!("Spend one use of {name} of {who}"),
         },
         Act::Effect(EffectAct::Recharge, at, name) => {
             match condition(*at).and_then(Condition::time) {
@@ -1196,7 +1197,7 @@ fn row_name(p: &Participant, turn: TurnMark, sync: Option<SyncState>) -> String 
     if let Some((_, word, _)) = hp_word(p.hp(), p.max_hp) {
         parts.push(word.into());
     }
-    if p.concentration {
+    if p.concentrates() {
         parts.push("Concentrating".into());
     }
     parts.extend(
@@ -1392,7 +1393,7 @@ pub(super) fn row(
     let picture = px(columns.picture.min(layout.height - 4.0).max(16.0));
     let art = run.row_art(&root.ctx, p);
     // The name with its tag (`shown_name`), as the plan measured it.
-    let shown = crate::encounter_run::start::shown_name(p);
+    let shown = p.shown_name();
     let name = div()
         .w(px(columns.name_width))
         .flex_none()

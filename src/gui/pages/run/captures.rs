@@ -705,12 +705,12 @@ fn run_edge_states() {
     on_run(&mut shell, |run| {
         run.run_command(Command::Concentration(at, true))
     });
-    assert!(shell.read_run(|run| run.state.participants[at].concentration));
+    assert!(shell.read_run(|run| run.state.participants[at].concentrates()));
     shell.capture("run-edge-states__02-start-concentration-undo__1200x800");
     on_run(&mut shell, |run| {
         run.run_command(Command::Concentration(at, false))
     });
-    assert!(!shell.read_run(|run| run.state.participants[at].concentration));
+    assert!(!shell.read_run(|run| run.state.participants[at].concentrates()));
     shell.capture("run-edge-states__03-stop-concentration-undo__1200x800");
 
     on_run(&mut shell, |run| run.panel = Panel::Reference);

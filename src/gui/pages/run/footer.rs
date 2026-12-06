@@ -210,7 +210,10 @@ pub(super) fn close_dialog(
     let title = if cannot_save {
         "This run is not saved".to_owned()
     } else if let Some(index) = conflict {
-        format!("{} has a sync conflict", run.state.participants[index].name)
+        format!(
+            "{} has a sync conflict",
+            run.state.participants[index].shown_name()
+        )
     } else if signed_out {
         "Changes not sent to D&D Beyond".to_owned()
     } else if !stranded.is_empty() || block.is_some() {

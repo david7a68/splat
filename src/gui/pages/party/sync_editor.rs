@@ -68,6 +68,33 @@ impl Host {
     }
 }
 
+/// This character's sync result (`CombatSync::footer_messages`: the last sheet action, taken,
+/// failed or dropped by Stop sync), as its pane's footer lines: the one part for the Party
+/// sheet and the run's Correct tab. Its Dismiss goes back to this host's sync, so another
+/// character's pane never shows or ends it.
+pub(crate) fn result(
+    host: Host,
+    sync: Option<&CombatSync>,
+    scope: &kit::UndoScope,
+    cx: &mut Context<SplatRoot>,
+) -> Vec<AnyElement> {
+    let Some(sync) = sync else {
+        return Vec::new();
+    };
+    let frame = crate::design::outcome::PaneFrame::new();
+    let mut messages = crate::design::outcome::Messages::new();
+    sync.footer_messages(&frame, &mut messages);
+    kit::messages::lines(
+        host.id("result"),
+        scope,
+        messages.into_plain(),
+        kit::messages::handler(cx, move |root, press, _, cx| {
+            host.with(root, |sync| sync.footer_press(Some(press)));
+            cx.notify();
+        }),
+    )
+}
+
 /// The whole panel. `sync` is the host's sync, or `None` for a run row that has none yet.
 pub(crate) fn panel(
     host: Host,

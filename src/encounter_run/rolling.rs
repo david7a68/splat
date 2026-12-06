@@ -451,6 +451,20 @@ impl Run {
         row.filter(|row| *row < self.state.participants.len())
     }
 
+    /// The one way a spell tile marks concentration, with a roll or without (its Cast): the
+    /// caster now concentrates on `spell`, as a step of its own with a Log line and Undo. A
+    /// spell it concentrated on before ends, with the saves owed for it; the same spell again
+    /// is no step. Only in combat.
+    pub fn concentrate_on(&mut self, caster: usize, spell: &str) {
+        let Some(p) = self.state.participants.get(caster) else {
+            return;
+        };
+        let already = p.concentrates() && p.conc_spell().as_deref() == Some(spell);
+        if self.state.phase == Phase::Running && !already {
+            self.run_command(Command::Concentrate(caster, spell.to_owned()));
+        }
+    }
+
     /// Arm an action. Its rows' results from before go.
     pub fn arm(
         &mut self,
@@ -460,18 +474,16 @@ impl Run {
         mode: Mode,
         inspired: bool,
     ) {
-        // A spell that needs concentration marks its caster concentrating, as a step of its
-        // own with Undo, before the action arms (a step ends the run's older results).
-        let concentrates = occurrence.is_some_and(|occurrence| {
+        // A spell that needs concentration marks its caster concentrating on it, before the
+        // action arms (a step ends the run's older results).
+        let spell = occurrence.and_then(|occurrence| {
             self.chips(actor)
-                .iter()
-                .any(|chip| chip.spell_occurrence == Some(occurrence) && chip.concentration)
+                .into_iter()
+                .find(|chip| chip.spell_occurrence == Some(occurrence) && chip.concentration)
+                .map(|chip| crate::rolls::link_label(&chip.link).to_owned())
         });
-        if concentrates
-            && self.state.phase == Phase::Running
-            && !self.state.participants[actor].concentration
-        {
-            self.run_command(Command::Concentration(actor, true));
+        if let Some(spell) = spell {
+            self.concentrate_on(actor, &spell);
         }
         self.badges.clear();
         self.state.roll_results.clear();
@@ -507,7 +519,7 @@ impl Run {
         mode: Mode,
         inspired: bool,
     ) -> Result<(), String> {
-        let who = self.state.participants[actor].name.clone();
+        let who = self.state.participants[actor].shown_name();
         let mode = if inspired { Mode::Advantage } else { mode };
         let outcome = self.record(
             |random| rolls::make(&who, link, mode, (0, 0), None, random),
@@ -632,7 +644,7 @@ impl Run {
         if !self.has_inspiration(kept.actor) || !self.reroll_stands(&kept) {
             return Ok(());
         }
-        let who = self.state.participants[kept.actor].name.clone();
+        let who = self.state.participants[kept.actor].shown_name();
         let changes = self.changes(kept.actor);
         let (outcome, ..) = self.record(
             |random| rolls::reroll(&who, &kept.outcome, die, changes, random),
@@ -845,7 +857,7 @@ impl Run {
     pub fn row_menu_sections(&self, row: usize) -> Vec<(String, Vec<(String, RowChoice)>)> {
         let mut sections: Vec<(String, Vec<(String, RowChoice)>)> = Vec::new();
         if let Some(armed) = self.armed.as_ref().filter(|armed| armed.actor != row) {
-            let name = &self.state.participants[row].name;
+            let name = &self.state.participants[row].shown_name();
             let heading = match &armed.link {
                 RollLink::SaveDc { label, ability, .. } => {
                     format!("{name}’s {ability} save against {label}")
@@ -1145,7 +1157,7 @@ impl Run {
         mode: Mode,
         inspired: bool,
     ) -> Result<(), String> {
-        let who = self.state.participants[actor].name.clone();
+        let who = self.state.participants[actor].shown_name();
         let changes = self.changes(actor);
         let outcome = self.record(
             |random| rolls::make(&who, link, mode, changes, None, random),
@@ -1321,7 +1333,7 @@ impl Run {
             return;
         };
         let save = RollLink::d20(D20::Save, bonus, ability);
-        let name = p.name.clone();
+        let name = p.shown_name();
         match self.record(
             |random| rolls::roll(&name, &save, mode, 0, random),
             |rolled: &Rolled| vec![rolled.line()],
@@ -1356,7 +1368,7 @@ impl Run {
             return;
         };
         let save = RollLink::d20(D20::Save, bonus, "Constitution");
-        let name = self.state.participants[row].name.clone();
+        let name = self.state.participants[row].shown_name();
         match self.record(
             |random| rolls::roll(&name, &save, Mode::Normal, 0, random),
             |rolled: &Rolled| vec![rolled.line()],
@@ -1492,7 +1504,7 @@ impl Run {
             label: label.clone(),
             parts: parts.to_vec(),
         };
-        let who = self.state.participants[armed.actor].name.clone();
+        let who = self.state.participants[armed.actor].shown_name();
         let changes = self.changes(armed.actor);
         let outcome = self.record(
             |random| rolls::make(&who, &link, Mode::Normal, changes, None, random),
@@ -1597,6 +1609,23 @@ impl Run {
             .collect()
     }
 
+    /// The armed action a new concentration ends: a step that has the caster concentrate on
+    /// `spell` (`Command::Concentrate`) while another concentration spell of theirs is armed.
+    /// The step keeps it as it stood (its targets and Amount too) and retires it
+    /// (`end_cast`); Undo arms it again (`resume_cast`).
+    pub fn retired_cast(&self, command: &Command) -> Option<Cast> {
+        let Command::Concentrate(caster, spell) = command else {
+            return None;
+        };
+        let armed = self.armed.clone().filter(|armed| armed.actor == *caster)?;
+        let occurrence = armed.occurrence?;
+        let ended = self
+            .chips(*caster)
+            .into_iter()
+            .find(|chip| chip.spell_occurrence == Some(occurrence) && chip.concentration)?;
+        (rolls::link_label(&ended.link) != spell).then(|| self.cast_of(armed))
+    }
+
     /// The save as it stands, when `results` are its damage step's results. `None` for any
     /// other step.
     pub fn finished_cast(&self, results: &[(usize, String)]) -> Option<Cast> {
@@ -1607,7 +1636,12 @@ impl Run {
             .armed
             .clone()
             .filter(|armed| matches!(armed.link, RollLink::SaveDc { .. }))?;
-        Some(Cast {
+        Some(self.cast_of(armed))
+    }
+
+    /// The armed action as it stands now, for a step to keep.
+    fn cast_of(&self, armed: Armed) -> Cast {
+        Cast {
             armed,
             saves: self.saves.clone(),
             selected: self.selected,
@@ -1616,7 +1650,7 @@ impl Run {
             amount: self.amount.clone(),
             amount_typed: self.amount_typed,
             badges: self.badges.clone(),
-        })
+        }
     }
 
     /// A save's damage is applied, so the save is finished. Its tile disarms, each row shows
@@ -1795,6 +1829,31 @@ impl Run {
             .as_deref()
             .map(|index| index as &dyn crate::library::view::Links);
         crate::library::spells::ordered_actions(definition, links)
+    }
+
+    /// The spells the row's Cast marks, in its stat block's order (`spells::run_casts`).
+    pub fn run_casts(&self, row: usize) -> Vec<String> {
+        let (Some(index), Some(p)) = (self.content.as_deref(), self.state.participants.get(row))
+        else {
+            return Vec::new();
+        };
+        crate::library::spells::run_casts(&p.definition, index)
+    }
+
+    /// The Cast key: the panel's participant concentrates on its next spell that Cast marks,
+    /// after the one it concentrates on, so each press reaches the next (`run_casts`).
+    pub fn cast_next(&mut self) -> bool {
+        let row = self.panel_row();
+        let spells = self.run_casts(row);
+        let now = self.state.participants[row].conc_spell();
+        let at = now
+            .and_then(|now| spells.iter().position(|spell| spell == now))
+            .map_or(0, |at| (at + 1) % spells.len().max(1));
+        let Some(spell) = spells.get(at).cloned() else {
+            return false;
+        };
+        self.concentrate_on(row, &spell);
+        true
     }
 
     /// Ctrl+1 to Ctrl+9 arm the panel's participant's actions, in tile order.
@@ -2848,17 +2907,82 @@ mod tests {
         );
         // A spell that needs concentration marks its caster, as a step with its own Undo;
         // Thunderwave needs none.
-        let concentrating = |run: &Run| run.state.participants[row].concentration;
+        let concentrating = |run: &Run| run.state.participants[row].concentrates();
         assert!(!concentrating(&run), "Thunderwave needs no concentration");
         run.arm_by_number(7);
         assert!(concentrating(&run), "Moonbeam marks its caster");
         let name = run.state.participants[row].name.clone();
+        let on = |run: &Run| run.state.participants[row].conc_spell().map(str::to_owned);
+        assert_eq!(on(&run).as_deref(), Some("Moonbeam"));
         assert_eq!(
             run.undo_label(),
-            format!("Undo: start concentration for {name}")
+            format!("Undo: concentration on Moonbeam for {name}")
         );
+        assert!(
+            run.state
+                .log
+                .last()
+                .unwrap()
+                .ends_with("Concentrating on Moonbeam."),
+            "a Log line: {:?}",
+            run.state.log.last()
+        );
+        // The same spell again is no step.
+        let steps = run.history.len();
+        run.arm_by_number(7);
+        assert_eq!(run.history.len(), steps, "Moonbeam again is no step");
+        // A hit owes a save; a second spell (a Cast) ends Moonbeam and its save, as one step.
+        // Undo of an unrelated step after it leaves the second spell; Undo of the second
+        // spell puts back Moonbeam with its save.
+        let other = (0..run.state.participants.len())
+            .find(|r| *r != row)
+            .unwrap();
+        run.apply(Command::Damage(row, 30)).unwrap();
+        assert_eq!(run.state.participants[row].conc_saves(), [15]);
+        // Moonbeam is still armed: the Cast that ends it retires it in the same step.
+        let moonbeam = run.armed.as_ref().map(|armed| armed.occurrence);
+        assert!(moonbeam.is_some(), "Moonbeam is armed");
+        run.concentrate_on(row, "Hold Person");
+        assert!(
+            run.armed.is_none(),
+            "the spell that ended is no longer armed"
+        );
+        assert_eq!(on(&run).as_deref(), Some("Hold Person"));
+        assert!(
+            run.state.participants[row].conc_saves().is_empty(),
+            "the first spell's save ends with it"
+        );
+        assert!(
+            run.state
+                .log
+                .last()
+                .unwrap()
+                .ends_with("Concentration on Moonbeam ends. Concentrating on Hold Person."),
+            "{:?}",
+            run.state.log.last()
+        );
+        run.apply(Command::Note(other, "Unrelated".into())).unwrap();
+        run.undo();
+        assert!(run.state.participants[other].notes.is_empty());
+        run.undo();
+        assert_eq!(
+            on(&run).as_deref(),
+            Some("Moonbeam"),
+            "Undo puts back Moonbeam"
+        );
+        assert_eq!(
+            run.armed.as_ref().map(|armed| armed.occurrence),
+            moonbeam,
+            "Undo arms Moonbeam again"
+        );
+        assert_eq!(run.state.participants[row].conc_saves(), [15]);
+        run.apply(Command::Concentration(row, false)).unwrap();
+        assert_eq!(on(&run), None, "the end of concentration ends its spell");
+        run.undo();
+        run.undo();
         run.undo();
         assert!(!concentrating(&run));
+        assert_eq!(on(&run), None);
     }
 
     fn fire_breath() -> RollLink {

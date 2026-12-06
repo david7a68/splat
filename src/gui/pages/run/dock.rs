@@ -272,15 +272,15 @@ fn selected_line(run: &Run, width: gpui::Pixels, cx: &mut Context<SplatRoot>) ->
         .ty(Type::Strong)
         .text_color(c.text)
         .line_clamp(2)
-        .child(p.name.clone())
-        .with_tooltip(p.name.clone());
-    let name = kit::target(name, format!("Selected: {}", p.name));
+        .child(p.shown_name())
+        .with_tooltip(p.shown_name());
+    let name = kit::target(name, format!("Selected: {}", p.shown_name()));
     let conditions = kit::Button::quiet("run-dock-conditions", "Conditions")
         .density(Density::Read)
         .name("Conditions for this participant")
         .key(conditions_key)
         .on_click(on_run(cx, |run| run.open_conditions_tab()));
-    let concentration = p.concentration;
+    let concentration = p.concentrates();
     let conc = toggle(
         "run-dock-conc",
         "Conc",
@@ -370,7 +370,7 @@ fn effect_line(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
         .map(|field| field.words.clone())
         .unwrap_or_default();
     let focus = run.effect_fields.get(&key).is_some_and(|field| field.focus);
-    let hint = format!("Effect on {}, such as Bless 10 rounds", p.name);
+    let hint = format!("Effect on {}, such as Bless 10 rounds", p.shown_name());
     let typing = key.clone();
     let entering = key.clone();
     let escaping = key.clone();

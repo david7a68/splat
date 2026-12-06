@@ -322,7 +322,7 @@ pub(super) fn card_loot(
     }
     let holder = Holder {
         key: p.key.clone(),
-        name: p.name.clone(),
+        name: p.shown_name(),
         lines,
         open: p.hp() == Some(0),
     };

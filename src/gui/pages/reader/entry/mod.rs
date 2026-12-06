@@ -417,6 +417,25 @@ impl Keyboard {
             element
         }
     }
+
+    /// A quiet kit button with this keyboard, the one way an entry part makes a button (the
+    /// design lint's `reader-button`): the button keeps the focus handle, and the reveal and
+    /// the test name lie over it, so Tab to it scrolls it into view.
+    pub fn quiet(self, id: impl Into<gpui::ElementId>, name: &str) -> kit::Button {
+        let button = kit::Button::quiet(id, name.to_owned());
+        let over = div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .children(self.reveal);
+        let over = if self.ring {
+            kit::target(over, format!("{}{name}", kit::markdown::FOCUSED))
+        } else {
+            over
+        };
+        button.track(&self.focus).mark(over)
+    }
 }
 
 impl Out<'_> {

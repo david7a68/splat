@@ -7,6 +7,7 @@
 //! function that moves it, for a turn's start or end (`Move::Turn`) and for the DM's presses
 //! (`Move::Spend`, `Move::Recharge`, `Move::Refill`). Which turn moves it is its `Clock`.
 use crate::content::overrides::same_condition;
+use crate::content::spell_list;
 use serde::{Deserialize, Serialize};
 use splat_content::dice::Random;
 
@@ -29,6 +30,21 @@ pub struct Effect {
     pub clock: Option<Clock>,
     #[serde(flatten)]
     pub time: Time,
+    /// Where the stat block made this counter (`from_stat_block`), or None for an effect the
+    /// DM typed. See `Identity`. A run file without it reads as the DM's effect.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+}
+
+/// What makes an entry the one it is. A counter the stat block made is its place there
+/// (`spells 7.0.1`: paragraph, line, item), so two counters with one name (two list lines
+/// with Fly) are two, and words the DM types never find it: `Fly 10 rounds` is a timer of
+/// its own beside the counter, and each keeps its own Undo. Anything else is its name, so
+/// words the DM types again change it (`Condition::named`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Identity<'a> {
+    Counter { from: &'a str },
+    Named(&'a str),
 }
 
 /// Whose turn moves an effect, and at which edge of that turn: a count of rounds goes down, all
@@ -118,7 +134,9 @@ impl Effect {
         to: Move<'_>,
         random: &mut Random,
     ) -> Result<Option<Stepped>, String> {
-        let Effect { name, clock, time } = self;
+        let Effect {
+            name, clock, time, ..
+        } = self;
         let said = |line: String| Some(Stepped { line, roll: None });
         match to {
             Move::Turn { edge, whose } => {
@@ -289,10 +307,27 @@ impl Condition {
                 name: official_name(name).unwrap_or(name).to_owned(),
                 clock,
                 time,
+                from: None,
             }),
             None => Self::Label(text),
         })
     }
+    /// What makes this entry the one it is (`Identity`).
+    pub fn identity(&self) -> Identity<'_> {
+        match self {
+            Self::Effect(Effect {
+                from: Some(from), ..
+            }) => Identity::Counter { from },
+            _ => Identity::Named(self.name()),
+        }
+    }
+
+    /// Whether words the DM typed (`Condition::read`) name this entry: only an entry that is
+    /// its name (`Identity::Named`), never a counter the stat block made.
+    pub fn named(&self, words: &str) -> bool {
+        matches!(self.identity(), Identity::Named(_)) && self.same(words)
+    }
+
     /// Two entries for one condition: `poisoned` and `Poisoned` are one, and so are
     /// `Exhaustion (2)` and `Exhaustion (3)`, which differ only by level.
     pub fn same(&self, other: &str) -> bool {
@@ -454,7 +489,7 @@ pub fn press<C>(
         .participants
         .get_mut(index)
         .ok_or("Participant is missing.")?;
-    let (key, name) = (p.key.clone(), p.name.clone());
+    let (key, name) = (p.key.clone(), p.shown_name());
     let Some(Condition::Effect(effect)) = p.conditions.get_mut(at) else {
         return Err(refused().into());
     };
@@ -477,7 +512,7 @@ pub fn turn<C>(
     let whose = turn.key.clone();
     let mut lines = Vec::new();
     for p in &mut state.participants {
-        let (key, name) = (p.key.clone(), p.name.clone());
+        let (key, name) = (p.key.clone(), p.shown_name());
         for condition in &mut p.conditions {
             if let Condition::Effect(effect) = condition
                 && let Some(stepped) = effect.step(
@@ -564,9 +599,10 @@ pub fn from_stat_block(body: &str) -> Vec<Condition> {
             name: "Legendary actions".to_owned(),
             clock: start(),
             time: Time::Uses { uses, left: uses },
+            from: Some("legendary".to_owned()),
         }));
     }
-    for paragraph in body.split("\n\n") {
+    for (at, paragraph) in body.split("\n\n").enumerate() {
         let plain = paragraph
             .trim_start_matches(['>', ' ', '-', '*', '_'])
             .replace(['*', '_'], "");
@@ -578,6 +614,8 @@ pub fn from_stat_block(body: &str) -> Vec<Condition> {
         };
         let note = note.trim_end_matches(')').to_lowercase();
         let name = name.trim();
+        // The printed copy of the stat block (a quote) names the same action again: the first
+        // is the counter.
         if name.is_empty() || name.len() > 60 || found.iter().any(|c: &Condition| c.same(name)) {
             continue;
         }
@@ -608,7 +646,46 @@ pub fn from_stat_block(body: &str) -> Vec<Condition> {
             name: name.to_owned(),
             clock: time.0,
             time: time.1,
+            from: Some(format!("action {at}")),
         }));
+    }
+    // A spell list's day uses, read as the stat block's spell tiles read the list
+    // (`spell_list`): `2/Day Each: Detect Thoughts, Hold Person (level 3 version)` gives each
+    // spell its own counter, as `each` says; `1/Day: Fly, Levitate` gives the list one counter,
+    // which any of its spells spends. Each counter is its place in the list, so a spell on two
+    // lines has two. A long name stays whole; the roster shortens it where it shows.
+    for (at, paragraph) in body.split("\n\n").enumerate() {
+        let Some(lines) = spell_list::lines(paragraph.trim()) else {
+            continue;
+        };
+        for (row, line) in lines.iter().enumerate() {
+            let Some(read) = spell_list::read(line) else {
+                continue;
+            };
+            let spell_list::Allowance::PerDay { uses, each } = read.allowance else {
+                continue;
+            };
+            let names: Vec<&str> = read.items.iter().map(|item| item.name).collect();
+            let counters: Vec<(String, String)> = if each {
+                names
+                    .iter()
+                    .enumerate()
+                    .map(|(item, name)| ((*name).to_owned(), format!("spells {at}.{row}.{item}")))
+                    .collect()
+            } else if names.is_empty() {
+                Vec::new()
+            } else {
+                vec![(names.join(" or "), format!("spells {at}.{row}"))]
+            };
+            for (name, from) in counters {
+                found.push(Condition::Effect(Effect {
+                    name,
+                    clock: None,
+                    time: Time::Uses { uses, left: uses },
+                    from: Some(from),
+                }));
+            }
+        }
     }
     found
 }
@@ -765,6 +842,7 @@ mod tests {
                     at,
                 }),
                 time,
+                from: None,
             })
         };
         let rounds = |count| Time::Rounds {
@@ -933,6 +1011,16 @@ mod tests {
         let old_words = "The drake can take 2 legendary actions, choosing from the options below.";
         assert_eq!(from_stat_block(old_words), vec!["Legendary actions 2 of 2"]);
         assert!(from_stat_block("Bite. Melee Attack Roll: +5.").is_empty());
+        // A spell list's day uses: one counter per spell for `Each`, one for the list without.
+        let spells = "Spellcasting. The naga casts one of the following spells (spell save DC 14):\n\nAt Will: Mage Hand, Minor Illusion\\\n2/Day Each: Detect Thoughts, *Hold Person* (level 3 version)\\\n1/Day: Fly, Levitate";
+        assert_eq!(
+            from_stat_block(spells),
+            vec![
+                "Detect Thoughts 2 of 2",
+                "Hold Person 2 of 2",
+                "Fly or Levitate 1 of 1"
+            ]
+        );
 
         let mut random = Random::seeded(7);
         let mut step =
