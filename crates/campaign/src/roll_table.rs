@@ -394,6 +394,81 @@ fn fault_count_keeps_valid_tables_and_counts_each_invalid_table_once() {
     assert_eq!(fault_count(&fortnight.replace("1-4", "2-4")), 2);
 }
 
+/// The die sizes a table's first column alone can imply (`implied_marker`).
+const DIE_SIZES: [i64; 7] = [4, 6, 8, 10, 12, 20, 100];
+
+/// A table with no marker that rolls as it stands, and the marker it reads as: its first
+/// column's header names its dice (`d6`, `2d6`) and its rows cover them, or its first column is
+/// numbers and ranges that cover 1 to a die's size (4, 6, 8, 10, 12, 20 or 100) with no gap and
+/// no overlap. It needs two rows at least. Any other table is a plain table: Splat makes no
+/// guess. Its key comes from its second column's header (`implied_key`).
+pub fn implied_marker(rows: &[Vec<String>]) -> Option<Marker> {
+    if rows.len() < 3 {
+        return None;
+    }
+    let dice = match header_dice(rows.first()?.first()?) {
+        Some(dice) => dice,
+        None => {
+            let high = rows
+                .iter()
+                .skip(1)
+                .map(|row| Some(parse_range(row.first()?)?.1))
+                .collect::<Option<Vec<i64>>>()?
+                .into_iter()
+                .max()?;
+            if !DIE_SIZES.contains(&high) {
+                return None;
+            }
+            format!("1d{high}")
+        }
+    };
+    table_rows(&dice, rows).ok()?;
+    Some(Marker {
+        key: implied_key(rows),
+        dice,
+        per: Per::Day,
+    })
+}
+
+/// A header cell that names plain dice, `d6`, `1d6` or `2d6`, as the marker writes them.
+fn header_dice(cell: &str) -> Option<String> {
+    let cell = cell.trim().to_lowercase();
+    let (count, sides) = cell.split_once('d')?;
+    let count = if count.is_empty() {
+        1
+    } else {
+        count.parse::<u32>().ok()?
+    };
+    let sides = sides.parse::<u32>().ok()?;
+    (count > 0 && sides > 1).then(|| format!("{count}d{sides}"))
+}
+
+/// A table's key from its second column's header: its letters and digits in lower case, with
+/// `_` between words (`Gifts on the road` is `gifts_on_the_road`), or `table`.
+pub fn implied_key(rows: &[Vec<String>]) -> String {
+    let words = rows
+        .first()
+        .and_then(|row| row.get(1))
+        .map(|cell| {
+            cell.split(|c: char| !c.is_alphanumeric())
+                .filter(|word| !word.is_empty())
+                .map(str::to_lowercase)
+                .collect::<Vec<_>>()
+                .join("_")
+        })
+        .unwrap_or_default();
+    if words.is_empty() {
+        "table".to_owned()
+    } else {
+        words
+    }
+}
+
+/// The marker line that makes the table under it a roll table, as a note keeps it.
+pub fn marker_line(marker: &Marker) -> String {
+    format!("{ROLLS_MARKER}key={} dice={} -->", marker.key, marker.dice)
+}
+
 fn parse_range(cell: &str) -> Option<(i64, i64)> {
     let cell = cell.trim();
     if let Ok(value) = cell.parse() {
@@ -405,24 +480,36 @@ fn parse_range(cell: &str) -> Option<(i64, i64)> {
 
 /// The rows of a marked table, checked against what its dice can roll.
 pub fn table_rows(dice: &str, rows: &[Vec<String>]) -> Result<Vec<RollRow>, String> {
+    Ok(table_rows_at(dice, rows)?
+        .into_iter()
+        .map(|(_, row)| row)
+        .collect())
+}
+
+/// `table_rows`, each with its row in the table as written (0 is the header), in the order of
+/// their results.
+pub fn table_rows_at(dice: &str, rows: &[Vec<String>]) -> Result<Vec<(usize, RollRow)>, String> {
     let (low, high) = Dice::parse(dice)?.range();
     let mut parsed = Vec::new();
-    for row in rows.iter().skip(1) {
+    for (at, row) in rows.iter().enumerate().skip(1) {
         let first = row.first().map_or("", String::as_str);
         let Some((min, max)) = parse_range(first) else {
             return Err(format!(
                 "The first column must be a number or a range such as 2-5, not “{first}”."
             ));
         };
-        parsed.push(RollRow {
-            min,
-            max,
-            text: row[1..].join(" · "),
-        });
+        parsed.push((
+            at,
+            RollRow {
+                min,
+                max,
+                text: row[1..].join(" · "),
+            },
+        ));
     }
-    parsed.sort_by_key(|row| row.min);
+    parsed.sort_by_key(|(_, row)| row.min);
     let mut next = low;
-    for row in &parsed {
+    for (_, row) in &parsed {
         if row.min < next {
             return Err(format!(
                 "{dice} has an overlap at {}. Use each result once.",
