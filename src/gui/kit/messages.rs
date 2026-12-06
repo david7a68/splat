@@ -390,10 +390,8 @@ fn message_in<A: Clone + 'static>(
     }
     // The action band stands under the words when a file line or help comes first, or when the
     // choices have help (`actions_under`): there the Undo starts its line, and its words start
-    // at the text edge (`line_start`). After the words on their line it keeps its frame.
-    let under = line.file.is_some()
-        || !line.help.is_empty()
-        || line.choices.iter().any(|choice| choice.help.is_some());
+    // at the text edge (`line_start`). After the words on their line, the message's gap takes
+    // its hang back (`Message::action`).
     // An Undo that a file's outside change ended says why in `Small` muted words under the
     // actions, at the words' edge (its hover says it too). An Undo that waits for a draft says
     // nothing here: the save row has the draft's reason.
@@ -417,11 +415,8 @@ fn message_in<A: Clone + 'static>(
             })
         };
         // It may start a line (under the words, or wrapped there): its words start at the text
-        // edge, and beside the words the band's gap takes its hang back.
+        // edge, and beside the words the band's gap takes its hang back (`Message::action`).
         let button = undo_button(undo_id(&id), &undo.label, undo_label);
-        if !under {
-            message = message.hang(button.hang());
-        }
         message = message.action(
             Undo::with_press(scope, line.ticket_order(), button, press)
                 .blocked(undo.locked.clone()),

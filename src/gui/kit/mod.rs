@@ -80,8 +80,8 @@ pub use markdown::{Markdown, markdown};
 pub use menu::{Dropdown, LayerMenu, MenuButton, MenuItem, Popover, StatusMenu, raised};
 pub use nav::{NavItem, NavToggle};
 pub use note_editor::{
-    EditAnswer, LinkSource, Made, NewNote, NoteEditor, NoteHandle, NoteKey, NoteLink, NoteLinks,
-    NoteRead,
+    EditAnswer, LinkSource, Made, MadeFile, NewNote, NoteEditor, NoteHandle, NoteKey, NoteLink,
+    NoteLinks, NoteRead,
 };
 pub use outcome::{Message, Tone};
 pub use panes::{Columns, Pane};
@@ -167,6 +167,33 @@ pub(crate) fn covered<E: ParentElement>(element: E) -> E {
     let mut element = element;
     element.extend(std::iter::once(probe::cover().into_any_element()));
     element
+}
+
+/// A window closed: what each part kept for it (layers, rows of tabs, panes, targets, Undo keys,
+/// focus) goes. The one place for it: GPUI runs it for every close (`gui::init`).
+pub fn window_closed(id: gpui::WindowId, cx: &mut gpui::App) {
+    layer::forget(id, cx);
+    tabs::forget(id, cx);
+    pane_step::forget(id, cx);
+    find::forget(id, cx);
+    undo_key::forget(id, cx);
+    focus::forget(id, cx);
+}
+
+/// The parts that still keep something for the window `id`: for tests.
+#[cfg(test)]
+pub(crate) fn kept_for(id: gpui::WindowId, cx: &gpui::App) -> Vec<&'static str> {
+    [
+        ("layer", layer::keeps(id, cx)),
+        ("tabs", tabs::keeps(id, cx)),
+        ("pane_step", pane_step::keeps(id, cx)),
+        ("find", find::keeps(id, cx)),
+        ("undo_key", undo_key::keeps(id, cx)),
+        ("focus", focus::keeps(id, cx)),
+    ]
+    .into_iter()
+    .filter_map(|(part, keeps)| keeps.then_some(part))
+    .collect()
 }
 
 /// The harness's record of named targets and where they were last laid out.

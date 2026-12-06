@@ -19,6 +19,18 @@ use gpui::{
 use std::ops::Range;
 use std::rc::Rc;
 
+/// The key context of a key list: it takes its own arrows ([`walking`]).
+const WALKS: &str = "KeyList";
+
+/// Whether a key list has the keyboard: Up and Down are its own, so a layer around it (a popover)
+/// leaves them to it.
+pub(super) fn walking(window: &Window) -> bool {
+    window
+        .context_stack()
+        .iter()
+        .any(|context| context.contains(WALKS))
+}
+
 /// A key list's state: its scroll and its active row. The one owner of both.
 #[derive(Default)]
 pub struct KeyList {
@@ -159,6 +171,7 @@ impl KeyList {
         let keys = ElementId::NamedChild(std::sync::Arc::new(id.clone()), "keys".into());
         let list = div()
             .id(keys.clone())
+            .key_context(WALKS)
             .role(gpui::Role::ListBox)
             .aria_label(name.clone())
             .rounded(RADIUS_CONTROL)
@@ -192,6 +205,7 @@ impl KeyList {
         let keys = ElementId::NamedChild(std::sync::Arc::new(id.clone()), "keys".into());
         let list = div()
             .id(keys.clone())
+            .key_context(WALKS)
             .role(gpui::Role::ListBox)
             .aria_label(name.clone())
             .rounded(RADIUS_CONTROL)
@@ -356,6 +370,8 @@ thread_local! {
     /// The rows this thread's key lists asked about (an id, a position) or drew: a test counts
     /// the work of a key press itself.
     static VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The rows this thread's row indexes were made with (`RowIndex::new`).
+    pub static ROWS_INDEXED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Count one row of work (`VISITS`).
@@ -373,7 +389,7 @@ pub fn take_visits() -> usize {
 /// A page list's objects by row: each row's object id (`None`: a heading, no stop for the
 /// keys), and each id's row. The one way a key list finds an object's row: a page builds it once
 /// when its rows change (O(rows)), and a lookup then reads one id, however long the list.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct RowIndex {
     ids: Vec<Option<SharedString>>,
     rows: std::collections::HashMap<SharedString, usize>,
@@ -383,6 +399,8 @@ impl RowIndex {
     /// The index of rows whose objects are `ids`, in row order.
     pub fn new(ids: impl IntoIterator<Item = Option<SharedString>>) -> Self {
         let ids: Vec<Option<SharedString>> = ids.into_iter().collect();
+        #[cfg(test)]
+        ROWS_INDEXED.with(|indexed| indexed.set(indexed.get() + ids.len()));
         let rows = ids
             .iter()
             .enumerate()
@@ -405,6 +423,20 @@ impl RowIndex {
     pub fn id(&self, row: usize) -> Option<SharedString> {
         visit();
         self.ids.get(row).cloned().flatten()
+    }
+
+    /// Row `row` holds object `id` now (or none): one row's change, with no other row moved.
+    pub fn set(&mut self, row: usize, id: Option<SharedString>) {
+        let Some(held) = self.ids.get_mut(row) else {
+            return;
+        };
+        if let Some(old) = held.take() {
+            self.rows.remove(&old);
+        }
+        if let Some(id) = &id {
+            self.rows.insert(id.clone(), row);
+        }
+        *held = id;
     }
 
     /// The row of object `id` now; each id it reads counts one visit (`take_visits`).
@@ -673,12 +705,13 @@ impl<V: 'static> Keys<V> {
         view: &mut V,
         list_id: &ElementId,
         row: usize,
+        window: &Window,
         cx: &mut Context<V>,
     ) -> Option<AnyElement> {
         let rows = self.rows.clone()?;
         let open = (self.owner)(view).objects.menu.clone()?;
         let id = menu_id(list_id, &open);
-        if !super::menu::is_open(&id, cx) {
+        if !super::menu::is_open(&id, window, cx) {
             (self.owner)(view).objects.menu = None;
             return None;
         }
@@ -880,7 +913,7 @@ impl<V: 'static> Keys<V> {
                             }
                         });
                     let menu = entity
-                        .update(cx, |view, cx| keys.menu(view, &list_id, at, cx))
+                        .update(cx, |view, cx| keys.menu(view, &list_id, at, window, cx))
                         .ok()
                         .flatten();
                     frame.children(menu).into_any_element()

@@ -883,7 +883,7 @@ impl Query {
 /// What it gives is a superset of the creatures that [`Filter::matches`] or
 /// [`Query::matches_facts`] keeps: the caller tests each with that rule, so the rule stays the
 /// one answer.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct FactIndex {
     /// Each fact's different values, as the creatures have them, with the value in lower case
     /// and its creatures.
@@ -898,6 +898,7 @@ pub struct FactIndex {
 /// A value, in lower case too, and the creatures that have it, each once. A fact's list is in
 /// the order of `key` (the value in ASCII lower case, the one rule [`Facets::has`] matches by),
 /// then `value`, so a chosen value's spellings are found by a binary search.
+#[derive(Clone)]
 struct Posted {
     key: String,
     value: String,
@@ -1093,6 +1094,29 @@ impl FactIndex {
 
     /// The creatures of the filter's narrowest fact: those with one of its chosen values, or a
     /// challenge in its range. None when the filter chooses nothing.
+    /// Each fact value with its creatures, in order, and the creatures by challenge: what the
+    /// index finds, apart from how it keeps it (a value no creature has any longer is left out).
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn postings(&self) -> Vec<(String, String, Vec<u32>)> {
+        let mut found: Vec<(String, String, Vec<u32>)> = self
+            .values
+            .iter()
+            .flat_map(|(facet, list)| {
+                list.iter()
+                    .map(move |posted| (format!("{facet:?}"), posted))
+            })
+            .chain(self.tags.iter().map(|posted| ("tags".to_owned(), posted)))
+            .filter(|(_, posted)| !posted.creatures.is_empty())
+            .map(|(facet, posted)| (facet, posted.value.clone(), posted.creatures.clone()))
+            .collect();
+        found.push((
+            "challenge".to_owned(),
+            format!("{:?}", self.challenges),
+            self.by_challenge.clone(),
+        ));
+        found
+    }
+
     pub fn filter_candidates(&self, filter: &Filter) -> Option<Postings<'_>> {
         filter
             .chosen

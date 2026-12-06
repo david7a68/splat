@@ -95,7 +95,7 @@ pub(super) fn render(
     let creature = root.app.encounters.creature_view();
     let owned = root.app.encounters.owned_groups(&ctx);
     let lines = root.app.encounters.editor_footer(&active.path);
-    let choices = kit::menu::is_open(&super::filter::menu_id(), cx)
+    let choices = kit::menu::is_open(&super::filter::menu_id(), window, cx)
         .then(|| root.app.encounters.filter_choices());
     let focus_name = root.app.encounters.take_focus_name();
     let focus_search = root.app.encounters.take_focus_search();
@@ -133,6 +133,7 @@ pub(super) fn render(
                         choices.as_ref(),
                         (focus_search, !narrow),
                         (root, columns),
+                        window,
                         cx,
                     )
                     .into_any_element()
@@ -260,7 +261,7 @@ fn narrow_body(
                 .child(words.clone()),
         );
     }
-    div()
+    kit::tabs::scope(div(), "encounter-narrow-tabs")
         .flex()
         .flex_col()
         .size_full()
@@ -1276,9 +1277,8 @@ pub(super) fn add_head(
     add: &AddView,
     (unused, repairs): Offers<'_>,
     choices: Option<&super::filter::Choices>,
-    focus: bool,
-    heading: bool,
-    summary: Option<&str>,
+    (focus, heading, summary): (bool, bool, Option<&str>),
+    window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
     let c = colors();
@@ -1328,7 +1328,7 @@ pub(super) fn add_head(
     } else {
         "Find a creature or party member"
     };
-    head = head.child(search(add, choices, focus, name, cx));
+    head = head.child(search(add, choices, focus, name, window, cx));
     if !group {
         // T8: a creature that is in no package, made up here without leaving the encounter.
         head = head.child(
@@ -1429,6 +1429,7 @@ pub(super) fn search(
     choices: Option<&super::filter::Choices>,
     focus: bool,
     name: &'static str,
+    window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
     let results = add.results.clone();
@@ -1482,12 +1483,12 @@ pub(super) fn search(
             .flex_row()
             .items_start()
             .gap(S)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(super::filter::bar(&add.filter, choices, cx)),
-            )
+            .child(div().flex_1().min_w_0().child(super::filter::bar(
+                &add.filter,
+                choices,
+                window,
+                cx,
+            )))
             .child(
                 div()
                     .flex()
@@ -1507,6 +1508,7 @@ pub(super) fn add_column(
     choices: Option<&super::filter::Choices>,
     (focus, heading): (bool, bool),
     (root, columns): (&mut SplatRoot, ResultColumns),
+    window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
     add_column_with(
@@ -1515,6 +1517,7 @@ pub(super) fn add_column(
         choices,
         (focus, heading, None),
         (root, columns),
+        window,
         cx,
     )
 }
@@ -1637,17 +1640,21 @@ pub(super) fn add_column_with(
     choices: Option<&super::filter::Choices>,
     (focus, heading, summary): (bool, bool, Option<&str>),
     (root, columns): (&mut SplatRoot, ResultColumns),
+    window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
     div()
         .flex()
         .flex_col()
         .size_full()
-        .child(
-            div()
-                .flex_none()
-                .child(add_head(add, offers, choices, focus, heading, summary, cx)),
-        )
+        .child(div().flex_none().child(add_head(
+            add,
+            offers,
+            choices,
+            (focus, heading, summary),
+            window,
+            cx,
+        )))
         .child(div().flex_1().min_h_0().pt(S).child(results(
             add,
             !offers.1.is_empty() || !offers.0.is_empty(),

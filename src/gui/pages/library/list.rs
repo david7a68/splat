@@ -215,7 +215,7 @@ pub(super) fn entries_column(
     list: &ListView,
     index: &Option<Arc<ContentIndex>>,
     compact: bool,
-    _window: &mut Window,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
@@ -324,6 +324,7 @@ pub(super) fn entries_column(
                     "library-filter",
                     &library.filter(),
                     || library.filter_choices(),
+                    window,
                     cx,
                 )
                 .facts(facts)

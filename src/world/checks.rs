@@ -78,7 +78,18 @@ fn entry(index: &ContentIndex, item: &Item) -> bool {
     page(index, item) != Page::Other
 }
 
+// The World pages that the checks read on this thread (`run`), for a check that a page's frame
+// does none of this work.
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    pub static PAGES_CHECKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The checks of every World page. The content index makes them with itself, on its own thread
+/// (`ContentIndex::world_checks`).
 pub fn run(index: &ContentIndex) -> Checks {
+    #[cfg(any(test, feature = "test-support"))]
+    PAGES_CHECKED.with(|checked| checked.set(checked.get() + index.world_pages().len()));
     let mut checks = Checks::default();
     let mut wanted: BTreeMap<String, (String, usize, BTreeSet<usize>)> = BTreeMap::new();
     let mut names: BTreeMap<String, BTreeSet<usize>> = BTreeMap::new();
