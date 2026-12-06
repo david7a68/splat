@@ -543,15 +543,18 @@ pub(super) fn replacement(
                         .flex_col()
                         .flex_1()
                         .min_w_0()
-                        .child(kit::text(Type::Body, c.text, row.name.clone()))
+                        // The package follows the name, as in Add participants' results.
                         .child(
                             div()
                                 .flex()
                                 .flex_row()
-                                .ty_small_muted()
-                                .children(detail)
-                                .children(row.source.clone().map(|s| div().ml(XS).child(s))),
-                        ),
+                                .items_baseline()
+                                .child(kit::text(Type::Body, c.text, row.name.clone()))
+                                .children(row.source.clone().map(|s| {
+                                    div().ml(XS).ty_small_muted().whitespace_nowrap().child(s)
+                                })),
+                        )
+                        .child(div().flex().flex_row().ty_small_muted().children(detail)),
                 )
                 .child(
                     kit::Button::secondary(

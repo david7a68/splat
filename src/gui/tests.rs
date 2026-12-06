@@ -2684,6 +2684,56 @@ fn a_quiet_frame_makes_only_the_rows_in_view() {
         made.push(per_frame);
     }
     assert_eq!(made[0], made[1], "the work does not grow with the rows");
+    // A footer of many kept results (a clean-up of 200 notes) makes only the newest few: the
+    // older ones wait closed under `N older results`, and a quiet frame makes none of them.
+    let mut shell = Shell::new("gpui-footer-quiet", Seed::Campaign);
+    shell.update(|root, _, cx| {
+        root.pages.reader.preview = Some(Rc::new(|_, _, _| {
+            let lines = (1..=200u64)
+                .map(|ticket| {
+                    crate::design::outcome::plain::PlainLine::for_test_undo(
+                        &format!("Removed note {ticket}."),
+                        ticket,
+                        &format!("Undo remove note {ticket}"),
+                        (),
+                    )
+                })
+                .collect();
+            let scope = super::kit::UndoScope::new("footer-quiet");
+            gpui::div()
+                .flex()
+                .flex_col()
+                .children(super::kit::messages::lines(
+                    "footer-quiet",
+                    &scope,
+                    lines,
+                    |_, _, _| {},
+                ))
+                .into_any_element()
+        }));
+        cx.notify();
+    });
+    // `frame_cost` settles first: the difference of two runs is 20 frames.
+    let per_frame = |shell: &mut Shell| {
+        let count = || super::kit::messages::MADE.with(std::cell::Cell::get);
+        let before = count();
+        shell.frame_cost(10);
+        let ten = count() - before;
+        shell.frame_cost(30);
+        (count() - before - 2 * ten) / 20
+    };
+    let shows = |words: &str| !super::kit::probe::find_all(words).is_empty();
+    let closed = per_frame(&mut shell);
+    assert!(shows("Removed note 200."), "the newest result shows");
+    assert!(!shows("Removed note 1."), "the oldest waits closed");
+    assert_eq!(
+        closed,
+        super::kit::messages::KEPT_SHOWN,
+        "a quiet frame makes only the newest results"
+    );
+    shell.click("197 older results");
+    assert!(shows("Removed note 1."), "open, the oldest shows");
+    assert_eq!(per_frame(&mut shell), 200, "open, every result is made");
 }
 
 /// Each list keeps its place (`kit::list_place`) while the DM is on another page: the row they

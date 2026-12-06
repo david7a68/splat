@@ -31,9 +31,44 @@ use splat_campaign::file_batch::owned::{self, Owned};
 use std::{
     fs,
     path::{Path, PathBuf},
-    time::{Duration, Instant},
+    time::Duration,
 };
 use uuid::Uuid;
+
+/// One look at the disk (`CHECK_DISK_EVERY`): its time on the frame clock and its count. A reader
+/// that kept what a look read knows a later look by its count, also at the same time (a test
+/// holds the clock still), so two looks are equal only when they are one look.
+#[derive(Clone, Copy, Debug)]
+struct DiskLook {
+    at: f64,
+    count: u64,
+}
+
+impl DiskLook {
+    /// The look after `last`, at `now` (frame clock seconds).
+    fn after(last: Option<Self>, now: f64) -> Self {
+        Self {
+            at: now,
+            count: last.map_or(1, |last| last.count + 1),
+        }
+    }
+
+    /// This look, with the next one due at the next frame.
+    fn due(self) -> Self {
+        Self {
+            at: f64::NEG_INFINITY,
+            ..self
+        }
+    }
+}
+
+impl PartialEq for DiskLook {
+    fn eq(&self, other: &Self) -> bool {
+        self.count == other.count
+    }
+}
+
+impl Eq for DiskLook {}
 
 #[path = "carry.rs"]
 mod carry;
@@ -909,8 +944,13 @@ pub struct Sessions {
     /// for the keyboard ends it, so it never moves the DM's typing (`gv_take_caret_to_show`).
     caret_to_show: Option<(Uuid, splat_content_ui::note_editor::history::Place)>,
     note_scroll_to_top: bool,
-    last_check: Option<Instant>,
-    last_scan: Option<Instant>,
+    /// The last look at the disk (`CHECK_DISK_EVERY`).
+    last_check: Option<DiskLook>,
+    /// When the folder was last scanned (`SCAN_EVERY`), on the frame clock.
+    last_scan: Option<f64>,
+    /// The open note's file and the count of its draft's writes that the folder's read last
+    /// followed (`follow_own_write`).
+    followed_write: Option<(PathBuf, u64)>,
     /// Row 123: a count that changes when a listing of the folder (`refresh`) finds other notes
     /// (an id, a file or a label), so a plan line's owner is checked against the notes only then.
     pub(super) notes_revision: u64,
@@ -1837,18 +1877,19 @@ impl Sessions {
         {
             if draft.autosaves() {
                 #[cfg(not(any(test, feature = "test-support")))]
-                if draft.due_at(Instant::now()) {
+                if draft.due_at(std::time::Instant::now()) {
                     draft.save();
                 }
                 ctx.request_repaint_after(Duration::from_millis(500));
             }
         }
-        let now = Instant::now();
+        // The page's timers run on the frame clock, which a test holds still.
+        let now = crate::frame_clock::now();
         if self
             .last_check
-            .is_none_or(|at| now.duration_since(at) >= CHECK_DISK_EVERY)
+            .is_none_or(|look| now - look.at >= CHECK_DISK_EVERY.as_secs_f64())
         {
-            self.last_check = Some(now);
+            self.last_check = Some(DiskLook::after(self.last_check, now));
             // A saved recording's result ends with its file, also while nothing records: one
             // look at each kept path at this bounded interval, never on every frame.
             self.saved.disk_changed(|saved| saved.path.exists());
@@ -1872,9 +1913,9 @@ impl Sessions {
         // also with no input, so while one is kept the app wakes for the next disk check. Only
         // then: with nothing kept, this asks for no frame.
         if !self.saved.is_empty() {
-            let since = self
-                .last_check
-                .map_or(CHECK_DISK_EVERY, |at| now.duration_since(at));
+            let since = self.last_check.map_or(CHECK_DISK_EVERY, |look| {
+                Duration::from_secs_f64((now - look.at).clamp(0.0, CHECK_DISK_EVERY.as_secs_f64()))
+            });
             ctx.request_repaint_after(CHECK_DISK_EVERY.saturating_sub(since));
         }
         if let Some(id) = self.draft.as_mut().and_then(|draft| draft.restored.take()) {
@@ -1882,10 +1923,11 @@ impl Sessions {
             self.selected = Some(id);
             self.refresh_recordings();
         }
+        self.follow_own_write();
         // Notes can be renamed or moved in Obsidian, so the list follows the folder.
         if self
             .last_scan
-            .is_none_or(|at| now.duration_since(at) >= SCAN_EVERY)
+            .is_none_or(|at| now - at >= SCAN_EVERY.as_secs_f64())
         {
             self.last_scan = Some(now);
             self.scan_folder();
@@ -2365,6 +2407,29 @@ impl Sessions {
             crate::design::memo::Changed::Yes
         });
         self.unreadable = self.folder_read.unreadable().to_vec();
+    }
+
+    /// Splat's own save of the open note, by whichever act or timer made it: the folder's read
+    /// follows it in this frame (`read_file_again`), not at the next scan, so the list, the
+    /// links and the plans hold the saved words, and the next scan finds that file as it read it.
+    /// One count compared a frame; no read of the disk while no write was made.
+    fn follow_own_write(&mut self) {
+        let Some(draft) = &self.draft else {
+            return;
+        };
+        let writes = draft.writes();
+        if self
+            .followed_write
+            .as_ref()
+            .is_some_and(|(path, followed)| *path == draft.path && *followed == writes)
+        {
+            return;
+        }
+        let path = draft.path.clone();
+        self.followed_write = Some((path.clone(), writes));
+        if writes > 0 {
+            self.read_file_again(&path);
+        }
     }
 
     /// Read the file at `path` again now, after Splat wrote it, so its row and links follow the
@@ -5433,7 +5498,7 @@ impl Sessions {
     /// The next poll looks at the disk, as when its interval has passed: the window came back
     /// from another app, or a sync landed (`Splat::check_files`).
     pub fn check_files(&mut self) {
-        self.last_check = None;
+        self.last_check = self.last_check.map(DiskLook::due);
     }
 }
 

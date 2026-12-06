@@ -208,6 +208,9 @@ pub struct FileDraft<F: NoteFile> {
     /// The record the last write left (`Writer::Record`), while the file holds what it wrote:
     /// every other write, and every read of the file, ends it.
     record: Option<F::Record>,
+    /// How many writes this draft made: a reader of the file's folder follows the draft's
+    /// writes by it (`writes`), with no read of the disk.
+    writes: u64,
     /// An act's write not made yet (`Waiting`).
     waiting: Option<Waiting<F::Record>>,
     /// The acts whose own save failed, each with the words it left, waiting for the write that
@@ -266,6 +269,7 @@ impl<F: NoteFile> FileDraft<F> {
             file,
             disk: None,
             wrote: None,
+            writes: 0,
             record: None,
             waiting: None,
             acts_waiting: Vec::new(),
@@ -619,6 +623,7 @@ impl<F: NoteFile> FileDraft<F> {
                     None => DraftState::Saved,
                 };
                 self.wrote = Some(wrote);
+                self.writes += 1;
                 self.baseline = Some(Own(text));
                 self.disk = None;
                 self.first_edit = None;
@@ -767,6 +772,12 @@ impl<F: NoteFile> FileDraft<F> {
         self.file.note_id(&self.path, self.file_text()?)
     }
 
+    /// How many writes this draft made. A count, not the bytes: a reader of the folder that
+    /// keeps the count it followed knows, with no read, that a save wrote the file since.
+    pub fn writes(&self) -> u64 {
+        self.writes
+    }
+
     /// What the guarded writer did in the write that left the file as this draft knows it: the
     /// one source of an act's Undo (`WriteUndo::of`). `None` when the draft last read the file
     /// rather than wrote it.
@@ -821,6 +832,7 @@ impl<F: NoteFile> FileDraft<F> {
         made.root = self.root.take();
         made.state = DraftState::Saved;
         made.wrote = Some(wrote);
+        made.writes = self.writes + 1;
         #[cfg(any(test, feature = "test-support"))]
         {
             made.failing_write = self.failing_write;

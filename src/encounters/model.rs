@@ -232,7 +232,7 @@ pub(super) struct LedgerSearch {
         Option<crate::design::memo::Revision>,
         Option<SavedRunInfo>,
     )>,
-    kept: Option<(String, u64, Arc<LedgerFound>)>,
+    kept: Option<(String, u64, Revised<Arc<LedgerFound>>)>,
 }
 
 impl LedgerSearch {
@@ -281,8 +281,9 @@ impl LedgerSearch {
         self.names.sync(runs.chain(ready).chain(groups));
     }
 
-    /// The rows whose names hold `words` (in any case); every row without words.
-    fn found(&mut self, words: &str) -> Arc<LedgerFound> {
+    /// The rows whose names hold `words` (in any case); every row without words. A new search
+    /// is a new revision.
+    fn found(&mut self, words: &str) -> Revised<Arc<LedgerFound>> {
         let words = words.trim().to_lowercase();
         let revision = self.names.revision();
         if let Some((kept, at, found)) = &self.kept
@@ -291,9 +292,9 @@ impl LedgerSearch {
         {
             return found.clone();
         }
-        let found = Arc::new(LedgerFound::of(
+        let found = Revised::new(Arc::new(LedgerFound::of(
             (!words.is_empty()).then(|| self.names.holding(&words)),
-        ));
+        )));
         self.kept = Some((words, revision, found.clone()));
         found
     }
@@ -516,8 +517,9 @@ impl Encounters {
 
     /// The list's body (`ledger_body`), as data: made once for each change of what it is made
     /// from (`LedgerInputs`), and kept by this page until the next one (issue #1048). A frame
-    /// where none changed gets the kept data and walks no row.
-    pub fn ledger_data(&mut self, story: &Story<'_>) -> Arc<Body> {
+    /// where none changed gets the kept data and walks no row. Its revision names that build: a
+    /// page keys its own work on the body by it.
+    pub fn ledger_data(&mut self, story: &Story<'_>) -> Revised<Arc<Body>> {
         let now = crate::hermetic::now();
         let inputs = LedgerInputs {
             snapshot: self.snapshot.as_ref().map(|snapshot| snapshot.revision),
@@ -538,7 +540,7 @@ impl Encounters {
         if story.revision.is_none() {
             // A story with no sources (a test's fixed lists): nothing can say it is unchanged.
             let names = self.plan_kept().names;
-            return Arc::new(self.build_ledger(story, clock, &names).0);
+            return Revised::new(Arc::new(self.build_ledger(story, clock, &names).0));
         }
         self.ledger_inputs.set(Some(inputs));
         let key = self.ledger_inputs.revision();
@@ -550,7 +552,10 @@ impl Encounters {
         let names = self.plan_kept().names;
         let (body, until) = self.build_ledger(story, clock, &names);
         self.ledger_clock = crate::encounter_run::WordsClock::new(clock, until);
-        let body = self.ledger.get_or(key, || Arc::new(body)).clone();
+        let body = self
+            .ledger
+            .get_or(key, || Revised::new(Arc::new(body)))
+            .clone();
         self.sync_search(&body);
         body
     }
@@ -572,7 +577,7 @@ impl Encounters {
 
     /// The rows the list's search keeps for `words` (`LedgerSearch`): kept by the words and the
     /// index's revision, so a frame where neither changed does no search work.
-    pub fn ledger_search(&mut self, words: &str) -> Arc<LedgerFound> {
+    pub fn ledger_search(&mut self, words: &str) -> Revised<Arc<LedgerFound>> {
         self.ledger_search.found(words)
     }
 
@@ -604,7 +609,8 @@ impl Encounters {
         {
             return (Body::Empty { issues }, None);
         }
-        let told = history::Told::new(story.events, story.sessions);
+        let sessions = (story.sessions)();
+        let told = history::Told::new(story.events, &sessions);
         let mut page = history::arrange(&snapshot.templates, runs.rows(), runs.open(), &told);
         page.runs_unread = snapshot.runs_unread.as_ref();
         let mut until = Soonest::default();
@@ -1044,6 +1050,8 @@ pub struct RosterRow {
     pub key: String,
     pub index: usize,
     pub name: String,
+    /// How many of its creature the row brings to a fight (the Roster's Count).
+    pub count: u64,
     /// The row's unread roster rows above it (`Line N: …`).
     pub faults_before: Vec<String>,
     /// The second line's parts: words, colour, and whether it is the Bloodied state.
@@ -1068,9 +1076,22 @@ pub struct RosterRow {
     pub form: Option<RowForm>,
 }
 
+impl RosterRow {
+    /// The row's title: `1. Wolf`, or `1. 3 × Wolf` for a count, as a group's summary writes one.
+    pub fn title(&self) -> String {
+        if self.count > 1 {
+            format!("{}. {} × {}", self.index + 1, self.count, self.name)
+        } else {
+            format!("{}. {}", self.index + 1, self.name)
+        }
+    }
+}
+
 /// An open row's fields.
 pub struct RowForm {
     pub side: String,
+    /// How many of the creature: none for a party member, who counts once.
+    pub count: Option<u64>,
     pub sides: Vec<String>,
     pub group: String,
     /// `Starting HP` and `Temp HP`: on with a value, or off; none while D&D Beyond decides them.
@@ -1097,6 +1118,7 @@ pub struct AddView {
     pub adding_to: Option<String>,
     pub search: String,
     pub filter: Filter,
+    pub sort: ResultSort,
     pub results: Arc<Vec<ResultRow>>,
     /// No result matches as typed: the close names say so.
     pub close_names: bool,
@@ -1285,6 +1307,9 @@ impl Encounters {
         let dirty = self.encounter_dirty();
         let creature_dirty = self.creature_dirty();
         let has_run = self.has_run();
+        // An ended run closes at Start; only one that goes on blocks it (`open_fight`).
+        let open_fight = self.open_fight();
+        let run_blocks = open_fight == super::OpenFight::Going;
         let refusal = self
             .shows_validation_error()
             .then(|| self.error.clone())
@@ -1355,7 +1380,7 @@ impl Encounters {
         let start_blocked = roster_reason
             .as_deref()
             .or(empty_group.as_deref())
-            .or(has_run
+            .or(run_blocks
                 .then_some(BLOCKED_BY_RUN)
                 .or(creature_dirty.then_some(BLOCKED_BY_CREATURE))
                 .or(loading.then_some(STILL_READING))
@@ -1402,11 +1427,11 @@ impl Encounters {
             } else {
                 START_FIGHT
             },
-            start_primary: own_open || !(has_run || dirty),
+            start_primary: own_open || !(run_blocks || dirty),
             start_blocked: if own_open {
                 creature_dirty.then(|| BLOCKED_BY_CREATURE.to_owned())
             } else if unfinished.is_some() {
-                has_run
+                run_blocks
                     .then_some(BLOCKED_BY_RUN)
                     .or(creature_dirty.then_some(BLOCKED_BY_CREATURE))
                     .or(loading.then_some(STILL_READING))
@@ -1418,11 +1443,13 @@ impl Encounters {
                 "Save this encounter and go back to its open run."
             } else if unfinished.is_some() {
                 "Save this encounter and resume its unfinished run."
+            } else if open_fight == super::OpenFight::Ended {
+                super::CLOSES_ENDED_RUN
             } else {
                 "Save this encounter and start a run."
             },
             start_another: unfinished.as_ref().map(|_| start_blocked),
-            run_open: has_run && !own_open,
+            run_open: run_blocks && !own_open,
             state: (status.icon.to_owned(), status.word.to_owned(), status.color),
             discard: state
                 .discard_shown()
@@ -1654,6 +1681,7 @@ impl Encounters {
             unlinked: list.unlinked,
             query,
             filter: filter.clone(),
+            sort: self.result_sort,
         };
         let draft = self.draft.as_ref()?;
         let roster = OnRoster::Slots(&draft.setup.roster);
@@ -1694,6 +1722,7 @@ impl Encounters {
             adding_to,
             search: self.search.clone(),
             filter,
+            sort: self.result_sort,
             close_names: ranked.0.as_typed == 0 && !ranked.0.found.is_empty(),
             results: ranked.1,
         })
@@ -1708,6 +1737,7 @@ impl Encounters {
             unlinked: list.unlinked,
             query: self.search.to_lowercase(),
             filter: filter.clone(),
+            sort: self.result_sort,
         };
         let ranked = match self.search_ranked.as_ref().filter(|kept| kept.0.key == key) {
             Some(kept) => kept.clone(),
@@ -1740,6 +1770,7 @@ impl Encounters {
             adding_to: None,
             search: self.search.clone(),
             filter,
+            sort: self.result_sort,
             close_names: ranked.0.as_typed == 0 && !ranked.0.found.is_empty(),
             results: ranked.1,
         })
@@ -1748,6 +1779,11 @@ impl Encounters {
     /// The search's words.
     pub fn set_search(&mut self, words: &str) {
         self.search = words.to_owned();
+    }
+
+    /// The order of Add participants' results.
+    pub fn set_result_sort(&mut self, sort: ResultSort) {
+        self.result_sort = sort;
     }
 
     /// Whether the search asked for the keyboard (after an add); asking ends it.
@@ -1851,6 +1887,12 @@ impl DraftEdit<'_> {
             && !side.trim().is_empty()
         {
             slot.side = side.trim().to_lowercase();
+        }
+    }
+    /// How many of a row's creature come to the fight, from 1 to a group member's most.
+    pub fn count(&mut self, key: &str, count: u64) {
+        if let Some(slot) = self.slot(key) {
+            slot.count = RowCount::new(count);
         }
     }
     /// A row's initiative group; blank removes it.
@@ -1992,6 +2034,7 @@ fn roster_row(
         .or_else(|| (changed && !open && !missing).then(|| "Changed".to_owned()));
     let form = (open && !missing).then(|| RowForm {
         side: slot.side.clone(),
+        count: (!row_count::is_party(slot.side_now())).then_some(slot.count()),
         sides: sides.to_vec(),
         group: slot
             .extra
@@ -2026,6 +2069,7 @@ fn roster_row(
         key: slot.key.clone(),
         index: i,
         name,
+        count: slot.count(),
         faults_before,
         parts,
         missing: missing.then(|| {
@@ -2092,22 +2136,30 @@ fn roster_row(
 
 impl Encounters {
     /// The creature filter's choices: each fact's values among the creatures the open search
-    /// offers, with how many have each. Worked out only while the filter's menu is open.
-    pub fn filter_choices(
-        &self,
-    ) -> BTreeMap<splat::content::creature_filter::Facet, Vec<(String, usize)>> {
+    /// offers, with how many have each. Asked only while the filter's menu is open, and made
+    /// once for each read of the campaign and each search (all creatures, or a group's): a
+    /// frame where neither changed shares the kept ones.
+    pub fn filter_choices(&mut self) -> Arc<splat::content::creature_filter::Choices> {
         let Some(snapshot) = self.snapshot.as_ref() else {
-            return BTreeMap::new();
+            return Arc::default();
         };
         let unlinked = self
             .draft
             .as_ref()
             .is_none_or(|draft| draft.add_to.is_some());
-        splat::content::creature_filter::choices(
-            snapshot
-                .search_list(unlinked)
-                .creatures()
-                .filter_map(|c| c.facets.as_ref()),
-        )
+        let list = snapshot.search_list(unlinked);
+        let key = (list.revision, unlinked);
+        match &self.filter_choices {
+            Some((kept, choices)) if *kept == key => choices.clone(),
+            _ => {
+                #[cfg(any(test, feature = "test-support"))]
+                FILTER_CHOICES_MADE.with(|made| made.set(made.get() + 1));
+                let choices = Arc::new(splat::content::creature_filter::choices(
+                    list.creatures().filter_map(|c| c.facets.as_ref()),
+                ));
+                self.filter_choices = Some((key, choices.clone()));
+                choices
+            }
+        }
     }
 }

@@ -2632,6 +2632,73 @@ fn plan_add_and_undo() {
             before,
             "a quiet frame (Read: {reading}) reads no headings and walks no blocks"
         );
+        // The DM's own save, then the page's timers come due: the clock moves past the folder
+        // scan (5 s), and so past the look at the disk (1 s). The folder's read followed the save
+        // in its frame, and a read of the same bytes parses nothing, so the due frame parses no
+        // file. What a due scan ends and prepares again (Read's words, the Last time recap)
+        // costs the same at each due scan, whatever the count of sessions.
+        let due = |shell: &mut Shell| {
+            let (parsed, (read, walked)) = (crate::sessions::folder_read::files_parsed(), counts());
+            shell.advance_clock(std::time::Duration::from_secs(5));
+            shell.update(|_, _, cx| cx.notify());
+            shell.settle();
+            let (now_read, now_walked) = counts();
+            (
+                crate::sessions::folder_read::files_parsed() - parsed,
+                (now_read - read, now_walked - walked),
+            )
+        };
+        // The timers come due once, so the folder's read holds every file the test changed
+        // before (the book's own file, the plan's edit).
+        due(&mut shell);
+        let saved = format!("{}\nSaved (Read: {reading}).\n", note_words(&mut shell));
+        set_note(&mut shell, &saved);
+        shell.update(|root, _, _| root.app.sessions.flush());
+        shell.settle();
+        assert_eq!(
+            due(&mut shell).0,
+            0,
+            "the timers due after the DM's own save (Read: {reading}) parse no file"
+        );
+        // More sessions, older than tonight's: the frame that finds them parses each once, and
+        // a due scan then costs the same with 10 and with 20 of them (the recap reads one note).
+        let folder = shell
+            .read(|root| {
+                root.app
+                    .sessions
+                    .gv_selected_note()
+                    .and_then(|note| note.path.parent().map(std::path::Path::to_path_buf))
+            })
+            .expect("the session folder");
+        let older = |numbers: std::ops::Range<u128>| {
+            for number in numbers {
+                std::fs::write(
+                    folder.join(format!("Older {reading} {number}.md")),
+                    format!(
+                        "---\nsession_id: {}\nsession_number: 1\nsession_title: Older {number}\n\
+                         session_date: 2025-01-01\n---\n\n## What happened\n\nRain.\n",
+                        uuid::Uuid::from_u128(9_000 + number + if reading { 100 } else { 0 })
+                    ),
+                )
+                .unwrap();
+            }
+        };
+        let mut costs = Vec::new();
+        for numbers in [0..10, 10..20] {
+            older(numbers);
+            assert_eq!(
+                due(&mut shell).0,
+                10,
+                "the scan parses each new session once"
+            );
+            costs.push(due(&mut shell));
+        }
+        assert_eq!(
+            costs[1], costs[0],
+            "a due scan (Read: {reading}) parses no file, and prepares as much with 20 older \
+             sessions as with 10"
+        );
+        assert_eq!(costs[0].0, 0, "a due scan parses no file");
     }
 }
 

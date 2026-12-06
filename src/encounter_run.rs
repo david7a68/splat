@@ -894,20 +894,19 @@ fn roster_fault_keys(
     faults: &[crate::encounters::RosterFault],
 ) -> BTreeMap<String, usize> {
     let lines: BTreeSet<usize> = faults.iter().map(|fault| fault.line).collect();
-    let Some(table) = splat::content::layout::Document::new(&entry.body)
-        .table(splat::content::list_formats::ROSTER)
-    else {
+    let Some(owned) = splat::content::list_formats::owned_table(&entry.body, false) else {
         return BTreeMap::new();
     };
-    table
+    owned
+        .table
         .rows
         .iter()
         .filter_map(|row| {
             let first = row.first()?;
             let line = first.line + entry.body_line.saturating_sub(1);
             lines.contains(&line).then(|| {
-                let key = row
-                    .get(4)
+                let key = owned
+                    .cell(row, splat::content::list_formats::Column::Note)
                     .and_then(|note| splat::content::list_formats::machine(&note.value, "slot"))
                     // `list_formats` reads the whole file, so its slot names the file's line.
                     .unwrap_or_else(|| format!("actor_line_{line}"));
@@ -1173,6 +1172,41 @@ fn number_in_name(name: &str, base: &str) -> Option<u64> {
         .parse()
         .ok()
         .filter(|number: &u64| *number < 1 << 53)
+}
+/// New participants with their run keys: each `(one, count)` (a roster row at Start fight, a
+/// group's member as it joins) becomes `count` participants. A count of one keeps its own key;
+/// past one, each copy has `<key>_<n>` and keeps its row's key as `slot`. This is the one maker
+/// of a copy's key, in one pass against the keys already in the run (`existing`), every given
+/// key and every key it has made, so no two participants share a key: a row `guard` of two and
+/// a row `guard_1` give `guard_1_2`, `guard_2` and `guard_1`. The run numbers their names apart
+/// (`number_added`, `Run::new`).
+pub(crate) fn keyed(existing: &[Participant], rows: Vec<(Participant, u64)>) -> Vec<Participant> {
+    let mut taken: BTreeSet<String> = existing
+        .iter()
+        .map(|p| p.key.clone())
+        .chain(rows.iter().map(|(one, _)| one.key.clone()))
+        .collect();
+    let mut made = Vec::new();
+    for (one, count) in rows {
+        if count <= 1 {
+            made.push(one);
+            continue;
+        }
+        for n in 1..=count {
+            let mut key = format!("{}_{n}", one.key);
+            let mut again = 2u64;
+            while taken.contains(&key) {
+                key = format!("{}_{n}_{again}", one.key);
+                again += 1;
+            }
+            taken.insert(key.clone());
+            let mut copy = one.clone();
+            copy.slot = Some(one.key.clone());
+            copy.key = key;
+            made.push(copy);
+        }
+    }
+    made
 }
 /// Numbered names, as the run gives duplicates when it starts. Names already in the fight
 /// stay as the table knows them, so new creatures go on from the highest number.
@@ -2050,13 +2084,12 @@ impl Run {
             return Err(format!("{}: {problem}", group.name));
         }
         let instance = format!("group_{}", crate::hermetic::new_uuid().simple());
-        let mut added = Vec::new();
-        for member in &group.members {
-            for _ in 0..member.count {
-                let key = format!("{instance}_{}", added.len() + 1);
-                added.push(group_member(key, group, member, &instance)?);
-            }
+        let mut rows = Vec::new();
+        for (at, member) in group.members.iter().enumerate() {
+            let one = group_member(format!("{instance}_{}", at + 1), group, member, &instance)?;
+            rows.push((one, member.count));
         }
+        let mut added = keyed(&state.participants, rows);
         if added.is_empty() {
             return Err(format!("{} has no members.", group.name));
         }
@@ -5956,6 +5989,18 @@ impl Run {
         let p = &self.state.participants[index];
         (p.name.clone(), p.max_hp, p.present)
     }
+    /// How many participants the run holds.
+    pub fn participant_count(&self) -> usize {
+        self.state.participants.len()
+    }
+    /// Each participant's roll key when each rolls on its own (`Grouping::Individual`).
+    pub fn individual_roll_keys(&self) -> Vec<String> {
+        self.state
+            .participants
+            .iter()
+            .map(|p| Self::roll_key(p, Grouping::Individual))
+            .collect()
+    }
     pub fn keeps_party_synced(&self) -> bool {
         self.keep_party_synced
     }
@@ -6475,7 +6520,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let id = Uuid::new_v4();
         let text = format!(
-            "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: encounter\nsplat_name: Ambush\n---\n\n## Roster\n\n| Side | Creature | Name | Changes | Note |\n| --- | --- | --- | --- | --- |\n| Enemies | [[Guard]] | Scout | HP lots | Keep this row %% splat slot=slot0 %% |\n| Enemies | [[Guard]] | Captain | AC lots | Second fault %% splat slot=slot1 %% |\n"
+            "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: encounter\nsplat_name: Ambush\n---\n\n## Roster\n\n| Side | Count | Creature | Name | Changes | Note |\n| --- | --- | --- | --- | --- | --- |\n| Enemies | 1 | [[Guard]] | Scout | HP lots | Keep this row %% splat slot=slot0 %% |\n| Enemies | 1 | [[Guard]] | Captain | AC lots | Second fault %% splat slot=slot1 %% |\n"
         );
         fs::write(dir.path().join("Ambush.md"), &text).unwrap();
         let mut run = run();
@@ -12973,6 +13018,7 @@ mod tests {
         run.set_scale(Arc::new(crate::difficulty::Scale {
             budgets: Some(crate::difficulty::builtin_budgets()),
             party: heroes.iter().map(|hero| (hero.id, Some(4))).collect(),
+            stated: None,
         }));
         // 600 XP in the fight and 200 more: Low for five at level 4 (1,250). Counting the ally
         // (1,800) would make it Above High; the run's level-3 copies would make it Moderate.

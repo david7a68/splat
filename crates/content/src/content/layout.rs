@@ -118,6 +118,10 @@ pub enum FlagKind {
     /// A printed XP or PB that is not the challenge's own. The printed value is used.
     #[serde(skip)]
     PrintedValueUsed,
+    /// An encounter's Roster with the former header, without `Count`
+    /// (`list_formats::former`).
+    #[serde(skip)]
+    FormerRoster,
 }
 
 /// The value of an [`FlagKind::Unread`] flag, where a screen looks for that one value.

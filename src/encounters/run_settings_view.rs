@@ -28,6 +28,12 @@ pub struct RunForm {
     pub inspiration_unset: bool,
     /// The house rule notes, each with whether it is in play.
     pub house_rules: Vec<(Uuid, String, bool)>,
+    /// The party fights are weighed for while the campaign has none: how many, at which level.
+    pub weigh_for: Option<(u64, u64)>,
+    /// The campaign has a party, so a stated one is not used.
+    pub has_party: bool,
+    /// The most characters and the highest level a stated party can have.
+    pub weigh_most: (u64, u64),
 }
 
 /// A save row's state, and whether its form changed.
@@ -73,6 +79,9 @@ impl Encounters {
                 .iter()
                 .map(|(id, name)| (*id, name.clone(), options.in_play.contains(id)))
                 .collect(),
+            weigh_for: options.weigh_for.map(|stated| (stated.count, stated.level)),
+            has_party: !self.snapshot.as_ref()?.scale.party.is_empty(),
+            weigh_most: crate::encounter_settings::WEIGH_FOR_MOST,
         })
     }
 
@@ -130,6 +139,17 @@ impl Encounters {
                 draft.set_inspiration(file, Some(rule.id));
             }
         });
+    }
+
+    /// The party fights are weighed for while the campaign has none: on with how many at
+    /// which level, or off.
+    pub fn set_weigh_for(&mut self, stated: Option<(u64, u64)>) {
+        let (most, highest) = crate::encounter_settings::WEIGH_FOR_MOST;
+        let stated = stated.map(|(count, level)| crate::difficulty::Stated {
+            count: count.clamp(1, most),
+            level: level.clamp(1, highest),
+        });
+        self.edit_rules(|draft, file| draft.set_weigh_for(file, stated));
     }
 
     /// How many house rule notes the campaign can put in play, once its settings are read: the

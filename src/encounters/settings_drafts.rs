@@ -98,6 +98,7 @@ pub(super) struct RulesDraft {
     roster_ties: Field<bool>,
     inspiration: Field<Option<Uuid>>,
     in_play: BTreeMap<Uuid, Field<bool>>,
+    weigh_for: Field<Option<crate::difficulty::Stated>>,
 }
 
 impl RulesDraft {
@@ -107,6 +108,7 @@ impl RulesDraft {
         rules.initiative.grouping = *self.grouping.shown(&file.initiative.grouping);
         rules.initiative.roster_ties = *self.roster_ties.shown(&file.initiative.roster_ties);
         rules.inspiration_choice = *self.inspiration.shown(&file.inspiration_choice);
+        rules.weigh_for = *self.weigh_for.shown(&file.weigh_for);
         for (id, field) in &self.in_play {
             let on = *field.shown(&file.in_play.contains(id));
             if on && !rules.in_play.contains(id) {
@@ -126,6 +128,13 @@ impl RulesDraft {
     pub(super) fn set_inspiration(&mut self, file: &Rules, choice: Option<Uuid>) {
         self.inspiration.set(&file.inspiration_choice, choice);
     }
+    pub(super) fn set_weigh_for(
+        &mut self,
+        file: &Rules,
+        stated: Option<crate::difficulty::Stated>,
+    ) {
+        self.weigh_for.set(&file.weigh_for, stated);
+    }
     pub(super) fn set_in_play(&mut self, file: &Rules, id: Uuid, on: bool) {
         let field = self.in_play.entry(id).or_default();
         field.set(&file.in_play.contains(&id), on);
@@ -138,6 +147,7 @@ impl RulesDraft {
         self.grouping.conflict(&file.initiative.grouping)
             || self.roster_ties.conflict(&file.initiative.roster_ties)
             || self.inspiration.conflict(&file.inspiration_choice)
+            || self.weigh_for.conflict(&file.weigh_for)
             || self
                 .in_play
                 .iter()
@@ -147,6 +157,7 @@ impl RulesDraft {
         self.grouping.read(&file.initiative.grouping);
         self.roster_ties.read(&file.initiative.roster_ties);
         self.inspiration.read(&file.inspiration_choice);
+        self.weigh_for.read(&file.weigh_for);
         self.in_play.retain(|id, field| {
             field.read(&file.in_play.contains(id));
             !field.is_empty()
@@ -156,6 +167,7 @@ impl RulesDraft {
         self.grouping.keep_mine(&file.initiative.grouping);
         self.roster_ties.keep_mine(&file.initiative.roster_ties);
         self.inspiration.keep_mine(&file.inspiration_choice);
+        self.weigh_for.keep_mine(&file.weigh_for);
         for (id, field) in &mut self.in_play {
             field.keep_mine(&file.in_play.contains(id));
         }
@@ -164,6 +176,7 @@ impl RulesDraft {
         self.grouping.is_empty()
             && self.roster_ties.is_empty()
             && self.inspiration.is_empty()
+            && self.weigh_for.is_empty()
             && self.in_play.is_empty()
     }
 }
