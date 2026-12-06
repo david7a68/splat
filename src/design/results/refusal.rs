@@ -528,6 +528,8 @@ pub enum FailedAct {
     NotTicked { what: Thing, within: Name },
     /// A scene's tick cleared: `The scene “Talk to Hobb” was not unticked in Session 2.`
     NotUnticked { what: Thing, within: Name },
+    /// A plan row moved, or moved back: `The scene “Talk to Hobb” was not moved in Session 2.`
+    NotMoved { what: Thing, within: Name },
     /// The Undo of a removal: `The entry “Take seal” was not put back into Trackers.md.`
     NotPutBack { what: Thing, into: Name },
     /// The plan's links: `No links to Hobb were changed.`
@@ -1004,6 +1006,9 @@ impl Refusal {
                 what.phrase(),
                 place(within)
             ),
+            FailedAct::NotMoved { what, within } => {
+                crate::sentence!("The {} was not moved in {}.", what.phrase(), place(within))
+            }
             FailedAct::NotPutBack { what, into } => crate::sentence!(
                 "The {} was not put back into {}.",
                 what.phrase(),
@@ -1585,6 +1590,19 @@ mod tests {
                     Recovery::First(Step::Check(File::SessionNote)),
                 ),
                 "The scene “Talk to Hobb” was not ticked in Session 2: The Crossing. That line of \
+                 the session note changed. Check the session note first.",
+                Tone::Warning,
+            ),
+            case(
+                Refusal::new(
+                    FailedAct::NotMoved {
+                        what: Thing::new(Kind::Scene, name("Talk to Hobb")),
+                        within: session(),
+                    },
+                    Cause::LineChanged(File::SessionNote),
+                    Recovery::First(Step::Check(File::SessionNote)),
+                ),
+                "The scene “Talk to Hobb” was not moved in Session 2: The Crossing. That line of \
                  the session note changed. Check the session note first.",
                 Tone::Warning,
             ),

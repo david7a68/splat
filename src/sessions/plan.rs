@@ -68,6 +68,8 @@ pub enum FooterAct {
     Rewards(RewardsAct),
     UndoPlanLine,
     File(timeline::page::FileAct),
+    /// `Undo move` of a moved row (`Sessions::undo_plan_move`).
+    UndoMove,
 }
 
 fn pressed(act: FooterAct) -> super::SessionAct {
@@ -929,6 +931,8 @@ pub(super) struct PlanProjection {
     /// the one the rule of Continue fight lets go on (`timeline::can_continue`, which
     /// `encounter_run::continue_blocked` words: the fight played last).
     pub(super) continues: Option<usize>,
+    /// The line numbers of the plan items that can move (`plan_order::bounded_items`).
+    pub(super) movable: std::collections::HashSet<usize>,
 }
 
 /// A plan line's linked name, and what it names now: the plan's rows and the DM screen's
@@ -939,6 +943,9 @@ pub(super) struct Planned {
     /// A planned fight's link, where the note holds it (`PlanLink`): what `Remove from tonight`
     /// of this row removes. `None` for a group, which `unlink_group` removes by its name.
     pub(super) link: Option<crate::sessions::PlanLink>,
+    /// The number of its link's line in the note's words (`TaskLine::at`'s numbers), made with
+    /// the projection: where a move of the row finds its line (`plan_order`).
+    pub(super) at: Option<usize>,
     /// The day a planned fight is played on when its line came from a journey's check
     /// (`road_day`).
     pub(super) day: Option<String>,
@@ -1000,6 +1007,9 @@ impl PlanProjection {
                                 name: link.name.clone(),
                                 found,
                                 day: road_day(link, book.events(), &starts, session),
+                                at: body
+                                    .get(..link.line.start)
+                                    .map(|before| before.matches('\n').count()),
                                 link: Some(link.clone()),
                             });
                             scenes.push(Vec::new());
@@ -1017,6 +1027,7 @@ impl PlanProjection {
                 name: name.clone(),
                 found: lines.resolve(name, plan),
                 link: None,
+                at: None,
                 day: None,
             })
             .filter(|planned| planned.found != Resolved::None)
@@ -1049,7 +1060,17 @@ impl PlanProjection {
                 .iter()
                 .position(|event| event.is_in(session) && event.run == Some(last))
         });
+        // The plan items that can move: each one Splat can bound in the words (`item_span`).
+        let movable = super::plan_order::bounded_items(
+            body,
+            scenes
+                .iter()
+                .flatten()
+                .map(|&line| model.scene(line).task.at)
+                .chain(planned.iter().filter_map(|planned| planned.at)),
+        );
         Self {
+            movable,
             continues,
             scene_count: scenes.iter().map(Vec::len).sum(),
             events_here: book
@@ -3225,6 +3246,11 @@ impl Sessions {
                     }
                 }
                 FooterAct::File(act) => file_act(book, act, press.ticket),
+                FooterAct::UndoMove => {
+                    if let Some(ticket) = press.ticket {
+                        self.undo_plan_move(book, ticket);
+                    }
+                }
             },
             _ => self.gv_session_press(press, book, plan),
         }
@@ -3407,6 +3433,7 @@ impl Sessions {
         });
         self.plan_messages(frame, &mut messages, book, session, plan, planned_results);
         self.scene_messages(frame, &mut messages, shown);
+        self.moved_lines(frame, &mut messages, pressed(FooterAct::UndoMove));
         self.removed_group_message(frame, &mut messages, session);
         // Round 27 FN1, FK3, SK2: rewards results and their fault are the footer's, by fight.
         self.rewards.see(self.draft.as_ref(), session, book);

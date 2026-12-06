@@ -237,6 +237,45 @@ impl Kept for DeletedSession {
     }
 }
 
+/// One row of one session's plan: an event, by its id, or a line of the note's plan, by its
+/// words (`plan_order::RowId`). A move changes a line's number, never its words.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct OfPlanRow {
+    pub root: PathBuf,
+    pub session: Uuid,
+    pub row: super::plan_order::RowId,
+}
+
+result_scope!(OfPlanRow, root: Path);
+
+/// `Moved “<row>” up.` and `Undo move`: the record of what the move wrote (`plan_order::Wrote`).
+/// The row owns it, by its identity after the move: its next move replaces it. A later move that
+/// writes the same file ends it (`Sessions::move_plan_row`). Its Undo puts back the bytes (or the
+/// story order) from before, only while the file holds what the move wrote; else it refuses with
+/// the reason and stays.
+pub(super) struct MovedRow {
+    pub row: OfPlanRow,
+    /// The row's words, as the plan names it.
+    pub name: String,
+    pub up: bool,
+    /// The row's identity before the move, which its Undo gives back.
+    pub before: super::plan_order::RowId,
+    pub wrote: super::plan_order::Wrote,
+}
+
+impl Kept for MovedRow {
+    type Owner = OfPlanRow;
+    const ENDS: Ends = Ends {
+        owner_changed: OwnerChanged::Ends,
+        // Its Undo checks the note and the timeline at the press, and refuses with the reason.
+        disk_changed: DiskChanged::Stays,
+        press: Press::Undo,
+    };
+    fn owner(&self) -> OfPlanRow {
+        self.row.clone()
+    }
+}
+
 /// `Links now say “<title>”.` and `Undo link update`: the notes a link update wrote. The update's
 /// own state (what each note held) stays with the session page (`updated_links`); this entry is
 /// its result, and ends with it.

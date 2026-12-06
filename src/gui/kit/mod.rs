@@ -31,6 +31,7 @@ pub mod checkbox;
 pub mod comparison;
 pub mod creature_filter;
 pub mod dialog;
+pub mod drag;
 pub mod edge;
 pub mod empty;
 pub mod fact;
