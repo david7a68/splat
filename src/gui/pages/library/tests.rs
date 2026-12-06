@@ -3723,7 +3723,9 @@ fn share_to_package() {
         orders.path
     );
     assert_eq!(
-        splat::content::required_references(orders).unwrap(),
+        splat::content::required_references(orders)
+            .or_stop()
+            .unwrap(),
         vec![splat::content::Reference::Id(captain.id)]
     );
     assert_ne!(captain.id, varra_id);

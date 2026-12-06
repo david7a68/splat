@@ -488,7 +488,11 @@ impl GroupDraft {
             .map_err(|e| splat_content::file_fault::FileFault::read(path, &e).message())?;
         let mut entry = Entry::parse(path, &text)?;
         let (entries, _) = splat::content::read_directory(root)?;
-        splat::content::list_formats::resolve(&mut entry, &entries, "");
+        splat::content::list_formats::resolve(
+            &mut entry,
+            &splat::content::formats::Readable::new(&entries),
+            "",
+        );
         if entry.kind != "encounter_group" {
             return Err("Select an encounter group note.".into());
         }
@@ -1932,13 +1936,7 @@ fn members_heading(draft: &GroupDraft, snapshot: &Snapshot) -> String {
     else {
         return "XP not known".into();
     };
-    let entries: Vec<_> = snapshot
-        .catalogue
-        .entries
-        .values()
-        .map(|e| e.entry.clone())
-        .collect();
-    splat::content::list_formats::resolve(&mut entry, &entries, "");
+    splat::content::list_formats::resolve(&mut entry, snapshot.catalogue.links(), "");
     resolve_group(
         &entry,
         None,
