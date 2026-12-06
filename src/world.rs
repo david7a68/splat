@@ -1900,6 +1900,11 @@ impl Change {
         self.campaign == campaign.id && self.path == path
     }
 
+    /// The one result slot of its note (`Slot::Note`).
+    fn slot(&self) -> Slot {
+        Slot::Note(self.campaign, self.path.clone())
+    }
+
     /// Put back exactly the bytes the change replaced, through the one World Undo
     /// (`texts::Texts::undo_write`): only while the file holds exactly the bytes the change
     /// wrote, and never while the note holds unsaved words, so an Undo never takes back words
@@ -2984,13 +2989,14 @@ pub trait TrackerUi {
 }
 
 /// The reader's kinds of kept result, one each: a later one of a kind replaces the earlier
-/// (`Results::record`). A reader is one pane (World's or Lookup's), so its results are its own.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// (`Results::record`). A note's own results are one per note (`Note`, `Recovery`). A reader is
+/// one pane (World's or Lookup's), so its results are its own.
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Slot {
-    /// A value, edit-form, row or Log change.
-    Change,
-    FileRename,
-    Name,
+    /// The last action on one note (its campaign and path): a value, edit-form, row, Log or
+    /// roll-table change, a name change or a file rename. One per note, so an action on another
+    /// note leaves it (#1160); the next action on this note replaces it.
+    Note(Uuid, String),
     Identity,
     /// An edit draft that Discard let go.
     Discarded,
@@ -2999,8 +3005,6 @@ enum Slot {
     /// A recovery of a world entry's text (`recovery`): one per kind, campaign and note, so
     /// each note keeps its own Undo.
     Recovery(Recovery, Uuid, Uuid),
-    /// A change with its own Undo per campaign and note (`ReaderResult::NoteChange`).
-    NoteChange(Uuid, Uuid),
 }
 
 /// What a recovery of a world entry's text did (`Slot::Recovery`).
@@ -3025,8 +3029,9 @@ impl design::results::Owner for Slot {
 }
 
 /// A kept result of the reader, with what its Undo needs. Each shows only on its own campaign's
-/// note (`shows_on`). End events: its own Undo; a later result of its kind; the owner's ends
-/// that `Reader::end` names (another note opens, an Edit, a repair).
+/// note (`shows_on`). End events: its own Undo; the next action on its note (`Slot::Note`); a
+/// change of its file (`Reader::check_disk`); the owner's ends that `Reader::end` names (an
+/// Edit of its note, a repair). Another note opening leaves it.
 enum ReaderResult {
     Change(Change),
     FileRename(FileRename),
@@ -3044,9 +3049,6 @@ enum ReaderResult {
     TextDiscarded(texts::Discarded),
     /// `Overwrite with my draft` of a world entry's text (its campaign and note), with its Undo.
     TextOverwritten(Uuid, Uuid, Change),
-    /// A change of one note (its campaign and note) whose Undo is that note's own: a change of
-    /// another note, or another note opening, leaves it (`Add to roll tables`).
-    NoteChange(Uuid, Uuid, Change),
 }
 
 impl design::results::Kept for ReaderResult {
@@ -3060,9 +3062,8 @@ impl design::results::Kept for ReaderResult {
     };
     fn owner(&self) -> Slot {
         match self {
-            Self::Change(_) => Slot::Change,
-            Self::FileRename(_) => Slot::FileRename,
-            Self::Name(_) => Slot::Name,
+            Self::Change(change) | Self::Name(change) => change.slot(),
+            Self::FileRename(rename) => Slot::Note(rename.campaign, rename.to.clone()),
             Self::Identity(..) => Slot::Identity,
             Self::Discarded(..) => Slot::Discarded,
             Self::Reloaded(_) => Slot::Reloaded,
@@ -3071,7 +3072,6 @@ impl design::results::Kept for ReaderResult {
                 recovery(Recovery::Discard, discarded.campaign(), discarded.id())
             }
             Self::TextOverwritten(campaign, id, _) => recovery(Recovery::Overwrite, *campaign, *id),
-            Self::NoteChange(campaign, id, _) => Slot::NoteChange(*campaign, *id),
         }
     }
 }
@@ -3346,7 +3346,6 @@ impl Reader {
     /// error and pickers end here. Both the footer and the body call it first.
     fn prepare(&mut self, item: &Item) {
         if self.showing != Some(item.entry.id) {
-            self.end(Slot::Change);
             self.kept = None;
             if let Some(previous) = self.showing
                 && self.status_unsaved_now()
@@ -3640,12 +3639,10 @@ impl Reader {
                 ChangeKind::RollTable,
             )
         })();
-        // Its Undo is this note's own (`NoteChange`): a change of another note leaves it.
+        // Its Undo is this note's own (`Slot::Note`): a change of another note leaves it.
         let change = result.map_err(|error| self.error = Some(error)).ok()?;
         self.error = None;
-        self.held
-            .results
-            .record(ReaderResult::NoteChange(campaign.id, item.entry.id, change));
+        self.held.results.record(ReaderResult::Change(change));
         Some(Go::Reload(item.entry.id))
     }
 
@@ -3677,17 +3674,36 @@ impl Reader {
             .map(|unread| unread.reason.clone())
     }
 
+    /// A change of page: the notice that the form held every change ends. Each note's Undo
+    /// stays: it is that note's, until the next action on it (`Slot::Note`).
     pub fn clear_notice(&mut self) {
-        self.end(Slot::Change);
         self.kept = None;
     }
 
-    /// The change whose result the reader keeps, for the checks.
+    /// The newest change whose result the reader keeps, for the checks.
     #[cfg(test)]
     pub fn last_change(&self) -> Option<Change> {
-        match self.result(Slot::Change)? {
-            ReaderResult::Change(change) => Some(change.clone()),
-            _ => None,
+        self.held
+            .results
+            .newest_first(&())
+            .find_map(|shown| match shown.value() {
+                ReaderResult::Change(change) => Some(change.clone()),
+                _ => None,
+            })
+    }
+
+    /// The newest kept result, for the checks.
+    #[cfg(test)]
+    fn newest_result(&self) -> Option<&ReaderResult> {
+        self.held.results.newest_first(&()).next().map(|shown| shown.value())
+    }
+
+    /// End the note's change result, when it is a change (not a name change or a file rename):
+    /// an Edit of the note, or a form that saved nothing.
+    pub(super) fn end_change_of(&mut self, campaign: Uuid, path: &str) {
+        let slot = Slot::Note(campaign, path.to_owned());
+        if matches!(self.result(slot.clone()), Some(ReaderResult::Change(_))) {
+            self.end(slot);
         }
     }
 
@@ -3704,9 +3720,9 @@ impl Reader {
     /// A repair of the note at `path` ends a name change's result on it: it has nothing left
     /// to undo.
     pub fn end_name_change_on(&mut self, campaign: &Campaign, path: &str) {
-        if matches!(self.result(Slot::Name), Some(ReaderResult::Name(change)) if change.shows_on(campaign, path))
-        {
-            self.end(Slot::Name);
+        let slot = Slot::Note(campaign.id, path.to_owned());
+        if matches!(self.result(slot.clone()), Some(ReaderResult::Name(_))) {
+            self.end(slot);
         }
     }
 
@@ -3785,12 +3801,12 @@ impl Reader {
         }
         let duplicate = index.duplicate_world.contains_key(&item.entry.path);
         let path = item.entry.path.as_str();
+        // At most one result of each slot: the open note's own (`Slot::Note`) and the page's
+        // three. The other notes' results wait for their notes.
         for slot in [
-            Slot::Change,
+            Slot::Note(campaign.id, path.to_owned()),
             Slot::Reloaded,
             Slot::Discarded,
-            Slot::FileRename,
-            Slot::Name,
             Slot::Identity,
         ] {
             let Some(shown) = self.held.results.get(&slot) else {
@@ -3803,8 +3819,7 @@ impl Reader {
                 // Drawn below, one per note.
                 ReaderResult::TextDiscarded(_)
                 | ReaderResult::TextReloaded(..)
-                | ReaderResult::TextOverwritten(..)
-                | ReaderResult::NoteChange(..) => false,
+                | ReaderResult::TextOverwritten(..) => false,
                 // Its own entry's open form, while the draft still holds what Undo restores.
                 ReaderResult::Reloaded(at) => {
                     *at == id
@@ -3851,8 +3866,7 @@ impl Reader {
                     ),
                     ReaderResult::TextDiscarded(_)
                     | ReaderResult::TextReloaded(..)
-                    | ReaderResult::TextOverwritten(..)
-                    | ReaderResult::NoteChange(..) => unreachable!("drawn below, per note"),
+                    | ReaderResult::TextOverwritten(..) => unreachable!("drawn below, per note"),
                 }
             }));
         }
@@ -3864,8 +3878,7 @@ impl Reader {
                 ReaderResult::TextReloaded(owner, at) => {
                     *owner == campaign.id && *at == id && self.held.texts.reloaded(*owner, *at)
                 }
-                ReaderResult::TextOverwritten(owner, at, _)
-                | ReaderResult::NoteChange(owner, at, _) => *owner == campaign.id && *at == id,
+                ReaderResult::TextOverwritten(owner, at, _) => *owner == campaign.id && *at == id,
                 _ => false,
             };
             if !shows {
@@ -3881,11 +3894,10 @@ impl Reader {
                     )),
                     UndoStep::of(Verb::Reload, &item.entry.name).pressed_as(FooterAct::Undo),
                 ),
-                ReaderResult::TextOverwritten(_, _, change)
-                | ReaderResult::NoteChange(_, _, change) => Said::new(said(&change.word))
+                ReaderResult::TextOverwritten(_, _, change) => Said::new(said(&change.word))
                     .undo(change.undo_step(&item.entry.name).pressed_as(FooterAct::Undo))
                     .into(),
-                _ => unreachable!("a text recovery or a change of one note"),
+                _ => unreachable!("a text recovery"),
             }));
         }
         // The form closed because the note already held every change. Nothing to undo.
@@ -3925,8 +3937,7 @@ impl Reader {
             ReaderResult::Discarded(..)
             | ReaderResult::Reloaded(_)
             | ReaderResult::TextReloaded(..) => Ok(()),
-            ReaderResult::TextOverwritten(_, _, change)
-            | ReaderResult::NoteChange(_, _, change) => change.undo(&texts, campaign),
+            ReaderResult::TextOverwritten(_, _, change) => change.undo(&texts, campaign),
             // Consumed only when it can be made: the words never drop.
             ReaderResult::TextDiscarded(discarded) => texts.can_restore(discarded),
         }) {
@@ -5572,7 +5583,7 @@ mod tests {
                 .rename_note(&campaign, item, &index, "Rook")
                 .is_some()
         );
-        match reader.result(Slot::Name) {
+        match reader.newest_result() {
             Some(ReaderResult::Name(change)) => assert_eq!(
                 change.word, "Name changed to Rook. Links that use the old name were not changed.",
                 "name-rename-words"
@@ -5654,7 +5665,7 @@ mod tests {
                             .rename_note(&campaign, item, &index, "Hobb")
                             .is_some()
                     );
-                    match reader.result(Slot::Name) {
+                    match reader.newest_result() {
                         Some(ReaderResult::Name(change)) => Some(change.clone()),
                         _ => None,
                     }
@@ -6515,8 +6526,7 @@ mod tests {
         let load = |campaign: &Campaign| {
             std::sync::Arc::new(ContentIndex::load(&[], Some(campaign)).unwrap())
         };
-        let stands =
-            |reader: &Reader| matches!(reader.result(Slot::Change), Some(ReaderResult::Change(_)));
+        let stands = |reader: &Reader| reader.last_change().is_some();
         // Each frame of the reader checks the disk (`check_disk`, the GPUI pane's call).
         let mut reader = Reader::default();
         let mut index = load(&campaign);

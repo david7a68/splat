@@ -2101,12 +2101,12 @@ view is open, one row above that view names it, `<name> ✎ Unsaved NPC · Show`
 shared draft status (the draft icon and the unsaved colour, as the rail shows it), then `Show`; the name reads as the
 row's sentence, `Unsaved NPC: <name>`. The view stays usable. Show, Generate NPC
 and Lookup's link open its card again; Reroll all on the card replaces it, and the card then offers a quiet
-`Undo reroll all` (`panes::undo_reroll_button`, on each card: World's, Lookup's, the `/` menu's), which brings back
+`Undo reroll all` (`kit::npc_card::undo_reroll_button`, on each card: World's, Lookup's, the note editor's `/` card), which brings back
 the NPC from before. The card owns it (`npc_generator::RerollUndo`): the next roll or change of the card and the
 card's close end it. Each part of the card (the name, in a field
 the DM can change, and each attribute) has its own quiet `Reroll` (`Reroll name`, `Reroll look`, …) at the line's end,
 which rolls that part again from its table and keeps the others (`npc_generator::Move`, the one change of a generated
-NPC). World's card, Lookup's and a session note's `/` menu draw the parts with one function (`panes::npc_parts`). Discard says `<name> draft discarded.` with
+NPC). World's card, Lookup's and the note editor's `/` card draw the parts with one function (`kit::npc_card::npc_parts`). Discard says `<name> draft discarded.` with
 `Undo discard of <name>`, which brings back the same NPC until another view opens. Closing the app or changing the campaign
 asks about the NPC as it does for other drafts. The rail shows `Unsaved NPC` with the draft icon while the NPC is held;
 it is a link that opens the NPC's card on World from any page. An NPC that Lookup holds (generated there, not saved) is
@@ -2115,7 +2115,9 @@ named in the rail the same way, also while Lookup is closed; its link opens Look
 
 Every World result with an Undo (a value, name, edit, identity or file change, and a discarded edit draft) and every
 edit form with its `Undo reload` belong to the campaign that made them: Lookup keeps its reader across a campaign change, and the result shows, and its Undo acts,
-only in that campaign. Every World and Lookup result, and the error of the last action, sits in one place: the pane's message footer (Widgets,
+only in that campaign. A note's result is that note's own (one per note): an action on another note, opening another note or
+another page leaves it, and the next action on the note, a change of its file or the end of the session ends it. The footer shows the
+open note's result only, so it holds at most one per note, besides an identity repair's and a draft let go. Every World and Lookup result, and the error of the last action, sits in one place: the pane's message footer (Widgets,
 Message footer), pinned below the reader, so the title, the file line, the value rows, `Add to fight` and the prose
 never move when a result comes or goes (round 26). That holds for `<file> is now a separate note.`, `Note repaired.`,
 `<name> draft discarded.`, the edit form's save result (`Changes saved.` with `Undo changes`, or `Your changes are

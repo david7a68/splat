@@ -543,7 +543,7 @@ impl Reader {
             Ok(draft) => {
                 self.edits.insert(item.entry.id, draft);
                 self.end(super::Slot::Discarded);
-                self.end(super::Slot::Change);
+                self.end_change_of(campaign.id, &item.entry.path);
                 self.kept = None;
                 self.picker = None;
                 self.error = None;
@@ -1033,7 +1033,7 @@ impl Reader {
             Ok(Saved::Unchanged(disk)) => {
                 self.picker = None;
                 self.form_focused = false;
-                self.end(super::Slot::Change);
+                self.end_change_of(campaign.id, &draft.path);
                 // A refused group change is not in the note. The note's own warning says why.
                 self.kept = (!draft.groups_refused).then(|| (draft.path.clone(), disk));
                 return Some(Go::Reload(id));

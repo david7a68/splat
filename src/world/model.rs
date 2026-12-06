@@ -198,20 +198,18 @@ impl Reader {
         };
         #[cfg(not(any(test, feature = "test-support")))]
         let read = fs::read_to_string::<std::path::PathBuf>;
-        if let Some(ReaderResult::Change(change)) = self.result(Slot::Change)
-            && campaign.is_none_or(|campaign| {
-                read(campaign.path.join(&change.path)).ok().as_deref() != Some(change.after())
-            })
-        {
-            self.end(Slot::Change);
-        }
-        // A linking file that holds other bytes leaves the file rename's Undo for good.
-        // Every other result stays as it was.
-        self.held.results.disk_changed(|result| {
-            if let ReaderResult::FileRename(rename) = result {
+        // A change of a note's file ends that note's change result (one read per note the DM
+        // changed this session, at a new load only). A linking file that holds other bytes
+        // leaves the file rename's Undo for good. Every other result stays as it was.
+        self.held.results.disk_changed(|result| match result {
+            ReaderResult::Change(change) => campaign.is_some_and(|campaign| {
+                read(campaign.path.join(&change.path)).ok().as_deref() == Some(change.after())
+            }),
+            ReaderResult::FileRename(rename) => {
                 rename.links_read_again();
+                true
             }
-            true
+            _ => true,
         });
         if self.kept.as_ref().is_some_and(|(path, text)| {
             campaign

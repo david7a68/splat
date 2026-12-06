@@ -542,6 +542,13 @@ fn world_places_change_and_undo() {
         "# Visitors\n\nRook Ambry guards [[Ashfall Keep]].\n",
     )
     .unwrap();
+    let vell = entry(
+        &mut shell,
+        "NPCs/Vell Orrin.md",
+        "Vell Orrin",
+        "npc",
+        "  in: '[[The Keep]]'\n",
+    );
     reload(&mut shell, Some(rook));
     shell.update(|root, _, _| root.app.world_page.press_note(rook));
     shell.capture("world-places__01-npc-place__1200x800");
@@ -572,11 +579,48 @@ fn world_places_change_and_undo() {
     );
     reload(&mut shell, None);
     shell.capture("world-places__02-npc-stat-block-changed__1200x800");
+    // An unrelated change of another note leaves Rook's Undo (#1160): each note keeps the
+    // result of its own last action, also when another note opens.
+    shell.update(|root, _, _| root.app.world_page.press_note(vell));
+    shell.settle();
+    assert!(
+        shell.bounds("Undo change to Stat block").is_none(),
+        "Rook's Undo shows on Rook only"
+    );
+    let vell_path = root(&mut shell).join("NPCs/Vell Orrin.md");
+    shell.click("Change Stat block");
+    shell.type_text("Guard");
+    shell.click("Guard");
+    reload(&mut shell, None);
+    let vell_changed = std::fs::read(&vell_path).unwrap();
+    assert!(String::from_utf8_lossy(&vell_changed).contains("splat_stat_block:"));
+    shell.update(|root, _, _| root.app.world_page.press_note(rook));
+    shell.settle();
+    assert!(
+        shell.bounds("Guard").is_some(),
+        "Rook's stat block shows before the Undo"
+    );
     shell.click("Undo change to Stat block");
+    reload(&mut shell, None);
     assert_eq!(
         std::fs::read(&path).unwrap(),
         original,
         "Undo restores the bytes"
+    );
+    assert!(
+        shell.bounds("Guard").is_none(),
+        "Rook's stat block goes from the screen with its Undo"
+    );
+    assert_eq!(
+        std::fs::read(&vell_path).unwrap(),
+        vell_changed,
+        "the other note's change stays"
+    );
+    shell.update(|root, _, _| root.app.world_page.press_note(vell));
+    shell.settle();
+    assert!(
+        shell.bounds("Undo change to Stat block").is_some(),
+        "the other note keeps its own Undo"
     );
 }
 
