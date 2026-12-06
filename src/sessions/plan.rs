@@ -6807,7 +6807,17 @@ mod tests {
                 party: &[],
                 tables: &[],
             };
+            // Issue #1152: as many Timeline events, all of another session, and three of the
+            // plan's own: the plan reads its session's events from the book's index by session.
             let mut book = Book::default();
+            let other = Some(Uuid::new_v4());
+            book.events_mut().extend((0..count).map(|at| {
+                crate::timeline::Event::new(format!("t-{at}"), crate::timeline::Kind::Event, other)
+            }));
+            book.events_mut().extend((0..3).map(|at| {
+                crate::timeline::Event::new(format!("own-{at}"), crate::timeline::Kind::Event, None)
+            }));
+            book.touch();
             let mut page = Sessions::default();
             tested();
             let view = page.gv_plan(&mut book, &plan, None);
@@ -6816,8 +6826,14 @@ mod tests {
                 fights.len() + groups.len(),
                 "the names are read once, with the plan view's data"
             );
+            let walked = splat_session_records::walks::rows_walked();
             let again = page.gv_plan(&mut book, &plan, None);
             assert_eq!(tested(), 0, "a quiet frame reads no name");
+            assert_eq!(
+                splat_session_records::walks::rows_walked() - walked,
+                3,
+                "a quiet frame walks the session's own three events, not the timeline's {count}"
+            );
             assert_eq!(view.menus.revision(), again.menus.revision());
             let mut asked = Vec::new();
             for (group, search) in [

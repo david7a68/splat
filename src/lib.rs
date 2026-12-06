@@ -618,7 +618,9 @@ impl Splat {
             .as_ref()
             .and_then(|campaign| self.encounters.run_directory(campaign));
         // The folder comes with a background read, so a restart gets here before it does. The
-        // key holds the Timeline's revision, so an unchanged frame walks no event.
+        // key holds the Timeline's revision, so an unchanged frame walks no event. A word edit
+        // of an event with no run (a typed letter in its form) changes no fight's name, so it
+        // reads nothing again (`Book::word_edits_since`).
         let key = (
             session,
             self.timeline.revision(),
@@ -626,6 +628,18 @@ impl Splat {
             self.page,
             directory.is_some(),
         );
+        let only_words = self.carry_key.as_ref().is_some_and(|kept| {
+            (&kept.0, &kept.2, &kept.3, &kept.4) == (&key.0, &key.2, &key.3, &key.4)
+                && self.timeline.word_edits_since(kept.1).is_some_and(|edited| {
+                    edited
+                        .iter()
+                        .all(|&at| self.timeline.events()[at].run.is_none())
+                })
+        });
+        if only_words {
+            self.carry_key = Some(key);
+            return;
+        }
         if self.carry_key.as_ref() == Some(&key) {
             return;
         }

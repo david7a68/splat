@@ -452,12 +452,39 @@ fn add_name_rule_remove_and_save() {
     );
     shell.press("escape");
     shell.settle();
+    // Issue #1155: while its words wait for the save, the event's row and its title show the
+    // mark, from one answer (`Book::event_unsaved`); no other event's row has it. Ctrl+S
+    // clears both.
+    let marked = |shell: &mut Shell| {
+        let row = shell
+            .bounds(&format!("id:timeline-row-{rest_id}"))
+            .expect("the event's row");
+        crate::gui::kit::probe::find_all("Unsaved")
+            .iter()
+            .any(|mark| row.contains(&mark.center()))
+    };
+    let title = |shell: &mut Shell| {
+        shell
+            .bounds(&format!("id:timeline-event-{rest_id}-unsaved"))
+            .is_some()
+    };
+    assert!(marked(&mut shell), "the row has the mark");
+    assert!(title(&mut shell), "the title has the mark");
+    assert_eq!(
+        crate::gui::kit::probe::find_all("Unsaved").len(),
+        2,
+        "only the edited event's row and title have the mark"
+    );
 
     // Ctrl+S saves now.
     shell.press("ctrl-s");
     shell.settle();
     let saved = fs::read_to_string(&path).unwrap_or_default();
     assert!(saved.contains("Rest at the old mill"), "{saved}");
+    assert!(
+        !marked(&mut shell) && !title(&mut shell),
+        "the save clears the row's mark and the title's"
+    );
 
     // The open event's column (`timeline_detail_panel`): a drag of its edge moves it, the width is
     // kept for the next start, and Home on its splitter gives the natural width back.
@@ -933,11 +960,12 @@ fn a_long_timeline_opens_at_its_end_and_a_form_at_its_top() {
         "two events of one name are two rows, told apart by their places"
     );
     shell.press("down");
+    let story = |shell: &mut Shell| -> Vec<String> {
+        events(shell).into_iter().map(|event| event.id).collect()
+    };
+    let unmoved = story(&mut shell);
     shell.press("enter");
-    let order: Vec<String> = events(&mut shell)
-        .into_iter()
-        .map(|event| event.id)
-        .collect();
+    let order = story(&mut shell);
     let at = |id: &String| {
         order
             .iter()
@@ -949,6 +977,50 @@ fn a_long_timeline_opens_at_its_end_and_a_form_at_its_top() {
         at(&ids[40]) + 1,
         "Stop 57 now comes after the second Watch change"
     );
+    // Issue #1153: Place after leaves its result with Undo (`Book::reorder_back`). A word edit
+    // of an unrelated event B keeps it; its Undo puts the story order back, and B's words stay.
+    assert!(
+        shell.bounds("Undo move Stop 57").is_some(),
+        "the move's result has its Undo"
+    );
+    shell.update(|root, _, cx| {
+        root.app
+            .timeline
+            .edit_event(&ids[10], |event| event.notes = "The bell rings twice.".to_owned());
+        cx.notify();
+    });
+    shell.click("Undo move Stop 57");
+    assert_eq!(story(&mut shell), unmoved, "Undo puts the story order back");
+    assert_eq!(
+        events(&mut shell)
+            .into_iter()
+            .find(|event| event.id == ids[10])
+            .map(|event| event.notes),
+        Some("The bell rings twice.".to_owned()),
+        "the other event's words stay"
+    );
+    assert!(
+        shell.bounds("Undo move Stop 57").is_none(),
+        "the Undo is used"
+    );
+    // A move of another event changes the order the first move left: that Undo ends, and the
+    // newer move's Undo puts back only its own move.
+    let moved = shell.update(|root, _, cx| {
+        let book = &mut root.app.timeline;
+        book.place_with_undo(&ids[57], &crate::timeline::Place::After(ids[40].clone()))
+            .expect("a move");
+        let moved = book.story_order().to_vec();
+        book.place_with_undo(&ids[12], &crate::timeline::Place::Start)
+            .expect("a move");
+        cx.notify();
+        moved
+    });
+    assert!(
+        shell.bounds("Undo move Stop 57").is_none() && shell.bounds("Undo move Stop 12").is_some(),
+        "the newer move of another event ends the older move's Undo"
+    );
+    shell.click("Undo move Stop 12");
+    assert_eq!(story(&mut shell), moved, "only the newer move goes back");
     // Escape gives the keyboard back to the trigger: Enter opens it again.
     shell.click("Place this event after");
     shell.press("escape");
@@ -963,15 +1035,25 @@ fn a_long_timeline_opens_at_its_end_and_a_form_at_its_top() {
     // search of a common letter does not grow with the events: 5,000, then 10,000. The list is
     // made once for each change of the book's events, and an edit of the open event's form
     // makes its one entry again; a search of one run reads the index and tests no name.
+    // Issue #1152: a letter typed in the notes, with the list's search empty or in force,
+    // and a redraw walk no event: the book's shape (days, starts, places, sessions) stays
+    // through a word edit, and the list re-tests the one edited event.
     use crate::timeline::choices::{LABELS_MADE, ROWS_GIVEN, SEARCHES};
     use splat_content::matching::NAMES_TESTED;
     let count = || {
-        (
+        [
             LABELS_MADE.with(std::cell::Cell::get),
             NAMES_TESTED.with(std::cell::Cell::get),
             ROWS_GIVEN.with(std::cell::Cell::get),
             SEARCHES.with(std::cell::Cell::get),
-        )
+            crate::encounters::ledger_rows_walked(),
+        ]
+    };
+    let cost = |shell: &mut Shell, act: &dyn Fn(&mut Shell)| {
+        let before = count();
+        act(shell);
+        let after = count();
+        std::array::from_fn::<usize, 5, _>(|at| after[at] - before[at])
     };
     let mut costs = Vec::new();
     for size in [5_000, 10_000] {
@@ -989,61 +1071,68 @@ fn a_long_timeline_opens_at_its_end_and_a_form_at_its_top() {
         });
         shell.settle();
         shell.click("Notes on this event");
-        let mut steps = vec![count()];
-        shell.type_text("s");
-        steps.push(count());
-        shell.click("Place this event after");
-        steps.push(count());
-        shell.update(|_, _, cx| cx.notify());
-        steps.push(count());
-        shell.press("down");
-        steps.push(count());
-        shell.type_text("s");
-        steps.push(count());
+        let typed = cost(&mut shell, &|shell| shell.type_text("s"));
+        let opened = cost(&mut shell, &|shell| shell.click("Place this event after"));
+        let redraw = cost(&mut shell, &|shell| {
+            shell.update(|_, _, cx| cx.notify());
+            shell.settle();
+        });
+        let key = cost(&mut shell, &|shell| shell.press("down"));
+        let search = cost(&mut shell, &|shell| shell.type_text("s"));
         shell.press("escape");
-        let step: Vec<[usize; 4]> = steps
-            .windows(2)
-            .map(|pair| {
-                [
-                    pair[1].0 - pair[0].0,
-                    pair[1].1 - pair[0].1,
-                    pair[1].2 - pair[0].2,
-                    pair[1].3 - pair[0].3,
-                ]
-            })
-            .collect();
-        costs.push(step);
+        // The list's search in force: the next letter in the notes re-tests the one event.
+        shell.update(|root, _, cx| {
+            root.app.timeline_page.search = "stop".to_owned();
+            cx.notify();
+        });
+        shell.settle();
+        shell.click("Notes on this event");
+        let searching = cost(&mut shell, &|shell| shell.type_text("s"));
+        let quiet = cost(&mut shell, &|shell| {
+            shell.frame_cost(2);
+        });
+        shell.update(|root, _, cx| {
+            root.app.timeline_page.search.clear();
+            cx.notify();
+        });
+        shell.settle();
+        costs.push([typed, opened, redraw, key, search, searching, quiet]);
     }
     assert_eq!(
         costs[0], costs[1],
-        "a typed letter, an open, a redraw, a key and a search cost as much at 10,000 events as \
-         at 5,000 ([labels made, names tested, rows given, searches]): {costs:?}"
+        "a typed letter, an open, a redraw, a key, a search, a letter under the list's search \
+         and a quiet frame cost as much at 10,000 events as at 5,000 ([labels made, names \
+         tested, rows given, searches, events walked]): {costs:?}"
     );
-    let [typed, opened, redraw, key, search] = costs[0][..] else {
-        panic!("five steps: {costs:?}");
-    };
+    let [typed, opened, redraw, key, search, searching, quiet] = costs[0];
     assert_eq!(
         typed,
-        [1, 0, 0, 0],
-        "a letter in the notes makes the event's one label: {costs:?}"
+        [1, 0, 0, 0, 0],
+        "a letter in the notes makes the event's one label and walks no event: {costs:?}"
     );
     assert_eq!(
         [
-            opened[0], opened[1], redraw[0], redraw[1], redraw[3], key[0], key[1], key[3]
+            opened[0], opened[1], opened[4], redraw[0], redraw[1], redraw[3], redraw[4], key[0],
+            key[1], key[3], key[4]
         ],
-        [0; 8],
-        "an open, a redraw and an arrow make no label, test no name, and a redraw and an arrow \
-         search nothing: {costs:?}"
+        [0; 11],
+        "an open, a redraw and an arrow make no label, test no name and walk no event, and a \
+         redraw and an arrow search nothing: {costs:?}"
     );
     assert!(
         redraw[2] > 0 && redraw[2] <= 6 * (crate::gui::kit::picker::PAGE + 1),
         "a redraw asks only for the rows in view: {costs:?}"
     );
     assert_eq!(
-        [search[0], search[1], search[3]],
-        [0, 0, 1],
+        [search[0], search[1], search[3], search[4]],
+        [0, 0, 1, 0],
         "a search of a common letter reads the index and tests no name: {costs:?}"
     );
+    assert_eq!(
+        searching[4], 1,
+        "under the list's search, a letter in the notes compares its one event's words: {costs:?}"
+    );
+    assert_eq!(quiet[4], 0, "a quiet frame walks no event: {costs:?}");
     // Each picker open, at the smallest window: its layer stays clear of the window's edge.
     let (mut shell, ids) = long_timeline("timeline-pickers", size(px(960.0), px(1080.0)));
     shell.click(&format!("id:timeline-row-{}", ids[57]));

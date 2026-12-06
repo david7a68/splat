@@ -2298,10 +2298,12 @@ impl Sessions {
         let mut moves: Vec<Option<(super::Mover, String)>> = Vec::new();
         let movable = &projection.movable;
         let events_move = book.unreadable.is_none();
-        for (at, event) in book.events().iter().enumerate() {
-            if !event.is_in(session) {
-                continue;
-            }
+        // The session's events from the book's index by session (`Shape::of_session`), made
+        // once per change of the book's shape: never a walk of every event per render.
+        let shape = book.shape();
+        for &at in shape.of_session(session) {
+            let event = &book.events()[at];
+            splat_session_records::walks::walked(1);
             let day = days.get(at).copied().unwrap_or(0);
             let label = event.label(day);
             let open = self.open_event.as_ref() == Some(&event.id);
