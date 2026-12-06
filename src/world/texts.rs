@@ -287,6 +287,7 @@ impl Written {
             undo: self.undo.ok_or("Nothing changed.")?,
             word,
             kind,
+            created: Vec::new(),
         })
     }
 }
@@ -503,10 +504,10 @@ impl Texts {
 
     /// Once a frame, before the pages draw: save the drafts the DM stopped typing in
     /// `SAVE_AFTER` ago, let a shown clean draft follow its file every `CHECK_DISK_EVERY`, and
-    /// forget a draft that holds nothing and is not shown. True when the content index should
-    /// read the notes saved since its last load: the DM left them (no editor of one had the
+    /// forget a draft that holds nothing and is not shown. Gives the notes the content index
+    /// should read, saved since its last read: the DM left them (no editor of one had the
     /// keyboard in the last frame). Each look is one file per open draft, never per note.
-    pub fn poll(&self, now: Instant) -> bool {
+    pub fn poll(&self, now: Instant) -> crate::lookup::Changed {
         let mut store = self.store.borrow_mut();
         let check = store
             .checked
@@ -514,7 +515,7 @@ impl Texts {
         if check {
             store.checked = Some(now);
         }
-        let mut reload = false;
+        let mut reload = crate::lookup::Changed::Nothing;
         let draw = store.draw;
         for text in &mut store.texts {
             // Facts of the last completed draw, which this pass only reads.
@@ -537,7 +538,7 @@ impl Texts {
             }
             if text.stale && !writing {
                 text.stale = false;
-                reload = true;
+                reload.add(crate::lookup::Changed::note(text.campaign, &text.relative));
             }
         }
         // A draft shown in the last draw, or with words to keep, stays.
@@ -591,6 +592,7 @@ impl Texts {
                     undo,
                     word: super::edit::SAVED.into(),
                     kind: super::ChangeKind::Edit,
+                    created: Vec::new(),
                 })
             }
             DraftState::Failed(words) => Err(words.clone()),

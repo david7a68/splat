@@ -54,7 +54,7 @@ use splat_campaign::timeline;
 use std::{
     collections::HashMap,
     fs,
-    hash::{Hash, Hasher},
+    hash::Hash,
     path::{Component, Path, PathBuf},
     sync::Arc,
 };
@@ -242,6 +242,76 @@ fn transcript_name(path: &Path) -> Option<String> {
         .then(|| format!("{stem}, transcript"))
 }
 
+/// The plain note at `path` as a scan reads it: None for a file that is not one (an image, a
+/// Splat file, a recording's other files). The one reading of a plain note, for the scan of the
+/// campaign and for one changed file (`ContentIndex::followed`).
+pub fn plain_note(root: &Path, sessions_folder: &Path, path: &Path) -> Option<PlainNote> {
+    let extension = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let file_name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let recordings = sessions_folder.join(sessions::RECORDINGS);
+    if extension != "md"
+        || (file_name.eq_ignore_ascii_case(timeline::FILE)
+            && path.parent() == Some(sessions_folder))
+    {
+        return None;
+    }
+    // A recording leaves several files. Only one is worth reading.
+    let transcript = if path.starts_with(&recordings) {
+        match transcript_name(path) {
+            Some(name) => Some(name),
+            None => return None,
+        }
+    } else {
+        None
+    };
+    let Ok(text) = fs::read_to_string(path) else {
+        return None;
+    };
+    let text = text.trim_start_matches('\u{feff}').replace("\r\n", "\n");
+    let (front, body) =
+        sessions::split_note(&text).map_or((None, text.as_str()), |(f, b)| (Some(f), b));
+    // The tracker ledger is Splat's own file, not a world note. A note of the DM's that has
+    // that name and is no ledger stays a world note.
+    if path.parent() == Some(root) && splat_campaign::trackers::ledger::is_ledger(&file_name, front)
+    {
+        return None;
+    }
+    let (name, role) = match transcript {
+        Some(name) => (name, Role::Transcript),
+        None => {
+            let role = role_of(front, path.strip_prefix(sessions_folder).ok())?;
+            let stem = path
+                .file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            (stem, role)
+        }
+    };
+    let properties = if role == Role::World {
+        properties::Properties::read(front)
+    } else {
+        properties::Properties::None
+    };
+    Some(PlainNote {
+        path: path
+            .strip_prefix(root)
+            .unwrap_or(path)
+            .to_string_lossy()
+            .replace('\\', "/"),
+        name,
+        role,
+        body: body.to_owned(),
+        properties,
+    })
+}
+
 pub fn scan(root: &Path, sessions_folder: &Path) -> Scan {
     let mut scan = Scan::default();
     let mut files = Vec::new();
@@ -250,15 +320,10 @@ pub fn scan(root: &Path, sessions_folder: &Path) -> Scan {
     if !sessions_folder.starts_with(root) {
         walk(sessions_folder, &mut files);
     }
-    let recordings = sessions_folder.join(sessions::RECORDINGS);
     for path in files {
         let extension = path
             .extension()
             .map(|e| e.to_string_lossy().to_lowercase())
-            .unwrap_or_default();
-        let file_name = path
-            .file_name()
-            .map(|n| n.to_string_lossy().to_lowercase())
             .unwrap_or_default();
         if FORMATS.contains(&extension.as_str()) {
             let place = path
@@ -270,73 +335,37 @@ pub fn scan(root: &Path, sessions_folder: &Path) -> Scan {
             scan.images.add(&place, path.clone());
             continue;
         }
-        if extension != "md"
-            || (file_name.eq_ignore_ascii_case(timeline::FILE)
-                && path.parent() == Some(sessions_folder))
-        {
-            continue;
-        }
-        // A recording leaves several files. Only one is worth reading.
-        let transcript = if path.starts_with(&recordings) {
-            match transcript_name(&path) {
-                Some(name) => Some(name),
-                None => continue,
-            }
-        } else {
-            None
-        };
-        let Ok(text) = fs::read_to_string(&path) else {
-            continue;
-        };
-        let text = text.trim_start_matches('\u{feff}').replace("\r\n", "\n");
-        let (front, body) =
-            sessions::split_note(&text).map_or((None, text.as_str()), |(f, b)| (Some(f), b));
-        // The tracker ledger is Splat's own file, not a world note. A note of the DM's that has
-        // that name and is no ledger stays a world note.
-        if path.parent() == Some(root)
-            && splat_campaign::trackers::ledger::is_ledger(&file_name, front)
-        {
-            continue;
-        }
-        let (name, role) = match transcript {
-            Some(name) => (name, Role::Transcript),
-            None => {
-                let Some(role) = role_of(front, path.strip_prefix(sessions_folder).ok()) else {
-                    continue;
-                };
-                let stem = path
-                    .file_stem()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned();
-                (stem, role)
-            }
-        };
-        let properties = if role == Role::World {
-            properties::Properties::read(front)
-        } else {
-            properties::Properties::None
-        };
-        scan.notes.push(PlainNote {
-            path: path
-                .strip_prefix(root)
-                .unwrap_or(&path)
-                .to_string_lossy()
-                .replace('\\', "/"),
-            name,
-            role,
-            body: body.to_owned(),
-            properties,
-        });
+        scan.notes.extend(plain_note(root, sessions_folder, &path));
     }
     scan
 }
 
 /// Changes when a note is edited, so returning from Obsidian can refresh what Splat shows.
-pub fn fingerprint(root: &Path) -> u64 {
+/// What one file looked like: its length and its last change. The content index keeps one for
+/// each file it read, taken with the read (`lookup::FilesSeen`), and reads a file again when its
+/// stamp moves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stamp {
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+}
+
+impl Stamp {
+    /// The file's stamp now; `None` when it cannot be read.
+    pub fn of(path: &Path) -> Option<Self> {
+        let meta = fs::metadata(path).ok()?;
+        Some(Self {
+            len: meta.len(),
+            modified: meta.modified().ok(),
+        })
+    }
+}
+
+/// Each file under `root` whose change the content index must see, with its stamp: notes, run
+/// files (`.json`) and images.
+pub fn stamps(root: &Path, into: &mut HashMap<PathBuf, Stamp>) {
     let mut files = Vec::new();
     walk(root, &mut files);
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
     for path in files {
         // Images count too: an image that sync adds, moves or removes changes what a short
         // embed finds (`Images`).
@@ -345,15 +374,10 @@ pub fn fingerprint(root: &Path) -> u64 {
                 || e == "json"
                 || FORMATS.contains(&e.to_string_lossy().to_lowercase().as_str())
         });
-        if counted && let Ok(meta) = fs::metadata(&path) {
-            path.hash(&mut hasher);
-            meta.len().hash(&mut hasher);
-            if let Ok(modified) = meta.modified() {
-                modified.hash(&mut hasher);
-            }
+        if counted && let Some(stamp) = Stamp::of(&path) {
+            into.insert(path, stamp);
         }
     }
-    hasher.finish()
 }
 
 /// A note has no UUID. This one is stable for its path, and it never reaches a file.
@@ -436,6 +460,40 @@ pub fn each_link(text: &str) -> Vec<(std::ops::Range<usize>, bool, String, Optio
         from = end + 2;
     }
     found
+}
+
+/// The first image the note `body` shows, as the reader parses it (`note_editor::parse`): an
+/// embed (`![[ana.png]]`) or a Markdown image (`![Ana](ana.png)`), never one in code or in a
+/// comment (`%% … %%`), and only a local file (no address with a scheme). The target is the
+/// image's name as written: only the campaign's image index resolves it (`world::Images`), so
+/// no path outside the campaign is read. A party member's portrait (`ContentIndex::portrait`).
+pub fn first_image(body: &str) -> Option<String> {
+    let comments = crate::note_editor::comments::comments(body);
+    crate::note_editor::parse(body)
+        .into_iter()
+        .find_map(|(event, range)| {
+            let Event::Start(Tag::Image {
+                link_type,
+                dest_url,
+                ..
+            }) = event
+            else {
+                return None;
+            };
+            if comments
+                .iter()
+                .any(|comment| comment.start <= range.start && range.start < comment.end)
+            {
+                return None;
+            }
+            let target = match link_type {
+                LinkType::WikiLink { .. } => dest_url.to_string(),
+                _ if dest_url.contains(':') => return None,
+                _ => splat::content::links::percent_decoded(&dest_url)
+                    .unwrap_or_else(|| dest_url.to_string()),
+            };
+            is_image(&target).then_some(target)
+        })
 }
 
 /// The file or note each link in a body names, in lower case, without its heading.
@@ -576,6 +634,18 @@ pub fn with_named_links(body: &str, images: &Images, names: &HashMap<String, Str
     with_named_links_recorded(body, images, names, |_| NOTE_LINK).0
 }
 
+/// `with_named_links`, with each embed of a note (`![[Note]]`, `![[Note#Heading]]`: not an
+/// image) kept as written: the words the index keeps for a note, where a reader finds an embed
+/// by its words and draws the note's (`lookup::embed`), and the parse draws one it does not show
+/// as a link (`ContentIndex::wiki_link`).
+pub fn with_named_links_keeping_embeds(
+    body: &str,
+    images: &Images,
+    names: &HashMap<String, String>,
+) -> String {
+    rewrite_links(body, images, names, |_| NOTE_LINK, true).0
+}
+
 /// The `[[links]]` that the rewrite writes as Markdown links, by their bytes in `body`: those
 /// the one parse of the words finds (`note_editor::parse`), so every view reads a note's blocks
 /// as the note editor and Obsidian read them (issue 994). A `|` the parse reads as a table cell's
@@ -673,6 +743,18 @@ pub fn with_named_links_recorded(
     names: &HashMap<String, String>,
     prefix: impl Fn(&str) -> &'static str,
 ) -> (String, Vec<(std::ops::Range<usize>, usize)>) {
+    rewrite_links(body, images, names, prefix, false)
+}
+
+/// The one rewrite of a body's `[[links]]` (`with_named_links_recorded`); with `keep_embeds`,
+/// an embed of a note is kept as written (`with_named_links_keeping_embeds`).
+fn rewrite_links(
+    body: &str,
+    images: &Images,
+    names: &HashMap<String, String>,
+    prefix: impl Fn(&str) -> &'static str,
+    keep_embeds: bool,
+) -> (String, Vec<(std::ops::Range<usize>, usize)>) {
     let mut replaced = Vec::new();
     let mut output = String::with_capacity(body.len());
     let mut copied = 0;
@@ -681,6 +763,9 @@ pub fn with_named_links_recorded(
         else {
             continue;
         };
+        if keep_embeds && embed && !is_image(&target) {
+            continue;
+        }
         output.push_str(&body[copied..source.start]);
         copied = source.end;
         let made = output.len();
@@ -1290,26 +1375,54 @@ impl NoteFault {
 /// The faults of one index's World notes, worked out once per index
 /// (`ContentIndex::note_faults`): the list rows, the header's count and the count's menu read
 /// these records, so they never disagree and nothing that grows with the notes runs each frame.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct NoteFaults {
     by_position: HashMap<usize, NoteFault>,
     /// The notes with a fault, in the World list's order: the count's menu.
     listed: Vec<usize>,
     /// Every World note in the list, for the header's note count.
     notes: usize,
+    /// Each listed note's row in the World list, so one note's changed fault goes to its place
+    /// in `listed` (`changed`). Shared by the faults of later indexes: a change that moves a row
+    /// makes a new load.
+    rows: std::sync::Arc<HashMap<usize, usize>>,
 }
 
 impl NoteFaults {
     pub fn of(index: &ContentIndex) -> Self {
         let mut faults = Self::default();
+        let mut rows = HashMap::new();
         for &(at, _) in index.world_groups("").values().flatten() {
+            rows.insert(at, faults.notes);
             faults.notes += 1;
             if let Some(fault) = NoteFault::of(at, index) {
                 faults.by_position.insert(at, fault);
                 faults.listed.push(at);
             }
         }
+        faults.rows = std::sync::Arc::new(rows);
         faults
+    }
+
+    /// The note at `at` changed, and its row did not move: its fault is read again from
+    /// `index`, which holds the changed note.
+    pub(crate) fn changed(&mut self, at: usize, index: &ContentIndex) {
+        let Some(&row) = self.rows.get(&at) else {
+            return;
+        };
+        self.listed.retain(|&listed| listed != at);
+        match NoteFault::of(at, index) {
+            Some(fault) => {
+                self.by_position.insert(at, fault);
+                let place = self
+                    .listed
+                    .partition_point(|listed| self.rows[listed] < row);
+                self.listed.insert(place, at);
+            }
+            None => {
+                self.by_position.remove(&at);
+            }
+        }
     }
 
     /// The fault of the note at `at` in the index.
@@ -1483,7 +1596,7 @@ fn create_with_details(
     kind: &WorldType,
     details: &str,
 ) -> Result<Uuid, String> {
-    create_at(campaign, name, kind, details).map(|(id, _)| id)
+    create_at(campaign, name, kind, details).map(|(id, _, _)| id)
 }
 
 /// Where a new entry named `name` of `kind` would go, from the campaign's root: the path
@@ -1502,13 +1615,13 @@ pub fn planned_entry(campaign: &Campaign, name: &str, kind: &WorldType) -> Resul
     Ok(relative)
 }
 
-/// The new entry's identity and its path in the campaign.
+/// The new entry's identity, its path in the campaign and the bytes written.
 fn create_at(
     campaign: &Campaign,
     name: &str,
     kind: &WorldType,
     details: &str,
-) -> Result<(Uuid, String), String> {
+) -> Result<(Uuid, String, String), String> {
     let relative = planned_entry(campaign, name, kind)?;
     let name = name.trim();
     let folder = folder_for(campaign, kind);
@@ -1540,7 +1653,7 @@ fn create_at(
     } else {
         id
     };
-    Ok((id, relative))
+    Ok((id, relative, text))
 }
 
 /// What giving a note a type gives the DM, in the DM's words. It does not repeat the section
@@ -1581,11 +1694,103 @@ pub fn make_entry(
 }
 
 /// What a note keeps to point at an entry: its key, or a link Obsidian can follow too.
-fn stored_link(entry: &Entry) -> String {
-    entry
-        .key
-        .clone()
-        .unwrap_or_else(|| format!("[[{}|{}]]", entry.path.trim_end_matches(".md"), entry.name))
+fn stored_link(entry: &Entry) -> Value {
+    Value::String(
+        entry.key.clone().unwrap_or_else(|| {
+            format!("[[{}|{}]]", entry.path.trim_end_matches(".md"), entry.name)
+        }),
+    )
+}
+
+/// The link a field keeps for a note made at `relative` named `name`, before the index reads
+/// it: its bare name while that is its file's name and no other note has it, else its file, as
+/// the index's own link to a note says it (`ContentIndex::link_to`). A file whose path a link
+/// cannot hold (`#`, `|`, `[`, `]`, `^`) is refused, before anything is made.
+fn new_note_link(index: &ContentIndex, name: &str, relative: &str) -> Result<String, String> {
+    let name = name.trim();
+    let stem = sessions::file_safe(name);
+    let taken =
+        index.has_file_named(&stem) || !matches!(index.resolve_link(name, None), Go::Missing(_));
+    if stem == name && !taken && !name.contains(['#', '|', '[', ']', '^']) {
+        return Ok(format!("[[{name}]]"));
+    }
+    let path = relative.trim_end_matches(".md");
+    if path.contains(['#', '|', '[', ']', '^']) {
+        return Err(format!(
+            "A link cannot name {relative}, because its path has #, |, [, ] or ^. Nothing was made."
+        ));
+    }
+    let shown: String = name
+        .chars()
+        .filter(|c| !matches!(c, '|' | '[' | ']'))
+        .collect();
+    Ok(format!("[[{path}|{shown}]]"))
+}
+
+/// A note a create row makes (`Create location “words”`, `Create faction “words”`): nothing is
+/// on disk until `make`, which the act that sets the field calls, so an edit form that is
+/// discarded makes no file.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct NewNote {
+    pub name: String,
+    pub kind: WorldType,
+}
+
+impl NewNote {
+    /// Make the note: the link its field keeps (`new_note_link`), worked out before the file is
+    /// made, and the file made, for Undo.
+    pub(crate) fn make(
+        &self,
+        campaign: &Campaign,
+        index: &ContentIndex,
+    ) -> Result<(Value, Created), String> {
+        let relative = planned_entry(campaign, &self.name, &self.kind)?;
+        let link = new_note_link(index, &self.name, &relative)?;
+        let (_, path, text) = create_at(campaign, &self.name, &self.kind, "")?;
+        if path != relative {
+            return Err(format!(
+                "{path} was made in place of {relative}, so the value was not set."
+            ));
+        }
+        Ok((Value::String(link), Created { path, text }))
+    }
+}
+
+/// A note file that an act made, with the bytes it wrote: the act's Undo removes it while it
+/// still holds them.
+#[derive(Clone, Debug)]
+pub(crate) struct Created {
+    path: String,
+    text: String,
+}
+
+impl Created {
+    /// The file, from the campaign's folder.
+    pub(crate) fn path(&self) -> &str {
+        &self.path
+    }
+
+    /// Why Undo cannot remove the file now, or none.
+    fn changed(&self, campaign: &Campaign) -> Option<String> {
+        match file_fault::read_note(&campaign.path, &self.path) {
+            Ok(text) if text == self.text => None,
+            Ok(_) => Some(format!(
+                "{} changed since it was made, so nothing was undone.",
+                self.path
+            )),
+            Err(error) => Some(error),
+        }
+    }
+
+    fn remove(&self, campaign: &Campaign) -> Result<(), String> {
+        let path = campaign.path.join(&self.path);
+        match batch::remove_seen(&path, &batch::Print::of(self.text.as_bytes())) {
+            batch::Written::Done(_) | batch::Written::Unsynced(..) => Ok(()),
+            refused => Err(refused
+                .words(&path)
+                .unwrap_or_else(|| format!("Splat could not remove {}.", self.path))),
+        }
+    }
 }
 
 /// Change one field of a world entry's `splat_world`, keeping the rest of the note.
@@ -1802,7 +2007,7 @@ pub fn make_npc_note(
     campaign: &Campaign,
     entry: &Entry,
 ) -> Result<Uuid, String> {
-    let (id, path) = create_at(campaign, &entry.name, &WorldType::NPC, "")?;
+    let (id, path, _) = create_at(campaign, &entry.name, &WorldType::NPC, "")?;
     let text = file_fault::read_note(&campaign.path, &path)?;
     let npc = Entry::parse(&path, &text)?;
     set_world_field(
@@ -1815,11 +2020,11 @@ pub fn make_npc_note(
     Ok(id)
 }
 
+/// An open value picker: its value's key, and whether its search is still to open (once).
+/// The search's words are the kit picker's own (`kit::Picker`).
 #[derive(Default)]
 struct Picker {
     key: &'static str,
-    search: String,
-    new_location: String,
     focus: bool,
 }
 
@@ -1834,6 +2039,8 @@ pub struct Change {
     undo: crate::note_draft::WriteUndo,
     word: String,
     kind: ChangeKind,
+    /// The notes the act made for its value (a create row): its Undo removes them too.
+    created: Vec<Created>,
 }
 
 /// What a change touched, which decides its Undo words and the row that shows it.
@@ -1908,7 +2115,22 @@ impl Change {
         if campaign.id != self.campaign {
             return Err("This change belongs to another campaign. Nothing was changed.".into());
         }
-        texts.undo_write(campaign, &self.path, &self.undo)
+        // A note the act made goes with it, only while it holds what Splat wrote: checked
+        // before the value is put back, so a refusal changes nothing.
+        if let Some(reason) = self.created.iter().find_map(|made| made.changed(campaign)) {
+            return Err(reason);
+        }
+        texts.undo_write(campaign, &self.path, &self.undo)?;
+        for made in &self.created {
+            made.remove(campaign)?;
+        }
+        Ok(())
+    }
+
+    /// The change, with the notes its act made for its value (`NewNote::make`).
+    pub(crate) fn with_created(mut self, created: Vec<Created>) -> Self {
+        self.created = created;
+        self
     }
 
     /// The file the change replaced, exactly.
@@ -2828,6 +3050,9 @@ pub struct Reader {
     /// Whether the entry on show has prose, for the entry and the index's load: its body is
     /// parsed for it once, not in every frame (layout PR 9b-R1a).
     prose: Option<(Uuid, u64, bool)>,
+    /// The place loop's warning of the entry on show, for the entry and the index's load: made
+    /// once, not in every frame (#1100).
+    loop_words: Option<(Uuid, u64, Option<String>)>,
 }
 
 /// A reader's `Add to fight`: what joins the open run, by the run's own add
@@ -3433,6 +3658,25 @@ impl Reader {
         key: &str,
         value: Value,
     ) -> Option<Go> {
+        self.change_making(campaign, item, index, key, value, None)
+    }
+
+    /// `change`, after a create row made the note `made` for the value: its Undo removes that
+    /// note too, and a change that fails names it, since it stays.
+    fn change_making(
+        &mut self,
+        campaign: &Campaign,
+        item: &Item,
+        index: &ContentIndex,
+        key: &str,
+        value: Value,
+        made: Option<Created>,
+    ) -> Option<Go> {
+        // What stays when the change is not made: the note made for it, by its file.
+        let kept = |error: String| match &made {
+            Some(made) => format!("{error} {} was made and stays.", made.path()),
+            None => error,
+        };
         // A picker can outlive an outside edit. Re-read before deriving a replacement or Log.
         let fresh = if key == "part_of" {
             // The last value says whether the file itself could not be read.
@@ -3458,7 +3702,7 @@ impl Reader {
                 Ok(fresh) => Some(fresh),
                 Err((error, unread, unread_file)) => {
                     self.picker = None;
-                    self.error = Some(error);
+                    self.error = Some(kept(error));
                     self.group_error = true;
                     self.group_error_unread_file = unread_file;
                     // The file on disk has an unread list now. Show that state at once, and
@@ -3553,10 +3797,16 @@ impl Reader {
             Ok(None) => {
                 self.picker = None;
                 self.place_choices_open = None;
+                if made.is_some() {
+                    self.error = Some(kept(format!(
+                        "{} already held that value.",
+                        item.entry.path
+                    )));
+                }
                 return None;
             }
-            Ok(Some(change)) => Ok(change),
-            Err(error) => Err(error),
+            Ok(Some(change)) => Ok(change.with_created(made.into_iter().collect())),
+            Err(error) => Err(kept(error)),
         };
         let go = self.written(result, item.entry.id);
         if go.is_some() {
@@ -4876,6 +5126,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let runs = dir.path().join("Encounter Runs");
         fs::create_dir_all(&runs).unwrap();
+        let fingerprint = |root: &Path| {
+            let mut seen = HashMap::new();
+            stamps(root, &mut seen);
+            seen
+        };
         let before = fingerprint(dir.path());
         let path = runs.join("fight.json");
         fs::write(&path, "run").unwrap();
@@ -6198,7 +6453,10 @@ mod tests {
         texts.edited(campaign.id, hob, Place::World, &format!("{}y", view.words));
         let now = std::time::Instant::now();
         for _ in 0..3 {
-            assert!(!texts.poll(now), "X3: no reload while the DM writes");
+            assert!(
+                matches!(texts.poll(now), crate::lookup::Changed::Nothing),
+                "X3: no reload while the DM writes"
+            );
         }
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
@@ -7057,5 +7315,23 @@ mod tests {
             fs::read_to_string(dir.path().join("NPCs/Varra.md")).unwrap(),
             text
         );
+    }
+}
+
+#[cfg(test)]
+mod first_image_tests {
+    /// The portrait's image: the first one the reader shows, so not one in a comment or in
+    /// code, in both forms of an image (PR 1179 review).
+    #[test]
+    fn the_first_image_shown() {
+        let shown = "`![[code.png]]`\n\n![Ana](ana.png)\n\n![[later.png]]\n";
+        assert_eq!(super::first_image(shown).as_deref(), Some("ana.png"));
+        let commented = format!("%% ![[old.png]] %%\n\n{shown}");
+        assert_eq!(super::first_image(&commented).as_deref(), Some("ana.png"));
+        assert_eq!(
+            super::first_image("![[a map.png|200]] ![x](https://a/b.png)").as_deref(),
+            Some("a map.png")
+        );
+        assert_eq!(super::first_image("![x](https://a/b.png)"), None);
     }
 }

@@ -639,6 +639,18 @@ fn arrivals_made_up(shell: &mut Shell) {
     assert!(with_run(shell, |run| run.panel == Panel::Groups));
 }
 
+/// Arrivals' Find a group: the group named `name` is chosen, and shows as a row.
+fn choose_group(shell: &mut Shell, name: &str) {
+    shell.click("Find a group");
+    shell.type_text(name);
+    shell.press("enter");
+    assert!(
+        has_target(shell, &format!("Initiative total for {name}")),
+        "{name} is chosen: {:?}",
+        kit::probe::names()
+    );
+}
+
 /// The target `name` in the run panel ends clear of the scroll bar's lane at the window's
 /// right (the page's `M` gutter, then the track).
 fn clear_of_bar(shell: &mut Shell, name: &str) {
@@ -659,6 +671,9 @@ fn clear_of_bar(shell: &mut Shell, name: &str) {
 fn run_add_creature() {
     let mut shell = Shell::new("run-add-creature", Seed::Groups);
     arrivals_made_up(&mut shell);
+    for name in ["Goblin Wave", "Rival Team"] {
+        choose_group(&mut shell, name);
+    }
     shell.capture("run-add-creature__01-arrivals-empty__1200x800");
 
     shell.click(FIELD);
@@ -778,12 +793,14 @@ fn run_add_creature() {
         }
     });
     arrivals_made_up(&mut shell);
+    choose_group(&mut shell, RIDERS);
     let add = format!("Add {RIDERS} to the initiative list");
     assert!(has_target(&mut shell, &add), "Arrivals lists {RIDERS}");
     shell.capture("run-add-creature__11-arrivals-add-waits-for-a-total__1200x800");
 
     let mut shell = small("run-add-creature", Seed::Groups);
     arrivals_made_up(&mut shell);
+    choose_group(&mut shell, "Goblin Wave");
     shell.click(FIELD);
     shell.type_text("Ghost of the Mill");
     for name in [
@@ -2065,6 +2082,14 @@ fn run_folder_defect() {
         shell.wait(std::time::Duration::from_millis(50));
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
+    // Issue #1165: a file of the old folder that does not read may hold an unfinished fight or
+    // not, so the warning says its count apart from the unfinished runs'.
+    let folder = shell.read(|root| {
+        let campaign = root.app.campaigns.active_campaign().unwrap();
+        root.app.encounters.run_directory(&campaign).unwrap()
+    });
+    splat_campaign::file_batch::outside::write(folder.join("Broken run.json"), "{ not a run")
+        .expect("a file that does not read");
     let id = shell.read(|root| root.app.campaigns.active_campaign().expect("a campaign").id);
     shell.click(&format!("id:run_folder-{id}"));
     shell.press("ctrl-a");
@@ -2084,6 +2109,18 @@ fn run_folder_defect() {
         has_target(&mut shell, "Move runs and save"),
         "the folder move offers its choices: {:?}",
         kit::probe::names()
+    );
+    let warning = shell
+        .texts()
+        .into_iter()
+        .map(|(text, _)| text)
+        .find(|text| text.contains(" are unfinished."))
+        .expect("the warning");
+    assert!(
+        warning.contains(
+            " are unfinished. Splat cannot read 1, so whether it is unfinished is unknown. "
+        ),
+        "the unknown count is said apart: {warning}"
     );
     shell.capture("run-folder-defect__01-run-folder-edited__1200x800");
 }

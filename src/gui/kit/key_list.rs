@@ -375,7 +375,7 @@ pub fn take_visits() -> usize {
 /// A page list's objects by row: each row's object id (`None`: a heading, no stop for the
 /// keys), and each id's row. The one way a key list finds an object's row: a page builds it once
 /// when its rows change (O(rows)), and a lookup then reads one id, however long the list.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct RowIndex {
     ids: Vec<Option<SharedString>>,
     rows: std::collections::HashMap<SharedString, usize>,
@@ -409,6 +409,20 @@ impl RowIndex {
     pub fn id(&self, row: usize) -> Option<SharedString> {
         visit();
         self.ids.get(row).cloned().flatten()
+    }
+
+    /// Row `row` holds object `id` now (or none): one row's change, with no other row moved.
+    pub fn set(&mut self, row: usize, id: Option<SharedString>) {
+        let Some(held) = self.ids.get_mut(row) else {
+            return;
+        };
+        if let Some(old) = held.take() {
+            self.rows.remove(&old);
+        }
+        if let Some(id) = &id {
+            self.rows.insert(id.clone(), row);
+        }
+        *held = id;
     }
 
     /// The row of object `id` now; each id it reads counts one visit (`take_visits`).

@@ -175,6 +175,8 @@ pub enum Fallback {
     ThatTracker,
     /// `this event`: a Timeline event whose label is blank.
     ThisEvent,
+    /// `this character`: a party member whose name is blank.
+    ThisCharacter,
 }
 
 impl Name {
@@ -193,6 +195,7 @@ impl Name {
                 Fallback::ThisScene => "this scene",
                 Fallback::ThatTracker => "that tracker",
                 Fallback::ThisEvent => "this event",
+                Fallback::ThisCharacter => "this character",
             }
             .to_owned(),
         )
@@ -271,6 +274,8 @@ pub enum Kind {
     Run,
     /// A Timeline event, by its label: `event “Day 2 · Long rest”`.
     Event,
+    /// A party member made by hand: `character Ana Brightwater`.
+    Character,
 }
 
 impl Kind {
@@ -287,6 +292,7 @@ impl Kind {
             Self::Entry => format!("entry “{name}”"),
             Self::Run => format!("run of {name}"),
             Self::Event => format!("event “{name}”"),
+            Self::Character => format!("character {name}"),
         }
     }
 }
@@ -330,6 +336,8 @@ pub enum File {
     CampaignNote,
     /// `DM screen.json`, the DM screen's grids and tiles.
     DmScreen,
+    /// A party member's note in `Characters`, made by hand.
+    CharacterNote,
 }
 
 impl File {
@@ -345,6 +353,7 @@ impl File {
             Self::HouseRuleNote => "A house rule note",
             Self::CampaignNote => "Campaign.md",
             Self::DmScreen => "DM screen.json",
+            Self::CharacterNote => "The character note",
         }
     }
 
@@ -360,6 +369,7 @@ impl File {
             Self::HouseRuleNote => "the house rule notes",
             Self::CampaignNote => "Campaign.md",
             Self::DmScreen => "DM screen.json",
+            Self::CharacterNote => "the character note",
         }
     }
 
@@ -375,6 +385,7 @@ impl File {
             Self::HouseRuleNote => "the house rule notes",
             Self::CampaignNote => "Campaign.md",
             Self::DmScreen => "DM screen.json",
+            Self::CharacterNote => "the Characters folder",
         }
     }
 }
@@ -384,6 +395,8 @@ impl File {
 pub enum Folder {
     /// The campaign's run folder, where a saved run's file lives.
     Runs,
+    /// `Characters`, where the party members made by hand live.
+    Characters,
 }
 
 impl Folder {
@@ -391,6 +404,7 @@ impl Folder {
     fn object(self) -> &'static str {
         match self {
             Self::Runs => "the run folder",
+            Self::Characters => "the Characters folder",
         }
     }
 }
@@ -609,6 +623,9 @@ pub enum Cause {
     CreatureUnreadable(Name),
     /// `Two files claim the creature Cinder Wolf.` A warning, as Library shows it (issue #530).
     CreatureDuplicate(Name),
+    /// `Another note now holds Ana Brightwater.` A warning: a note with the character's id came
+    /// back (a sync), so putting the deleted one back would make two.
+    CharacterElsewhere(Name),
     /// `The package Ashen Marches of Cinder Wolf was not found.` A warning (R41: missing): the
     /// creature's file may still exist (issue #530).
     PackageNotFound { creature: Name, package: Name },
@@ -909,6 +926,7 @@ impl Refusal {
             | Cause::NotOnTimeline
             | Cause::CreatureDeleted(_)
             | Cause::CreatureDuplicate(_)
+            | Cause::CharacterElsewhere(_)
             | Cause::PackageNotFound { .. }
             | Cause::EncounterUnnamed
             | Cause::LootHeadingInNotes
@@ -1100,6 +1118,9 @@ impl Refusal {
             }
             Cause::CreatureDuplicate(creature) => {
                 crate::sentence!("Two files claim the creature {}.", creature.as_str())
+            }
+            Cause::CharacterElsewhere(character) => {
+                crate::sentence!("Another note now holds {}.", character.as_str())
             }
             Cause::PackageNotFound { creature, package } => crate::sentence!(
                 "The package {} of {} was not found.",
@@ -1952,6 +1973,32 @@ mod tests {
                 ),
                 "The run of Bridge Ambush was not put back into Session 2: The Crossing. Another \
                  file now stands where the run file was. Move the other file away first.",
+                Tone::Warning,
+            ),
+            (
+                Refusal::new(
+                    FailedAct::NotPutBack {
+                        what: Thing::new(Kind::Character, name("Ana Brightwater")),
+                        into: name("Characters"),
+                    },
+                    Cause::Occupied(File::CharacterNote),
+                    Recovery::First(Step::MoveAside),
+                ),
+                "The character Ana Brightwater was not put back into Characters. Another file \
+                 now stands where the character note was. Move the other file away first.",
+                Tone::Warning,
+            ),
+            (
+                Refusal::new(
+                    FailedAct::NotPutBack {
+                        what: Thing::new(Kind::Character, name("Ana Brightwater")),
+                        into: name("Characters"),
+                    },
+                    Cause::CharacterElsewhere(name("Ana Brightwater")),
+                    Recovery::First(Step::MoveAside),
+                ),
+                "The character Ana Brightwater was not put back into Characters. Another note \
+                 now holds Ana Brightwater. Move the other file away first.",
                 Tone::Warning,
             ),
             (
