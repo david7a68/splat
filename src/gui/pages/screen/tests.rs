@@ -4124,7 +4124,10 @@ fn section_tiles_are_views_of_the_notes_one_draft() {
     // Heading folds: the note's one owner, which every view of it asks. The words get a heading
     // inside `What happened`, which tiles A, A2 and C and the Notes panel all draw.
     let unfolded = session_words(&mut shell);
-    let ford = unfolded.replace("Hobb paid the toll.", "### At the ford\n\nHobb paid the toll.");
+    let ford = unfolded.replace(
+        "Hobb paid the toll.",
+        "### At the ford\n\nHobb paid the toll.",
+    );
     load_session(&mut shell, &ford);
     let mut happened = crate::gui::kit::probe::find_all("tile What happened");
     happened.sort_by(|x, y| {
@@ -4171,7 +4174,8 @@ fn section_tiles_are_views_of_the_notes_one_draft() {
         .find(|bounds| a2.contains(&bounds.center()))
         .expect("A2's control");
     shell.click_at(a2_control.center());
-    let inside: [(&str, &dyn Fn(Bounds<Pixels>) -> bool); 4] = [
+    type Inside<'a> = &'a dyn Fn(Bounds<Pixels>) -> bool;
+    let inside: [(&str, Inside<'_>); 4] = [
         ("A", &|bounds| a.contains(&bounds.center())),
         ("A2", &|bounds| a2.contains(&bounds.center())),
         ("C", &|bounds| c.contains(&bounds.center())),
@@ -4188,7 +4192,11 @@ fn section_tiles_are_views_of_the_notes_one_draft() {
     // heading line, so no typed word goes into hidden words. The heading line is A's open
     // block, its source; the other views keep the control.
     let heading_end = ford.find("### At the ford").unwrap() + "### At the ford".len();
-    assert_eq!(section_read(&mut shell, "a").0, heading_end..heading_end);
+    assert_eq!(
+        section_read(&mut shell, "a").0,
+        heading_end..heading_end,
+        "A's caret goes to the end of the heading line"
+    );
     assert_eq!(
         crate::gui::kit::probe::find_all("Section: At the ford").len(),
         3,

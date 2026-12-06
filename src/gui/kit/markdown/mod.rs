@@ -660,7 +660,7 @@ impl Markdown {
 
     /// The headings that fold in Write, as the note's one fold owner gives them
     /// (`HeadingFolds`): each draws its fold control after its words, and a folded one's body
-    /// is not drawn. The marks are compared by their pointer: the caller makes them again only
+    /// is not drawn. The marks are compared by their revision: the caller makes them again only
     /// when the words, the folds or the window change.
     pub(crate) fn heading_folds(mut self, folds: HeadingFolds) -> Self {
         self.heading_folds = Some(folds);
@@ -975,7 +975,7 @@ struct KeptLink {
 /// section is open now).
 #[derive(Clone)]
 pub(crate) struct HeadingFolds {
-    pub marks: Rc<[parse::HeadingMark]>,
+    pub marks: Rc<crate::design::memo::Revised<Vec<parse::HeadingMark>>>,
     pub on_press: OnHeadingFold,
 }
 
@@ -1041,8 +1041,8 @@ struct Prepared {
     found: Option<KeptFound>,
     /// The foldable callouts held another way than written (`Folds`).
     folds: Folds,
-    /// The heading marks the blocks were made with (`Markdown::heading_folds`).
-    heading_marks: Option<Rc<[parse::HeadingMark]>>,
+    /// The revision of the heading marks the blocks were made with (`Markdown::heading_folds`).
+    heading_marks: Option<crate::design::memo::Revision>,
     /// The state of each embed's reader, by its element id (`Part::Embed`): owned here, so the
     /// embed's matches are found while it is not drawn, and dropped with the embed.
     embedded: HashMap<ElementId, Entity<Prepared>>,
@@ -1312,7 +1312,9 @@ impl Markdown {
                     sections: self.sections,
                     source: parsed_source,
                     folds,
-                    headings: heading_marks.as_deref().unwrap_or_default(),
+                    headings: heading_marks
+                        .as_deref()
+                        .map_or(&[], |marks| marks.as_slice()),
                     embeds: embeds.as_deref(),
                 },
             )
@@ -1373,7 +1375,7 @@ impl Markdown {
                 kept.words.clear();
                 kept.targets.clear();
                 kept.folds.kept(&all_folds);
-                kept.heading_marks = heading_marks.clone();
+                kept.heading_marks = heading_marks.as_ref().map(|marks| marks.revision());
                 if words || kept.words_made.is_none() {
                     kept.words_made = kept.blocks_made;
                 }
@@ -1398,14 +1400,9 @@ impl Markdown {
             });
         };
         let words_or_context = words_changed.is_some() || kept.read(cx).context != Some(context);
-        // Other heading marks (a fold, or a window that draws other headings): by pointer.
-        let marks_changed = {
-            let kept = &kept.read(cx).heading_marks;
-            match (kept, &heading_marks) {
-                (Some(kept), Some(now)) => !Rc::ptr_eq(kept, now),
-                (kept, now) => kept.is_some() != now.is_some(),
-            }
-        };
+        // Other heading marks (a fold, or a window that draws other headings): by revision.
+        let marks_changed =
+            kept.read(cx).heading_marks != heading_marks.as_ref().map(|marks| marks.revision());
         if words_or_context || kept.read(cx).folds.changed || marks_changed {
             // A new context or a fold keeps the words: every control stays.
             make(

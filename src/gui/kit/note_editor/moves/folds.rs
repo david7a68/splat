@@ -10,6 +10,7 @@
 //! the end of its heading line, so no typed word goes into a hidden body. The find's words open each fold whose body
 //! holds a match, once for each query and each change of the words or the folds.
 use super::NoteState;
+use crate::design::memo::Revised;
 use crate::gui::kit::find::FindHandle;
 use crate::gui::kit::markdown::{HeadingFolds, HeadingMark};
 use gpui::{Context, Entity, Window};
@@ -31,7 +32,7 @@ pub(in crate::gui::kit::note_editor) struct Kept {
         Rc<[HeadingSection]>,
     )>,
     /// The marks the Reader draws, for the words, the folds and the window.
-    marks: Option<(MarksFor, Rc<[HeadingMark]>)>,
+    marks: Option<(MarksFor, Rc<Revised<Vec<HeadingMark>>>)>,
     /// The words and the selection whose folds were last opened (`open_entered`), and the
     /// folds' revision seen then.
     checked: Option<(splat_content_ui::note_editor::Revision, Option<Selection>)>,
@@ -183,7 +184,7 @@ impl NoteState {
     /// The marks the Reader draws: each heading in the window with words under it, folded when
     /// this view hides its body (`NoteFolds::hidden`). Made again only for other words, other
     /// folds or another window.
-    fn heading_marks(&mut self, cx: &mut Context<Self>) -> Rc<[HeadingMark]> {
+    fn heading_marks(&mut self, cx: &mut Context<Self>) -> Rc<Revised<Vec<HeadingMark>>> {
         let drawn = self.drawn_window();
         let now = (
             self.note.read().revision(),
@@ -204,7 +205,7 @@ impl NoteState {
             .map(|fold| fold.key)
             .collect();
         let words = self.note.read().source();
-        let marks: Rc<[HeadingMark]> = sections
+        let marks: Vec<HeadingMark> = sections
             .iter()
             .filter(|section| drawn.start <= section.line.start && section.line.end <= drawn.end)
             .filter(|section| {
@@ -219,6 +220,7 @@ impl NoteState {
                 folded: hidden.contains(&section.key),
             })
             .collect();
+        let marks = Rc::new(Revised::new(marks));
         self.folded.marks = Some((now, marks.clone()));
         marks
     }

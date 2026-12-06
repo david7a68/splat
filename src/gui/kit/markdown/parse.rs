@@ -296,7 +296,7 @@ impl FoldOf {
     pub(crate) fn callout(self) -> FoldKey {
         match self {
             Self::Callout(key) => key,
-            Self::Heading(_) => panic!("a heading's fold, not a callout's"),
+            Self::Heading(_) => panic!("the fold of a heading, not of a callout"),
         }
     }
 }
