@@ -388,12 +388,84 @@ fn a_new_encounter_is_built_saved_and_removed() {
         before + 2,
         "Enter adds the best match"
     );
-    // The search keeps the keyboard with its words selected: typing replaces them.
+    // Down from the search goes into the results (`kit::Keys`), and the active result shows its
+    // mark while the search keeps the keyboard; Enter adds the active result, not the best
+    // match. Shift+F10 opens the active result's menu, and a right-click on another result
+    // opens that one's. A control inside a row keeps its own Enter: with the second result
+    // active, Shift+Tab from the list reaches the first result's Add, and Enter adds that one.
+    let found = shell.update(|root, _, _| {
+        let filter = super::editor::filter(&root.ctx);
+        root.app
+            .encounters
+            .add_view(filter)
+            .map_or_else(Vec::new, |add| {
+                add.results
+                    .iter()
+                    .map(|row| {
+                        (
+                            row.name.clone(),
+                            !row.in_roster && row.unavailable.is_none(),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            })
+    });
+    assert!(
+        found.len() >= 2 && found[0].1 && found[1].1 && found[0].0 != found[1].0,
+        "two results to add: {found:?}"
+    );
+    shell.press("down down");
+    let mark = shell
+        .bounds("Keyboard row")
+        .expect("the active result shows its mark");
+    let second = shell
+        .bounds(&format!("Add {}", found[1].0))
+        .expect("the second result's Add");
+    assert!(
+        mark.top() <= second.top() && second.bottom() <= mark.bottom(),
+        "the mark is on the second result: {mark:?} {second:?}"
+    );
+    shell.press("shift-f10");
+    assert!(
+        shell.bounds("Open in Lookup").is_some(),
+        "the active result’s menu"
+    );
+    shell.press("escape");
+    shell.press("enter");
+    let names = shell.read(|root| root.app.encounters.roster_names().unwrap_or_default());
+    assert_eq!(
+        names.len(),
+        before + 3,
+        "Enter adds the active result: {names:?}"
+    );
+    assert_eq!(
+        names.last(),
+        Some(&found[1].0),
+        "the second result: {names:?}"
+    );
+    shell.right_click(&format!("Add {}", found[0].0));
+    assert!(
+        shell.bounds("Open in Lookup").is_some(),
+        "a right-click opens the same menu"
+    );
+    shell.press("escape");
+    shell.update(|root, window, cx| {
+        let list = root.pages.encounters.results.focus_handle(cx);
+        window.focus(&list, cx);
+    });
+    shell.press("down shift-tab enter");
+    let names = shell.read(|root| root.app.encounters.roster_names().unwrap_or_default());
+    assert_eq!(
+        (names.len(), names.last()),
+        (before + 4, Some(&found[0].0)),
+        "Enter on the first result's Add adds the first, not the active row: {names:?}"
+    );
+    // The search has the keyboard again with its words selected: typing replaces them.
     shell.type_text("cultist");
     let add = first_target(&mut shell, "id:add:");
     shell.click(&add);
     let names = shell.read(|root| root.app.encounters.roster_names().unwrap_or_default());
-    assert_eq!(names.len(), before + 3, "{names:?}");
+    assert_eq!(names.len(), before + 5, "{names:?}");
     assert_eq!(
         names.last().map(String::as_str),
         Some("Cultist"),
@@ -1410,7 +1482,8 @@ fn the_editors_at_the_smallest_window() {
         f32::from(
             root.pages
                 .encounters
-                .results_scroll
+                .results
+                .scroll()
                 .0
                 .borrow()
                 .base_handle
