@@ -5106,21 +5106,21 @@ mod tests {
                 "Rook keeps the mill.\n",
             )
         };
-        // Two events with a fault each (a link to no note), so a date that moves one moves its
-        // row in the menu of faults.
+        // Two events with a fault each (a place that no note has), so a date that moves one
+        // moves its row in the menu of faults.
         let raid_file = |when: &str| {
             world_file(
                 raid,
                 "Raid",
-                &format!("  type: event\n  when: {when}\n"),
-                "Smugglers raid the [[Old Mill]] and the Ferry, from the [[Lost Pier]].\n",
+                &format!("  type: event\n  when: {when}\n  in: '[[Lost Pier]]'\n"),
+                "Smugglers raid the [[Old Mill]] and the Ferry.\n",
             )
         };
         let storm = world_file(
             Uuid::new_v4(),
             "Storm",
-            "  type: event\n  when: Day 5\n",
-            "A storm floods the [[Drowned Road]].\n",
+            "  type: event\n  when: Day 5\n  in: '[[Drowned Road]]'\n",
+            "A storm floods the road.\n",
         );
         let vell_file = |body: &str| {
             splat::content::formats::fixture(
@@ -5170,6 +5170,9 @@ mod tests {
                 ),
             ),
         ]);
+        // The campaign's document: with it the load works out which Library entries the
+        // campaign's notes require (`usable`), as a stat block does.
+        crate::content_workspace::CampaignDocument::save_metadata(&campaign, None).unwrap();
         let mut index = ContentIndex::load(&[], Some(&campaign)).unwrap();
         let patch = true;
         let load = false;
@@ -5177,7 +5180,9 @@ mod tests {
             (
                 "body words",
                 "Locations/Old Mill.md",
-                mill_file("The smugglers stack barrels. See [[Ferry]].\n"),
+                mill_file(
+                    "The smugglers stack barrels. See [[Ferry]].\n\n- [ ] Who owns the barrels?\n",
+                ),
                 patch,
             ),
             (
