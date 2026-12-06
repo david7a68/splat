@@ -184,11 +184,15 @@ fight or rest has happened, start a new run to play this one again.
 
 ## Run storage and campaign initiative
 
-In **Campaign → Rules and runs**, choose the run folder and the NPC
-initiative rule. The folder defaults to `Encounter Runs`. Close the run before
+In **Campaign → Link and folder**, choose the run folder, under the session
+folder. In **Campaign → Rules and runs**, choose the NPC initiative rule. Each
+has its own Save. The folder defaults to `Encounter Runs`. Close the run before
 changing the folder. If the old folder contains runs, choose **Move runs and save**
 to keep them available. **Save without moving** leaves the files in the old
-folder and takes those runs out of the list.
+folder and takes those runs out of the list. If the folder or a rule changes in
+`Campaign.md` after you edit it, Save waits: choose **Keep my changes**, or
+**Discard** to take the file's value. **Choose folder** on Encounters opens the
+run folder.
 
 Runs save as JSON. If the run file has changed on disk, choose **Replace the
 file with this run** or **Save as a new run**. The new copy keeps your changes
