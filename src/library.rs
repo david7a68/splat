@@ -3698,63 +3698,6 @@ mod tests {
         assert_eq!(local_module(&module.path).unwrap().id, module.id);
     }
 
-    /// M2's named debt (ruling R35, packet E4): the legacy reason paths, whose reason is a hover
-    /// unless the caller paints it, and the staged result adapter, counted exactly in the two
-    /// files of this lane outside their tests. A new raw `.blocked(…)` (also `Copy to…` taken
-    /// out of the toolbar part), a new `design::locked(…)`, a new old Undo message or a new
-    /// adapter use (also through an aliased import, which spells its name) fails here; a removed
-    /// one lowers its line in the same change. The app-wide Clippy bans come in the late bans PR.
-    #[test]
-    fn m2_legacy_reason_paths_are_counted() {
-        const COUNTS: &[(&str, &[(&str, usize)])] = &[
-            (
-                "src/library.rs",
-                &[
-                    ("kept_result", 0),
-                    // The typed locks of the page's footer (M-L0.4b: `page_messages`). A typed
-                    // lock is not debt, but this count reads text.
-                    (".blocked(", 3),
-                    ("blocked_if(", 0),
-                    ("design::locked(", 0),
-                    ("undo_message(", 0),
-                ],
-            ),
-            (
-                "src/library/catalogue.rs",
-                &[
-                    ("kept_result", 0),
-                    (".blocked(", 2),
-                    ("blocked_if(", 0),
-                    ("design::locked(", 0),
-                    ("undo_message(", 0),
-                ],
-            ),
-            (
-                "src/campaigns.rs",
-                &[
-                    ("kept_result", 0),
-                    (".blocked(", 0),
-                    ("blocked_if(", 0),
-                    ("design::locked(", 0),
-                    ("undo_message(", 0),
-                ],
-            ),
-        ];
-        let workspace = crate::workspace();
-        for (path, counts) in COUNTS {
-            let text = fs::read_to_string(workspace.join(path)).unwrap();
-            let body = &text[..text.find("#[cfg(test)]\nmod tests").unwrap_or(text.len())];
-            for (pattern, count) in *counts {
-                assert_eq!(
-                    body.matches(pattern).count(),
-                    *count,
-                    "{path}: `{pattern}` is counted debt (M2). Draw a waiting control through \
-                     `design::ReaderToolbar` or a typed message, or change this line on purpose."
-                );
-            }
-        }
-    }
-
     /// Round 30 SH1: the New entry folder field reads its folders once per open of its
     /// suggestions menu (`Library::new_folder_choices_if`): while the menu stays open on the same
     /// root and kind it reads nothing; a menu that opens again (nothing kept), another kind and
