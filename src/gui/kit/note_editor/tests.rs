@@ -10901,7 +10901,11 @@ fn the_link_picker() {
         false,
     );
     shell.click("Undo add “Cold Ford”");
-    assert_eq!(words(&pair), "[[Cold Ford]] [[Cold Ford]]");
+    assert_eq!(
+        words(&pair),
+        "[[Cold Ford]] [[Cold Ford]]",
+        "a link written twice stops the Undo"
+    );
     assert_eq!(links.created.borrow().as_slice(), ["Cold Ford"]);
     assert!(says(
         &mut shell,

@@ -707,7 +707,7 @@ mod tests {
             refused
                 .as_ref()
                 .is_err_and(|reason| reason.contains("“Still Pool” changed or moved")),
-            "{refused:?}"
+            "a file changed since its make refuses its Undo: {refused:?}"
         );
         assert_eq!(
             std::fs::read_to_string(&file).unwrap(),
