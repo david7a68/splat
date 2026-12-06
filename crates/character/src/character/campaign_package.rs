@@ -977,7 +977,7 @@ pub(super) fn former_paths(root: &Path, record: &EntitySnapshot) -> Vec<String> 
             .flatten()
         {
             let name = item.file_name().to_string_lossy().into_owned();
-            if name.ends_with(".md") {
+            if crate::content::is_note_file(Path::new(&name)) {
                 found.push(format!("{sub}/{name}"));
             }
         }
@@ -1850,7 +1850,7 @@ fn still_needed(campaign: &Path, changes: &[Change]) -> Option<Undone> {
         path.strip_prefix(campaign)
             .ok()
             .map(|relative| relative.to_string_lossy().into_owned())
-            .filter(|relative| relative.ends_with(".md"))
+            .filter(|relative| crate::content::is_note_file(Path::new(relative)))
     };
     let parsed = |path: &Path, bytes: Option<&[u8]>| {
         let text = std::str::from_utf8(bytes?).ok()?;
@@ -3333,7 +3333,7 @@ mod proof {
         pub(super) fn new(campaign: &Path, relative: &str) -> Result<Self, Outside> {
             let path = Path::new(relative);
             let lexical = path.starts_with(FOLDER)
-                && path.extension().is_some_and(|extension| extension == "md")
+                && crate::content::is_note_file(path)
                 && path
                     .components()
                     .all(|part| matches!(part, std::path::Component::Normal(_)));
