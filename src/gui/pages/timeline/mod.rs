@@ -25,7 +25,7 @@ use crate::timeline::{Kind, kind_icon};
 use crate::{Page, timeline};
 use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
-    ScrollHandle, SharedString, Styled, UniformListScrollHandle, Window, div, prelude::*, px,
+    ScrollHandle, SharedString, Styled, Window, div, prelude::*, px,
 };
 
 /// Two columns from this width of the page; below it the open event takes the list's place.
@@ -36,8 +36,10 @@ const TWO_COLUMNS_FROM: Pixels = px(640.0);
 pub struct State {
     /// The page was shown in the last poll: coming back reopens it (`TimelinePage::reopen`).
     shown: bool,
-    /// The list's virtual scroll.
-    pub(crate) list: UniformListScrollHandle,
+    /// The list's keys and its virtual scroll (`kit::KeyList`).
+    pub(crate) list: crate::gui::kit::KeyList,
+    /// The list's rows by their events, kept for the list's view (`list::index`).
+    pub(crate) index: crate::gui::kit::KeptIndex,
     /// The open event's form's scroll.
     pub(crate) form: ScrollHandle,
     /// The open event's form opens at its top in the next draw.
