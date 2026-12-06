@@ -1052,7 +1052,7 @@ fn entry_item(entry: Entry, from: ItemSource) -> Item {
 
 /// A campaign's World entry, finished with its file: the hash of the file's whole text as it
 /// was read (`text`; None when the reading changed under the load), and its body with each
-/// short link named as the reader shows it.
+/// short link named as the reader shows it. An embed of a note stays as written.
 fn finish_world_entry(
     item: &mut Item,
     text: Option<&str>,
@@ -1060,7 +1060,8 @@ fn finish_world_entry(
     session_names: &HashMap<String, String>,
 ) {
     item.source_text = text.map(text_hash);
-    item.entry.body = world::with_named_links(&item.entry.body, images, session_names).into();
+    item.entry.body =
+        world::with_named_links_keeping_embeds(&item.entry.body, images, session_names).into();
 }
 
 /// The Lookup items for one plain note: the note, then one for each heading.
@@ -1101,7 +1102,7 @@ fn note_items(
         .trim_start()
         .strip_prefix(&format!("# {}\n", note.name))
         .unwrap_or(&note.body);
-    let body = world::with_named_links(shown, images, session_names);
+    let body = world::with_named_links_keeping_embeds(shown, images, session_names);
     let headings = world::headings(&body);
     let mut entry = world::note_entry(&note.path, &note.name, body);
     // A plain note's properties: its aliases name it for links (`link_names`, `files`) as a
@@ -4330,6 +4331,8 @@ impl splat_campaign::trackers::RuleSource for ContentIndex {
 
 #[path = "lookup/card.rs"]
 pub mod card;
+#[path = "lookup/embed.rs"]
+pub mod embed;
 #[path = "lookup/held.rs"]
 mod held;
 pub use held::{HeldEnd, HeldNpc};

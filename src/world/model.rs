@@ -669,6 +669,35 @@ impl Reader {
         self.settle(followed)
     }
 
+    /// A press on a note link, by where it goes (`Destination`), as the reader that showed the
+    /// link found it from its own note: the note, a choice of several, or a note that does not
+    /// exist.
+    pub fn follow_to(
+        &mut self,
+        index: &ContentIndex,
+        to: &crate::lookup::card::Destination,
+    ) -> Option<Nav> {
+        use crate::lookup::card::Destination;
+        let go = match to {
+            Destination::Object { id, path, heading } => {
+                Go::Item(index.place(*id, path)?, heading.clone())
+            }
+            Destination::Several { ids, words } => {
+                let positions: Vec<usize> =
+                    ids.iter().filter_map(|&id| index.position(id)).collect();
+                self.choose_link(positions.clone(), words);
+                Go::Many(positions)
+            }
+            Destination::Nothing { words } => {
+                // The note's name, as a missing note's link names it: no heading, no alias.
+                let name = words.split('|').next().unwrap_or(words);
+                Go::Missing(name.split('#').next().unwrap_or(name).trim().to_owned())
+            }
+            Destination::Timeline(id) => Go::Timeline(id.clone()),
+        };
+        self.settle(go)
+    }
+
     /// A press on a link to the note at `at`.
     pub fn go_to(&mut self, at: usize) -> Option<Nav> {
         self.settle(Go::Item(at, None))

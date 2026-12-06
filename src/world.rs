@@ -600,6 +600,18 @@ pub fn with_named_links(body: &str, images: &Images, names: &HashMap<String, Str
     with_named_links_recorded(body, images, names, |_| NOTE_LINK).0
 }
 
+/// `with_named_links`, with each embed of a note (`![[Note]]`, `![[Note#Heading]]`: not an
+/// image) kept as written: the words the index keeps for a note, where a reader finds an embed
+/// by its words and draws the note's (`lookup::embed`), and the parse draws one it does not show
+/// as a link (`ContentIndex::wiki_link`).
+pub fn with_named_links_keeping_embeds(
+    body: &str,
+    images: &Images,
+    names: &HashMap<String, String>,
+) -> String {
+    rewrite_links(body, images, names, |_| NOTE_LINK, true).0
+}
+
 /// The `[[links]]` that the rewrite writes as Markdown links, by their bytes in `body`: those
 /// the one parse of the words finds (`note_editor::parse`), so every view reads a note's blocks
 /// as the note editor and Obsidian read them (issue 994). A `|` the parse reads as a table cell's
@@ -697,6 +709,18 @@ pub fn with_named_links_recorded(
     names: &HashMap<String, String>,
     prefix: impl Fn(&str) -> &'static str,
 ) -> (String, Vec<(std::ops::Range<usize>, usize)>) {
+    rewrite_links(body, images, names, prefix, false)
+}
+
+/// The one rewrite of a body's `[[links]]` (`with_named_links_recorded`); with `keep_embeds`,
+/// an embed of a note is kept as written (`with_named_links_keeping_embeds`).
+fn rewrite_links(
+    body: &str,
+    images: &Images,
+    names: &HashMap<String, String>,
+    prefix: impl Fn(&str) -> &'static str,
+    keep_embeds: bool,
+) -> (String, Vec<(std::ops::Range<usize>, usize)>) {
     let mut replaced = Vec::new();
     let mut output = String::with_capacity(body.len());
     let mut copied = 0;
@@ -705,6 +729,9 @@ pub fn with_named_links_recorded(
         else {
             continue;
         };
+        if keep_embeds && embed && !is_image(&target) {
+            continue;
+        }
         output.push_str(&body[copied..source.start]);
         copied = source.end;
         let made = output.len();

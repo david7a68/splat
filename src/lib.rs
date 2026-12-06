@@ -1670,6 +1670,10 @@ impl Splat {
             self.notes_give_way();
             self.lookup.open_id(id);
         }
+        if let Some(to) = self.sessions.wants_destination.take() {
+            self.notes_give_way();
+            self.lookup.open_destination(&to);
+        }
         if let Some(name) = self.sessions.wants_lookup.take() {
             self.notes_give_way();
             if !self.lookup.open_name(&name) {
