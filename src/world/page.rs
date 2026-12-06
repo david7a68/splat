@@ -1058,7 +1058,7 @@ impl WorldPage {
                 let open = self.repair.as_ref().is_some_and(|r| r.path == *path)
                     || matches!(
                         &self.error,
-                        Some(PageError::Unread(unread)) if unread.fault.path == *path
+                        Some(PageError::Unread(unread)) if unread.fault.path == path.as_str()
                     );
                 (
                     path.clone(),
@@ -1326,9 +1326,9 @@ impl WorldPage {
             let listed = index
                 .broken_world
                 .iter()
-                .any(|(path, _)| *path == unread.fault.path);
+                .any(|(path, _)| unread.fault.path == path.as_str());
             if !listed || unread.again {
-                let path = std::mem::take(&mut unread.fault.path);
+                let path = unread.fault.path.to_string();
                 self.error = None;
                 if listed {
                     self.open_repair(campaign, &path);
@@ -1341,7 +1341,7 @@ impl WorldPage {
         unread.seen = Some(generation);
         let fault = &unread.fault;
         Some(UnreadView {
-            path: fault.path.clone(),
+            path: fault.path.to_string(),
             file: fault
                 .path
                 .rsplit('/')
