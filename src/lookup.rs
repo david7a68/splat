@@ -5119,7 +5119,7 @@ mod tests {
         let storm = world_file(
             Uuid::new_v4(),
             "Storm",
-            "  type: event\n  when: Day 5\n  in: '[[Drowned Road]]'\n",
+            "  type: event\n  when: 5 years ago\n  in: '[[Drowned Road]]'\n",
             "A storm floods the road.\n",
         );
         let vell_file = |body: &str| {
@@ -5132,14 +5132,42 @@ mod tests {
             )
             .expect("schema-2 fixture")
         };
-        // A keyed Library creature that the campaign has not chosen: a stat block that names
+        // A package's keyed creature that the campaign has not chosen: a stat block that names
         // it makes it usable (`usable`).
-        let built_in = ContentIndex::load(&[], None).unwrap();
-        let creature_key = built_in
-            .items
-            .iter()
-            .find_map(|item| (item.entry.kind == "creature").then_some(item.entry.key.clone()?))
-            .expect("a keyed creature");
+        let shelf = tempfile::tempdir().unwrap();
+        let book = Uuid::new_v4();
+        std::fs::write(
+            shelf.path().join("Module.md"),
+            splat::content::formats::fixture(
+                "Module.md",
+                &format!(
+                    "splat_id: {book}\nsplat_kind: package\nsplat_name: Fen Book\nsplat_namespace: fen_book\n"
+                ),
+                "\n# Fen Book\n",
+            )
+            .expect("schema-2 fixture"),
+        )
+        .unwrap();
+        let creature_key = "fen_book:creatures/bog-beast";
+        std::fs::create_dir(shelf.path().join("Creatures")).unwrap();
+        std::fs::write(
+            shelf.path().join("Creatures/Bog Beast.md"),
+            splat::content::formats::fixture(
+                "Fixture.md",
+                &format!(
+                    "splat_id: {}\nsplat_kind: creature\nsplat_key: {creature_key}\nsplat_name: Bog Beast\nsplat_creature: {{}}\n",
+                    Uuid::new_v4()
+                ),
+                "",
+            )
+            .expect("schema-2 fixture"),
+        )
+        .unwrap();
+        let modules = [Module {
+            id: book,
+            name: "Fen Book".into(),
+            path: shelf.path().to_owned(),
+        }];
         let harbour = |front: &str, body: &str| format!("---\n{front}---\n# Harbour\n\n{body}");
         let (_dir, campaign) = campaign_with(&[
             (
@@ -5159,7 +5187,7 @@ mod tests {
                 "NPCs/Rook.md",
                 &rook_file("Rook", "  status: Missing\n  in: '[[Old Mill]]'\n"),
             ),
-            ("Events/Raid.md", &raid_file("Day 3")),
+            ("Events/Raid.md", &raid_file("3 years ago")),
             ("Events/Storm.md", &storm),
             ("NPCs/Vell.md", &vell_file("Vell sells maps.\n")),
             (
@@ -5173,7 +5201,7 @@ mod tests {
         // The campaign's document: with it the load works out which Library entries the
         // campaign's notes require (`usable`), as a stat block does.
         crate::content_workspace::CampaignDocument::save_metadata(&campaign, None).unwrap();
-        let mut index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let mut index = ContentIndex::load(&modules, Some(&campaign)).unwrap();
         let patch = true;
         let load = false;
         for (what, path, text, follows) in [
@@ -5233,7 +5261,7 @@ mod tests {
                 world_file(ferry, "Ferry", "  type: location\n", ""),
                 patch,
             ),
-            ("a date", "Events/Raid.md", raid_file("Day 9"), load),
+            ("a date", "Events/Raid.md", raid_file("9 years ago"), load),
             (
                 "a plain note that stops parsing",
                 "Notes/Harbour.md",
@@ -5310,7 +5338,7 @@ mod tests {
             let _ = index.note_faults();
             let _ = index.link_problem_words(index.world[0]);
             let followed = index.followed(&BTreeSet::from([path.to_owned()])).unwrap();
-            let loaded = ContentIndex::load(&[], Some(&campaign)).unwrap();
+            let loaded = ContentIndex::load(&modules, Some(&campaign)).unwrap();
             for ((table, followed), (_, loaded)) in
                 tables(&followed).into_iter().zip(tables(&loaded))
             {
