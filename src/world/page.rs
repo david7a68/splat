@@ -51,11 +51,94 @@ impl From<String> for PageError {
 }
 
 /// A generated NPC with the table facts its card shows.
-type Held = (
-    crate::npc_generator::Generated,
-    Vec<crate::npc_generator::TableProblem>,
-    Vec<String>,
-);
+#[derive(Clone, Debug)]
+struct Held {
+    npc: crate::npc_generator::Generated,
+    problems: Vec<crate::npc_generator::TableProblem>,
+    sources: Vec<String>,
+}
+
+/// The page's generated NPC. One value, so a held NPC and a discarded one are never both there,
+/// and its card and its row never both show. Only [`HeldNpc::step`] moves it.
+#[derive(Clone, Debug, Default)]
+enum HeldNpc {
+    #[default]
+    None,
+    /// An unsaved NPC (a held draft), and its card is the view. Only Save NPC and Discard end it.
+    Card(Held),
+    /// An unsaved NPC whose card is not the view: one row above the view names it.
+    Row(Held),
+    /// The NPC that Discard let go, for one `Undo discard`.
+    Discarded(Held),
+}
+
+/// A move of the page's generated NPC.
+#[derive(Debug)]
+enum HeldMove {
+    /// A new NPC (Generate NPC, Again, Lookup's NPC): its card is the view, and it replaces a
+    /// discarded NPC's Undo.
+    Rolled(Held),
+    /// `Show` on the row, the rail's link, Lookup's link, Generate NPC while one is held.
+    Show,
+    /// Another view takes the pane. A held NPC keeps its row; a discarded NPC's Undo ends, as an
+    /// Undo message ends when the DM moves on.
+    Leave,
+    /// The card's Save wrote the NPC.
+    Saved,
+    /// The card's Discard.
+    Discard,
+    /// `Undo discard`: the same NPC, with its table facts, on its card again.
+    UndoDiscard,
+    /// Another campaign: the page starts again.
+    Drop,
+}
+
+impl HeldNpc {
+    /// The one function that moves the held NPC.
+    fn step(self, act: HeldMove) -> Self {
+        use HeldMove as M;
+        match (self, act) {
+            (_, M::Rolled(held)) => Self::Card(held),
+            (_, M::Drop) | (Self::Card(_), M::Saved) | (Self::Discarded(_), M::Leave) => Self::None,
+            (Self::Card(held) | Self::Row(held), M::Show)
+            | (Self::Discarded(held), M::UndoDiscard) => Self::Card(held),
+            (Self::Card(held) | Self::Row(held), M::Leave) => Self::Row(held),
+            (Self::Card(held), M::Discard) => Self::Discarded(held),
+            (state, M::Show | M::Leave | M::Saved | M::Discard | M::UndoDiscard) => state,
+        }
+    }
+
+    /// The unsaved NPC, on its card or in its row.
+    fn held(&self) -> Option<&Held> {
+        match self {
+            Self::Card(held) | Self::Row(held) => Some(held),
+            Self::None | Self::Discarded(_) => None,
+        }
+    }
+
+    /// The unsaved NPC while its card is the view.
+    fn card(&self) -> Option<&Held> {
+        match self {
+            Self::Card(held) => Some(held),
+            _ => None,
+        }
+    }
+
+    fn card_mut(&mut self) -> Option<&mut Held> {
+        match self {
+            Self::Card(held) => Some(held),
+            _ => None,
+        }
+    }
+
+    /// The unsaved NPC while its row names it.
+    fn row(&self) -> Option<&Held> {
+        match self {
+            Self::Row(held) => Some(held),
+            _ => None,
+        }
+    }
+}
 
 /// The page's one kept result (`Note repaired.`, a generated NPC's discard). A later one
 /// replaces it; it shows only while its own state holds (`page_messages`).
@@ -185,18 +268,12 @@ pub struct WorldPage {
     repair: Option<crate::world::repair::Repair>,
     kept_repairs: Vec<crate::world::repair::Repair>,
     campaign: Option<Uuid>,
-    /// An unsaved generated NPC is a held draft. Only Save NPC and Discard end it.
-    generated: Option<crate::npc_generator::Generated>,
-    /// Whether the held NPC's card is the view. If not, one row above the view names it.
-    generated_shown: bool,
+    /// The generated NPC: held on its card or in its row, or discarded with an Undo.
+    held: HeldNpc,
     /// The card's `Undo reroll all`: the NPC before the last `Reroll all`.
     rerolled: crate::npc_generator::RerollUndo,
-    /// The NPC that Discard let go, with its table facts, for one `Undo discard`.
-    discarded_npc: Option<Held>,
     /// The page's result (`Note repaired.` or the NPC's discard), with its order.
     results: design::Results<PageSlot, PageKept>,
-    generator_problems: Vec<crate::npc_generator::TableProblem>,
-    generator_sources: Vec<String>,
     error: Option<PageError>,
     repaired: Option<Uuid>,
     /// Lookup's link found this page holding an unsaved NPC, so Lookup kept its own.
@@ -340,10 +417,8 @@ impl WorldPage {
             self.kept_repairs.clear();
             // Typed Log lines are kept, by campaign; the switch guard counts them as unsaved.
             self.reader = Reader::keep_log_lines(std::mem::take(&mut self.reader));
-            self.generated = None;
-            self.generated_shown = false;
+            self.move_held(HeldMove::Drop);
             self.rerolled.end();
-            self.discarded_npc = None;
             self.marker_copied.owner_changed(&MarkerSlot);
             // The ticks' store keeps them: each shows only in its own campaign (`TickOwner`), and
             // a campaign change is none of a tick's end events.
@@ -372,22 +447,24 @@ impl WorldPage {
         }
     }
 
-    /// Another view takes the pane. A held NPC keeps its row; the Undo for a discarded NPC
-    /// ends, as an Undo message ends when the DM moves on.
+    /// Another view takes the pane (`HeldMove::Leave`).
     fn leave_card(&mut self) {
-        self.generated_shown = false;
+        self.move_held(HeldMove::Leave);
         self.rerolled.end();
-        self.discarded_npc = None;
+    }
+
+    fn move_held(&mut self, act: HeldMove) {
+        self.held = std::mem::take(&mut self.held).step(act);
     }
 
     /// An unsaved generated NPC, which Lookup's link must not replace.
     pub fn has_generated(&self) -> bool {
-        self.generated.is_some()
+        self.held.held().is_some()
     }
 
     /// The name of the unsaved generated NPC, for the app's list of unsaved work.
     pub fn held_npc(&self) -> Option<&str> {
-        self.generated.as_ref().map(|npc| npc.name.as_str())
+        self.held.held().map(|held| held.npc.name.as_str())
     }
 
     /// The rail's link to the held NPC: its card becomes the view.
@@ -404,12 +481,12 @@ impl WorldPage {
 
     /// The held NPC's card becomes the view again.
     fn show_held(&mut self) {
-        if self.generated.is_some() {
+        if self.held.held().is_some() {
             self.view = View::Reader;
             self.keep_repair();
             self.new_kind = None;
             self.error = None;
-            self.generated_shown = true;
+            self.move_held(HeldMove::Show);
         }
     }
 
@@ -433,12 +510,12 @@ impl WorldPage {
         self.error = None;
         self.lookup_kept = false;
         self.marker_copied.owner_changed(&MarkerSlot);
-        self.generated = Some(card.npc);
-        self.generated_shown = true;
+        self.move_held(HeldMove::Rolled(Held {
+            npc: card.npc,
+            problems: card.problems,
+            sources: card.sources,
+        }));
         self.rerolled.end();
-        self.discarded_npc = None;
-        self.generator_problems = card.problems;
-        self.generator_sources = card.sources;
     }
 
     pub fn open_repair(&mut self, campaign: &Campaign, path: &str) {
@@ -473,7 +550,7 @@ impl WorldPage {
     /// New note, NPC or location keeps a held NPC in its row. Generate NPC shows the held
     /// NPC's card, where Reroll rolls another.
     fn begin_new(&mut self, kind: &'static str, index: Option<&ContentIndex>) {
-        if kind == "generate" && self.generated.is_some() {
+        if kind == "generate" && self.held.held().is_some() {
             self.show_held();
             return;
         }
@@ -496,12 +573,13 @@ impl WorldPage {
         let tables = index.npc_tables();
         match crate::npc_generator::roll(&tables) {
             Ok(npc) => {
-                let before = self.generated.replace(npc);
+                let before = self.held.held().map(|held| held.npc.clone());
                 self.marker_copied.owner_changed(&MarkerSlot);
-                self.generated_shown = true;
-                self.discarded_npc = None;
-                self.generator_sources = tables.sources;
-                self.generator_problems = tables.problems;
+                self.move_held(HeldMove::Rolled(Held {
+                    npc,
+                    problems: tables.problems,
+                    sources: tables.sources,
+                }));
                 before
             }
             Err(error) => {
@@ -513,7 +591,7 @@ impl WorldPage {
 
     /// Whether the held NPC's card is the view.
     fn card_shown(&self) -> bool {
-        self.generated.is_some() && self.generated_shown
+        self.held.card().is_some()
     }
 
     /// The page's result, while its own state holds: the discarded NPC while no NPC is held,
@@ -528,9 +606,7 @@ impl WorldPage {
             return;
         };
         let shows = match &shown.value().0 {
-            crate::world::PageResult::Discarded(_) => {
-                self.discarded_npc.is_some() && self.generated.is_none()
-            }
+            crate::world::PageResult::Discarded(_) => matches!(self.held, HeldNpc::Discarded(_)),
             crate::world::PageResult::Repaired => open.is_some() && self.repaired == open,
         };
         if shows {
@@ -540,10 +616,8 @@ impl WorldPage {
 
     /// `Undo discard`: the same NPC, with its table facts, on its card again.
     fn undo_discard(&mut self) {
-        if let Some((npc, problems, sources)) = self.discarded_npc.take() {
-            self.generated = Some(npc);
-            self.generator_problems = problems;
-            self.generator_sources = sources;
+        if matches!(self.held, HeldNpc::Discarded(_)) {
+            self.move_held(HeldMove::UndoDiscard);
             self.show_held();
         }
     }
@@ -770,7 +844,7 @@ impl WorldPage {
     /// a reason line about Lookup's NPC ends with the NPC it explains.
     pub fn follow_campaign(&mut self, campaign: Uuid) {
         self.set_campaign(campaign);
-        if self.generated.is_none() {
+        if self.held.held().is_none() {
             self.lookup_kept = false;
             self.lookup_npc = None;
         }
@@ -955,7 +1029,7 @@ impl WorldPage {
             && self.search.trim().is_empty()
             && self.filter().is_empty()
             && self.new_kind.is_none()
-            && self.generated.is_none()
+            && self.held.held().is_none()
             && self.error.is_none()
     }
 
@@ -1108,10 +1182,7 @@ impl WorldPage {
 
     /// The held NPC's name, while its card is not the view: its row above the view.
     pub fn held_name(&self) -> Option<&str> {
-        self.generated
-            .as_ref()
-            .filter(|_| !self.generated_shown)
-            .map(|npc| npc.name.as_str())
+        self.held.row().map(|held| held.npc.name.as_str())
     }
 
     /// `Show` on the held NPC's row.
@@ -1184,10 +1255,9 @@ impl WorldPage {
                 self.view = View::Reader;
                 self.new_kind = None;
                 // A New form's save leaves a held NPC in its row.
-                if self.generated_shown {
+                if self.held.card().is_some() {
                     self.marker_copied.owner_changed(&MarkerSlot);
-                    self.generated = None;
-                    self.generated_shown = false;
+                    self.move_held(HeldMove::Saved);
                 }
                 self.new_name.clear();
                 self.note_type.clear();
@@ -1201,11 +1271,15 @@ impl WorldPage {
 
     /// The held NPC's card, while it is the view.
     pub fn card(&self, index: &ContentIndex) -> Option<CardView> {
-        let npc = self.generated.as_ref().filter(|_| self.generated_shown)?;
+        let Held {
+            npc,
+            problems,
+            sources,
+        } = self.held.card()?;
         Some(CardView {
             npc: npc.clone(),
-            problems: self.generator_problems.clone(),
-            sources: self.generator_sources.clone(),
+            problems: problems.clone(),
+            sources: sources.clone(),
             save_path: crate::world::new_entry_path(
                 Some(index),
                 &npc.name,
@@ -1226,8 +1300,8 @@ impl WorldPage {
 
     /// The DM's own name for the held NPC, before Save.
     pub fn set_generated_name(&mut self, words: &str) {
-        if let Some(npc) = self.generated.as_mut().filter(|_| self.generated_shown) {
-            npc.rename(words);
+        if let Some(held) = self.held.card_mut() {
+            held.npc.rename(words);
             self.rerolled.end();
         }
     }
@@ -1236,14 +1310,17 @@ impl WorldPage {
     /// A failed roll keeps the part it had.
     fn reroll(&mut self, part: crate::npc_generator::Part, index: &ContentIndex) {
         let tables = index.npc_tables();
-        let Some(npc) = self.generated.as_mut() else {
+        let Some(held) = self.held.card_mut() else {
             return;
         };
-        match npc.apply_fresh(crate::npc_generator::Move::Reroll(part), &tables) {
+        match held
+            .npc
+            .apply_fresh(crate::npc_generator::Move::Reroll(part), &tables)
+        {
             Ok(()) => {
                 self.error = None;
-                self.generator_sources = tables.sources;
-                self.generator_problems = tables.problems;
+                held.sources = tables.sources;
+                held.problems = tables.problems;
             }
             Err(error) => self.error = Some(error.into()),
         }
@@ -1251,7 +1328,7 @@ impl WorldPage {
 
     /// A press in the held NPC's card.
     pub fn card_act(&mut self, act: CardAct, campaign: &Campaign, index: &ContentIndex) {
-        let Some(npc) = self.generated.as_ref().filter(|_| self.generated_shown) else {
+        let Some(Held { npc, .. }) = self.held.card() else {
             return;
         };
         // `Undo reroll all` is the card's until its next change.
@@ -1273,28 +1350,23 @@ impl WorldPage {
             CardAct::UndoReroll => {
                 if let Some(before) = self.rerolled.take() {
                     self.marker_copied.owner_changed(&MarkerSlot);
-                    self.generated = Some(before);
+                    if let Some(held) = self.held.card_mut() {
+                        held.npc = before;
+                    }
                     self.error = None;
                 }
             }
             CardAct::Reroll(part) => self.reroll(part, index),
             CardAct::Discard => {
-                if let Some(npc) = self.generated.take() {
-                    // The copy's result belonged to this card; `Undo discard` does not bring it
-                    // back.
-                    self.marker_copied.owner_changed(&MarkerSlot);
-                    self.results
-                        .record(PageKept(crate::world::PageResult::Discarded(
-                            npc.name.clone(),
-                        )));
-                    self.discarded_npc = Some((
-                        npc,
-                        std::mem::take(&mut self.generator_problems),
-                        std::mem::take(&mut self.generator_sources),
-                    ));
-                    self.generated_shown = false;
-                    self.error = None;
-                }
+                // The copy's result belonged to this card; `Undo discard` does not bring it
+                // back.
+                self.marker_copied.owner_changed(&MarkerSlot);
+                self.results
+                    .record(PageKept(crate::world::PageResult::Discarded(
+                        npc.name.clone(),
+                    )));
+                self.move_held(HeldMove::Discard);
+                self.error = None;
             }
         }
     }
@@ -1447,7 +1519,7 @@ impl WorldPage {
         let frame = design::outcome::PaneFrame::new();
         let mut messages: Messages<'_, crate::world::FooterAct> = Messages::new();
         let form = self.new_kind.is_some() || self.card_shown();
-        if let Some(npc) = self.generated.as_ref().filter(|_| self.generated_shown) {
+        if let Some(Held { npc, .. }) = self.held.card() {
             if let Some(name) = self.lookup_npc.as_ref().filter(|_| self.lookup_kept) {
                 messages.outcome(Notice::new(crate::world::said(&kept_in_lookup(
                     name, &npc.name,
@@ -1701,7 +1773,7 @@ mod tests {
     }
 
     fn held(page: &WorldPage) -> Option<String> {
-        page.generated.as_ref().map(|npc| npc.name.clone())
+        page.held_npc().map(str::to_owned)
     }
 
     fn npc_files(dir: &std::path::Path) -> Vec<String> {
@@ -1714,9 +1786,9 @@ mod tests {
         files
     }
 
-    /// The held NPC's row shows above another view, and its card is not the view.
-    fn row_shown(page: &WorldPage, index: &ContentIndex, npc: &str) -> bool {
-        page.held_name() == Some(npc) && page.card(index).is_none()
+    /// The held NPC's row shows above another view (so its card is not the view: `HeldNpc`).
+    fn row_shown(page: &WorldPage, npc: &str) -> bool {
+        page.held_name() == Some(npc)
     }
 
     /// The pane's footer words and Undo labels, with no note open.
@@ -1752,7 +1824,7 @@ mod tests {
         page.refresh(&index, &campaign);
         page.press_new("generate", Some(&index));
         let npc = held(&page).expect("the generator rolled an NPC");
-        let rolled = page.generated.clone().unwrap();
+        let rolled = page.held.card().cloned().unwrap();
         assert!(page.card(&index).is_some(), "the card shows");
 
         type Path<'a> = (&'a str, Box<dyn Fn(&mut WorldPage) -> bool + 'a>);
@@ -1827,12 +1899,11 @@ mod tests {
         for (id, path) in &paths {
             let reached = path(&mut page);
             let kept = held(&page).as_deref() == Some(npc.as_str());
-            let shown = row_shown(&page, &index, &npc);
+            let shown = row_shown(&page, &npc);
             if !(reached && kept && shown) {
                 failed.push(format!("{id}: reached {reached}, kept {kept}, row {shown}"));
                 // Hold the same NPC again so the next path starts from the same state.
-                page.generated = Some(rolled.clone());
-                page.generated_shown = true;
+                page.held = HeldNpc::Card(rolled.clone());
                 continue;
             }
             page.press_show_held();
@@ -1869,6 +1940,74 @@ mod tests {
         assert!(held(&page).is_none(), "no row after the save");
     }
 
+    /// Every move of the held NPC from every state: the one table of `HeldNpc::step`.
+    #[test]
+    fn the_held_npc_moves_by_one_table() {
+        let named = |name: &str| Held {
+            npc: crate::npc_generator::Generated {
+                name: name.to_owned(),
+                attributes: Default::default(),
+            },
+            problems: Vec::new(),
+            sources: Vec::new(),
+        };
+        // A state as words: its kind and its NPC's name.
+        let words = |state: &HeldNpc| match state {
+            HeldNpc::None => "none".to_owned(),
+            HeldNpc::Card(held) => format!("card {}", held.npc.name),
+            HeldNpc::Row(held) => format!("row {}", held.npc.name),
+            HeldNpc::Discarded(held) => format!("discarded {}", held.npc.name),
+        };
+        let act = |name: &str| match name {
+            "rolled B" => HeldMove::Rolled(named("B")),
+            "show" => HeldMove::Show,
+            "leave" => HeldMove::Leave,
+            "saved" => HeldMove::Saved,
+            "discard" => HeldMove::Discard,
+            "undo discard" => HeldMove::UndoDiscard,
+            _ => HeldMove::Drop,
+        };
+        let acts = [
+            "rolled B",
+            "show",
+            "leave",
+            "saved",
+            "discard",
+            "undo discard",
+            "drop",
+        ];
+        // Each state, and its next state after each act, in the order of `acts`.
+        let table = [
+            (HeldNpc::None, "card B, none, none, none, none, none, none"),
+            (
+                HeldNpc::Card(named("A")),
+                "card B, card A, row A, none, discarded A, card A, none",
+            ),
+            (
+                HeldNpc::Row(named("A")),
+                "card B, card A, row A, row A, row A, row A, none",
+            ),
+            (
+                HeldNpc::Discarded(named("A")),
+                "card B, discarded A, none, discarded A, discarded A, card A, none",
+            ),
+        ];
+        let mut wrong = Vec::new();
+        for (state, expected) in table {
+            assert_eq!(expected.split(", ").count(), acts.len(), "{expected}");
+            for (name, expected) in acts.iter().zip(expected.split(", ")) {
+                let next = words(&state.clone().step(act(name)));
+                if next != expected {
+                    wrong.push(format!(
+                        "{} + {name}: {next}, not {expected}",
+                        words(&state)
+                    ));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
     /// Discard lets the NPC go with `Undo discard`, which brings the same NPC back. Moving on
     /// ends the Undo, and a new NPC replaces it.
     #[test]
@@ -1880,7 +2019,7 @@ mod tests {
         page.refresh(&index, &campaign);
         page.press_new("generate", Some(&index));
         let npc = held(&page).unwrap();
-        let attributes = page.generated.clone().unwrap().attributes;
+        let attributes = page.held.card().unwrap().npc.attributes.clone();
         let notice = format!("{npc} draft discarded.");
         let undo =
             crate::design::outcome::UndoStep::of(crate::design::outcome::Verb::Discard, &npc)
@@ -1907,7 +2046,9 @@ mod tests {
             &mut crate::tracker_reader::Reader(&mut Default::default()),
         );
         assert_eq!(
-            page.generated.as_ref().map(|n| (&n.name, &n.attributes)),
+            page.held
+                .card()
+                .map(|held| (&held.npc.name, &held.npc.attributes)),
             Some((&npc, &attributes)),
             "AD1-undo-discard: the same NPC comes back"
         );
@@ -1919,7 +2060,7 @@ mod tests {
         assert!(footer(&mut page, &index, &campaign).contains(&notice));
         page.press_check_row(View::Problems);
         assert!(
-            !footer(&mut page, &index, &campaign).contains(&notice) && page.discarded_npc.is_none(),
+            !footer(&mut page, &index, &campaign).contains(&notice),
             "AD1-undo-ends: another view ends the Undo"
         );
         assert!(npc_files(dir.path()).is_empty(), "Discard writes nothing");
@@ -1928,7 +2069,6 @@ mod tests {
         page.press_new("generate", Some(&index));
         page.card_act(CardAct::Discard, &campaign, &index);
         page.press_new("generate", Some(&index));
-        assert!(page.discarded_npc.is_none());
         assert!(
             !footer(&mut page, &index, &campaign)
                 .iter()
