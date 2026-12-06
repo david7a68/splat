@@ -6,9 +6,7 @@ use super::tiles::{self, Press};
 use super::{Out, SpellLinks};
 use crate::design::reader::human_label;
 use crate::gui::kit;
-use crate::gui::theme::{
-    FOCUS_WIDTH, HAIRLINE_WIDTH, L, RADIUS_CONTROL, S, Type, TypeExt, XL, XS, colors,
-};
+use crate::gui::theme::{HAIRLINE_WIDTH, L, RADIUS_CONTROL, S, Type, TypeExt, XL, XS, colors};
 use crate::library::creature::{self, ABILITIES, ABILITY_CELLS, DETAILS, SAVE_CELL, stat, value};
 use crate::library::presentation::ReadingSection;
 use crate::library::view::RunValues;
@@ -321,9 +319,8 @@ fn link_cell(out: &Out<'_>, width: f32, text: &str, link: &RollLink) -> AnyEleme
         .justify_end()
         .rounded(RADIUS_CONTROL)
         .cursor_pointer()
-        // Tab reaches it (its own focus handle, `Out::keyboard`), with the ring; Enter or Space
+        // Tab reaches it (its own focus handle and ring, `Out::keyboard`); Enter or Space
         // rolls it.
-        .focus_visible(move |s| s.border(FOCUS_WIDTH).border_color(c.focus))
         .ty(Type::Stat)
         .text_color(c.accent)
         .hover(move |s| s.text_color(c.focus))

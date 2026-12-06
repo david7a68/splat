@@ -15,23 +15,32 @@ use gpui::{
 };
 use gpui_component::scroll::{ScrollableElement, ScrollableMask};
 
-/// A column that fills its parent and scrolls its `content` up and down.
-/// Its view, less the bar's lane, is the room of the layers its content opens (`kit::layer`).
-pub fn scroll_column(id: impl Into<ElementId>, content: impl IntoElement) -> impl IntoElement {
-    div()
-        .relative()
-        .size_full()
-        .min_h_0()
-        .child(super::layer::room_start(SCROLL_BAR_WIDTH))
-        .child(
-            div()
-                .id(id.into())
-                .size_full()
-                .min_h_0()
-                .overflow_y_scrollbar()
-                .child(lane(content)),
-        )
-        .child(super::layer::room_end())
+/// A column that fills its parent and scrolls its `content` up and down. Its offset is kept
+/// under its id; a control in it that gains the keyboard comes into view, and its view, less the
+/// bar's lane, is the room of the layers its content opens (`scroll_column_with`).
+pub fn scroll_column(id: impl Into<ElementId>, content: impl IntoElement) -> ScrollColumn {
+    ScrollColumn {
+        id: id.into(),
+        content: content.into_any_element(),
+    }
+}
+
+/// The column `scroll_column` makes.
+#[derive(IntoElement)]
+pub struct ScrollColumn {
+    id: ElementId,
+    content: AnyElement,
+}
+
+impl RenderOnce for ScrollColumn {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let key = ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "offset".into());
+        let handle = window
+            .use_keyed_state(key, cx, |_, _| ScrollHandle::new())
+            .read(cx)
+            .clone();
+        scroll_column_with(self.id, &handle, self.content).into_any_element()
+    }
 }
 
 /// A scroll column whose offset the page keeps and moves (`handle.scroll_to_item`,
@@ -39,12 +48,16 @@ pub fn scroll_column(id: impl Into<ElementId>, content: impl IntoElement) -> imp
 ///
 /// The bar is on a frame around the scroll, not on the scroll: GPUI moves every child of a scroll
 /// by its offset, so a bar inside it would move up with the words and leave the view.
+///
+/// It shows what its own content asks for (`takes_asks`): a control that a key gave the keyboard,
+/// a page's reveal.
 pub fn scroll_column_with(
     id: impl Into<ElementId>,
     handle: &ScrollHandle,
     content: impl IntoElement,
 ) -> impl IntoElement {
     let id = id.into();
+    let (before, after) = takes_asks(handle, gpui::Axis::Vertical);
     div()
         .id(ElementId::NamedChild(
             std::sync::Arc::new(id.clone()),
@@ -53,6 +66,7 @@ pub fn scroll_column_with(
         .relative()
         .size_full()
         .min_h_0()
+        .child(before)
         // Its view, less the bar's lane, is the room of the layers its content opens.
         .child(super::layer::room_start(SCROLL_BAR_WIDTH))
         .child(
@@ -64,7 +78,127 @@ pub fn scroll_column_with(
                 .child(lane(content)),
         )
         .child(super::layer::room_end())
+        .child(after)
         .vertical_scrollbar(handle)
+}
+
+/// The two halves of a scroll's part in showing what is asked (`kit::reveal`): the first goes
+/// before the scroll in its frame and the second after it. Every kit scroll takes asks through
+/// them (a column, a kept column, a layer's frame, a sideways strip, the screen's tab strip).
+///
+/// An ask made before the scroll (a part outside it) is kept aside while the scroll places its
+/// content and given back after, so the scroll takes only an ask that its own content made: once
+/// per frame, the last one made, from the bounds of that same layout (`show`). A control's ask
+/// (`kit::focus`, or a text field's as it takes the keyboard) counts only after a key; a page's
+/// ask (`reveal::ask`) counts after any input, with its own align. Each scroll then passes the
+/// ask on, where its move put the part, so the scroll around it shows the rest: a strip across
+/// in a column, a column that grows with its content in a column that scrolls.
+pub(crate) fn takes_asks(
+    handle: &ScrollHandle,
+    axis: gpui::Axis,
+) -> (impl IntoElement, impl IntoElement) {
+    let aside = std::rc::Rc::new(std::cell::Cell::new(None));
+    let before = {
+        let aside = aside.clone();
+        canvas(
+            move |_, window: &mut Window, _| aside.set(window.take_autoscroll()),
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_0()
+    };
+    let handle = handle.clone();
+    let after = canvas(
+        move |_, window: &mut Window, cx: &mut App| {
+            let target = window.take_autoscroll();
+            if let Some(outside) = aside.take() {
+                window.request_autoscroll(outside);
+            }
+            let Some(target) = target else {
+                return;
+            };
+            let page = super::focus::take_page_ask(target, window, cx);
+            // A press that gives the keyboard moves nothing (a field asks too as it takes it).
+            let Some(align) = page.or(window
+                .last_input_was_keyboard()
+                .then_some(super::reveal::Align::Least))
+            else {
+                return;
+            };
+            // The scroll moves what it can, and passes the ask on, where its move put the part,
+            // so a scroll around it shows the rest (a column in a column that does not scroll,
+            // a strip across in a column).
+            let moved = show(&handle, target, align, axis, window);
+            let target = Bounds::new(target.origin + moved, target.size);
+            match page {
+                // A scroll that moved placed the part: the next one only shows it whole.
+                Some(align) => {
+                    let align = if moved == gpui::Point::default() {
+                        align
+                    } else {
+                        super::reveal::Align::Least
+                    };
+                    super::reveal::ask(target, align, window, cx);
+                }
+                None => window.request_autoscroll(target),
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .size_0();
+    (before, after)
+}
+
+/// `scroll` (an element that scrolls by `handle`, in a frame of its own size) with its part in
+/// showing what is asked (`takes_asks`), for a scroll that is no kit column (a test's).
+pub(crate) fn taking_asks(handle: &ScrollHandle, scroll: impl IntoElement) -> impl IntoElement {
+    let (before, after) = takes_asks(handle, gpui::Axis::Vertical);
+    div()
+        .relative()
+        .h_full()
+        .child(before)
+        .child(scroll)
+        .child(after)
+}
+
+/// The one place a scroll moves to show `target` (bounds from this frame's layout): the least
+/// that shows it whole, or its top at the view's top (`reveal::offset_for`), along `axis`. It
+/// returns how far the content moved.
+fn show(
+    handle: &ScrollHandle,
+    target: Bounds<Pixels>,
+    align: super::reveal::Align,
+    axis: gpui::Axis,
+    window: &mut Window,
+) -> gpui::Point<Pixels> {
+    let view = handle.bounds();
+    let offset = handle.offset();
+    let most = handle.max_offset();
+    let moved = match axis {
+        gpui::Axis::Vertical => {
+            let y = super::reveal::offset_for(target, view, offset.y, most.y, align);
+            gpui::point(offset.x, y)
+        }
+        gpui::Axis::Horizontal => {
+            // Across, as `offset_for` works up and down: the axes swapped.
+            let swap = |b: Bounds<Pixels>| {
+                Bounds::new(
+                    gpui::point(b.origin.y, b.origin.x),
+                    gpui::size(b.size.height, b.size.width),
+                )
+            };
+            let x = super::reveal::offset_for(swap(target), swap(view), offset.x, most.x, align);
+            gpui::point(x, offset.y)
+        }
+    };
+    if moved != offset {
+        #[cfg(test)]
+        super::probe::note_scroll_move();
+        handle.set_offset(moved);
+        window.refresh();
+    }
+    moved - offset
 }
 
 /// `scroll_column_with`, with the hairline at its foot while it can scroll further down
@@ -149,6 +283,7 @@ impl RenderOnce for Sideways {
             .use_keyed_state(child("offset"), cx, |_, _| ScrollHandle::new())
             .read(cx)
             .clone();
+        let (before, after) = takes_asks(&handle, gpui::Axis::Horizontal);
         // The bar and the mask are on a frame around the strip: inside it they would move with
         // the content (`scroll_column_with`).
         div()
@@ -157,6 +292,7 @@ impl RenderOnce for Sideways {
             .w_full()
             .min_w_0()
             .overflow_x_hidden()
+            .child(before)
             .child(
                 div()
                     .id(self.id)
@@ -169,6 +305,7 @@ impl RenderOnce for Sideways {
                     .track_scroll(&handle)
                     .child(div().flex_none().min_w_full().child(self.content)),
             )
+            .child(after)
             // Takes a sideways step first, so the page never also turns it into a step down.
             .child(ScrollableMask::new(gpui::Axis::Horizontal, &handle))
             .horizontal_scrollbar(&handle)

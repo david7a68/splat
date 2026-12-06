@@ -402,8 +402,19 @@ impl Page {
             Self::Settings => "Settings",
         }
     }
+    /// The page's line for a state it explains (its empty state, the no-campaign state): what
+    /// the page is for (`purpose`), then `then`. The one way such a line is made, so no page
+    /// leaves its purpose out (`gui::pages::page_empty`, the Library's no-campaign line in
+    /// `gui::pages::library::header`).
+    pub(crate) fn says(self, then: Option<&str>) -> String {
+        match then {
+            Some(then) => format!("{} {then}", self.purpose()),
+            None => self.purpose().to_owned(),
+        }
+    }
+
     /// What the page is for, in one line: the start of its empty state and of the no-campaign
-    /// state (`gui::pages::page_empty`). The DM's first step there is the state's action. A new
+    /// state (`says`). The DM's first step there is the state's action. A new
     /// page does not compile until it has its line.
     pub(crate) fn purpose(self) -> &'static str {
         match self {
