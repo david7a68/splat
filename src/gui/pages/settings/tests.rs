@@ -477,7 +477,11 @@ fn recording_tab() {
         !whole(&mut shell),
         "the wheel took the field out of view, and it stays out"
     );
-    for _ in 0..3 {
+    // Before each Tab the wheel takes the view to the tab's end again, so the next control is
+    // out of view; the walk passes text fields (gpui-base asks) and kit controls (one canvas).
+    let mut canvases = 0;
+    for _ in 0..8 {
+        shell.scroll(beside, wheel(-2000.0), gpui::Modifiers::default());
         let (_, before) = crate::gui::kit::probe::reveals();
         shell.press("tab");
         assert!(
@@ -497,7 +501,9 @@ fn recording_tab() {
             last, 0,
             "a frame where the keyboard stayed builds no reveal"
         );
+        canvases += all - before;
     }
+    assert!(canvases > 0, "the walk reached a kit control");
     shell.click("First pass: clean and mark");
     shell.type_text(" Keep the bard’s rhymes.");
     // The first editor's long text takes the wheel over it, as any text with room to scroll

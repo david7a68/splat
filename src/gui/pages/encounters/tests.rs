@@ -90,7 +90,7 @@ fn encounter_list() {
     // into the window.
     let height = shell.size().height;
     let mut ledger = 0;
-    for _ in 0..40 {
+    for _ in 0..100 {
         shell.press("tab");
         let (bounds, _) = crate::gui::kit::probe::focused().expect("a control has the keyboard");
         if bounds.top() > px(120.0) {
@@ -101,7 +101,7 @@ fn encounter_list() {
             "the control with the keyboard is in the window: {bounds:?}"
         );
     }
-    assert!(ledger > 20, "Tab walked the ledger: {ledger} stops");
+    assert!(ledger > 60, "Tab walked the ledger: {ledger} stops");
     let rows = encounters + runs;
     assert!(
         run_walks <= 6 * rows,
