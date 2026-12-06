@@ -459,7 +459,7 @@ impl Run {
         let Some(p) = self.state.participants.get(caster) else {
             return;
         };
-        let already = p.concentrates() && p.conc_spell().as_deref() == Some(spell);
+        let already = p.concentrates() && p.conc_spell() == Some(spell);
         if self.state.phase == Phase::Running && !already {
             self.run_command(Command::Concentrate(caster, spell.to_owned()));
         }
