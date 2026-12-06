@@ -54,14 +54,77 @@ pub struct NewNote {
     pub link: String,
 }
 
-/// A note that `LinkSource::make` made: its name, the check that its file still holds the bytes
-/// Splat wrote (it changes nothing), and its Undo, which removes the file only while it holds
-/// them. Each refuses with why, in the DM's words.
+/// A file the editor made (a note `LinkSource::make` made, an image `LinkSource::attach` saved):
+/// its name, what it is, the check that its file still holds the bytes Splat wrote (it changes
+/// nothing), and its Undo, which removes the file only while it holds them. Each refuses with
+/// why, in the DM's words.
 #[derive(Clone)]
 pub struct MadeFile {
     pub name: String,
+    pub kind: MadeKind,
     pub check: Check,
     pub unmake: Unmake,
+}
+
+/// What a made file is: the one owner of the words its result line and its Undo say.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MadeKind {
+    /// A World note; the words link to it.
+    Note,
+    /// An image the DM pasted or dropped; the words embed it. `folder`: where it was saved, as
+    /// the DM reads it (`Art`, `the note’s folder`).
+    Image { folder: String },
+}
+
+impl MadeKind {
+    /// The result line of a file made and written into the note.
+    pub fn done(&self, name: &str) -> String {
+        match self {
+            Self::Note => format!("Added “{name}” to the World and linked it."),
+            Self::Image { folder } => format!("Saved “{name}” in {folder} and embedded it."),
+        }
+    }
+
+    /// Why the Undo cannot put the words back: the link or embed changed since Splat wrote it.
+    pub fn words_changed(&self, name: &str) -> String {
+        match self {
+            Self::Note => format!(
+                "The link to “{name}” changed since Splat wrote it, so Undo cannot put the words back. “{name}” stays in the World."
+            ),
+            Self::Image { folder } => format!(
+                "The embed of “{name}” changed since Splat wrote it, so Undo cannot put the words back. “{name}” stays in {folder}."
+            ),
+        }
+    }
+
+    /// The file went, but the words stayed: the note changed as Splat took them out.
+    pub fn words_stay(&self, name: &str) -> String {
+        match self {
+            Self::Note => {
+                format!("Removed “{name}”. Its link stays: the note changed as Splat took it out.")
+            }
+            Self::Image { .. } => {
+                format!("Removed “{name}”. Its embed stays: the note changed as Splat took it out.")
+            }
+        }
+    }
+}
+
+/// An image the DM gives a note: pasted, or a file dropped on it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NewImage {
+    /// The clipboard's image: its bytes, which say what kind it is (`world::attach::Format`).
+    Pasted { bytes: Vec<u8> },
+    /// A file dropped on the note.
+    File(std::path::PathBuf),
+}
+
+/// What `LinkSource::attach` did: the embed to write (`![[name.png]]`), and the file it saved,
+/// with its Undo; none for a file that was already in the campaign.
+#[derive(Clone)]
+pub struct Attached {
+    pub embed: String,
+    pub made: Option<MadeFile>,
 }
 
 /// A made note's check (`MadeFile::check`).
@@ -114,6 +177,18 @@ pub trait LinkSource: 'static {
     /// Make the planned note through the campaign's one create path (it never writes over a
     /// file), and its Undo; or why it was not made.
     fn make(&self, new: &NewNote, cx: &mut App) -> Result<MadeFile, String>;
+
+    /// `image` for the note whose file is `note` (its path in the campaign, or a whole path):
+    /// saved, whole and under a free name, where
+    /// Obsidian puts the vault's attachments while Splat can show it there, else beside the note;
+    /// or, for a dropped file already in the campaign, nothing saved. Or why not, in the DM's
+    /// words. It writes nothing into the note: the editor writes the embed.
+    fn attach(
+        &self,
+        note: &std::path::Path,
+        image: NewImage,
+        cx: &mut App,
+    ) -> Result<Attached, String>;
 
     /// A new NPC from the campaign's tables, or why none was made.
     fn roll_npc(&self) -> Result<Generated, String>;

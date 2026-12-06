@@ -198,6 +198,85 @@ fn make(root: &mut SplatRoot, new: &NewNote) -> Result<crate::world::MadeNote, S
     Ok(made)
 }
 
+/// What an attach did: an image saved (where, as the DM reads it), or a file already in the
+/// campaign, embedded as it is.
+enum Attach {
+    Saved(crate::world::attach::MadeImage, String),
+    Embed(String),
+}
+
+/// `image` for the note at `note` in the campaign at `campaign` (`LinkSource::attach`): its kind
+/// read from its first bytes, then saved under a free name where the campaign keeps a new
+/// image (`attach::folder_for`), or, for a file the scan already reads, embedded as it is.
+fn attach(
+    campaign: &std::path::Path,
+    note: &std::path::Path,
+    image: kit::NewImage,
+) -> Result<Attach, String> {
+    use crate::world::attach;
+    let (bytes, stem, extension) = match image {
+        kit::NewImage::Pasted { bytes } => {
+            let extension = attach::pasted(&bytes)?.to_owned();
+            let stem = format!("Pasted image {}", crate::hermetic::image_stamp());
+            (bytes, stem, extension)
+        }
+        kit::NewImage::File(path) => {
+            let name = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let read = |error: &std::io::Error| {
+                crate::world::file_fault::FileFault::read(&path, error).message()
+            };
+            // The dropped file the DM gave: Splat reads it and never changes it.
+            let mut head = Vec::new();
+            std::fs::File::open(&path)
+                .and_then(|file| {
+                    use std::io::Read;
+                    file.take(attach::HEAD as u64).read_to_end(&mut head)
+                })
+                .map_err(|error| read(&error))?;
+            attach::dropped(&name, &head)?;
+            // A file of the campaign's own: embedded as it is, while the scan reads it.
+            if path.starts_with(campaign) {
+                if !path
+                    .parent()
+                    .is_some_and(|folder| crate::world::scan_reaches(campaign, folder))
+                {
+                    return Err(format!(
+                        "“{name}” is in a folder Splat does not read (a hidden folder, or a link \
+                         to another folder), so it cannot show here. Move it, then drop it again."
+                    ));
+                }
+                return Ok(Attach::Embed(attach::embed_for(campaign, &path)?));
+            }
+            let bytes = std::fs::read(&path).map_err(|error| read(&error))?;
+            let stem = path
+                .file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let extension = path
+                .extension()
+                .map(|extension| extension.to_string_lossy().to_lowercase())
+                .unwrap_or_default();
+            (bytes, stem, extension)
+        }
+    };
+    let folder = attach::folder_for(campaign, note);
+    let made = attach::save(campaign, &folder, &stem, &extension, &bytes)?;
+    let words = if Some(folder.as_path()) == note.parent() {
+        "the note’s folder".to_owned()
+    } else if folder == campaign {
+        "the campaign folder".to_owned()
+    } else {
+        folder
+            .strip_prefix(campaign)
+            .map(|inside| inside.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_else(|_| folder.display().to_string())
+    };
+    Ok(Attach::Saved(made, words))
+}
+
 /// The row of the item at `at`: its file, name, and what tells it from another of the same name.
 /// A note of the DM's says where it is (two notes of one name differ by their path); a book's
 /// entry says what it is. A row whose link only Splat reads says so before the pick.
@@ -421,6 +500,7 @@ impl kit::LinkSource for CampaignLinks {
         let (checked, checked_in) = (made.clone(), campaign.clone());
         Ok(kit::MadeFile {
             name: made.name.clone(),
+            kind: kit::MadeKind::Note,
             check: Rc::new(move |_| crate::world::made_unchanged(&checked_in, &checked)),
             unmake: Rc::new(move |cx| {
                 crate::world::unmake(&campaign, &made)?;
@@ -431,6 +511,58 @@ impl kit::LinkSource for CampaignLinks {
                     cx.notify();
                 });
                 Ok(())
+            }),
+        })
+    }
+
+    fn attach(
+        &self,
+        note: &std::path::Path,
+        image: kit::NewImage,
+        cx: &mut App,
+    ) -> Result<kit::Attached, String> {
+        let (campaign, id) = self.in_root(cx, |root| {
+            root.app
+                .campaigns
+                .active_campaign()
+                .map(|campaign| (campaign.path.clone(), campaign.id))
+                .ok_or_else(|| "Open a campaign first.".to_owned())
+        })?;
+        // A World note's path is its path in the campaign; a session note's may be a whole path
+        // (a sessions folder outside the campaign): joining keeps a whole path as it is.
+        let note = campaign.join(note);
+        let (made, folder) = match attach(&campaign, &note, image)? {
+            Attach::Embed(embed) => return Ok(kit::Attached { embed, made: None }),
+            Attach::Saved(made, folder) => (made, folder),
+        };
+        // The index takes the one image in (`ContentIndex::follow_image`), so the embed finds it
+        // at once; its Undo takes it out the same way.
+        let inside = made
+            .path
+            .strip_prefix(&campaign)
+            .map(|inside| inside.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_default();
+        let followed = crate::lookup::Changed::note(id, &inside);
+        let _ = self.in_root(cx, |root| {
+            root.app.lookup.files_written(followed.clone());
+            Ok(())
+        });
+        let root = self.root.clone();
+        let checked = made.clone();
+        Ok(kit::Attached {
+            embed: made.embed.clone(),
+            made: Some(kit::MadeFile {
+                name: made.name.clone(),
+                kind: kit::MadeKind::Image { folder },
+                check: Rc::new(move |_| crate::world::attach::unchanged(&checked)),
+                unmake: Rc::new(move |cx| {
+                    crate::world::attach::unmake(&made)?;
+                    let _ = root.update(cx, |root, cx| {
+                        root.app.lookup.files_written(followed.clone());
+                        cx.notify();
+                    });
+                    Ok(())
+                }),
             }),
         })
     }
