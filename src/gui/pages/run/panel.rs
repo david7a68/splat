@@ -490,7 +490,7 @@ pub(super) fn sync_block(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyEl
             .on_click(on_run(cx, move |run| {
                 if let Some(sync) = run.syncs.get_mut(&index) {
                     sync.stop();
-                    run.dirty = true;
+                    run.changed();
                 }
             })),
         );

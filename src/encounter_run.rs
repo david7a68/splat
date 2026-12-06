@@ -575,12 +575,11 @@ pub struct Run {
     /// (`plan_join`), which a later save ends; a step that leaves the stack leaves here
     /// (`end_step_result`).
     plan_steps: BTreeSet<u64>,
-    /// The run file's bytes from before each Undo step, by step: the baseline when the step
-    /// was taken, shared by the steps that saw the same file. Undo puts them back while they
-    /// read as the run without the step (`Run::moved_file`). A step that leaves the stack
-    /// leaves here (`end_step_result`); `bound_files` keeps them within the memory cap. A
-    /// reopened run's steps have none: their bytes before were never read. Never saved.
-    step_files: BTreeMap<u64, FileBytes>,
+    /// Beside each history step: the run file's bytes from before it (`Before`) and the step
+    /// that it pushed out at the limit (`Displaced`). Changed only where `history` is (a push,
+    /// `take_back`, a sheet's update, the open), so a step's bytes go only with the step.
+    /// Never saved.
+    history_files: Vec<StepFile>,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Panel {
@@ -828,7 +827,71 @@ pub struct Undone {
     from_sheet: bool,
     cast: Option<rolling::Cast>,
     /// The run file as it held the step, which Redo puts back (`Run::moved_file`).
-    file: Option<FileBytes>,
+    file: Before,
+}
+
+/// The run file's bytes for a move (#1089), decided where they came from, when the step is
+/// kept, and never judged later: `Exact` only when the file held the run whole at that moment
+/// (no change waited to be saved). Whatever later makes them wrong marks them `Rebuilt` at
+/// once, by the one function `Before::rebuild`.
+#[derive(Clone)]
+pub enum Before {
+    /// The file's own bytes: a move writes them back as they are.
+    Exact(FileBytes),
+    /// A move writes the run as Splat serializes it, for this reason.
+    Rebuilt(Rebuilt),
+}
+
+/// Why a move writes the run serialized and not the file's own bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rebuilt {
+    /// The run had no file, or changes not on disk, when the step was kept.
+    NotOnDisk,
+    /// The step was read from the run file: the bytes before it were never read.
+    Reopened,
+    /// A change that is not a step came after it: a roll, a setting, a Prep, a sheet's update.
+    Changed,
+    /// The kept bytes went past the memory cap, or the limit dropped a step the file held.
+    Memory,
+}
+
+impl Before {
+    /// The one way bytes stop being exact.
+    fn rebuild(&mut self, why: Rebuilt) {
+        if let Self::Exact(_) = self {
+            *self = Self::Rebuilt(why);
+        }
+    }
+    fn exact(&self) -> Option<&FileBytes> {
+        match self {
+            Self::Exact(bytes) => Some(bytes),
+            Self::Rebuilt(_) => None,
+        }
+    }
+}
+
+/// What a history step keeps beside its state: the file's bytes from before it, and the
+/// oldest step that its push dropped at the limit, which its Undo puts back, so the run after
+/// the Undo is the run the bytes hold.
+#[derive(Clone)]
+struct StepFile {
+    before: Before,
+    displaced: Option<Box<Displaced>>,
+}
+
+/// A step that a push dropped at the limit, whole: its own `StepFile` without a second
+/// displaced step (its bytes are then `Rebuilt::Memory`).
+#[derive(Clone)]
+struct Displaced {
+    state: State,
+    label: String,
+    from_sheet: bool,
+    target: Option<Option<String>>,
+    step: Option<u64>,
+    arrival: Option<Arrival>,
+    plan: bool,
+    saved: bool,
+    before: Before,
 }
 
 /// What Redo can put back. It is one state machine with the Undo steps, and one function
@@ -1094,7 +1157,7 @@ impl Run {
             member_totals: BTreeMap::new(),
             arrival_steps: BTreeMap::new(),
             plan_steps: BTreeSet::new(),
-            step_files: BTreeMap::new(),
+            history_files: Vec::new(),
         })
     }
     /// Opened for this fight and closed again with nothing done.
@@ -1145,13 +1208,13 @@ impl Run {
             missing: carry.missing.clone(),
             used_at: None,
         });
-        self.dirty = true;
+        self.changed();
     }
     /// A Setup saved now has already seen this rest; reopening must keep its saved HP.
     pub fn remember_rest(&mut self, order: u64) {
         if self.state.phase == Phase::Setup && order > self.rest_order {
             self.rest_order = order;
-            self.dirty = true;
+            self.changed();
         }
     }
 
@@ -1194,7 +1257,7 @@ impl Run {
             used_at: None,
         });
         self.rest_order = order;
-        self.dirty = true;
+        self.changed();
     }
     /// Keep one more Undo step: the state before it, its name, and whether a sheet made it.
     /// Every step enters here, so the stack never holds more than the limit: the oldest goes.
@@ -1205,9 +1268,18 @@ impl Run {
     }
     /// The step joins the Undo steps (`keep_step`, and Redo's own put-back).
     fn push_step(&mut self, before: State, (label, target): Named, from_sheet: bool) {
+        // The file holds the run from before the step only while no change waits to be saved.
+        let file = match self.storage.as_ref().and_then(Storage::baseline) {
+            Some(bytes) if !self.dirty => Before::Exact(bytes.clone()),
+            _ => Before::Rebuilt(Rebuilt::NotOnDisk),
+        };
+        let extra = (self.history.len() + 1).saturating_sub(undo::LIMIT);
+        let displaced = (extra > 0).then(|| self.displace_oldest()).flatten();
         let extra = (self.history.len() + 1).saturating_sub(undo::LIMIT);
         self.saved_steps = self.saved_steps.saturating_sub(extra);
         self.history.drain(..extra);
+        self.history_files
+            .drain(..extra.min(self.history_files.len()));
         self.history_labels.drain(..extra);
         self.history_from_sheet.drain(..extra);
         self.history_targets
@@ -1220,19 +1292,109 @@ impl Run {
             self.end_step_result(step);
         }
         self.history.push(before);
+        self.history_files.push(StepFile {
+            before: file,
+            displaced,
+        });
         self.record_step();
-        // The file as it stands holds the run from before the step.
-        if let (Some(&step), Some(file)) = (
-            self.history_steps.last(),
-            self.storage.as_ref().and_then(Storage::baseline),
-        ) {
-            self.step_files.insert(step, file.clone());
-            self.bound_files(UNDO_MEMORY_BYTES);
-        }
+        self.bound_files(UNDO_MEMORY_BYTES);
         self.history_labels.push(label);
         self.history_from_sheet.push(from_sheet);
         self.history_targets.push(target);
         self.count_step();
+    }
+    /// The oldest step leaves the history whole, for the step that pushes it out at the limit
+    /// (`push_step`) to put back on its Undo. A step it had pushed out goes for good, so its
+    /// own bytes stop being exact (`Rebuilt::Memory`).
+    fn displace_oldest(&mut self) -> Option<Box<Displaced>> {
+        if self.history.is_empty() {
+            return None;
+        }
+        let len = self.history.len();
+        let target = (self.history_targets.len() == len).then(|| self.history_targets.remove(0));
+        let step = (self.history_steps.len() == len).then(|| self.history_steps.remove(0));
+        let file = (self.history_files.len() == len).then(|| self.history_files.remove(0));
+        let saved = self.saved_steps > 0;
+        self.saved_steps = self.saved_steps.saturating_sub(1);
+        let (arrival, plan) = step.map_or((None, false), |step| {
+            (
+                self.arrival_steps.get(&step).copied(),
+                self.plan_steps.contains(&step),
+            )
+        });
+        if let Some(step) = step {
+            self.end_step_result(step);
+        }
+        let mut before = file
+            .as_ref()
+            .map_or(Before::Rebuilt(Rebuilt::Memory), |file| file.before.clone());
+        if file.is_some_and(|file| file.displaced.is_some()) {
+            before.rebuild(Rebuilt::Memory);
+        }
+        Some(Box::new(Displaced {
+            state: self.history.remove(0),
+            label: self.history_labels.remove(0),
+            from_sheet: self.history_from_sheet.remove(0),
+            target,
+            step,
+            arrival,
+            plan,
+            saved,
+            before,
+        }))
+    }
+    /// A step that a push dropped comes back as the oldest, when that push is undone
+    /// (`take_back`).
+    fn restore_displaced(&mut self, displaced: Displaced) {
+        let len = self.history.len();
+        if let Some(target) = displaced.target
+            && self.history_targets.len() == len
+        {
+            self.history_targets.insert(0, target);
+        }
+        if let Some(step) = displaced.step
+            && self.history_steps.len() == len
+        {
+            self.history_steps.insert(0, step);
+            if let Some(arrival) = displaced.arrival {
+                self.arrival_steps.insert(step, arrival);
+            }
+            if displaced.plan {
+                self.plan_steps.insert(step);
+            }
+        }
+        self.history_files.insert(
+            0,
+            StepFile {
+                before: displaced.before,
+                displaced: None,
+            },
+        );
+        self.history.insert(0, displaced.state);
+        self.history_labels.insert(0, displaced.label);
+        self.history_from_sheet.insert(0, displaced.from_sheet);
+        self.saved_steps += usize::from(displaced.saved);
+    }
+    /// Every kept file's bytes stop being exact for this reason (a change that is not a step,
+    /// a sheet's update): the history's, the steps they put back, and Redo's.
+    fn rebuild_all(&mut self, why: Rebuilt) {
+        for file in &mut self.history_files {
+            file.before.rebuild(why);
+            if let Some(displaced) = file.displaced.as_mut() {
+                displaced.before.rebuild(why);
+            }
+        }
+        if let Redo::Ready { steps, .. } = &mut self.redo {
+            for step in steps {
+                step.file.rebuild(why);
+            }
+        }
+    }
+    /// A change of the run that is not a step: it waits to be saved, and no file's bytes from
+    /// before it hold it, so every move from now on writes the run serialized.
+    pub fn changed(&mut self) {
+        self.dirty = true;
+        self.rebuild_all(Rebuilt::Changed);
     }
     /// Keep a step that the DM took, which counts as play.
     pub fn keep_own_step(&mut self, before: State, named: Named, from_sheet: bool) {
@@ -1258,7 +1420,6 @@ impl Run {
     pub fn end_step_result(&mut self, step: u64) {
         self.arrival_steps.remove(&step);
         self.plan_steps.remove(&step);
-        self.step_files.remove(&step);
         self.step_results.owner_changed(&StepOwner {
             run: self.results_scope,
             step,
@@ -2074,10 +2235,13 @@ impl Run {
             Command::Initiative(index, _) if self.state.phase == Phase::Setup => Some(*index),
             _ => None,
         };
-        if initiative_edit.is_some() && initiative_edit == self.last_initiative {
-            // The step's own digits merge into it: no Undo of the DM's, so no file to check.
-            self.take_back();
-        }
+        // The step's own digits merge into it: no Undo of the DM's, so no file to check. The
+        // merged step keeps the file's bytes from before its first digit.
+        let merged = if initiative_edit.is_some() && initiative_edit == self.last_initiative {
+            self.take_back()
+        } else {
+            None
+        };
         let (undo_label, target) = self.describe_named(&command);
         // A save's damage names each target's own result once it is applied.
         let roll_results = self.save_results(&command);
@@ -2382,6 +2546,7 @@ impl Run {
             live_initiative,
             initiative_edit,
             arrival,
+            merged,
         })
     }
     /// The state before a staged step, as the Undo stack keeps it: the save as it stood.
@@ -2403,6 +2568,7 @@ impl Run {
             live_initiative,
             initiative_edit,
             arrival,
+            merged,
         } = staged;
         self.notice = None;
         // The step keeps the save as it stood, and the save is finished: its tile disarms.
@@ -2410,6 +2576,9 @@ impl Run {
         self.state.cast = cast;
         let before = std::mem::replace(&mut self.state, next);
         self.keep_own_step(before, (undo_label, target), false);
+        if let (Some(merged), Some(file)) = (merged, self.history_files.last_mut()) {
+            file.before = merged;
+        }
         if let (Some(arrival), Some(step)) = (arrival, self.history_steps.last()) {
             self.arrival_steps.insert(*step, arrival);
         }
@@ -2793,42 +2962,58 @@ impl Run {
         )
         .map(|_| ())
     }
-    /// The run file as a move leaves it (`travel`): the file's own bytes from then (an Undo's
-    /// from before the step, a Redo's from while the file held it) while they read as the run
-    /// after the move, so words that Splat did not write come back as they were. Bytes of
-    /// a run that changed since in a way the move keeps (a change with no
-    /// step of its own, a sheet's update of the steps), do not; nor does a step with no bytes
-    /// kept (a reopened run's, or one past the memory cap). Then the run is serialized: the
-    /// file holds only what Splat wrote since the bytes were read.
+    /// The run file as a move leaves it (`travel`). Exact bytes (`Before::Exact`: an Undo's
+    /// from before the step, a Redo's from while the file held it) go back as they are, so
+    /// words that Splat did not write come back. Otherwise (`Before::Rebuilt`) the run as the
+    /// move leaves it is serialized: the Undo stack without the step, with the step its push
+    /// dropped at the limit back as the oldest, as `take_back` leaves it.
     fn moved_file(&self, campaign: Uuid, to: Travel) -> Result<Bytes, String> {
-        let (form, kept) = match to {
+        let exact = match to {
+            Travel::Undo => self
+                .history_files
+                .last()
+                .filter(|_| self.history_files.len() == self.history.len())
+                .and_then(|file| file.before.exact()),
+            Travel::Redo => self
+                .redo_step()
+                .ok_or("The run has no step to redo.")?
+                .file
+                .exact(),
+        };
+        if let Some(bytes) = exact {
+            return Ok(Bytes::Kept(bytes.clone()));
+        }
+        let form = match to {
             Travel::Undo => {
                 let (after, _) = self.taken_back().ok_or("The run has no step to undo.")?;
                 let kept = |len: usize| len.saturating_sub(1);
-                let stack = Stack {
-                    history: &self.history[..kept(self.history.len())],
-                    labels: &self.history_labels[..kept(self.history_labels.len())],
-                    from_sheet: &self.history_from_sheet[..kept(self.history_from_sheet.len())],
-                };
-                let file = self
-                    .history_steps
+                let mut history = self.history[..kept(self.history.len())].to_vec();
+                let mut labels = self.history_labels[..kept(self.history_labels.len())].to_vec();
+                let mut from_sheet =
+                    self.history_from_sheet[..kept(self.history_from_sheet.len())].to_vec();
+                if let Some(displaced) = self
+                    .history_files
                     .last()
-                    .filter(|_| self.history_steps.len() == self.history.len())
-                    .and_then(|step| self.step_files.get(step));
-                (self.saved_form_of(campaign, &after, stack)?, file)
+                    .and_then(|file| file.displaced.as_deref())
+                {
+                    history.insert(0, displaced.state.clone());
+                    labels.insert(0, displaced.label.clone());
+                    from_sheet.insert(0, displaced.from_sheet);
+                }
+                let stack = Stack {
+                    history: &history,
+                    labels: &labels,
+                    from_sheet: &from_sheet,
+                };
+                self.saved_form_of(campaign, &after, stack)?
             }
             Travel::Redo => {
                 let step = self.redo_step().ok_or("The run has no step to redo.")?;
                 let (before, after) = self.redone(step);
-                let form =
-                    self.with_newest(campaign, &after, before, &step.label, step.from_sheet)?;
-                (form, step.file.as_ref())
+                self.with_newest(campaign, &after, before, &step.label, step.from_sheet)?
             }
         };
-        match kept.filter(|file| self.reads_as(file, &form)) {
-            Some(file) => Ok(Bytes::Kept(file.clone())),
-            None => file_bytes(Ok(form)).map(Bytes::New),
-        }
+        file_bytes(Ok(form)).map(Bytes::New)
     }
     /// The run as a Redo of `step` leaves it: the state before (the run now, with the save
     /// the step held) and the state after, with what D&D Beyond last confirmed kept, as Undo
@@ -2882,8 +3067,12 @@ impl Run {
                     target: self.history_targets.last().cloned().flatten(),
                     from_sheet: self.history_from_sheet.last().copied().unwrap_or(false),
                     cast: self.history.last().and_then(|state| state.cast.clone()),
-                    // The file still holds the step: the move writes after this.
-                    file: self.storage.as_ref().and_then(Storage::baseline).cloned(),
+                    // The file still holds the step (the move writes after this), and holds the
+                    // run whole while no change waits to be saved.
+                    file: match self.storage.as_ref().and_then(Storage::baseline) {
+                        Some(bytes) if !self.dirty => Before::Exact(bytes.clone()),
+                        _ => Before::Rebuilt(Rebuilt::NotOnDisk),
+                    },
                 };
                 self.take_back();
                 if other_file {
@@ -2920,30 +3109,33 @@ impl Run {
         }
         self.bound_files(UNDO_MEMORY_BYTES);
     }
-    /// The run file bytes kept for Undo and Redo (`step_files`, `Undone::file`) stay within
-    /// `cap`, each copy counted once: the newest steps keep theirs, then the steps Redo holds;
-    /// past the cap the older ones go, and their move writes the run serialized.
+    /// The run file bytes kept for Undo and Redo (`history_files`, `Undone::file`) stay within
+    /// `cap`, each copy counted once: the newest steps keep theirs (and the step each put
+    /// back), then the steps Redo holds. Past the cap the older ones become
+    /// `Rebuilt::Memory`, and their move writes the run serialized.
     fn bound_files(&mut self, cap: usize) {
         let mut seen = Vec::new();
         let mut total = 0usize;
-        let mut fits = |file: &FileBytes| {
-            if !seen.contains(&file.id()) {
-                seen.push(file.id());
-                total = total.saturating_add(file.len());
+        let mut bound = |before: &mut Before| {
+            if let Before::Exact(bytes) = before {
+                if !seen.contains(&bytes.id()) {
+                    seen.push(bytes.id());
+                    total = total.saturating_add(bytes.len());
+                }
+                if total > cap {
+                    before.rebuild(Rebuilt::Memory);
+                }
             }
-            total <= cap
         };
-        let steps: Vec<u64> = self.history_steps.iter().rev().copied().collect();
-        for step in steps {
-            if self.step_files.get(&step).is_some_and(|file| !fits(file)) {
-                self.step_files.remove(&step);
+        for file in self.history_files.iter_mut().rev() {
+            bound(&mut file.before);
+            if let Some(displaced) = file.displaced.as_mut() {
+                bound(&mut displaced.before);
             }
         }
         if let Redo::Ready { steps, .. } = &mut self.redo {
             for step in steps.iter_mut().rev() {
-                if step.file.as_ref().is_some_and(|file| !fits(file)) {
-                    step.file = None;
-                }
+                bound(&mut step.file);
             }
         }
     }
@@ -2998,6 +3190,7 @@ impl Run {
                 return Err(Refusal::new(act, cause, Recovery::First(recovery)));
             }
         };
+        let kept = matches!(bytes, Bytes::Kept(_));
         publish(self, staged);
         self.baseline_moved(Some(bytes));
         let written = self
@@ -3006,11 +3199,10 @@ impl Run {
             .and_then(Storage::baseline)
             .cloned()
             .expect("the write moved the baseline");
-        // Saved only when the run in memory is what the file holds now: a change with no step
-        // of its own (a sync setting, a carried note, a revised Prep) stays to be saved.
-        self.dirty = !self
-            .saved_form(campaign)
-            .is_ok_and(|now| self.reads_as(&written, &now));
+        // Exact bytes hold the run as it was when they were kept, with nothing waiting to be
+        // saved (`Before`), and the move made it that run again. New bytes are saved only when
+        // the run in memory is what they hold.
+        self.dirty = !(kept || self.is_held_in(&written));
         // On disk, but the folder was not confirmed: the run's own line says so, as after a
         // save.
         if unsynced.is_some() {
@@ -3035,10 +3227,16 @@ impl Run {
         let cast = previous.cast.take();
         Some((previous, cast))
     }
-    /// The newest step leaves the run in memory, with no look at the run file. Only the one
-    /// Undo (`travelled`) and the merge of typed initiative digits into one step call it.
-    fn take_back(&mut self) {
-        if let Some((state, cast)) = self.taken_back() {
+    /// The newest step leaves the run in memory, with no look at the run file, and the step
+    /// its push dropped at the limit comes back. Only the one Undo (`travelled`) and the merge
+    /// of typed initiative digits into one step call it. It gives the step's bytes from
+    /// before it, which a merged step keeps.
+    fn take_back(&mut self) -> Option<Before> {
+        let (state, cast) = self.taken_back()?;
+        let file = (self.history_files.len() == self.history.len())
+            .then(|| self.history_files.pop())
+            .flatten();
+        {
             self.history.pop();
             self.count_step();
             self.saved_steps = self.saved_steps.min(self.history.len());
@@ -3064,6 +3262,11 @@ impl Run {
             self.error = None;
             self.last_initiative = None;
         }
+        let file = file?;
+        if let Some(displaced) = file.displaced {
+            self.restore_displaced(*displaced);
+        }
+        Some(file.before)
     }
     /// Undo can take away an encounter group, and these all hold a participant's place.
     pub fn forget_removed_participants(&mut self) {
@@ -3571,7 +3774,7 @@ impl Run {
     /// The encounter asks for the party to stay synced, or the DM asked for it in this run.
     pub fn keep_party_synced(&mut self) {
         self.keep_party_synced = true;
-        self.dirty = true;
+        self.changed();
     }
     /// A linked player with no sync starts one, and one the lost connection stopped starts
     /// again. A sync the DM stopped for one player stays stopped. Each first read asks before it
@@ -4039,6 +4242,8 @@ impl Run {
             }
         }
         if !changes.is_empty() {
+            // The sheet's values are in the run before any step they make: not on disk yet.
+            self.changed();
             if !from_sheet.is_empty() || !from_panel.is_empty() {
                 let mut before_sync = self.state.clone();
                 for (index, participant) in changed_participants {
@@ -4047,7 +4252,6 @@ impl Run {
                 self.reconcile_sync_history(&before_sync, &sheet_indices, &choice_indices);
                 self.note_sync_changes(&from_sheet, &from_panel);
             }
-            self.dirty = true;
             if self.storage.is_some()
                 && let Err(e) = self.save()
             {
@@ -4072,6 +4276,9 @@ impl Run {
     pub fn reconcile_sync_history(&mut self, before: &State, indices: &[usize], choices: &[usize]) {
         // The sheet's values change the steps; Redo's states would put the old values back.
         self.redo = Redo::None;
+        // No file's bytes from before hold the sheet's values.
+        self.rebuild_all(Rebuilt::Changed);
+        let mut files = Vec::new();
         let mut kept = Vec::new();
         let mut labels = Vec::new();
         let mut from_sheet = Vec::new();
@@ -4136,12 +4343,15 @@ impl Run {
                 }
             }
             kept.push(previous);
+            files.extend(self.history_files.get(at).cloned());
             labels.push(self.history_labels[at].clone());
             from_sheet.push(self.history_from_sheet[at]);
             targets.push(self.history_targets.get(at).cloned().flatten());
             steps.extend(self.history_steps.get(at).copied());
         }
+        // A step a dropped step had put back goes with it; the rest keep theirs (`Rebuilt`).
         self.history = kept;
+        self.history_files = files;
         self.history_labels = labels;
         self.history_from_sheet = from_sheet;
         self.history_targets = targets;
@@ -4336,6 +4546,9 @@ struct Staged {
     initiative_edit: Option<usize>,
     /// What an arrival step is, for the Arrivals footer (`Run::arrival_steps`).
     arrival: Option<Arrival>,
+    /// The file's bytes from before the step that this one merges into (typed initiative
+    /// digits): the merged step keeps them.
+    merged: Option<Before>,
 }
 
 /// An Undo step that Arrivals' footer reports: someone joined (a group, a creature added by
@@ -4555,7 +4768,7 @@ impl Run {
             .max()
             .unwrap_or(0);
         self.recovery.closed_order = latest.saturating_add(1);
-        self.dirty = true;
+        self.changed();
     }
 
     pub fn needs_save(&self) -> bool {
@@ -4598,7 +4811,7 @@ impl Run {
             return false;
         }
         self.setup_details = details;
-        self.dirty = true;
+        self.changed();
         true
     }
     pub fn configure_storage(
@@ -4777,17 +4990,17 @@ impl Run {
             )?),
         })
     }
-    /// Whether `file` reads as `form` (a file form of the run): the run that Splat reads from
-    /// its bytes is the one it would write. Field order, spaces, escapes and fields that Splat
-    /// does not read do not count; the bytes stay as they are.
-    fn reads_as(&self, file: &FileBytes, form: &SavedRun) -> bool {
-        let Some(storage) = self.storage.as_ref() else {
+    /// Whether the run in memory is what `bytes` (a file of it) hold.
+    fn is_held_in(&self, bytes: &[u8]) -> bool {
+        let Some(campaign) = self.storage.as_ref().map(|storage| storage.campaign) else {
             return false;
         };
-        let held = SavedRun::reopen(file, Some(storage.campaign))
+        let held = serde_json::from_slice::<serde_json::Value>(bytes).ok();
+        let now = self
+            .saved_form(campaign)
             .ok()
-            .and_then(|held| serde_json::to_value(held).ok());
-        held.is_some() && held == serde_json::to_value(form).ok()
+            .and_then(|saved| serde_json::to_value(saved).ok());
+        held.is_some() && held == now
     }
     pub fn save(&mut self) -> Result<(), String> {
         if self.storage.is_none() {
@@ -4919,7 +5132,7 @@ impl Run {
         self.recovery.copied_from = Some(old_id);
         self.recovery.copy_number = copy_number;
         let old_name = std::mem::replace(&mut self.name, base_name);
-        self.dirty = true;
+        self.changed();
         match self.save() {
             Ok(()) => {
                 self.disk_conflict = false;
@@ -5006,6 +5219,13 @@ impl Run {
                 for _ in 0..run.history.len() {
                     run.record_step();
                 }
+                run.history_files = vec![
+                    StepFile {
+                        before: Before::Rebuilt(Rebuilt::Reopened),
+                        displaced: None,
+                    };
+                    run.history.len()
+                ];
                 run.saved_steps = run.history.len();
             }
             None => run.no_saved_undo = Some(UNDO_NOT_KEPT),
@@ -5191,7 +5411,7 @@ impl Run {
             member_totals: BTreeMap::new(),
             arrival_steps: BTreeMap::new(),
             plan_steps: BTreeSet::new(),
-            step_files: BTreeMap::new(),
+            history_files: Vec::new(),
         };
         Ok((run, saved_undo))
     }
@@ -7303,18 +7523,38 @@ mod tests {
         assert!(!old.undo_unread && !old.needs_save());
         old.autosave();
         assert_eq!(fs::read(&path).unwrap(), before, "opening changes nothing");
-        // Its first step is kept from then on.
+        // Its first step is kept from then on, and its Undo gives back the file as it was,
+        // without `undo` (#1089); Redo gives back the step's save.
         old.apply(Command::Damage(1, 2)).unwrap();
         old.save().unwrap();
+        let stepped = fs::read(&path).unwrap();
+        old.undo();
+        assert_eq!(
+            fs::read(&path).unwrap(),
+            before,
+            "the whole file from before the step"
+        );
+        old.redo();
+        assert_eq!(fs::read(&path).unwrap(), stepped);
         let reopened = Run::open(&path, campaign).unwrap();
         assert_same_undo(&old, &reopened);
         // A field that a later version adds to a step is passed over, and the steps are read.
         with_undo_field(&path, |saved| {
             saved["undo"]["steps"][0]["future_field"] = true.into();
         });
-        let later = Run::open(&path, campaign).unwrap();
+        let mut later = Run::open(&path, campaign).unwrap();
         assert!(!later.undo_unread);
         assert_same_undo(&old, &later);
+        // A new step and its Undo give back the file with that field, whole (#1089).
+        let future = fs::read(&path).unwrap();
+        later.apply(Command::Damage(0, 1)).unwrap();
+        later.save().unwrap();
+        later.undo();
+        assert_eq!(
+            fs::read(&path).unwrap(),
+            future,
+            "the whole file, the later version's field too"
+        );
         // A step can change what a row has now. What a row is stays the run's: a file that
         // gives a saved row another side, name, AC, definition or starting values changes
         // none of them, and Undo still takes the step's damage back.
@@ -7747,19 +7987,33 @@ mod tests {
             "B stays"
         );
         assert_eq!(state(&reopened), state(&fight), "A went");
-        // The kept bytes stay within the memory cap, each copy counted once: past it the
-        // older steps' bytes go first.
+        // The memory cap, each copy counted once: past it the older step's bytes become
+        // `Rebuilt::Memory`. Its Undo still works: the run as Splat serializes it, which
+        // reopens as the run.
         fight.apply(Command::Damage(0, 1)).unwrap();
         fight.save().unwrap();
         fight.apply(Command::Damage(0, 1)).unwrap();
-        let newest = *fight.history_steps.last().unwrap();
-        assert!(fight.step_files.len() >= 2);
+        fight.save().unwrap();
         fight.bound_files(fs::read(&path).unwrap().len());
-        assert_eq!(
-            fight.step_files.keys().copied().collect::<Vec<_>>(),
-            [newest],
-            "only the newest step keeps its bytes"
+        let files = &fight.history_files[fight.history_files.len() - 2..];
+        assert!(
+            matches!(files[1].before, Before::Exact(_)),
+            "the newest step keeps its bytes"
         );
+        assert!(
+            matches!(files[0].before, Before::Rebuilt(Rebuilt::Memory)),
+            "the older step's bytes go past the cap"
+        );
+        fight.undo();
+        let newer_undone = fs::read(&path).unwrap();
+        fight.undo();
+        assert_ne!(fs::read(&path).unwrap(), newer_undone);
+        assert_eq!(
+            state(&Run::open(&path, campaign).unwrap()),
+            state(&fight),
+            "the evicted step's Undo writes the run"
+        );
+        assert!(!fight.needs_save());
     }
     /// A planned group's Undo puts back the file's own bytes from before the add, and only
     /// then the roster; a file that changed since refuses it and changes nothing; a later
@@ -7886,8 +8140,15 @@ mod tests {
         assert!(!run.needs_save());
 
         // (c) A change with no step of its own, not saved yet: Undo takes the group out and
-        // that change stays. The file's bytes from before the add do not hold the change, so
-        // the Undo writes the run as it now stands (#1089).
+        // that change stays. The file's bytes from before the add do not hold the change: the
+        // change marks them `Rebuilt`, and the Undo writes the run as Splat serializes it
+        // (#1089). A field that Splat does not write, which a sync tool put beside the Prep,
+        // goes with them, as with any save of a change.
+        let mut value: serde_json::Value = serde_json::from_slice(&revised).unwrap();
+        value["synced_by"] = "a sync tool".into();
+        let synced = serde_json::to_vec_pretty(&value).unwrap();
+        fs::write(&new_path, &synced).unwrap();
+        run.baseline_moved(Some(Bytes::New(synced)));
         run.join_from_plan(guard_group("Reserve", 1)).unwrap();
         let joined = ticket(&run);
         assert!(run.follow_prep(encounter, "The ford is low now."));
@@ -7895,6 +8156,10 @@ mod tests {
         assert_eq!(run.state.participants.len(), in_fight, "the group went");
         let undone = fs::read(&new_path).unwrap();
         assert_ne!(undone, revised, "not the file from before the Prep change");
+        assert!(
+            !String::from_utf8_lossy(&undone).contains("synced_by"),
+            "the field Splat does not write goes: the bytes from before the add were rebuilt"
+        );
         assert!(String::from_utf8_lossy(&undone).contains("The ford is low now."));
         assert_eq!(
             Run::open(&new_path, campaign)
@@ -7921,6 +8186,33 @@ mod tests {
             None,
             "the Undo of a planned group's add gives no Redo"
         );
+
+        // (e) A full stack, saved: the add pushes out the oldest step. Its Undo gives back the
+        // file from before the add, whole, and the step it pushed out: the run is the one
+        // that file holds, and the file reopens with every step (#1089).
+        while run.history.len() < undo::LIMIT {
+            run.apply(Command::Next).unwrap();
+        }
+        run.save().unwrap();
+        let full = fs::read(&new_path).unwrap();
+        let oldest = run.history_labels[0].clone();
+        run.join_from_plan(guard_group("Reserve", 1)).unwrap();
+        assert_eq!(run.history.len(), undo::LIMIT);
+        assert_ne!(
+            run.history_labels[0], oldest,
+            "the add pushed out the oldest step"
+        );
+        run.undo_plan_join(ticket(&run)).unwrap();
+        assert_eq!(
+            fs::read(&new_path).unwrap(),
+            full,
+            "the whole file from before the add"
+        );
+        assert_eq!(run.history_labels[0], oldest, "the oldest step is back");
+        assert!(!run.needs_save());
+        let reopened = Run::open(&new_path, campaign).unwrap();
+        assert_eq!(reopened.history.len(), undo::LIMIT);
+        assert_same_undo(&run, &reopened);
     }
     #[test]
     fn a_changed_file_stops_saving_and_autosave_does_not_retry() {
@@ -10603,10 +10895,26 @@ mod tests {
     }
     #[test]
     fn initiative_digits_merge_into_one_undo_step() {
+        let dir = tempfile::tempdir().unwrap();
         let mut run = run();
+        stored(&mut run, dir.path());
+        let path = run.path().unwrap().to_path_buf();
+        let before = fs::read(&path).unwrap();
         run.apply(Command::Initiative(0, Some(1))).unwrap();
+        // An autosave between the digits: the merged step keeps the bytes from before its
+        // first digit (#1089).
+        run.save().unwrap();
         run.apply(Command::Initiative(0, Some(15))).unwrap();
         assert_eq!(run.history.len(), 1);
+        assert_eq!(run.state.participants[0].initiative, Some(15));
+        run.save().unwrap();
+        run.undo();
+        assert_eq!(
+            fs::read(&path).unwrap(),
+            before,
+            "Undo gives back the file from before the first digit"
+        );
+        run.redo();
         assert_eq!(run.state.participants[0].initiative, Some(15));
         run.apply(Command::Initiative(1, Some(3))).unwrap();
         assert_eq!(run.history.len(), 2);
