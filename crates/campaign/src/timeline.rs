@@ -583,11 +583,9 @@ pub fn each_reference<'a>(
         let Some(end) = text[inner..].find("]]").map(|at| at + inner) else {
             return;
         };
-        let (id, label) = match text[inner..end].split_once('|') {
-            Some((id, label)) => (id, Some(label)),
-            None => (&text[inner..end], None),
-        };
-        found(start, end + 2, id, label);
+        // The one split of a link's inside: a table's `\|` is a bar, not a letter of the id.
+        let inside = splat_content::content::links::Inside::of(&text[inner..end]);
+        found(start, end + 2, inside.target, inside.label);
         from = end + 2;
     }
 }

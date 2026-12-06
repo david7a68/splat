@@ -1232,6 +1232,40 @@ fn a_long_timeline_opens_at_its_end_and_a_form_at_its_top() {
          fight's notes cost as much at 10,000 events as at 5,000 ([labels made, names tested, \
          rows given, searches, events walked, rows copied, rows indexed]): {costs:?}"
     );
+    // With the Notes panel's note editor drawn beside the page and its link picker closed, a
+    // letter typed in the event's notes makes no events' name index (`LinkSource::prepare`).
+    let given = || crate::gui::links::SOURCES_GIVEN.with(std::cell::Cell::get);
+    let names_made = || crate::timeline::EVENT_NAMES_MADE.with(std::cell::Cell::get);
+    shell.update(|root, _, _| {
+        root.app.sessions.gv_start_new_session();
+        root.app.sessions.gv_form_create();
+    });
+    shell.settle();
+    shell.click("Timeline");
+    shell.settle();
+    let (given_before, names_before) = (given(), names_made());
+    shell.press("ctrl-j");
+    assert!(
+        shell.read(|root| root.app.sessions.notes_open
+            && matches!(
+                root.app.sessions.gv_panel(),
+                crate::sessions::page::gpui_facade::PanelState::Note { .. }
+            )),
+        "the Notes panel opened on a session's note"
+    );
+    shell.click("Notes on this event");
+    shell.type_text("s");
+    shell.update(|_, _, cx| cx.notify());
+    assert!(
+        given() > given_before + 1,
+        "the Notes panel's note editor was drawn: {given_before} then {}",
+        given()
+    );
+    assert_eq!(
+        names_made(),
+        names_before,
+        "a closed link picker makes no events' index, with the Notes panel open"
+    );
     // Each picker open, at the smallest window: its layer stays clear of the window's edge.
     let (mut shell, ids) = long_timeline("timeline-pickers", size(px(960.0), px(1080.0)));
     shell.click(&format!("id:timeline-row-{}", ids[57]));
