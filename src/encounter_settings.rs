@@ -416,7 +416,7 @@ pub fn move_runs(
             let destination = target.join(source.file_name().ok_or("Invalid run file name")?);
             let bytes = fs::read(source).map_err(splat_content::file_fault::on_read(source))?;
             // The one write path: a first creation, refused where a file has the path.
-            match crate::file_batch::write(&destination, None, Some(&bytes)) {
+            match crate::file_batch::write(&destination, None, &bytes) {
                 crate::file_batch::Written::Done(())
                 | crate::file_batch::Written::Unsynced((), _) => {}
                 outcome => {
@@ -432,12 +432,12 @@ pub fn move_runs(
     })();
     // Each copy and each source goes only while it holds the bytes this move read
     // (`file_batch::write`, the one conditional write).
-    use crate::file_batch::{Refusal, Written, write};
+    use crate::file_batch::{OwnFile, Refusal, Written, remove_read};
     if let Err(error) = result {
         let mut words = vec![error];
         for (_, destination, bytes) in &copied {
             // A copy that changed since this move made it stays, with its words.
-            match write(destination, Some(bytes), None) {
+            match remove_read(destination, bytes).forget_own(OwnFile::RolledBack) {
                 Written::Done(()) | Written::Refused(_) => {}
                 outcome => words.extend(outcome.words(destination)),
             }
@@ -445,8 +445,17 @@ pub fn move_runs(
         return Err(words.join(" "));
     }
     let mut warnings = Vec::new();
-    for (source, _, bytes) in copied {
-        match write(&source, Some(&bytes), None) {
+    for (source, destination, bytes) in copied {
+        // `OwnFile::Moved` is true only while the copy holds these bytes: a sync or the DM
+        // may have taken it away or changed it since.
+        if fs::read(&destination).ok().as_deref() != Some(bytes.as_slice()) {
+            warnings.push(format!(
+                "{} stays in the old folder: its copy in the new folder is gone or changed.",
+                source.display()
+            ));
+            continue;
+        }
+        match remove_read(&source, &bytes).forget_own(OwnFile::Moved) {
             Written::Done(()) => {}
             Written::Refused(refusal @ (Refusal::Io(_) | Refusal::Unreadable(_))) => {
                 warnings.push(refusal.words(&source));

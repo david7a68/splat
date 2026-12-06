@@ -2413,8 +2413,6 @@ impl Sessions {
         {
             draft.save();
         }
-        self.plan_lines_follow_save();
-        self.moves_follow_save();
     }
 
     pub fn folder_missing(&self) -> bool {
@@ -5163,16 +5161,18 @@ impl Sessions {
             return;
         }
         use splat_campaign::file_batch::{Refusal, Written};
-        match splat_campaign::file_batch::write(&path, Some(read.as_bytes()), None) {
-            Written::Done(()) | Written::Unsynced((), _) => {
+        match splat_campaign::file_batch::remove_read(&path, read.as_bytes()) {
+            Written::Done(removed) | Written::Unsynced(removed, _) => {
                 self.template_draft = None;
+                // Its Undo keeps the exact bytes the removal took.
+                let body = String::from_utf8(removed.into_undo()).unwrap_or(read);
                 self.deleted_templates.record(kept::DeletedTemplate {
                     template: kept::Template {
                         root: self.page().root,
                         path,
                     },
                     name,
-                    body: read,
+                    body,
                 });
                 self.template = None;
                 self.refresh();

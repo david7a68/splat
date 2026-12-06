@@ -832,13 +832,6 @@ impl Carries {
             return;
         };
         let revision = draft.revision();
-        // A later save writes the note without a change of its words, so an act whose save
-        // failed learns of it on any frame, until it does.
-        if let Some(Outcome::Done { undo, .. }) = self.results.get_mut(&session)
-            && !undo.written()
-        {
-            undo.follow_save(draft);
-        }
         let ended = match self.results.get_mut(&session) {
             Some(Outcome::Done { undo, seen, .. }) if *seen != revision => {
                 *seen = revision;

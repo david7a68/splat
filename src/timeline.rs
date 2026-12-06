@@ -1101,14 +1101,13 @@ impl Book {
     }
 
     /// Keep the act `what` on the event `id`, as the event is now, with its Undo
-    /// (`EventAct`): it replaces the event's older act.
-    fn record_act(&mut self, id: &str, what: Act) {
-        let Some(at) = self.position(id) else {
-            return;
-        };
+    /// (`EventAct`): it replaces the event's older act. Its ticket, for a page that holds the
+    /// act's Undo outside the Timeline (Trackers' add).
+    fn record_act(&mut self, id: &str, what: Act) -> Option<crate::design::results::Ticket> {
+        let at = self.position(id)?;
         let event = self.events[at].clone();
         let label = event.label(self.shape().days()[at]);
-        self.results.acts.record(EventAct {
+        Some(self.results.acts.record_ticketed(EventAct {
             owner: OfEvent {
                 file: self.file(),
                 id: id.to_owned(),
@@ -1116,12 +1115,32 @@ impl Book {
             event,
             label,
             what,
-        });
+        }))
     }
 
-    /// Keep the add of `id`, as the event is now, with its Undo (`Act::Added`).
-    pub fn record_added(&mut self, id: &str) {
-        self.record_act(id, Act::Added);
+    /// Keep the add of `id`, as the event is now, with its Undo (`Act::Added`), in the event's
+    /// one slot. Its ticket, for Trackers, which holds the Undo of an add it made.
+    pub fn record_added(&mut self, id: &str) -> Option<crate::design::results::Ticket> {
+        self.record_act(id, Act::Added)
+    }
+
+    /// The version of the events' acts (`Results::revision`): a page that holds an add's ticket
+    /// (Trackers) reads it again only when this changed, so an unchanged frame visits no act.
+    pub fn acts_revision(&self) -> crate::design::memo::Revision {
+        self.results.acts.revision()
+    }
+
+    /// The add that `ticket` names, while it stands (no newer act on that event and no change
+    /// of it): `Some` with the refusal of its last Undo, if any.
+    pub fn added_by(
+        &self,
+        ticket: &crate::design::results::Ticket,
+    ) -> Option<Option<crate::design::results::Refusal>> {
+        self.results
+            .acts
+            .get_by(ticket)
+            .filter(|shown| shown.value().is_added())
+            .map(|shown| shown.refusal().cloned())
     }
 
     /// The newest Add result in this book's file whose event `wanted` takes, to show.
@@ -1137,8 +1156,9 @@ impl Book {
 
     /// `Undo add`, pressed on the result its ticket names: the event goes while it is as the add
     /// left it, in the book and in the file (an edit there that Splat has not read yet). Else
-    /// the result stays and opens with why. The event's id, when it went.
-    pub fn undo_added(&mut self, ticket: crate::design::results::Ticket) -> Option<String> {
+    /// the result stays and opens with why, on every page that holds the ticket (Timeline, a
+    /// plan, Trackers); the ticket stays for another press. The event's id, when it went.
+    pub fn undo_added(&mut self, ticket: &crate::design::results::Ticket) -> Option<String> {
         use crate::design::results::{
             Cause, FailedAct, Fallback, File, Kind, Name, Part, Recovery, Refusal, Step, Thing,
         };
@@ -1147,7 +1167,7 @@ impl Book {
         let (_, id) = self
             .results
             .acts
-            .undo_or_refuse(ticket, |added| {
+            .undo_or_refuse_kept(ticket, |added| {
                 let here = added.is_added() && events.contains(&added.event);
                 let saved = on_disk.as_ref().is_none_or(|disk| {
                     disk.iter()
@@ -1332,7 +1352,7 @@ impl Book {
         }
         // The one conditional write: it checks the very file it replaces (`file_batch`).
         use splat_campaign::file_batch::{Refusal, Written, write};
-        let unsynced = match write(path, current.as_deref(), Some(text.as_bytes())) {
+        let unsynced = match write(path, current.as_deref(), text.as_bytes()) {
             Written::Done(()) => None,
             // On disk: the baseline below moves, then the fault is shown.
             outcome @ Written::Unsynced(..) => outcome.words(path),
