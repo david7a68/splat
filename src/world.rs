@@ -4798,6 +4798,8 @@ mod tests {
         write("Locked.md", "Locked: [[Broken]].\n");
         // A link in the properties alone: the link words hold the properties too.
         write("Props.md", "---\nrelated: '[[Broken]]'\n---\n# Props\n");
+        // A note whose extension is in capitals is a note too (`is_note_file`).
+        write("Upper.MD", "Up: [[Broken]].\n");
         let index = Arc::new(ContentIndex::load(&[], Some(&campaign)).unwrap());
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(
@@ -4845,10 +4847,11 @@ mod tests {
             "---\nrelated: '[[Rook]]'\n---\n# Props\n",
             "fd5-properties-only"
         );
+        assert_eq!(on_disk("Upper.MD"), "Up: [[Rook]].\n", "fd5-capital-extension");
         let message = rename.message();
         assert!(
             message.starts_with(
-                "The file is now Rook.md. Links in 5 notes now name it. Kept Locked.md: "
+                "The file is now Rook.md. Links in 6 notes now name it. Kept Locked.md: "
             ),
             "unread-named: {message}"
         );
@@ -6107,6 +6110,22 @@ mod tests {
             "Hob guards [[Hob]].\n",
             "a bare link that means two notes now stays"
         );
+        // Review of PR 1192, P1 (a): a sync that puts other bytes of the same length over a note,
+        // with the same modified time, changes its stamp (the file's node on Unix).
+        let gate = dir.path().join("Gate.md");
+        let before = Stamp::of(&gate).unwrap();
+        let synced = dir.path().join("Gate.sync");
+        #[allow(clippy::disallowed_methods, reason = "an outside edit")]
+        fs::write(&synced, "Hob guards [[Hix]].\n").unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&synced)
+            .unwrap()
+            .set_modified(fs::metadata(&gate).unwrap().modified().unwrap())
+            .unwrap();
+        fs::rename(&synced, &gate).unwrap();
+        assert_eq!(fs::metadata(&gate).unwrap().len(), 20);
+        assert_ne!(Stamp::of(&gate), Some(before), "stamp-sees-same-length-sync");
         // Review finding 3: a sync puts another note (another id) at the new path. The next load
         // reads the file again, and the rename's result ends: no other note inherits it.
         let moved = dir.path().join(&to);
