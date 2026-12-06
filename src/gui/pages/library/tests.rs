@@ -17,7 +17,7 @@ fn library(shell: &mut Shell) {
 
 /// Wait for a load (the first, or a reload after an act) to finish. It runs on a thread; its
 /// result arrives at a later frame.
-fn loaded(shell: &mut Shell) {
+pub(crate) fn loaded(shell: &mut Shell) {
     for _ in 0..200 {
         let done = shell.read(|root| root.app.library.loaded() && !root.app.library.loading());
         if done {
@@ -935,7 +935,7 @@ fn library_to_encounter_copy() {
         shell
             .texts()
             .iter()
-            .any(|(text, _)| text.starts_with("This copy keeps the name “Aboleth”."))
+            .any(|(text, _)| text.starts_with("Another entry has the name “Aboleth”."))
     };
     assert!(
         !keeps_name(&mut shell),
@@ -3723,7 +3723,9 @@ fn share_to_package() {
         orders.path
     );
     assert_eq!(
-        splat::content::required_references(orders).unwrap(),
+        splat::content::required_references(orders)
+            .or_stop()
+            .unwrap(),
         vec![splat::content::Reference::Id(captain.id)]
     );
     assert_ne!(captain.id, varra_id);

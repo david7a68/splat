@@ -103,7 +103,7 @@ pub fn plain(line: &str) -> String {
 }
 
 pub const NO_TABLES: &str =
-    "No roll tables yet. Put <!-- splat:rolls key=gems dice=1d6 --> above a table in a World note.";
+    "No roll tables yet. In a World note, select Add to roll tables under a table.";
 
 pub const ROLL_MENU: &str = "Roll on a table";
 
