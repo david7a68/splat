@@ -2334,7 +2334,13 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
     let mut prepared = if inputs.source.written()
         && let Some(lines) = blocks.lines
     {
-        fill_source_lines(blocks.prepared, markdown, &lines, inputs.managed).rows()
+        fill_source_lines(
+            blocks.prepared,
+            markdown,
+            &lines,
+            (inputs.managed, inputs.headings),
+        )
+        .rows()
     } else {
         blocks.prepared.rows()
     };
@@ -2349,11 +2355,15 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
 /// Which lines are a blank run, and where a run of uncovered lines ends, come from the note
 /// editor's segments (`note_editor::segments`): one rule for the editor's seat and the
 /// Reader's blocks, so a filler never spans two segments and a blank run is the editor's.
+/// The lines of a folded section's body (`HeadingMark`) get none: they take no room.
 fn fill_source_lines(
     prepared: Parsed,
     text: &str,
     lines: &Lines,
-    managed: Option<splat_content_ui::note_editor::Managed>,
+    (managed, headings): (
+        Option<splat_content_ui::note_editor::Managed>,
+        &[HeadingMark],
+    ),
 ) -> Parsed {
     use splat_content_ui::note_editor::{BlockKind, segments_with};
     let mut blocks = Vec::new();
@@ -2378,6 +2388,11 @@ fn fill_source_lines(
             marks.insert(segment.text.start, mark.end);
         }
     }
+    let folded: Vec<Range<usize>> = headings
+        .iter()
+        .filter(|mark| mark.folded)
+        .map(|mark| mark.body.clone())
+        .collect();
     let fill = |end: usize,
                 covered: &mut usize,
                 blocks: &mut Vec<Block>,
@@ -2390,6 +2405,10 @@ fn fill_source_lines(
             *covered += 1;
             while *covered < end && segment_of[*covered] == segment {
                 *covered += 1;
+            }
+            let at = lines.bytes(start..*covered).start.0;
+            if folded.iter().any(|body| body.contains(&at)) {
+                continue;
             }
             blocks.push(if empty {
                 Block::Blank

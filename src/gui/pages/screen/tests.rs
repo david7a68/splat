@@ -4202,6 +4202,24 @@ fn section_tiles_are_views_of_the_notes_one_draft() {
         3,
         "A2, C and the panel keep the control"
     );
+    // The folded lines take no room: in the panel, `Open threads` comes right under the
+    // folded heading.
+    let panel_line = |shell: &mut Shell, words: &str| {
+        shell
+            .texts()
+            .into_iter()
+            .find(|(text, bounds)| text == words && in_panel(*bounds))
+            .map(|(_, bounds)| bounds)
+            .expect("the panel's line")
+    };
+    let (ford_line, threads_line) = (
+        panel_line(&mut shell, "At the ford"),
+        panel_line(&mut shell, "Open threads"),
+    );
+    assert!(
+        threads_line.top() - ford_line.bottom() < px(40.0),
+        "no room where the folded lines were: {ford_line:?} {threads_line:?}"
+    );
     shell.capture("screen-section-draft__01b-folded-in-every-view__1920x1080");
     // A caret in another view that enters the folded words opens the fold: Right in tile A,
     // from the end of the heading line.

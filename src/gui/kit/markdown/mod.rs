@@ -3022,16 +3022,26 @@ impl Draw {
         } else {
             control
         };
-        // A heading's control comes after its words, so the words start where the open
-        // block's source does; a callout's before its title.
         let control = super::target(control, name);
-        let words = div().flex_1().min_w_0().child(words);
-        let row = div().flex().flex_row().items_start();
         if heading {
-            row.child(words).child(control).into_any_element()
-        } else {
-            row.child(control).child(words).into_any_element()
+            // A heading's control is at its row's right, clear of its words, so they start
+            // where the open block's source does; it takes no height, so the row is as tall as
+            // its words, open or drawn.
+            let lift = ((paragraph.words.line - MIN_TARGET) / 2.0).min(px(0.0));
+            return div()
+                .relative()
+                .pr(MIN_TARGET)
+                .child(words)
+                .child(div().absolute().right_0().top(lift).child(control))
+                .into_any_element();
         }
+        div()
+            .flex()
+            .flex_row()
+            .items_start()
+            .child(control)
+            .child(div().flex_1().min_w_0().child(words))
+            .into_any_element()
     }
 
     /// One paragraph: its words, its links, a list item's mark or a task's box.
