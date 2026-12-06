@@ -949,7 +949,7 @@ mod tests {
         book.events_mut()[0].duration = "3 days".into();
         settle_length(&mut book, None);
         assert_eq!(book.length, LengthDraft::default());
-        assert!(book.conflict && book.events()[0].duration == "2 days");
+        assert!(book.conflict() && book.events()[0].duration == "2 days");
         // With its form open, a journey that shows its checks holds the typed length. One whose
         // checks went (an edit in Obsidian) holds none: its field changes the event as typed.
         let typed = LengthDraft(Some((id.clone(), "4 days".into(), "2 days".into())));

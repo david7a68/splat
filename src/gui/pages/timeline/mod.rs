@@ -191,7 +191,7 @@ pub(crate) fn render(
         .child(header);
     if let Some(problem) = problems(root, cx) {
         page = page.child(problem);
-        if root.app.timeline.conflict && root.app.timeline.unreadable().is_none() {
+        if root.app.timeline.conflict() && root.app.timeline.unreadable().is_none() {
             return page
                 .child(div().flex_1().min_h_0().child(comparison(root)))
                 .into_any_element();
@@ -459,7 +459,7 @@ fn problems(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElem
             ));
         }
         message
-    } else if book.conflict {
+    } else if book.conflict() {
         FaultMessage::new(&Changed)
             .choice(Choice::new(
                 MessageChoice::Choice("Overwrite with my timeline"),

@@ -731,7 +731,7 @@ pub fn file_messages<'f, A: 'static>(
         }));
     }
     if book.unreadable().is_none()
-        && !book.conflict
+        && !book.conflict()
         && let Some(error) = &book.error
     {
         messages.outcome(
@@ -1379,7 +1379,7 @@ impl Default for DetailActs {
 pub fn saving_blocked(book: &Book) -> Option<String> {
     book.unreadable()
         .or(book.error.as_deref())
-        .or(if book.conflict {
+        .or(if book.conflict() {
             Some("Changed on disk. Choose what to keep above.")
         } else {
             None
