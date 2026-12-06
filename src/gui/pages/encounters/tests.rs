@@ -1343,7 +1343,11 @@ fn the_editors_at_the_smallest_window() {
     shell.settle();
     let (two, counted) = count(&mut shell);
     assert_eq!(two, 2, "+ counts the row twice");
-    assert_eq!(counted, title.replacen(". ", ". 2 × ", 1), "the row's title");
+    assert_eq!(
+        counted,
+        title.replacen(". ", ". 2 × ", 1),
+        "the row's title"
+    );
     shell.capture("encounter-build__09b-roster-count__960x640");
     // The roster's scroll is its draft's: another long encounter, B, opens at its top, and
     // typing in it moves nothing. B is A saved and copied under its own id and name.

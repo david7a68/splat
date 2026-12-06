@@ -3003,9 +3003,11 @@ impl Snapshot {
             .collect();
         creatures.extend(npcs);
         creatures.sort_by_key(|c| (!c.party, c.name.to_lowercase(), c.origin, c.id));
+        let options = crate::encounter_settings::Options::load(campaign, &catalogue)?;
         let scale = crate::difficulty::Scale {
             budgets: crate::encounter_settings::xp_budgets(campaign, &catalogue, &document),
             party: campaign_party(campaign, &catalogue, &creatures),
+            stated: options.weigh_for,
         };
         let mut known_creature_names = BTreeMap::new();
         for creature in &creatures {
@@ -3060,7 +3062,6 @@ impl Snapshot {
             .chain(&closure.errors)
             .cloned()
             .collect();
-        let options = crate::encounter_settings::Options::load(campaign, &catalogue)?;
         let directory = options.directory(campaign)?;
         // Noted before the list is read, so a run saved while it reads is counted.
         let runs_seen = splat_campaign::changes::Seen::begin([(

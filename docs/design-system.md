@@ -2472,7 +2472,10 @@ the party with the party's budget from the campaign's rules (`splat_rule/paramet
 is in the line's own type in `text`; its numbers and separators are `muted`; it has no icon and no state colour,
 because a colour would be a verdict. Its hover and accessible description give the budgets: `Budget for 5 at
 level 3: Low 750 · Moderate 1,125 · High 2,000` (`at levels 3 to 4`; `for the party of 5` when the roster has no
-character). It has one form on every line that shows it (`Rating::parts`, drawn with `difficulty::append_form`):
+character). Whom it weighs is one choice (`Scale::weighed_party`): the roster's characters; with none, the
+campaign's party; with no party at all, the party that Campaign → Rules and runs states under **Difficulty**
+(`Weigh fights for a stated party`, N characters at level L, saved as `splat_weigh_for`), which the hover names
+`for a stated party of 4`. It has one form on every line that shows it (`Rating::parts`, drawn with `difficulty::append_form`):
 `XP 1,050 · Moderate (up to 1,125)`. The number in brackets is the word's limit; `Above High` has none
 (`XP 2,400 · Above High`). The editor's `ROSTER 8` heading ends `· XP 1,050 · Moderate (up to 1,125)`; below 760 px
 the tab row ends at its right with the same form. A Ready to run row's summary and a planned fight's row end with it

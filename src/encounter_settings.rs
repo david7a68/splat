@@ -68,6 +68,26 @@ pub struct Options {
     pub house_rules: Vec<(Uuid, String)>,
     /// The house rule notes in play (`splat_in_play`), in the manifest's order.
     pub in_play: Vec<Uuid>,
+    /// The party that fights are weighed for while the campaign has none yet
+    /// (`splat_weigh_for`, `difficulty::Scale::weighed_party`).
+    pub weigh_for: Option<crate::difficulty::Stated>,
+}
+/// The most characters and the highest level a stated party can have.
+pub const WEIGH_FOR_MOST: (u64, u64) = (10, 20);
+/// `splat_weigh_for: {characters: 4, level: 3}`. A value that does not read is no stated party:
+/// the rest of the settings load, and the form shows none to state again.
+fn read_weigh_for(value: Option<&Value>) -> Option<crate::difficulty::Stated> {
+    let value = value?;
+    let number = |key: &str, most: u64| {
+        value
+            .get(key)
+            .and_then(Value::as_u64)
+            .filter(|n| (1..=most).contains(n))
+    };
+    Some(crate::difficulty::Stated {
+        count: number("characters", WEIGH_FOR_MOST.0)?,
+        level: number("level", WEIGH_FOR_MOST.1)?,
+    })
 }
 impl Default for Options {
     fn default() -> Self {
@@ -78,6 +98,7 @@ impl Default for Options {
             inspiration_choice: None,
             house_rules: Vec::new(),
             in_play: Vec::new(),
+            weigh_for: None,
         }
     }
 }
@@ -165,6 +186,7 @@ impl Options {
         result.inspiration_rules = inspiration_rules(campaign, catalogue, document);
         result.house_rules = house_rule_notes(campaign, catalogue, document);
         result.in_play = splat_campaign::trackers::read_in_play(entry.fields.get("splat_in_play"))?;
+        result.weigh_for = read_weigh_for(entry.fields.get("splat_weigh_for"));
         // A note in play that is gone keeps its row, so that the DM can switch it off.
         for id in &result.in_play {
             if !result.house_rules.iter().any(|(note, _)| note == id) {
@@ -413,6 +435,22 @@ impl Options {
                                 .map(|id| serde_json::json!({ "id": id }))
                                 .collect::<Vec<_>>(),
                         )
+                    })
+                    .transpose()
+                    .map_err(|e| e.to_string())?,
+            ));
+        }
+        // The stated party changes only when the form changed it, so a campaign that states
+        // none gains no key.
+        if read_weigh_for(entry.fields.get("splat_weigh_for")) != self.weigh_for {
+            fields.push((
+                "splat_weigh_for",
+                self.weigh_for
+                    .map(|stated| {
+                        serde_yaml_ng::to_value(serde_json::json!({
+                            "characters": stated.count,
+                            "level": stated.level,
+                        }))
                     })
                     .transpose()
                     .map_err(|e| e.to_string())?,
@@ -681,6 +719,7 @@ mod tests {
         let party = |budgets| crate::difficulty::Scale {
             budgets,
             party: crate::difficulty::party_of(&[3; 5]),
+            stated: None,
         };
         let rated = |budgets| party(budgets).weigh(&[], [Some(800)]).rating.unwrap();
         // A new campaign uses the SRD 5.2.1 package's table: 5 at level 3 have Low 750.
@@ -819,13 +858,37 @@ mod tests {
         let rule = Entry::parse(rule, &source).unwrap();
         assert_eq!(splat::content::validate(&[rule]).warnings.len(), 0);
         let text = fs::read_to_string(dir.path().join("Campaign.md")).unwrap();
-        // A campaign with no house rule note gains no in-play key (F4).
+        // A campaign with no house rule note gains no in-play key (F4), and one that states
+        // no party no weigh-for key.
         assert!(!text.contains("splat_in_play"), "{text}");
+        assert!(!text.contains("splat_weigh_for"), "{text}");
         assert!(options.save(&campaign, &document.text).is_err());
         assert_eq!(
             fs::read_to_string(dir.path().join("Campaign.md")).unwrap(),
             text
         );
+        // Row 10: a stated party saves in its own key and reads back.
+        let stated = Options {
+            weigh_for: Some(crate::difficulty::Stated { count: 4, level: 3 }),
+            ..loaded.clone()
+        };
+        stated.save(&campaign, &text).unwrap();
+        let saved = fs::read_to_string(dir.path().join("Campaign.md")).unwrap();
+        assert!(saved.contains("splat_weigh_for:"), "{saved}");
+        let catalogue = Catalogue::load(&[], Some(&campaign)).unwrap();
+        assert_eq!(
+            Options::load(&campaign, &catalogue).unwrap().weigh_for,
+            stated.weigh_for
+        );
+        // A value that does not read is no stated party; the rest of the settings load.
+        fs::write(
+            dir.path().join("Campaign.md"),
+            saved.replace("level: 3", "level: three"),
+        )
+        .unwrap();
+        let catalogue = Catalogue::load(&[], Some(&campaign)).unwrap();
+        let unread = Options::load(&campaign, &catalogue).unwrap();
+        assert_eq!((unread.weigh_for, &unread.folder), (None, &options.folder));
         let invalid = Options {
             folder: "../escape".into(),
             ..options

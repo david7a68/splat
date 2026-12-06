@@ -12122,6 +12122,7 @@ mod tests {
         run.set_scale(Arc::new(crate::difficulty::Scale {
             budgets: Some(crate::difficulty::builtin_budgets()),
             party: heroes.iter().map(|hero| (hero.id, Some(4))).collect(),
+            stated: None,
         }));
         // 600 XP in the fight and 200 more: Low for five at level 4 (1,250). Counting the ally
         // (1,800) would make it Above High; the run's level-3 copies would make it Moderate.
