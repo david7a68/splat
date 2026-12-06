@@ -263,7 +263,7 @@ pub fn plain_note(root: &Path, sessions_folder: &Path, path: &Path) -> Option<Pl
     }
     // A recording leaves several files. Only one is worth reading.
     let transcript = if path.starts_with(&recordings) {
-        match transcript_name(&path) {
+        match transcript_name(path) {
             Some(name) => Some(name),
             None => return None,
         }
@@ -6163,7 +6163,10 @@ mod tests {
         texts.edited(campaign.id, hob, Place::World, &format!("{}y", view.words));
         let now = std::time::Instant::now();
         for _ in 0..3 {
-            assert!(!texts.poll(now), "X3: no reload while the DM writes");
+            assert!(
+                matches!(texts.poll(now), crate::lookup::Changed::Nothing),
+                "X3: no reload while the DM writes"
+            );
         }
         assert_eq!(
             fs::read_to_string(&path).unwrap(),

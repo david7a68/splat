@@ -174,7 +174,8 @@ pub struct WorldPage {
     pub reader: Reader,
     /// What only the app can do, for it to take after the page draws.
     pub ask_lookup: Option<String>,
-    pub reload: bool,
+    /// The files the page wrote, for the content index to take in (`Lookup::files_written`).
+    pub reload: crate::lookup::Changed,
     pub run_open: bool,
     new_kind: Option<&'static str>,
     /// A New form that just opened asks once for the keyboard in its Name.
@@ -564,7 +565,7 @@ impl WorldPage {
                 question,
                 note_name: name,
             });
-            self.reload = true;
+            self.reload.add(index.changed_note(note));
         }
     }
 
@@ -599,7 +600,7 @@ impl WorldPage {
         match result {
             Ok(_) => {
                 self.tick_error = None;
-                self.reload = true;
+                self.reload.add(crate::lookup::Changed::Everything);
             }
             Err(crate::design::results::ByTicket::Failed(error)) => self.tick_error = Some(error),
             Err(crate::design::results::ByTicket::Gone) => {}
@@ -1161,7 +1162,8 @@ impl WorldPage {
                 self.new_name.clear();
                 self.note_type.clear();
                 self.error = None;
-                self.reload = true;
+                // A new note: its file is new to the index.
+                self.reload.add(crate::lookup::Changed::Everything);
             }
             Err(error) => self.error = Some(error.into()),
         }
@@ -1294,7 +1296,7 @@ impl WorldPage {
     pub fn unread_again(&mut self) {
         if let Some(PageError::Unread(unread)) = &mut self.error {
             unread.again = true;
-            self.reload = true;
+            self.reload.add(crate::lookup::Changed::Everything);
         }
     }
 
@@ -1318,7 +1320,7 @@ impl WorldPage {
         // Undo.
         self.reader.clear_notice();
         self.reader.end_name_change_on(campaign, &repair.path);
-        self.reload = true;
+        self.reload.add(crate::lookup::Changed::Everything);
     }
 
     /// A press on a repair row (the list's `Cannot be read` and `Repair drafts`).
@@ -1463,7 +1465,7 @@ impl WorldPage {
             }
             Nav::Missing(words) => self.ask_lookup = Some(words),
             Nav::Reload(id) => {
-                self.reload = true;
+                self.reload.add(index.changed_note(id));
                 self.selected = Some(id);
                 self.reveal = Some(id);
             }

@@ -123,6 +123,7 @@ impl WordIndex {
     /// order: what the index finds, apart from how it keeps it. Two indexes of the same
     /// documents give the same, however each was made (`new`, or `apply` after a change).
     #[cfg(any(test, feature = "test-support"))]
+    #[allow(clippy::type_complexity)]
     pub fn postings(&self) -> (Vec<(&str, &[u32])>, Vec<(char, &[u32])>) {
         let mut words: Vec<(&str, &[u32])> = self
             .words

@@ -809,17 +809,51 @@ fn session_names<'a>(
     names
 }
 
+/// What changed on disk since the index was read, as the code that wrote it knows it: what the
+/// next index must take in (`Lookup::files_written`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Changed {
+    #[default]
+    Nothing,
+    /// These files of this campaign (paths from its folder), written by Splat.
+    Notes(Uuid, BTreeSet<String>),
+    /// Anything: the index is read again from every file.
+    Everything,
+}
+
+impl Changed {
+    /// One file of one campaign.
+    pub fn note(campaign: Uuid, path: &str) -> Self {
+        Self::Notes(campaign, BTreeSet::from([path.to_owned()]))
+    }
+
+    /// This change and `other`: the files of both, or everything when they are of two
+    /// campaigns or either is everything.
+    pub fn add(&mut self, other: Changed) {
+        *self = match (std::mem::take(self), other) {
+            (Self::Everything, _) | (_, Self::Everything) => Self::Everything,
+            (Self::Nothing, other) | (other, Self::Nothing) => other,
+            (Self::Notes(campaign, mut paths), Self::Notes(other, more)) if campaign == other => {
+                paths.extend(more);
+                Self::Notes(campaign, paths)
+            }
+            (Self::Notes(..), Self::Notes(..)) => Self::Everything,
+        };
+    }
+}
+
 /// What the index does with one changed campaign file (`ContentIndex::follow_step`).
 enum FollowStep {
     /// The file's note, made again by the load's own functions (`entry_item`, `note_items`),
     /// and the errors the file now gives: every table follows it (`world_note_changed`).
     Patch {
         at: usize,
-        item: Item,
+        item: Box<Item>,
         errors: Vec<String>,
     },
     /// A change the tables cannot follow note by note, and why: the index is loaded again.
-    FullLoad(&'static str),
+    /// The reason is read by the tests, which check each case goes the way it should.
+    FullLoad(#[cfg_attr(not(test), allow(dead_code))] &'static str),
 }
 
 /// Whether a value holds a mapping with a `link`: the load resolves such a link against every
@@ -1514,6 +1548,17 @@ impl ContentIndex {
         }
     }
 
+    /// The change of the note `id`'s file, which Splat just wrote: everything when the index has
+    /// no such note (a new one) or no campaign.
+    pub fn changed_note(&self, id: Uuid) -> Changed {
+        match (&self.campaign, self.position(id)) {
+            (Some(campaign), Some(at)) if !self.items[at].is_heading() => {
+                Changed::note(campaign.id, &self.items[at].entry.path)
+            }
+            _ => Changed::Everything,
+        }
+    }
+
     /// The next index after Splat wrote the campaign files at `paths`: this one with each
     /// changed World note followed in its tables (`world_note_changed`), or a new load when one
     /// change is of a kind the tables cannot follow (`follow_step`). Only the changed files are
@@ -1526,7 +1571,7 @@ impl ContentIndex {
         for path in paths {
             match next.follow_step(path) {
                 FollowStep::Patch { at, item, errors } => {
-                    next.world_note_changed(at, item, errors);
+                    next.world_note_changed(at, *item, errors);
                 }
                 FollowStep::FullLoad(_) => {
                     return Self::load(&self.modules, self.campaign.as_ref());
@@ -1724,7 +1769,11 @@ impl ContentIndex {
         if identity(old) != identity(&item) {
             return FullLoad("its identity, names, place, groups, type or headings changed");
         }
-        FollowStep::Patch { at, item, errors }
+        FollowStep::Patch {
+            at,
+            item: Box::new(item),
+            errors,
+        }
     }
 
     /// The World note at `at` is now `item` (its identity as before: `follow_step`), and its file
@@ -3195,7 +3244,12 @@ pub struct Lookup {
     pub run_open: bool,
     query: panel_view::search_words::SearchWords,
     index: Option<Arc<ContentIndex>>,
+    /// The next index, being read: a load of every file or a follow of `index` (`poll`).
     pending: Option<mpsc::Receiver<Result<ContentIndex, String>>>,
+    /// What the next index must take in beyond `index` and the one being read: the one owner of
+    /// the next index. A write while a read runs waits here, never in a read that may have
+    /// read the file before it; `poll` starts it from the index that read lands.
+    next: Changed,
     error: Option<String>,
     scope: Option<(Option<Uuid>, Vec<Uuid>)>,
     matches: Option<Matches>,
@@ -3373,7 +3427,7 @@ impl Lookup {
                 .as_ref()
                 .is_some_and(|index| index.files_seen != seen)
             {
-                self.scope = None;
+                self.next.add(Changed::Everything);
                 self.files_changed = true;
             }
         }
@@ -3383,8 +3437,10 @@ impl Lookup {
             campaigns.modules().iter().map(|m| m.id).collect::<Vec<_>>(),
         );
         if self.scope.as_ref() != Some(&scope) {
+            // Another campaign or other packages: a load reads all of them.
             self.scope = Some(scope);
-            self.start_load(ctx, campaigns.modules().to_vec(), active);
+            self.next = Changed::Nothing;
+            self.start_load(ctx, campaigns.modules().to_vec(), active.clone());
         }
         if let Some(rx) = &self.pending {
             match rx.try_recv() {
@@ -3412,6 +3468,24 @@ impl Lookup {
                 Err(mpsc::TryRecvError::Empty) => {}
             }
         }
+        // What was written since: a load of everything replaces a read in flight; files
+        // follow the index that is on screen once no read is in flight.
+        match std::mem::take(&mut self.next) {
+            Changed::Nothing => {}
+            Changed::Everything => self.start_load(ctx, campaigns.modules().to_vec(), active),
+            Changed::Notes(campaign, paths) => match &self.index {
+                _ if self.pending.is_some() => self.next = Changed::Notes(campaign, paths),
+                Some(index) if index.campaign.as_ref().map(|c| c.id) == Some(campaign) => {
+                    self.start_follow(ctx, Arc::clone(index), paths);
+                }
+                _ => self.start_load(ctx, campaigns.modules().to_vec(), active),
+            },
+        }
+    }
+
+    /// Splat wrote these files: the next index takes them in (`poll`).
+    pub fn files_written(&mut self, changed: Changed) {
+        self.next.add(changed);
     }
 
     /// The window got the focus back: the next poll checks the campaign and package files, and
@@ -3420,9 +3494,25 @@ impl Lookup {
         self.files_checked = false;
     }
 
-    /// Content on disk changed, for example after a copy.
+    /// Content on disk changed, for example after a copy: every file is read again.
     pub fn refresh(&mut self) {
-        self.scope = None;
+        self.next.add(Changed::Everything);
+    }
+
+    /// The next index from `index` and the files at `paths` (`ContentIndex::followed`).
+    fn start_follow(
+        &mut self,
+        ctx: &StateContext,
+        index: Arc<ContentIndex>,
+        paths: BTreeSet<String>,
+    ) {
+        let (tx, rx) = mpsc::channel();
+        self.pending = Some(rx);
+        let ctx = ctx.waker();
+        std::thread::spawn(move || {
+            let _ = tx.send(index.followed(&paths));
+            ctx.request_repaint();
+        });
     }
 
     fn start_load(&mut self, ctx: &StateContext, modules: Vec<Module>, campaign: Option<Campaign>) {
@@ -3759,7 +3849,11 @@ impl Lookup {
             }
             Nav::Missing(words) => self.search_for(&words),
             Nav::Reload(id) => {
-                self.refresh();
+                let changed = self
+                    .index
+                    .as_ref()
+                    .map_or(Changed::Everything, |index| index.changed_note(id));
+                self.files_written(changed);
                 self.waiting_for = Some(id);
             }
         }
@@ -5058,6 +5152,88 @@ mod tests {
             "a change reads the same notes at 20 notes and at 400: (items made, texts scanned for mentions, documents split into words) {read:?}"
         );
         assert_eq!(read[0].0, 1, "one item is made again: {read:?}");
+    }
+
+    #[test]
+    fn a_write_while_a_read_runs_lands_in_the_next_index() {
+        // `Lookup::next` owns what the next index must take in. A save that arrives while a
+        // follow or a full load is being read waits there, and lands after it (#1168).
+        let ids: Vec<Uuid> = (0..3).map(|_| Uuid::new_v4()).collect();
+        let file = |at: usize, words: &str| {
+            world_file(
+                ids[at],
+                &format!("Place {at}"),
+                "  type: location\n  status: Open\n",
+                &format!("{words}\n"),
+            )
+        };
+        let path = |at: usize| format!("Places/Place {at}.md");
+        let notes: Vec<(String, String)> =
+            (0..3).map(|at| (path(at), file(at, "A quiet place."))).collect();
+        let notes: Vec<(&str, &str)> = notes
+            .iter()
+            .map(|(path, text)| (path.as_str(), text.as_str()))
+            .collect();
+        let (dir, campaign) = campaign_with(&notes);
+        let settings = tempfile::tempdir().unwrap();
+        let mut campaigns = Campaigns::at(settings.path().join("settings.json"));
+        campaigns.open_for_test(&campaign);
+        let ctx = StateContext::new();
+        let mut lookup = Lookup::default();
+        let settle = |lookup: &mut Lookup| {
+            lookup.poll(&ctx, &campaigns);
+            while lookup.wait_for_load() {
+                lookup.poll(&ctx, &campaigns);
+            }
+            assert_eq!(lookup.next, Changed::Nothing, "nothing is left to take in");
+        };
+        settle(&mut lookup);
+        // The read in flight is held until the test lets it land, so the write is certain to
+        // arrive while it runs.
+        let hold = |lookup: &mut Lookup| {
+            let (tx, held) = mpsc::channel();
+            let running = lookup.pending.replace(held).expect("a read runs");
+            move || tx.send(running.recv().unwrap()).unwrap()
+        };
+        let save = |lookup: &mut Lookup, at: usize, words: &str| {
+            std::fs::write(dir.path().join(path(at)), file(at, words)).unwrap();
+            lookup.files_written(Changed::note(campaign.id, &path(at)));
+        };
+        let finds = |lookup: &Lookup, word: &str, at: usize| {
+            let index = lookup.index().unwrap();
+            let world = index.world.binary_search(&index.position(ids[at]).unwrap());
+            index.world_words.holding_phrase(word).contains(&world.unwrap())
+        };
+        // Two fast saves of two notes: the second arrives while the first is followed.
+        save(&mut lookup, 0, "A loud place.");
+        lookup.poll(&ctx, &campaigns);
+        let land = hold(&mut lookup);
+        save(&mut lookup, 1, "A bright place.");
+        lookup.poll(&ctx, &campaigns);
+        assert_eq!(
+            lookup.next,
+            Changed::note(campaign.id, &path(1)),
+            "the second save waits for the first"
+        );
+        land();
+        settle(&mut lookup);
+        assert!(finds(&lookup, "loud", 0), "the first save landed");
+        assert!(finds(&lookup, "bright", 1), "the second save landed");
+        // A save during a full load waits for it, and is followed in the index it makes.
+        lookup.refresh();
+        lookup.poll(&ctx, &campaigns);
+        let land = hold(&mut lookup);
+        save(&mut lookup, 2, "A cold place.");
+        lookup.poll(&ctx, &campaigns);
+        assert_eq!(lookup.next, Changed::note(campaign.id, &path(2)));
+        land();
+        settle(&mut lookup);
+        assert!(finds(&lookup, "cold", 2), "the save during the load landed");
+        let load = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        assert!(
+            tables(&lookup.index().unwrap()) == tables(&load),
+            "the index after the saves is the one a load of the files makes"
+        );
     }
 
     fn entry_note(id: Uuid, name: &str, world: &str) -> String {
