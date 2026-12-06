@@ -161,6 +161,10 @@ pub fn init(cx: &mut App) {
     keys::bind(cx);
     cx.bind_keys(kit::markdown_source::bindings());
     cx.bind_keys(kit::find::bindings());
+    // Every close of a window passes here, whatever closed it (the title bar, Ctrl+Q, a close
+    // after an Apply): what the kit kept for it goes.
+    cx.on_window_closed(|cx, window| kit::window_closed(window, cx))
+        .detach();
 }
 
 /// What the rail says about the D&D Beyond account (`crate::Connection`).
@@ -500,9 +504,6 @@ impl SplatRoot {
             // The Apply's result is in: the close the DM asked for goes on, through the guard
             // (a draft still opens the prompt; after Discard and close, nothing does).
             if app.discard_on_close || self.should_close(window, cx) {
-                kit::pane_step::forget(window, cx);
-                kit::layer::forget(window, cx);
-                kit::tabs::forget(window, cx);
                 window.remove_window();
                 return;
             }
@@ -557,9 +558,6 @@ impl SplatRoot {
             self.ctx.request_repaint();
             cx.notify();
         } else {
-            kit::pane_step::forget(window, cx);
-            kit::layer::forget(window, cx);
-            kit::tabs::forget(window, cx);
             window.remove_window();
         }
     }

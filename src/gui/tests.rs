@@ -2314,6 +2314,27 @@ fn dialogs() {
         shell.update(|_, window, cx| super::keys::open(window, cx)),
         "the Keys panel stays open in its own window"
     );
+    // A window that closes takes what the kit kept for it, whatever closed it: here GPUI's own
+    // remove, as the title bar's close does, and no path of Splat's.
+    let closed = shell.in_another_window(|window, cx| {
+        super::kit::menu::open_popup("elsewhere-menu", window, cx);
+        super::kit::focus::note_focus(window, cx);
+        super::kit::find::begin_frame(window, cx);
+        super::kit::undo_key::begin_frame(0, window, cx);
+        let _ = super::kit::pane_step::kept(window, cx);
+        let id = window.window_handle().window_id();
+        assert_eq!(
+            super::kit::kept_for(id, cx).len(),
+            6,
+            "the other window has an entry in each part"
+        );
+        id
+    });
+    let kept = shell.update(move |_, _, cx| super::kit::kept_for(closed, cx));
+    assert!(
+        kept.is_empty(),
+        "a closed window leaves nothing in the kit's maps: {kept:?}"
+    );
     shell.press("ctrl-q");
     assert!(
         shell.read(|root| root.app.confirm_close),

@@ -400,11 +400,18 @@ pub fn raised_drawn(window: &Window, cx: &App) -> bool {
     get(window, cx).is_some_and(|layers| layers.raised)
 }
 
-/// The window closes: what is raised in it goes.
-pub fn forget(window: &Window, cx: &mut App) {
-    if let Some(windows) = cx.try_global::<Windows>()
-        && windows.0.contains_key(&window.window_handle())
-    {
-        cx.global_mut::<Windows>().0.remove(&window.window_handle());
+/// The window closed (`kit::window_closed`): its entry goes.
+pub(super) fn forget(id: gpui::WindowId, cx: &mut App) {
+    if cx.has_global::<Windows>() {
+        cx.global_mut::<Windows>()
+            .0
+            .retain(|handle, _| handle.window_id() != id);
     }
+}
+
+/// Whether the app keeps an entry for the window `id`: for tests.
+#[cfg(test)]
+pub(super) fn keeps(id: gpui::WindowId, cx: &App) -> bool {
+    cx.try_global::<Windows>()
+        .is_some_and(|map| map.0.keys().any(|handle| handle.window_id() == id))
 }

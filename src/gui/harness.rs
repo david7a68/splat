@@ -460,7 +460,8 @@ impl Shell {
         struct Other;
         impl gpui::Render for Other {
             fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl gpui::IntoElement {
-                gpui::Empty
+                // A row of tabs, so the window has rows kept for it (`kit::tabs`).
+                kit::Segmented::new("elsewhere-tabs", ["One", "Two"], 0)
             }
         }
         let other: AnyWindowHandle = self

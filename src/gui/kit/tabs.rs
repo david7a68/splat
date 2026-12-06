@@ -83,9 +83,20 @@ pub fn begin_frame(window: &Window, cx: &mut App) {
     }
 }
 
-/// The window closes: its rows go.
-pub fn forget(window: &Window, cx: &mut App) {
-    begin_frame(window, cx);
+/// The window closed (`kit::window_closed`): its rows go.
+pub(super) fn forget(id: gpui::WindowId, cx: &mut App) {
+    if cx.has_global::<Windows>() {
+        cx.global_mut::<Windows>()
+            .0
+            .retain(|handle, _| handle.window_id() != id);
+    }
+}
+
+/// Whether the app keeps rows for the window `id`: for tests.
+#[cfg(test)]
+pub(super) fn keeps(id: gpui::WindowId, cx: &App) -> bool {
+    cx.try_global::<Windows>()
+        .is_some_and(|map| map.0.keys().any(|handle| handle.window_id() == id))
 }
 
 /// Ctrl+Tab (`forward`) or Ctrl+Shift+Tab: the next or the previous tab of the row with the
