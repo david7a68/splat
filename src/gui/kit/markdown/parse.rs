@@ -408,6 +408,9 @@ pub(crate) enum Block {
     },
     /// A heading's words: a typed jump to it lands at the next block.
     Heading(String),
+    /// A block's id (`^id` at a paragraph's end): a `[[Note#^id]]` jump lands at the next block.
+    /// It is never a heading: a heading's key and a block's id never meet (`LinkHeading`).
+    Anchor(String),
     /// A section's heading in a document that holds a note's or an entry's sections
     /// (`Inputs::sections`): its title, drawn in the look of its readers' section headings.
     /// `first`: the document starts with it at its reader's top, so it takes no room above.
@@ -501,9 +504,9 @@ impl Block {
             | (Block::QuoteStart, Block::QuoteStart)
             | (Block::QuoteEnd, Block::QuoteEnd) => true,
             (Block::Hidden { comment: a }, Block::Hidden { comment: b }) => a == b,
-            (Block::Managed(a), Block::Managed(b)) | (Block::Heading(a), Block::Heading(b)) => {
-                a == b
-            }
+            (Block::Managed(a), Block::Managed(b))
+            | (Block::Heading(a), Block::Heading(b))
+            | (Block::Anchor(a), Block::Anchor(b)) => a == b,
             (
                 Block::Section { title, look, first },
                 Block::Section {
@@ -543,6 +546,7 @@ impl Block {
                 | Block::Managed(_)
                 | Block::Rule { .. }
                 | Block::Heading(_)
+                | Block::Anchor(_)
                 | Block::Section { .. }
                 | Block::Figures(..)
                 | Block::Paragraph(_)
@@ -694,7 +698,7 @@ fn paragraph(blocks: &mut Blocks, words: &mut Words, target: &mut Targets, size:
             let len = words.text[..caret].trim_end().len();
             shorten(&mut words, &mut links, len);
         }
-        blocks.push_at(Block::Heading(format!("^{id}")), span.clone());
+        blocks.push_at(Block::Anchor(id.to_string()), span.clone());
     }
     blocks.push_at(
         Block::Paragraph(Box::new(Paragraph {
@@ -2510,6 +2514,7 @@ mod tests {
                 Block::Managed(name) => format!("managed {name}"),
                 Block::Rule { .. } => "rule".to_owned(),
                 Block::Heading(words) => format!("heading {words}"),
+                Block::Anchor(id) => format!("block ^{id}"),
                 Block::Section { title, .. } => format!("section {title}"),
                 Block::Figures(..) => "figures".to_owned(),
                 Block::Paragraph(paragraph) => format!(
@@ -2716,9 +2721,9 @@ mod tests {
         assert_eq!(
             kinds(&tracked(marked, false).blocks),
             [
-                "heading ^ford-1",
+                "block ^ford-1",
                 "The ford is deep.",
-                "heading ^rope",
+                "block ^rope",
                 "[• ]Bring rope",
                 "No id^here.",
             ]
@@ -2738,7 +2743,7 @@ mod tests {
                 "See the ford ^ford",
                 "It is deep ^deep",
                 "Code x ^code",
-                "heading ^after",
+                "block ^after",
                 "See the ford",
             ]
         );

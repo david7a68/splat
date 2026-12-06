@@ -26,7 +26,7 @@
 //! The owner (the pane) also ends it when it navigates: another note, another view in the
 //! reader's place, another page or a closed panel (`shown` with something else), or a new `ask`.
 use gpui::{App, Pixels, ScrollHandle, Window, point, px};
-use splat_content_ui::note_draft::headings::HeadingKey;
+use splat_content_ui::note_draft::headings::LinkHeading;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -141,8 +141,9 @@ impl State {
 /// What a jump wants at the column's top.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Want {
-    /// The first drawn heading with these words (`HeadingKey`).
-    Heading(HeadingKey),
+    /// The first drawn heading or block with this key (`LinkHeading`: a link's `#heading` or
+    /// `#^id`).
+    Heading(LinkHeading),
     /// The line of the words at this source byte.
     Line(usize),
 }
@@ -203,7 +204,7 @@ impl Landing {
 
     /// Whether the jump is for heading `heading` (its words as drawn) of `document`.
     pub(crate) fn wants(&self, document: Option<uuid::Uuid>, heading: &str) -> bool {
-        self.wanted(document) == Some(Want::Heading(HeadingKey::of(heading)))
+        self.wanted(document) == Some(Want::Heading(LinkHeading::heading(heading)))
     }
 
     /// No reader painted so far in this frame had a size it did not know.
@@ -334,7 +335,7 @@ impl<S: PartialEq> PaneJump<S> {
         let mut pending = self.landing.0.borrow_mut();
         pending.jump = heading.map(|heading| Jump {
             document: Some(document),
-            want: Want::Heading(HeadingKey::of(&heading)),
+            want: Want::Heading(LinkHeading::of_link(&heading)),
             heading: Some(heading),
             column: column.clone(),
             state: State::Asked,

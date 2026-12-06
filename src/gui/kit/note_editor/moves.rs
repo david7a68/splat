@@ -2908,6 +2908,15 @@ pub(super) fn link_open(state: &Entity<NoteState>, cx: &App) -> bool {
     state.read(cx).links_state.is_open()
 }
 
+/// The result lines of the notes the link picker made, with their Undo (`links`).
+pub(super) fn made_lines(
+    state: &Entity<NoteState>,
+    id: &gpui::ElementId,
+    cx: &App,
+) -> Option<gpui::AnyElement> {
+    links::made_lines(state, id, cx)
+}
+
 /// The link picker's layer, while it is open (`links`).
 pub(super) fn link_layer(
     state: &Entity<NoteState>,
@@ -3041,6 +3050,20 @@ impl NoteHandle {
     /// revision they are a copy of.
     pub fn read(&self, cx: &App) -> NoteRead {
         self.0.read(cx).read()
+    }
+
+    /// Insert the note `key`'s link here: at the caret, over the words selected on one line
+    /// (they are the words it shows), or at the end of a note at rest; as one step of its own,
+    /// which one Ctrl+Z takes back. The one "insert this link at this place" for every caller
+    /// (the link picker's rows write the same way). Why it wrote none, in the DM's words.
+    pub fn insert_link(
+        &self,
+        key: &super::NoteKey,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Result<(), String> {
+        self.0
+            .update(cx, |state, cx| state.insert_link(key, window, cx))
     }
 
     /// The editor's window on the note, bytes of the whole note: from where it starts to its

@@ -67,7 +67,7 @@ mod link_source;
 mod moves;
 #[cfg(test)]
 pub(crate) mod tests;
-pub use link_source::{BEST, LinkSource, Made, NewNote, NoteKey, NoteLink, NoteLinks};
+pub use link_source::{BEST, LinkSource, Made, MadeFile, NewNote, NoteKey, NoteLink, NoteLinks};
 use moves::NoteState;
 #[cfg(test)]
 pub(crate) use moves::{FRAMES_ASKED, POINTED, ROWS_ASKED, SET_VALUES};
@@ -629,7 +629,23 @@ impl RenderOnce for NoteEditor {
         // The link picker, while it is open, under the place it opened at.
         frame = frame.children(moves::link_layer(&state, &self.id, window, cx));
         let frame = target(frame, name);
-        target(frame, element_name(&self.id))
+        let frame = target(frame, element_name(&self.id));
+        // The notes the picker made, under the note, each with its Undo.
+        match moves::made_lines(&state, &self.id, cx) {
+            None => frame.into_any_element(),
+            Some(lines) => div()
+                .flex()
+                .flex_col()
+                .w_full()
+                .when(self.fill, |column| column.h_full())
+                .child(if self.fill {
+                    frame.flex_1().min_h_0()
+                } else {
+                    frame
+                })
+                .child(lines)
+                .into_any_element(),
+        }
     }
 }
 
