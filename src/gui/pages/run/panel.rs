@@ -15,11 +15,112 @@ use std::rc::Rc;
 use theme::{Density, Type, TypeExt, colors};
 
 /// The panel, `width` wide, with its gutter and hairline on the left.
+/// What the Groups panel shows that the page makes before it lends the run: the arrivals'
+/// lines, and the creature search's matches as a key list.
+pub(super) struct Arrivals {
+    pub lines: Vec<PlainLine<view::ArrivalPress>>,
+    pub creatures: Option<CreatureList>,
+}
+
+/// The creature search's matches (`creature_list`): the list's keys, its rows, and how many
+/// match in all.
+pub(super) struct CreatureList {
+    keys: kit::Keys<SplatRoot>,
+    list: Option<AnyElement>,
+    matches: usize,
+    shown: usize,
+}
+
+/// The creature search's matches in the Groups panel, as a key list (`kit::Keys`): Up and Down
+/// in the search move over them, Enter or a press picks the active one. None while the panel
+/// shows something else or a creature is picked. A match has no row command, so a row opens no
+/// menu.
+pub(super) fn creature_list(
+    root: &mut SplatRoot,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> Option<CreatureList> {
+    let run = root.app.encounters.run().filter(|run| {
+        run.panel == Panel::Groups && !run.hide_panel && run.ad_hoc.picked.is_none()
+    })?;
+    let (matches, shown) = run.creature_matches();
+    let typed = run.ad_hoc.query.trim().to_lowercase();
+    let count = matches.len();
+    let rows: Rc<Vec<_>> = Rc::new(matches.into_iter().take(shown).collect());
+    let (index, new) = root
+        .pages
+        .run
+        .creature_index
+        .made((typed.clone(), shown), || {
+            rows.iter()
+                .map(|creature| {
+                    Some(SharedString::from(format!(
+                        "{} · {}",
+                        creature.entry.name, creature.detail
+                    )))
+                })
+                .collect()
+        });
+    if new {
+        root.pages.run.creature_keys.reset();
+    }
+    let picked = Rc::clone(&rows);
+    let keys = kit::Keys::new(
+        rows.len(),
+        rows.len(),
+        |root: &mut SplatRoot| &mut root.pages.run.creature_keys,
+        move |root: &mut SplatRoot, row, _, cx| {
+            if let (Some(run), Some(creature)) = (root.app.encounters.run_mut(), picked.get(row)) {
+                run.ad_hoc.picked = Some(creature.clone());
+            }
+            cx.notify();
+        },
+    )
+    .rows(move |_| Rc::clone(&index), |_, _| Vec::new());
+    let list = (!rows.is_empty()).then(|| {
+        let shown_rows = rows
+            .iter()
+            .enumerate()
+            .map(|(at, creature)| {
+                let press = keys.clone();
+                kit::two_line_row(
+                    ElementId::Name(format!("run-creature-{}", creature.entry.name).into()),
+                    creature.entry.name.clone(),
+                    creature.detail.clone(),
+                    creature.lower == typed,
+                )
+                .listed(keys.listed())
+                .on_click(cx.listener(move |root, _, window, cx| {
+                    press.act(root, at, window, cx);
+                }))
+                .into_any_element()
+            })
+            .collect();
+        keys.column(
+            "run-creature-keys",
+            "Creatures",
+            root,
+            shown_rows,
+            window,
+            cx,
+        )
+    });
+    Some(CreatureList {
+        keys,
+        list,
+        matches: count,
+        shown,
+    })
+}
+
 pub(super) fn render(
     root: &SplatRoot,
     run: &Run,
     width: Pixels,
-    arrival_lines: Vec<PlainLine<view::ArrivalPress>>,
+    Arrivals {
+        lines: arrival_lines,
+        creatures,
+    }: Arrivals,
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -116,7 +217,7 @@ pub(super) fn render(
             ),
             cx,
         )),
-        Panel::Groups => body.child(arrivals(run, inner, window, cx)),
+        Panel::Groups => body.child(arrivals(run, creatures, inner, window, cx)),
     };
     let footer = if run.panel == Panel::Groups {
         arrivals_footer(arrival_lines, cx)
@@ -1746,7 +1847,13 @@ pub(super) fn prep(
 
 /// Arrivals (`groups_tab`): a creature to find or make up, then the campaign's encounter groups
 /// with their Add.
-fn arrivals(run: &Run, room: Pixels, window: &Window, cx: &mut Context<SplatRoot>) -> AnyElement {
+fn arrivals(
+    run: &Run,
+    creatures: Option<CreatureList>,
+    room: Pixels,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let c = colors();
     // One block for every group, no wider than a list, so the controls keep one column.
     let block = theme::LIST_MEASURE.min(room - theme::SCROLL_BAR_WIDTH);
@@ -1759,7 +1866,7 @@ fn arrivals(run: &Run, room: Pixels, window: &Window, cx: &mut Context<SplatRoot
         column = column.child(kit::help("Drag a group name to the list, or use Add."));
     }
     column = column
-        .child(creature_form(run, window, cx))
+        .child(creature_form(run, creatures, window, cx))
         .child(kit::rule())
         .children(party_to_join(run, cx));
     let Some(groups) = run.groups.clone() else {
@@ -2221,7 +2328,12 @@ fn group_row(
 }
 
 /// Find or make up a creature (`add_creature_form`).
-fn creature_form(run: &Run, window: &Window, cx: &mut Context<SplatRoot>) -> AnyElement {
+fn creature_form(
+    run: &Run,
+    creatures: Option<CreatureList>,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let c = colors();
     let mut column = div().flex().flex_col().gap(theme::XS);
     if let Some(picked) = run.ad_hoc.picked.clone() {
@@ -2252,8 +2364,8 @@ fn creature_form(run: &Run, window: &Window, cx: &mut Context<SplatRoot>) -> Any
                 .flex_row()
                 .items_center()
                 .gap(theme::XS)
-                .child(
-                    div().key_context("RunField").flex_1().min_w_0().child(
+                .child({
+                    let field =
                         kit::TextField::new("run-creature-search", run.ad_hoc.query.clone())
                             .search()
                             .placeholder("Find or name a creature…")
@@ -2267,9 +2379,18 @@ fn creature_form(run: &Run, window: &Window, cx: &mut Context<SplatRoot>) -> Any
                                     }
                                 }
                                 cx.notify();
-                            })),
-                    ),
-                )
+                            }));
+                    // Up and Down in the search move over the matches (`creature_list`).
+                    let field = match &creatures {
+                        Some(creatures) => creatures.keys.field(field, cx),
+                        None => div().child(field),
+                    };
+                    div()
+                        .key_context("RunField")
+                        .flex_1()
+                        .min_w_0()
+                        .child(field)
+                })
                 // Clear empties the words and the matches with them.
                 .when(typed_any, |line| {
                     line.child(
@@ -2283,34 +2404,20 @@ fn creature_form(run: &Run, window: &Window, cx: &mut Context<SplatRoot>) -> Any
                     )
                 }),
         );
-        let (matches, shown) = run.creature_matches();
         let typed = run.ad_hoc.query.trim().to_lowercase();
-        for creature in matches.iter().take(shown) {
-            let picked = creature.clone();
-            column = column.child(
-                kit::two_line_row(
-                    ElementId::Name(format!("run-creature-{}", creature.entry.name).into()),
-                    creature.entry.name.clone(),
-                    creature.detail.clone(),
-                    creature.lower == typed,
-                )
-                .on_click(on_run(cx, move |run| {
-                    run.ad_hoc.picked = Some(picked.clone())
-                })),
-            );
-        }
-        if shown < matches.len() {
+        let (matches, shown) = creatures
+            .as_ref()
+            .map_or((0, 0), |creatures| (creatures.matches, creatures.shown));
+        column = column.children(creatures.and_then(|creatures| creatures.list));
+        if shown < matches {
             let all = typed.clone();
             column = column.child(
-                kit::Button::quiet(
-                    "run-creature-show-all",
-                    format!("Show all {}", matches.len()),
-                )
-                .density(Density::Read)
-                .hint("List every creature that matches, without more typing")
-                .on_click(on_run(cx, move |run| {
-                    run.ad_hoc.show_all = Some(all.clone())
-                })),
+                kit::Button::quiet("run-creature-show-all", format!("Show all {matches}"))
+                    .density(Density::Read)
+                    .hint("List every creature that matches, without more typing")
+                    .on_click(on_run(cx, move |run| {
+                        run.ad_hoc.show_all = Some(all.clone())
+                    })),
             );
         }
         if typed.is_empty() {

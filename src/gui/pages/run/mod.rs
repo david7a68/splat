@@ -77,6 +77,10 @@ pub struct State {
     begin_focus: Option<gpui::FocusHandle>,
     /// The Conditions tab's first toggle: `C` puts the keyboard there.
     conditions_focus: Option<gpui::FocusHandle>,
+    /// The Groups panel's creature matches, a key list (`panel::creature_list`), and their
+    /// index by the search they were found for.
+    creature_keys: kit::KeyList,
+    creature_index: kit::KeptIndex,
 }
 
 /// Once, when the root is built.
@@ -265,6 +269,18 @@ pub(super) fn side_width(side: Side, room: Pixels, window: Pixels, cx: &App) -> 
 /// Before a phase draws its panel: Arrivals' kept fight words (`arrival_words`) and its
 /// footer's lines (`arrival_lines`), which the run works out and keeps as it reads them.
 fn arrivals_prepare(
+    root: &mut SplatRoot,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> panel::Arrivals {
+    let creatures = panel::creature_list(root, window, cx);
+    panel::Arrivals {
+        lines: arrival_lines(root),
+        creatures,
+    }
+}
+
+fn arrival_lines(
     root: &mut SplatRoot,
 ) -> Vec<crate::design::outcome::plain::PlainLine<view::ArrivalPress>> {
     let Some(run) = root

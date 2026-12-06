@@ -30,7 +30,7 @@ pub(super) fn render(
         }
     }
     let side = super::side_width(Side::Setup, room, window_width, cx);
-    let arrivals = super::arrivals_prepare(root);
+    let arrivals = super::arrivals_prepare(root, window, cx);
     let Some(run) = root.app.encounters.run() else {
         return div().into_any_element();
     };

@@ -29,7 +29,7 @@ pub(super) fn render(
     let window_width = window.viewport_size().width;
     let height = window.viewport_size().height - theme::S * 2.0;
     let side = super::side_width(Side::Live, room, window_width, cx);
-    let arrivals = super::arrivals_prepare(root);
+    let arrivals = super::arrivals_prepare(root, window, cx);
     // A changed window size must not leave the selected row out of view.
     let scroll = root
         .app

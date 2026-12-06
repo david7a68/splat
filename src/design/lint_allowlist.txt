@@ -170,14 +170,11 @@ src/gui/rail.rs dropdown-from-data 1
 #   one review, each with its own controls; a small list, not one the DM picks from.
 # - An encounter's loot suggestions (`loot.rs` 1): the add field's Up, Down and Enter choose
 #   them, and the field keeps the keyboard.
-# - The run panel's list (`run/panel.rs` 1): it draws from `&Run` with no `SplatRoot` for the
-#   key list's state; it moves when the run panel's draw gets the root.
 # - The DM screen section settings' heading picker (`screen/settings.rs` 1): its state is the
 #   open dialog's draft, which a window owns, so no `Keys` owner function reaches it.
 # - A DM screen tile's rows (`screen/tile.rs` 4): Row::steady, two columns of rows whose arrows
 #   and row focus are the tile's, per window.
 src/gui/pages/campaigns/packages.rs list-row-by-hand 1
 src/gui/pages/encounters/loot.rs list-row-by-hand 1
-src/gui/pages/run/panel.rs list-row-by-hand 1
 src/gui/pages/screen/settings.rs list-row-by-hand 1
 src/gui/pages/screen/tile.rs list-row-by-hand 4

@@ -719,6 +719,22 @@ fn run_add_creature() {
     }
     shell.capture("run-add-creature__07-arrivals-found__1200x800");
 
+    // The matches are a key list: Down in the search goes to the second match (the first is the
+    // start), and Enter picks it, as a press does.
+    shell.press("down");
+    shell.press("down");
+    shell.press("enter");
+    let second = matches[1].entry.name.clone();
+    assert_eq!(
+        with_run(&mut shell, |run| run
+            .ad_hoc
+            .picked
+            .as_ref()
+            .map(|picked| picked.entry.name.clone())),
+        Some(second),
+        "Down, Down and Enter pick the second match"
+    );
+    on_run(&mut shell, |run| run.ad_hoc.picked = None);
     shell.click("id:run-creature-Wolf");
     assert!(with_run(&mut shell, |run| run.ad_hoc.picked.is_some()));
     // The chosen Wolf's HP shows in the field (a field keeps its first placeholder, so the
