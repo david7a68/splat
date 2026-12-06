@@ -1647,6 +1647,19 @@ impl Library {
     fn invalidate(&mut self) {
         self.matches = None;
     }
+    /// Tests: block until the load in flight has its result (its own signal, never a clock);
+    /// the next frame takes it.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn wait_for_load(&mut self) {
+        if let Some(rx) = self.pending.take() {
+            let (tx, ready) = mpsc::channel();
+            if let Ok(result) = rx.recv() {
+                let _ = tx.send(result);
+            }
+            self.pending = Some(ready);
+        }
+    }
+
     fn start_load(&mut self, ctx: &StateContext, campaigns: &Campaigns) {
         self.reselect = self.open_after_load.take().or_else(|| self.open_file_id());
         self.load_key = Some(load_key(campaigns));
