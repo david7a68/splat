@@ -192,7 +192,7 @@ impl Landing {
     /// Whether the jump is for heading `heading` (its words as drawn) of `document`.
     pub(crate) fn wants(&self, document: Option<uuid::Uuid>, heading: &str) -> bool {
         self.wanted(document)
-            .is_some_and(|key| key == LinkHeading::of(heading))
+            .is_some_and(|key| key == LinkHeading::heading(heading))
     }
 
     /// No reader painted so far in this frame had a size it did not know.
@@ -323,7 +323,7 @@ impl<S: PartialEq> PaneJump<S> {
         let mut pending = self.landing.0.borrow_mut();
         pending.jump = heading.map(|heading| Jump {
             document,
-            key: LinkHeading::of(&heading),
+            key: LinkHeading::of_link(&heading),
             heading,
             column: column.clone(),
             state: State::Asked,

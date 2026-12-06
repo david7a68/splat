@@ -66,18 +66,36 @@ impl HeadingKey {
     }
 }
 
-/// The name a LINK finds a heading by (the Reader's jump, `kit::markdown::jump`): its words as a
-/// link names them (`link_heading_words`), in lower case, as Obsidian resolves a heading link. The jump
-/// keys every heading it draws and every link's heading by it, and the link writer writes
-/// `link_heading_words`, so a written link finds the heading it was written for. A section found by its
-/// name is a `HeadingKey`: `What happened ##` is not the section `What happened`.
+/// Where a LINK's heading part lands (the Reader's jump, `kit::markdown::jump`): a heading, by
+/// its words as a link names them (`link_heading_words`), in lower case, as Obsidian resolves a
+/// heading link; or a block, by its id (`^id`). The jump keys every heading and block it draws
+/// and every link's heading part by it, and the link writer writes `link_heading_words`, so a
+/// written link finds the heading it was written for. The heading rule is applied to headings
+/// only: `[[Note#^ford]]` never lands on `## Ford`. A section found by its name is a
+/// `HeadingKey`: `What happened ##` is not the section `What happened`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct LinkHeading(String);
+pub enum LinkHeading {
+    Heading(String),
+    Block(String),
+}
 
 impl LinkHeading {
-    /// The key of `words`, a heading's shown words or a link's heading.
-    pub fn of(words: &str) -> Self {
-        Self(link_heading_words(words).to_lowercase())
+    /// A drawn heading's key, from its shown words.
+    pub fn heading(words: &str) -> Self {
+        Self::Heading(link_heading_words(words).to_lowercase())
+    }
+
+    /// A drawn block's key, from its id (no `^`).
+    pub fn block(id: &str) -> Self {
+        Self::Block(id.trim().to_owned())
+    }
+
+    /// A link's heading part (after the `#`): `^id` is a block, else a heading.
+    pub fn of_link(part: &str) -> Self {
+        match part.trim().strip_prefix('^') {
+            Some(id) => Self::block(id),
+            None => Self::heading(part),
+        }
     }
 }
 
@@ -87,7 +105,7 @@ const LINK_BREAKS: [char; 5] = ['#', '|', '[', ']', '^'];
 
 /// A heading's words as a link names them: each character a link cannot hold (`LINK_BREAKS`) is
 /// a blank, and each run of blanks (a no-break space too) is one space (`Room #3` is `Room 3`).
-/// The one rule for both directions: the link writer writes these words, and `LinkHeading::of`
+/// The one rule for both directions: the link writer writes these words, and `LinkHeading`
 /// reads every heading and every link's heading through them, so a written link finds the
 /// heading it was written for.
 pub fn link_heading_words(words: &str) -> String {

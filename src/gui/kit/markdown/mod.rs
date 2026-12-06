@@ -328,7 +328,11 @@ enum BlockRows {
 
 fn block_rows(block: &Block) -> BlockRows {
     match block {
-        Block::Gap(_) | Block::QuoteStart | Block::QuoteEnd | Block::Heading(_) => BlockRows::None,
+        Block::Gap(_)
+        | Block::QuoteStart
+        | Block::QuoteEnd
+        | Block::Heading(_)
+        | Block::Anchor(_) => BlockRows::None,
         Block::Section { .. } => BlockRows::OneRow,
         Block::Blank | Block::Hidden { .. } => BlockRows::SourceLines(source::Look::Blank),
         Block::Rule { .. } => BlockRows::SourceLines(source::Look::Whole),
@@ -1513,7 +1517,7 @@ pub fn jump_here(
     document: Option<uuid::Uuid>,
     heading: SharedString,
 ) -> impl IntoElement {
-    let key = splat_content_ui::note_draft::headings::LinkHeading::of(&heading);
+    let key = splat_content_ui::note_draft::headings::LinkHeading::heading(&heading);
     canvas(
         move |bounds: Bounds<Pixels>, window, cx| {
             let settled = landing.settled_so_far();
@@ -1559,8 +1563,14 @@ fn headings(
                 Block::Gap(gap) => below += *gap,
                 Block::Heading(words) => {
                     headings
-                        .entry(splat_content_ui::note_draft::headings::LinkHeading::of(
-                            words,
+                        .entry(splat_content_ui::note_draft::headings::LinkHeading::heading(words))
+                        .or_insert_with(Vec::new)
+                        .push((at, below));
+                }
+                Block::Anchor(id) => {
+                    headings
+                        .entry(splat_content_ui::note_draft::headings::LinkHeading::block(
+                            id,
                         ))
                         .or_insert_with(Vec::new)
                         .push((at, below));
