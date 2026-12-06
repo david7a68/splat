@@ -775,7 +775,7 @@ pub(super) struct Carries {
     marks: design::Results<CarryOwner, CarryMark>,
     /// Read's words, for what they were made from. A folder scan prepares them again, as the
     /// notes that embeds show can change.
-    read: Option<(ReadKey, Arc<Prepared>)>,
+    read: Option<((ReadKey, crate::design::memo::Revision), Arc<Prepared>)>,
     /// Whether Read has words to offer (`offers_read`), for what it was worked out from.
     offers: Option<(ReadKey, bool)>,
     /// How often a frame asked for Read's words, and how often they were made.
@@ -1504,11 +1504,15 @@ impl Sessions {
             self.carries.read = None;
             return None;
         };
+        // The book too: its events name the plan's fights and the sessions of the embeds.
         let key = (
-            draft.revision(),
-            index.map(crate::lookup::ContentIndex::generation),
-            Arc::as_ptr(model) as usize,
-            beside,
+            (
+                draft.revision(),
+                index.map(crate::lookup::ContentIndex::generation),
+                Arc::as_ptr(model) as usize,
+                beside,
+            ),
+            book.revision(),
         );
         #[cfg(any(test, feature = "test-support"))]
         {
@@ -1823,11 +1827,15 @@ mod tests {
             campaign: Some(campaign.clone()),
             ..Sessions::default()
         };
+        // The folder's first scan, as the page's first frame makes it.
+        page.refresh();
         let load = || crate::lookup::ContentIndex::load(&[], Some(&campaign)).unwrap();
+        // One book, as the app has: Read's prepared words follow its revision.
+        let book = Book::default();
         let read = |page: &mut Sessions, index: &crate::lookup::ContentIndex| {
             with_plan(&[], |plan| {
                 let view = page
-                    .gv_read(Some(index), plan, true, &Book::default())
+                    .gv_read(Some(index), plan, true, &book)
                     .expect("the Read view");
                 view.before
                     .into_iter()
@@ -1861,6 +1869,29 @@ mod tests {
             counts(&page),
             (reached + 3, work),
             "three quiet reads reached the kept words and prepared nothing"
+        );
+        // A scan that finds the folder's notes as it read them keeps the prepared words: the
+        // page's scan every few seconds prepares nothing when nothing changed.
+        page.refresh();
+        read(&mut page, &index);
+        assert_eq!(
+            counts(&page),
+            (reached + 4, work),
+            "a quiet scan keeps Read's prepared words"
+        );
+        // Splat's own save of the note, by any act: the folder's read follows it in the next
+        // frame, so the next scan finds the file as it read it.
+        let draft = page.draft.as_mut().unwrap();
+        draft.body.own(|body| body.push_str("Saved.\n"));
+        draft.edited();
+        draft.save();
+        page.follow_own_write();
+        assert_eq!(
+            page.folder_read.note_print(&tonight.path),
+            Some(splat_campaign::file_batch::Print::of(
+                &fs::read(&tonight.path).unwrap()
+            )),
+            "the folder's read follows the draft's own save"
         );
         // A link names a file by its whole path, by whole folder names, as Obsidian reads it.
         for (link, names) in [
@@ -1933,15 +1964,19 @@ mod tests {
         assert!(!shown.contains("%%"), "no comment mark shows: {shown}");
         // The last note is renamed outside Splat: its embed now names nothing, and says so.
         fs::rename(&last.path, dir.join("Session 1 - The Old Road.md")).unwrap();
-        page.notes = crate::design::memo::Revised::new(crate::sessions::list_notes(&dir));
-        page.carries.scanned();
+        // The page's own scan finds it, and Read's prepared words follow.
+        page.refresh();
         let shown = read(&mut page, &load());
         assert!(!shown.contains("Wolves at the ford."));
         assert!(shown.contains(&format!(
             "The recap’s source is gone: {} › What happened.",
             last.link()
         )));
-        assert_eq!(fs::read_to_string(&tonight.path).unwrap(), carried);
+        assert_eq!(
+            fs::read_to_string(&tonight.path).unwrap(),
+            format!("{carried}Saved.\n"),
+            "only the DM's own save wrote the note"
+        );
         // An embed reads the note's file when Read is prepared, not the words the index read:
         // with the old index, the gate's new words show; a gone file is a named fault.
         fs::write(root.path().join("Gate.md"), "The gate is bronze.\n").unwrap();

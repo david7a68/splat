@@ -918,6 +918,14 @@ pub struct Sessions {
     note_scroll_to_top: bool,
     last_check: Option<Instant>,
     last_scan: Option<Instant>,
+    /// The open note's file and the count of its draft's writes that the folder's read last
+    /// followed (`follow_own_write`).
+    followed_write: Option<(PathBuf, u64)>,
+    /// The folder read's `notes_revision` that Read's words and the recap follow
+    /// (`follow_notes_bytes`).
+    notes_bytes_seen: Option<u64>,
+    /// The Timeline book's revision that the Last time recap was read at (`poll`).
+    book_seen: Option<crate::design::memo::Revision>,
     /// Row 123: a count that changes when a listing of the folder (`refresh`) finds other notes
     /// (an id, a file or a label), so a plan line's owner is checked against the notes only then.
     pub(super) notes_revision: u64,
@@ -1785,6 +1793,11 @@ impl Sessions {
         }
         self.link_book(book);
         book.open(self.folder.as_deref());
+        // The Last time recap reads the book: a change of it reads the recap again.
+        if self.book_seen != Some(book.revision()) {
+            self.book_seen = Some(book.revision());
+            self.last_time = None;
+        }
         self.end_removal_on_note_edit(book);
         self.end_dropped();
         if let Some(live) = &mut self.live {
@@ -1876,6 +1889,7 @@ impl Sessions {
             self.selected = Some(id);
             self.refresh_recordings();
         }
+        self.follow_own_write();
         // Notes can be renamed or moved in Obsidian, so the list follows the folder.
         if self
             .last_scan
@@ -2321,10 +2335,10 @@ impl Sessions {
         if self.folder_read.scan(&folder, std::time::SystemTime::now()) {
             self.take_folder_read();
         }
-        // Read's prepared words and the Last time recap follow the folder at every scan: a
-        // note's words can change outside Splat with its row the same.
-        self.last_time = None;
-        self.carries.scanned();
+        // Read's prepared words and the Last time recap read notes from the disk: they follow
+        // a scan that found other bytes in a note (a note's words can change outside Splat with
+        // its row the same), and a scan that found none leaves them.
+        self.follow_notes_bytes();
         if let Err(error) = self.folder_read.remember() {
             self.folder_error = Some(FolderFault::NotSaved(error));
         }
@@ -2361,6 +2375,29 @@ impl Sessions {
         self.unreadable = self.folder_read.unreadable().to_vec();
     }
 
+    /// Splat's own save of the open note, by whichever act or timer made it: the folder's read
+    /// follows it in this frame (`read_file_again`), not at the next scan, so the list, the
+    /// links and the plans hold the saved words, and the next scan finds that file as it read it.
+    /// One count compared a frame; no read of the disk while no write was made.
+    fn follow_own_write(&mut self) {
+        let Some(draft) = &self.draft else {
+            return;
+        };
+        let writes = draft.writes();
+        if self
+            .followed_write
+            .as_ref()
+            .is_some_and(|(path, followed)| *path == draft.path && *followed == writes)
+        {
+            return;
+        }
+        let path = draft.path.clone();
+        self.followed_write = Some((path.clone(), writes));
+        if writes > 0 {
+            self.read_file_again(&path);
+        }
+    }
+
     /// Read the file at `path` again now, after Splat wrote it, so its row and links follow the
     /// write before the next scan.
     fn read_file_again(&mut self, path: &Path) {
@@ -2369,6 +2406,18 @@ impl Sessions {
             .read_again(path, std::time::SystemTime::now())
         {
             self.take_folder_read();
+        }
+        self.follow_notes_bytes();
+    }
+
+    /// Read's prepared words and the Last time recap end when the folder's read found other
+    /// bytes in a session note since they were made (`SessionFolder::notes_revision`).
+    fn follow_notes_bytes(&mut self) {
+        let now = self.folder_read.notes_revision();
+        if self.notes_bytes_seen != Some(now) {
+            self.notes_bytes_seen = Some(now);
+            self.last_time = None;
+            self.carries.scanned();
         }
     }
 
