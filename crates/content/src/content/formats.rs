@@ -2,6 +2,7 @@
 use super::{
     Entry, Mapping, Value,
     layout::{Field, Flag, FlagKind},
+    links::fold,
     patch_fields,
 };
 
@@ -626,31 +627,28 @@ impl Readable {
         for (at, entry) in entries.iter().enumerate() {
             add(
                 &mut index.by_file,
-                entry.path.trim_end_matches(".md").to_ascii_lowercase(),
+                fold(entry.path.trim_end_matches(".md")),
                 at,
             );
             if let Some(stem) = std::path::Path::new(&entry.path).file_stem() {
-                add(
-                    &mut index.by_file,
-                    stem.to_string_lossy().to_ascii_lowercase(),
-                    at,
-                );
+                add(&mut index.by_file, fold(&stem.to_string_lossy()), at);
             }
             if let Some(key) = entry.key.as_deref() {
                 index.by_key.entry(key.to_owned()).or_default().push(at);
             }
             index.by_id.entry(entry.id).or_default().push(at);
             // An old name kept as an alias still resolves (lead exception, round 28 row 144).
-            add(&mut index.by_name, entry.name.to_ascii_lowercase(), at);
+            add(&mut index.by_name, fold(&entry.name), at);
             for alias in aliases(entry) {
-                add(&mut index.by_name, alias.to_ascii_lowercase(), at);
+                add(&mut index.by_name, fold(alias), at);
             }
         }
         index.entries = entries;
         index
     }
 
-    /// The entries in `map` under `name` (in any ASCII case) that `keep` keeps, each once.
+    /// The entries in `map` under `name` (in any case, by the one fold) that `keep` keeps, each
+    /// once.
     fn found(
         &self,
         map: &std::collections::HashMap<String, Vec<usize>>,
@@ -658,7 +656,7 @@ impl Readable {
         keep: &impl Fn(&Entry) -> bool,
     ) -> Vec<&Entry> {
         let mut places: Vec<usize> = map
-            .get(&name.to_ascii_lowercase())
+            .get(&fold(name))
             .into_iter()
             .flatten()
             .copied()
@@ -680,7 +678,7 @@ impl Readable {
         Some(&self.entries[at])
     }
 
-    /// The entries that `keep` keeps with this name or alias, in any ASCII case.
+    /// The entries that `keep` keeps with this name or alias, in any case.
     pub fn named(&self, name: &str, keep: impl Fn(&Entry) -> bool) -> Vec<&Entry> {
         self.found(&self.by_name, name, &keep)
     }

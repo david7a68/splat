@@ -742,9 +742,9 @@ impl Empty {
 
     /// Removes the file while it holds the bytes the check read. Whether it went.
     pub fn remove(self) -> bool {
-        use splat_campaign::file_batch::{Written, write};
+        use splat_campaign::file_batch::{OwnFile, Written, remove_read};
         matches!(
-            write(&self.path, Some(&self.bytes), None),
+            remove_read(&self.path, &self.bytes).forget_own(OwnFile::EmptyRecording),
             Written::Done(()) | Written::Unsynced((), _)
         )
     }

@@ -638,8 +638,8 @@ fn read(root: &mut SplatRoot, beside: bool, cx: &mut Context<SplatRoot>) -> AnyE
         .into_any_element()
 }
 
-/// Where a link in the note's words goes, as its press opens it: a note link by the session's
-/// rule (`sessions::note_link_destination`), a bold name by the link index's.
+/// Where a link in the note's words goes, as its press opens it: a note link by the one link rule
+/// (`ContentIndex::note_link`, as World and Lookup), a bold name by the link index's.
 fn session_destination(
     target: &crate::markdown_view::LinkTarget,
     from: Option<uuid::Uuid>,
@@ -652,9 +652,7 @@ fn session_destination(
         crate::markdown_view::LinkTarget::Note(note) if note.starts_with('#') && from.is_some() => {
             Some(index.note_link(note, from))
         }
-        crate::markdown_view::LinkTarget::Note(note) => {
-            Some(crate::sessions::note_link_destination(&index, note))
-        }
+        crate::markdown_view::LinkTarget::Note(note) => Some(index.note_link(note, None)),
         crate::markdown_view::LinkTarget::Lookup(words) => Some(index.bold_name(words)),
         _ => None,
     }

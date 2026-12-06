@@ -367,7 +367,7 @@ impl EntitySnapshot {
             if !put(
                 &write.path,
                 previous,
-                Some(&write.text),
+                &write.text,
                 "Could not update a package note.",
             )? {
                 return Ok(false);
@@ -376,7 +376,7 @@ impl EntitySnapshot {
         if let Some((previous, text)) = &routed.manifest {
             let path = campaign.join(campaign_package::FOLDER).join("Package.md");
             let words = "Could not save the campaign package.";
-            if !put(&path, previous.as_deref(), Some(text), words)? {
+            if !put(&path, previous.as_deref(), text, words)? {
                 return Ok(false);
             }
         }
@@ -403,16 +403,11 @@ impl EntitySnapshot {
                     return Ok(false);
                 }
                 if note.edited {
-                    report(archived, archive_copy(&note.path, previous)?);
+                    report(archived, archive_copy(&note.path, previous)?.into_path());
                 }
                 words = "Could not replace campaign copy.";
             }
-            if !put(
-                &note.path,
-                note.previous.as_deref(),
-                Some(&note.text),
-                words,
-            )? {
+            if !put(&note.path, note.previous.as_deref(), &note.text, words)? {
                 return Ok(false);
             }
         }
@@ -430,22 +425,23 @@ impl EntitySnapshot {
                 let copy = parts(&former.text);
                 let text = stamped(copy.generated, copy.notes);
                 let words = "Could not replace campaign copy.";
-                if !put(&former.path, Some(&former.text), Some(&text), words)? {
+                if !put(&former.path, Some(&former.text), &text, words)? {
                     return Ok(false);
                 }
                 continue;
             }
             let archive = archive_copy(&former.path, &former.text)?;
-            if former.edited {
-                report(archived, archive);
-            }
-            if !put(
+            // The archive holds the copy's exact bytes: the copy that stays.
+            if !put_away(
                 &former.path,
-                Some(&former.text),
-                None,
+                &former.text,
+                &archive,
                 "Could not remove campaign copy.",
             )? {
                 return Ok(false);
+            }
+            if former.edited {
+                report(archived, archive.into_path());
             }
         }
         let relative = character_path
@@ -599,14 +595,29 @@ fn retire_plan(
         })
         .chain(planned)
         .collect();
+    // What a requirement names a candidate by: its id, its key, or the entry it was copied
+    // from (`links::copy_origin`), which the campaign's own copy stands for.
+    let mut answers: BTreeMap<String, Vec<uuid::Uuid>> = BTreeMap::new();
+    for (id, (_, _, entry)) in &candidates {
+        let names = [
+            Some(Reference::Id(*id)),
+            entry.key.clone().map(Reference::Key),
+        ]
+        .into_iter()
+        .chain([crate::content::links::copy_origin(entry)])
+        .flatten();
+        for name in names {
+            answers.entry(name.to_string()).or_default().push(*id);
+        }
+    }
     let mut retained = BTreeSet::new();
     while let Some(entry) = queue.pop() {
+        // The one requirement answer: a note whose requirements are unknown stops the save.
         for reference in crate::content::required_references(entry).or_stop()? {
-            if let Reference::Id(id) = reference
-                && let Some((_, _, dependency)) = candidates.get(&id)
-                && retained.insert(id)
-            {
-                queue.push(dependency);
+            for id in answers.get(&reference.to_string()).into_iter().flatten() {
+                if retained.insert(*id) {
+                    queue.push(&candidates[id].2);
+                }
             }
         }
     }
@@ -674,17 +685,39 @@ fn checksum(generated: &str) -> String {
 pub(super) fn stamped(generated: &str, notes: &str) -> String {
     format!("{generated}{MARKER}{} -->\n{notes}", checksum(generated))
 }
-/// Puts `after` at `path` (`None`: removes it) only while the file holds `expected`, through the
-/// one conditional write (`disk::write`). `Ok(false)`: the file changed since it was read, and
-/// the save reads it again; `words` say what failed otherwise.
+/// Puts `after` at `path` only while the file holds `expected`, through the one conditional
+/// write (`disk::write`). `Ok(false)`: the file changed since it was read, and the save reads it
+/// again; `words` say what failed otherwise.
 fn put(
     path: &Path,
     expected: Option<&str>,
-    after: Option<&str>,
+    after: &str,
+    words: &'static str,
+) -> Result<bool, CampaignCopyError> {
+    answer(
+        path,
+        disk::write(path, expected.map(str::as_bytes), after.as_bytes()),
+        words,
+    )
+}
+/// Removes a retired copy at `path` only while it holds `expected`, whose exact bytes `archive`
+/// holds (`disk::remove`); answers as `put`.
+fn put_away(
+    path: &Path,
+    expected: &str,
+    archive: &Archive,
+    words: &'static str,
+) -> Result<bool, CampaignCopyError> {
+    let removed = disk::remove(path, expected.as_bytes(), disk::Kept::Archive(archive));
+    answer(path, removed, words)
+}
+fn answer(
+    path: &Path,
+    written: splat_campaign::file_batch::Written,
     words: &'static str,
 ) -> Result<bool, CampaignCopyError> {
     use splat_campaign::file_batch::{Refusal, Written};
-    match disk::write(path, expected.map(str::as_bytes), after.map(str::as_bytes)) {
+    match written {
         // The change is on disk. A failed folder sync is not shown: a save of the campaign
         // copy has no notice for a done write (a gap the PR names).
         Written::Done(()) | Written::Unsynced((), _) => Ok(true),
@@ -697,9 +730,24 @@ fn put(
     }
 }
 /// A temporary file beside `path`, holding `bytes` on disk, ready to persist.
+/// An archive that holds a campaign copy's exact bytes (`archive_copy`): what keeps its words
+/// when Splat removes the copy (`disk::Kept::Archive`). Only `archive_copy` makes one.
+pub(super) struct Archive(PathBuf);
+
+impl Archive {
+    pub(super) fn into_path(self) -> PathBuf {
+        self.0
+    }
+
+    /// The archive still holds `bytes`: an archive may be deleted at any time.
+    pub(super) fn holds(&self, bytes: &[u8]) -> bool {
+        fs::read(&self.0).is_ok_and(|held| held == bytes)
+    }
+}
+
 /// Keeps `text` in the first archive name that holds it or is unused, and never overwrites an
 /// archive. These names do not end in `.md`, so the content reader skips them.
-pub(super) fn archive_copy(path: &Path, text: &str) -> Result<PathBuf, CampaignCopyError> {
+pub(super) fn archive_copy(path: &Path, text: &str) -> Result<Archive, CampaignCopyError> {
     let base = path.with_extension("md.splat-archive");
     let parent = path.parent().ok_or("Invalid campaign copy path")?;
     fs::create_dir_all(parent).map_err(|_| "Could not create campaign character folder.")?;
@@ -707,13 +755,13 @@ pub(super) fn archive_copy(path: &Path, text: &str) -> Result<PathBuf, CampaignC
         .chain((1u32..).map(|n| PathBuf::from(format!("{}.{n}", base.display()))))
     {
         match fs::read(&archive) {
-            Ok(bytes) if bytes == text.as_bytes() => return Ok(archive),
+            Ok(bytes) if bytes == text.as_bytes() => return Ok(Archive(archive)),
             Ok(_) => continue,
             Err(e) if e.kind() == ErrorKind::NotFound => {}
             Err(e) => return Err(splat_content::file_fault::on_read(&archive)(e).into()),
         }
         match disk::create(&archive, text.as_bytes()) {
-            Ok(()) => return Ok(archive),
+            Ok(()) => return Ok(Archive(archive)),
             Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
             Err(e) => return Err(splat_content::file_fault::on_write(&archive)(e).into()),
         }
@@ -784,7 +832,14 @@ mod tests {
         let (referenced, original, id) =
             old_copy(&record, root.path(), "dnd2024:spells/shield", "");
         custom_entry_requiring(root.path(), id);
+        // A note that requires the copy's original by key needs the campaign's own copy, which
+        // stands for its original: the copy stays.
+        let (keyed, keyed_text, _) =
+            old_copy(&record, root.path(), "dnd2024:spells/keyed_ward", "");
+        fs::write(root.path().join("Keyed.md"), crate::content::formats::fixture("Fixture.md", &format!("splat_id: {}\nsplat_name: Keyed rule\nsplat_kind: rule\nsplat_rule: {{}}\nsplat_requires:\n- key: dnd2024:spells/keyed_ward\n", uuid::Uuid::new_v4()), "").expect("schema-2 fixture")).unwrap();
         record.save_campaign_copy(root.path()).unwrap();
+        assert_eq!(fs::read_to_string(&keyed).unwrap(), keyed_text);
+        assert!(!keyed.with_extension("md.splat-archive").exists());
         assert!(!retire.exists());
         assert_eq!(
             fs::read_to_string(retire.with_extension("md.splat-archive")).unwrap(),

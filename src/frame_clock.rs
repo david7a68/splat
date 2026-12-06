@@ -1,5 +1,6 @@
 //! The app's one clock for words that end by themselves (round 30 B7d): `Recording saved` on the
-//! rail, `Hearing sound`, and the Add results of the plan and the Timeline with their Undo. It is
+//! rail, `Hearing sound`, and a kept result that is a plain notice. A result with an Undo never
+//! ends by time (#1093; `Results::record_timed` refuses one). It is
 //! the time since the app started, set once at the start of each pass of the frame logic
 //! (`tick`, from `StateContext::begin_pass`). It moves with real seconds, so every timing stays
 //! as it was. A unit test sets it (`set`), so the steps a test takes, not the machine's speed,
