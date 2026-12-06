@@ -2142,9 +2142,8 @@ pub fn jump_here(
     document: Option<uuid::Uuid>,
     heading: SharedString,
 ) -> impl IntoElement {
-    let want = jump::Want::Heading(
-        splat_content_ui::note_draft::headings::LinkHeading::heading(&heading),
-    );
+    let want =
+        jump::Want::Heading(splat_content_ui::note_draft::headings::LinkHeading::heading(&heading));
     canvas(
         move |bounds: Bounds<Pixels>, window, cx| {
             let settled = landing.settled_so_far();
