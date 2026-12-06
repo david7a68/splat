@@ -428,7 +428,10 @@ pub(crate) fn layer(
     )
 }
 
-/// The Keys panel: the shown page's keys and the app's, then `Report a problem`.
+/// The Keys panel: `Report a problem`, then the shown page's keys and the app's. The button is
+/// the panel's one Tab stop, and the keyboard goes to it as the panel opens (`kit::menu`'s first
+/// stop), so it stands at the top: the panel opens at its top, with the page's own keys in view,
+/// however long the list is.
 fn panel(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let c = colors();
     kit::target(
@@ -439,8 +442,8 @@ fn panel(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
             .p(XS)
             .w(px(520.0))
             .child(kit::text(Type::Heading, c.text, "Keys"))
-            .child(key_table::panel(&sections(root.app.page)))
-            .child(report_section(root, "keys-report-problem", cx)),
+            .child(report_section(root, "keys-report-problem", cx))
+            .child(key_table::panel(&sections(root.app.page))),
         "Keys panel",
     )
     .into_any_element()

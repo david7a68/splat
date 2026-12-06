@@ -162,7 +162,9 @@ key help. At the table, the rail uses its natural width; a wider desk width stay
 Lookup, Trackers (a view of Lookup; its word fills the row, so Ctrl+T is in its hint), Notes, Settings and the account line keep fixed places at the rail's
 bottom edge. `Keys` (an icon button, F1) sits at the end of the rail's first row, after the app's name, on every
 page, so it adds no height; it opens the Keys panel, a raised layer from the rail's top edge into the page, with
-the shown page's key tables first and the app's (`On every page`) after them, then `Report a problem`. Escape, F1
+`Report a problem` first, then the shown page's key tables and the app's (`On every page`) after them. The button
+is the panel's one Tab stop and takes the keyboard as the panel opens, so it stands at the top: the panel opens at
+its top, with the page's keys in view, however long the list is. Escape, F1
 or a press outside closes it. The account line has a slot of two `Small` lines below Settings; a one-line status leaves the second
 line empty, so an account status that wraps never moves Lookup, Trackers, Notes or Settings. Rail statuses (recording, processing, unsaved words,
 sync) fill one slot that grows upward above Lookup, so a status that comes, goes or wraps never moves these
