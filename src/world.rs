@@ -3695,7 +3695,11 @@ impl Reader {
     /// The newest kept result, for the checks.
     #[cfg(test)]
     fn newest_result(&self) -> Option<&ReaderResult> {
-        self.held.results.newest_first(&()).next().map(|shown| shown.value())
+        self.held
+            .results
+            .newest_first(&())
+            .next()
+            .map(|shown| shown.value())
     }
 
     /// End the note's change result, when it is a change (not a name change or a file rename):

@@ -250,6 +250,28 @@ fn search_open_and_back() {
         "Undo reroll all brings the NPC back"
     );
     assert!(shell.bounds(undo).is_none(), "the Undo is used up");
+    // Discard lets the NPC go with its Undo, which brings it back whole, card and all.
+    shell.click("id:lookup-discard-npc");
+    assert!(
+        shell.read(|root| root.app.lookup.generated().is_none()),
+        "Discard lets the NPC go"
+    );
+    let undo_discard = crate::design::outcome::UndoStep::of(
+        crate::design::outcome::Verb::Discard,
+        after.name.clone(),
+    )
+    .label();
+    shell.capture("run-lookup__04b-npc-discarded__1200x800");
+    shell.click(&undo_discard);
+    assert_eq!(
+        held(&mut shell),
+        after,
+        "Undo discard brings the NPC back whole"
+    );
+    assert!(
+        shell.bounds(&undo_discard).is_none() && shell.bounds("Reroll all").is_some(),
+        "the Undo is used up, and the card is the view again"
+    );
     shell.click(crate::lookup::SEARCH_NAME);
     shell.type_text("goblin");
     assert!(

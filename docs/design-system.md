@@ -2107,7 +2107,8 @@ card's close end it. Each part of the card (the name, in a field
 the DM can change, and each attribute) has its own quiet `Reroll` (`Reroll name`, `Reroll look`, …) at the line's end,
 which rolls that part again from its table and keeps the others (`npc_generator::Move`, the one change of a generated
 NPC). World's card, Lookup's and the note editor's `/` card draw the parts with one function (`kit::npc_card::npc_parts`). Discard says `<name> draft discarded.` with
-`Undo discard of <name>`, which brings back the same NPC until another view opens. Closing the app or changing the campaign
+`Undo discard of <name>`, which brings back the same NPC until another view opens. Lookup's Discard says the same at the
+top of the panel, and its Undo brings back the NPC whole, with its card, until the next roll or another view. Closing the app or changing the campaign
 asks about the NPC as it does for other drafts. The rail shows `Unsaved NPC` with the draft icon while the NPC is held;
 it is a link that opens the NPC's card on World from any page. An NPC that Lookup holds (generated there, not saved) is
 named in the rail the same way, also while Lookup is closed; its link opens Lookup, which shows the NPC's card or its
