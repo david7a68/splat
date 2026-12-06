@@ -4119,7 +4119,7 @@ session's edit, opening a note, a run's new round and a reload that leaves that 
 newer removal replaces them. One step gives one result in the plan: after a removal, Delete the saved run
 replaces the removal's message there, and Timeline keeps its Undo remove until the book's removal changes.
 Undo puts the event back after the event that was before it. Plan additions offer Undo add. An Add result
-belongs to its event, and the book keeps it (`Book::results.added`): the plan (for an event of its session) and
+belongs to its event, and the book keeps it as that event's one act (`Book::results.acts`): the plan (for an event of its session), Trackers (for an add it made) and
 Timeline show the same one, the newest that stands. It stays until the next act on that event in Splat (an
 edit, its ruling, a removal) or a change of the event in `Timeline.md`; another event's change, another
 selection, another session, a page change and the clock leave it. At the press, Undo add looks at the event in

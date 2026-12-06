@@ -1,6 +1,6 @@
 //! The Timeline page: the whole campaign in story order, apart from any one session.
 #![allow(deprecated)] // Old message functions; Wave 2 moves this file to `design::outcome`.
-use super::{Book, Event, EventDisplay, Kind, checks, clock_now, clock_words, day_numbers};
+use super::{Book, Event, EventDisplay, Kind, checks, clock_words};
 use crate::design::{
     self, Status, colors, icons,
     outcome::{
@@ -48,27 +48,40 @@ impl Filter {
 /// What the list and the header show, worked out from the events, the file's bytes and the
 /// filters: the days the file wrote with another number, each event's day, the rows that pass
 /// the filters, each road fight's day on its journey (round 27 FE10), and the clock now. The
-/// book's part (`BookView`) is made once per change of the book's revision; the rows once per
-/// change of it or of the filters (`TimelinePage::view`).
+/// book's part (`BookView`) is made once per change of the book's shape; the rows once per
+/// change of it or of the filters, and a word edit of one event re-tests that event alone
+/// (`TimelinePage::view`).
+#[derive(Clone)]
 pub struct ListView {
     pub flagged: std::sync::Arc<std::collections::HashMap<String, u32>>,
     pub days: std::sync::Arc<Vec<u32>>,
     pub rows: Vec<usize>,
-    pub road: std::sync::Arc<std::collections::HashMap<String, String>>,
     pub now: Option<u64>,
 }
 
-/// What the list reads from the book alone, made once per change of its revision: each event's
-/// day, the days written with another number, the road fights' days, and the clock now.
+/// What the list reads from the book alone, made once per change of its shape
+/// (`Book::shape_revision`): each event's day, the days written with another number, the road
+/// fights' days, and the clock now. A word edit changes only a journey's fights' road days
+/// (`WordEdit::road`), which follow by those fights alone (`follow_road`).
 pub struct BookView {
     flagged: std::sync::Arc<std::collections::HashMap<String, u32>>,
     days: std::sync::Arc<Vec<u32>>,
-    road: std::sync::Arc<std::collections::HashMap<String, String>>,
+    road: std::collections::HashMap<String, String>,
     now: Option<u64>,
+}
+
+/// The book's part of the list as `TimelinePage::view` keeps it: by the book's shape, and the
+/// book's revision it was brought up to.
+pub struct KeptBook {
+    shape: design::memo::Revision,
+    seen: design::memo::Revision,
+    view: BookView,
 }
 
 impl BookView {
     fn make(book: &Book) -> Self {
+        splat_session_records::walks::walked(book.events().len());
+        let shape = book.shape();
         Self {
             flagged: std::sync::Arc::new(
                 book.baseline()
@@ -78,9 +91,26 @@ impl BookView {
                     .into_iter()
                     .collect(),
             ),
-            days: std::sync::Arc::new(day_numbers(book.events())),
-            road: std::sync::Arc::new(super::road_days(book.events())),
-            now: clock_now(book.events()),
+            days: std::sync::Arc::new(shape.days().to_vec()),
+            road: super::road_days(book.events()),
+            now: shape.now(),
+        }
+    }
+
+    /// The journey at `journey` has a new title: its fights' road days name it.
+    fn follow_road(&mut self, book: &Book, journey: usize) {
+        let (events, shape) = (book.events(), book.shape());
+        for &fight in shape.fights_in(&events[journey].id) {
+            splat_session_records::walks::walked(1);
+            let id = &events[fight].id;
+            match super::road_day(events, shape.starts(), fight, journey) {
+                Some(day) => {
+                    self.road.insert(id.clone(), day);
+                }
+                None => {
+                    self.road.remove(id);
+                }
+            }
         }
     }
 }
@@ -117,6 +147,7 @@ impl EventWords {
     fn make(book: &Book, days: &[u32]) -> Self {
         #[cfg(any(test, feature = "test-support"))]
         WORDS_MADE.with(|made| made.set(made.get() + 1));
+        splat_session_records::walks::walked(book.events().len());
         let texts: Vec<[Box<str>; 5]> = book
             .events()
             .iter()
@@ -136,7 +167,9 @@ impl EventWords {
         }
     }
 
-    /// Bring the words up to the book: compare, and make the index again only when it must.
+    /// Bring the words up to the book: compare the events with word edits since the last
+    /// compare (`Book::word_edits_since`), or every event after any other change, and make the
+    /// index again only when it must.
     fn follow(kept: &mut Option<Self>, book: &Book, days: &[u32]) {
         let words = match kept {
             Some(words) if words.texts.len() == book.events().len() => words,
@@ -148,9 +181,14 @@ impl EventWords {
         if words.seen == book.revision() {
             return;
         }
+        let edited: Vec<usize> = book.word_edits_since(words.seen).map_or_else(
+            || (0..book.events().len()).collect(),
+            |edits| edits.iter().map(|edit| edit.at).collect(),
+        );
         words.seen = book.revision();
-        for (at, (event, day)) in book.events().iter().zip(days).enumerate() {
-            let now = searched_texts(event, *day);
+        splat_session_records::walks::walked(edited.len());
+        for at in edited {
+            let now = searched_texts(&book.events()[at], days[at]);
             let same = now
                 .iter()
                 .zip(&words.texts[at])
@@ -190,9 +228,46 @@ impl Default for FilterKey {
 thread_local! {
     /// How many times this thread worked out a list view: the test counts the work itself.
     static VIEWS_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many rows a word edit's list change copied (`ListView::follow`).
+    pub static ROWS_COPIED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The list view as `TimelinePage::view` keeps it.
+pub struct KeptView {
+    shape: design::memo::Revision,
+    filters: design::memo::Revision,
+    /// The book's revision the rows were brought up to.
+    seen: design::memo::Revision,
+    view: std::sync::Arc<ListView>,
 }
 
 impl ListView {
+    /// The event at `at` had a word edit: only its own row can come or go, and only while a
+    /// search reads its words. One test of that event. When its row stays as it was, the view
+    /// stays the same value (the keyboard's row index keeps it, `kit::KeptIndex`); only a row
+    /// that comes or goes copies the rows once.
+    fn follow(
+        view: &mut std::sync::Arc<Self>,
+        book: &Book,
+        at: usize,
+        (filter, search, session): &(Filter, String, Option<Uuid>),
+    ) {
+        let keep = matches(*filter, search, *session, &book.events()[at], view.days[at]);
+        let place = view.rows.binary_search(&at);
+        if place.is_ok() == keep {
+            return;
+        }
+        #[cfg(any(test, feature = "test-support"))]
+        ROWS_COPIED.with(|copied| copied.set(copied.get() + view.rows.len()));
+        let rows = &mut std::sync::Arc::make_mut(view).rows;
+        match place {
+            Ok(row) => {
+                rows.remove(row);
+            }
+            Err(row) => rows.insert(row, at),
+        }
+    }
+
     fn make(
         book: &Book,
         made: &BookView,
@@ -224,7 +299,6 @@ impl ListView {
             flagged: made.flagged.clone(),
             days: made.days.clone(),
             rows,
-            road: made.road.clone(),
             now: made.now,
         }
     }
@@ -305,13 +379,11 @@ pub use super::SessionLink;
 pub struct TimelinePage {
     /// The filters, with a revision.
     pub filters: FilterKey,
-    /// The list view, by the book's revision and the filters' (`ListView`).
-    pub view: design::memo::Memo<
-        (design::memo::Revision, design::memo::Revision),
-        std::sync::Arc<ListView>,
-    >,
-    /// The book's part of the list view, by the book's revision (`BookView`).
-    pub book_view: design::memo::Memo<design::memo::Revision, std::sync::Arc<BookView>>,
+    /// The list view, by the book's shape and the filters' revision (`ListView`), and the
+    /// book's revision it was brought up to.
+    pub view: Option<KeptView>,
+    /// The book's part of the list view, by the book's shape (`KeptBook`).
+    pub book_view: Option<KeptBook>,
     /// The events' words for Search, made when Search first has words (`EventWords`).
     pub event_words: Option<EventWords>,
     pub filter: Filter,
@@ -326,10 +398,10 @@ pub struct TimelinePage {
     /// opened again. Never a filter or a search, which change only the list.
     pub reset_detail: bool,
     pub scroll_to: Option<usize>,
-    /// The footer line of the book's newest Add result (`Book::results.added`, owned by its
+    /// The footer line of the book's newest Add result (`Book::results.acts`, owned by its
     /// event), kept as data across frames (ruling L9): made again only when the store, the book
     /// or the saved-run facts changed.
-    pub added_view: design::results::Retained<super::AddedEvent, ListAct, AddedInputs>,
+    pub added_view: design::results::Retained<super::OfEvent, ListAct, AddedInputs>,
     /// The list opens where the story is now, at its end.
     pub opened: bool,
     /// One column: the detail hides the list, so the open event's results end its form.
@@ -453,6 +525,8 @@ pub enum ListAct {
     UndoRuling,
     UndoRemove,
     UndoAdd,
+    /// `Undo move` of a Place after (`Book::undo_placed`).
+    UndoPlace,
     UndoPlanLine,
     File(FileAct),
 }
@@ -567,8 +641,8 @@ pub fn ruling_line<'f, A: 'static>(
 /// many notes still link to it.
 fn timeline_removal_words(book: &Book, label: &str, mentions: usize) -> String {
     let session = book.removed_event().and_then(|event| event.own_session());
-    let days = day_numbers(book.events());
-    let mut words = super::removed_event_words(book, session, &days, label, &[]);
+    let shape = book.shape();
+    let mut words = super::removed_event_words(book, session, shape.days(), label, &[]);
     if mentions > 0 {
         words.push_str(&format!(
             " {} still {} to it.",
@@ -767,23 +841,90 @@ impl TimelinePage {
                 .0
                 .set((self.filter, self.search.clone(), self.session));
         }
-        let made = self
-            .book_view
-            .get_or(book.revision(), || {
-                std::sync::Arc::new(BookView::make(book))
-            })
-            .clone();
-        let key = (book.revision(), self.filters.0.revision());
-        let searching = !self.search.trim().is_empty();
-        if self.view.get(key).is_none() && searching {
-            EventWords::follow(&mut self.event_words, book, &made.days);
+        let (shape, filters) = (book.shape_revision(), self.filters.0.revision());
+        // The book's part: a new journey title changes its fights' road days only.
+        if let Some(kept) = &mut self.book_view
+            && kept.shape == shape
+            && kept.seen != book.revision()
+        {
+            match book.word_edits_since(kept.seen) {
+                Some(edits) => {
+                    for edit in edits.iter().filter(|edit| edit.road) {
+                        kept.view.follow_road(book, edit.at);
+                    }
+                    kept.seen = book.revision();
+                }
+                None => self.book_view = None,
+            }
         }
-        let (filters, event_words) = (&self.filters, self.event_words.as_ref());
-        self.view
-            .get_or(key, || {
-                std::sync::Arc::new(ListView::make(book, &made, event_words, &filters.0))
-            })
-            .clone()
+        if self
+            .book_view
+            .as_ref()
+            .is_none_or(|kept| kept.shape != shape)
+        {
+            self.book_view = Some(KeptBook {
+                shape,
+                seen: book.revision(),
+                view: BookView::make(book),
+            });
+        }
+        let made = &self.book_view.as_ref().expect("just made").view;
+        let searching = !self.search.trim().is_empty();
+        // Word edits since the rows were made: only those events' rows can change, and only
+        // while a search reads their words.
+        if let Some(kept) = &mut self.view
+            && kept.shape == shape
+            && kept.filters == filters
+            && kept.seen != book.revision()
+        {
+            match book.word_edits_since(kept.seen) {
+                Some(edited) => {
+                    if searching {
+                        EventWords::follow(&mut self.event_words, book, &made.days);
+                        for edit in edited {
+                            ListView::follow(&mut kept.view, book, edit.at, &self.filters.0);
+                        }
+                    }
+                    kept.seen = book.revision();
+                }
+                None => self.view = None,
+            }
+        }
+        match &self.view {
+            Some(kept)
+                if kept.shape == shape
+                    && kept.filters == filters
+                    && kept.seen == book.revision() =>
+            {
+                kept.view.clone()
+            }
+            _ => {
+                if searching {
+                    EventWords::follow(&mut self.event_words, book, &made.days);
+                }
+                let view = std::sync::Arc::new(ListView::make(
+                    book,
+                    made,
+                    self.event_words.as_ref(),
+                    &self.filters.0,
+                ));
+                self.view = Some(KeptView {
+                    shape,
+                    filters,
+                    seen: book.revision(),
+                    view: view.clone(),
+                });
+                view
+            }
+        }
+    }
+
+    /// The road day of the fight `id` (`Day 2 of Travel`), as of the last `view`.
+    pub fn road(&self, id: &str) -> Option<&str> {
+        self.book_view
+            .as_ref()
+            .and_then(|kept| kept.view.road.get(id))
+            .map(String::as_str)
     }
 
     pub fn reopen(&mut self) {
@@ -950,7 +1091,8 @@ impl TimelinePage {
     pub fn record_added(&mut self, id: String, book: &mut Book) {
         self.reveal(&id, book);
         self.focus_title = true;
-        book.record_added(&id);
+        // The Timeline page finds its add by its event (`added_shown`), not by a ticket.
+        let _ticket = book.record_added(&id);
     }
 
     /// What the DM chose in the list's message footer, done after the footer is drawn: an Undo
@@ -985,10 +1127,17 @@ impl TimelinePage {
             }
             ListAct::UndoAdd => {
                 if let Some(ticket) = press.ticket
-                    && let Some(id) = book.undo_added(ticket)
+                    && let Some(id) = book.undo_added(&ticket)
                     && self.selected.as_deref() == Some(id.as_str())
                 {
                     self.select(None);
+                }
+            }
+            ListAct::UndoPlace => {
+                if let Some(ticket) = press.ticket
+                    && let Some(id) = book.undo_placed(ticket)
+                {
+                    self.scroll_to = book.position(&id);
                 }
             }
             ListAct::UndoPlanLine => {
@@ -1045,6 +1194,18 @@ impl TimelinePage {
                 }
             }));
         }
+        // Each kept Place after (`Placed`): the book ends one at the next act on its event or a
+        // change of the order. Its Undo names the event, as the plan's moves do.
+        for shown in book.placed_shown() {
+            messages.kept(shown.outcome(frame, |placed| {
+                Said::new(crate::sentence!("Moved “{}”.", placed.label()))
+                    .undo(
+                        UndoStep::of(Verb::Move, placed.label().to_owned())
+                            .pressed_as(ListAct::UndoPlace),
+                    )
+                    .into()
+            }));
+        }
         // The newest Add result (the book ends one at the next act on its event, or when the
         // file changes it): its kept line, made again only when the store, the book or the
         // saved-run facts changed.
@@ -1056,11 +1217,10 @@ impl TimelinePage {
         let added = book.added_shown(|_| true);
         let projection = added.as_ref().map(|owner| {
             self.added_view
-                .refresh(&book.results.added, owner, inputs, |shown| {
+                .refresh(&book.results.acts, owner, inputs, |shown| {
                     let id = shown.value().id();
-                    let at = book.events().iter().position(|event| event.id == *id);
-                    let label =
-                        at.map(|at| book.events()[at].label(day_numbers(book.events())[at]));
+                    let at = book.position(id);
+                    let label = at.map(|at| book.events()[at].label(book.shape().days()[at]));
                     let restores = at
                         .map(|at| &book.events()[at])
                         .filter(|event| event.kind == Kind::LongRest && event.restores)
@@ -1084,7 +1244,7 @@ impl TimelinePage {
                 })
         });
         if let Some((owner, projection)) = added.as_ref().zip(projection)
-            && let Ok(Some(line)) = book.results.added.present(frame, projection, owner, inputs)
+            && let Ok(Some(line)) = book.results.acts.present(frame, projection, owner, inputs)
         {
             messages.kept(line);
         }
@@ -1117,7 +1277,7 @@ impl TimelinePage {
             length_taken,
         } = acts;
         let id = id.to_owned();
-        let Some(index) = book.events().iter().position(|event| event.id == id) else {
+        let Some(index) = book.position(&id) else {
             return;
         };
         let sources = self.tables.clone();
@@ -1160,10 +1320,10 @@ impl TimelinePage {
             action.apply(book, &id);
         }
         if let Some(place) = placed {
-            match book.place_after(&id, &place) {
+            match book.place_with_undo(&id, &place) {
                 Ok(()) => {
                     self.place_refused = None;
-                    self.scroll_to = book.events().iter().position(|event| event.id == id);
+                    self.scroll_to = book.position(&id);
                 }
                 Err(reason) => self.place_refused = Some((id.clone(), reason)),
             }
@@ -1468,7 +1628,7 @@ mod tests {
         page.footer_act(press, book, notes, None);
     }
 
-    /// The Add result belongs to its event, in the book (`Book::results.added`): no clock, no
+    /// The Add result belongs to its event, in the book (`Book::results.acts`): no clock, no
     /// selection and no change of another event ends it. The next act on the event (an edit in
     /// Splat), a change of the event in the file, or its loss ends it; Undo checks the event in
     /// the file at the press and refuses, with why, when it changed there. Unchanged frames
@@ -1595,7 +1755,7 @@ mod tests {
         let a4 = add(&mut page, &mut book, 400.0);
         book.remove(&a4);
         assert!(
-            book.results.added.is_empty() || book.added_shown(|event| event.id == a4).is_none(),
+            book.results.acts.is_empty() || book.added_shown(|event| event.id == a4).is_none(),
             "a removal of A ends its result"
         );
         // An Undo that finds A as the add left it removes A, and only A.
