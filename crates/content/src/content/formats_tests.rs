@@ -1209,7 +1209,7 @@ fn i19_x5_visible_rule_choice_wins_over_its_saved_id() {
     ] {
         let source = note("campaign", "splat_namespace: rook", &format!("## Rule choices\n\n| Rule | Choice |\n| --- | --- |\n| Combat initiative | {visible} %% splat rule=dnd2024:rules/combat_initiative id={old_id} %% |\n")).text();
         let mut entry = Entry::parse("Campaign.md", &source).unwrap();
-        super::list_formats::resolve(&mut entry, std::slice::from_ref(&target), &source);
+        resolve_in(&mut entry, std::slice::from_ref(&target), &source);
         assert_eq!(
             entry.fields["splat_rule_choices"]["dnd2024:rules/combat_initiative"]["id"],
             Value::from(target.id.to_string())
@@ -1221,7 +1221,7 @@ fn i19_x5_visible_rule_choice_wins_over_its_saved_id() {
 fn i19_x5_unknown_rule_choice_is_flagged_and_not_used() {
     let source = note("campaign", "splat_namespace: rook", "## Rule choices\n\n| Rule | Choice |\n| --- | --- |\n| Combat initiative | Imaginary initiative %% splat rule=dnd2024:rules/combat_initiative id=00000000-0000-0000-0000-000000000002 %% |\n").text();
     let mut entry = Entry::parse("Campaign.md", &source).unwrap();
-    super::list_formats::resolve(&mut entry, &[], &source);
+    resolve_in(&mut entry, &[], &source);
     assert!(
         entry.fields["splat_rule_choices"]
             .as_mapping()
@@ -1244,7 +1244,7 @@ fn i19_x5_unknown_rule_choice_is_flagged_and_not_used() {
     // replaces only its own rule-choice flag.
     let lookalike = super::layout::Flag::new(1, entry.flags[0].cause().unwrap().to_owned());
     entry.flags.push(lookalike.clone());
-    super::list_formats::resolve(&mut entry, &[], &source);
+    resolve_in(&mut entry, &[], &source);
     assert_eq!(entry.flags.len(), 2, "{:?}", entry.flags);
     assert!(entry.flags.contains(&lookalike));
     assert_eq!(
@@ -1274,7 +1274,7 @@ fn i19_x5_unknown_rule_choice_is_flagged_and_not_used() {
         entry.flags.iter().map(|flag| flag.kind).collect::<Vec<_>>(),
         [super::layout::FlagKind::RuleChoiceId]
     );
-    super::list_formats::resolve(&mut entry, &[], &lowercase);
+    resolve_in(&mut entry, &[], &lowercase);
     assert_eq!(entry.flags.len(), 1, "{:?}", entry.flags);
     assert_eq!(entry.flags[0].kind, super::layout::FlagKind::RuleChoice);
     assert!(
@@ -1296,7 +1296,7 @@ fn i20_x29_renamed_rule_is_found_by_its_id() {
         "## Rule choices\n\n| Rule | Choice |\n| --- | --- |\n| Combat initiative | Campaign initiative %% splat rule=dnd2024:rules/combat_initiative id={} %% |\n", target.id))
         .text();
     let mut entry = Entry::parse("Campaign.md", &source).unwrap();
-    super::list_formats::resolve(&mut entry, std::slice::from_ref(&target), &source);
+    resolve_in(&mut entry, std::slice::from_ref(&target), &source);
     assert!(entry.flags.is_empty(), "{:?}", entry.flags);
     assert_eq!(
         entry.fields["splat_rule_choices"]["dnd2024:rules/combat_initiative"]["id"],
@@ -1467,7 +1467,7 @@ fn i19_x4_unique_creature_names_read_and_save_as_named_links() {
         ] {
             let text = note(kind, "splat_side: enemies", &format!("## {heading}\n\n| {} |\n| --- | --- | --- | --- | --- |\n| {first} | {name} | | | |\n", columns.join(" | "))).text();
             let mut entry = Entry::parse("List.md", &text).unwrap();
-            super::list_formats::resolve(&mut entry, std::slice::from_ref(&target), &text);
+            resolve_in(&mut entry, std::slice::from_ref(&target), &text);
             assert!(entry.flags.is_empty(), "{name}: {:?}", entry.flags);
             let key = if kind == "encounter" {
                 "splat_encounter"
@@ -1497,7 +1497,7 @@ fn i19_x4_unique_creature_names_read_and_save_as_named_links() {
             replacement.key = Some("dnd2024:creatures/scout".into());
             let changed = saved.replace("creatures/goblin_warrior", "creatures/scout");
             let mut changed_entry = Entry::parse("List.md", &changed).unwrap();
-            super::list_formats::resolve(
+            resolve_in(
                 &mut changed_entry,
                 &[target.clone(), replacement.clone()],
                 &changed,
@@ -1509,7 +1509,7 @@ fn i19_x4_unique_creature_names_read_and_save_as_named_links() {
             let mut duplicate = target.clone();
             duplicate.id = uuid::Uuid::new_v4();
             let mut ambiguous = Entry::parse("List.md", &text).unwrap();
-            super::list_formats::resolve(&mut ambiguous, &[target.clone(), duplicate], &text);
+            resolve_in(&mut ambiguous, &[target.clone(), duplicate], &text);
             assert!(
                 ambiguous
                     .flags
@@ -1525,7 +1525,7 @@ fn i19_x4_unique_creature_names_read_and_save_as_named_links() {
             let lookalike =
                 super::layout::Flag::new(1, "Creature [[X]] not found or ambiguous".into());
             ambiguous.flags.push(lookalike.clone());
-            super::list_formats::resolve(&mut ambiguous, std::slice::from_ref(&target), &text);
+            resolve_in(&mut ambiguous, std::slice::from_ref(&target), &text);
             assert!(
                 ambiguous
                     .flags
@@ -1702,13 +1702,13 @@ fn i20_x22_visible_vault_link_wins_over_backup_id_in_roster_group_and_only() {
             }
         };
         let mut entry = Entry::parse("List.md", &text).unwrap();
-        super::list_formats::resolve(&mut entry, &targets, &text);
+        resolve_in(&mut entry, &targets, &text);
         assert_eq!(reference(&entry)["id"], Value::from(second_id), "{kind}");
         let saved = super::list_formats::write_references(&text, targets.iter()).unwrap();
         assert!(saved.contains(&format!("id={second_id}")), "{saved}");
         let missing = text.replace("Characters/Second", "Characters/Moved");
         let mut entry = Entry::parse("List.md", &missing).unwrap();
-        super::list_formats::resolve(&mut entry, &targets, &missing);
+        resolve_in(&mut entry, &targets, &missing);
         assert_eq!(reference(&entry)["id"], Value::from(first_id));
     }
 }
@@ -1999,11 +1999,11 @@ fn readable_link_to_a_path_that_two_notes_share_is_refused_and_a_key_still_resol
         .entry("Package.md");
     let entries = [target, other];
     assert_eq!(
-        formats::resolve_readable("[[Package]]", &entries),
+        formats::Readable::new(&entries).resolve("[[Package]]", |_| true),
         Err("Requirement [[Package]] matches 2 entries; use a link".into())
     );
     assert_eq!(
-        formats::resolve_readable("rook:package/core", &entries),
+        formats::Readable::new(&entries).resolve("rook:package/core", |_| true),
         Ok(entries[0].id)
     );
     // Round 28 row 144: a built-in renamed from `Bard Subclass:` keeps its old name as an alias,
@@ -2017,7 +2017,7 @@ fn readable_link_to_a_path_that_two_notes_share_is_refused_and_a_key_still_resol
         .entry("Rules/Rook.md");
         assert_eq!(formats::aliases(&renamed), vec![old]);
         assert_eq!(
-            formats::resolve_readable(old, std::slice::from_ref(&renamed)),
+            formats::Readable::new([&renamed]).resolve(old, |_| true),
             Ok(renamed.id),
             "{old}"
         );
@@ -2152,4 +2152,9 @@ fn unread_values_use_curly_quotes_on_one_line() {
         formats::quoted_short(&spaced).as_deref(),
         Some("“aaaaaaaaaaa…bbbbbbbbbbbb”")
     );
+}
+
+/// `list_formats::resolve` with an index of `entries`, as a load makes one.
+fn resolve_in(entry: &mut Entry, entries: &[Entry], source: &str) {
+    super::list_formats::resolve(entry, &super::formats::Readable::new(entries), source);
 }
