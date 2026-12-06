@@ -4541,8 +4541,32 @@ fn link_picker_in_the_note() {
         shell.bounds("Save to World").is_some(),
         "the NPC card offers Save to World"
     );
+    // The DM's own name, then one part rolled again: the name stays, and Enter saves it.
+    shell.click("NPC name");
+    shell.press("ctrl-a");
+    shell.type_text("Pell Marrow");
+    // Tab from the name reaches Reroll name, then Reroll look. Enter on a focused Reroll rolls
+    // that part again; it saves nothing and keeps the card.
+    shell.press("tab");
+    shell.press("tab");
+    shell.press("enter");
+    assert!(
+        shell.bounds("Save to World").is_some() && count() == made,
+        "Enter on Reroll look keeps the card and writes nothing"
+    );
+    capture(&mut shell, "session-notes__54-slash-npc-parts__1200x800");
+    // Reroll all rolls a new NPC; its Undo brings back the DM's, name and all.
+    let undo = crate::gui::kit::npc_card::UNDO_REROLL;
+    shell.click("Reroll all");
+    shell.click(undo);
+    assert!(shell.bounds(undo).is_none(), "the Undo is used up");
+    // The note has the keyboard back, with the card open: Enter saves the DM's NPC.
     shell.press("enter");
     assert_eq!(count(), made + 1, "the NPC is written to the World");
+    assert!(
+        npcs.join("Pell Marrow.md").exists(),
+        "Save writes the DM's name after a reroll"
+    );
     shell.type_text(" joined");
     let words = note_words(&mut shell);
     assert!(

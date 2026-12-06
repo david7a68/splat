@@ -246,15 +246,6 @@ pub fn hp_word(by: HpBy) -> &'static str {
     }
 }
 
-/// A row's name as the roster shows it: with its tag, when it has one.
-pub fn shown_name(p: &super::Participant) -> String {
-    if p.tag.is_empty() {
-        p.name.clone()
-    } else {
-        format!("{} · {}", p.name, p.tag)
-    }
-}
-
 /// A tag as it is kept: trimmed, and at most `TAG_LIMIT` characters.
 pub fn tag_words(typed: &str) -> Result<String, String> {
     let tag = typed.split_whitespace().collect::<Vec<_>>().join(" ");

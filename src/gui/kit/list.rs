@@ -149,7 +149,6 @@ impl RenderOnce for Row {
             let drawn = super::link_card::prepare(&self.id, &to, keyboard, window, cx);
             (to, drawn)
         });
-        let c = colors();
         let mut row = div()
             .id(self.id.clone())
             .flex()
@@ -178,15 +177,23 @@ impl RenderOnce for Row {
                     "unsaved".into(),
                 )))
             })
-            .when(!self.selected, |row| row.hover(|s| s.bg(c.hover)))
-            .when_some(self.focus, |row, focus| {
-                row.track_focus(&focus.tab_stop(true))
+            .when(!self.selected, |row| {
+                let hover = super::surface::row_hover(super::surface::current(cx));
+                row.hover(move |s| s.bg(hover))
             })
             .when(self.listed, |row| row.role(gpui::Role::ListBoxOption))
-            .when(!self.listed, |row| {
-                row.focusable().tab_stop(true).role(gpui::Role::Button)
-            })
-            .focus_visible(|s| s.border(FOCUS_WIDTH).border_color(c.focus));
+            .when(!self.listed, |row| row.role(gpui::Role::Button));
+        // A listed row with no handle of its own takes no keyboard: its list moves the active
+        // row (`kit::key_list`).
+        let focus = match self.focus {
+            Some(focus) => Some(focus),
+            None if !self.listed => Some(super::focus::own_handle(&self.id, window, cx)),
+            None => None,
+        };
+        if let Some(focus) = focus {
+            let focus = focus.tab_stop(true);
+            row = super::focus::tab_stop(row, &focus, super::focus::Ring::Border, window, cx);
+        }
         if let Some(on_click) = self.on_click {
             row = row
                 .cursor_pointer()

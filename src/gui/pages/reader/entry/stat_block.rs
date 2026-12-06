@@ -6,9 +6,7 @@ use super::tiles::{self, Press};
 use super::{Out, SpellLinks};
 use crate::design::reader::human_label;
 use crate::gui::kit;
-use crate::gui::theme::{
-    FOCUS_WIDTH, HAIRLINE_WIDTH, L, RADIUS_CONTROL, S, Type, TypeExt, XL, XS, colors,
-};
+use crate::gui::theme::{HAIRLINE_WIDTH, L, RADIUS_CONTROL, S, Type, TypeExt, XL, XS, colors};
 use crate::library::creature::{self, ABILITIES, ABILITY_CELLS, DETAILS, SAVE_CELL, stat, value};
 use crate::library::presentation::ReadingSection;
 use crate::library::view::RunValues;
@@ -129,7 +127,7 @@ impl Prose {
                     spellcasting = Some(group);
                     continue;
                 }
-                if paragraph.lines().all(crate::library::spells::list_line) {
+                if splat::content::spell_list::lines(paragraph).is_some() {
                     let words = group.split("\n\n").next().unwrap_or_default().to_owned();
                     steps.push(if spells {
                         Step::List {
@@ -321,9 +319,8 @@ fn link_cell(out: &Out<'_>, width: f32, text: &str, link: &RollLink) -> AnyEleme
         .justify_end()
         .rounded(RADIUS_CONTROL)
         .cursor_pointer()
-        // Tab reaches it (its own focus handle, `Out::keyboard`), with the ring; Enter or Space
+        // Tab reaches it (its own focus handle and ring, `Out::keyboard`); Enter or Space
         // rolls it.
-        .focus_visible(move |s| s.border(FOCUS_WIDTH).border_color(c.focus))
         .ty(Type::Stat)
         .text_color(c.accent)
         .hover(move |s| s.text_color(c.focus))
@@ -597,7 +594,8 @@ impl SpellLinks<'_> {
     /// label, its tiles, and the spells not found.
     pub(super) fn list(&mut self, out: &mut Out<'_>, spellcasting: &str, paragraph: &str) {
         let caster = crate::library::spells::caster(self.entry, spellcasting);
-        for text in paragraph.lines() {
+        let texts = splat::content::spell_list::lines(paragraph).unwrap_or_default();
+        for text in texts.iter().map(String::as_str) {
             // Resolved with the entry, unless the reader's words differ from its body's.
             let resolved = std::sync::Arc::clone(&self.resolved);
             let fresh;
@@ -740,6 +738,42 @@ impl SpellLinks<'_> {
             out.on_open.clone(),
         );
         out.push(row);
+        // On the run, a concentration spell with no roll has Cast: its caster concentrates on
+        // it (`Run::concentrate_on`, as a tile that rolls does when it arms).
+        let casts: Vec<String> = out
+            .ctx
+            .as_ref()
+            .filter(|ctx| crate::rolls::roller(ctx).is_some())
+            .map(|_| {
+                line.tiles
+                    .iter()
+                    .filter(|spell| spell.cast_on_run())
+                    .map(|spell| spell.name.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        if let (false, Some(ctx)) = (casts.is_empty(), out.ctx.clone()) {
+            let buttons: Vec<_> = casts
+                .into_iter()
+                .enumerate()
+                .map(|(at, spell)| {
+                    let ctx = ctx.clone();
+                    let name = format!("Cast {spell}");
+                    // Tab reaches it with the ring, and scrolls it into view (`Out::keyboard`).
+                    out.keyboard(&format!("{id}-cast-{at}"))
+                        .quiet(parts::child(&id, format!("cast-{at}")), &name)
+                        .density(crate::gui::theme::Density::Read)
+                        .hint(format!(
+                            "{spell} needs concentration: mark it on the caster"
+                        ))
+                        .on_click(move |_, window, _| {
+                            crate::rolls::ask_cast(&ctx, &spell);
+                            window.refresh();
+                        })
+                })
+                .collect();
+            out.push(item(kit::button::line(buttons)));
+        }
         self.shown.extend(line.tiles.iter().map(|spell| spell.open));
     }
 }

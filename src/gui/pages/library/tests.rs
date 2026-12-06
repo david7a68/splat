@@ -17,7 +17,7 @@ fn library(shell: &mut Shell) {
 
 /// Wait for a load (the first, or a reload after an act) to finish. It runs on a thread; its
 /// result arrives at a later frame.
-fn loaded(shell: &mut Shell) {
+pub(crate) fn loaded(shell: &mut Shell) {
     for _ in 0..200 {
         let done = shell.read(|root| root.app.library.loaded() && !root.app.library.loading());
         if done {
