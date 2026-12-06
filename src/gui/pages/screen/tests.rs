@@ -5471,6 +5471,7 @@ fn arrange_mode_grids_tiles_and_row_height() {
     // the end.
     shell.click("Keys");
     let top = painted(&mut shell);
+    shell.capture("screen-arrange-band__01c-keys__1920x1080");
     let inside = shell
         .texts()
         .into_iter()
@@ -5491,7 +5492,7 @@ fn arrange_mode_grids_tiles_and_row_height() {
             );
         }
     }
-    shell.capture("screen-arrange-band__01c-keys__1920x1080");
+    shell.capture("screen-arrange-band__01d-keys-end__1920x1080");
     shell.click("Keys");
     let added = shell.read(|root| {
         root.app.screen.screen().unwrap().grids()[1]
