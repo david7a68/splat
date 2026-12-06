@@ -1,6 +1,7 @@
 //! The member list: to compare the party at a glance,
 //! each member's portrait, name, class and level, conditions, the compare columns (passive
 //! Perception and Insight, spell DC), AC and HP with its bar.
+use crate::gui::kit::RowIds as _;
 use crate::gui::kit::{self, Row};
 use crate::gui::theme::{M, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons};
@@ -442,7 +443,7 @@ fn row(
         } else {
             MEMBER_ROW + px(16.0)
         })
-        .listed()
+        .listed(keys.listed())
         .selected(selected)
         .unsaved(unsaved)
         .on_click({

@@ -7,6 +7,7 @@
 //! notes, new search words, a check or repair row), and only the rows in view are laid out. A
 //! row reads whether it is chosen from the page when it draws, so a press moves nothing.
 use super::{SplatRoot, on_words};
+use crate::gui::kit::RowIds as _;
 use crate::gui::{icons, kit, theme};
 use crate::lookup::ContentIndex;
 use crate::world::page::{ListRow, View};
@@ -579,7 +580,7 @@ fn row(
         Flat::Check(view, title, detail) => {
             let open = page == Some(*view);
             kit::two_line_row(("world-check", at), *title, detail.clone(), open)
-                .listed()
+                .listed(keys.listed())
                 .height(px(40.0))
                 .on_click(press(entity, keys, at))
                 .into_any_element()
@@ -603,6 +604,7 @@ fn row(
                 (selected, unsaved),
                 index.as_deref(),
                 press(entity, keys, at),
+                keys.listed(),
             )
             .into_any_element()
         }
@@ -618,7 +620,14 @@ fn row(
             let open = entity
                 .upgrade()
                 .is_some_and(|root| root.read(cx).app.world_page.repair_open(path));
-            broken_row(at, path, cause, hover, open, press(entity, keys, at))
+            broken_row(
+                at,
+                path,
+                cause,
+                hover,
+                open,
+                (press(entity, keys, at), keys.listed()),
+            )
         }
         Flat::DraftHeading(count) => kit::heading(
             kit::Heading::Group {
@@ -630,7 +639,7 @@ fn row(
         .into_any_element(),
         Flat::Draft(path) => {
             kit::two_line_row(("world-draft", at), path.clone(), "Unsaved repair", false)
-                .listed()
+                .listed(keys.listed())
                 .height(px(40.0))
                 .on_click(press(entity, keys, at))
                 .into_any_element()
@@ -702,6 +711,7 @@ fn note_row(
     (selected, unsaved): (bool, bool),
     index: Option<&ContentIndex>,
     press: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+    listed: kit::Listed,
 ) -> impl IntoElement {
     let c = theme::colors();
     let id = note.id;
@@ -718,7 +728,7 @@ fn note_row(
         &note.terms,
     );
     let row = kit::Row::new(("world-note", id.as_u128() as u64), name)
-        .listed()
+        .listed(listed)
         .selected(selected)
         .unsaved(unsaved)
         .on_click(press);
@@ -769,7 +779,10 @@ fn broken_row(
     cause: &str,
     hover: &str,
     open: bool,
-    press: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+    (press, listed): (
+        impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+        kit::Listed,
+    ),
 ) -> AnyElement {
     let c = theme::colors();
     div()
@@ -779,7 +792,7 @@ fn broken_row(
             kit::Row::new(("world-broken", at), format!("{path} · {cause}"))
                 .height(px(40.0))
                 .grows()
-                .listed()
+                .listed(listed)
                 .selected(open)
                 .on_click(press)
                 .child(

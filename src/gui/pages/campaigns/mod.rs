@@ -27,6 +27,11 @@ pub struct State {
     pub(crate) repairs_open: std::collections::BTreeSet<String>,
     /// Packages' needed list: its scroll and its active row. A new search clears the row.
     pub(crate) needed: crate::gui::kit::KeyList,
+    /// Packages' column of packages (and `Needed by your entries`): its keys (`kit::Keys`).
+    pub(crate) packages: crate::gui::kit::KeyList,
+    /// A package's entries: their keys, and their index by the list they were made for.
+    pub(crate) entries: crate::gui::kit::KeyList,
+    pub(crate) entries_index: crate::gui::kit::KeptIndex,
 }
 
 /// Ctrl+S on the Campaign page (`pages::save_key`): the shown tab's save, exactly when its button
