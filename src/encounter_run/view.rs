@@ -56,7 +56,7 @@ thread_local! {
 fn found_condition(p: &Participant, name: &str) -> Option<usize> {
     p.conditions
         .iter()
-        .position(|c| c.same(name) || (name == "Exhaustion" && c.name().starts_with("Exhaustion")))
+        .position(|c| c.named(name) || (name == "Exhaustion" && c.name().starts_with("Exhaustion")))
 }
 
 /// An official condition's words on its toggle while it holds (`Bless 9` with a count), or

@@ -61,15 +61,16 @@ pub(super) fn list(
                 .rounded(crate::gui::theme::RADIUS_CONTROL)
                 .border(crate::gui::theme::FOCUS_WIDTH)
                 .border_color(gpui::transparent_black())
-                .focus_visible(|s| s.border_color(c.focus))
                 .child(label(word));
             let heading = kit::tooltip::on_focus(
                 heading,
                 &focus,
+                kit::focus::Ring::Edge,
                 whole,
                 format!("party-compare-{word}-words"),
                 gpui::Anchor::TopRight,
                 window,
+                cx,
             );
             let heading = kit::target(heading, format!("party-compare-{word}"));
             header_cells.push((

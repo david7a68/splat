@@ -236,6 +236,23 @@ fn open_layer(id: ElementId, window: &mut Window, cx: &mut App) {
     window.refresh();
 }
 
+/// The one way the open layer takes the keyboard as it opens: to its row (`items`), else to its
+/// frame (`open_from`). Until one of them takes it, `focus_in` stays, so a menu with no row to
+/// take it (every choice blocked) leaves it to the frame and never behind the layer.
+fn give_keyboard(to: &FocusHandle, window: &mut Window, cx: &mut App) {
+    cx.default_global::<OpenPopup>().focus_in = false;
+    window.focus(to, cx);
+}
+
+/// Tests: the open layer has the keyboard (its frame, or a row or a field inside it).
+#[cfg(test)]
+pub(crate) fn keyboard_inside(window: &Window, cx: &App) -> bool {
+    cx.try_global::<OpenPopup>()
+        .filter(|popup| popup.open.is_some())
+        .and_then(|popup| popup.frame_focus.as_ref())
+        .is_some_and(|frame| frame.contains_focused(window, cx))
+}
+
 /// The one way a layer closes on the DM's act (a choice, a press outside, Escape, its trigger).
 /// A close by a key (Escape, Enter or Space on an item) gives the keyboard back to what had it as
 /// the layer opened; a close by the pointer leaves the keyboard where the pointer put it (on a
@@ -348,8 +365,8 @@ fn menu_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
     true
 }
 
-/// The row with the keyboard was placed at `row`: when it is to be revealed, the layer scrolls
-/// so the whole row is in view.
+/// The row with the keyboard was placed at `row`: when it is to be revealed, it asks the layer
+/// to show it whole.
 fn reveal_row(row: gpui::Bounds<Pixels>, window: &mut Window, cx: &mut App) {
     let popup = cx.default_global::<OpenPopup>();
     if !popup.reveal {
@@ -362,17 +379,8 @@ fn reveal_row(row: gpui::Bounds<Pixels>, window: &mut Window, cx: &mut App) {
         return;
     }
     popup.reveal = false;
-    let mut offset = popup.scroll.offset();
-    if row.bottom() > view.bottom() {
-        offset.y -= row.bottom() - view.bottom();
-    } else if row.top() < view.top() {
-        offset.y += view.top() - row.top();
-    } else {
-        return;
-    }
-    popup.scroll.set_offset(offset);
-    // GPUI drops a `refresh` asked for while it draws; a next-frame callback it keeps.
-    window.on_next_frame(|window, _| window.refresh());
+    // The layer's frame takes the ask (`kit::scroll::takes_asks`).
+    super::reveal::ask(row, super::reveal::Align::Least, window, cx);
 }
 
 fn single_char(words: &str) -> Option<char> {
@@ -420,6 +428,8 @@ fn frame(
         std::sync::Arc::new(id.clone()),
         SharedString::new_static("trap"),
     );
+    // The row with the keyboard, or a field in it, comes into the layer's view.
+    let asks = super::scroll::takes_asks(&scroll, gpui::Axis::Vertical);
     let frame = raised()
         .id(ElementId::NamedChild(
             std::sync::Arc::new(id),
@@ -433,20 +443,23 @@ fn frame(
         .p(XS)
         .occlude()
         .role(gpui::Role::Menu)
+        .child(asks.0)
         .child(content)
         .child(dismiss_outside(move |window, cx| {
             if is_open(&layer, cx) {
                 close_layer(window, cx);
             }
-        }));
+        }))
+        .child(asks.1);
     // Tab and Shift+Tab stay inside the layer while it is open.
-    match focus {
+    let frame = match focus {
         Some(focus) => frame
             .track_focus(&focus)
             .focus_trap(trap, &focus)
             .into_any_element(),
         None => frame.into_any_element(),
-    }
+    };
+    super::surface::raised(frame).into_any_element()
 }
 
 /// `container` (the trigger's box) with the layer of `id` open from it (`kit::layer::attach`).
@@ -473,15 +486,14 @@ pub(super) fn open_from(
         .frame_focus
         .clone()
         .filter(|_| popup.open.as_ref() == Some(id));
-    if popup.open.as_ref() == Some(id) && popup.focus_in {
-        popup.focus_in = false;
-        // The content did not take the keyboard as it was made: the keyboard is still where the
-        // layer opened from.
-        if focused == popup.opener
-            && let Some(focus) = &focus
-        {
-            window.focus(focus, cx);
-        }
+    // The content did not take the keyboard as it was made (no row it can take, as in a menu
+    // whose every choice is blocked): the keyboard is still where the layer opened from.
+    if popup.open.as_ref() == Some(id)
+        && popup.focus_in
+        && focused == popup.opener
+        && let Some(focus) = &focus
+    {
+        give_keyboard(focus, window, cx);
     }
     super::layer::attach(container, id, match_width, move |widest, tallest| {
         frame(layer, content, scroll, focus, widest, tallest)
@@ -556,6 +568,8 @@ pub struct MenuItem {
     icon: Option<&'static str>,
     checked: Option<bool>,
     blocked: Option<SharedString>,
+    /// Blocked by its menu, whose reason heads the layer (`blocked_reason`): no note of its own.
+    held: bool,
     /// One muted line under its words that says what the choice is.
     detail: Option<SharedString>,
     destructive: bool,
@@ -588,6 +602,7 @@ impl MenuItem {
             icon: None,
             checked: None,
             blocked: None,
+            held: false,
             detail: None,
             destructive: false,
             rule_before: false,
@@ -643,6 +658,11 @@ impl MenuItem {
         self
     }
 
+    /// It takes a press and the keyboard: not blocked, by its own reason or by its menu's.
+    fn enabled(&self) -> bool {
+        self.blocked.is_none() && !self.held
+    }
+
     /// Red words (Remove, Delete).
     pub fn destructive(mut self) -> Self {
         self.destructive = true;
@@ -676,7 +696,7 @@ impl MenuItem {
         cx: &mut App,
     ) -> (AnyElement, Option<MenuRow>) {
         let c = colors();
-        let enabled = self.blocked.is_none();
+        let enabled = self.enabled();
         let key = ElementId::NamedChild(std::sync::Arc::new(menu.clone()), self.id.clone());
         let id = match &self.element {
             Some(element) => {
@@ -724,9 +744,7 @@ impl MenuItem {
             .px(S)
             .rounded(RADIUS_CONTROL)
             .text_color(words_color)
-            .track_focus(&focus)
             .role(gpui::Role::MenuItem)
-            .focus_visible(|s| s.border(FOCUS_WIDTH).border_color(c.focus))
             .when(note.is_some(), |row| row.py(XS))
             .aria_label(spoken)
             // A checked item says so to assistive technology, as its painted mark does.
@@ -805,8 +823,9 @@ impl MenuItem {
                 },
             ) as OnClick
         });
+        row = super::focus::tab_stop(row, &focus, super::focus::Ring::Border, window, cx);
         if enabled {
-            row = row.cursor_pointer().hover(|s| s.bg(c.hover));
+            row = row.cursor_pointer();
             if let Some(act) = act.clone() {
                 row = row.on_click(move |event, window, cx| act(event, window, cx));
             }
@@ -831,7 +850,11 @@ impl MenuItem {
                         .child(super::text(Type::Small, c.muted, words)),
                 )
             })
-            .child(target(row, self.label.clone()));
+            // Its hover is its layer's (`kit::surface`), chosen as the layer draws it.
+            .child(super::surface::hovered(
+                target(row, self.label.clone()),
+                enabled,
+            ));
         // Tests: the checked value the mark and the accessible state are made from, by the
         // item's words. The accessibility tree itself cannot be read in the headless window.
         let item = match checked {
@@ -863,7 +886,7 @@ fn items(menu: &ElementId, items: Vec<MenuItem>, window: &mut Window, cx: &mut A
     // The item that takes the keyboard as the menu opens: the chosen one, else the first enabled.
     let target = take
         .then(|| {
-            let enabled = |item: &&MenuItem| item.blocked.is_none();
+            let enabled = |item: &&MenuItem| item.enabled();
             items
                 .iter()
                 .filter(enabled)
@@ -901,13 +924,12 @@ fn items(menu: &ElementId, items: Vec<MenuItem>, window: &mut Window, cx: &mut A
             close_layer(window, cx);
             window.on_next_frame(|window, _| window.refresh());
         } else {
-            popup.focus_in = false;
             let first = target
                 .and_then(|target| rows.iter().find(|row| row.key == target))
                 .map(|row| row.focus.clone());
             popup.rows = Some((menu.clone(), rows.into()));
             if let Some(first) = first {
-                window.focus(&first, cx);
+                give_keyboard(&first, window, cx);
             }
         }
     }
@@ -1122,7 +1144,8 @@ impl Dropdown {
         self
     }
 
-    /// Disabled with a reason on hover.
+    /// Its choices cannot be chosen now: it still opens, by a press or a key, with `reason` at
+    /// the top of its list and every choice blocked (`blocked_reason`).
     pub fn blocked(mut self, reason: Option<impl Into<SharedString>>) -> Self {
         self.blocked = reason.map(Into::into);
         self
@@ -1136,7 +1159,7 @@ impl Dropdown {
 
     /// While blocked, it shows a lock in place of its caret and keeps its words in the text
     /// colour, so the DM reads the value and sees that it cannot change now (the campaign
-    /// switcher during a run or a draft). The reason stays on hover.
+    /// switcher during a run or a draft). The reason heads its list, and shows on hover.
     pub fn lock_when_blocked(mut self) -> Self {
         self.locked_look = true;
         self
@@ -1165,6 +1188,16 @@ impl Dropdown {
         self.on_select = Some(Rc::new(handler));
         self
     }
+}
+
+/// The top of a blocked trigger's layer (`Dropdown::blocked`, `Picker::blocked`): why nothing
+/// in it can be chosen now, in the place a blocked choice's note takes, as a choice's note reads.
+pub(super) fn blocked_reason(reason: SharedString) -> AnyElement {
+    div()
+        .px(S)
+        .py(XS)
+        .child(super::text::text(Type::Small, colors().muted, reason))
+        .into_any_element()
 }
 
 /// What a choice's field-like trigger shows (`Dropdown`, `kit::picker::Picker`).
@@ -1202,7 +1235,7 @@ impl ChoiceFrame {
             )
             .read(cx)
             .clone()
-            .tab_stop(enabled);
+            .tab_stop(true);
         if self.focus && enabled {
             window.focus(&keyboard, cx);
         }
@@ -1211,11 +1244,12 @@ impl ChoiceFrame {
             None => (self.placeholder.clone(), c.faint),
         };
         let toggle_id = self.id.clone();
-        let mut trigger = div()
-            .id(ElementId::NamedChild(
-                std::sync::Arc::new(self.id.clone()),
-                SharedString::new_static("trigger"),
-            ))
+        let trigger_id = ElementId::NamedChild(
+            std::sync::Arc::new(self.id.clone()),
+            SharedString::new_static("trigger"),
+        );
+        let trigger = div()
+            .id(trigger_id.clone())
             .flex()
             .flex_row()
             .items_center()
@@ -1226,9 +1260,7 @@ impl ChoiceFrame {
             .rounded(RADIUS_CONTROL)
             .border(HAIRLINE_WIDTH)
             .border_color(c.field_border)
-            .track_focus(&keyboard)
             .role(gpui::Role::ComboBox)
-            .focus_visible(|s| s.border(FOCUS_WIDTH).border_color(c.focus))
             .aria_label(self.name.clone())
             .aria_expanded(open)
             .child(target(
@@ -1252,21 +1284,28 @@ impl ChoiceFrame {
                         icons::DOWN
                     }))
             });
+        let mut trigger =
+            super::focus::tab_stop(trigger, &keyboard, super::focus::Ring::Border, window, cx);
         trigger = match self.width {
             Some(width) => trigger.w(width),
             None => trigger.w_full(),
         };
+        // A blocked trigger still opens, by a press or a key: its layer says why at its top
+        // and its choices are blocked (`blocked_reason`), so the DM on the keyboard reads the
+        // reason too. Its accessible description is the reason.
         if let Some(reason) = self.blocked.clone() {
             if !self.locked_look {
                 trigger = trigger.opacity(super::button::DISABLED_OPACITY);
             }
-            trigger = trigger.tooltip(tip(reason));
-        } else {
             trigger = trigger
-                .cursor_pointer()
-                .hover(|s| s.bg(c.hover))
-                .on_click(move |_, window, cx| toggle(&toggle_id, window, cx));
+                .aria_description(reason.clone())
+                .tooltip(tip(reason));
+        } else {
+            trigger = trigger.hover(|s| s.bg(c.hover));
         }
+        trigger = trigger
+            .cursor_pointer()
+            .on_click(move |_, window, cx| toggle(&toggle_id, window, cx));
         let trigger = target(trigger, self.name.clone());
         let trigger = target(trigger, element_name(&self.id));
         // The harness finds a locked drop-down by its name and `(locked)`.
@@ -1287,7 +1326,6 @@ impl ChoiceFrame {
 impl RenderOnce for Dropdown {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let open = is_open(&self.id, cx);
-        let enabled = self.blocked.is_none();
         let column = ChoiceFrame {
             id: self.id.clone(),
             name: self.name.clone(),
@@ -1333,12 +1371,21 @@ impl RenderOnce for Dropdown {
             item.small = small;
             item
         }));
-        if open && enabled {
-            let choices = items(&self.id, choices, window, cx);
-            open_from(column, &self.id, true, choices, window, cx)
-        } else {
-            column
+        if !open {
+            return column;
         }
+        // Blocked: the reason at the top, and every choice and command held under it.
+        if self.blocked.is_some() {
+            for item in &mut choices {
+                item.held = true;
+            }
+        }
+        let list = div()
+            .flex()
+            .flex_col()
+            .children(self.blocked.clone().map(blocked_reason))
+            .child(items(&self.id, choices, window, cx));
+        open_from(column, &self.id, true, list, window, cx)
     }
 }
 

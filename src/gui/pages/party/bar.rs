@@ -186,17 +186,18 @@ pub(super) fn render(
             .rounded(theme::RADIUS_CONTROL)
             .border(theme::FOCUS_WIDTH)
             .border_color(gpui::transparent_black())
-            .focus_visible(|s| s.border_color(c.focus))
             .child(kit::text(Type::Small, c.muted, count.clone()));
         // Under the count, its right edge at the count's: the count ends the items, so the box
         // opens toward them and stays in the window.
         let more = kit::tooltip::on_focus(
             more,
             &focus,
+            kit::focus::Ring::Edge,
             lines.join("\n"),
             "party-bar-more-list",
             gpui::Anchor::TopRight,
             window,
+            cx,
         )
         .aria_label(format!("{count}: {words}"));
         items = items.child(kit::target(more, count));

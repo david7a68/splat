@@ -250,7 +250,7 @@ fn fit_turn(
         run.state
             .participants
             .iter()
-            .all(|p| at(least, &p.name) <= room)
+            .all(|p| at(least, &p.shown_name()) <= room)
     };
     let full = format!("{name}\u{2019}s turn");
     let order: [(Words, bool, Option<bool>); 6] = [
@@ -324,7 +324,7 @@ pub(super) fn live(
     let current = run
         .current()
         .and_then(|at| run.state.participants.get(at))
-        .map(|p| p.name.clone());
+        .map(crate::encounter_run::Participant::shown_name);
     let turn_size = px(scale.hp);
     let round = div()
         .flex_none()
@@ -340,7 +340,7 @@ pub(super) fn live(
     let letter = fitted.as_ref().is_none_or(|fitted| fitted.letter) && !run.lookup_open;
     let name = current.zip(fitted).map(|(name, fitted)| {
         let whole = format!("{name}\u{2019}s turn");
-        div()
+        let heading = div()
             .id("run-turn-name")
             .flex_1()
             .min_w_0()
@@ -349,8 +349,9 @@ pub(super) fn live(
             .ty(Type::Name)
             .text_size(fitted.size)
             .text_color(c.turn.current)
-            .child(fitted.name)
-            .with_tooltip_words(whole)
+            .child(fitted.name.clone());
+        // Tests read the words as drawn: `Turn heading: Guard 2 · Green`.
+        kit::target(heading, format!("Turn heading: {}", fitted.name)).with_tooltip_words(whole)
     });
     let add = kit::Button::secondary(
         "run-add-to-fight",

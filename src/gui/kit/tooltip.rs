@@ -42,24 +42,29 @@ pub fn tip(words: SharedString) -> impl Fn(&mut Window, &mut App) -> AnyView + '
 }
 
 /// A keyboard stop whose words show on hover and, the same box, while it holds keyboard focus
-/// (GPUI's tooltip shows on hover only): `element` takes `focus` as a tab stop, `words` as its
-/// accessible name and hover, and while focused draws the box (named `box_name`) under it,
-/// opening from its `anchor` corner so it stays in the window. The one way to give hover words
-/// a key path; the caller draws the focus ring.
+/// (GPUI's tooltip shows on hover only): `element` takes `focus` as a Tab stop with `ring`
+/// (`kit::focus::tab_stop`), `words` as its accessible name and hover, and while focused draws
+/// the box (named `box_name`) under it, opening from its `anchor` corner so it stays in the
+/// window. The one way to give hover words a key path.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one call gives each part of the stop"
+)]
 pub fn on_focus(
     element: gpui::Stateful<gpui::Div>,
     focus: &gpui::FocusHandle,
+    ring: super::focus::Ring,
     words: impl Into<SharedString>,
     box_name: impl Into<SharedString>,
     anchor: gpui::Anchor,
     window: &Window,
+    cx: &App,
 ) -> gpui::Stateful<gpui::Div> {
     use gpui::{InteractiveElement as _, prelude::FluentBuilder as _};
     let words: SharedString = words.into();
     let focused = focus.is_focused(window);
     let shown = words.clone();
-    element
-        .track_focus(focus)
+    super::focus::tab_stop(element, focus, ring, window, cx)
         .aria_label(words.clone())
         .with_tooltip(words)
         .when(focused, move |element| {
