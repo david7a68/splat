@@ -1596,6 +1596,7 @@ impl Splat {
         if std::mem::take(&mut self.encounters.wants_run_folder) {
             self.page = Page::Campaign;
             self.set_campaign_tab(CampaignTab::Link);
+            self.encounters.want_run_folder_focus();
         }
         let asker = self.plan_asker.take();
         if let Some(campaign) = &active {

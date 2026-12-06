@@ -89,6 +89,17 @@ impl Encounters {
         Some(&self.snapshot.as_ref()?.folder)
     }
 
+    /// Choose folder: the run folder field takes the keyboard when it next draws.
+    pub fn want_run_folder_focus(&mut self) {
+        self.run_folder_focus = true;
+    }
+
+    /// Whether the run folder field takes the keyboard in this frame. A request lasts until the
+    /// field draws once.
+    pub fn take_run_folder_focus(&mut self) -> bool {
+        std::mem::take(&mut self.run_folder_focus)
+    }
+
     /// An edit of the run folder draft. It ends the last folder commit's answer.
     pub fn set_run_folder(&mut self, words: &str) {
         if let Some(snapshot) = self.snapshot.as_mut() {

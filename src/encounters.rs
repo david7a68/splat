@@ -3802,6 +3802,9 @@ pub struct Encounters {
     group_in_plan: bool,
     pub wants_session: Option<Uuid>,
     pub wants_run_folder: bool,
+    /// The run folder field takes the keyboard when it next draws: the DM pressed Choose folder
+    /// to edit it (`take_run_folder_focus`).
+    run_folder_focus: bool,
     /// The run just opened began on the Session page, by way of this editor.
     pub run_from_session: bool,
     /// Where the party stands after the last fight of the session being played.

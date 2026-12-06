@@ -218,6 +218,7 @@ fn run_folder(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
             .into_any_element();
     };
     let closed = encounters.draft_dirty();
+    let focus = encounters.take_run_folder_focus();
     let row = folder.row;
     let lines = encounters.run_folder_lines(&active, Some(folder.left));
     let field = TextField::new(
@@ -226,6 +227,7 @@ fn run_folder(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     )
     .name("Run folder")
     .disabled(closed)
+    .focus(focus)
     .on_change(cx.listener(|root, words: &str, _, cx| {
         root.app.encounters.set_run_folder(words);
         cx.notify();

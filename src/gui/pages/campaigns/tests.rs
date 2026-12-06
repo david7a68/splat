@@ -1673,6 +1673,15 @@ fn data_integrity() {
         shell.bounds("Save run folder").is_some(),
         "with the run folder"
     );
+    // The keyboard is in the run folder field: the DM types there at once.
+    let before = shell.read(|root| root.app.encounters.run_folder().map(str::to_owned));
+    shell.type_text(" x");
+    assert_eq!(
+        shell.read(|root| root.app.encounters.run_folder().map(str::to_owned)),
+        before.map(|folder| format!("{folder} x")),
+        "Choose folder puts the keyboard in the run folder field"
+    );
+    shell.click("id:run-folder-discard");
     // The folder back, its runs show again, byte for byte.
     fs::rename(&moved, &run_folder).unwrap();
     let active = campaign.clone();
