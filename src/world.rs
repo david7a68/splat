@@ -4847,7 +4847,11 @@ mod tests {
             "---\nrelated: '[[Rook]]'\n---\n# Props\n",
             "fd5-properties-only"
         );
-        assert_eq!(on_disk("Upper.MD"), "Up: [[Rook]].\n", "fd5-capital-extension");
+        assert_eq!(
+            on_disk("Upper.MD"),
+            "Up: [[Rook]].\n",
+            "fd5-capital-extension"
+        );
         let message = rename.message();
         assert!(
             message.starts_with(
@@ -6125,7 +6129,11 @@ mod tests {
             .unwrap();
         fs::rename(&synced, &gate).unwrap();
         assert_eq!(fs::metadata(&gate).unwrap().len(), 20);
-        assert_ne!(Stamp::of(&gate), Some(before), "stamp-sees-same-length-sync");
+        assert_ne!(
+            Stamp::of(&gate),
+            Some(before),
+            "stamp-sees-same-length-sync"
+        );
         // Review finding 3: a sync puts another note (another id) at the new path. The next load
         // reads the file again, and the rename's result ends: no other note inherits it.
         let moved = dir.path().join(&to);
@@ -6214,7 +6222,10 @@ mod tests {
                 } else {
                     "A crate.\n"
                 };
-                write(&format!("Crate {at}.md"), &note(&format!("Crate {at}"), body));
+                write(
+                    &format!("Crate {at}.md"),
+                    &note(&format!("Crate {at}"), body),
+                );
             }
             let index = Arc::new(ContentIndex::load(&[], Some(&campaign)).unwrap());
             (dir, campaign, index)
@@ -6286,9 +6297,17 @@ mod tests {
         // At 20 notes: the 4 linking notes and 2 prose mentions are looked at. On the frame, no
         // item, no page check, no note looked at and nothing parsed; 4 files written.
         let small = costs(20);
-        assert_eq!(small, (6, (0, 0, 0, 0, 4)), "the plan and the frame at 20 notes");
+        assert_eq!(
+            small,
+            (6, (0, 0, 0, 0, 4)),
+            "the plan and the frame at 20 notes"
+        );
         let large = costs(200);
-        assert_eq!(large.0, 4 + 20, "the plan looks at the candidates only at 200 notes");
+        assert_eq!(
+            large.0,
+            4 + 20,
+            "the plan looks at the candidates only at 200 notes"
+        );
         assert_eq!(large.1, small.1, "the frame at 200 notes");
         // A linking note, then the note itself, changes during the check: the rename refuses.
         let (dir, campaign, index) = made(2);
@@ -6400,21 +6419,26 @@ mod tests {
         let item = &index.items[index.at_path("Broken.md").unwrap()];
         let mut reader = Reader::default();
         let (made_plan, go) = reader.hold_next_rename_check();
-        let press = |reader: &mut Reader, campaign: &Campaign, index: &Arc<ContentIndex>, item| {
-            reader.rename_file(
-                campaign,
-                item,
-                Arc::clone(index),
-                "Rook.md",
-                crate::state_context::Waker::default(),
-            );
-        };
+        let press =
+            |reader: &mut Reader, campaign: &Campaign, index: &Arc<ContentIndex>, item: &Item| {
+                reader.rename_file(
+                    campaign,
+                    item,
+                    Arc::clone(index),
+                    "Rook.md",
+                    crate::state_context::Waker::default(),
+                );
+            };
         press(&mut reader, &campaign, &index, item);
         made_plan.recv().unwrap();
         link(dir.path(), "Crate 1.md");
         drop(go);
         assert!(reader.wait_for_rename());
-        assert_eq!(reader.follow_rename(Some(&campaign), false), None, "moved-retries");
+        assert_eq!(
+            reader.follow_rename(Some(&campaign), false),
+            None,
+            "moved-retries"
+        );
         assert!(reader.wait_for_rename());
         assert_eq!(
             reader.follow_rename(Some(&campaign), false),
@@ -6454,37 +6478,47 @@ mod tests {
         );
         assert!(dir.path().join("Broken.md").exists() && !dir.path().join("Rook.md").exists());
         // A draft typed in a second note during the check: it is saved, the files are checked
-        // once more, and its link is renamed.
-        let (dir, campaign, index) = made(2);
-        let item = &index.items[index.at_path("Broken.md").unwrap()];
-        let other = &index.items[index.at_path("Crate 1.md").unwrap()];
-        let mut reader = Reader::default();
-        let texts = reader.texts().clone();
-        texts.view(&campaign, other, texts::Place::World).unwrap();
-        let (made_plan, go) = reader.hold_next_rename_check();
-        press(&mut reader, &campaign, &index, item);
-        made_plan.recv().unwrap();
-        texts.edited(
-            campaign.id,
-            other.entry.id,
-            texts::Place::World,
-            "A crate.\nAlso [[Broken]].\n",
-        );
-        drop(go);
-        assert!(reader.wait_for_rename());
-        assert_eq!(reader.follow_rename(Some(&campaign), false), None, "draft-retries");
-        assert!(reader.wait_for_rename());
-        assert_eq!(
-            reader.follow_rename(Some(&campaign), false),
-            Some(model::RenameEnd::Written),
-            "{:?}",
-            reader.rename_refused(&campaign, item)
-        );
-        assert!(
-            ends_renamed(dir.path(), "Crate 1.md"),
-            "draft-link-renamed: {}",
-            fs::read_to_string(dir.path().join("Crate 1.md")).unwrap()
-        );
+        // once more, and its link is renamed. So too when the timer saves the draft after the
+        // check's last look, before the writes (Splat's own write: `Texts::writes`).
+        for saved in [false, true] {
+            let (dir, campaign, index) = made(2);
+            let item = &index.items[index.at_path("Broken.md").unwrap()];
+            let other = &index.items[index.at_path("Crate 1.md").unwrap()];
+            let mut reader = Reader::default();
+            let texts = reader.texts().clone();
+            texts.view(&campaign, other, texts::Place::World).unwrap();
+            let (made_plan, go) = reader.hold_next_rename_check();
+            press(&mut reader, &campaign, &index, item);
+            made_plan.recv().unwrap();
+            texts.edited(
+                campaign.id,
+                other.entry.id,
+                texts::Place::World,
+                "A crate.\nAlso [[Broken]].\n",
+            );
+            drop(go);
+            assert!(reader.wait_for_rename());
+            if saved {
+                texts.save_pending();
+            }
+            assert_eq!(
+                reader.follow_rename(Some(&campaign), false),
+                None,
+                "draft-retries, saved: {saved}"
+            );
+            assert!(reader.wait_for_rename());
+            assert_eq!(
+                reader.follow_rename(Some(&campaign), false),
+                Some(model::RenameEnd::Written),
+                "{:?}",
+                reader.rename_refused(&campaign, item)
+            );
+            assert!(
+                ends_renamed(dir.path(), "Crate 1.md"),
+                "draft-link-renamed: {}",
+                fs::read_to_string(dir.path().join("Crate 1.md")).unwrap()
+            );
+        }
 
         // Review of PR 1192, P2: one owner for the app's renames, shared by both readers. While
         // A's check runs, B's press does nothing and B's rename button says why; A's rename
@@ -6516,10 +6550,17 @@ mod tests {
         );
         a.clear();
         assert!(a.renaming_file(&campaign, item), "clear-keeps-rename");
-        append(&dir.path().join("Broken.md"), "An edit before the writes.\n");
+        append(
+            &dir.path().join("Broken.md"),
+            "An edit before the writes.\n",
+        );
         drop(go);
         assert!(a.wait_for_rename());
-        assert_eq!(b.follow_rename(Some(&campaign), false), None, "only-the-presser");
+        assert_eq!(
+            b.follow_rename(Some(&campaign), false),
+            None,
+            "only-the-presser"
+        );
         // The note moved during the check: it is checked once more, and then refused.
         assert_eq!(a.follow_rename(Some(&campaign), false), None);
         assert!(a.wait_for_rename());
