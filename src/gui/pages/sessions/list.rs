@@ -212,13 +212,8 @@ pub(super) fn render(
     let locked = root.app.sessions.gv_locked();
     let model = root.app.sessions.gv_list();
     let count = model.len();
-    // The active row is a place in this list: a new list (a search, a note that came or went)
-    // starts with none, so the keyboard never lands on another session.
-    let state = &mut root.pages.sessions;
-    if state.list_seen != Some(model.made) {
-        state.list_keys.reset();
-        state.list_seen = Some(model.made);
-    }
+    // The active row is its session's (`keys`, by the session's id): when the list is made
+    // again (a note came or went), it follows its session, or goes when the session went.
     let keys = keys(root, &model);
     let search = search(root, &keys, cx);
     let body = if model.nothing_found {

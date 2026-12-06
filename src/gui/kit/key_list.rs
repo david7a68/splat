@@ -37,6 +37,9 @@ struct Objects {
     active_id: Option<SharedString>,
     /// The object whose row menu this list opened.
     menu: Option<SharedString>,
+    /// The commands of the open menu, made when it opened (`Rc<Vec<RowCommand<V>>>`): the menu
+    /// acts on its object as the DM saw it then, not as a later read (a sync edit) has it.
+    menu_commands: Option<Rc<dyn std::any::Any>>,
     /// The list's element id, as it last drew: its rows' menus are named from it.
     id: Option<ElementId>,
     /// The search field over the list (`Keys::field`), as its last key found it: while it has
@@ -391,14 +394,22 @@ pub struct RowIndex {
 }
 
 impl RowIndex {
-    /// The index of rows whose objects are `ids`, in row order.
+    /// The index of rows whose objects are `ids`, in row order. An id is its object's identity,
+    /// one in the list (a note's id with its file, a creature's entry, a recent place): two rows
+    /// with one id would leave one out of the keys' reach, so the second is refused (a debug
+    /// build stops; a release build keeps the id on its first row only).
     pub fn new(ids: impl IntoIterator<Item = Option<SharedString>>) -> Self {
         let ids: Vec<Option<SharedString>> = ids.into_iter().collect();
-        let rows = ids
-            .iter()
-            .enumerate()
-            .filter_map(|(row, id)| Some((id.clone()?, row)))
-            .collect();
+        let mut rows = std::collections::HashMap::with_capacity(ids.len());
+        for (row, id) in ids.iter().enumerate() {
+            if let Some(id) = id {
+                let first = rows.insert(id.clone(), row);
+                debug_assert!(first.is_none(), "two rows of one key list have the id {id}");
+                if let Some(first) = first {
+                    rows.insert(id.clone(), first);
+                }
+            }
+        }
         Self { ids, rows }
     }
 
@@ -421,7 +432,11 @@ impl RowIndex {
             self.rows.remove(&old);
         }
         if let Some(id) = &id {
-            self.rows.insert(id.clone(), row);
+            let other = self.rows.insert(id.clone(), row);
+            debug_assert!(
+                other.is_none_or(|other| other == row),
+                "two rows of one key list have the id {id}"
+            );
         }
         *held = id;
     }
@@ -525,6 +540,10 @@ impl<V> Clone for Keys<V> {
         }
     }
 }
+
+/// The most rows a [`Keys::column`] builds: a short list (a page's sections, the packages, the
+/// recent entries).
+pub const COLUMN_ROWS: usize = 40;
 
 /// What holds a key list's keyboard place (its focus handle).
 enum Holder {
@@ -735,6 +754,7 @@ impl<V: 'static> Keys<V> {
                 return false;
             };
             list.objects.menu = Some(id.clone());
+            list.objects.menu_commands = Some(Rc::new(commands) as Rc<dyn std::any::Any>);
             super::menu::open_popup(menu_id(&list_id, &id), window, cx);
             return true;
         }
@@ -761,14 +781,26 @@ impl<V: 'static> Keys<V> {
         let open = (self.owner)(view).objects.menu.clone()?;
         let id = menu_id(list_id, &open);
         if !super::menu::is_open(&id, cx) {
-            (self.owner)(view).objects.menu = None;
+            let list = (self.owner)(view);
+            list.objects.menu = None;
+            list.objects.menu_commands = None;
             return None;
         }
         if (rows.index)(view).id(row).as_deref() != Some(open.as_str()) {
             return None;
         }
+        // The commands made as the menu opened (`command`).
+        let kept = (self.owner)(view)
+            .objects
+            .menu_commands
+            .clone()
+            .and_then(|kept| kept.downcast::<Vec<RowCommand<V>>>().ok());
+        let commands = match kept {
+            Some(kept) => kept,
+            None => Rc::new((rows.commands)(view, &open)),
+        };
         let mut menu = super::LayerMenu::new(id);
-        for command in (rows.commands)(view, &open) {
+        for command in commands.iter() {
             let act = Rc::clone(&command.act);
             let mut item =
                 super::MenuItem::keyed(format!("{open}:{}", command.words), command.words.clone())
@@ -1091,7 +1123,9 @@ impl<V: 'static> Keys<V> {
 
     /// A short list whose rows are all built (a column of packages, a page's sections): `rows`
     /// holds one element for each of the list's `count` rows, of any heights, in a column as tall
-    /// as they are. The column around it scrolls.
+    /// as they are. The column around it scrolls. At most [`COLUMN_ROWS`] rows: a list that can
+    /// grow with the campaign or a search is a `list`, `fill` or `measured` list, which builds
+    /// only its rows in view.
     pub fn column(
         &self,
         id: impl Into<ElementId>,
@@ -1104,6 +1138,10 @@ impl<V: 'static> Keys<V> {
         let id = id.into();
         let name = name.into();
         let count = rows.len();
+        debug_assert!(
+            count <= COLUMN_ROWS,
+            "a key list column has {count} rows; a longer list builds only its rows in view"
+        );
         self.follow(view);
         (self.owner)(view).objects.id = Some(id.clone());
         let built = std::cell::RefCell::new(rows);

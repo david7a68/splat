@@ -42,6 +42,18 @@ pub struct AdHoc {
     pub show_all: Option<String>,
     /// HP takes the keyboard on the next frame.
     pub focus_hp: bool,
+    /// The last matches (`Run::creature_matches`), kept by what they were found from.
+    pub(crate) kept: std::cell::RefCell<Option<KeptMatches>>,
+}
+
+/// The creature search's matches, by what they were found from: the words, the catalogue (its
+/// `Arc`, made again when the catalogue changes) and Show all. A draw with the same of each
+/// reads them, with no scan of the catalogue and no sort.
+pub(crate) struct KeptMatches {
+    typed: String,
+    catalogue: Option<Arc<Vec<Arc<RunCreature>>>>,
+    all: bool,
+    matches: Arc<Vec<Arc<RunCreature>>>,
 }
 
 /// What the form says now, when it can be added.
@@ -432,15 +444,40 @@ impl Run {
 
     /// The known creatures that match the form's words, and how many of them show before
     /// `Show all N` (all of them once the DM chose it, or when one more would show).
-    pub fn creature_matches(&self) -> (Vec<Arc<RunCreature>>, usize) {
-        let known = self.creatures.clone().unwrap_or_default();
+    pub fn creature_matches(&self) -> (Arc<Vec<Arc<RunCreature>>>, usize) {
         let typed = self.ad_hoc.query.trim().to_lowercase();
         if typed.is_empty() {
-            return (Vec::new(), 0);
+            return (Arc::default(), 0);
         }
-        let matches: Vec<Arc<RunCreature>> =
-            matches_for(&known, &typed).into_iter().cloned().collect();
         let all = self.ad_hoc.show_all.as_deref() == Some(typed.as_str());
+        let same = |kept: &KeptMatches| {
+            kept.typed == typed
+                && kept.all == all
+                && match (&kept.catalogue, &self.creatures) {
+                    (Some(kept), Some(now)) => Arc::ptr_eq(kept, now),
+                    (None, None) => true,
+                    _ => false,
+                }
+        };
+        let kept = self
+            .ad_hoc
+            .kept
+            .borrow()
+            .as_ref()
+            .filter(|kept| same(kept))
+            .map(|kept| Arc::clone(&kept.matches));
+        let matches = kept.unwrap_or_else(|| {
+            let known = self.creatures.clone().unwrap_or_default();
+            let matches: Arc<Vec<Arc<RunCreature>>> =
+                Arc::new(matches_for(&known, &typed).into_iter().cloned().collect());
+            *self.ad_hoc.kept.borrow_mut() = Some(KeptMatches {
+                typed: typed.clone(),
+                catalogue: self.creatures.clone(),
+                all,
+                matches: Arc::clone(&matches),
+            });
+            matches
+        });
         let shown = if all || matches.len() == MATCHES_SHOWN + 1 {
             matches.len()
         } else {

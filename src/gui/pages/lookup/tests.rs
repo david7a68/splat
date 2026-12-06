@@ -97,9 +97,12 @@ fn search_open_and_back() {
     let link = shell.read(move |root| {
         let lookup = &root.app.lookup;
         let id = lookup.result_id(chosen).expect("the active row");
-        let entry = lookup.result_entry_of(&id).expect("an entry");
-        let index = lookup.index().expect("the index");
-        index.link_to(index.position(entry).expect("the entry"))
+        let position: usize = id
+            .strip_prefix("Entry(")
+            .and_then(|id| id.strip_suffix(')'))
+            .and_then(|position| position.parse().ok())
+            .expect("an entry");
+        lookup.index().expect("the index").link_to(position)
     });
     shell.press("shift-f10");
     assert!(
@@ -125,6 +128,19 @@ fn search_open_and_back() {
     assert!(
         in_field(&mut shell),
         "Ctrl+K puts the keyboard in the field"
+    );
+    // The results again: the press chose row 0 for the key list too, so Enter reads it, not
+    // the row the arrows left.
+    shell.update(|root, _, cx| {
+        root.app.lookup.open_results();
+        cx.notify();
+    });
+    shell.settle();
+    shell.press("enter");
+    assert_eq!(
+        shell.read(entry_name),
+        first,
+        "Enter reads the row the press chose"
     );
     shell.press("escape");
     assert!(

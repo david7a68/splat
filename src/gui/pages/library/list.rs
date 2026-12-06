@@ -629,28 +629,36 @@ fn entry_keys(root: &mut SplatRoot, list: &ListView) -> kit::Keys<SplatRoot> {
 /// What an entry's row does from its keys and its menu: the one list of its commands, so a new
 /// command is one more item here.
 fn entry_commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
-    let Some((_, Some(entry))) = root.app.library.listed_note(id) else {
+    let Some((_, Some((entry, path)))) = root.app.library.listed_note(id) else {
         return Vec::new();
+    };
+    // The row's own file in the link index: two files can hold one id (a sync conflict's
+    // copy), and each row acts on its own. A file the index does not hold has no link.
+    let Some(index) = super::link_index(root) else {
+        return Vec::new();
+    };
+    let Some(position) = index.at_file(entry, &path) else {
+        return Vec::new();
+    };
+    let link = index.link_to(position);
+    let to = crate::lookup::card::Destination::Object {
+        id: entry,
+        path,
+        heading: None,
     };
     vec![
         kit::RowCommand::keyed(
             kit::RowAction::CopyLink,
             "Copy link",
-            move |root: &mut SplatRoot, _, cx| {
-                let Some(index) = super::link_index(root) else {
-                    return;
-                };
-                if let Some(position) = index.position(entry) {
-                    let link = index.link_to(position);
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(link));
-                }
+            move |_: &mut SplatRoot, _, cx| {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(link.clone()));
             },
         ),
         kit::RowCommand::keyed(
             kit::RowAction::Beside,
             "Open in Lookup",
             move |root: &mut SplatRoot, _, cx| {
-                root.app.open_in_lookup(entry);
+                root.app.open_destination_in_lookup(&to);
                 cx.notify();
             },
         ),

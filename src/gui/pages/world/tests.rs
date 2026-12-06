@@ -1842,6 +1842,54 @@ fn world_note_duplicated_offers_each_repair() {
     shell.type_text("Rook Ambry");
     shell.settle();
     shell.capture("world-note-duplicated__04-duplicate-world-files-in-lookup__1200x800");
+    // Each result's Copy link (Shift+F10, Enter) names its own file: the two files hold one
+    // id, and each is its own result.
+    let count = shell.read(|root| root.app.lookup.result_count());
+    let mut checked = 0;
+    for _ in 0..count {
+        let at = shell
+            .update(|root, _, _| root.pages.lookup.result_keys.active(count))
+            .expect("the active result");
+        shell.update(|_, _, cx| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(String::new()));
+        });
+        shell.press("shift-f10");
+        shell.press("enter");
+        let link = shell
+            .update(|_, _, cx| cx.read_from_clipboard().and_then(|item| item.text()))
+            .unwrap_or_default();
+        let target = link
+            .trim_start_matches("[[")
+            .trim_end_matches("]]")
+            .split('|')
+            .next()
+            .unwrap_or_default()
+            .to_owned();
+        let (row, resolved) = shell.read(move |root| {
+            let lookup = &root.app.lookup;
+            let index = lookup.index().expect("the index");
+            let position: usize = lookup
+                .result_id(at)
+                .and_then(|id| id.strip_prefix("Entry(")?.strip_suffix(')')?.parse().ok())
+                .expect("an entry");
+            let row = index.items[position].entry.path.clone();
+            let resolved = match index.resolve_link(&target, None) {
+                crate::world::Go::Item(at, _) => Some(index.items[at].entry.path.clone()),
+                _ => None,
+            };
+            (row, resolved)
+        });
+        if row.contains("Rook Ambry") {
+            assert_eq!(
+                resolved.as_deref(),
+                Some(row.as_str()),
+                "the link copied from {row}'s result names its file: {link:?}"
+            );
+            checked += 1;
+        }
+        shell.press("down");
+    }
+    assert_eq!(checked, 2, "both files are results");
     shell.press("escape");
     shell.update(|root, _, _| root.app.lookup.close());
     shell.click("Make Rook Ambry copy.md a separate note");

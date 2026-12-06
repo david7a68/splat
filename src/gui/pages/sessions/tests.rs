@@ -2041,8 +2041,8 @@ fn list_toggle_key_and_button() {
         Some(ford),
         "Down, then Enter, opens the found session"
     );
-    // The keyboard's row is a place in the list: a list that changes under it starts with no
-    // row, so Enter never opens another session.
+    // The keyboard's row is its session's: a list that changes under it (a note comes) keeps
+    // the row on that session, so Enter never opens another one.
     shell.click("Search the sessions");
     shell.press("down");
     assert_eq!(
@@ -2050,6 +2050,10 @@ fn list_toggle_key_and_button() {
         Some(0),
         "Down put the keyboard on the row"
     );
+    let keyed = shell.update(|root, _, _| {
+        let model = root.app.sessions.gv_list();
+        root.app.sessions.gv_list_id(&model, 0)
+    });
     std::fs::write(
         folder.join("Session 80.md"),
         note(80, 80, "Ferry", "The ferryman sleeps."),
@@ -2061,9 +2065,13 @@ fn list_toggle_key_and_button() {
     });
     assert!(shows(&mut shell, "Session 80: Ferry · 2026-02-01"));
     assert_eq!(
-        shell.update(|root, _, _| root.pages.sessions.list_keys.active(2)),
-        None,
-        "a new list has no keyboard row"
+        shell.update(|root, _, _| {
+            let model = root.app.sessions.gv_list();
+            let row = root.pages.sessions.list_keys.active(model.len())?;
+            root.app.sessions.gv_list_id(&model, row)
+        }),
+        keyed,
+        "the keyboard's row stays on its session in the new list"
     );
     // The index follows an outside change of one note: the copy now holds the words too.
     std::fs::write(&copy_file, note(71, 70, "Mill", "The ferryman rows back.")).unwrap();
@@ -3246,6 +3254,29 @@ fn template_delete_and_undo() {
     // deletes that template, not the shown one: it shows first, so its own draft is read.
     let downtime = file();
     shell.click("id:template-row-Downtime");
+    // A sync edit of Town notes lands while its menu is open: the menu's Delete acts on the
+    // bytes the row read, so the synced words stay and the refusal says why.
+    shell.right_click("id:template-row-Town  notes");
+    let synced_town = "# Town  notes\n\nSynced market stalls.\n";
+    std::fs::write(&hand, synced_town).expect("the synced template");
+    // The page reads the folder again (as its watcher does) while the menu stays open.
+    shell.update(|root, _, _| root.app.sessions.refresh());
+    shell.settle();
+    shell.click("Delete");
+    assert_eq!(
+        std::fs::read_to_string(&hand).ok().as_deref(),
+        Some(synced_town),
+        "the synced words of the row's template stay"
+    );
+    assert_eq!(file(), downtime, "the shown template keeps its file");
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text.contains("changed on disk")),
+        "the refusal says why: {:?}",
+        shell.texts()
+    );
     shell.right_click("id:template-row-Town  notes");
     shell.click("Delete");
     assert!(!hand.exists(), "the row menu deleted its own template");

@@ -150,13 +150,20 @@ fn commands(root: &mut SplatRoot, name: &str) -> Vec<kit::RowCommand<SplatRoot>>
     let Some(word) = root.app.sessions.gv_template_delete_word(name) else {
         return Vec::new();
     };
+    // The bytes the row read now: a menu keeps its commands from when it opened, so a sync
+    // edit after that keeps its words (`gv_delete_template_row`).
+    let Some(read) = root.app.sessions.gv_template_read(name) else {
+        return Vec::new();
+    };
     let name = name.to_owned();
     vec![
         kit::RowCommand::keyed(
             kit::RowAction::Delete,
             word,
             move |root: &mut SplatRoot, _, cx| {
-                root.app.sessions.gv_delete_template_named(&name);
+                root.app
+                    .sessions
+                    .gv_delete_template_row(&name, read.clone());
                 cx.notify();
             },
         )

@@ -4024,17 +4024,27 @@ impl Sessions {
         })
     }
 
-    /// `Delete` of template `name` from its row: the template shows first, so its own draft is
-    /// the one saved and read (`delete_template` reads the shown template's draft).
-    pub fn gv_delete_template_named(&mut self, name: &str) {
+    /// The words a template's row read (`Template::body`), for its row command to delete by
+    /// (`gv_delete_template_row`). None for a built-in template.
+    pub fn gv_template_read(&self, name: &str) -> Option<String> {
+        let template = self.templates.iter().find(|t| t.name == name)?;
+        template.path.as_ref()?;
+        Some(template.body.as_str().to_owned())
+    }
+
+    /// A template row's Delete: the file goes only while it holds `read`, the bytes the row
+    /// read when the DM acted (`gv_template_read`), so a sync edit since keeps its words and
+    /// the refusal says why. The editor's draft is used only when the editor shows this
+    /// template; another template is not chosen to borrow its baseline.
+    pub fn gv_delete_template_row(&mut self, name: &str, read: String) {
         if self.gv_template_delete_word(name).is_none() {
             return;
         }
-        if self.template.as_deref() != Some(name) || self.new_template.is_some() {
-            self.gv_choose_template(name);
-        }
-        if self.template.as_deref() == Some(name) {
+        let shown = self.new_template.is_none() && self.template.as_deref() == Some(name);
+        if shown {
             self.gv_delete_template();
+        } else if let Some(index) = self.templates.iter().position(|t| t.name == name) {
+            self.delete_template_read(index, Some(read));
         }
     }
 

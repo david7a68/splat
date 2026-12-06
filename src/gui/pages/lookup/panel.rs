@@ -477,7 +477,7 @@ fn results(
     }
     // Only the rows in view are built, so a list after `Show all` costs what five rows do.
     if count > 0 {
-        let listed = keys.listed();
+        let row_keys = keys.clone();
         let column = keys.list(
             "lookup_results",
             "Results",
@@ -486,7 +486,7 @@ fn results(
             cx.processor(
                 move |root: &mut SplatRoot, range: std::ops::Range<usize>, window, cx| {
                     range
-                        .filter_map(|at| result_row(root, (at, listed), room, window, cx))
+                        .filter_map(|at| result_row(root, (at, &row_keys), room, window, cx))
                         .collect::<Vec<_>>()
                 },
             ),
@@ -517,7 +517,7 @@ fn results(
 /// (measured once per row's words and room, `State::fitted`).
 fn result_row(
     root: &mut SplatRoot,
-    (at, listed): (usize, kit::Listed),
+    (at, keys): (usize, &kit::Keys<SplatRoot>),
     room: gpui::Pixels,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
@@ -551,14 +551,18 @@ fn result_row(
     };
     Some(
         Row::new(("lookup-result", at), full.clone())
-            .listed(listed)
+            .listed(keys.listed())
             .height(RESULT_ROW)
             .selected(row.selected)
             .object(row.to, row.active)
-            .on_click(cx.listener(move |root, _, _, cx| {
-                root.app.lookup.choose_result(at, false);
-                cx.notify();
-            }))
+            // A press is the key list's act, as Enter is: the list's active row is the one
+            // owner of which result is chosen (`result_keys`), and Lookup's highlight follows.
+            .on_click({
+                let press = keys.clone();
+                cx.listener(move |root, _, window, cx| {
+                    press.act(root, at, window, cx);
+                })
+            })
             .child(
                 div()
                     .flex()
@@ -602,13 +606,12 @@ fn recent(
         return None;
     }
     // A few rows (exempt from the scale rules): the index is built with them. A row is known by
-    // its words, which tell two rows apart (`RecentRow::shared`).
-    let index = std::rc::Rc::new(kit::RowIndex::new(recent.iter().map(|row| {
-        Some(SharedString::from(format!(
-            "{} · {}",
-            row.title, row.detail
-        )))
-    })));
+    // its place on Back's trail (`Recent`), one per row; two rows can read the same.
+    let index = std::rc::Rc::new(kit::RowIndex::new(
+        recent
+            .iter()
+            .map(|row| Some(SharedString::from(format!("{:?}", row.recent)))),
+    ));
     let places: std::rc::Rc<Vec<_>> =
         std::rc::Rc::new(recent.iter().map(|row| row.recent.clone()).collect());
     let keys = kit::Keys::new(
@@ -706,20 +709,17 @@ fn result_keys(root: &mut SplatRoot) -> kit::Keys<SplatRoot> {
 
 /// What a result's row does from its keys and its menu: the one list of its commands.
 fn result_commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
-    // The row's id names its match (`Lookup::result_id`): no row is read to find it.
-    let Some(entry) = root.app.lookup.result_entry_of(id) else {
+    // The row's id names its match, its item in the index (`Lookup::result_id`): no row is
+    // read to find it, and two files of one id are two items. The link is made now, from the
+    // index the row was drawn from.
+    let Some(link) = root.app.lookup.result_link_of(id) else {
         return Vec::new();
     };
     vec![kit::RowCommand::keyed(
         kit::RowAction::CopyLink,
         "Copy link",
-        move |root: &mut SplatRoot, _, cx| {
-            let Some(index) = root.app.lookup.index() else {
-                return;
-            };
-            if let Some(position) = index.position(entry) {
-                cx.write_to_clipboard(gpui::ClipboardItem::new_string(index.link_to(position)));
-            }
+        move |_: &mut SplatRoot, _, cx| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(link.clone()));
         },
     )]
 }

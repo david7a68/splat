@@ -1173,12 +1173,9 @@ fn library_keys() {
             .and_then(|rows| rows.id(0))
             .expect("the first row");
         let (_, entry) = library.listed_note(&id).expect("its note");
+        let (entry, path) = entry.expect("an entry");
         let index = super::link_index(root).expect("the link index");
-        index.link_to(
-            index
-                .position(entry.expect("an entry"))
-                .expect("the entry in the index"),
-        )
+        index.link_to(index.at_file(entry, &path).expect("the entry in the index"))
     });
     shell.press("ctrl-c");
     let clipboard = shell.update(|_, _, cx| cx.read_from_clipboard().and_then(|item| item.text()));
@@ -2887,6 +2884,56 @@ fn package_duplicate_id() {
         "both rows name the duplicate: {rows:?}"
     );
     shell.capture("package-duplicate-id__01-duplicate-package-library-list__1200x800");
+    // A row's Copy link never names the other file: the two files hold one id. The link
+    // index leaves both out (each row says why), so neither row has a link to copy.
+    shell.update(|root, _, _| root.app.check_files());
+    shell.wait_for_index();
+    loaded(&mut shell);
+    search(&mut shell, "Cinder Wolf");
+    for start in ["Cinder Wolf · ", "Cinder Wolf copy · "] {
+        open_row(&mut shell, start);
+        shell.update(|_, _, cx| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(String::new()));
+        });
+        shell.press("ctrl-c");
+        let link = shell
+            .update(|_, _, cx| cx.read_from_clipboard().and_then(|item| item.text()))
+            .unwrap_or_default();
+        let link_seen = link.clone();
+        let (row, resolved) = shell.update(move |root, _, _| {
+            let keys = root
+                .pages
+                .library
+                .entry_keys
+                .clone()
+                .expect("the list's keys");
+            let at = keys.active(root).expect("the pressed row");
+            let library = &root.app.library;
+            let id = library
+                .list_rows()
+                .and_then(|rows| rows.id(at))
+                .expect("its id");
+            let (_, entry) = library.listed_note(&id).expect("its note");
+            let row = entry.map(|(_, path)| path);
+            let index = super::link_index(root).expect("the link index");
+            let target = link
+                .trim_start_matches("[[")
+                .trim_end_matches("]]")
+                .split('|')
+                .next()
+                .unwrap_or_default()
+                .to_owned();
+            let resolved = match index.resolve_link(&target, None) {
+                crate::world::Go::Item(at, _) => Some(index.items[at].entry.path.clone()),
+                _ => None,
+            };
+            (row, resolved)
+        });
+        assert!(
+            resolved.is_none() || resolved == row,
+            "the link copied from {start:?} names its own file: {link_seen:?}"
+        );
+    }
     open_row(&mut shell, "Cinder Wolf · ");
     shell.click("Edit Markdown");
     assert!(shell.read(|root| root.app.library.source_open()));

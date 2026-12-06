@@ -64,8 +64,6 @@ pub struct State {
     pub(super) list_keys: crate::gui::kit::KeyList,
     /// The templates list's keys (`kit::Keys`).
     pub(super) template_keys: crate::gui::kit::KeyList,
-    /// The build of the list the active row is a place in (`ListModel::made`, `list::render`).
-    pub(super) list_seen: Option<u64>,
     /// The list's rows by their sessions, for its keys (`list::keys`).
     pub(super) list_index: crate::gui::kit::KeptIndex,
     /// The Add strip's Fight button: a new session's keyboard starts there.

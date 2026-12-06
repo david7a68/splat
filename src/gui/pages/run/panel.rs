@@ -28,10 +28,11 @@ pub(super) struct CreatureList {
 /// The creature search's matches in the Groups panel, as a key list (`kit::Keys`): Up and Down
 /// in the search move over them, Enter or a press picks the active one. None while the panel
 /// shows something else or a creature is picked. A match has no row command, so a row opens no
-/// menu.
+/// menu. Only the rows in view are built, [`CREATURE_ROWS`] at most, and the list scrolls to the
+/// active row; a row is known by its creature's entry (its source, file and id), so two
+/// creatures that read the same are two rows.
 pub(super) fn creature_list(
     root: &mut SplatRoot,
-    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<CreatureList> {
     let run = root.app.encounters.run().filter(|run| {
@@ -40,28 +41,23 @@ pub(super) fn creature_list(
     let (matches, shown) = run.creature_matches();
     let typed = run.ad_hoc.query.trim().to_lowercase();
     let count = matches.len();
-    let rows: Rc<Vec<_>> = Rc::new(matches.into_iter().take(shown).collect());
-    let (index, new) = root
-        .pages
-        .run
-        .creature_index
-        .made((typed.clone(), shown), || {
-            rows.iter()
-                .map(|creature| {
-                    Some(SharedString::from(format!(
-                        "{} · {}",
-                        creature.entry.name, creature.detail
-                    )))
-                })
+    let (index, new) = root.pages.run.creature_index.made(
+        (std::sync::Arc::as_ptr(&matches) as usize, shown),
+        || {
+            matches
+                .iter()
+                .take(shown)
+                .map(|creature| Some(SharedString::from(creature_key(creature))))
                 .collect()
-        });
+        },
+    );
     if new {
         root.pages.run.creature_keys.reset();
     }
-    let picked = Rc::clone(&rows);
+    let picked = std::sync::Arc::clone(&matches);
     let keys = kit::Keys::new(
-        rows.len(),
-        rows.len(),
+        shown,
+        CREATURE_ROWS,
         |root: &mut SplatRoot| &mut root.pages.run.creature_keys,
         move |root: &mut SplatRoot, row, _, cx| {
             if let (Some(run), Some(creature)) = (root.app.encounters.run_mut(), picked.get(row)) {
@@ -71,31 +67,40 @@ pub(super) fn creature_list(
         },
     )
     .rows(move |_| Rc::clone(&index), |_, _| Vec::new());
-    let list = (!rows.is_empty()).then(|| {
-        let shown_rows = rows
-            .iter()
-            .enumerate()
-            .map(|(at, creature)| {
-                let press = keys.clone();
-                kit::two_line_row(
-                    ElementId::Name(format!("run-creature-{}", creature.entry.name).into()),
-                    creature.entry.name.clone(),
-                    creature.detail.clone(),
-                    creature.lower == typed,
-                )
-                .listed(keys.listed())
-                .on_click(cx.listener(move |root, _, window, cx| {
-                    press.act(root, at, window, cx);
-                }))
-                .into_any_element()
-            })
-            .collect();
-        keys.column(
+    let list = (shown > 0).then(|| {
+        let rows = std::sync::Arc::clone(&matches);
+        let row_keys = keys.clone();
+        keys.list(
             "run-creature-keys",
             "Creatures",
             root,
-            shown_rows,
-            window,
+            Density::Glance.row(),
+            cx.processor(
+                move |_: &mut SplatRoot, range: std::ops::Range<usize>, _, cx| {
+                    range
+                        .filter_map(|at| {
+                            let creature = rows.get(at)?;
+                            let press = row_keys.clone();
+                            Some(
+                                kit::two_line_row(
+                                    ElementId::Name(
+                                        format!("run-creature-{}", creature.entry.name).into(),
+                                    ),
+                                    creature.entry.name.clone(),
+                                    creature.detail.clone(),
+                                    creature.lower == typed,
+                                )
+                                .listed(row_keys.listed())
+                                .on_click(cx.listener(
+                                    move |root, _, window, cx| {
+                                        press.act(root, at, window, cx);
+                                    },
+                                )),
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                },
+            ),
             cx,
         )
     });
@@ -105,6 +110,18 @@ pub(super) fn creature_list(
         matches: count,
         shown,
     })
+}
+
+/// The most creature matches in view at once: more scroll.
+const CREATURE_ROWS: usize = 8;
+
+/// A creature match's identity in its list: its source, its file and its entry's id. Two
+/// packages can hold one file of one id, so the source is part of it.
+fn creature_key(creature: &crate::encounter_run::ad_hoc::RunCreature) -> String {
+    format!(
+        "{:?}|{}|{}",
+        creature.source, creature.entry.path, creature.entry.id
+    )
 }
 
 /// The panel, `width` wide, with its gutter and hairline on the left.
@@ -1868,7 +1885,7 @@ fn arrivals_list(
                 root.update(cx, |root, cx| {
                     // The top's creature matches are a key list, made while the root is free.
                     let creatures = if at == 0 {
-                        creature_list(root, window, cx)
+                        creature_list(root, cx)
                     } else {
                         None
                     };

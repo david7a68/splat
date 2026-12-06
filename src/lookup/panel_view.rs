@@ -301,12 +301,13 @@ impl Lookup {
         (row < self.result_count()).then(|| format!("{hit:?}"))
     }
 
-    /// The entry of the row whose id is `id` (`result_id`), when the row is an entry (not a
-    /// note the DM wrote).
-    pub fn result_entry_of(&self, id: &str) -> Option<uuid::Uuid> {
+    /// The `[[link]]` of the row whose id is `id` (`result_id`), when the row is an entry (not a
+    /// note the DM wrote): the link to its own item, so two files of one id each give their own.
+    pub fn result_link_of(&self, id: &str) -> Option<String> {
         let index = self.index.as_ref()?;
         let position: usize = id.strip_prefix("Entry(")?.strip_suffix(')')?.parse().ok()?;
-        Some(index.items.get(position)?.entry.id)
+        index.items.get(position)?;
+        Some(index.link_to(position))
     }
 
     /// Back is there.
