@@ -112,10 +112,21 @@ struct SavedPlace {
     y: f32,
     width: f32,
     height: f32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_none")]
     state: Option<WindowState>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_none")]
     maximized: Option<bool>,
+}
+
+/// A field whose value is not one this build reads (a state from another build, a wrong type)
+/// reads as absent: it costs only itself, never the rest of the file.
+fn or_none<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).ok())
 }
 
 impl From<SavedPlace> for WindowPlace {
@@ -294,6 +305,32 @@ mod tests {
         .unwrap();
         let read = Store::at(path.clone()).load();
         assert_eq!(read.windows[MAIN_WINDOW].state, WindowState::Maximized);
+        // A state this build does not know reads as Normal and costs nothing else: the page, the
+        // open run, the widths and the window's place stay.
+        let mut known = serde_json::to_value(&state).unwrap();
+        known["windows"][MAIN_WINDOW]["state"] = "fullscreen".into();
+        fs::write(&path, known.to_string()).unwrap();
+        let read = Store::at(path.clone()).load();
+        assert_eq!(
+            read,
+            UiState {
+                windows: BTreeMap::from([(
+                    MAIN_WINDOW.to_owned(),
+                    WindowPlace {
+                        state: WindowState::Normal,
+                        ..state.windows[MAIN_WINDOW]
+                    },
+                )]),
+                ..state.clone()
+            },
+            "an unknown window state costs only itself"
+        );
+        fs::write(
+            &path,
+            r#"{"windows":{"main":{"x":1,"y":2,"width":1000,"height":800,"maximized":true}}}"#,
+        )
+        .unwrap();
+        let read = Store::at(path.clone()).load();
         Store::at(path.clone()).save(&read);
         let text = fs::read_to_string(&path).unwrap();
         let saved: serde_json::Value = serde_json::from_str(&text).unwrap();
