@@ -1186,16 +1186,12 @@ impl NoteModel {
     }
 
     /// What the view must show, once open.
-    /// During a hold, the seat it holds, the hold's part in it (`Seat::clip`).
+    /// During a hold, the seat it holds, the hold's part in it (`Seat::clip`). It reads the seat
+    /// through [`NoteModel::seat`] and matches no mode of its own, so a view shows a block only
+    /// while there is a seat.
     pub fn view(&self) -> Option<View<'_>> {
-        let (selection, seat) = match self.mode {
-            Mode::AtRest | Mode::Holding { seat: None, .. } => return None,
-            Mode::Open { selection, seat }
-            | Mode::Holding {
-                selection,
-                seat: Some(seat),
-            } => (selection, seat),
-        };
+        let seat = self.seat()?;
+        let selection = self.selection()?;
         Some(View {
             text: &self.source[seat.range()],
             selection: seat.clip(selection),
