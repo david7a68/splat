@@ -87,23 +87,33 @@ src/gui/pages/library/list.rs page-focus 2
 # Lookup: its frame in the side panel or its tile, so a press in Lookup gives it its keys.
 src/gui/pages/lookup/mod.rs page-focus 2
 # Party bar: the `N more` count, a Tab stop that shows the hidden members.
-src/gui/pages/party/bar.rs page-focus 3
+src/gui/pages/party/bar.rs page-focus 2
 # Reader: each control in an entry (a link, a dice number) is a Tab stop with its own handle.
-src/gui/pages/reader/entry/mod.rs page-focus 3
+src/gui/pages/reader/entry/mod.rs page-focus 2
+# Reader: the armed action's buttons under a tile row (Roll, Stop), made by the tile row
+# with no `Out`; Tab reaches them, and they stand right under the tile that armed them.
+src/gui/pages/reader/entry/tiles.rs reader-button 2
+# Run: a participant's plain name, staged (`plain-name`): the accessible names of a row's
+# controls (`Heal Guard 2`, `Initiative for Guard 2`), which tests find the row's controls by,
+# the roster plan's hash, and Setup's rows. What the DM reads shows the tag (`shown_name`).
+src/gui/pages/run/panel.rs plain-name 8
+src/gui/pages/run/roster.rs plain-name 12
+src/gui/pages/run/setup.rs plain-name 5
 # Run: Begin combat's button (Enter after the last initiative goes there) and the first
 # Conditions toggle (C moves the keyboard there).
 src/gui/pages/run/mod.rs page-focus 2
 # DM screen: the band's grid dots (Tab stops), each tile's box and its rows' parts (the tile
 # contract's focus rule), and the shared strip's unselected tabs (Tab stops).
-src/gui/pages/screen/band.rs page-focus 3
+src/gui/pages/screen/band.rs page-focus 2
 src/gui/pages/screen/mod.rs page-focus 1
 src/gui/pages/screen/tile.rs page-focus 10
-src/gui/pages/screen/tabs.rs page-focus 2
 # Session page: the plan column beside the note (the Notes panel is
 # never beside the Session page, which has the note itself).
 src/gui/pages/sessions/note.rs page-focus 1
-# Session plan: the Add strip's Fight button's handle, so a new session's keyboard starts there.
-src/gui/pages/sessions/plan.rs page-focus 1
+# Session plan: the Add strip's Fight button's handle, so a new session's keyboard starts there,
+# and each movable row's menu button handle, so a row that Alt+Up or Alt+Down moved keeps the
+# keyboard at its new place.
+src/gui/pages/sessions/plan.rs page-focus 2
 src/gui/pages/sessions/session.rs page-focus 2
 # World: the boxes of an entry's text, Status and Log fields, so Escape there leaves the field.
 src/gui/pages/world/panes.rs page-focus 1
@@ -156,3 +166,14 @@ src/gui/pages/settings/campaign_list.rs dropdown-from-data 1
 src/gui/pages/settings/recording.rs dropdown-from-data 3
 src/gui/pages/world/reader.rs dropdown-from-data 1
 src/gui/rail.rs dropdown-from-data 1
+# Page list rows built by hand, not on `kit::Keys` (`list-row-by-hand`). Each is a list that
+# has keys of its own or waits for its page's PR: Campaign → Packages' package rows, Library's
+# entry list (its own key list, #1079), its section rows and its About row,
+# Lookup's results and its recent notes (its own arrows), the run panel's list, a DM screen
+# tile's rows (Row::steady, arrows of the tile), and the Sessions templates list.
+src/gui/pages/campaigns/packages.rs list-row-by-hand 2
+src/gui/pages/library/list.rs list-row-by-hand 3
+src/gui/pages/lookup/panel.rs list-row-by-hand 2
+src/gui/pages/run/panel.rs list-row-by-hand 1
+src/gui/pages/screen/tile.rs list-row-by-hand 2
+src/gui/pages/sessions/templates.rs list-row-by-hand 1

@@ -46,6 +46,9 @@ pub mod gpui_facade;
 mod kept;
 #[path = "plan.rs"]
 mod plan;
+#[path = "plan_order.rs"]
+mod plan_order;
+pub use plan_order::{Mover, PlanMove, RowId, RowOrder};
 
 const MOVE_FILES: &str = "Move files and save";
 const SAVED_WORD_FOR: Duration = Duration::from_secs(8);
@@ -829,6 +832,14 @@ pub struct Sessions {
     deleted_templates: design::Results<kept::Template, kept::DeletedTemplate>,
     /// Each deleted session's result and Undo, by the session (`kept::DeletedSession`).
     deleted_sessions: design::Results<kept::OfSession, kept::DeletedSession>,
+    /// Each moved plan row's result and `Undo move`, by campaign and session, so a session's
+    /// footer reads only its own (`kept::MovedRow`).
+    moved_rows: std::collections::HashMap<
+        (PathBuf, Uuid),
+        design::Results<kept::OfPlanRow, kept::MovedRow>,
+    >,
+    /// The plan row that takes the keyboard in the next frame: the row a move or its Undo moved.
+    plan_row_focus: Option<plan_order::RowId>,
     /// The session the delete dialog asks about, with what stays, as read at the press.
     delete_ask: Option<DeleteAsk>,
     /// The words a draft's warning dropped, as their result (`Undo reload`, `Undo discard`).
@@ -2400,6 +2411,7 @@ impl Sessions {
             draft.save();
         }
         self.plan_lines_follow_save();
+        self.moves_follow_save();
     }
 
     pub fn folder_missing(&self) -> bool {

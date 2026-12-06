@@ -279,8 +279,14 @@ impl SplatRoot {
             {
                 return;
             }
-            // Escape's order. First: a link's card the last frame drew (`kit::link_card`),
-            // over the find bar, the note's `/` menu and everything after.
+            // Escape's order. First: a drag in progress ends where it is, and drops nothing
+            // (`kit::drag::escape`).
+            if kit::drag::escape(window, cx) {
+                cx.stop_propagation();
+                return;
+            }
+            // Then a link's card the last frame drew (`kit::link_card`), over the find bar, the
+            // note's `/` menu and everything after.
             if let Some(cards) = root.upgrade().map(|root| root.read(cx).cards.clone())
                 && kit::link_card::escape(&cards, window, cx)
             {
@@ -956,7 +962,11 @@ impl SplatRoot {
             cx.notify();
         }));
         let body = match self.app.settings_tab {
-            SettingsTab::Touchpad => self.touchpad_tab(cx),
+            // Each tab is a pane, whose body scrolls (`kit::Pane`).
+            SettingsTab::Touchpad => kit::Pane::new("settings-touchpad")
+                .flush()
+                .child(self.touchpad_tab(cx))
+                .into_any_element(),
             SettingsTab::Recording => pages::settings::render_recording(self, window, cx),
             SettingsTab::Account => pages::settings::render_account(self, window, cx),
         };
@@ -1071,6 +1081,9 @@ impl Render for SplatRoot {
         kit::link_card::begin_frame(&self.cards, window, cx);
         self.frame_logic(window, cx);
         self.place_lookup(window, cx);
+        // The one observer of the window's focus: a key that moved it brings the control with
+        // the keyboard into view in this frame (`kit::focus`).
+        kit::focus::note_focus(window, cx);
         // The harness counts the frames drawn with each index (`Shell::new_index_in_one_frame`).
         #[cfg(test)]
         harness::drew_frame(self.app.lookup.index().map(|index| index.generation()));

@@ -36,7 +36,7 @@ pub(super) fn render(
     let title = if fight {
         fight_title(run.panel).to_owned()
     } else {
-        p.name.clone()
+        p.shown_name()
     };
     let is_sheet = crate::encounter_run::is_player(p);
     // The panel's own room: its width less the gutter before its words.
@@ -83,6 +83,14 @@ pub(super) fn render(
         && p.definition.path != "Made up in this fight";
     let footer = if stat_block {
         super::stat_block::footer(run, index, cx)
+    } else if run.panel == Panel::Record && !fight {
+        // This row's sync result (a rest D&D Beyond took, or one Stop sync dropped).
+        crate::gui::pages::party::sync_editor::result(
+            crate::gui::pages::party::sync_editor::Host::Run(index),
+            run.syncs.get(&index),
+            &super::page_scope(),
+            cx,
+        )
     } else {
         Vec::new()
     };
@@ -490,7 +498,7 @@ pub(super) fn sync_block(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyEl
             .on_click(on_run(cx, move |run| {
                 if let Some(sync) = run.syncs.get_mut(&index) {
                     sync.stop();
-                    run.dirty = true;
+                    run.changed();
                 }
             })),
         );
@@ -984,7 +992,7 @@ fn conditions(
             .participants
             .iter()
             .find(|other| other.key == key)
-            .map(|other| other.name.clone())
+            .map(crate::encounter_run::Participant::shown_name)
     });
     if !custom.is_empty() {
         column = column.child(kit::heading(
@@ -1925,56 +1933,33 @@ fn party_to_join(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
     Some(column.child(kit::rule()).into_any_element())
 }
 
-/// What a drag of an Arrivals group carries: the group, and its name for the ghost. Only a
-/// group whose Add runs makes one (`group_row`): a group whose Add waits does not drag.
+/// What a drag of an Arrivals group carries: the group. Only a group whose Add runs makes one
+/// (`group_row`): a group whose Add waits does not drag (`kit::drag`).
 #[derive(Clone)]
 pub(super) struct GroupDrag {
     pub(super) id: uuid::Uuid,
-    name: SharedString,
-}
-
-impl gpui::Render for GroupDrag {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let c = colors();
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(theme::XS)
-            .px(theme::S)
-            .h(Density::Read.control())
-            .rounded(theme::RADIUS_CONTROL)
-            .bg(c.raised)
-            .border(theme::HAIRLINE_WIDTH)
-            .border_color(c.rule)
-            .child(kit::icon(icons::ADD, Type::Body, c.text))
-            .child(kit::text::one_line(Type::Strong, c.text, self.name.clone()))
-    }
 }
 
 /// The initiative list as the place a group from Arrivals is dropped (`group_drop_zone`): while
-/// a group is held over it, it says so with the accent outline; a drop adds the group as its Add
-/// does (`add_group_from_panel`). A group whose Add came to wait while it was held does not
-/// join, and the footer says why.
+/// a group is held over it, it says so with the accent outline (`kit::drag::Mark::Into`); a drop
+/// adds the group as its Add does (`add_group_from_panel`). A group whose Add came to wait while
+/// it was held does not join, and the footer says why.
 pub(super) fn group_drop_zone(
     zone: gpui::Div,
     id: &'static str,
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Stateful<gpui::Div> {
-    let c = colors();
-    zone.id(id)
-        .rounded(theme::RADIUS_CONTROL)
-        .drag_over::<GroupDrag>(move |style, _, _, _| {
-            style.border(theme::FOCUS_WIDTH).border_color(c.accent)
-        })
-        .on_drop(
-            cx.listener(|root: &mut SplatRoot, drag: &GroupDrag, _, cx| {
-                if let Some(run) = root.app.encounters.run_mut() {
-                    run.add_group_from_panel(drag.id);
-                }
-                cx.notify();
-            }),
-        )
+    kit::drag::target(
+        zone.id(id).rounded(theme::RADIUS_CONTROL),
+        |_: &GroupDrag| true,
+        |_| kit::drag::Mark::Into,
+        cx.listener(|root: &mut SplatRoot, drag: &GroupDrag, _, cx| {
+            if let Some(run) = root.app.encounters.run_mut() {
+                run.add_group_from_panel(drag.id);
+            }
+            cx.notify();
+        }),
+    )
 }
 
 /// One encounter group in Arrivals (`group_row`): its name, which drags to the initiative list,
@@ -2053,10 +2038,10 @@ fn group_row(
     let described = heading_fit.described.clone();
     let hover = heading_fit.hover.clone();
     let changed = view::changed_mark(group).is_some();
-    let drag = GroupDrag {
-        id,
-        name: name.clone().into(),
-    };
+    let drag = (
+        GroupDrag { id },
+        kit::drag::Ghost::new(icons::ADD, name.clone()),
+    );
     // A group whose Add waits does not drag and shows no grab: its hover and name say why.
     let hover = match &blocked {
         Some(reason) => format!("{hover}\nCannot join now: {reason}"),
@@ -2090,11 +2075,8 @@ fn group_row(
                 .truncate()
                 .child(name.clone()),
             format!("Arrivals title of {name}"),
-        ))
-        .when(blocked.is_none(), |grip| {
-            grip.cursor_grab()
-                .on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone()))
-        });
+        ));
+    let grip = kit::drag::source(grip, blocked.is_none().then_some(drag));
     // The handle's one name: its accessible name in the build, and the name tests find it by.
     let changed_words = if changed { ". Changed." } else { "" };
     let grip_name = match &blocked {

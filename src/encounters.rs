@@ -3327,6 +3327,9 @@ pub enum KeptResult {
     /// `Rules and runs draft discarded.` with its Undo (`discarded_options`): only Rules and runs
     /// shows it (`run_settings`).
     OptionsDiscarded,
+    /// `Made <note> and put it in play.` with its Undo (`made_rule`): only Rules and runs shows
+    /// it. It ends at its Undo, at the next note it makes and at another campaign.
+    HouseRuleMade,
 }
 
 /// An encounter Duplicate wrote: its path, the exact bytes (its Undo removes the file only
@@ -3712,6 +3715,9 @@ pub struct Encounters {
     /// The Rules and runs draft that Discard set aside; its result is in `kept`
     /// (`KeptResult::OptionsDiscarded`), which issued its order at the discard.
     discarded_options: Option<crate::encounter_settings::Options>,
+    /// The house rule note `Make a house rule note` made, for its Undo
+    /// (`KeptResult::HouseRuleMade`).
+    made_rule: Option<crate::encounter_settings::MadeRule>,
     /// Rules and runs' `Saved` (round 31 SD7, save-result-lifetime): the campaign and the
     /// settings that its last Save wrote (Save run settings, a repair of an unread choice, or
     /// one of the folder move's two choices). Its save row says `Saved` while the form and the
@@ -3797,7 +3803,7 @@ pub struct Encounters {
     removals: design::Results<KeptOwner, KeptMark>,
     /// The store's revision, the held data of each other kind and the campaign at the last end
     /// of `kept` (`kept_results`): a frame where none changed ends nothing and visits no entry.
-    kept_seen: Option<(design::memo::Revision, [bool; 6], std::path::PathBuf)>,
+    kept_seen: Option<(design::memo::Revision, [bool; 7], std::path::PathBuf)>,
     /// Each kept result's owner and order, recorded when its action is done (`stamp_kept`); the
     /// footers show them newest first. The store itself lives as long as the page; a result
     /// leaves it when its data goes (`kept_results`): a full reload (`reload`) keeps the store
@@ -5165,6 +5171,7 @@ impl Encounters {
             self.discarded = None;
             self.discarded_group = None;
             self.discarded_options = None;
+            self.made_rule = None;
             self.options_saved = None;
         }
         // Its path can be out of date after this, so undo could put it where nothing lists it.
@@ -6020,6 +6027,7 @@ impl Encounters {
                 self.discarded_options.is_some(),
                 false,
             ),
+            (KeptResult::HouseRuleMade, self.made_rule.is_some(), false),
         ];
         let Some(root) = self.active.as_ref().map(|active| active.path.clone()) else {
             return Vec::new();
@@ -6158,6 +6166,7 @@ impl Encounters {
             )
             .into(),
             KeptResult::OptionsDiscarded => options_discarded(),
+            KeptResult::HouseRuleMade => self.made_rule_outcome(),
         }
     }
 
@@ -6663,6 +6672,22 @@ impl Encounters {
     fn undo_kept(&mut self, kind: KeptResult, campaign: Option<(&Campaign, &[Module])>) -> bool {
         match kind {
             KeptResult::Saved => false,
+            KeptResult::HouseRuleMade => {
+                let (Some(made), Some((active, _))) = (&self.made_rule, campaign) else {
+                    return false;
+                };
+                match crate::encounter_settings::undo_made_rule(made) {
+                    Ok(()) => {
+                        self.made_rule = None;
+                        self.reload(active.clone());
+                        true
+                    }
+                    Err(error) => {
+                        self.error = Some(error);
+                        false
+                    }
+                }
+            }
             KeptResult::OptionsDiscarded => {
                 match (self.discarded_options.take(), self.snapshot.as_mut()) {
                     (Some(options), Some(snapshot)) => {
@@ -7209,6 +7234,18 @@ impl Encounters {
         {
             messages.kept(shown.outcome(frame, |_| options_discarded()));
         }
+        // The made note's result is the same store's (`KeptResult::HouseRuleMade`): it shows
+        // until its Undo, the next made note or another campaign.
+        let made = KeptOwner {
+            root: active.path.clone(),
+            kind: KeptResult::HouseRuleMade,
+        };
+        if self.made_rule.is_none() {
+            self.kept.owner_changed(&made);
+        }
+        if let Some(shown) = self.kept.get(&made) {
+            messages.kept(shown.outcome(frame, |_| self.made_rule_outcome()));
+        }
         // Each unread choice's warning names its line; the file's path and links follow
         // the last one.
         let rule_words: Vec<String> = snapshot
@@ -7375,6 +7412,31 @@ fn rule_choices(snapshot: &Snapshot, campaign: Uuid) -> Vec<(String, String)> {
 }
 
 /// `Rules and runs draft discarded.` with `Undo discard of Rules and runs`.
+impl Encounters {
+    /// `Made <note> and put it in play.`, with the note's file and its Undo.
+    fn made_rule_outcome(&self) -> design::outcome::KeptOutcome<FooterPress> {
+        use design::outcome::{FileLine, KeptOutcome, Notice, UndoStep, Verb};
+        let name = self
+            .made_rule
+            .as_ref()
+            .map_or_else(String::new, |made| made.entry.name.clone());
+        let mut notice = Notice::new(crate::sentence!("Made {} and put it in play.", name));
+        if let (Some(made), Some(active)) = (&self.made_rule, &self.active) {
+            notice = notice.file(FileLine::new(&active.path, made.file_name()).edit().show());
+        }
+        KeptOutcome::Notice(
+            notice,
+            UndoStep::of(Verb::Add, "house rule note").pressed_as(FooterPress::Undo),
+        )
+    }
+
+    /// `Make a house rule note` made `made`: it is now Rules and runs' newest result.
+    pub(crate) fn house_rule_made(&mut self, made: crate::encounter_settings::MadeRule) {
+        self.made_rule = Some(made);
+        self.stamp_kept(KeptResult::HouseRuleMade);
+    }
+}
+
 fn options_discarded() -> design::outcome::KeptOutcome<FooterPress> {
     design::outcome::KeptOutcome::Notice(
         design::outcome::Notice::new(crate::sentence!("Rules and runs draft discarded.")),
