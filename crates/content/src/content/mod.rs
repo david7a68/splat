@@ -52,6 +52,7 @@ mod fields;
 pub use fields::{ConversionHeading, Fields};
 pub mod formats;
 pub mod layout;
+pub mod links;
 pub mod list_formats;
 pub mod loot;
 mod markdown;
@@ -316,11 +317,64 @@ fn front(text: &str) -> Result<Front<'_>, String> {
     Ok(Front { text, fields, end })
 }
 
-/// The ID in a note's properties, as `Entry::parse` reads it. A note that does not load can
-/// still have one. Words below the properties never count.
-pub fn note_id(text: &str) -> Option<Uuid> {
-    let fields = front(text).ok()?.fields;
-    Uuid::parse_str(string(&fields, "splat_id").ok()?).ok()
+/// The id a file names in its properties (`file_id`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileId {
+    /// The properties read whole and name this id.
+    Id(Uuid),
+    /// The file has no properties, or they name no `splat_id`.
+    NoId,
+    /// The properties do not read whole. The id their `splat_id` line names, when it names one:
+    /// another broken property does not hide it.
+    Unreadable(Option<Uuid>),
+}
+
+impl FileId {
+    /// The id the file names, also when another property is broken: whose file it is.
+    pub fn named(self) -> Option<Uuid> {
+        match self {
+            Self::Id(id) | Self::Unreadable(Some(id)) => Some(id),
+            Self::NoId | Self::Unreadable(None) => None,
+        }
+    }
+
+    /// The id, only when the properties read whole. A write that replaces a note's bytes asks
+    /// this: bytes whose id cannot be read give no write.
+    pub fn whole(self) -> Option<Uuid> {
+        match self {
+            Self::Id(id) => Some(id),
+            Self::NoId | Self::Unreadable(_) => None,
+        }
+    }
+}
+
+/// The one reader of "the id this file names", for a note that loads and for one that does
+/// not: its properties as `Entry::parse` reads them, else line by line. The id may have hyphens
+/// or none, in any case. Words below the properties never count: no caller searches a file's
+/// text for an id's words.
+pub fn file_id(text: &str) -> FileId {
+    let id = |raw: &str| Uuid::parse_str(raw.trim()).ok().filter(|id| !id.is_nil());
+    if let Ok(front) = front(text) {
+        return match field(&front.fields, "splat_id") {
+            None => FileId::NoId,
+            Some(value) => value
+                .as_str()
+                .and_then(id)
+                .map_or(FileId::Unreadable(None), FileId::Id),
+        };
+    }
+    let mut lines = text.trim_start_matches('\u{feff}').lines();
+    if lines.next().map(str::trim) != Some("---") {
+        return FileId::NoId;
+    }
+    let named = lines
+        .take_while(|line| line.trim() != "---")
+        .find_map(|line| line.strip_prefix("splat_id:"))
+        .and_then(|raw| match serde_yaml_ng::from_str::<Value>(raw) {
+            Ok(Value::String(raw)) => id(&raw),
+            _ => None,
+        });
+    FileId::Unreadable(named)
 }
 
 /// A note that failed a check: why, and what Splat could still read of it (#973).
@@ -440,11 +494,10 @@ impl Entry {
     fn whole(&self) -> bool {
         self.flags.is_empty()
             && self.kind != "campaign"
-            && required_references(self).is_ok_and(|references| {
-                references
+            && matches!(required_references(self), Requirements::Known(references)
+                if references
                     .iter()
-                    .all(|reference| matches!(reference, Reference::Id(_)))
-            })
+                    .all(|reference| matches!(reference, Reference::Id(_))))
     }
     pub fn reference_metadata(&self) -> Option<&Mapping> {
         self.fields
@@ -775,12 +828,45 @@ fn references(value: &Value, out: &mut Vec<Reference>) -> Result<(), String> {
     Ok(())
 }
 
+/// What a note requires (`required_references`): the list, or unknown and why. Unknown is not
+/// nothing: such a note may require anything, so it stops each answer that needs all of a
+/// campaign's requirements, and the answer names its file. It has no `ok()`: a caller says
+/// what unknown means for its answer.
+#[derive(Clone, Debug, PartialEq)]
+#[must_use]
+pub enum Requirements {
+    Known(Vec<Reference>),
+    Unknown(String),
+}
+
+impl Requirements {
+    /// For a caller that stops on unknown with its reason, as an error.
+    pub fn or_stop(self) -> Result<Vec<Reference>, String> {
+        match self {
+            Self::Known(references) => Ok(references),
+            Self::Unknown(reason) => Err(reason),
+        }
+    }
+}
+
 /// Required content references, excluding provenance and optional selections.
-/// Engine contract names are not content entry references.
-pub fn required_references(entry: &Entry) -> Result<Vec<Reference>, String> {
-    let mut result = entry.fields.references()?;
-    result.extend(entry.inventory.iter().map(|row| row.item.clone()));
-    Ok(result)
+/// Engine contract names are not content entry references. The one answer for a valid note,
+/// a broken note whose fields were read, and a note whose `splat_requires` was not read.
+pub fn required_references(entry: &Entry) -> Requirements {
+    if let Some(flag) = entry
+        .flags
+        .iter()
+        .find(|flag| flag.kind == layout::FlagKind::Unread(layout::Field::Requires))
+    {
+        return Requirements::Unknown(format!("{}: {}", entry.path, flag.message));
+    }
+    match entry.fields.references() {
+        Ok(mut result) => {
+            result.extend(entry.inventory.iter().map(|row| row.item.clone()));
+            Requirements::Known(result)
+        }
+        Err(reason) => Requirements::Unknown(reason),
+    }
 }
 
 fn field_references(fields: &Mapping) -> Result<Vec<Reference>, String> {
@@ -1453,6 +1539,16 @@ impl Folder {
             .filter(|error| !self.broken.contains_key(&error.path))
     }
 
+    /// The first file that may require any entry: one of which nothing is known (`unknown`),
+    /// or a note whose requirements cannot be read (`uses::UseTarget::Anything`). While one
+    /// stands, nothing may drop a choice that a note of the campaign could need.
+    pub fn may_require_anything(&self) -> Option<&str> {
+        self.unknown()
+            .map(|error| error.path.as_str())
+            .chain(self.users(&uses::UseTarget::Anything))
+            .next()
+    }
+
     /// The paths of the files that use `target` (`uses::of_file`): a note or a plain file.
     pub fn users(&self, target: &uses::UseTarget) -> impl Iterator<Item = &str> {
         self.users
@@ -1620,7 +1716,8 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
                         .get(&name)
                         .is_some_and(|&at| previous.texts[at].1 == kept)
                 });
-                links.push((!same).then(|| uses::of_file(text, None)));
+                let folder = name.rsplit_once('/').map_or("", |(folder, _)| folder);
+                links.push((!same).then(|| uses::of_file(text, folder, None)));
                 files.push((name, kept, note));
             }
         }
@@ -1683,12 +1780,14 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
         .map(|(at, (path, _, _))| (path.clone(), at))
         .collect();
     let catalogue = entries.clone();
+    let readable = formats::Readable::new(&catalogue);
     // A broken note is known only when it names what it requires by id (`Entry::whole`): it
     // needs no link resolved, so its reading costs nothing per readable note.
     for entry in &mut entries {
         let source = texts[by_path[&entry.path]].1.as_str().unwrap_or_default();
-        list_formats::resolve(entry, &catalogue, source);
+        list_formats::resolve(entry, &readable, source);
     }
+    drop(readable);
     drop(catalogue);
     let broken: std::collections::BTreeMap<String, Entry> = known
         .into_iter()
@@ -1705,14 +1804,17 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
     let file_uses: Vec<Arc<[uses::UseTarget]>> = texts
         .iter()
         .zip(links)
-        .map(|((path, _, _), links)| match links {
+        .map(|((path, _, splat), links)| match links {
             Some(mut links) => {
                 uses_read += 1;
                 if let Some(entry) = notes.get(path.as_str()) {
-                    let fields = uses::of_file("", Some(entry));
+                    let fields = uses::of_file("", "", Some(entry));
                     links.extend(fields);
                     links.sort_unstable();
                     links.dedup();
+                } else if *splat {
+                    // A Splat note of which nothing is known may require anything.
+                    links.push(uses::UseTarget::Anything);
                 }
                 Arc::from(links)
             }
