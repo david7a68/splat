@@ -141,6 +141,100 @@ fn small_size() -> gpui::Size<gpui::Pixels> {
     size(px(960.0), px(640.0))
 }
 
+/// A save of one note is followed in the index (#1168), and the page follows it too: the work
+/// on the page's own thread, from the save through the frames drawn after it lands, is the
+/// same at 20 notes and at 200. The World checks are made with the index on its own thread.
+#[test]
+fn a_saved_note_costs_the_page_the_same_at_any_size() {
+    let mut work = Vec::new();
+    for count in [20, 200] {
+        let mut shell = world(&format!("world-save-cost-{count}"), default_size());
+        let crates: Vec<Uuid> = (0..count)
+            .map(|at| {
+                flat_entry(
+                    &mut shell,
+                    &format!("Crates/Crate {at}.md"),
+                    &format!("Crate {at}"),
+                    "splat_type: cargo",
+                    "Salt, stacked high.\n",
+                )
+            })
+            .collect();
+        let first = crates[0];
+        reload(&mut shell, Some(first));
+        shell.update(move |root, _, _| root.app.world_page.press_note(first));
+        shell.settle();
+        let counts = || {
+            (
+                super::list::ROWS_MADE.with(std::cell::Cell::get),
+                crate::lookup::RANKED.with(std::cell::Cell::get),
+                crate::world::checks::PAGES_CHECKED.with(std::cell::Cell::get),
+            )
+        };
+        let before = counts();
+        shell.click("Edit Crate 0");
+        shell.click("Status");
+        shell.type_text("full");
+        shell.press("ctrl-s");
+        until(&mut shell, "the save lands in the index", move |root| {
+            root.app.lookup.index().is_some_and(|index| {
+                index.position(first).is_some_and(|at| {
+                    format!("{:?}", index.items[at].entry.fields).contains("full")
+                })
+            })
+        });
+        shell.update(|_, window, _| window.refresh());
+        shell.settle();
+        let after = counts();
+        work.push((after.0 - before.0, after.1 - before.1, after.2 - before.2));
+        if count == 200 {
+            tab_leaves_the_long_list(&mut shell);
+        }
+    }
+    assert_eq!(
+        work[0], work[1],
+        "the page's work after a save is the same at 20 notes and at 200: (rows made, notes \
+         ranked for the groups, pages checked) {work:?}"
+    );
+}
+
+/// The notes list is a key list (`kit::key_list`): the arrows walk its rows, and Tab leaves it.
+/// Its column makes only the rows in view, and Tab does not move it on to the rows out of
+/// view (`Keys::measured`), so Tab and Shift+Tab through its one stop and its fold
+/// heading leave the list where it is. A control with the keyboard is whole in the window; the
+/// list's own stop draws its active row, not a ring, so it shows as no control.
+fn tab_leaves_the_long_list(shell: &mut Shell) {
+    let first = crate::gui::kit::probe::names()
+        .into_iter()
+        .find(|name| name.starts_with("Crate 0 · "))
+        .expect("Crate 0's row");
+    let row = shell.bounds(&first).expect("the row");
+    let height = shell.size().height;
+    for key in ["tab", "shift-tab"] {
+        let mut heading = false;
+        for _ in 0..12 {
+            shell.press(key);
+            let Some((bounds, _)) = crate::gui::kit::probe::focused() else {
+                continue;
+            };
+            assert!(
+                bounds.top() >= px(0.0) && bounds.bottom() <= height,
+                "the control with the keyboard is in the window: {bounds:?}"
+            );
+            // The group's fold heading stands just above the first row.
+            heading |= bounds.bottom() <= row.top() + px(1.0)
+                && bounds.top() >= row.top() - px(40.0)
+                && bounds.left() < row.right();
+        }
+        assert!(heading, "{key} passed the list's heading");
+        assert_eq!(
+            shell.bounds(&first),
+            Some(row),
+            "{key} leaves the key list where it is"
+        );
+    }
+}
+
 /// The list, New's menu, an NPC's form and the note it makes (scenario `world`).
 #[test]
 fn world_list_and_new_npc() {
@@ -359,6 +453,58 @@ fn list_tools(mut shell: Shell, size: &str) {
         row_shown(&mut shell, "Old Mill"),
         "the chip's press ends it"
     );
+    // The same with keys only (#1167): Tab from the search reaches the filter button and Enter
+    // opens its menu, whose first fact takes the keyboard. Enter opens Type, Down reaches its first
+    // value and Space chooses it; Escape closes the fact, then the menu, and the keyboard is back on
+    // the button: Enter opens the menu again.
+    let menu = crate::gui::kit::FilterBar::menu_id(&"world-filter".into());
+    let menu_open = |shell: &mut Shell| {
+        shell.update(|_, window, cx| crate::gui::kit::menu::is_open(&menu, window, cx))
+    };
+    let types = |shell: &mut Shell| {
+        shell.read(|root| {
+            root.app
+                .world_page
+                .filter()
+                .chosen
+                .get(&splat::content::creature_filter::Facet::WorldType)
+                .map_or(0, std::collections::BTreeSet::len)
+        })
+    };
+    shell.click("Search the world");
+    shell.press("tab");
+    shell.press("enter");
+    assert!(menu_open(&mut shell), "Tab and Enter open the filter menu");
+    shell.press("enter");
+    shell.press("down");
+    shell.press("space");
+    assert_eq!(types(&mut shell), 1, "Enter, Down and Space choose a type");
+    shell.press("escape");
+    assert!(menu_open(&mut shell), "Escape closes the open fact first");
+    // The value with the keyboard went with its fact: the keyboard is on the fact's heading, so
+    // Enter opens Type again, and Down and Space take the type back.
+    shell.press("enter");
+    shell.press("down");
+    shell.press("space");
+    assert_eq!(
+        types(&mut shell),
+        0,
+        "after Escape the keyboard is on Type: Enter opens it again"
+    );
+    shell.press("escape");
+    assert!(menu_open(&mut shell), "Escape closes the open fact first");
+    shell.press("escape");
+    assert!(!menu_open(&mut shell), "then the menu");
+    shell.press("enter");
+    assert!(
+        menu_open(&mut shell),
+        "the keyboard went back to the filter button: Enter opens the menu again"
+    );
+    shell.press("escape");
+    shell.update(|root, _, cx| {
+        root.app.world_page.set_filter(Default::default());
+        cx.notify();
+    });
     // A search: each row's second line holds the words around the match in its text, read for
     // the rows drawn only, and once.
     let read = || crate::lookup::MATCH_LINES.with(std::cell::Cell::get);
@@ -500,6 +646,13 @@ fn world_places_change_and_undo() {
         "# Visitors\n\nRook Ambry guards [[Ashfall Keep]].\n",
     )
     .unwrap();
+    let vell = entry(
+        &mut shell,
+        "NPCs/Vell Orrin.md",
+        "Vell Orrin",
+        "npc",
+        "  in: '[[The Keep]]'\n",
+    );
     reload(&mut shell, Some(rook));
     shell.update_app(|app| app.world_page.press_note(rook));
     shell.capture("world-places__01-npc-place__1200x800");
@@ -529,11 +682,52 @@ fn world_places_change_and_undo() {
     );
     reload(&mut shell, None);
     shell.capture("world-places__02-npc-stat-block-changed__1200x800");
+    // An unrelated change of another note leaves Rook's Undo (#1160): each note keeps the
+    // result of its own last action, also when another note opens.
+    shell.update(|root, _, _| root.app.world_page.press_note(vell));
+    shell.settle();
+    assert!(
+        shell.bounds("Undo change to Stat block").is_none(),
+        "Rook's Undo shows on Rook only"
+    );
+    let vell_path = shell.campaign().path.join("NPCs/Vell Orrin.md");
+    shell.click("Change Stat block");
+    shell.type_text("Guard");
+    shell.click("Guard");
+    reload(&mut shell, None);
+    let vell_changed = std::fs::read(&vell_path).unwrap();
+    assert!(String::from_utf8_lossy(&vell_changed).contains("splat_stat_block:"));
+    shell.update(|root, _, _| root.app.world_page.press_note(rook));
+    shell.settle();
+    assert!(
+        shell.bounds("Guard").is_some(),
+        "Rook's stat block shows before the Undo"
+    );
+    // The app's own path brings the note back after the Undo: no reload by the test.
+    let before = shell.read(|root| root.app.lookup.index().map(|index| index.generation()));
     shell.click("Undo change to Stat block");
+    until(&mut shell, "the Undo's note loads again", |root| {
+        root.app.lookup.index().map(|index| index.generation()) != before
+    });
     assert_eq!(
         std::fs::read(&path).unwrap(),
         original,
         "Undo restores the bytes"
+    );
+    assert!(
+        shell.bounds("Guard").is_none(),
+        "Rook's stat block goes from the screen with its Undo"
+    );
+    assert_eq!(
+        std::fs::read(&vell_path).unwrap(),
+        vell_changed,
+        "the other note's change stays"
+    );
+    shell.update(|root, _, _| root.app.world_page.press_note(vell));
+    shell.settle();
+    assert!(
+        shell.bounds("Undo change to Stat block").is_some(),
+        "the other note keeps its own Undo"
     );
 }
 
@@ -1481,36 +1675,137 @@ fn world_broken_note_repair() {
     shell.capture("world-broken-note__10-broken-note-repaired__1200x800");
 }
 
-/// Escape closes an open picker, and the page keeps the note.
+/// A value's picker is a search (`kit::Picker`): Change opens it with the keyboard in its
+/// search; `Clear value` is its first row and `Create location “words”` its second; two notes of
+/// one name are two rows, told apart by their folders, and Down, Enter picks the second by its
+/// id. Escape closes the picker, gives the keyboard to the row's Change, and the page keeps
+/// the note.
 #[test]
 fn world_escape_closes_a_picker() {
     let mut shell = world("world-escape", default_size());
-    let rook = entry(&mut shell, "NPCs/Rook.md", "Rook", "npc", "");
+    entry(
+        &mut shell,
+        "Locations/Old Yard.md",
+        "Old Yard",
+        "location",
+        "",
+    );
+    let rook = flat_entry(
+        &mut shell,
+        "NPCs/Rook.md",
+        "Rook",
+        "splat_type: npc\nsplat_in: '[[Old Yard]]'",
+        "Keeps the yard.\n",
+    );
+    let north = entry(
+        &mut shell,
+        "Locations/North/Gate House.md",
+        "Gate House",
+        "location",
+        "",
+    );
+    let south = entry(
+        &mut shell,
+        "Locations/South/Gate House.md",
+        "Gate House",
+        "location",
+        "",
+    );
     reload(&mut shell, Some(rook));
     shell.update_app(|app| app.world_page.press_note(rook));
-    shell.click("Change Stat block");
+    shell.click("Change Place");
     assert!(shell.read_app(|app| app.world_page.reader.picker_view().is_some()));
-    // #1013 item 9: the picker's own actions are one line of quiet actions.
-    one_line_of_actions(&mut shell, "Clear value", "Cancel");
+    shell.type_text("gate house");
+    let rows = [
+        ("Gate House · Locations/North", north),
+        ("Gate House · Locations/South", south),
+    ]
+    .map(|(name, id)| (shell.bounds(name).map(|at| at.origin.y), id));
+    assert!(
+        rows.iter().all(|(at, _)| at.is_some())
+            && shell.bounds("Clear value").is_some()
+            && shell.bounds("Create location “gate house”").is_some(),
+        "two places of one name are two rows, after Clear value and Create: {rows:?}"
+    );
     shell.capture("world-escape__01-picker-open__1200x800");
+    let second = rows
+        .iter()
+        .max_by(|a, b| a.0.partial_cmp(&b.0).unwrap())
+        .map(|(_, id)| *id)
+        .unwrap();
+    shell.press("down");
+    shell.press("enter");
+    let path = shell.campaign().path.join("NPCs/Rook.md");
+    let saved = std::fs::read_to_string(&path).unwrap();
+    let file = if second == south { "South" } else { "North" };
+    assert!(
+        saved.contains(&format!("[[Locations/{file}/Gate House|Gate House]]")),
+        "Rook's place is the second Gate House, by its file: {saved}"
+    );
+    reload(&mut shell, None);
+    shell.click("Change Stat block");
+    assert!(
+        shell.bounds("Find a stat block").is_some(),
+        "its search is open"
+    );
     shell.press("escape");
     assert!(shell.read_app(|app| app.world_page.reader.picker_view().is_none()));
-    assert_eq!(shell.read_app(|app| app.world_page.selected()), Some(rook));
-}
-
-/// `first` and `second` are one line of quiet actions (`kit::button::line`, #1013 item 9): the
-/// second stands `S` after the first's frame, or starts its line where the first does.
-fn one_line_of_actions(shell: &mut Shell, first: &str, second: &str) {
-    let one = shell.expect_bounds(first, first);
-    let two = shell.expect_bounds(second, second);
     assert!(
-        if two.top() > one.bottom() {
-            two.left() == one.left()
-        } else {
-            two.left() == one.right() + crate::gui::theme::S
-        },
-        "{first} and {second} are one line of actions: {one:?} {two:?}"
+        shell.bounds("Find a stat block").is_none(),
+        "and its search"
     );
+    assert_eq!(shell.read_app(|app| app.world_page.selected()), Some(rook));
+    // The keyboard is on the row's Change, which opened it: Enter opens it again.
+    shell.press("enter");
+    assert!(
+        shell.bounds("Find a stat block").is_some(),
+        "Escape gave the keyboard to Change Stat block"
+    );
+    shell.press("escape");
+    // Stat block ranks as Lookup does (`Typed::creature`): the exact name first, so `wolf` and
+    // Enter choose Wolf, not Dire Wolf, and a typo still finds a wolf.
+    let rook_path = shell.campaign().path.join("NPCs/Rook.md");
+    for typed in ["wolf", "wolff"] {
+        shell.click("Change Stat block");
+        shell.type_text(typed);
+        shell.press("enter");
+        let saved = std::fs::read_to_string(&rook_path).unwrap();
+        let line = saved
+            .lines()
+            .find(|line| line.contains("creature"))
+            .unwrap_or_default()
+            .to_owned();
+        // As typed, the exact name; with a typo, a wolf (`the_creature_picker_puts_a_typo_last`).
+        let chosen = if typed == "wolf" {
+            line.to_lowercase().ends_with("/wolf") || line.contains("|Wolf]]")
+        } else {
+            line.to_lowercase().contains("wolf")
+        };
+        assert!(chosen, "{typed} + Enter chooses a Wolf: {line}");
+        reload(&mut shell, Some(rook));
+    }
+    // The picker at the smallest window: its layer stays clear of the window's edge.
+    let mut shell = world("world-escape", size(px(960.0), px(1080.0)));
+    entry(
+        &mut shell,
+        "Locations/Old Yard.md",
+        "Old Yard",
+        "location",
+        "",
+    );
+    let rook = flat_entry(
+        &mut shell,
+        "NPCs/Rook.md",
+        "Rook",
+        "splat_type: npc\nsplat_in: '[[Old Yard]]'",
+        "Keeps the yard.\n",
+    );
+    reload(&mut shell, Some(rook));
+    shell.update(|root, _, _| root.app.world_page.press_note(rook));
+    shell.click("Change Place");
+    shell.type_text("old");
+    assert!(shell.bounds("Create location “old”").is_some());
+    shell.capture("world-escape__02-picker-open__960x1080");
 }
 
 /// A file renamed outside Splat: the note offers both renames; `Rename the note` writes the
@@ -1534,6 +1829,39 @@ fn world_note_renamed_takes_the_file_name() {
     shell.update_app(|app| app.world_page.press_note(rook));
     assert!(shell.has_target("Rename the file to Rook Ambry.md"));
     shell.capture("world-note-renamed__01-renamed-npc-keeps-old-name-in-world__1200x800");
+    // The press checks the files away from the frame first: the row says so, and the DM goes on
+    // working. The note changes outside before the writes: the rename refuses and says why, and
+    // the files check that follows lets the next press read the change.
+    shell.update(|root, _, _| root.app.world_page.reader.hold_rename = true);
+    shell.click("Rename the file to Rook Ambry.md");
+    assert!(
+        shell.bounds("Checking the files…").is_some(),
+        "the row says the check runs"
+    );
+    shell.capture("world-note-renamed__01a-checking-the-files__1200x800");
+    let harbor_id = note_id(&mut shell, "Harbor");
+    shell.update(|root, _, _| root.app.world_page.press_note(harbor_id));
+    assert!(shell.bounds("Checking the files…").is_none());
+    shell.update(|root, _, _| root.app.world_page.press_note(rook));
+    assert!(
+        shell.bounds("Checking the files…").is_some(),
+        "the check is the note's"
+    );
+    let vale = root_path.join("NPCs/Rook Vale.md");
+    let outside = format!(
+        "{}An outside edit.\n",
+        std::fs::read_to_string(&vale).unwrap()
+    );
+    std::fs::write(&vale, &outside).unwrap();
+    shell.update(|root, _, _| root.app.world_page.reader.hold_rename = false);
+    assert!(
+        shell
+            .bounds("NPCs/Rook Vale.md changed on disk. Nothing was renamed.")
+            .is_some(),
+        "the refusal and its reason"
+    );
+    assert!(vale.exists() && !root_path.join("NPCs/Rook Ambry.md").exists());
+    shell.capture("world-note-renamed__01b-rename-refused__1200x800");
     // `Rename the file` takes the links that named the file with it, and its Undo brings both
     // back. The unrelated note keeps its bytes.
     let harbor = || std::fs::read_to_string(root_path.join("Harbor.md")).unwrap();
@@ -1596,6 +1924,54 @@ fn world_note_duplicated_offers_each_repair() {
     shell.type_text("Rook Ambry");
     shell.settle();
     shell.capture("world-note-duplicated__04-duplicate-world-files-in-lookup__1200x800");
+    // Each result's Copy link (Shift+F10, Enter) names its own file: the two files hold one
+    // id, and each is its own result.
+    let count = shell.read(|root| root.app.lookup.result_count());
+    let mut checked = 0;
+    for _ in 0..count {
+        let at = shell
+            .update(|root, _, _| root.pages.lookup.result_keys.active(count))
+            .expect("the active result");
+        shell.update(|_, _, cx| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(String::new()));
+        });
+        shell.press("shift-f10");
+        shell.press("enter");
+        let link = shell
+            .update(|_, _, cx| cx.read_from_clipboard().and_then(|item| item.text()))
+            .unwrap_or_default();
+        let target = link
+            .trim_start_matches("[[")
+            .trim_end_matches("]]")
+            .split('|')
+            .next()
+            .unwrap_or_default()
+            .to_owned();
+        let (row, resolved) = shell.read(move |root| {
+            let lookup = &root.app.lookup;
+            let index = lookup.index().expect("the index");
+            let position: usize = lookup
+                .result_id(at)
+                .and_then(|id| id.strip_prefix("Entry(")?.strip_suffix(')')?.parse().ok())
+                .expect("an entry");
+            let row = index.items[position].entry.path.clone();
+            let resolved = match index.resolve_link(&target, None) {
+                crate::world::Go::Item(at, _) => Some(index.items[at].entry.path.clone()),
+                _ => None,
+            };
+            (row, resolved)
+        });
+        if row.contains("Rook Ambry") {
+            assert_eq!(
+                resolved.as_deref(),
+                Some(row.as_str()),
+                "the link copied from {row}'s result names its file: {link:?}"
+            );
+            checked += 1;
+        }
+        shell.press("down");
+    }
+    assert_eq!(checked, 2, "both files are results");
     shell.press("escape");
     shell.update_app(|app| app.lookup.close());
     shell.click("Make Rook Ambry copy.md a separate note");
@@ -1787,6 +2163,20 @@ fn world_at_960() {
     );
     shell.update(|root, _, _| root.app.world_page.press_note(rook));
     shell.capture("world-places__01-npc-place__960x640");
+    // A middle click on a kit link to an object opens it beside, in Lookup (`kit::Link`), and
+    // the open note stays.
+    let at = shell.scroll_into_view("Ashfall Keep");
+    shell.button_at(at, gpui::MouseButton::Middle, gpui::Modifiers::default());
+    let beside = shell.read(move |root| {
+        let index = root.app.lookup.index().expect("the notes");
+        let at = index.position(keep).expect("the place");
+        matches!(root.app.lookup.showing(), crate::lookup::panel_view::Showing::Entry(shown) if shown == at)
+    });
+    assert!(
+        beside,
+        "a middle click on the place link opens it in Lookup"
+    );
+    assert_eq!(selected(&mut shell), Some(rook), "and Rook stays open");
     shell.click("Edit Rook Ambry");
     shell.capture("world-edit-round-trip__04-world-edit-without-run__960x640");
     shell.press("escape");
@@ -2059,6 +2449,270 @@ fn plain_note_properties(shell: &mut Shell) {
     shell.capture("world-entry-links__04-plain-note-properties-unread__1200x800");
 }
 
+/// A plain note read in World and in Lookup, as Obsidian shows it (invented words). A folded
+/// callout opens and closes by its fold control: by the mouse, and by Tab to it and Enter or
+/// Space. A find opens it while the words it shows match (not a comment's, and across a bold
+/// mark), and closes it again with the bar. A callout inside a closed one keeps the DM's state.
+/// The note's embeds draw the embedded words under `From` and a link to the note; an embed of
+/// the note itself, of no note, of a name two notes share and of a heading inside a comment
+/// each says why it shows nothing. A link in an embed goes where the embedded note says. The
+/// state is that reader's: Lookup's reader of the note starts as written. In a long note, the
+/// find counts and visits an embed's match in its place, drawn or not, and Tab brings a far
+/// fold control into view. Nothing is written to the note. Captures at 960 × 1080.
+#[test]
+fn plain_note_folds_and_embeds() {
+    let mut shell = world("world-entry-links", size(px(960.0), px(1080.0)));
+    let shell = &mut shell;
+    for (path, words) in [
+        (
+            "Ferry Landing.md",
+            "# Ferry Landing\n\nAn iron gate on the north road.\n",
+        ),
+        (
+            "Gatehouse.md",
+            "# Gatehouse\n\nThe gatehouse is shut.\n\n## Gate\n\nThe gatehouse gate.\n\n\
+             ## Guards\n\nTwo guards stand watch at night. See [[#Gate|the gate]].\n",
+        ),
+        (
+            "Riddle.md",
+            "# Riddle\n\n%%\n## Answer\n\nThe answer is fog.\n%%\n",
+        ),
+        ("Places/Twin.md", "# Twin\n\nThe near twin.\n"),
+        ("NPCs/Twin.md", "# Twin\n\nThe far twin.\n"),
+        (
+            "Vault.md",
+            "# Vault\n\n> [!secret]- The vault code\n> Seven, four, nine.\n> The culprit is Ada. \
+             %%needle%%\n\n> [!note]- Outer\n> A **brass** lamp.\n>\n> > [!tip]+ Inner\n> > Inner words.\n\n\
+             ![[Ferry Landing]]\n\n![[Gatehouse#Guards]]\n\n![[Riddle#Answer]]\n\n![[Vault]]\n\n\
+             ![[Nowhere]]\n\n![[Twin]]\n\n## Gate\n\nThe vault gate.\n",
+        ),
+        (
+            "Long Vault.md",
+            &format!(
+                "# Long Vault\n\n{}![[Gatehouse#Guards]]\n\n{}The vault watch.\n\n\
+                 > [!secret]- Far code\n> Far words.\n",
+                (1..=100)
+                    .map(|n| format!("Quiet line {n}.\n\n"))
+                    .collect::<String>(),
+                (101..=200)
+                    .map(|n| format!("Quiet line {n}.\n\n"))
+                    .collect::<String>(),
+            ),
+        ),
+    ] {
+        let file = shell.campaign().path.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, words).unwrap();
+    }
+    let vault = crate::world::note_id("Vault.md");
+    reload(shell, Some(vault));
+    let file = shell.campaign().path.join("Vault.md");
+    let written = std::fs::read_to_string(&file).unwrap();
+    shell.update(move |root, _, _| root.app.world_page.press_note(vault));
+    shell.settle();
+    let drawn =
+        |shell: &mut Shell, words: &str| shell.texts().iter().any(|(text, _)| text.contains(words));
+    let fold = "Callout: Secret \u{b7} The vault code";
+    let code = "Seven, four, nine.";
+    let mut loud = Vec::new();
+    for host in ["World", "Lookup"] {
+        if host == "Lookup" {
+            shell.click("Timeline");
+            look_up(shell, "Vault");
+        }
+        assert!(
+            !drawn(shell, code),
+            "{host}: a folded callout shows its title only"
+        );
+        for (words, why) in [
+            ("An iron gate on the north road.", "the whole note"),
+            ("Two guards stand watch at night.", "the note's heading"),
+            ("This note embeds itself (Vault)", "the note itself"),
+            ("No note is named Nowhere", "no note"),
+            ("2 notes are named Twin", "two notes"),
+            ("Riddle has no heading", "a heading inside a comment"),
+        ] {
+            assert!(
+                drawn(shell, words),
+                "{host}: the embed of {why}: {words}: {:?}",
+                shell.texts()
+            );
+        }
+        for (words, why) in [
+            ("The gatehouse is shut.", "words above the heading"),
+            ("The answer is fog.", "a comment's words"),
+        ] {
+            assert!(!drawn(shell, words), "{host}: an embed leaves out {why}");
+        }
+        loud.extend(crate::gui::pages::reader::entry::quiet_frame(shell, host).err());
+        shell.click(fold);
+        assert!(
+            drawn(shell, code) && shell.bounds(&format!("{fold} (open)")).is_some(),
+            "{host}: the fold control opens the callout"
+        );
+        if host == "World" {
+            shell.capture("world-plain-note__01-callout-open-and-embeds__960x1080");
+        }
+        shell.click(fold);
+        assert!(!drawn(shell, code), "{host}: and closes it");
+        // Tab reaches the fold control (from the stop before it); Enter opens the callout,
+        // Space closes it.
+        let focused = format!("{}{fold}", crate::gui::kit::markdown::FOCUSED);
+        shell.press("shift-tab");
+        assert!(
+            shell.bounds(&focused).is_none(),
+            "{host}: the keyboard left it"
+        );
+        let mut reached = false;
+        for _ in 0..40 {
+            shell.press("tab");
+            if shell.bounds(&focused).is_some() {
+                reached = true;
+                break;
+            }
+        }
+        assert!(reached, "{host}: Tab reaches the fold control");
+        shell.press("enter");
+        assert!(drawn(shell, code), "{host}: Enter opens the callout");
+        shell.press("space");
+        assert!(!drawn(shell, code), "{host}: Space closes it");
+        // A find's words that match only inside the closed callout open it, and are counted;
+        // the bar's Escape closes it again.
+        shell.press("ctrl-f");
+        shell.type_text("four, nine");
+        assert!(
+            drawn(shell, code) && drawn(shell, "1 of 1"),
+            "{host}: the find opens the callout it matches in: {:?}",
+            shell.texts()
+        );
+        shell.press("escape");
+        assert!(
+            !drawn(shell, code),
+            "{host}: the callout closes with the bar"
+        );
+        // A find matches the words a reader shows: a comment's words open nothing, and words
+        // across a bold mark open the callout they are in.
+        let lamp = "A brass lamp.";
+        shell.press("ctrl-f");
+        shell.type_text("needle");
+        assert!(
+            drawn(shell, "No matches") && !drawn(shell, code),
+            "{host}: a comment's words open no callout: {:?}",
+            shell.texts()
+        );
+        shell.press("ctrl-f");
+        shell.type_text("brass lamp");
+        assert!(
+            drawn(shell, lamp) && drawn(shell, "1 of 1"),
+            "{host}: the find opens the callout its shown words match in: {:?}",
+            shell.texts()
+        );
+        shell.press("escape");
+        assert!(!drawn(shell, lamp), "{host}: and it closes with the bar");
+        // The DM closes a callout inside a closed one: it stays closed while its outer one
+        // closes and opens again.
+        let (outer, inner) = ("Callout: Note \u{b7} Outer", "Callout: Tip \u{b7} Inner");
+        shell.click(outer);
+        assert!(
+            drawn(shell, "Inner words."),
+            "{host}: the inner callout is open as written"
+        );
+        shell.click(inner);
+        assert!(!drawn(shell, "Inner words."), "{host}: the DM closes it");
+        shell.click(outer);
+        shell.click(outer);
+        assert!(
+            drawn(shell, lamp) && !drawn(shell, "Inner words."),
+            "{host}: the inner callout stays closed"
+        );
+        shell.click(outer);
+        // World's reader leaves it open: Lookup's reader of the note starts as written.
+        if host == "World" {
+            shell.click(fold);
+            assert!(drawn(shell, code), "World: open again");
+            // A link in an embed goes where the embedded note says: Gatehouse's own gate, not
+            // the Vault's.
+            shell.click("the gate");
+            shell.settle();
+            assert_eq!(
+                shell.read(|root| root.app.world_page.selected()),
+                Some(crate::world::note_id("Gatehouse.md")),
+                "World: the embed's link opens the embedded note's heading"
+            );
+        }
+    }
+    // The embed's `From` link opens the embedded note.
+    shell.click("Ferry Landing");
+    shell.settle();
+    assert_eq!(
+        shell.lookup_entry_name().as_deref(),
+        Some("Ferry Landing"),
+        "the From link opens the embedded note"
+    );
+    shell.update(|root, _, _| {
+        root.app.lookup.clear_search();
+        root.app.lookup.open = false;
+    });
+    look_up(shell, "Vault");
+    shell.click("the gate");
+    shell.settle();
+    assert_eq!(
+        shell.lookup_entry_name().as_deref(),
+        Some("Gatehouse"),
+        "Lookup: the embed's link opens the embedded note's heading"
+    );
+    // Lookup shows a note with none of the long note's words.
+    shell.update(|root, _, _| {
+        root.app.lookup.clear_search();
+        root.app.lookup.open = false;
+    });
+    look_up(shell, "Ferry Landing");
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        written,
+        "a fold and a find write nothing"
+    );
+    // A long note in World: Tab brings a fold control far down into view; the find counts
+    // and visits the match in an embed in its place, while the embed is not drawn.
+    shell.click("World");
+    let long = crate::world::note_id("Long Vault.md");
+    shell.update(move |root, _, _| root.app.world_page.press_note(long));
+    shell.settle();
+    let far = format!(
+        "{}Callout: Secret \u{b7} Far code",
+        crate::gui::kit::markdown::FOCUSED
+    );
+    let mut reached = None;
+    for _ in 0..40 {
+        shell.press("tab");
+        if let Some(bounds) = shell.bounds(&far) {
+            reached = Some(bounds);
+            break;
+        }
+    }
+    let reached = reached.expect("Tab reaches the far fold control");
+    assert!(
+        reached.top() >= px(0.0) && reached.bottom() <= px(1080.0),
+        "Tab brings the far fold control into view: {reached:?}"
+    );
+    let (guards, watch) = ("Two guards stand watch at night.", "The vault watch.");
+    shell.press("ctrl-f");
+    shell.type_text("watch");
+    assert!(
+        drawn(shell, "1 of 2") && drawn(shell, guards) && !drawn(shell, watch),
+        "the first match is the embed's, counted while it was not drawn: {:?}",
+        shell.texts()
+    );
+    shell.press("enter");
+    assert!(
+        drawn(shell, "2 of 2") && drawn(shell, watch) && !drawn(shell, guards),
+        "Next goes on to the words below the embed: {:?}",
+        shell.texts()
+    );
+    shell.press("escape");
+    assert_eq!(loud, Vec::<String>::new(), "each host's quiet frame");
+}
+
 /// One placement for all of a plain note's sections (issue 1003): World and Lookup draw the
 /// note as one document with its headings in it, so a note of many short linked sections builds
 /// the rows near the view, as many at 180 sections as at 60, and a quiet frame makes no text.
@@ -2298,7 +2952,8 @@ fn headings_the_reader_draws_anywhere() {
             "## The **old** mill\n\nThe wheel.",
             "The old mill",
         ),
-        // A block id is a landing too (`[[Block Note#^ford-1]]`).
+        // A block id is a landing too (`[[Block Note#^ford-1]]`), and never a heading: the note
+        // also opens with a heading `Ford-1`, which the link does not take.
         ("Block Note", "The ford is deep. ^ford-1", "^ford-1"),
         // A relative Markdown link to a note and its heading opens it there: the path is read
         // from the linking note's folder (`NPCs`), and of two notes with one file name the one
@@ -2328,9 +2983,13 @@ fn headings_the_reader_draws_anywhere() {
     .unwrap();
     let mut links = String::from("\n# Linker\n\n");
     for (name, heading, words) in cases {
+        let top = match name {
+            "Block Note" => "## Ford-1\n\nThe bank.\n\n",
+            _ => "",
+        };
         std::fs::write(
             shell.campaign().path.join(file_of(name)),
-            format!("# {name}\n\n{filler}{heading}\n\n{filler}"),
+            format!("# {name}\n\n{top}{filler}{heading}\n\n{filler}"),
         )
         .unwrap();
         match name {
@@ -3604,6 +4263,106 @@ fn world_part_of_safety() {
     assert!(shell.has_target("Edit in Obsidian"));
     shell.capture("world-part-of-safety__07-unread-groups-edit-repair-link__1200x800");
     shell.click("Cancel");
+
+    // Create faction makes the note, then sets Part of to it by its link, worked out before the
+    // file is made: a folder whose name a link cannot hold (`#`) is refused and nothing is made,
+    // so Rook never joins `District` by a cut link. The bare name links when no other note has it.
+    let mut shell = world("world-part-of-safety", default_size());
+    flat_entry(&mut shell, "District.md", "District", "", "A note.\n");
+    flat_entry(
+        &mut shell,
+        "District #2/Old Guard.md",
+        "Old Guard",
+        "splat_type: faction",
+        "A faction.\n",
+    );
+    let rook = flat_entry(
+        &mut shell,
+        "NPCs/Rook.md",
+        "Rook",
+        "splat_type: npc\nsplat_part_of:\n- '[[Old Guard]]'",
+        "Keeps the yard.\n",
+    );
+    reload(&mut shell, Some(rook));
+    let base = shell.campaign().path;
+    let rook_path = base.join("NPCs/Rook.md");
+    let rook_before = std::fs::read_to_string(&rook_path).unwrap();
+    let made = |name: &str| base.join(format!("District #2/{name}.md"));
+    shell.update(move |root, _, _| root.app.world_page.press_note(rook));
+    shell.click("Change Part of");
+    shell.type_text("District");
+    shell.click("Create faction “District”");
+    assert!(
+        !made("District").exists(),
+        "a cut link is refused before the file"
+    );
+    assert_eq!(std::fs::read_to_string(&rook_path).unwrap(), rook_before);
+    assert!(
+        crate::gui::kit::probe::names()
+            .iter()
+            .any(|name| name.contains("A link cannot name District #2/District.md")),
+        "the refusal says why: {:?}",
+        crate::gui::kit::probe::names()
+    );
+    shell.click("Change Part of");
+    shell.type_text("Watch");
+    shell.click("Create faction “Watch”");
+    let saved = std::fs::read_to_string(&rook_path).unwrap();
+    assert!(made("Watch").exists(), "the faction note is made");
+    assert!(
+        saved.contains("[[Watch]]"),
+        "Rook joins Watch by its name: {saved}"
+    );
+    // One Undo takes back the value and the note it made.
+    shell.click("Undo change to Part of");
+    assert_eq!(std::fs::read_to_string(&rook_path).unwrap(), rook_before);
+    assert!(!made("Watch").exists(), "Undo removes the note it made");
+    // In the edit form nothing is made until Save: Discard leaves no file.
+    reload(&mut shell, Some(rook));
+    shell.click("Edit Rook");
+    shell.click("Choose Part of");
+    shell.type_text("Ward");
+    shell.click("Create faction “Ward”");
+    assert!(!made("Ward").exists(), "a form makes nothing before Save");
+    shell.click("Discard");
+    assert!(!made("Ward").exists(), "a discarded form made nothing");
+    shell.click("Edit Rook");
+    shell.click("Choose Part of");
+    shell.type_text("Ward");
+    shell.click("Create faction “Ward”");
+    shell.click("Save changes");
+    let saved = std::fs::read_to_string(&rook_path).unwrap();
+    assert!(
+        made("Ward").exists() && saved.contains("[[Ward]]"),
+        "Save makes Ward and Rook joins it: {saved}"
+    );
+    shell.click("Undo change to Rook");
+    assert_eq!(std::fs::read_to_string(&rook_path).unwrap(), rook_before);
+    assert!(
+        !made("Ward").exists(),
+        "the save's Undo removes the note it made"
+    );
+    // Clear value takes every shown group away, in Read and in the form.
+    reload(&mut shell, Some(rook));
+    shell.click("Change Part of");
+    shell.click("Clear value");
+    let saved = std::fs::read_to_string(&rook_path).unwrap();
+    assert!(
+        !saved.contains("Old Guard"),
+        "Clear takes Old Guard away: {saved}"
+    );
+    shell.click("Undo change to Part of");
+    assert_eq!(std::fs::read_to_string(&rook_path).unwrap(), rook_before);
+    reload(&mut shell, Some(rook));
+    shell.click("Edit Rook");
+    shell.click("Choose Part of");
+    shell.click("Clear value");
+    shell.click("Save changes");
+    let saved = std::fs::read_to_string(&rook_path).unwrap();
+    assert!(
+        !saved.contains("Old Guard"),
+        "the form's Clear too: {saved}"
+    );
 }
 
 /// Of two headings with one name, one under the open block, the link reaches the drawn one.

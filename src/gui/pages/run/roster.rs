@@ -1225,8 +1225,8 @@ pub(super) fn row(
     index: usize,
     turn: TurnMark,
     plan: &Plan,
-    at: usize,
-    use_: Use,
+    (at, use_): (usize, Use),
+    window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
@@ -1725,7 +1725,7 @@ pub(super) fn row(
         } else {
             row
         };
-        let menu = row_menu(&menu_id, &p.key, index, sections, asking, cx);
+        let menu = row_menu(&menu_id, &p.key, index, sections, asking, window, cx);
         let row = kit::target(kit::target(row, name_words), p.name.clone());
         return kit::v_flex()
             .w_full()
@@ -1786,9 +1786,10 @@ fn row_menu(
     index: usize,
     sections: Vec<(String, Vec<(String, RowChoice)>)>,
     asking: Option<crate::encounter_run::rolling::Asking>,
+    window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
-    if !kit::menu::is_open(id, cx) {
+    if !kit::menu::is_open(id, window, cx) {
         return None;
     }
     // Each choice is known by the row's key and its words; the kit closes the menu as it acts.

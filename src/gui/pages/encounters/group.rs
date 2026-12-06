@@ -13,7 +13,7 @@ use gpui::{
 };
 use splat_encounters_ui::encounters::model::{
     ANY_ENCOUNTER, BelongsDetail, BelongsMatches, BelongsRevision, ChangesOf, GroupAt, GroupFields,
-    GroupView, HeadAct, MemberAct, MemberRow,
+    GroupView, HeadAct, MemberAct, MemberRow, Roster,
 };
 use uuid::Uuid;
 
@@ -43,10 +43,10 @@ pub(super) fn render(
     let Some(view) = root.app.encounters.group_frame(sources.as_deref()) else {
         return div().into_any_element();
     };
-    let add = root.app.encounters.add_view(filter(&ctx));
+    let add = root.app.encounters.add_view(Roster::Group, filter(&ctx));
     let lines = root.app.encounters.group_footer(&active.path);
-    let choices = kit::menu::is_open(&super::filter::menu_id(), cx)
-        .then(|| root.app.encounters.filter_choices());
+    let choices = kit::menu::is_open(&super::filter::menu_id(), window, cx)
+        .then(|| root.app.encounters.filter_choices(Roster::Group));
     let focus_name = root.app.encounters.take_focus_name();
     let focus_search = root.app.encounters.take_focus_search();
     // The room the editor is laid out in (beside Lookup, in the session plan), never more than
@@ -83,6 +83,8 @@ pub(super) fn render(
                         ("group-members-scroll", view.id.as_u128() as u64),
                         fields(root, GroupAt::Open, &view.fields, cx).max_w(LIST_MEASURE),
                     ));
+                let members =
+                    super::editor::roster_drop("group-members-drop", Roster::Group, members, cx);
                 super::common::reveal_drawn(root);
                 let room = if narrow { content } else { add_width - M };
                 let columns = super::editor::results_columns(root, &add, room, window);
@@ -94,6 +96,7 @@ pub(super) fn render(
                         choices.as_ref(),
                         (focus_search, false, Some(&summary)),
                         (root, columns),
+                        window,
                         cx,
                     );
                     narrow_panes(
@@ -122,6 +125,7 @@ pub(super) fn render(
                                 choices.as_ref(),
                                 (focus_search, true, None),
                                 (root, columns),
+                                window,
                                 cx,
                             ),
                         ))
@@ -249,6 +253,7 @@ pub(super) fn fields(
                             .encounters
                             .edit_group_at(at, |group| group.belongs(encounter));
                         cx.notify();
+                        kit::Answer::Took
                     }),
             ),
         );

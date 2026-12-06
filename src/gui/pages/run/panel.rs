@@ -11,9 +11,103 @@ use gpui::{
     AnyElement, ClickEvent, Context, ElementId, InteractiveElement, IntoElement, ParentElement,
     Pixels, SharedString, Styled, Window, div, prelude::*, px,
 };
+use splat_content::matching::choices::{ChoiceDetail, Found};
 use splat_party::combat_sync::SyncState;
 use std::rc::Rc;
 use theme::{Density, Type, TypeExt, colors};
+use uuid::Uuid;
+
+/// The creature search's matches (`creature_list`): the list's keys, its rows, and how many
+/// match in all.
+pub(super) struct CreatureList {
+    keys: kit::Keys<SplatRoot>,
+    list: Option<AnyElement>,
+    matches: usize,
+    shown: usize,
+}
+
+/// The creature search's matches in the Groups panel, as a key list (`kit::Keys`): Up and Down
+/// in the search move over them, Enter or a press picks the active one. None while the panel
+/// shows something else or a creature is picked. A match has no row command, so a row opens no
+/// menu. Only the rows in view are built, [`CREATURE_ROWS`] at most, and the list scrolls to the
+/// active row; a row is known by its creature's entry (its source, file and id), so two
+/// creatures that read the same are two rows.
+pub(super) fn creature_list(
+    root: &mut SplatRoot,
+    cx: &mut Context<SplatRoot>,
+) -> Option<CreatureList> {
+    let run = root.app.encounters.run().filter(|run| {
+        run.panel == Panel::Groups && !run.hide_panel && run.ad_hoc.picked.is_none()
+    })?;
+    let (matches, shown) = run.creature_matches();
+    let typed = run.ad_hoc.query.trim().to_lowercase();
+    let count = matches.len();
+    let (index, new) = root.pages.run.creature_index.made(
+        (std::sync::Arc::as_ptr(&matches) as usize, shown),
+        || {
+            matches
+                .iter()
+                .take(shown)
+                .map(|creature| Some(SharedString::from(creature_key(creature))))
+                .collect()
+        },
+    );
+    if new {
+        root.pages.run.creature_keys.reset();
+    }
+    let picked = std::sync::Arc::clone(&matches);
+    let keys = kit::Keys::new(
+        shown,
+        CREATURE_ROWS,
+        |root: &mut SplatRoot| &mut root.pages.run.creature_keys,
+        move |root: &mut SplatRoot, row, _, cx| {
+            if let (Some(run), Some(creature)) = (root.app.encounters.run_mut(), picked.get(row)) {
+                run.ad_hoc.picked = Some(creature.clone());
+            }
+            cx.notify();
+        },
+    )
+    .rows(move |_| Rc::clone(&index), |_, _| Vec::new());
+    let list = (shown > 0).then(|| {
+        let rows = std::sync::Arc::clone(&matches);
+        // The list makes each row one of its own: listed, its height, and a press that acts as
+        // Enter does (`kit::Keys::list`). The row that matches the typed name is the chosen one.
+        keys.list(
+            "run-creature-keys",
+            "Creatures",
+            root,
+            Density::Glance.row(),
+            move |_: &mut SplatRoot, at, _, _| {
+                let creature = rows.get(at)?;
+                Some(kit::two_line_row(
+                    ElementId::Name(format!("run-creature-{}", creature.entry.name).into()),
+                    creature.entry.name.clone(),
+                    creature.detail.clone(),
+                    creature.lower == typed,
+                ))
+            },
+            cx,
+        )
+    });
+    Some(CreatureList {
+        keys,
+        list,
+        matches: count,
+        shown,
+    })
+}
+
+/// The most creature matches in view at once: more scroll.
+const CREATURE_ROWS: usize = 8;
+
+/// A creature match's identity in its list: its source, its file and its entry's id. Two
+/// packages can hold one file of one id, so the source is part of it.
+fn creature_key(creature: &crate::encounter_run::ad_hoc::RunCreature) -> String {
+    format!(
+        "{:?}|{}|{}",
+        creature.source, creature.entry.path, creature.entry.id
+    )
+}
 
 /// The panel, `width` wide, with its gutter and hairline on the left.
 pub(super) fn render(
@@ -115,14 +209,21 @@ pub(super) fn render(
             ),
             cx,
         )),
-        Panel::Groups => body.child(arrivals(run, inner, window, cx)),
+        // Its own list, below (`arrivals_list`).
+        Panel::Groups => body,
     };
     let footer = if run.panel == Panel::Groups {
         arrivals_footer(arrival_lines, cx)
     } else {
         footer
     };
-    kit::v_flex()
+    // Ctrl+Tab in the panel steps the row that holds its panel (`kit::tabs::scope`).
+    let row = if [Panel::Reference, Panel::Conditions, Panel::Record].contains(&run.panel) {
+        "run-panel-tabs"
+    } else {
+        "run-panel-fight-tabs"
+    };
+    kit::tabs::scope(kit::v_flex(), row)
         .h_full()
         .w(width)
         .flex_none()
@@ -131,10 +232,14 @@ pub(super) fn render(
         .border_color(c.hairline)
         .child(top)
         .child(div().flex_1().min_h_0().pt(theme::S).child({
-            let id = format!("run-panel-body-{:?}-{}", run.panel, p.key);
-            let scroll = root.pages.run.panel_scroll(&id);
-            kit::scroll::scroll_column_with(ElementId::Name(id.into()), &scroll, body)
-                .into_any_element()
+            if run.panel == Panel::Groups {
+                arrivals_list(root, run, inner, cx)
+            } else {
+                let id = format!("run-panel-body-{:?}-{}", run.panel, p.key);
+                let scroll = root.pages.run.panel_scroll(&id);
+                kit::scroll::scroll_column_with(ElementId::Name(id.into()), &scroll, body)
+                    .into_any_element()
+            }
         }))
         .when(!footer.is_empty(), |panel| {
             panel.child(
@@ -539,7 +644,10 @@ fn sheet(
         },
         death_saves_shown: p.shows_death_saves(),
     };
-    let mut column = kit::v_flex().gap(theme::XS).w_full();
+    // The sheet's page tabs head the sheet, inside the panel's own scope (`kit::tabs::scope`).
+    let mut column = kit::tabs::scope(kit::v_flex(), "run-sheet-pages")
+        .gap(theme::XS)
+        .w_full();
     // The death saves are above, below the tabs; the status follows.
     if p.shows_death_saves() {
         column = column.child(kit::gap(theme::L));
@@ -1548,18 +1656,77 @@ pub(super) fn prep(
     column.into_any_element()
 }
 
-/// Arrivals (`groups_tab`): a creature to find or make up, then the campaign's encounter groups
-/// with their Add.
-fn arrivals(run: &Run, room: Pixels, window: &Window, cx: &mut Context<SplatRoot>) -> AnyElement {
+/// Arrivals (`groups_tab`) as one list that draws only the items in view
+/// (`kit::virtual_list::measured_column`): its top (`arrivals_top`), then the rows of
+/// `ArrivalOffer::items`, each a heading or a group. A group just chosen in Find a group comes
+/// into view.
+fn arrivals_list(
+    root: &SplatRoot,
+    run: &Run,
+    room: Pixels,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    let offer = &run.arrival_offer;
+    let state = root
+        .pages
+        .run
+        .arrivals_list(offer.serial, 1 + offer.items().len());
+    if let Some(at) = offer.focus.get().and_then(|id| offer.item_of(id)) {
+        state.scroll_to_reveal_item(1 + at);
+    }
+    let entity = cx.entity().downgrade();
+    kit::virtual_list::measured_column("run-arrivals", &state, move |at, window, cx| {
+        entity
+            .upgrade()
+            .map(|root| {
+                root.update(cx, |root, cx| {
+                    // The top's creature matches are a key list, made while the root is free.
+                    let creatures = if at == 0 {
+                        creature_list(root, cx)
+                    } else {
+                        None
+                    };
+                    let Some(run) = root.app.encounters.run() else {
+                        return div().into_any_element();
+                    };
+                    match at.checked_sub(1) {
+                        None => arrivals_top(run, creatures, room, window, cx),
+                        Some(at) => arrival_item(run, at, room, window, cx),
+                    }
+                })
+            })
+            .unwrap_or_else(|| div().into_any_element())
+    })
+    .into_any_element()
+}
+
+/// One block for every group, no wider than a list, so the controls keep one column.
+fn arrival_block(room: Pixels) -> Pixels {
+    theme::LIST_MEASURE.min(room - theme::SCROLL_BAR_WIDTH)
+}
+
+/// Arrivals' top: a creature to find or make up, the party not in the fight, then `Encounter
+/// groups` with Find a group over every one, or why there is none.
+fn arrivals_top(
+    run: &Run,
+    creatures: Option<CreatureList>,
+    room: Pixels,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let c = colors();
-    // One block for every group, no wider than a list, so the controls keep one column.
-    let block = theme::LIST_MEASURE.min(room - theme::SCROLL_BAR_WIDTH);
-    let mut column = kit::v_flex().gap(theme::XS).max_w(theme::LIST_MEASURE);
-    if run.groups.as_ref().is_some_and(|groups| !groups.is_empty()) {
+    let block = arrival_block(room);
+    let mut column = kit::v_flex()
+        .w_full()
+        .gap(theme::XS)
+        .pb(theme::XS)
+        .max_w(theme::LIST_MEASURE);
+    let offer = &run.arrival_offer;
+    if offer.has_rows() {
         column = column.child(kit::help("Drag a group name to the list, or use Add."));
     }
     column = column
-        .child(creature_form(run, window, cx))
+        .child(creature_form(run, creatures, window, cx))
         .child(kit::rule())
         .children(party_to_join(run, cx));
     let Some(groups) = run.groups.clone() else {
@@ -1590,38 +1757,106 @@ fn arrivals(run: &Run, room: Pixels, window: &Window, cx: &mut Context<SplatRoot
             )
             .into_any_element();
     }
-    let offered = crate::encounter_run::OfferedGroups::of(&groups, run.source);
-    let in_plan = |group: &std::sync::Arc<crate::encounter_run::RunGroup>| {
-        run.planned
-            .iter()
-            .any(|name| name.eq_ignore_ascii_case(&group.name))
-    };
-    let (planned, any): (Vec<_>, Vec<_>) = offered.any.iter().cloned().partition(in_plan);
-    let labelled = !offered.own.is_empty() || !planned.is_empty() || !offered.other.is_empty();
-    if !labelled {
-        column = column.child(kit::label("Encounter groups", offered.any.len()));
+    // Every offered group is found here; one that has a row already gets the keyboard there.
+    column
+        .child(kit::label("Encounter groups", offer.len()))
+        .child(
+            kit::Picker::new("run-arrival-find-group", "Find a group", GroupChoices, cx)
+                .search_name("Search groups")
+                .placeholder("Find a group")
+                .width(block)
+                .on_pick(|root, pick, _, cx| {
+                    if let kit::picker::Pick::Row(id) = pick
+                        && let Some(run) = root.app.encounters.run_mut()
+                    {
+                        run.arrival_offer.pick(id);
+                    }
+                    cx.notify();
+                    kit::Answer::Took
+                }),
+        )
+        .into_any_element()
+}
+
+/// Arrivals' row `at` (`ArrivalOffer::items`): a heading, or a group with its rule.
+fn arrival_item(
+    run: &Run,
+    at: usize,
+    room: Pixels,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    let item = kit::v_flex()
+        .w_full()
+        .gap(theme::XS)
+        .pb(theme::XS)
+        .max_w(theme::LIST_MEASURE);
+    match run.arrival_offer.items().get(at) {
+        Some(crate::encounter_run::ArrivalItem::Heading(title, count)) => item
+            .child(kit::group_heading(title, *count, false))
+            .into_any_element(),
+        Some(crate::encounter_run::ArrivalItem::Group(group)) => item
+            .child(group_row(run, group, arrival_block(room), window, cx))
+            .child(kit::rule())
+            .into_any_element(),
+        None => div().into_any_element(),
     }
-    for (heading, list) in [
-        ("For this encounter", offered.own.as_slice()),
-        ("In tonight’s plan", planned.as_slice()),
-        ("For any encounter", any.as_slice()),
-        ("For one encounter", offered.other.as_slice()),
-    ] {
-        if labelled && !list.is_empty() {
-            column = column.child(kit::group_heading(heading, list.len(), false));
-        }
-        if heading == "For one encounter" && !list.is_empty() {
-            column = column.child(kit::help(
-                "This run does not say which encounter it came from, so the groups of every encounter show.",
-            ));
-        }
-        for group in list {
-            column = column
-                .child(group_row(run, group, block, window, cx))
-                .child(kit::rule());
-        }
+}
+
+/// Find a group's rows: every offered group by its name index (`ArrivalOffer::choices`).
+struct GroupChoices;
+
+impl kit::PickerSource<SplatRoot> for GroupChoices {
+    type Key = Uuid;
+    type Matches = Option<Found>;
+    type Revision = Option<u64>;
+
+    fn revision(&self, root: &SplatRoot) -> Option<u64> {
+        root.app
+            .encounters
+            .run()
+            .map(|run| run.arrival_offer.serial)
     }
-    column.into_any_element()
+
+    fn find(&self, root: &SplatRoot, words: &str) -> Option<Found> {
+        let run = root.app.encounters.run()?;
+        Some(run.arrival_offer.choices.find(words, &[]))
+    }
+
+    fn count(&self, found: &Option<Found>) -> usize {
+        found.as_ref().map_or(0, Found::len)
+    }
+
+    fn rows(
+        &self,
+        root: &SplatRoot,
+        found: &Option<Found>,
+        range: std::ops::Range<usize>,
+    ) -> Vec<kit::PickerRow<Uuid>> {
+        let (Some(run), Some(found)) = (root.app.encounters.run(), found) else {
+            return Vec::new();
+        };
+        run.arrival_offer
+            .choices
+            .rows(found, range)
+            .into_iter()
+            .map(|row| kit::PickerRow {
+                key: row.key,
+                words: row.words.into(),
+                detail: row.detail.map(|detail| match detail {
+                    ChoiceDetail::File(path) => kit::picker::Detail::Path(path.into()),
+                    ChoiceDetail::Place(place) => {
+                        kit::picker::Detail::Words(format!("Group {place}").into())
+                    }
+                }),
+            })
+            .collect()
+    }
+
+    fn position(&self, root: &SplatRoot, found: &Option<Found>, key: &Uuid) -> Option<usize> {
+        let run = root.app.encounters.run()?;
+        run.arrival_offer.choices.position(found.as_ref()?, key)
+    }
 }
 
 /// Arrivals' party members who are not present in the fight (`members_to_join`), under their
@@ -1730,7 +1965,7 @@ pub(super) fn group_drop_zone(
 ) -> gpui::Stateful<gpui::Div> {
     kit::drag::target(
         zone.id(id).rounded(theme::RADIUS_CONTROL),
-        |_: &GroupDrag| true,
+        |_: &GroupDrag, _: &gpui::App| true,
         |_| kit::drag::Mark::Into,
         kit::on_edit(cx, |root, drag: &GroupDrag| {
             if let Some(run) = root.app.encounters.run_mut() {
@@ -1757,6 +1992,11 @@ fn group_row(
     let status = run.group_status(group, run.group_joined(group));
     let blocked = run.add_waits_words(group);
     let total = run.group_totals.get(&id).cloned().unwrap_or_default();
+    // A group just chosen in Find a group: its total takes the keyboard, for one frame.
+    let focus = run.arrival_offer.focus.get() == Some(id);
+    if focus {
+        run.arrival_offer.focus.set(None);
+    }
     let small = |words: &str| super::measure::width(window, Type::Small, words);
     // A title leads with the drag glyph, drawn as its own icon before the name (`grip`): it is
     // measured as it is drawn, the icon, the gap, then the name.
@@ -1920,6 +2160,7 @@ fn group_row(
                     )
                     .placeholder("Roll")
                     .name(format!("Initiative total for {name}"))
+                    .focus(focus)
                     .disabled(group.problem.is_some())
                     .on_change(kit::on_edit(cx, move |root, words: &str| {
                         if let Some(run) = root.app.encounters.run_mut() {
@@ -1976,7 +2217,12 @@ fn group_row(
 }
 
 /// Find or make up a creature (`add_creature_form`).
-fn creature_form(run: &Run, window: &Window, cx: &mut Context<SplatRoot>) -> AnyElement {
+fn creature_form(
+    run: &Run,
+    creatures: Option<CreatureList>,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let c = colors();
     let mut column = kit::v_flex().gap(theme::XS);
     if let Some(picked) = run.ad_hoc.picked.clone() {
@@ -2001,8 +2247,8 @@ fn creature_form(run: &Run, window: &Window, cx: &mut Context<SplatRoot>) -> Any
         column = column.child(
             kit::h_flex()
                 .gap(theme::XS)
-                .child(
-                    div().key_context("RunField").flex_1().min_w_0().child(
+                .child({
+                    let field =
                         kit::TextField::new("run-creature-search", run.ad_hoc.query.clone())
                             .search()
                             .placeholder("Find or name a creature…")
@@ -2015,9 +2261,18 @@ fn creature_form(run: &Run, window: &Window, cx: &mut Context<SplatRoot>) -> Any
                                         run.ad_hoc.show_all = None;
                                     }
                                 }
-                            })),
-                    ),
-                )
+                            }));
+                    // Up and Down in the search move over the matches (`creature_list`).
+                    let field = match &creatures {
+                        Some(creatures) => creatures.keys.field(field, cx),
+                        None => div().child(field),
+                    };
+                    div()
+                        .key_context("RunField")
+                        .flex_1()
+                        .min_w_0()
+                        .child(field)
+                })
                 // Clear empties the words and the matches with them.
                 .when(typed_any, |line| {
                     line.child(
@@ -2031,34 +2286,20 @@ fn creature_form(run: &Run, window: &Window, cx: &mut Context<SplatRoot>) -> Any
                     )
                 }),
         );
-        let (matches, shown) = run.creature_matches();
         let typed = run.ad_hoc.query.trim().to_lowercase();
-        for creature in matches.iter().take(shown) {
-            let picked = creature.clone();
-            column = column.child(
-                kit::two_line_row(
-                    ElementId::Name(format!("run-creature-{}", creature.entry.name).into()),
-                    creature.entry.name.clone(),
-                    creature.detail.clone(),
-                    creature.lower == typed,
-                )
-                .on_click(on_run(cx, move |run| {
-                    run.ad_hoc.picked = Some(picked.clone())
-                })),
-            );
-        }
-        if shown < matches.len() {
+        let (matches, shown) = creatures
+            .as_ref()
+            .map_or((0, 0), |creatures| (creatures.matches, creatures.shown));
+        column = column.children(creatures.and_then(|creatures| creatures.list));
+        if shown < matches {
             let all = typed.clone();
             column = column.child(
-                kit::Button::quiet(
-                    "run-creature-show-all",
-                    format!("Show all {}", matches.len()),
-                )
-                .density(Density::Read)
-                .hint("List every creature that matches, without more typing")
-                .on_click(on_run(cx, move |run| {
-                    run.ad_hoc.show_all = Some(all.clone())
-                })),
+                kit::Button::quiet("run-creature-show-all", format!("Show all {matches}"))
+                    .density(Density::Read)
+                    .hint("List every creature that matches, without more typing")
+                    .on_click(on_run(cx, move |run| {
+                        run.ad_hoc.show_all = Some(all.clone())
+                    })),
             );
         }
         if typed.is_empty() {

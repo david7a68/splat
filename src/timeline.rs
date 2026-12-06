@@ -8,6 +8,8 @@ pub mod checks;
 
 use crate::design::icons;
 use crate::state_context::StateContext;
+/// The count of rows walked (`walks::rows_walked`), for a reader of the events outside the book.
+pub use crate::walks::walked;
 pub use splat_campaign::timeline::*;
 use splat_content::file_fault::FileFault;
 use std::{
@@ -104,59 +106,127 @@ impl crate::design::results::Kept for Ruling {
     }
 }
 
-/// One event of one book's file: the owner of that event's Add result.
+/// One event of one book's file: the owner of that event's last act (`EventAct`).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AddedEvent {
+pub struct OfEvent {
     file: TimelineFile,
     id: String,
 }
 
-crate::design::results::result_scope!(AddedEvent, file.0: Path);
+crate::design::results::result_scope!(OfEvent, file.0: Path);
 
-/// `<event> added.`: one event the DM added, on Timeline or in a plan, with its Undo. The event
-/// owns it, so each added event has its own, and both pages show the same one. It stays until
-/// the next act on that event (an edit, a removal) or a change of the event in the file
-/// (`end_adds_that_changed`); another event's act, a selection, a page change and a clock leave
-/// it. Its Undo checks the event in the book and in the file at the press (`undo_added`).
-pub struct Added {
-    owner: AddedEvent,
-    /// The event as the add left it.
+/// The DM's last act on one event, with its Undo: one slot for each event, in one store
+/// (`BookResults::acts`), so a new act on the event replaces the older one (`Results::record`),
+/// and no event holds two Undos. It stays while its event is as the act left it: any edit of
+/// the event, from any page, ends it (`end_acts_that_changed`, which every touch runs), and so
+/// does any other change its Undo cannot put back. Another event's act, a selection, a page
+/// change and a clock leave it.
+pub struct EventAct {
+    owner: OfEvent,
+    /// The event as the act left it.
     event: Event,
-    /// Its label as the add left it (`Day 2 · Long rest`).
+    /// Its label as the act left it (`Day 2 · Long rest`).
     label: String,
+    what: Act,
 }
 
-impl Added {
+/// What the act was.
+pub enum Act {
+    /// `<event> added.` The event was added, on Timeline or in a plan. Its Undo removes it while
+    /// it is as the add left it, in the book and in the file (`undo_added`).
+    Added,
+    /// `Moved "<event>".` Place after (issue #1153): the story order before the move, and the
+    /// one it left. It stays while the order is the one it left; its Undo is
+    /// `Book::reorder_back`, the one Undo of a reorder (`undo_placed`).
+    Placed {
+        before: std::rc::Rc<[String]>,
+        after: std::rc::Rc<[String]>,
+    },
+}
+
+impl EventAct {
     pub fn id(&self) -> &str {
         &self.owner.id
     }
 
-    /// The event as the add left it.
+    /// The event as the act left it.
     pub fn event(&self) -> &Event {
         &self.event
     }
 
-    /// Its label as the add left it.
+    /// Its label as the act left it.
     pub fn label(&self) -> &str {
         &self.label
     }
+
+    pub fn is_added(&self) -> bool {
+        matches!(self.what, Act::Added)
+    }
+
+    pub fn is_placed(&self) -> bool {
+        matches!(self.what, Act::Placed { .. })
+    }
+
+    /// Does the act still stand over `events`: its event as it left it, and a move's order as
+    /// it left it. Another file's acts stand.
+    fn stands(&self, file: &TimelineFile, events: &[Event], event: Option<&Event>) -> bool {
+        if self.owner.file != *file {
+            return true;
+        }
+        event == Some(&self.event)
+            && match &self.what {
+                Act::Added => true,
+                Act::Placed { after, .. } => same_order(events, after),
+            }
+    }
 }
 
-impl crate::design::results::Kept for Added {
-    type Owner = AddedEvent;
-    // A newer add of the same event cannot happen (a new add is a new event).
-    // An edit or a read that changed or lost its event ends it (`end_adds_that_changed`).
+/// The events are in the story order `order`.
+fn same_order(events: &[Event], order: &[String]) -> bool {
+    events.len() == order.len() && events.iter().zip(order).all(|(event, id)| event.id == *id)
+}
+
+impl crate::design::results::Kept for EventAct {
+    type Owner = OfEvent;
+    // A new act on the event replaces it. An edit or a read that changed its event or a move's
+    // order ends it (`end_acts_that_changed`).
     const ENDS: crate::design::results::Ends = crate::design::results::Ends::UNDO_WHILE_FILES_MATCH;
-    fn owner(&self) -> AddedEvent {
+    fn owner(&self) -> OfEvent {
         self.owner.clone()
     }
+}
+
+/// Only the words of the event changed from `before` to `after`: its title, place, notes or
+/// result. Nothing the book's shape is made from (`Shape`) moved. What each reader of the words
+/// reads is told by `WordEdit`.
+fn words_only(before: &Event, after: &Event) -> bool {
+    let mut with_old_words = after.clone();
+    with_old_words.title.clone_from(&before.title);
+    with_old_words.place.clone_from(&before.place);
+    with_old_words.notes.clone_from(&before.notes);
+    with_old_words.result.clone_from(&before.result);
+    with_old_words == *before
+}
+
+/// A word edit of one event (`Book::edit_event`), with the readers whose input it changed, so
+/// each reader follows only what it reads (`Book::word_edits_since`). A search reads every word
+/// edit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WordEdit {
+    /// The event's place in the story order.
+    pub at: usize,
+    /// A journey's title, which its fights' road days name (`road_day`): only that journey's
+    /// fights' road days change.
+    pub road: bool,
+    /// What the party's carry reads of the event changed (`CarryInput`).
+    pub carry: bool,
 }
 
 /// The Timeline's kept results, each kind in its own store, owned by the book's file.
 #[derive(Default)]
 pub struct BookResults {
-    /// Each added event's result, owned by the event.
-    pub added: crate::design::Results<AddedEvent, Added>,
+    /// Each event's last act (an add, a Place after), one for each event (`EventAct`).
+    pub acts: crate::design::Results<OfEvent, EventAct>,
     pub reloaded: crate::design::Results<TimelineFile, Reloaded>,
     pub removal: crate::design::Results<TimelineFile, Removal>,
     pub ruling: crate::design::Results<TimelineFile, Ruling>,
@@ -243,13 +313,14 @@ pub fn removed_event_words(
     {
         return words;
     }
+    // The session's own events, by the book's index: never a walk of every event.
     let same: Vec<_> = book
-        .events
+        .shape()
+        .of_session(session)
         .iter()
-        .enumerate()
-        .filter(|(at, event)| {
-            event.is_in(session) && event.label(days.get(*at).copied().unwrap_or(0)) == label
-        })
+        .map(|&at| (at, &book.events[at]))
+        .inspect(|_| crate::walks::walked(1))
+        .filter(|(at, event)| event.label(days.get(*at).copied().unwrap_or(0)) == label)
         .map(|(_, event)| !event.result.trim().is_empty())
         .chain(
             planned
@@ -402,6 +473,8 @@ pub struct Book {
     pub results: BookResults,
     /// While a run's update applies, a removal keeps its place (`apply_run_keeping_removal`).
     keep_removal: bool,
+    /// While an Undo reads the file first, the events' acts wait for its check (`undo_placed`).
+    keep_acts: bool,
     path: Option<PathBuf>,
     /// Read through `events`; changed outside this file only through `events_mut`, which moves
     /// `revision`, so what is kept by it (`events_by_run`) never outlives a change.
@@ -414,10 +487,13 @@ pub struct Book {
     pending_run: Option<(RunFact, Option<Uuid>, bool, Option<Within>)>,
     /// Another timeline file in the Timeline's folder: the page warns, with its file line.
     pub duplicate: Option<PathBuf>,
+    /// The events as last read or saved; only `set_saved` changes them, with `saved_at`.
     saved_events: Vec<Event>,
+    /// Each saved event's place in `saved_events`, by its id.
+    saved_at: std::collections::HashMap<String, usize>,
     pub renamed_links: BTreeMap<String, Vec<String>>,
     link_titles: BTreeMap<String, (String, String)>,
-    reordered: Vec<String>,
+    reordered: std::collections::HashSet<String>,
     dirty: bool,
     last_edit: Option<Instant>,
     last_check: Option<Instant>,
@@ -446,6 +522,98 @@ pub struct Book {
     /// The events by the run they record, made again only when `revision` moves
     /// (`events_by_run`).
     by_run: crate::design::memo::Memo<crate::design::memo::Revision, EventsByRun>,
+    /// The events by name, for the note editor's link picker, made again only when `revision`
+    /// moves and the picker asks (`event_names`).
+    names: crate::design::memo::Memo<crate::design::memo::Revision, std::sync::Arc<EventNames>>,
+}
+
+/// The events by their names, for the note editor's link picker: one name index made in one walk
+/// of the events, so a search reads the index and never every event. Kept by the book's
+/// revision (`Book::event_names`); a reader holds it weakly, so an old one is freed.
+pub struct EventNames {
+    names: splat_content::matching::NameList,
+    /// Each event's id, name (`Event::label`), day and link (`reference`), in story order.
+    events: Vec<EventName>,
+    by_id: std::collections::HashMap<String, usize>,
+    /// Which making this is: a new one for each change of the events.
+    serial: u64,
+}
+
+/// One event as the link picker shows and links it.
+pub struct EventName {
+    pub id: String,
+    pub name: String,
+    pub day: u32,
+    /// `[[Timeline#^id|name]]`, the one form a link to an event has (`reference`).
+    pub link: String,
+    /// The Timeline file marks the event with its `^id`, so Obsidian follows the link to it. A
+    /// Day is a heading with its id in a `%% splat id=… %%` comment: only Splat follows it.
+    pub block: bool,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    /// How many events' name indexes this thread made (`EventNames::new`).
+    pub static EVENT_NAMES_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+impl EventNames {
+    fn new(events: &[Event]) -> Self {
+        #[cfg(any(test, feature = "test-support"))]
+        EVENT_NAMES_MADE.with(|made| made.set(made.get() + 1));
+        static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        crate::walks::walked(events.len());
+        let days = day_numbers(events);
+        let events: Vec<EventName> = events
+            .iter()
+            .zip(days)
+            .map(|(event, day)| EventName {
+                id: event.id.clone(),
+                name: event.label(day),
+                day,
+                link: reference(event, day),
+                block: event.kind != Kind::Day,
+            })
+            .collect();
+        Self {
+            names: splat_content::matching::NameList::new(events.iter().map(|e| e.name.as_str())),
+            by_id: events
+                .iter()
+                .enumerate()
+                .map(|(at, event)| (event.id.clone(), at))
+                .collect(),
+            events,
+            serial: SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        }
+    }
+
+    /// Changes whenever the events can have changed.
+    pub fn serial(&self) -> u64 {
+        self.serial
+    }
+
+    /// The `best` events whose name holds `words`, the latest in story order first, and how
+    /// many hold them: places for `event`. It reads the name index.
+    pub fn find(&self, words: &str, best: usize) -> (Vec<usize>, usize) {
+        let words = words.trim().to_lowercase();
+        if words.is_empty() {
+            return (Vec::new(), 0);
+        }
+        let shown = self.names.holding(&words);
+        let all = shown.len();
+        let found = (0..all).rev().take(best).filter_map(|row| shown.at(row));
+        (found.collect(), all)
+    }
+
+    /// The event at place `at`.
+    pub fn event(&self, at: usize) -> Option<&EventName> {
+        self.events.get(at)
+    }
+
+    /// The place of the event `id`.
+    pub fn place(&self, id: &str) -> Option<usize> {
+        self.by_id.get(id).copied()
+    }
 }
 
 /// The positions of the events that record each run, in the events' order (issue #1048). Made
@@ -493,22 +661,178 @@ impl<'a> RunEvents<'a> {
     }
 }
 
-/// [`Book`]'s revision: it advances with `changes` and when `baseline` changes.
+/// [`Book`]'s revisions (issue #1152). `any` advances with `changes` and when `baseline`
+/// changes. `shape` advances with each of those but a word edit of one event
+/// (`Book::edit_event`), so what is made from the events' order, kinds, lengths, runs and
+/// sessions (`Shape`) stays through typing: one owner, so no change can move one and not the
+/// other.
 #[derive(Clone, Debug)]
-struct BookRevision(crate::design::memo::Revised<u64>);
+struct BookRevision {
+    any: crate::design::memo::Revised<u64>,
+    shape: crate::design::memo::Revised<u64>,
+    /// What `shape` names, made at its first read after it advanced (`Book::shape`).
+    made: std::sync::OnceLock<std::sync::Arc<Shape>>,
+    /// The word edits since `shape` advanced, oldest first: the `any` revision each left, and
+    /// the place of its event. At most `WORD_EDITS_KEPT`; `from` is the revision before the
+    /// first kept one.
+    words: std::collections::VecDeque<(crate::design::memo::Revision, WordEdit)>,
+    from: crate::design::memo::Revision,
+}
+
+/// The most word edits a book keeps for its readers (`Book::word_edits_since`). A reader
+/// that fell further behind makes what it keeps again.
+const WORD_EDITS_KEPT: usize = 64;
 
 impl Default for BookRevision {
     fn default() -> Self {
-        Self(crate::design::memo::Revised::new(0))
+        let any = crate::design::memo::Revised::new(0);
+        let from = any.revision();
+        Self {
+            any,
+            shape: crate::design::memo::Revised::new(0),
+            made: std::sync::OnceLock::new(),
+            words: std::collections::VecDeque::new(),
+            from,
+        }
     }
 }
 
 impl BookRevision {
+    /// Any change but a word edit: the shape is made again at its next read.
     fn advance(&mut self) {
-        self.0.revise(|n| {
+        let next = |n: &mut u64| {
+            *n += 1;
+            crate::design::memo::Changed::Yes
+        };
+        self.any.revise(next);
+        self.shape.revise(next);
+        self.made = std::sync::OnceLock::new();
+        self.words.clear();
+        self.from = self.any.revision();
+    }
+
+    /// A word edit of one event: the shape stays.
+    fn advance_words(&mut self, edit: WordEdit) {
+        self.any.revise(|n| {
             *n += 1;
             crate::design::memo::Changed::Yes
         });
+        self.words.push_back((self.any.revision(), edit));
+        if self.words.len() > WORD_EDITS_KEPT
+            && let Some((dropped, _)) = self.words.pop_front()
+        {
+            self.from = dropped;
+        }
+    }
+
+    /// The word edits after `seen`, oldest first; none when `seen` is older than the last
+    /// change of the shape or than the kept edits.
+    fn words_since(&self, seen: crate::design::memo::Revision) -> Option<Vec<WordEdit>> {
+        let after = if seen == self.from {
+            0
+        } else {
+            self.words
+                .iter()
+                .position(|(revision, _)| *revision == seen)?
+                + 1
+        };
+        Some(
+            self.words
+                .iter()
+                .skip(after)
+                .map(|(_, edit)| *edit)
+                .collect(),
+        )
+    }
+}
+
+/// What the book's events give as a whole, made with one walk of them once per change of the
+/// book's shape (`Book::shape`), never per frame or per typed letter: each event's start and
+/// day, the clock now, each event's place by its id, and each session's events.
+#[derive(Debug)]
+pub struct Shape {
+    starts: Vec<Option<u64>>,
+    days: Vec<u32>,
+    now: Option<u64>,
+    at: std::collections::HashMap<String, usize>,
+    sessions: std::collections::HashMap<Uuid, Vec<usize>>,
+    /// The events of no session.
+    unowned: Vec<usize>,
+    /// The fights played in each journey, by the journey's id (`Within`).
+    fights_in: std::collections::HashMap<String, Vec<usize>>,
+}
+
+impl Shape {
+    fn new(events: &[Event]) -> Self {
+        crate::walks::walked(events.len());
+        let starts = clock(events);
+        let days = starts
+            .iter()
+            .map(|start| start.map_or(0, |minute| (minute / DAY) as u32 + 1))
+            .collect();
+        let mut sessions: std::collections::HashMap<Uuid, Vec<usize>> =
+            std::collections::HashMap::new();
+        let mut unowned = Vec::new();
+        let mut fights_in: std::collections::HashMap<String, Vec<usize>> =
+            std::collections::HashMap::new();
+        for (at, event) in events.iter().enumerate() {
+            if let Some(within) = &event.within {
+                fights_in
+                    .entry(within.journey.clone())
+                    .or_default()
+                    .push(at);
+            }
+            // The sessions `Event::is_in` counts it in.
+            let own = event.own_session();
+            match own {
+                Some(session) => sessions.entry(session).or_default().push(at),
+                None => unowned.push(at),
+            }
+            if let Some(later) = event.continued_in.filter(|later| Some(*later) != own) {
+                sessions.entry(later).or_default().push(at);
+            }
+        }
+        Self {
+            starts,
+            days,
+            now: clock_now(events),
+            at: events
+                .iter()
+                .enumerate()
+                .map(|(at, event)| (event.id.clone(), at))
+                .collect(),
+            sessions,
+            unowned,
+            fights_in,
+        }
+    }
+
+    /// The places of the fights played in the journey `journey` (its id), in story order.
+    pub fn fights_in(&self, journey: &str) -> &[usize] {
+        self.fights_in.get(journey).map_or(&[], Vec::as_slice)
+    }
+
+    /// Each event's start on the clock (`clock`).
+    pub fn starts(&self) -> &[Option<u64>] {
+        &self.starts
+    }
+
+    /// Each event's day (`day_numbers`).
+    pub fn days(&self) -> &[u32] {
+        &self.days
+    }
+
+    /// The clock after every event (`clock_now`).
+    pub fn now(&self) -> Option<u64> {
+        self.now
+    }
+
+    /// The places of the events `Event::is_in(session)` holds, in story order.
+    pub fn of_session(&self, session: Option<Uuid>) -> &[usize] {
+        match session {
+            Some(session) => self.sessions.get(&session).map_or(&[], Vec::as_slice),
+            None => &self.unowned,
+        }
     }
 }
 
@@ -557,7 +881,7 @@ impl Book {
             .flatten()
             .filter_map(Result::ok)
             .map(|file| file.path())
-            .filter(|other| other != path && other.extension().is_some_and(|ext| ext == "md"))
+            .filter(|other| other != path && splat::content::is_note_file(other))
             .find(|other| {
                 fs::read_to_string(other).is_ok_and(|text| {
                     text.lines()
@@ -607,7 +931,7 @@ impl Book {
                                 )
                             })
                             .collect();
-                        self.saved_events.clone_from(&events);
+                        self.set_saved(events.clone());
                         self.accept_events(events);
                     }
                     Err(error) => {
@@ -637,38 +961,83 @@ impl Book {
         }
     }
 
-    /// Note an edit. It saves after a short pause, or at the next `save`.
+    /// Note an edit. It saves after a short pause, or at the next `save`. One walk of the
+    /// events, once per change: a word edit of one event goes through `edit_event`, which
+    /// walks none.
     pub fn touch(&mut self) {
         self.changes += 1;
         self.revision.advance();
+        self.noted_edit();
+        self.end_removal_if_its_session_changed();
+        self.end_acts_that_changed();
+        // The days here, not from the shape: a batch of adds makes its shape once, at its
+        // next read, not at each add.
+        let days = day_numbers(&self.events);
+        for (at, day) in days.into_iter().enumerate() {
+            self.follow_link_title(at, day);
+        }
+    }
+
+    /// A word edit of one event (`edit_event`): what `touch` does, for that one event. The
+    /// book's shape stays, so no walk of the events.
+    fn touch_words(&mut self, edit: WordEdit) {
+        let at = edit.at;
+        self.changes += 1;
+        self.revision.advance_words(edit);
+        self.noted_edit();
+        let file = self.file();
+        // Its removal ends when the edit is of an event of its session (`owned`).
+        if !self.keep_removal
+            && self
+                .results
+                .removal
+                .get(&file)
+                .is_some_and(|shown| self.events[at].is_in(shown.value().event.own_session()))
+        {
+            self.results.removal.owner_changed(&file);
+        }
+        // Only this event's act can have changed, and the order did not
+        // (`end_acts_that_changed`).
+        let (events, event) = (&self.events, &self.events[at]);
+        self.results.acts.source_changed(|act| {
+            act.owner.id != event.id || act.stands(&file, events, Some(event))
+        });
+        let day = self.shape().days()[at];
+        self.follow_link_title(at, day);
+    }
+
+    /// What every edit notes: the book waits for its pause to save, and the results an edit
+    /// ends go.
+    fn noted_edit(&mut self) {
         self.run_write = false;
         self.merged_outside = false;
         let file = self.file();
         self.results.ruling.owner_changed(&file);
-        self.end_removal_if_its_session_changed();
         // The DM's next edit ends a refused Undo's answer, as any act does; the result itself
-        // then stays only while its event is as the add left it (`end_adds_that_changed`).
+        // then stays only while its event is as the act left it (`end_acts_that_changed`).
         self.results
-            .added
-            .end_refusals(|added| added.owner.file == file, |_| true);
-        self.end_adds_that_changed();
-        let days = day_numbers(&self.events);
-        for (at, event) in self.events.iter().enumerate() {
-            let label = reference_label(event, days[at]);
-            if let Some((title, old_label)) = self
-                .link_titles
-                .insert(event.id.clone(), (event.title.clone(), label))
-                && title != event.title
-            {
-                let labels = self.renamed_links.entry(event.id.clone()).or_default();
-                if !labels.contains(&old_label) {
-                    labels.push(old_label);
-                }
-            }
-        }
+            .acts
+            .end_refusals(|act| act.owner.file == file, |_| true);
         self.dirty = true;
         self.last_edit = Some(Instant::now());
         self.results.reloaded.owner_changed(&file);
+    }
+
+    /// The link words of the event at `at`, on day `day`: a new title keeps the old words, so
+    /// the notes' links to it can follow (`renamed_links`).
+    fn follow_link_title(&mut self, at: usize, day: u32) {
+        let event = &self.events[at];
+        let label = reference_label(event, day);
+        if let Some((title, old_label)) = self
+            .link_titles
+            .insert(event.id.clone(), (event.title.clone(), label))
+            && title != event.title
+        {
+            let labels = self.renamed_links.entry(event.id.clone()).or_default();
+            if !labels.contains(&old_label) {
+                labels.push(old_label);
+            }
+        }
     }
 
     /// The book's file: the owner of its kept results.
@@ -683,14 +1052,16 @@ impl Book {
         self.revision.advance();
         self.events = events;
         self.end_removal_if_its_session_changed();
-        self.end_adds_that_changed();
+        self.end_acts_that_changed();
     }
 
-    /// An Add result belongs to its event: an edit of that event (in Splat or in the file) or
-    /// its removal ends it; another event's change leaves it. Another file's results stay.
-    /// One walk of the events, then one look-up for each result: never a walk for each.
-    fn end_adds_that_changed(&mut self) {
-        if self.results.added.is_empty() {
+    /// An event's last act belongs to its event: any change of that event (in Splat, on any
+    /// page, or in the file), its removal, or a change of a move's order ends it
+    /// (`EventAct::stands`); another event's change leaves it. Another file's acts stay. One
+    /// walk of the events, then one look-up for each act: never a walk for each. While an
+    /// Undo reads the file first (`undo_placed`), the acts wait for its check.
+    fn end_acts_that_changed(&mut self) {
+        if self.results.acts.is_empty() || self.keep_acts {
             return;
         }
         let file = self.file();
@@ -699,43 +1070,71 @@ impl Book {
             .iter()
             .map(|event| (event.id.as_str(), event))
             .collect();
-        self.results.added.source_changed(|added| {
-            added.owner.file != file || by_id.get(added.id()) == Some(&&added.event)
-        });
+        let events = &self.events;
+        self.results
+            .acts
+            .source_changed(|act| act.stands(&file, events, by_id.get(act.id()).copied()));
     }
 
-    /// Keep the add of `id`, as the event is now, with its Undo (`Added`).
-    pub fn record_added(&mut self, id: &str) {
-        let Some(at) = self.events.iter().position(|event| event.id == id) else {
-            return;
-        };
+    /// Keep the act `what` on the event `id`, as the event is now, with its Undo
+    /// (`EventAct`): it replaces the event's older act. Its ticket, for a page that holds the
+    /// act's Undo outside the Timeline (Trackers' add).
+    fn record_act(&mut self, id: &str, what: Act) -> Option<crate::design::results::Ticket> {
+        let at = self.position(id)?;
         let event = self.events[at].clone();
-        let label = event.label(day_numbers(&self.events)[at]);
-        self.results.added.record(Added {
-            owner: AddedEvent {
+        let label = event.label(self.shape().days()[at]);
+        Some(self.results.acts.record_ticketed(EventAct {
+            owner: OfEvent {
                 file: self.file(),
                 id: id.to_owned(),
             },
             event,
             label,
-        });
+            what,
+        }))
+    }
+
+    /// Keep the add of `id`, as the event is now, with its Undo (`Act::Added`), in the event's
+    /// one slot. Its ticket, for Trackers, which holds the Undo of an add it made.
+    pub fn record_added(&mut self, id: &str) -> Option<crate::design::results::Ticket> {
+        self.record_act(id, Act::Added)
+    }
+
+    /// The version of the events' acts (`Results::revision`): a page that holds an add's ticket
+    /// (Trackers) reads it again only when this changed, so an unchanged frame visits no act.
+    pub fn acts_revision(&self) -> crate::design::memo::Revision {
+        self.results.acts.revision()
+    }
+
+    /// The add that `ticket` names, while it stands (no newer act on that event and no change
+    /// of it): `Some` with the refusal of its last Undo, if any.
+    pub fn added_by(
+        &self,
+        ticket: &crate::design::results::Ticket,
+    ) -> Option<Option<crate::design::results::Refusal>> {
+        self.results
+            .acts
+            .get_by(ticket)
+            .filter(|shown| shown.value().is_added())
+            .map(|shown| shown.refusal().cloned())
     }
 
     /// The newest Add result in this book's file whose event `wanted` takes, to show.
-    pub fn added_shown(&self, wanted: impl Fn(&Event) -> bool) -> Option<AddedEvent> {
+    pub fn added_shown(&self, wanted: impl Fn(&Event) -> bool) -> Option<OfEvent> {
         let file = self.file();
         self.results
-            .added
+            .acts
             .newest_first(&file.0)
             .map(|shown| shown.value())
-            .find(|added| wanted(&added.event))
-            .map(|added| added.owner.clone())
+            .find(|act| act.is_added() && wanted(&act.event))
+            .map(|act| act.owner.clone())
     }
 
     /// `Undo add`, pressed on the result its ticket names: the event goes while it is as the add
     /// left it, in the book and in the file (an edit there that Splat has not read yet). Else
-    /// the result stays and opens with why. The event's id, when it went.
-    pub fn undo_added(&mut self, ticket: crate::design::results::Ticket) -> Option<String> {
+    /// the result stays and opens with why, on every page that holds the ticket (Timeline, a
+    /// plan, Trackers); the ticket stays for another press. The event's id, when it went.
+    pub fn undo_added(&mut self, ticket: &crate::design::results::Ticket) -> Option<String> {
         use crate::design::results::{
             Cause, FailedAct, Fallback, File, Kind, Name, Part, Recovery, Refusal, Step, Thing,
         };
@@ -743,9 +1142,9 @@ impl Book {
         let events = &self.events;
         let (_, id) = self
             .results
-            .added
-            .undo_or_refuse(ticket, |added| {
-                let here = events.contains(&added.event);
+            .acts
+            .undo_or_refuse_kept(ticket, |added| {
+                let here = added.is_added() && events.contains(&added.event);
                 let saved = on_disk.as_ref().is_none_or(|disk| {
                     disk.iter()
                         .find(|event| event.id == added.event.id)
@@ -929,7 +1328,7 @@ impl Book {
         }
         // The one conditional write: it checks the very file it replaces (`file_batch`).
         use splat_campaign::file_batch::{Refusal, Written, write};
-        let unsynced = match write(path, current.as_deref(), Some(text.as_bytes())) {
+        let unsynced = match write(path, current.as_deref(), text.as_bytes()) {
             Written::Done(()) => None,
             // On disk: the baseline below moves, then the fault is shown.
             outcome @ Written::Unsynced(..) => outcome.words(path),
@@ -947,7 +1346,7 @@ impl Book {
         self.baseline = Some(text.into_bytes());
         self.revision.advance();
         self.accept_events(events);
-        self.saved_events.clone_from(&self.events);
+        self.set_saved(self.events.clone());
         self.merged_outside = outside;
         self.dirty = false;
         self.run_write = false;
@@ -1045,7 +1444,80 @@ impl Book {
     /// The count of edits, reads and writes so far. The events are as they were while it stays.
     /// What a `Memo` keys the events and the file's bytes by.
     pub fn revision(&self) -> crate::design::memo::Revision {
-        self.revision.0.revision()
+        self.revision.any.revision()
+    }
+
+    /// The revision of the book's shape: it moves with `revision`, except at a word edit of
+    /// one event (`edit_event`). What is made from the events' order, kinds, lengths, runs and
+    /// sessions keys by it.
+    pub fn shape_revision(&self) -> crate::design::memo::Revision {
+        self.revision.shape.revision()
+    }
+
+    /// The word edits after `seen` (a `revision`), oldest first, each with the readers it
+    /// changed (`WordEdit`): then nothing else changed since. None when anything else changed,
+    /// or `seen` is too old: then a reader makes what it keeps again.
+    pub fn word_edits_since(&self, seen: crate::design::memo::Revision) -> Option<Vec<WordEdit>> {
+        self.revision.words_since(seen)
+    }
+
+    /// The events' days, starts, places and sessions (`Shape`): made at the first read after
+    /// the shape changed, then read in O(1).
+    pub fn shape(&self) -> std::sync::Arc<Shape> {
+        let shape = self
+            .revision
+            .made
+            .get_or_init(|| std::sync::Arc::new(Shape::new(&self.events)));
+        // Each change of the events moves the revision, which drops the kept shape; a change
+        // that did not would show here, and the shape is made for this read alone.
+        if shape.days.len() == self.events.len() {
+            shape.clone()
+        } else {
+            debug_assert!(false, "the events changed without a new revision");
+            std::sync::Arc::new(Shape::new(&self.events))
+        }
+    }
+
+    /// The place of the event `id`, by a look-up.
+    pub fn position(&self, id: &str) -> Option<usize> {
+        self.shape()
+            .at
+            .get(id)
+            .copied()
+            .filter(|&at| self.events.get(at).is_some_and(|event| event.id == id))
+    }
+
+    /// Change the event `id` with `edit`, as one field of its form: the one path of a form's
+    /// edit. A change of its words alone (title, place, notes, result) is a word edit: the
+    /// book's shape stays, and only this event's own records follow (`touch_words`). Any other
+    /// change touches the book. The event's Place after result ends: an edit is the next act
+    /// on it. False when the event is gone.
+    pub fn edit_event(&mut self, id: &str, edit: impl FnOnce(&mut Event)) -> bool {
+        let Some(at) = self.position(id) else {
+            return false;
+        };
+        let before = self.events[at].clone();
+        edit(&mut self.events[at]);
+        let after = &self.events[at];
+        if *after == before {
+            return true;
+        }
+        // An edit is the next act on the event: its last act ends.
+        self.results.acts.owner_changed(&OfEvent {
+            file: self.file(),
+            id: id.to_owned(),
+        });
+        if words_only(&before, after) {
+            let title = before.title != after.title;
+            self.touch_words(WordEdit {
+                at,
+                road: title && after.kind == Kind::Travel,
+                carry: CarryInput::of(&before) != CarryInput::of(after),
+            });
+        } else {
+            self.touch();
+        }
+        true
     }
 
     /// The events, in their order.
@@ -1064,7 +1536,8 @@ impl Book {
     /// The events with each run's looked up (issue #1048). The index is made from these
     /// events, again only when they can have changed (`revision`), so the two always match.
     pub fn run_events(&mut self) -> RunEvents<'_> {
-        let revision = self.revision();
+        // A run is in the shape: a word edit keeps the index.
+        let revision = self.shape_revision();
         let events = &self.events;
         let _ = self.by_run.get_or(revision, || EventsByRun::new(events));
         RunEvents {
@@ -1073,16 +1546,43 @@ impl Book {
         }
     }
 
+    /// The events by name, for the link picker: made again only when the events changed.
+    /// The events' name index when it is made for the events now; `None` else. O(1): a draw
+    /// reads it, and only the link picker's search makes it (`event_names`).
+    pub fn event_names_made(&self) -> Option<std::sync::Arc<EventNames>> {
+        self.names.get(self.revision()).cloned()
+    }
+
+    pub fn event_names(&mut self) -> std::sync::Arc<EventNames> {
+        let revision = self.revision();
+        let events = &self.events;
+        self.names
+            .get_or(revision, || std::sync::Arc::new(EventNames::new(events)))
+            .clone()
+    }
+
     pub fn changes(&self) -> u64 {
         self.changes
     }
 
-    /// Only edits to this event affect its own save word.
+    /// The event `id` has words or a place that wait for the save: the one answer for its
+    /// list row's mark, its title's mark and its save word (issue #1155). Only edits to this
+    /// event count. Look-ups by its id, never a walk of the events.
     pub fn event_unsaved(&self, id: &str) -> bool {
         self.unsaved()
-            && (self.reordered.iter().any(|event| event == id)
-                || self.events.iter().find(|event| event.id == id)
-                    != self.saved_events.iter().find(|event| event.id == id))
+            && (self.reordered.contains(id)
+                || self.position(id).map(|at| &self.events[at])
+                    != self.saved_at.get(id).map(|&at| &self.saved_events[at]))
+    }
+
+    /// The saved events are now `events`, with their places by id (`event_unsaved`).
+    fn set_saved(&mut self, events: Vec<Event>) {
+        self.saved_at = events
+            .iter()
+            .enumerate()
+            .map(|(at, event)| (event.id.clone(), at))
+            .collect();
+        self.saved_events = events;
     }
 
     /// Back to the file, keeping what was here for one step of undo.
@@ -1362,8 +1862,8 @@ impl Book {
         };
         let event = self.events.remove(index);
         self.events.insert(at, event);
-        if at != index && !self.reordered.iter().any(|event| event == id) {
-            self.reordered.push(id.to_owned());
+        if at != index {
+            self.reordered.insert(id.to_owned());
         }
         self.touch();
         Ok(())
@@ -1409,15 +1909,85 @@ impl Book {
         events.sort_by_key(|event| place[event.id.as_str()]);
         self.events = events;
         // Each event that changed its place is the DM's reorder, as `place_after` marks it.
-        let mut marked: std::collections::HashSet<String> =
-            self.reordered.iter().cloned().collect();
         for (event, id) in self.events.iter().zip(after) {
-            if event.id != *id && marked.insert(event.id.clone()) {
-                self.reordered.push(event.id.clone());
+            if event.id != *id {
+                self.reordered.insert(event.id.clone());
             }
         }
         self.touch();
         Ok(())
+    }
+
+    /// Place after, as the DM's act on the Timeline page: `place_after`, and the move's result
+    /// with its Undo (`Placed`). A new move ends the event's older one, and any other event's,
+    /// as it changes the order they left.
+    pub fn place_with_undo(&mut self, id: &str, place: &Place) -> Result<(), &'static str> {
+        let before = self.story_order();
+        self.place_after(id, place)?;
+        let after = self.story_order();
+        if after != before {
+            // The event's one slot: the move replaces its older act (an add, a move).
+            self.record_act(id, Act::Placed { before, after });
+        }
+        Ok(())
+    }
+
+    /// The Place after results of this book's file, newest first, to show (`Act::Placed`). A
+    /// move ends every older one, as it changes the order they left.
+    pub fn placed_shown(
+        &self,
+    ) -> impl Iterator<Item = crate::design::results::Shown<'_, EventAct>> {
+        let scope = self.path.as_deref().unwrap_or(Path::new(""));
+        self.results
+            .acts
+            .newest_first(scope)
+            .filter(|shown| shown.value().is_placed())
+    }
+
+    /// `Undo move` of a Place after, pressed on the result its ticket names. First the book
+    /// follows the file, by the poll's own path (`read_if_changed`); then the story order
+    /// before the move comes back (`reorder_back`), only while the file holds what Splat read
+    /// and the order is the one the move left. Else the result stays and says why. The event's
+    /// id, when it moved back.
+    pub fn undo_placed(&mut self, ticket: crate::design::results::Ticket) -> Option<String> {
+        use crate::design::results::{
+            Cause, FailedAct, Fallback, File, Kind, Name, Recovery, Refusal, Step, Thing,
+        };
+        // The acts wait for the check below, so a refusal can say why (`end_acts_that_changed`).
+        self.keep_acts = true;
+        let file_holds = self.read_if_changed();
+        self.keep_acts = false;
+        let events = &self.events;
+        let (_, (id, before, after)) = self
+            .results
+            .acts
+            .undo_or_refuse(ticket, |act| {
+                if let Act::Placed { before, after } = &act.what
+                    && file_holds
+                    && same_order(events, after)
+                {
+                    return Ok((act.owner.id.clone(), before.clone(), after.clone()));
+                }
+                Err(Refusal::new(
+                    FailedAct::NotMoved {
+                        what: Thing::new(
+                            Kind::Event,
+                            Name::new(act.label.as_str())
+                                .unwrap_or(Name::fallback(Fallback::ThisEvent)),
+                        ),
+                        within: Name::new(FILE).expect("a file name"),
+                    },
+                    if file_holds {
+                        Cause::ChangedAfter(File::Timeline)
+                    } else {
+                        Cause::Changed(File::Timeline)
+                    },
+                    Recovery::First(Step::Check(File::Timeline)),
+                ))
+            })
+            .ok()?;
+        self.reorder_back(&after, &before).ok()?;
+        Some(id)
     }
 
     /// One press and one step of undo, not a dialog.
@@ -3501,10 +4071,105 @@ mod tests {
             Err("An event cannot go after itself. Nothing moved.")
         );
         assert!(book.place_after("gone", &Place::Start).is_err());
-        assert_eq!(order(&book), [first, third, second]);
+        assert_eq!(order(&book), [first.clone(), third, second]);
         assert_eq!(
             book.changes, changes,
             "a refused move changes nothing to save"
+        );
+        // Review of PR 1184: an event has one slot for its last act. An add, then Place after
+        // on it before any edit: the move replaces the add, and no Undo add stays beside it.
+        let added = book.add(Kind::Event, None);
+        book.record_added(&added);
+        book.place_with_undo(&added, &Place::Start).unwrap();
+        assert!(
+            book.added_shown(|_| true).is_none() && book.placed_shown().count() == 1,
+            "one act for the event: its move"
+        );
+        // An edit of the moved event, by the book's one edit path (the Timeline's form and
+        // the Session plan both use it), or by any other path that touches the book, ends it.
+        book.edit_event(&added, |event| event.notes = "Moved here.".into());
+        assert_eq!(
+            book.placed_shown().count(),
+            0,
+            "an edit ends the move's Undo"
+        );
+        book.place_with_undo(&added, &Place::After(first.clone()))
+            .unwrap();
+        book.events_mut()[1].notes = "From the plan.".into();
+        book.touch();
+        assert_eq!(
+            book.placed_shown().count(),
+            0,
+            "an edit through a touch ends it too"
+        );
+
+        // A file in the DM's words. A move, its save, an unrelated edit of another event, then
+        // Undo and a save: the file is the first file byte for byte, but for that edit.
+        let text = "---\ntimeline_version: 2\n---\n\n## Day 1: Begins\n%% splat id=t-day %%\n\n- Encounter: **Bridge** ^t-fight\n  - Notes: Hold the bridge.\n\n- Event: **Ferry** ^t-ferry\n\n- Event: **Mill** ^t-mill\n";
+        let edit_b = |book: &mut Book| {
+            book.edit_event("t-ferry", |event| {
+                event.notes = "The bell rings twice.".into()
+            })
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE);
+        fs::write(&path, text).unwrap();
+        let mut only_b = self::book(dir.path());
+        assert!(edit_b(&mut only_b));
+        only_b.save();
+        let expected = fs::read_to_string(&path).unwrap();
+        assert_ne!(expected, text, "the edit of B is in the file");
+        fs::write(&path, text).unwrap();
+        let mut book = self::book(dir.path());
+        book.place_with_undo("t-fight", &Place::After("t-mill".into()))
+            .unwrap();
+        book.save();
+        assert!(
+            fs::read_to_string(&path)
+                .unwrap()
+                .contains("- Encounter: **Bridge**"),
+            "the move keeps the moved block's words"
+        );
+        edit_b(&mut book);
+        assert_eq!(
+            press_footer_undo(&mut book, TestUndo::Placed),
+            Some("t-fight".to_owned())
+        );
+        book.save();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            expected,
+            "Undo gives back the first file's bytes, and B's edit stays"
+        );
+        // A move, its save, and a sync that adds an event before the next poll: Undo reads the
+        // file first, by the poll's path, and refuses with its reason; nothing moves.
+        book.place_with_undo("t-fight", &Place::After("t-mill".into()))
+            .unwrap();
+        book.save();
+        let synced = format!(
+            "{}\n- Event: **Cave** ^t-cave\n",
+            fs::read_to_string(&path).unwrap()
+        );
+        fs::write(&path, &synced).unwrap();
+        assert_eq!(
+            press_footer_undo(&mut book, TestUndo::Placed),
+            None,
+            "Undo refuses: the file changed after the move"
+        );
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            synced,
+            "the refused Undo writes nothing"
+        );
+        assert!(
+            book.position("t-cave").is_some() && book.position("t-fight") > book.position("t-mill"),
+            "the book has the synced event, and the move stands"
+        );
+        assert!(
+            book.placed_shown()
+                .next()
+                .is_some_and(|shown| shown.refusal().is_some()),
+            "the refused Undo keeps its reason on screen"
         );
     }
 }

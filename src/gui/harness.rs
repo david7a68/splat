@@ -16,9 +16,9 @@ use super::{SplatRoot, kit};
 use crate::Splat;
 use crate::fixtures::{Seed, World};
 use gpui::{
-    AnyWindowHandle, AppContext, Bounds, Context, Entity, HeadlessAppContext, Keystroke, Modifiers,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point,
-    ScrollDelta, ScrollEvent, Size, Window, point, px, size,
+    AnyWindowHandle, App, AppContext, Bounds, Context, Entity, HeadlessAppContext, Keystroke,
+    Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput,
+    Point, ScrollDelta, ScrollEvent, Size, Window, point, px, size,
 };
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -257,6 +257,10 @@ impl Shell {
 
     /// The app over a state the test built itself.
     pub(crate) fn over(app: Splat, home: tempfile::TempDir, window: Size<Pixels>) -> Self {
+        // The shell owns the frame clock and holds it still: a timer of the frame logic (a
+        // page's look at the disk, its folder scan) comes due only when the test moves it
+        // (`advance_clock`), never because the machine is slow.
+        splat_design::frame_clock::hold();
         // A Trash of the shell's own, beside its campaigns (on their disk), never this
         // computer's: a deleted recording goes there.
         let data = home.path().join(".data");
@@ -312,6 +316,12 @@ impl Shell {
         drop(self);
         let app = World::existing(&home.path().join(name)).app();
         Self::over(app, home, window)
+    }
+
+    /// Move the held frame clock on by `by` (`over`): the frame logic's timers that end in that
+    /// time come due at the next frame.
+    pub(crate) fn advance_clock(&mut self, by: Duration) {
+        splat_design::frame_clock::advance(by);
     }
 
     /// Run frames until nothing is left to do: pending tasks, then a draw, a few times over so
@@ -544,6 +554,36 @@ impl Shell {
         self.settle();
     }
 
+    /// Run `act` in a second window of this app, which draws nothing, then close that window: what
+    /// one window holds (an open menu, a dialog) is not another's.
+    pub(crate) fn in_another_window<R>(
+        &mut self,
+        act: impl FnOnce(&mut Window, &mut gpui::App) -> R,
+    ) -> R {
+        struct Other;
+        impl gpui::Render for Other {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl gpui::IntoElement {
+                // A row of tabs, so the window has rows kept for it (`kit::tabs`).
+                kit::Segmented::new("elsewhere-tabs", ["One", "Two"], 0)
+            }
+        }
+        let other: AnyWindowHandle = self
+            .cx
+            .open_window(size(px(10.0), px(10.0)), |_, cx| cx.new(|_| Other))
+            .expect("another window")
+            .into();
+        self.cx.run_until_parked();
+        let result = self
+            .cx
+            .update_window(other, |_, window, cx| act(window, cx))
+            .expect("the other window");
+        self.cx
+            .update_window(other, |_, window, _| window.remove_window())
+            .expect("the other window");
+        self.settle();
+        result
+    }
+
     /// Read the root's state.
     pub(crate) fn read<R>(&mut self, read: impl FnOnce(&SplatRoot) -> R) -> R {
         self.cx.read_entity(&self.root, |root, _| read(root))
@@ -620,6 +660,17 @@ impl Shell {
             .update_window(self.window, |_, window, cx| {
                 root.update(cx, |root, cx| update(root, window, cx))
             })
+            .expect("the window");
+        self.settle();
+        result
+    }
+
+    /// Act in the window as an event does, with no entity held (a kit handle's own act, which
+    /// may update the root), then settle. Nothing draws while `act` runs.
+    pub(crate) fn in_window<R>(&mut self, act: impl FnOnce(&mut Window, &mut App) -> R) -> R {
+        let result = self
+            .cx
+            .update_window(self.window, |_, window, cx| act(window, cx))
             .expect("the window");
         self.settle();
         result
@@ -837,6 +888,45 @@ impl Shell {
         self.settle();
     }
 
+    /// Files from another program dropped at `at` (`ExternalPaths`), as the platform sends a
+    /// drop: they enter the window, move over it (`hold_files`), and land. Then settle.
+    pub(crate) fn drop_files(&mut self, at: Point<Pixels>, paths: &[&str]) {
+        self.hold_files(at, paths);
+        self.file_drop(gpui::FileDropEvent::Submit { position: at });
+    }
+
+    /// Files from another program held at `at`: they enter the window and move over it. Then
+    /// settle.
+    pub(crate) fn hold_files(&mut self, at: Point<Pixels>, paths: &[&str]) {
+        let paths = gpui::ExternalPaths(paths.iter().map(std::path::PathBuf::from).collect());
+        self.file_drop(gpui::FileDropEvent::Entered {
+            position: at,
+            paths,
+        });
+        self.file_drop(gpui::FileDropEvent::Pending { position: at });
+    }
+
+    /// The held files are released at `at`, with no move there first (a drop from another
+    /// program ends so). Then settle.
+    pub(crate) fn release_files(&mut self, at: Point<Pixels>) {
+        self.file_drop(gpui::FileDropEvent::Submit { position: at });
+    }
+
+    /// The held files leave the window with no drop. Then settle.
+    pub(crate) fn files_leave(&mut self) {
+        self.file_drop(gpui::FileDropEvent::Exited);
+    }
+
+    fn file_drop(&mut self, event: gpui::FileDropEvent) {
+        self.cx
+            .update_window(self.window, |_, window, cx| {
+                window.dispatch_event(PlatformInput::FileDrop(event), cx);
+            })
+            .expect("the window");
+        self.cx.run_until_parked();
+        self.settle();
+    }
+
     /// Press at `from`, move to `to` in a few steps with the button held, and let go (a splitter's
     /// drag), then settle.
     pub(crate) fn drag(&mut self, from: Point<Pixels>, to: Point<Pixels>) {
@@ -987,6 +1077,30 @@ impl Shell {
             self.dispatch(up);
             self.settle();
         }
+    }
+
+    /// Change the root's state, then press `keystroke` before any frame is drawn: the key acts on
+    /// what the last frame drew, as a key the DM presses just as a sync lands; then settle.
+    pub(crate) fn update_then_press(
+        &mut self,
+        update: impl FnOnce(&mut SplatRoot, &mut Window, &mut Context<SplatRoot>),
+        keystroke: &str,
+    ) {
+        let os = self.cx.update(|cx| cx.platform_info().os);
+        let keystroke = Keystroke::parse_with_os(keystroke, os)
+            .unwrap_or_else(|_| panic!("{keystroke:?} is not a keystroke"));
+        let up = PlatformInput::KeyUp(gpui::KeyUpEvent {
+            keystroke: keystroke.clone(),
+        });
+        let root = self.root.clone();
+        self.cx
+            .update_window(self.window, |_, window, cx| {
+                root.update(cx, |root, cx| update(root, window, cx));
+                window.dispatch_keystroke(keystroke, cx);
+                window.dispatch_event(up, cx);
+            })
+            .expect("the window");
+        self.settle();
     }
 
     /// Put the key `keystroke` down (as GPUI writes it), without letting it up, then settle.
@@ -1280,6 +1394,22 @@ const BACKGROUND_READS: &[BackgroundRead] = &[
             root.app.lookup.wait_for_load();
         },
     },
+    // A reader's file rename checks the files on its own thread; the frame after writes them.
+    BackgroundRead {
+        busy: |root| {
+            root.app.world_page.reader.rename_busy() || root.app.lookup.reader.rename_busy()
+        },
+        wait: |root| {
+            root.app.world_page.reader.wait_for_rename();
+            root.app.lookup.reader.wait_for_rename();
+        },
+    },
+    // The art index: a reader keeps a note's layout by its generation (`art::generation`), so
+    // an index that lands after `settle` lays every Markdown view on screen out again.
+    BackgroundRead {
+        busy: |root| root.app.art.busy(),
+        wait: |root| root.app.art.wait_for_load(),
+    },
     // The Encounters page's read of its campaign: its lists, the editor's Start fight (which
     // waits while the campaign is read) and the run's Add creature. A read a test holds on
     // purpose (`hold_reads`) stays in flight. A read asked for starts at the next frame, which
@@ -1308,6 +1438,27 @@ impl Shell {
             })
             .expect("window");
     }
+}
+
+/// `settle` waits for every background read (`BACKGROUND_READS`): here an art index that lands
+/// a while after the settle starts, as one does on a loaded machine. A quiet frame after it
+/// then lays out no note again.
+#[test]
+fn settle_waits_for_the_art_index() {
+    let mut shell = Shell::new("settle-art", Seed::Campaign);
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        let _ = tx.send(splat::content::art::ArtIndex::load(std::iter::empty()));
+    });
+    // `update` settles after it: the read is in flight from here.
+    let generation = shell.read(|root| crate::art::generation(&root.ctx));
+    shell.update(|root, _, _| root.app.art.load_from(rx));
+    assert!(
+        !shell.read(|root| root.app.art.busy())
+            && shell.read(|root| crate::art::generation(&root.ctx)) != generation,
+        "settle waited for the art index in flight, and it is in use"
+    );
 }
 
 /// Issue 1043: the cache folder of a test process that ended goes; the folder of a running one,

@@ -89,6 +89,9 @@ pub struct Ledger {
     pub in_progress_order: Option<&'static str>,
     /// Why there is no row: the run folder's fault, or no unfinished run.
     pub in_progress_reason: Option<String>,
+    /// Beside the rows, never in their count: each file of the run folder that does not read
+    /// (#1165). Whether it holds an unfinished fight is unknown, so In progress names it apart.
+    pub unread: Vec<crate::encounter_run::UnreadRunFile>,
     pub ready: Vec<ReadyRow>,
     /// Why every Start waits (an unsaved draft).
     pub ready_blocked: Option<&'static str>,
@@ -229,7 +232,7 @@ pub(super) struct LedgerSearch {
         Option<crate::design::memo::Revision>,
         Option<SavedRunInfo>,
     )>,
-    kept: Option<(String, u64, Arc<LedgerFound>)>,
+    kept: Option<(String, u64, Revised<Arc<LedgerFound>>)>,
 }
 
 impl LedgerSearch {
@@ -258,6 +261,13 @@ impl LedgerSearch {
                     .iter()
                     .flat_map(|(_, rows)| rows)
                     .map(|row| (RowKey::Run(row.path.clone()), row.name.as_str())),
+            )
+            // A file that does not read, by its base name: one key for both places that name it.
+            .chain(
+                ledger
+                    .unread
+                    .iter()
+                    .map(|file| (RowKey::Run(file.path.to_path_buf()), &*file.name)),
             );
         let ready = ledger
             .ready
@@ -271,8 +281,9 @@ impl LedgerSearch {
         self.names.sync(runs.chain(ready).chain(groups));
     }
 
-    /// The rows whose names hold `words` (in any case); every row without words.
-    fn found(&mut self, words: &str) -> Arc<LedgerFound> {
+    /// The rows whose names hold `words` (in any case); every row without words. A new search
+    /// is a new revision.
+    fn found(&mut self, words: &str) -> Revised<Arc<LedgerFound>> {
         let words = words.trim().to_lowercase();
         let revision = self.names.revision();
         if let Some((kept, at, found)) = &self.kept
@@ -281,9 +292,9 @@ impl LedgerSearch {
         {
             return found.clone();
         }
-        let found = Arc::new(LedgerFound::of(
+        let found = Revised::new(Arc::new(LedgerFound::of(
             (!words.is_empty()).then(|| self.names.holding(&words)),
-        ));
+        )));
         self.kept = Some((words, revision, found.clone()));
         found
     }
@@ -306,7 +317,8 @@ pub struct History {
     /// Why it is empty or cannot be read; then nothing else shows.
     pub reason: Option<String>,
     pub sessions: Vec<(String, Vec<PastRow>)>,
-    pub unreadable: Vec<String>,
+    /// The files of the run folder that do not read, as In progress names them (`Ledger::unread`).
+    pub unreadable: Vec<crate::encounter_run::UnreadRunFile>,
 }
 
 pub struct PastRow {
@@ -449,9 +461,7 @@ impl Encounters {
         let loading = self.reading.busy();
         let blocked = self.draft_dirty().then_some(BLOCKED_BY_DRAFT);
         let reading = loading.then_some("Still reading this campaign.");
-        let reload_blocked = blocked.or(reading).or(self
-            .settings_unsaved()
-            .then_some("Save or discard the changes in Campaign, Rules and runs first."));
+        let reload_blocked = blocked.or(reading).or(self.settings_draft_waits());
         Header {
             context: self.snapshot.is_none().then_some("Reading encounters…"),
             new_blocked: blocked.or(reading),
@@ -493,8 +503,9 @@ impl Encounters {
 
     /// The list's body (`ledger_body`), as data: made once for each change of what it is made
     /// from (`LedgerInputs`), and kept by this page until the next one (issue #1048). A frame
-    /// where none changed gets the kept data and walks no row.
-    pub fn ledger_data(&mut self, story: &Story<'_>) -> Arc<Body> {
+    /// where none changed gets the kept data and walks no row. Its revision names that build: a
+    /// page keys its own work on the body by it.
+    pub fn ledger_data(&mut self, story: &Story<'_>) -> Revised<Arc<Body>> {
         let now = crate::hermetic::now();
         let inputs = LedgerInputs {
             snapshot: self.snapshot.as_ref().map(|snapshot| snapshot.revision),
@@ -515,7 +526,7 @@ impl Encounters {
         if story.revision.is_none() {
             // A story with no sources (a test's fixed lists): nothing can say it is unchanged.
             let names = self.plan_kept().names;
-            return Arc::new(self.build_ledger(story, clock, &names).0);
+            return Revised::new(Arc::new(self.build_ledger(story, clock, &names).0));
         }
         self.ledger_inputs.set(Some(inputs));
         let key = self.ledger_inputs.revision();
@@ -527,7 +538,10 @@ impl Encounters {
         let names = self.plan_kept().names;
         let (body, until) = self.build_ledger(story, clock, &names);
         self.ledger_clock = crate::encounter_run::WordsClock::new(clock, until);
-        let body = self.ledger.get_or(key, || Arc::new(body)).clone();
+        let body = self
+            .ledger
+            .get_or(key, || Revised::new(Arc::new(body)))
+            .clone();
         self.sync_search(&body);
         body
     }
@@ -549,7 +563,7 @@ impl Encounters {
 
     /// The rows the list's search keeps for `words` (`LedgerSearch`): kept by the words and the
     /// index's revision, so a frame where neither changed does no search work.
-    pub fn ledger_search(&mut self, words: &str) -> Arc<LedgerFound> {
+    pub fn ledger_search(&mut self, words: &str) -> Revised<Arc<LedgerFound>> {
         self.ledger_search.found(words)
     }
 
@@ -576,11 +590,13 @@ impl Encounters {
         let issues = snapshot.issues.clone();
         if snapshot.templates.is_empty()
             && runs.all().next().is_none()
+            && snapshot.unread_files.is_empty()
             && snapshot.groups.is_empty()
         {
             return (Body::Empty { issues }, None);
         }
-        let told = history::Told::new(story.events, story.sessions);
+        let sessions = (story.sessions)();
+        let told = history::Told::new(story.events, &sessions);
         let mut page = history::arrange(&snapshot.templates, runs.rows(), runs.open(), &told);
         page.runs_unread = snapshot.runs_unread.as_ref();
         let mut until = Soonest::default();
@@ -619,6 +635,7 @@ impl Encounters {
             start_blocked,
             live.as_ref(),
             read.as_ref(),
+            &snapshot.unread_files,
             (now, &mut until),
         );
         let body = Body::Ledger(Box::new(Ledger {
@@ -626,6 +643,7 @@ impl Encounters {
             in_progress_order: page.in_progress_order(),
             in_progress,
             in_progress_reason,
+            unread: snapshot.unread_files.clone(),
             ready_blocked: start_blocked,
             ready,
             group_count: snapshot.groups.len(),
@@ -825,6 +843,7 @@ fn history_view(
     blocked: Option<&'static str>,
     live: Option<&SavedRunInfo>,
     read: Option<&list::Reading<'_>>,
+    unread: &[crate::encounter_run::UnreadRunFile],
     (now, until): (u64, &mut Soonest),
 ) -> History {
     if let Some(fault) = page.runs_unread {
@@ -835,7 +854,7 @@ fn history_view(
             unreadable: Vec::new(),
         };
     }
-    if page.ended_count() == 0 && page.unreadable.is_empty() {
+    if page.ended_count() == 0 && unread.is_empty() {
         return History {
             count: 0,
             reason: Some("No ended fights yet.".to_owned()),
@@ -881,11 +900,7 @@ fn history_view(
         count: page.ended_count(),
         reason: None,
         sessions,
-        unreadable: page
-            .unreadable
-            .iter()
-            .map(|run| run.label.clone())
-            .collect(),
+        unreadable: unread.to_vec(),
     }
 }
 
@@ -1021,6 +1036,8 @@ pub struct RosterRow {
     pub key: String,
     pub index: usize,
     pub name: String,
+    /// How many of its creature the row brings to a fight (the Roster's Count).
+    pub count: u64,
     /// The row's unread roster rows above it (`Line N: …`).
     pub faults_before: Vec<String>,
     /// The second line's parts: words, colour, and whether it is the Bloodied state.
@@ -1045,9 +1062,22 @@ pub struct RosterRow {
     pub form: Option<RowForm>,
 }
 
+impl RosterRow {
+    /// The row's title: `1. Wolf`, or `1. 3 × Wolf` for a count, as a group's summary writes one.
+    pub fn title(&self) -> String {
+        if self.count > 1 {
+            format!("{}. {} × {}", self.index + 1, self.count, self.name)
+        } else {
+            format!("{}. {}", self.index + 1, self.name)
+        }
+    }
+}
+
 /// An open row's fields.
 pub struct RowForm {
     pub side: String,
+    /// How many of the creature: none for a party member, who counts once.
+    pub count: Option<u64>,
     pub sides: Vec<String>,
     pub group: String,
     /// `Starting HP` and `Temp HP`: on with a value, or off; none while D&D Beyond decides them.
@@ -1070,10 +1100,13 @@ pub struct LootView {
 
 /// Add participants, as data.
 pub struct AddView {
+    /// The roster these results add to: the page's, handed back to each Add and drop.
+    pub roster: Roster,
     pub party: PartyButton,
     pub adding_to: Option<String>,
     pub search: String,
     pub filter: Filter,
+    pub sort: ResultSort,
     pub results: Arc<Vec<ResultRow>>,
     /// No result matches as typed: the close names say so.
     pub close_names: bool,
@@ -1277,6 +1310,9 @@ impl Encounters {
         let dirty = self.encounter_dirty();
         let creature_dirty = self.creature_dirty();
         let has_run = self.has_run();
+        // An ended run closes at Start; only one that goes on blocks it (`open_fight`).
+        let open_fight = self.open_fight();
+        let run_blocks = open_fight == super::OpenFight::Going;
         let refusal = self
             .shows_validation_error()
             .then(|| self.error.clone())
@@ -1347,7 +1383,7 @@ impl Encounters {
         let start_blocked = roster_reason
             .as_deref()
             .or(empty_group.as_deref())
-            .or(has_run
+            .or(run_blocks
                 .then_some(BLOCKED_BY_RUN)
                 .or(creature_dirty.then_some(BLOCKED_BY_CREATURE))
                 .or(loading.then_some(STILL_READING))
@@ -1394,11 +1430,11 @@ impl Encounters {
             } else {
                 START_FIGHT
             },
-            start_primary: own_open || !(has_run || dirty),
+            start_primary: own_open || !(run_blocks || dirty),
             start_blocked: if own_open {
                 creature_dirty.then(|| BLOCKED_BY_CREATURE.to_owned())
             } else if unfinished.is_some() {
-                has_run
+                run_blocks
                     .then_some(BLOCKED_BY_RUN)
                     .or(creature_dirty.then_some(BLOCKED_BY_CREATURE))
                     .or(loading.then_some(STILL_READING))
@@ -1410,11 +1446,13 @@ impl Encounters {
                 "Save this encounter and go back to its open run."
             } else if unfinished.is_some() {
                 "Save this encounter and resume its unfinished run."
+            } else if open_fight == super::OpenFight::Ended {
+                super::CLOSES_ENDED_RUN
             } else {
                 "Save this encounter and start a run."
             },
             start_another: unfinished.as_ref().map(|_| start_blocked),
-            run_open: has_run && !own_open,
+            run_open: run_blocks && !own_open,
             state: (status.icon.to_owned(), status.word.to_owned(), status.color),
             discard: state
                 .discard_shown()
@@ -1606,44 +1644,76 @@ impl Encounters {
         self.make_it_yours(slot, forms::CreatureField::Cr, active);
     }
 
-    /// Add participants (`add_pane`), as data. The ranking is kept until its key changes.
-    pub fn add_view(&mut self, filter: Filter) -> Option<AddView> {
+    /// What `roster` takes now (`AddTo`); `None` when its draft is not open.
+    fn add_to(&self, roster: Roster) -> Option<AddTo<'_>> {
         let snapshot = self.snapshot.as_ref()?;
-        let (party, adding_to, roster) = match &mut self.draft {
-            Some(draft) => {
+        Some(match roster {
+            Roster::Encounter => {
+                let draft = self.draft.as_ref()?;
+                let group = draft.adds_to_group();
+                AddTo {
+                    snapshot,
+                    roster: (!group).then_some(draft),
+                    unlinked: group,
+                }
+            }
+            Roster::Group => {
+                self.group_draft.as_ref()?;
+                AddTo {
+                    snapshot,
+                    roster: None,
+                    unlinked: true,
+                }
+            }
+        })
+    }
+
+    /// Add participants (`add_pane`) of `roster`, as data: the encounter's, or Add creatures in
+    /// the group editor (every creature no NPC links, none on a roster). The ranking is kept
+    /// until its key changes.
+    pub fn add_view(&mut self, roster: Roster, filter: Filter) -> Option<AddView> {
+        let snapshot = self.snapshot.as_ref()?;
+        let (party, adding_to, on_roster) = match roster {
+            Roster::Encounter => {
+                let draft = self.draft.as_mut()?;
                 let party = draft.party_button(&snapshot.creatures);
                 let has_groups = !draft.groups.is_empty();
                 let target = draft.target_group().map(|group| group.name());
-                let roster = target.is_none().then_some(&*draft);
+                let on_roster = target.is_none().then_some(&*draft);
                 (
                     party,
                     has_groups.then(|| target.unwrap_or_else(|| "the roster".into())),
-                    roster,
+                    on_roster,
                 )
             }
-            None if self.group_draft.is_some() => (PartyButton::None, None, None),
-            None => return None,
+            Roster::Group => {
+                self.group_draft.as_ref()?;
+                (PartyButton::None, None, None)
+            }
         };
-        let list = snapshot.search_list(roster.is_none());
+        let list = snapshot.search_list(on_roster.is_none());
         let key = SearchKey {
             list: list.revision,
             unlinked: list.unlinked,
             query: self.search.to_lowercase(),
             filter: filter.clone(),
+            sort: self.result_sort,
         };
         if self.search_ranked.as_ref().is_none_or(|kept| {
             kept.key != key
-                || roster
+                || on_roster
                     .is_some_and(|draft| !draft.roster_ids().eq(kept.on_roster.iter().copied()))
         }) {
-            self.search_ranked = Some(SearchRanked::rank(key, list, snapshot, roster));
+            self.search_ranked = Some(SearchRanked::rank(key, list, snapshot, on_roster));
         }
         let ranked = self.search_ranked.as_ref()?;
         Some(AddView {
+            roster,
             party,
             adding_to,
             search: self.search.clone(),
             filter,
+            sort: self.result_sort,
             close_names: ranked.as_typed == 0 && !ranked.rows.is_empty(),
             results: ranked.rows.clone(),
         })
@@ -1652,6 +1722,11 @@ impl Encounters {
     /// The search's words.
     pub fn set_search(&mut self, words: &str) {
         self.search = words.to_owned();
+    }
+
+    /// The order of Add participants' results.
+    pub fn set_result_sort(&mut self, sort: ResultSort) {
+        self.result_sort = sort;
     }
 
     /// Whether the search asked for the keyboard (after an add); asking ends it.
@@ -1696,25 +1771,65 @@ impl Encounters {
         self.focus_search = true;
     }
 
-    /// A result's `Add`, or Enter on the best match: to the chosen group, or the roster.
-    pub fn add_result(&mut self, id: Uuid, party: bool) {
+    /// A result's `Add`, Enter on the best match, or a drop: to `roster` (in an encounter, to
+    /// the group the DM chose or the roster).
+    pub fn add_result(&mut self, roster: Roster, id: Uuid, party: bool) {
         let Some(snapshot) = self.snapshot.as_ref() else {
             return;
         };
-        if let Some(draft) = self.draft.as_mut() {
-            draft.add_selected(id, party, snapshot);
-            draft.keep_sides();
-        } else if let Some(group) = self.group_draft.as_mut() {
-            match snapshot.npc_stat_block(id) {
-                Some((stat, name)) => group.add_named(stat, name),
-                None => group.add(id),
+        match roster {
+            Roster::Encounter => {
+                let Some(draft) = self.draft.as_mut() else {
+                    return;
+                };
+                draft.add_selected(id, party, snapshot);
+                draft.keep_sides();
+            }
+            Roster::Group => {
+                let Some(group) = self.group_draft.as_mut() else {
+                    return;
+                };
+                match snapshot.npc_stat_block(id) {
+                    Some((stat, name)) => group.add_named(stat, name),
+                    None => group.add(id),
+                }
             }
         }
         self.focus_search = true;
     }
 
+    /// The creature an entry dropped on `roster` adds (`kit::drag::Entry`), and whether it is
+    /// the party's copy: that file's creature, when the roster's Add list offers it (`AddTo`).
+    /// Read at each step of a drag over the roster: O(1) in the campaign's creatures (the
+    /// roster is small; the creatures by id are made at the first drag of a read).
+    pub fn drop_adds(
+        &self,
+        roster: Roster,
+        file: &splat_content_ui::lookup::EntryFile,
+    ) -> Option<(Uuid, bool)> {
+        let to = self.add_to(roster)?;
+        let creature = to.snapshot.creature_of_file(file)?;
+        let listed = |stat: Uuid| to.snapshot.creature_by_id(stat).is_some();
+        to.adds(creature, &listed)
+            .then_some((creature.id, creature.party))
+    }
+
+    /// An entry dropped on `roster`: the creature of that file, added by the Add list's own
+    /// function (`add_result`), when the Add list offers it. Whether it added.
+    pub fn add_dropped(
+        &mut self,
+        roster: Roster,
+        file: &splat_content_ui::lookup::EntryFile,
+    ) -> bool {
+        let Some((id, party)) = self.drop_adds(roster, file) else {
+            return false;
+        };
+        self.add_result(roster, id, party);
+        true
+    }
+
     /// Enter in the search: the best match as typed, when it can be added (`creature_search`).
-    pub fn add_best_match(&mut self, results: &[ResultRow], close_names: bool) {
+    pub fn add_best_match(&mut self, roster: Roster, results: &[ResultRow], close_names: bool) {
         if self.search.trim().is_empty() || close_names {
             return;
         }
@@ -1722,8 +1837,46 @@ impl Encounters {
             && !first.in_roster
             && first.unavailable.is_none()
         {
-            self.add_result(first.id, first.party);
+            self.add_result(roster, first.id, first.party);
         }
+    }
+}
+
+/// The roster a page draws: the encounter's (or the group the DM adds to in it), or the open
+/// group's. The page hands it to Add, Enter in the search, the drop mark and the drop, so each
+/// acts on the roster on screen; no function picks a draft by itself. Both drafts can be open:
+/// a group opened from the Session plan beside an encounter left open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Roster {
+    Encounter,
+    Group,
+}
+
+/// What a roster takes, read from the snapshot and its draft: the one rule for its Add list's
+/// rows and for a drop on it (`Encounters::add_to`).
+struct AddTo<'a> {
+    snapshot: &'a Snapshot,
+    /// The encounter's own roster, when the adds go there (not to a group): a party member or
+    /// an NPC already in it is `In roster`.
+    roster: Option<&'a Draft>,
+    /// Only creatures no NPC links: the adds go to a group.
+    unlinked: bool,
+}
+
+impl AddTo<'_> {
+    /// The creature is on the roster already (its Add row says `In roster`). `listed`: whether
+    /// an NPC's stat block is one of the snapshot's creatures.
+    fn already(&self, creature: &Creature, listed: &dyn Fn(Uuid) -> bool) -> bool {
+        self.roster
+            .is_some_and(|draft| self.snapshot.already_on_roster_by(draft, creature, listed))
+    }
+
+    /// The creature can be added here, as its Add row offers it: in the list, with no fault,
+    /// not on the roster already.
+    fn adds(&self, creature: &Creature, listed: &dyn Fn(Uuid) -> bool) -> bool {
+        (!self.unlinked || !creature.linked)
+            && creature.unavailable.is_none()
+            && !self.already(creature, listed)
     }
 }
 
@@ -1755,6 +1908,12 @@ impl DraftEdit<'_> {
             && !side.trim().is_empty()
         {
             slot.side = side.trim().to_lowercase();
+        }
+    }
+    /// How many of a row's creature come to the fight, from 1 to a group member's most.
+    pub fn count(&mut self, key: &str, count: u64) {
+        if let Some(slot) = self.slot(key) {
+            slot.count = RowCount::new(count);
         }
     }
     /// A row's initiative group; blank removes it.
@@ -1896,6 +2055,7 @@ fn roster_row(
         .or_else(|| (changed && !open && !missing).then(|| "Changed".to_owned()));
     let form = (open && !missing).then(|| RowForm {
         side: slot.side.clone(),
+        count: (!row_count::is_party(slot.side_now())).then_some(slot.count()),
         sides: sides.to_vec(),
         group: slot
             .extra
@@ -1930,6 +2090,7 @@ fn roster_row(
         key: slot.key.clone(),
         index: i,
         name,
+        count: slot.count(),
         faults_before,
         parts,
         missing: missing.then(|| {
@@ -1996,22 +2157,36 @@ fn roster_row(
 
 impl Encounters {
     /// The creature filter's choices: each fact's values among the creatures the open search
-    /// offers, with how many have each. Worked out only while the filter's menu is open.
+    /// offers, with how many have each. Asked only while the filter's menu is open, and made
+    /// once for each read of the campaign and each search (all creatures, or a group's): a
+    /// frame where neither changed shares the kept ones.
     pub fn filter_choices(
-        &self,
-    ) -> BTreeMap<splat::content::creature_filter::Facet, Vec<(String, usize)>> {
+        &mut self,
+        roster: Roster,
+    ) -> Arc<splat::content::creature_filter::Choices> {
         let Some(snapshot) = self.snapshot.as_ref() else {
-            return BTreeMap::new();
+            return Arc::default();
         };
-        let unlinked = self
-            .draft
-            .as_ref()
-            .is_none_or(|draft| draft.add_to.is_some());
-        splat::content::creature_filter::choices(
-            snapshot
-                .search_list(unlinked)
-                .creatures()
-                .filter_map(|c| c.facets.as_ref()),
-        )
+        let unlinked = match roster {
+            Roster::Encounter => self
+                .draft
+                .as_ref()
+                .is_none_or(|draft| draft.add_to.is_some()),
+            Roster::Group => true,
+        };
+        let list = snapshot.search_list(unlinked);
+        let key = (list.revision, unlinked);
+        match &self.filter_choices {
+            Some((kept, choices)) if *kept == key => choices.clone(),
+            _ => {
+                #[cfg(any(test, feature = "test-support"))]
+                FILTER_CHOICES_MADE.with(|made| made.set(made.get() + 1));
+                let choices = Arc::new(splat::content::creature_filter::choices(
+                    list.creatures().filter_map(|c| c.facets.as_ref()),
+                ));
+                self.filter_choices = Some((key, choices.clone()));
+                choices
+            }
+        }
     }
 }

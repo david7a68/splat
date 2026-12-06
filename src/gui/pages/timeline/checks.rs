@@ -233,6 +233,7 @@ pub(crate) fn render_in(
                     None,
                     kit::Button::quiet(part(host, id, "undo"), done.undo.short())
                         .name(done.undo.label())
+                        .line_start()
                         .density(Density::Read),
                     move |window, cx| press(&(), window, cx),
                 )

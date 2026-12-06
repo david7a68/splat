@@ -147,7 +147,8 @@ pub struct WorldPage {
     pub reader: Reader,
     /// What only the app can do, for it to take after the page draws.
     pub ask_lookup: Option<String>,
-    pub reload: bool,
+    /// The files the page wrote, for the content index to take in (`Lookup::files_written`).
+    pub reload: crate::lookup::Changed,
     pub run_open: bool,
     new_kind: Option<&'static str>,
     /// A New form that just opened asks once for the keyboard in its Name.
@@ -177,7 +178,7 @@ pub struct WorldPage {
     pub lookup_npc: Option<String>,
     view: View,
     /// The checks for one load of the index.
-    checks: Option<(u64, crate::world::checks::Checks)>,
+    checks: Option<(u64, Arc<crate::world::checks::Checks>)>,
     /// Check rows with nothing left that stay in the list (FE4): a row whose page was open when
     /// its last item went. Leaving the page keeps it, so no press moves the list; the next check
     /// of the notes (a new index) ends it.
@@ -250,7 +251,8 @@ impl WorldPage {
         {
             return;
         }
-        self.checks = Some((index.generation(), crate::world::checks::run(index)));
+        // Made with the index on its own thread: taking them here costs nothing.
+        self.checks = Some((index.generation(), Arc::clone(index.world_checks())));
         self.kept_empty.clear();
         // A tick's Undo lives while its note holds the ticked line where the tick wrote it.
         self.ticks.disk_changed(|tick| {
@@ -548,7 +550,7 @@ impl WorldPage {
                 question,
                 note_name: name,
             });
-            self.reload = true;
+            self.reload.add(index.changed_note(note));
         }
     }
 
@@ -583,7 +585,7 @@ impl WorldPage {
         match result {
             Ok(_) => {
                 self.tick_error = None;
-                self.reload = true;
+                self.reload.add(crate::lookup::Changed::Everything);
             }
             Err(crate::design::results::ByTicket::Failed(error)) => self.tick_error = Some(error),
             Err(crate::design::results::ByTicket::Gone) => {}
@@ -789,12 +791,24 @@ impl WorldPage {
         let search = self.search.trim().to_lowercase();
         let generation = index.generation();
         let filter = self.filter();
-        match &self.groups {
+        match &mut self.groups {
             Some(kept)
                 if kept.generation == generation
                     && kept.search == search
                     && kept.filter == filter =>
             {
+                kept.groups.clone()
+            }
+            // A patch keeps every note's group and place in it (`ContentIndex::follow_step`):
+            // with no words and no filter, the groups stay as they were.
+            Some(kept)
+                if search.is_empty()
+                    && filter.is_empty()
+                    && kept.search.is_empty()
+                    && kept.filter.is_empty()
+                    && index.changed_since(kept.generation).is_some() =>
+            {
+                kept.generation = generation;
                 kept.groups.clone()
             }
             _ => {
@@ -1152,7 +1166,8 @@ impl WorldPage {
                 self.new_name.clear();
                 self.note_type.clear();
                 self.error = None;
-                self.reload = true;
+                // A new note: its file is new to the index.
+                self.reload.add(crate::lookup::Changed::Everything);
             }
             Err(error) => self.error = Some(error.into()),
         }
@@ -1320,7 +1335,7 @@ impl WorldPage {
     pub fn unread_again(&mut self) {
         if let Some(PageError::Unread(unread)) = &mut self.error {
             unread.again = true;
-            self.reload = true;
+            self.reload.add(crate::lookup::Changed::Everything);
         }
     }
 
@@ -1343,8 +1358,10 @@ impl WorldPage {
         // nothing left to undo, and would hide `Note repaired.`. Another note's rename keeps its
         // Undo.
         self.reader.clear_notice();
-        self.reader.end_name_change_on(campaign, &repair.path);
-        self.reload = true;
+        if let Some(id) = repair.entry_id() {
+            self.reader.end_name_change_of(campaign, id);
+        }
+        self.reload.add(crate::lookup::Changed::Everything);
     }
 
     /// A press on a repair row (the list's `Cannot be read` and `Repair drafts`).
@@ -1354,7 +1371,7 @@ impl WorldPage {
 
     /// The checks of the notes, for the checks view.
     pub fn checks(&self) -> Option<&crate::world::checks::Checks> {
-        self.checks.as_ref().map(|(_, checks)| checks)
+        self.checks.as_ref().map(|(_, checks)| &**checks)
     }
 
     /// A press in a checks view: a page opens at its heading, or a question is ticked.
@@ -1489,7 +1506,7 @@ impl WorldPage {
             }
             Nav::Missing(words) => self.ask_lookup = Some(words),
             Nav::Reload(id) => {
-                self.reload = true;
+                self.reload.add(index.changed_note(id));
                 self.selected = Some(id);
                 self.reveal = Some(id);
             }
@@ -1508,7 +1525,7 @@ impl WorldPage {
 }
 
 /// One row of the list: the note's name or file, its fault, dates or status.
-fn list_row(index: &ContentIndex, position: usize, depth: usize) -> ListRow {
+pub fn list_row(index: &ContentIndex, position: usize, depth: usize) -> ListRow {
     let entry = &index.items[position].entry;
     let duplicate = index.duplicate_world.contains_key(&entry.path);
     let file = || {

@@ -47,6 +47,25 @@ impl State {
             .or_default()
             .clone()
     }
+
+    /// Arrivals' list of `count` items, laid out again when the offer's rows changed (`serial`).
+    pub(super) fn arrivals_list(&self, serial: u64, count: usize) -> gpui::ListState {
+        let mut kept = self.arrivals.borrow_mut();
+        match kept.as_mut() {
+            Some((at, state)) if *at == serial && state.item_count() == count => state.clone(),
+            Some((at, state)) => {
+                let old = state.item_count();
+                state.splice(0..old, count);
+                *at = serial;
+                state.clone()
+            }
+            None => {
+                let state = gpui::ListState::new(count, gpui::ListAlignment::Top, px(400.0));
+                *kept = Some((serial, state.clone()));
+                state
+            }
+        }
+    }
 }
 
 /// This area's GPUI-only state, kept in `root.pages.run`.
@@ -77,6 +96,12 @@ pub struct State {
     begin_focus: Option<gpui::FocusHandle>,
     /// The Conditions tab's first toggle: `C` puts the keyboard there.
     conditions_focus: Option<gpui::FocusHandle>,
+    /// Arrivals' list, with the offer's `serial` it was laid out for.
+    arrivals: std::cell::RefCell<Option<(u64, gpui::ListState)>>,
+    /// The Groups panel's creature matches, a key list (`panel::creature_list`), and their
+    /// index by the search they were found for.
+    creature_keys: kit::KeyList,
+    creature_index: kit::KeptIndex,
 }
 
 /// Once, when the root is built.
@@ -114,7 +139,7 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
         if let Some((row, id)) = asked {
             if run.take_ask_menu() {
                 kit::menu::open_popup(id, window, cx);
-            } else if !kit::menu::is_open(&id, cx) {
+            } else if !kit::menu::is_open(&id, window, cx) {
                 run.row_choice(row, crate::encounter_run::rolling::RowChoice::Cancel);
             }
         }
@@ -276,6 +301,7 @@ fn arrivals_prepare(
         return Vec::new();
     };
     run.keep_offered_lines();
+    run.keep_arrival_offer();
     let _ = run.arrival_words();
     let frame = design::outcome::PaneFrame::new();
     let mut messages = design::outcome::Messages::new();

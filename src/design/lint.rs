@@ -1413,8 +1413,12 @@ fn raw_write_rules(file: &syn::File, last_line: usize) -> Vec<&'static str> {
 
 /// A page's list row built by hand (`list-row-by-hand`): a kit `Row::new(…)`,
 /// `two_line_row(…)` or a call to a function of the same file that returns a `Row` (a row
-/// helper), that a press acts on (`.on_click`) and that is not a key list's row (`.listed()`). Such a row is a Tab stop of its own, so its list has no arrows, no row command
-/// keys and no row menu. A page list is a `kit::Keys` list, whose rows are `listed`.
+/// helper), that a press acts on (`.on_click`) and that is not a key list's row (`.listed(…)`).
+/// Such a row is a Tab stop of its own, so its list has no arrows, no row command keys and no
+/// row menu. A page list is a `kit::Keys` list, whose rows are `listed` with the mark only it
+/// gives (`Keys::listed`). The ways around it count too: the mark made by hand
+/// (`Listed::by_hand`), and a page's own column of rows (`uniform_column`, `measured_column`,
+/// `uniform_list`, `list`) in place of the key list's.
 fn list_row_rules(key: &str, file: &syn::File, last_line: usize) -> Vec<&'static str> {
     use syn::spanned::Spanned as _;
     use syn::visit::Visit;
@@ -1483,6 +1487,36 @@ fn list_row_rules(key: &str, file: &syn::File, last_line: usize) -> Vec<&'static
             for arg in args {
                 self.visit_expr(arg);
             }
+        }
+
+        fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+            if let syn::Expr::Path(called) = &*call.func {
+                let names: Vec<String> = called
+                    .path
+                    .segments
+                    .iter()
+                    .map(|segment| segment.ident.to_string())
+                    .collect();
+                let around = match names.as_slice() {
+                    [.., listed, by_hand] => {
+                        listed == "Listed" && by_hand == "by_hand"
+                            || matches!(
+                                by_hand.as_str(),
+                                "uniform_column" | "measured_column" | "uniform_list"
+                            )
+                            || listed == "gpui" && by_hand == "list"
+                    }
+                    [only] => matches!(
+                        only.as_str(),
+                        "uniform_column" | "measured_column" | "uniform_list"
+                    ),
+                    [] => false,
+                };
+                if around && call.span().start().line <= self.last_line {
+                    self.found += 1;
+                }
+            }
+            syn::visit::visit_expr_call(self, call);
         }
     }
     let helpers = file
@@ -1631,7 +1665,7 @@ fn raw_colours_and_sizes_stay_inside_the_design_system() {
                     "Put the suppression on the one function that calls the banned path: on a file, a module, an `impl` or a trait, or as `clippy::all` or `warnings`, it frees calls that no one reviewed"
                 }
                 "list-row-by-hand" => {
-                    "Make a page list with `kit::Keys` (`list`, `fill` or `measured`) and its rows `Row::listed()`: the kit gives it the arrows, Enter, the row command keys and the row menu"
+                    "Make a page list with `kit::Keys` (`list`, `fill` or `measured`) and its rows `Row::listed(keys.listed())`: the kit gives it the arrows, Enter, the row command keys and the row menu"
                 }
                 "font-without-fallbacks" => {
                     "Make the font with `theme::font` or `Type::font`: it has the fallbacks, Source Serif 4 then Phosphor"
@@ -2027,9 +2061,30 @@ fn the_lint_finds_what_it_should() {
     assert_eq!(
         rows(
             page,
-            "fn f() { Row::new(\"r\", \"R\").on_click(g).listed(); }"
+            "fn f() { Row::new(\"r\", \"R\").on_click(g).listed(keys.listed()); }"
         ),
         0
+    );
+    assert_eq!(
+        rows(
+            page,
+            "fn f() { Row::new(\"r\", \"R\").on_click(g).listed(kit::Listed::by_hand()); }"
+        ),
+        1,
+        "the key list's mark made by hand"
+    );
+    assert_eq!(
+        rows(page, "fn f() { kit::uniform_column(i, s, n, r); }"),
+        1,
+        "a page's own column of rows"
+    );
+    assert_eq!(
+        rows(
+            page,
+            "fn f() { kit::virtual_list::measured_column(i, s, r); }"
+        ),
+        1,
+        "a page's own measured column"
     );
     assert_eq!(
         rows(

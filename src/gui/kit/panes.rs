@@ -171,6 +171,7 @@ impl RenderOnce for Pane {
             .when_some(find, |pane, find| {
                 pane.relative()
                     .on_action(find.on_find())
+                    .on_action(find.on_replace())
                     .child(find.region())
             })
             .when_some(self.header, |pane, header| pane.child(header))

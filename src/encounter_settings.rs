@@ -8,9 +8,10 @@ use serde_yaml_ng::Value;
 use splat::content::Entry;
 use splat::content::inspiration::{self, Inspiration};
 use splat_campaign::campaign::StorageFolder;
-#[cfg(test)]
-use std::path::Path;
-use std::{fs, path::PathBuf};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 use uuid::Uuid;
 
 const MECHANIC: &str = "dnd2024:rules/combat_initiative";
@@ -56,9 +57,25 @@ pub struct InspirationRule {
     pub name: String,
     pub effect: Inspiration,
 }
+/// The campaign's run settings, as `Campaign.md` and its initiative rule note hold them: the run
+/// folder and the rules. Each has its own draft and its own Save (issue #1130): the folder on
+/// Link and folder, the rules on Rules and runs.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Options {
     pub folder: String,
+    pub rules: Rules,
+}
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            folder: "Encounter Runs".into(),
+            rules: Rules::default(),
+        }
+    }
+}
+/// How the campaign runs a fight: everything in its run settings but the folder.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Rules {
     pub initiative: Initiative,
     /// The inspiration rules in the campaign's packages and notes. No ruleset comes first.
     pub inspiration_rules: Vec<InspirationRule>,
@@ -68,17 +85,41 @@ pub struct Options {
     pub house_rules: Vec<(Uuid, String)>,
     /// The house rule notes in play (`splat_in_play`), in the manifest's order.
     pub in_play: Vec<Uuid>,
+    /// The party that fights are weighed for while the campaign has none yet
+    /// (`WEIGH_FOR_KEYS`, `difficulty::Scale::weighed_party`).
+    pub weigh_for: Option<crate::difficulty::Stated>,
 }
-impl Default for Options {
-    fn default() -> Self {
-        Self {
-            folder: "Encounter Runs".into(),
-            initiative: Initiative::default(),
-            inspiration_rules: Vec::new(),
-            inspiration_choice: None,
-            house_rules: Vec::new(),
-            in_play: Vec::new(),
-        }
+/// The most characters and the highest level a stated party can have.
+pub const WEIGH_FOR_MOST: (u64, u64) = (10, 20);
+/// The stated party's two keys in `Campaign.md`: `splat_weigh_for_characters: 4` and
+/// `splat_weigh_for_level: 3`. Each is a scalar of its own, so a save changes only the value it
+/// owns, and a comment on its line stays.
+const WEIGH_FOR_KEYS: (&str, &str) = ("splat_weigh_for_characters", "splat_weigh_for_level");
+/// The stated party in `fields`: both keys, each a whole number in its range. Any other value is
+/// no stated party: the rest of the settings load, and the form shows none to state again.
+fn read_weigh_for(fields: &splat::content::Fields) -> Option<crate::difficulty::Stated> {
+    let number = |key: &str, most: u64| {
+        fields
+            .get(key)
+            .and_then(Value::as_u64)
+            .filter(|n| (1..=most).contains(n))
+    };
+    Some(crate::difficulty::Stated {
+        count: number(WEIGH_FOR_KEYS.0, WEIGH_FOR_MOST.0)?,
+        level: number(WEIGH_FOR_KEYS.1, WEIGH_FOR_MOST.1)?,
+    })
+}
+impl Rules {
+    /// What inspiration does in this campaign's runs: its only rule, or the chosen one of
+    /// several. `None` when its packages have no inspiration rule or none is chosen.
+    pub fn inspiration(&self) -> Option<Inspiration> {
+        let rule = match self.inspiration_rules.as_slice() {
+            [only] => Some(only),
+            rules => rules
+                .iter()
+                .find(|rule| Some(rule.id) == self.inspiration_choice),
+        };
+        rule.map(|rule| rule.effect)
     }
 }
 impl Options {
@@ -132,7 +173,8 @@ impl Options {
                 .get("splat_rule")
                 .and_then(|v| v.get("parameters"))
                 .ok_or("Selected initiative rule has no parameters.")?;
-            result.initiative.grouping = match params.get("grouping").and_then(Value::as_str) {
+            result.rules.initiative.grouping = match params.get("grouping").and_then(Value::as_str)
+            {
                 Some("identical") => Grouping::Identical,
                 Some("individual") => Grouping::Individual,
                 Some("by_side") => Grouping::BySide,
@@ -151,7 +193,7 @@ impl Options {
                     );
                 }
             };
-            result.initiative.roster_ties = match params.get("tie").and_then(Value::as_str) {
+            result.rules.initiative.roster_ties = match params.get("tie").and_then(Value::as_str) {
                 None | Some("core_rule") => false,
                 Some("roster") => true,
                 _ => return Err("The selected initiative tie rule is not supported.".into()),
@@ -162,141 +204,53 @@ impl Options {
                 return Err("Unsupported initiative group order.".into());
             }
         }
-        result.inspiration_rules = inspiration_rules(campaign, catalogue, document);
-        result.house_rules = house_rule_notes(campaign, catalogue, document);
-        result.in_play = splat_campaign::trackers::read_in_play(entry.fields.get("splat_in_play"))?;
+        result.rules.inspiration_rules = inspiration_rules(campaign, catalogue, document);
+        result.rules.house_rules = house_rule_notes(campaign, catalogue, document);
+        result.rules.in_play =
+            splat_campaign::trackers::read_in_play(entry.fields.get("splat_in_play"))?;
+        result.rules.weigh_for = read_weigh_for(&entry.fields);
         // A note in play that is gone keeps its row, so that the DM can switch it off.
-        for id in &result.in_play {
-            if !result.house_rules.iter().any(|(note, _)| note == id) {
-                result.house_rules.push((*id, format!("{id} (not found)")));
+        for id in &result.rules.in_play {
+            if !result.rules.house_rules.iter().any(|(note, _)| note == id) {
+                result
+                    .rules
+                    .house_rules
+                    .push((*id, format!("{id} (not found)")));
             }
         }
-        result.inspiration_choice = chosen_inspiration(
+        result.rules.inspiration_choice = chosen_inspiration(
             entry
                 .fields
                 .get("splat_rule_choices")
                 .and_then(|v| v.get(inspiration::CHOICE)),
             catalogue,
-            &result.inspiration_rules,
+            &result.rules.inspiration_rules,
         );
         Ok(result)
     }
-    /// What inspiration does in this campaign's runs: its only rule, or the chosen one of
-    /// several. `None` when its packages have no inspiration rule or none is chosen.
-    pub fn inspiration(&self) -> Option<Inspiration> {
-        let rule = match self.inspiration_rules.as_slice() {
-            [only] => Some(only),
-            rules => rules
-                .iter()
-                .find(|rule| Some(rule.id) == self.inspiration_choice),
-        };
-        rule.map(|rule| rule.effect)
-    }
     pub fn directory(&self, campaign: &Campaign) -> Result<PathBuf, String> {
-        campaign.storage_folder(&self.folder, StorageFolder::Runs)
+        run_directory(&self.folder, campaign)
     }
     /// Existing run files that a folder change would hide, including unreadable saves.
     pub fn runs_left_in(&self, old: &Self, campaign: &Campaign) -> Result<Vec<PathBuf>, String> {
-        let from = old.directory(campaign)?;
-        let to = self.directory(campaign)?;
-        if from == to
-            || !from
-                .try_exists()
-                .map_err(splat_content::file_fault::on_read(&from))?
-        {
-            return Ok(Vec::new());
-        }
-        if to.exists() && fs::canonicalize(&from).ok() == fs::canonicalize(&to).ok() {
-            return Ok(Vec::new());
-        }
-        fs::read_dir(&from)
-            .map_err(splat_content::file_fault::on_read(&from))?
-            .map(|file| {
-                let file = file.map_err(splat_content::file_fault::on_read(&from))?;
-                Ok((file
-                    .file_type()
-                    .map_err(splat_content::file_fault::on_read(&from))?
-                    .is_file()
-                    && file
-                        .path()
-                        .extension()
-                        .is_some_and(|extension| extension == "json"))
-                .then(|| file.path()))
-            })
-            .collect::<Result<Vec<_>, String>>()
-            .map(|files| files.into_iter().flatten().collect())
+        runs_left(&old.directory(campaign)?, &self.directory(campaign)?)
     }
 
-    /// Stage every save without replacing a file. Change settings only after all copies exist.
+    /// Stage every save without replacing a file, then change the folder (`move_runs`).
     pub fn move_runs_and_save(
         &self,
         old: &Self,
         campaign: &Campaign,
         baseline: &str,
     ) -> Result<Option<String>, String> {
-        let files = self.runs_left_in(old, campaign)?;
-        let target = self.directory(campaign)?;
-        fs::create_dir_all(&target).map_err(splat_content::file_fault::on_make_folder(&target))?;
-        let mut copied = Vec::new();
-        let result = (|| {
-            for source in &files {
-                let destination = target.join(source.file_name().ok_or("Invalid run file name")?);
-                let bytes = fs::read(source).map_err(splat_content::file_fault::on_read(source))?;
-                // The one write path: a first creation, refused where a file has the path.
-                match crate::file_batch::write(&destination, None, Some(&bytes)) {
-                    crate::file_batch::Written::Done(())
-                    | crate::file_batch::Written::Unsynced((), _) => {}
-                    outcome => {
-                        return Err(format!(
-                            "Could not move runs. No existing file was replaced: {}",
-                            outcome.words(&destination).unwrap_or_default()
-                        ));
-                    }
-                }
-                copied.push((source.clone(), destination, bytes));
-            }
-            self.save(campaign, baseline)
-        })();
-        // Each copy and each source goes only while it holds the bytes this move read
-        // (`file_batch::write`, the one conditional write).
-        use crate::file_batch::{Refusal, Written, write};
-        if let Err(error) = result {
-            let mut words = vec![error];
-            for (_, destination, bytes) in &copied {
-                // A copy that changed since this move made it stays, with its words.
-                match write(destination, Some(bytes), None) {
-                    Written::Done(()) | Written::Refused(_) => {}
-                    outcome => words.extend(outcome.words(destination)),
-                }
-            }
-            return Err(words.join(" "));
-        }
-        let mut warnings = Vec::new();
-        for (source, _, bytes) in copied {
-            match write(&source, Some(&bytes), None) {
-                Written::Done(()) => {}
-                Written::Refused(refusal @ (Refusal::Io(_) | Refusal::Unreadable(_))) => {
-                    warnings.push(refusal.words(&source));
-                }
-                Written::Refused(Refusal::Changed | Refusal::Exists) => warnings.push(format!(
-                    "{} changed during the move and stays in the old folder.",
-                    source.display()
-                )),
-                outcome @ (Written::Unsynced(..) | Written::NotRestored { .. }) => {
-                    warnings.extend(outcome.words(&source));
-                }
-            }
-        }
-        Ok((!warnings.is_empty())
-            .then(|| format!("Settings saved and runs copied. {}", warnings.join(" "))))
+        move_runs(&self.folder, &old.folder, campaign, baseline)
     }
 
+    /// Writes the folder and the rules: the rules draft's commit, with the folder as the file
+    /// holds it.
     pub fn save(&self, campaign: &Campaign, baseline: &str) -> Result<(), String> {
         self.directory(campaign)?;
-        let document = CampaignDocument::load(campaign)?;
-        if document.text != baseline {
-            return Err("Campaign settings changed on disk. Reload before saving.".into());
-        }
+        let document = document_at(campaign, baseline)?;
         let entry = Entry::parse(&document.path, &document.text)?;
         let relative = "Rules/Encounter Initiative.md";
         let rule_path = note_path(&campaign.path, relative)?;
@@ -319,13 +273,13 @@ impl Options {
         } else {
             Uuid::new_v4()
         };
-        let grouping = match self.initiative.grouping {
+        let grouping = match self.rules.initiative.grouping {
             Grouping::Identical => "identical",
             Grouping::Individual => "individual",
             Grouping::BySide => "by_side",
             Grouping::Explicit => "explicit",
         };
-        let value: Value = serde_yaml_ng::from_str(&format!("mechanic: {MECHANIC}\nmode: replace\nimplementation: splat:manual_initiative\nparameters:\n  grouping: {grouping}\n  within_group: {}\n  tie: {}\n  group_bonus: first_npc_in_roster\n", if self.initiative.roster_ties {"roster"}else{"controller"}, if self.initiative.roster_ties {"roster"}else{"core_rule"})).map_err(|e|e.to_string())?;
+        let value: Value = serde_yaml_ng::from_str(&format!("mechanic: {MECHANIC}\nmode: replace\nimplementation: splat:manual_initiative\nparameters:\n  grouping: {grouping}\n  within_group: {}\n  tie: {}\n  group_bonus: first_npc_in_roster\n", if self.rules.initiative.roster_ties {"roster"}else{"controller"}, if self.rules.initiative.roster_ties {"roster"}else{"core_rule"})).map_err(|e|e.to_string())?;
         let source = previous.clone().unwrap_or_else(|| format!("---\nsplat_schema: 2\nsplat_id: {rule_id}\nsplat_kind: rule\nsplat_name: Campaign initiative\nsplat_run_settings: true\nsplat_rule: {{}}\n---\n\nNPC group rolls use the first NPC in roster order as the group's initiative bonus and roll mode. Player initiative is entered separately.\n"));
         let rule = splat::content::formats::patch_model(
             &source,
@@ -354,10 +308,15 @@ impl Options {
         );
         // A choice is kept only while there is something to choose between.
         match self
+            .rules
             .inspiration_choice
-            .filter(|_| self.inspiration_rules.len() > 1)
-            .and_then(|id| self.inspiration_rules.iter().find(|rule| rule.id == id))
-        {
+            .filter(|_| self.rules.inspiration_rules.len() > 1)
+            .and_then(|id| {
+                self.rules
+                    .inspiration_rules
+                    .iter()
+                    .find(|rule| rule.id == id)
+            }) {
             Some(rule) => {
                 choices.insert(
                     inspiration::CHOICE.into(),
@@ -375,25 +334,20 @@ impl Options {
         }
         let mut fields = vec![
             ("splat_rule_choices", Some(choices.into())),
-            (
-                "splat_run_storage",
-                Some(
-                    serde_yaml_ng::to_value(serde_json::json!({"directory":self.folder.trim()}))
-                        .map_err(|e| e.to_string())?,
-                ),
-            ),
+            ("splat_run_storage", Some(run_storage(&self.folder)?)),
         ];
         // The in-play list changes only when a switch changed, so a campaign with no house rule
         // note gains no key.
         if splat_campaign::trackers::read_in_play(entry.fields.get("splat_in_play"))?
-            != self.in_play
+            != self.rules.in_play
         {
             fields.push((
                 "splat_in_play",
-                (!self.in_play.is_empty())
+                (!self.rules.in_play.is_empty())
                     .then(|| {
                         serde_yaml_ng::to_value(
-                            self.in_play
+                            self.rules
+                                .in_play
                                 .iter()
                                 .map(|id| serde_json::json!({ "id": id }))
                                 .collect::<Vec<_>>(),
@@ -402,6 +356,28 @@ impl Options {
                     .transpose()
                     .map_err(|e| e.to_string())?,
             ));
+        }
+        // The stated party: each key changes only when its own value changed, so a campaign that
+        // states none gains no key, and a value the form did not change keeps its line whole.
+        let was = read_weigh_for(&entry.fields);
+        if was != self.rules.weigh_for {
+            let now = self.rules.weigh_for;
+            for (key, before, after) in [
+                (
+                    WEIGH_FOR_KEYS.0,
+                    was.map(|stated| stated.count),
+                    now.map(|stated| stated.count),
+                ),
+                (
+                    WEIGH_FOR_KEYS.1,
+                    was.map(|stated| stated.level),
+                    now.map(|stated| stated.level),
+                ),
+            ] {
+                if before != after || after.is_none() {
+                    fields.push((key, after.map(Value::from)));
+                }
+            }
         }
         let text = splat::content::formats::patch_model(&document.text, &fields)?;
         let folder = rule_path.parent().ok_or("Invalid rules folder")?;
@@ -417,6 +393,149 @@ impl Options {
         .done()?
         .map_or(Ok(()), Err)
     }
+}
+
+/// The folder a run folder setting names: inside the campaign folder, unless the path is
+/// absolute.
+pub fn run_directory(folder: &str, campaign: &Campaign) -> Result<PathBuf, String> {
+    campaign.storage_folder(folder, StorageFolder::Runs)
+}
+
+/// The run files in `from` that a change to `to` would hide, including unreadable saves.
+pub fn runs_left(from: &Path, to: &Path) -> Result<Vec<PathBuf>, String> {
+    if from == to
+        || !from
+            .try_exists()
+            .map_err(splat_content::file_fault::on_read(from))?
+    {
+        return Ok(Vec::new());
+    }
+    if to.exists() && fs::canonicalize(from).ok() == fs::canonicalize(to).ok() {
+        return Ok(Vec::new());
+    }
+    fs::read_dir(from)
+        .map_err(splat_content::file_fault::on_read(from))?
+        .map(|file| {
+            let file = file.map_err(splat_content::file_fault::on_read(from))?;
+            Ok((file
+                .file_type()
+                .map_err(splat_content::file_fault::on_read(from))?
+                .is_file()
+                && file
+                    .path()
+                    .extension()
+                    .is_some_and(|extension| extension == "json"))
+            .then(|| file.path()))
+        })
+        .collect::<Result<Vec<_>, String>>()
+        .map(|files| files.into_iter().flatten().collect())
+}
+
+/// The run folder's move: stage every save without replacing a file, and change the folder
+/// (`save_folder`) only after all copies exist.
+pub fn move_runs(
+    folder: &str,
+    old: &str,
+    campaign: &Campaign,
+    baseline: &str,
+) -> Result<Option<String>, String> {
+    let target = run_directory(folder, campaign)?;
+    let files = runs_left(&run_directory(old, campaign)?, &target)?;
+    fs::create_dir_all(&target).map_err(splat_content::file_fault::on_make_folder(&target))?;
+    let mut copied = Vec::new();
+    let result = (|| {
+        for source in &files {
+            let destination = target.join(source.file_name().ok_or("Invalid run file name")?);
+            let bytes = fs::read(source).map_err(splat_content::file_fault::on_read(source))?;
+            // The one write path: a first creation, refused where a file has the path.
+            match crate::file_batch::write(&destination, None, &bytes) {
+                crate::file_batch::Written::Done(())
+                | crate::file_batch::Written::Unsynced((), _) => {}
+                outcome => {
+                    return Err(format!(
+                        "Could not move runs. No existing file was replaced: {}",
+                        outcome.words(&destination).unwrap_or_default()
+                    ));
+                }
+            }
+            copied.push((source.clone(), destination, bytes));
+        }
+        save_folder(folder, campaign, baseline)
+    })();
+    // Each copy and each source goes only while it holds the bytes this move read
+    // (`file_batch::write`, the one conditional write).
+    use crate::file_batch::{OwnFile, Refusal, Written, remove_read};
+    if let Err(error) = result {
+        let mut words = vec![error];
+        for (_, destination, bytes) in &copied {
+            // A copy that changed since this move made it stays, with its words.
+            match remove_read(destination, bytes).forget_own(OwnFile::RolledBack) {
+                Written::Done(()) | Written::Refused(_) => {}
+                outcome => words.extend(outcome.words(destination)),
+            }
+        }
+        return Err(words.join(" "));
+    }
+    let mut warnings = Vec::new();
+    for (source, destination, bytes) in copied {
+        // `OwnFile::Moved` is true only while the copy holds these bytes: a sync or the DM
+        // may have taken it away or changed it since.
+        if fs::read(&destination).ok().as_deref() != Some(bytes.as_slice()) {
+            warnings.push(format!(
+                "{} stays in the old folder: its copy in the new folder is gone or changed.",
+                source.display()
+            ));
+            continue;
+        }
+        match remove_read(&source, &bytes).forget_own(OwnFile::Moved) {
+            Written::Done(()) => {}
+            Written::Refused(refusal @ (Refusal::Io(_) | Refusal::Unreadable(_))) => {
+                warnings.push(refusal.words(&source));
+            }
+            Written::Refused(Refusal::Changed | Refusal::Exists) => warnings.push(format!(
+                "{} changed during the move and stays in the old folder.",
+                source.display()
+            )),
+            outcome @ (Written::Unsynced(..) | Written::NotRestored { .. }) => {
+                warnings.extend(outcome.words(&source));
+            }
+        }
+    }
+    Ok((!warnings.is_empty())
+        .then(|| format!("Settings saved and runs copied. {}", warnings.join(" "))))
+}
+
+/// The folder's field as the file holds it: the folder without its outer spaces.
+fn run_storage(folder: &str) -> Result<Value, String> {
+    serde_yaml_ng::to_value(serde_json::json!({ "directory": folder.trim() }))
+        .map_err(|e| e.to_string())
+}
+
+/// The manifest, while it still holds `baseline`.
+fn document_at(campaign: &Campaign, baseline: &str) -> Result<CampaignDocument, String> {
+    let document = CampaignDocument::load(campaign)?;
+    if document.text != baseline {
+        return Err("Campaign settings changed on disk. Reload before saving.".into());
+    }
+    Ok(document)
+}
+
+/// Writes the run folder alone (`splat_run_storage`): the run folder draft's commit
+/// (issue #1130). The rules, their note and every other field keep the bytes they have.
+pub fn save_folder(folder: &str, campaign: &Campaign, baseline: &str) -> Result<(), String> {
+    run_directory(folder, campaign)?;
+    let document = document_at(campaign, baseline)?;
+    let text = splat::content::formats::patch_model(
+        &document.text,
+        &[("splat_run_storage", Some(run_storage(folder)?))],
+    )?;
+    crate::file_batch::apply(&[crate::file_batch::Change::text(
+        note_path(&campaign.path, &document.path)?,
+        document.baseline.as_deref(),
+        Some(&text),
+    )])
+    .done()?
+    .map_or(Ok(()), Err)
 }
 
 /// The campaign's saved choice of inspiration rule, if it still names one of its rules. A
@@ -682,12 +801,12 @@ mod tests {
     #[test]
     fn no_inspiration_rule_comes_first() {
         // Without a rule in the campaign's packages or notes, there is no inspiration.
-        assert_eq!(Options::default().inspiration(), None);
+        assert_eq!(Options::default().rules.inspiration(), None);
         let dir = tempfile::tempdir().unwrap();
         let campaign = campaign(dir.path());
         let load = || {
             let catalogue = Catalogue::load(&[], Some(&campaign)).unwrap();
-            Options::load(&campaign, &catalogue).unwrap()
+            Options::load(&campaign, &catalogue).unwrap().rules
         };
         // A new campaign uses the SRD 5.2.1 package, and so its rule.
         assert_eq!(load().inspiration(), Some(Inspiration::Reroll));
@@ -708,8 +827,11 @@ mod tests {
         };
         for effect in [Inspiration::Advantage, Inspiration::Reroll] {
             let chosen = Options {
-                inspiration_choice: Some(pick(effect)),
-                ..both.clone()
+                rules: Rules {
+                    inspiration_choice: Some(pick(effect)),
+                    ..both.clone()
+                },
+                ..Options::default()
             };
             let document = CampaignDocument::load(&campaign).unwrap();
             chosen.save(&campaign, &document.text).unwrap();
@@ -718,8 +840,11 @@ mod tests {
         // The chosen note is deleted: the settings still load, and the one rule left applies.
         let document = CampaignDocument::load(&campaign).unwrap();
         Options {
-            inspiration_choice: Some(pick(Inspiration::Advantage)),
-            ..both.clone()
+            rules: Rules {
+                inspiration_choice: Some(pick(Inspiration::Advantage)),
+                ..both.clone()
+            },
+            ..Options::default()
         }
         .save(&campaign, &document.text)
         .unwrap();
@@ -746,7 +871,8 @@ mod tests {
             .fields
             .insert("splat_rule_choices".into(), choices.into());
         let read = Options::read(&entry, &campaign, &catalogue, &document)
-            .expect("a choice that is gone does not stop the load");
+            .expect("a choice that is gone does not stop the load")
+            .rules;
         assert_eq!(read.inspiration_choice, None);
         assert_eq!(read.inspiration(), Some(Inspiration::Reroll));
         // And at the choice's own boundary: one that is gone, and one that is not an
@@ -798,6 +924,7 @@ mod tests {
         let party = |budgets| crate::difficulty::Scale {
             budgets,
             party: crate::difficulty::party_of(&[3; 5]),
+            stated: None,
         };
         let rated = |budgets| party(budgets).weigh(&[], [Some(800)]).rating.unwrap();
         // A new campaign uses the SRD 5.2.1 package's table: 5 at level 3 have Low 750.
@@ -869,8 +996,8 @@ mod tests {
         let catalogue = Catalogue::load(&[], Some(&campaign)).unwrap();
         let loaded = Options::load(&campaign, &catalogue).unwrap();
         assert_eq!(
-            (&loaded.folder, &loaded.initiative),
-            (&next.folder, &next.initiative)
+            (&loaded.folder, &loaded.rules.initiative),
+            (&next.folder, &next.rules.initiative)
         );
     }
 
@@ -902,18 +1029,20 @@ mod tests {
         let document = CampaignDocument::load(&campaign).unwrap();
         let options = Options {
             folder: "Sessions/Combat".into(),
-            initiative: Initiative {
-                grouping: Grouping::BySide,
-                roster_ties: true,
+            rules: Rules {
+                initiative: Initiative {
+                    grouping: Grouping::BySide,
+                    roster_ties: true,
+                },
+                ..Rules::default()
             },
-            ..Options::default()
         };
         options.save(&campaign, &document.text).unwrap();
         let catalogue = Catalogue::load(&[], Some(&campaign)).unwrap();
         let loaded = Options::load(&campaign, &catalogue).unwrap();
         assert_eq!(
-            (&loaded.folder, &loaded.initiative),
-            (&options.folder, &options.initiative)
+            (&loaded.folder, &loaded.rules.initiative),
+            (&options.folder, &options.rules.initiative)
         );
         assert_eq!(
             options.directory(&campaign).unwrap(),
@@ -924,12 +1053,59 @@ mod tests {
         let rule = Entry::parse(rule, &source).unwrap();
         assert_eq!(splat::content::validate(&[rule]).warnings.len(), 0);
         let text = fs::read_to_string(dir.path().join("Campaign.md")).unwrap();
-        // A campaign with no house rule note gains no in-play key (F4).
+        // A campaign with no house rule note gains no in-play key (F4), and one that states
+        // no party no weigh-for key.
         assert!(!text.contains("splat_in_play"), "{text}");
+        assert!(!text.contains("splat_weigh_for"), "{text}");
         assert!(options.save(&campaign, &document.text).is_err());
         assert_eq!(
             fs::read_to_string(dir.path().join("Campaign.md")).unwrap(),
             text
+        );
+        // Row 10: a stated party saves in its two keys and reads back.
+        let campaign_md = dir.path().join("Campaign.md");
+        let stated = |count, level| Options {
+            rules: Rules {
+                weigh_for: Some(crate::difficulty::Stated { count, level }),
+                ..loaded.rules.clone()
+            },
+            ..loaded.clone()
+        };
+        stated(4, 3).save(&campaign, &text).unwrap();
+        let saved = fs::read_to_string(&campaign_md).unwrap();
+        let reload = || {
+            let catalogue = Catalogue::load(&[], Some(&campaign)).unwrap();
+            Options::load(&campaign, &catalogue).unwrap()
+        };
+        assert_eq!(reload().rules.weigh_for, stated(4, 3).rules.weigh_for);
+        // Splat keeps words it did not write: a comment on the level's line and a key of the
+        // DM's own beside it stay, byte for byte, when the level changes.
+        let edited = saved.replace(
+            "splat_weigh_for_level: 3\n",
+            "splat_weigh_for_level: 3 # Winter party\nweigh_note: Guest joins on Friday\n",
+        );
+        assert_ne!(edited, saved, "the DM's edit went in");
+        fs::write(&campaign_md, &edited).unwrap();
+        stated(4, 4).save(&campaign, &edited).unwrap();
+        assert_eq!(
+            fs::read_to_string(&campaign_md).unwrap(),
+            edited.replace(
+                "splat_weigh_for_level: 3 # Winter party",
+                "splat_weigh_for_level: 4 # Winter party"
+            ),
+            "the save changed the level's value and nothing else"
+        );
+        // A value that does not read is no stated party; the rest of the settings load.
+        let changed = fs::read_to_string(&campaign_md).unwrap();
+        fs::write(
+            &campaign_md,
+            changed.replace("splat_weigh_for_level: 4", "splat_weigh_for_level: four"),
+        )
+        .unwrap();
+        let unread = reload();
+        assert_eq!(
+            (unread.rules.weigh_for, &unread.folder),
+            (None, &options.folder)
         );
         let invalid = Options {
             folder: "../escape".into(),

@@ -33,6 +33,10 @@ actions!(
         NextPane,
         /// Shift+F6: the keyboard to the previous pane.
         PreviousPane,
+        /// Ctrl+Tab: the next tab of the row that has or heads the keyboard.
+        NextTab,
+        /// Ctrl+Shift+Tab: the previous tab.
+        PreviousTab,
     ]
 );
 
@@ -44,11 +48,14 @@ pub(crate) enum AppKey {
     Notes,
     Trackers,
     Find,
+    Replace,
     Save,
     Back,
     Forward,
     NextPane,
     PreviousPane,
+    NextTab,
+    PreviousTab,
     Escape,
     Undo,
     Settings,
@@ -93,6 +100,11 @@ pub(crate) const APP_KEYS: &[KeyRow<AppKey>] = &[
         "Find in the note or the reader, or go to the page\u{2019}s search",
     ),
     row(
+        AppKey::Replace,
+        &[Chord::Ctrl("h")],
+        "Find and replace in the note you are writing",
+    ),
+    row(
         AppKey::Save,
         &[Chord::Ctrl("s")],
         "Save the draft you are working on",
@@ -116,6 +128,16 @@ pub(crate) const APP_KEYS: &[KeyRow<AppKey>] = &[
         AppKey::PreviousPane,
         &[Chord::Shift("f6")],
         "The keyboard to the previous pane, panel or tile",
+    ),
+    row(
+        AppKey::NextTab,
+        &[Chord::Ctrl("tab")],
+        "The next tab: of the row of tabs where the keyboard is, or over the page it is in",
+    ),
+    row(
+        AppKey::PreviousTab,
+        &[Chord::CtrlShift("tab")],
+        "The tab before",
     ),
     row(
         AppKey::Escape,
@@ -143,7 +165,12 @@ pub(crate) const APP_KEYS: &[KeyRow<AppKey>] = &[
 /// The keys whose order the app's rows say (`Section::orders`): a page's own row of one is its
 /// step in that order. Escape's is `SplatRoot::take_escape`; Ctrl+Z's is `kit::undo_key` (a page
 /// that claims the key, the live run, is the place its Undo is pressed).
-const ORDERED: &[Chord] = &[Chord::Plain("escape"), Chord::Ctrl("z")];
+const ORDERED: &[Chord] = &[
+    Chord::Plain("escape"),
+    Chord::Ctrl("z"),
+    Chord::Ctrl("tab"),
+    Chord::CtrlShift("tab"),
+];
 
 /// Whether `event` is the app table's `key`, the one place that reads a listener's app key.
 pub(crate) fn is(key: AppKey, event: &gpui::KeyDownEvent, cx: &App) -> bool {
@@ -162,6 +189,7 @@ fn bound(key: AppKey) -> Vec<Bound> {
         AppKey::Notes => one(Box::new(super::ToggleNotes), None),
         AppKey::Trackers => one(Box::new(super::ToggleTrackers), None),
         AppKey::Find => one(Box::new(kit::find::Find), None),
+        AppKey::Replace => one(Box::new(kit::find::FindReplace), None),
         AppKey::Save => one(Box::new(super::Save), Some("SplatRoot")),
         AppKey::Back => vec![
             (Box::new(places::Back), Some("SplatRoot")),
@@ -173,6 +201,8 @@ fn bound(key: AppKey) -> Vec<Bound> {
         ],
         AppKey::NextPane => one(Box::new(NextPane), None),
         AppKey::PreviousPane => one(Box::new(PreviousPane), None),
+        AppKey::NextTab => one(Box::new(NextTab), None),
+        AppKey::PreviousTab => one(Box::new(PreviousTab), None),
         AppKey::Escape => one(Box::new(super::Dismiss), Some("SplatRoot")),
         // A key listener, not an action (`SplatRoot::undo_key`): a field's own Ctrl+Z binding
         // comes first, and the press needs the key's place.
@@ -216,7 +246,13 @@ pub(crate) fn sections(page: Page) -> Vec<Section> {
     // menu), only while the list or its search has the keyboard.
     if matches!(
         page,
-        Page::Encounters | Page::Timeline | Page::World | Page::Party
+        Page::Encounters
+            | Page::Sessions
+            | Page::Timeline
+            | Page::World
+            | Page::Party
+            | Page::Library
+            | Page::Campaign
     ) {
         all.push(Section::in_mode(
             "In a list",
@@ -230,6 +266,18 @@ pub(crate) fn sections(page: Page) -> Vec<Section> {
         "a tab has the keyboard",
         kit::tabs::KEYS,
     ));
+    // A find bar's own keys, while it has the keyboard; its `Replace with` field (Ctrl+H, in
+    // Write) has its own Enter.
+    all.push(Section::in_field(
+        "In the find bar",
+        "a find bar has the keyboard",
+        kit::find::KEYS,
+    ));
+    all.push(Section::in_field(
+        "In Replace with",
+        "the find bar’s Replace with field has the keyboard",
+        kit::find::REPLACE_KEYS,
+    ));
     all.push(Section::new("On every page", APP_KEYS).orders(ORDERED));
     all
 }
@@ -240,17 +288,17 @@ fn layer_id() -> ElementId {
 }
 
 /// Whether the Keys panel is open.
-pub(crate) fn open(cx: &App) -> bool {
-    kit::menu::is_open(&layer_id(), cx)
+pub(crate) fn open(window: &Window, cx: &App) -> bool {
+    kit::menu::is_open(&layer_id(), window, cx)
 }
 
 /// F1, `Keys` in the rail and `Keys` in Settings: open the Keys panel, or close it. It opens only
 /// over the page: under the close prompt, the copy dialog, a dialog or another open layer (a
 /// run row's menu that holds a pending choice), nothing opens, and that layer stays as it is.
 pub(crate) fn toggle(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
-    if open(cx) {
+    if open(window, cx) {
         kit::menu::close_open_popup(window, cx);
-    } else if !root.modal_open(cx) {
+    } else if !root.modal_open(window, cx) {
         root.reported = None;
         kit::menu::open_popup(layer_id(), window, cx);
     }
@@ -303,6 +351,33 @@ pub(crate) fn next_pane(
     step_pane(root, true, window, cx);
 }
 
+/// Ctrl+Tab or Ctrl+Shift+Tab: the row of tabs that has or heads the keyboard steps
+/// (`kit::tabs::step`). Over a raised layer, or with no such row, the key goes on: a DM screen
+/// tile's own tabs take it then.
+fn step_tab(forward: bool, window: &mut Window, cx: &mut Context<SplatRoot>) {
+    if kit::layer::raised_drawn(window, cx) || !kit::tabs::step(forward, window, cx) {
+        cx.propagate();
+    }
+}
+
+pub(crate) fn next_tab(
+    _: &mut SplatRoot,
+    _: &NextTab,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) {
+    step_tab(true, window, cx);
+}
+
+pub(crate) fn previous_tab(
+    _: &mut SplatRoot,
+    _: &PreviousTab,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) {
+    step_tab(false, window, cx);
+}
+
 pub(crate) fn previous_pane(
     root: &mut SplatRoot,
     _: &PreviousPane,
@@ -316,10 +391,10 @@ pub(crate) fn previous_pane(
 pub(crate) fn open_settings(
     root: &mut SplatRoot,
     _: &OpenSettings,
-    _: &mut Window,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    if !root.modal_open(cx) {
+    if !root.modal_open(window, cx) {
         root.show_page(Page::Settings, cx);
     }
 }
@@ -341,7 +416,7 @@ pub(crate) fn layer(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
-    if !open(cx) {
+    if !open(window, cx) {
         return None;
     }
     let id = layer_id();
@@ -359,7 +434,10 @@ pub(crate) fn layer(
     )
 }
 
-/// The Keys panel: the shown page's keys and the app's, then `Report a problem`.
+/// The Keys panel: `Report a problem`, then the shown page's keys and the app's. The button is
+/// the panel's one Tab stop, and the keyboard goes to it as the panel opens (`kit::menu`'s first
+/// stop), so it stands at the top: the panel opens at its top, with the page's own keys in view,
+/// however long the list is.
 fn panel(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let c = colors();
     kit::target(
@@ -370,8 +448,8 @@ fn panel(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
             .p(XS)
             .w(px(520.0))
             .child(kit::text(Type::Heading, c.text, "Keys"))
-            .child(key_table::panel(&sections(root.app.page)))
-            .child(report_section(root, "keys-report-problem", cx)),
+            .child(report_section(root, "keys-report-problem", cx))
+            .child(key_table::panel(&sections(root.app.page))),
         "Keys panel",
     )
     .into_any_element()

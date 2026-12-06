@@ -501,13 +501,16 @@ pub(super) fn replacement(
                     kit::v_flex()
                         .flex_1()
                         .min_w_0()
-                        .child(kit::body_text(row.name.clone()))
+                        // The package follows the name, as in Add participants' results.
                         .child(
                             kit::flex_row()
-                                .ty_small_muted()
-                                .children(detail)
-                                .children(row.source.clone().map(|s| div().ml(XS).child(s))),
-                        ),
+                                .items_baseline()
+                                .child(kit::body_text(row.name.clone()))
+                                .children(row.source.clone().map(|s| {
+                                    div().ml(XS).ty_small_muted().whitespace_nowrap().child(s)
+                                })),
+                        )
+                        .child(kit::flex_row().ty_small_muted().children(detail)),
                 )
                 .child(
                     kit::Button::secondary(

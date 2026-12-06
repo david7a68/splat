@@ -55,14 +55,6 @@ impl Message {
         }
     }
 
-    /// The first action hangs `hang` left of its place (a `line_start` Undo, `Button::hang`):
-    /// beside the words the gap before it grows by as much, so it stands `L` after them, and on
-    /// a line of its own its words start at the text edge.
-    pub fn hang(mut self, hang: gpui::Pixels) -> Self {
-        self.hang = hang;
-        self
-    }
-
     /// The width before a message's text edge: its mark, the room after it and its widest icon.
     pub fn lead(window: &Window) -> gpui::Pixels {
         let icon = [Tone::Info, Tone::Success, Tone::Warning, Tone::Error]
@@ -101,8 +93,14 @@ impl Message {
     }
 
     /// An action: `L` after the words when all the actions fit on the words' line, else under
-    /// the words, the first at their edge. The safe choice comes first.
-    pub fn action(mut self, action: impl IntoElement) -> Self {
+    /// the words, the first at their edge. The safe choice comes first. The first action's hang
+    /// (`MessageAction::hang`, a `line_start` control's) is the message's: beside the words the
+    /// gap before it grows by as much, so it stands `L` after them, and on a line of its own its
+    /// words start at the text edge. No caller sets it apart from its control (#1178).
+    pub fn action(mut self, action: impl MessageAction) -> Self {
+        if self.actions.is_empty() {
+            self.hang = action.hang();
+        }
         self.actions.push(action.into_any_element());
         self
     }
@@ -219,6 +217,26 @@ impl RenderOnce for Message {
             })
     }
 }
+
+/// A control that a message holds as an action (`Message::action`): how far it hangs left of
+/// its place. Only a `line_start` control hangs (`Button::hang`); the others keep the default.
+pub trait MessageAction: IntoElement {
+    fn hang(&self) -> gpui::Pixels {
+        gpui::px(0.0)
+    }
+}
+
+impl MessageAction for super::Button {
+    fn hang(&self) -> gpui::Pixels {
+        super::Button::hang(self)
+    }
+}
+
+impl MessageAction for super::IconButton {}
+impl MessageAction for super::Link {}
+impl MessageAction for AnyElement {}
+impl MessageAction for Div {}
+impl MessageAction for gpui::Stateful<Div> {}
 
 /// The actions in one band: the safe ones `S` apart, then the one that loses data `L` after them.
 /// The safe ones are one wrapping row, joined with the destructive one by a gap that lies only

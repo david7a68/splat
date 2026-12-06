@@ -104,6 +104,7 @@ pub(super) fn is_same_definition(definition: &Arc<Entry>) -> bool {
 fn same_row(a: &Participant, b: &Participant) -> bool {
     let Participant {
         key,
+        slot,
         npc,
         initiative_group,
         initiative_mode,
@@ -152,6 +153,7 @@ fn same_row(a: &Participant, b: &Participant) -> bool {
         && conditions == &b.conditions
         && notes == &b.notes
         && key == &b.key
+        && slot == &b.slot
         && name == &b.name
         && side == &b.side
         && initiative_group == &b.initiative_group
@@ -472,6 +474,7 @@ fn owned<T: Serialize + ?Sized>(value: &T) -> usize {
 fn row_weight(row: &Participant, kept: &Participant) -> usize {
     let Participant {
         key: _,
+        slot: _,
         npc: _,
         initiative_group,
         initiative_mode: _,
@@ -508,6 +511,7 @@ fn row_weight(row: &Participant, kept: &Participant) -> usize {
         owned(&kept.initial),
         owned(&kept.changes),
         owned(&kept.added_from),
+        owned(&kept.slot),
         owned(initiative_group),
         owned(shared_roll),
         owned(conditions),

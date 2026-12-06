@@ -31,6 +31,8 @@ pub struct State {
     /// step move, and the row Up and Down gave the keyboard to (the keyboard moves row to row
     /// and the row shows whole).
     pub(super) keys: kit::KeyList,
+    /// The About row and the sections column's keys (`list::sections_list`).
+    pub(super) sections: kit::KeyList,
     /// The reader's scroll, which a typed jump to a heading moves.
     reader_scroll: gpui::ScrollHandle,
     /// The reader's typed jump to a heading, for the file it shows (two files can claim one id):
@@ -39,9 +41,13 @@ pub struct State {
     pub(crate) asked: kit::markdown::PaneJump<crate::library::model::Reading>,
     /// The reader's find in the entry it shows, in Read (`kit::find`).
     pub(crate) find: kit::FindHandle,
-    /// The entry list's row count and the open entry's row, as the list drew them.
+    /// The entry list's keys as it last drew (`list::entry_keys`): a list key heard on the page
+    /// area goes to them (`list_key`).
+    pub(super) entry_keys: Option<kit::Keys<SplatRoot>>,
+    /// The list query the keys were last drawn for: a new one starts with no active row.
+    pub(super) entry_query: Option<crate::library::ListQuery>,
+    /// The entry list's row count, as the list drew it.
     pub(crate) list_rows: usize,
-    pub(super) list_selected: Option<usize>,
     /// A folder field's suggestions (`forms::folder_combo`): the field whose menu is open, and
     /// the folders read when it opened, kept while it stays open, for one root and kind.
     pub(super) folders: Option<(&'static str, std::path::PathBuf, String, Arc<Vec<String>>)>,
@@ -60,8 +66,11 @@ pub(crate) fn bindings(cx: &App) -> Vec<gpui::KeyBinding> {
 
 /// The Library's keys as the Keys panel shows them.
 pub(crate) fn key_sections() -> Vec<kit::key_table::Section> {
-    vec![kit::key_table::Section::new(
+    // Heard on the page area, and handed to the entry list (`list_key`); while the list has
+    // the keyboard it takes them itself, as every list does ("In a list").
+    vec![kit::key_table::Section::in_mode(
         "In the Library list",
+        "nothing else on the page has the keyboard",
         kit::ListCommand::ROWS,
     )]
 }
@@ -146,28 +155,47 @@ pub(crate) fn page_keys(
 ) -> gpui::Stateful<gpui::Div> {
     area.key_context("Library")
         .on_action(cx.listener(|root, command: &kit::ListCommand, window, cx| {
-            let allowed = list_key_allowed(root, *command, window, cx);
-            if allowed && list::key(root, *command, window, cx) {
-                cx.notify();
-            } else if !allowed || *command == kit::ListCommand::Open {
-                cx.propagate();
-            }
+            list_key(root, *command, window, cx);
         }))
         .on_action(cx.listener(dismiss))
 }
 
-fn list_key_allowed(
-    root: &SplatRoot,
+/// A list key heard on the page (`command`), when the list takes keys now: it goes to the entry
+/// list's keys as the key it is bound to (`kit::ListCommand::ROWS`).
+fn list_key(
+    root: &mut SplatRoot,
     command: kit::ListCommand,
-    window: &Window,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> bool {
-    let holds_row = root.pages.library.keys.focused(window);
-    if command == kit::ListCommand::Open {
-        holds_row
+) {
+    if list_keys(root, window, cx)
+        && let Some(keys) = root.pages.library.entry_keys.clone()
+    {
+        let key = kit::ListCommand::ROWS
+            .iter()
+            .find(|row| row.action == command)
+            .and_then(|row| match row.chords.first() {
+                Some(kit::Chord::Plain(key)) => Some(*key),
+                _ => None,
+            })
+            .expect("each list command has a plain key");
+        let keystroke = gpui::Keystroke::parse(key).expect("a key name");
+        if !keys.page_key(root, &keystroke, window, cx) {
+            cx.propagate();
+        }
+    }
+}
+
+/// Whether a list key heard on the page goes to the entry list now: the page area holds the
+/// keyboard (the list itself takes its keys first, `kit::Keys`) and nothing modal is open. Else
+/// the key goes on to the control that holds it.
+fn list_keys(root: &SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> bool {
+    let ours = window.focused(cx).is_none() || root.focus.is_focused(window);
+    if ours && !root.modal_open(window, cx) {
+        true
     } else {
-        !root.modal_open(cx)
-            && (holds_row || root.focus.is_focused(window) || window.focused(cx).is_none())
+        cx.propagate();
+        false
     }
 }
 
@@ -181,12 +209,15 @@ pub(crate) fn save_key(root: &mut SplatRoot, _: &mut Context<SplatRoot>) {
 fn dismiss(
     root: &mut SplatRoot,
     _: &crate::gui::Dismiss,
-    _: &mut Window,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
     let library = &mut root.app.library;
     let (package_form, new_form) = library.forms();
-    if kit::menu::any_open(cx) || kit::dialog::any_open(cx) || !(package_form || new_form) {
+    if kit::menu::any_open(window, cx)
+        || kit::dialog::any_open(window, cx)
+        || !(package_form || new_form)
+    {
         cx.propagate();
         return;
     }
@@ -250,9 +281,9 @@ fn body(
     // The reader's room: what the columns before it leave.
     let reader_width = rest - if list.list_hidden { 0.0 } else { list_width } - f32::from(theme::L);
     let reader = reader::pane(root, index, reader_width, window, cx);
-    let sections = (!compact).then(|| list::sections_column(root, &list, cx));
+    let sections = (!compact).then(|| list::sections_column(root, &list, window, cx));
     let entries =
-        (!list.list_hidden).then(|| list::entries_column(root, &list, index, compact, cx));
+        (!list.list_hidden).then(|| list::entries_column(root, &list, index, compact, window, cx));
     let reader = div()
         .size_full()
         .pl(if root.app.library.disk_changed() {

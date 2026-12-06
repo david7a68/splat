@@ -24,6 +24,25 @@ impl Loader {
         self.pending.is_some()
     }
 
+    /// Block until the index read in flight has its result (its completion signal, never a
+    /// clock), and hand it to the next `poll`, which takes it as it takes any. A test's wait.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn wait_for_load(&mut self) {
+        if let Some(rx) = self.pending.take() {
+            let (tx, ready) = mpsc::channel();
+            if let Ok(index) = rx.recv() {
+                let _ = tx.send(index);
+            }
+            self.pending = Some(ready);
+        }
+    }
+
+    /// Tests only: an index read in flight whose result the test sends on its own thread.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn load_from(&mut self, pending: mpsc::Receiver<ArtIndex>) {
+        self.pending = Some(pending);
+    }
+
     pub fn poll(&mut self, ctx: &StateContext, modules: &[Module]) {
         if !modules.iter().map(|m| &m.path).eq(self.roots.iter()) {
             self.roots = modules.iter().map(|m| m.path.clone()).collect();

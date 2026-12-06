@@ -19,24 +19,14 @@ use gpui::{
 use gpui_component::FocusTrapElement;
 use std::rc::Rc;
 
-/// The Escape of the dialog drawn in this frame, so the root's Escape reaches it wherever the
-/// keyboard is (`escape_open_dialog`).
-#[derive(Default)]
-pub struct OpenDialog(Option<super::OnAct>);
+// The Escape of the dialog drawn in this window's frame, so the root's Escape reaches it wherever
+// the keyboard is (`escape_open_dialog`), is the window's (`kit::layer::Layers::dialog`): each
+// frame starts with none (`kit::layer::begin_frame`).
 
-impl gpui::Global for OpenDialog {}
-
-/// Forget the last frame's dialog (the root calls it as each frame starts).
-pub fn begin_frame(cx: &mut App) {
-    cx.set_global(OpenDialog::default());
-}
-
-/// Run the open dialog's Escape; true when a dialog took it. The root's Escape calls it first,
-/// after an open menu.
+/// Run the window's open dialog's Escape; true when a dialog took it. The root's Escape calls it
+/// first, after an open menu.
 pub fn escape_open_dialog(window: &mut Window, cx: &mut App) -> bool {
-    let escape = cx
-        .try_global::<OpenDialog>()
-        .and_then(|open| open.0.clone());
+    let escape = super::layer::get(window, cx).and_then(|layers| layers.dialog.clone());
     match escape {
         Some(escape) => {
             // After the current update: the handler usually changes the view that is handling
@@ -49,15 +39,15 @@ pub fn escape_open_dialog(window: &mut Window, cx: &mut App) -> bool {
 }
 
 /// A full-window layer that is not a `Dialog` (a figure full size, `kit::markdown`) takes the
-/// root's Escape with `escape`, and blocks what a dialog blocks, in the frame it is drawn in.
-pub fn open_layer(cx: &mut App, escape: super::OnAct) {
-    cx.set_global(OpenDialog(Some(escape)));
+/// root's Escape with `escape`, and blocks what a dialog blocks, in the window and the frame it is
+/// drawn in.
+pub fn open_layer(window: &Window, cx: &mut App, escape: super::OnAct) {
+    super::layer::of(window, cx).dialog = Some(escape);
 }
 
-/// Whether a kit dialog was drawn in the last frame.
-pub fn any_open(cx: &App) -> bool {
-    cx.try_global::<OpenDialog>()
-        .is_some_and(|open| open.0.is_some())
+/// Whether a kit dialog was drawn in the window's last frame.
+pub fn any_open(window: &Window, cx: &App) -> bool {
+    super::layer::get(window, cx).is_some_and(|layers| layers.dialog.is_some())
 }
 
 /// `Dialog::new("unsaved-on-close", "Unsaved changes").child(...).destructive(...).action(keep)
@@ -162,11 +152,11 @@ impl RenderOnce for Dialog {
         // Escape reaches the dialog through the root's order only (`escape_open_dialog`), after an
         // open menu: a listener of its own would also close it on the Escape that closed the
         // menu.
-        cx.set_global(OpenDialog(
+        super::layer::of(window, cx).dialog = Some(
             self.on_escape
                 .clone()
-                .or_else(|| Some(std::rc::Rc::new(|_: &mut Window, _: &mut App| {}))),
-        ));
+                .unwrap_or_else(|| std::rc::Rc::new(|_: &mut Window, _: &mut App| {})),
+        );
         let line = h_flex()
             .pt(S)
             .when_some(self.destructive, |line, action| {

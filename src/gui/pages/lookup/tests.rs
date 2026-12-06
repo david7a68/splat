@@ -88,6 +88,25 @@ fn search_open_and_back() {
         chosen + 1 == shown,
         "Down stops at the last row shown: row {chosen} of {shown}"
     );
+    // The active result's menu (Shift+F10 from the field): Copy link copies its `[[link]]`.
+    let link = shell.read(move |root| {
+        let lookup = &root.app.lookup;
+        let id = lookup.result_id(chosen).expect("the active row");
+        let position: usize = id
+            .strip_prefix("Entry(")
+            .and_then(|id| id.strip_suffix(')'))
+            .and_then(|position| position.parse().ok())
+            .expect("an entry");
+        lookup.index().expect("the index").link_to(position)
+    });
+    shell.press("shift-f10");
+    assert!(
+        shell.bounds("Copy link").is_some(),
+        "the result's menu is open"
+    );
+    shell.press("enter");
+    let clipboard = shell.update(|_, _, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(clipboard, Some(link), "Copy link copied the result's link");
     // A press on a row reads it and closes the list.
     shell.click("id:lookup-result-0");
     assert_eq!(shell.read(entry_name), first);
@@ -104,6 +123,19 @@ fn search_open_and_back() {
     assert!(
         in_field(&mut shell),
         "Ctrl+K puts the keyboard in the field"
+    );
+    // The results again: the press chose row 0 for the key list too, so Enter reads it, not
+    // the row the arrows left.
+    shell.update(|root, _, cx| {
+        root.app.lookup.open_results();
+        cx.notify();
+    });
+    shell.settle();
+    shell.press("enter");
+    assert_eq!(
+        shell.read(entry_name),
+        first,
+        "Enter reads the row the press chose"
     );
     shell.press("escape");
     assert!(
@@ -245,6 +277,28 @@ fn search_open_and_back() {
         "Undo reroll all brings the NPC back"
     );
     assert!(shell.bounds(undo).is_none(), "the Undo is used up");
+    // Discard lets the NPC go with its Undo, which brings it back whole, card and all.
+    shell.click("id:lookup-discard-npc");
+    assert!(
+        shell.read(|root| root.app.lookup.generated().is_none()),
+        "Discard lets the NPC go"
+    );
+    let undo_discard = crate::design::outcome::UndoStep::of(
+        crate::design::outcome::Verb::Discard,
+        after.name.clone(),
+    )
+    .label();
+    shell.capture("run-lookup__04b-npc-discarded__1200x800");
+    shell.click(&undo_discard);
+    assert_eq!(
+        held(&mut shell),
+        after,
+        "Undo discard brings the NPC back whole"
+    );
+    assert!(
+        shell.bounds(&undo_discard).is_none() && shell.bounds("Reroll all").is_some(),
+        "the Undo is used up, and the card is the view again"
+    );
     shell.click(crate::lookup::SEARCH_NAME);
     shell.type_text("goblin");
     assert!(
@@ -298,6 +352,54 @@ fn search_open_and_back() {
     shell.click("Retry");
     wait_for_index(&mut shell);
     assert!(shell.read_app(|app| app.lookup.error().is_none()));
+    // A Discard's Undo ends at Lookup's one transition (`Lookup::transition`): another view
+    // (Trackers) ...
+    let discard = |shell: &mut Shell| {
+        shell.update(|root, _, _| root.app.lookup.show_card());
+        shell.click("id:lookup-discard-npc");
+        let name = shell.read_app(|app| app.lookup.discarded_name().map(str::to_owned));
+        let undo = crate::design::outcome::UndoStep::of(
+            crate::design::outcome::Verb::Discard,
+            name.expect("Discard keeps the NPC for its Undo"),
+        )
+        .label();
+        assert!(shell.bounds(&undo).is_some(), "Discard offers its Undo");
+        undo
+    };
+    let undo_discard = discard(&mut shell);
+    shell.update(|root, _, _| root.app.lookup.toggle_trackers());
+    shell.update(|root, _, _| root.app.lookup.toggle_trackers());
+    shell.settle();
+    assert!(
+        shell.bounds(&undo_discard).is_none(),
+        "another view ends the Discard's Undo"
+    );
+    // ... and another campaign: the NPC never comes back into a campaign it was not let go in.
+    shell.update(|root, _, _| root.app.lookup.generate());
+    let undo_discard = discard(&mut shell);
+    let (home, other) = shell.read_app(|app| {
+        let home = app.campaigns.active_campaign().unwrap().id;
+        let other = app
+            .campaigns
+            .all()
+            .iter()
+            .map(|campaign| campaign.id)
+            .find(|id| *id != home)
+            .expect("a second campaign");
+        (home, other)
+    });
+    for campaign in [other, home] {
+        shell.update(|root, _, cx| {
+            root.app.campaigns.choose(Some(campaign));
+            cx.notify();
+        });
+        shell.settle();
+    }
+    assert!(
+        shell.read_app(|app| app.lookup.discarded_name().is_none())
+            && shell.bounds(&undo_discard).is_none(),
+        "a campaign change ends the Discard's Undo"
+    );
 }
 
 /// Escape in the search field closes Lookup.
@@ -733,6 +835,47 @@ fn npc_in_lookup() {
         crate::gui::kit::probe::names()
     );
     shell.capture("npc-in-lookup__05-npc-edit-saved-in-lookup__1200x800");
+    // A package's entry at the same relative path is another note: Rook's Undo is not its, and
+    // shows again on Rook (the result's owner is the item on screen: `world::NoteOwner`).
+    let twin = shell.read(|root| {
+        root.app.campaigns.modules()[0]
+            .path
+            .join("NPCs/Rook Ambry.md")
+    });
+    std::fs::create_dir_all(twin.parent().unwrap()).unwrap();
+    std::fs::write(&twin, crate::library::note_text("Pack Rook", "rule", None)).unwrap();
+    shell.update(|root, _, _| root.app.lookup.refresh());
+    for _ in 0..1500 {
+        shell.wait(std::time::Duration::from_millis(50));
+        if shell.read(|root| {
+            root.app.lookup.index().is_some_and(|index| {
+                index
+                    .items
+                    .iter()
+                    .any(|item| item.entry.name == "Pack Rook")
+            })
+        }) {
+            break;
+        }
+    }
+    shell.click(crate::lookup::SEARCH_NAME);
+    shell.press("ctrl-a");
+    shell.type_text("Pack Rook");
+    assert_eq!(shell.read(entry_name).as_deref(), Some("Pack Rook"));
+    assert!(
+        crate::gui::kit::probe::names()
+            .iter()
+            .all(|name| !name.starts_with("Undo change to")),
+        "a package's entry at Rook's path shows no Undo of Rook's: {:?}",
+        crate::gui::kit::probe::names()
+    );
+    shell.press("ctrl-a");
+    shell.type_text("Rook Ambry");
+    assert_eq!(shell.read(entry_name).as_deref(), Some("Rook Ambry"));
+    assert!(
+        shell.bounds("Undo change to Rook Ambry").is_some(),
+        "Rook's Undo shows on Rook again"
+    );
     shell.click("Undo change to Rook Ambry");
     let undone = std::fs::read_to_string(&path).unwrap();
     assert!(

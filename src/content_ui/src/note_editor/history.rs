@@ -366,6 +366,13 @@ pub enum Exact {
         text: String,
         before: Selection,
     },
+    /// The bytes `range` become `text`, a step of its own with the caret after it: the find's
+    /// matches the DM saw drawn on these words, replaced (Ctrl+H, `NoteModel::replace_matches`).
+    Replace {
+        range: Range<usize>,
+        text: String,
+        before: Selection,
+    },
 }
 
 impl Edit {
@@ -381,7 +388,7 @@ impl Edit {
     pub fn after(&self) -> Option<Selection> {
         match self {
             Self::Replace { after, .. } => Some(*after),
-            Self::Exact(Exact::Pick { range, text, .. }) => {
+            Self::Exact(Exact::Pick { range, text, .. } | Exact::Replace { range, text, .. }) => {
                 let end = range.start + text.len();
                 Some(Selection::of(end..end, false))
             }
@@ -706,11 +713,18 @@ impl Versions {
                     made: false,
                 };
             }
-            Edit::Exact(Exact::Pick {
-                range,
-                text,
-                before,
-            }) => {
+            Edit::Exact(
+                Exact::Pick {
+                    range,
+                    text,
+                    before,
+                }
+                | Exact::Replace {
+                    range,
+                    text,
+                    before,
+                },
+            ) => {
                 let fits = |at: usize| at <= words.len() && words.is_char_boundary(at);
                 if range.start > range.end || !fits(range.start) || !fits(range.end) {
                     return Applied {

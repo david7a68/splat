@@ -246,7 +246,7 @@ pub struct Library {
     search: String,
     /// The list's matches (the index's answer), with what they were found for; `Found::of`
     /// says whether they are of the index the notes have now.
-    matches: Option<(ListQuery, index::Found)>,
+    matches: Option<(ListQuery, std::sync::Arc<index::Found>)>,
     /// Chosen creature facts. They apply in Creatures and to search results.
     filter: Filter,
     /// The list's place in the window as last drawn (`kit::ListPlaces::place`), for the trail's
@@ -1191,15 +1191,19 @@ impl Library {
         let written = write_note(&package.path, &note.path, Some(&note.text), &after);
         if let Err(error) = written {
             // The copy goes only while it holds the words the plan wrote.
-            use splat_campaign::file_batch::{Refusal, Written, write};
+            use splat_campaign::file_batch::{OwnFile, Refusal, Written, remove_read};
             let copy = package.path.join(&plan.relative);
-            return Err(match write(&copy, Some(plan.text.as_bytes()), None) {
-                Written::Done(()) | Written::Refused(Refusal::Changed | Refusal::Exists) => error,
-                outcome => match outcome.words(&copy) {
-                    Some(more) => format!("{error} {more}"),
-                    None => error,
+            return Err(
+                match remove_read(&copy, plan.text.as_bytes()).forget_own(OwnFile::RolledBack) {
+                    Written::Done(()) | Written::Refused(Refusal::Changed | Refusal::Exists) => {
+                        error
+                    }
+                    outcome => match outcome.words(&copy) {
+                        Some(more) => format!("{error} {more}"),
+                        None => error,
+                    },
                 },
-            });
+            );
         }
         kept.push_copy(DependencyUndo {
             root: package.path.clone(),
@@ -1632,6 +1636,27 @@ impl Library {
     fn invalidate(&mut self) {
         self.matches = None;
     }
+    /// Tests: block until the load in flight has its result (its own signal); the next frame
+    /// takes it. A load that gives no answer in a minute fails the test, so a worker that never
+    /// answers does not hang the suite.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn wait_for_load(&mut self) {
+        if let Some(rx) = self.pending.take() {
+            let (tx, ready) = mpsc::channel();
+            match rx.recv_timeout(std::time::Duration::from_secs(60)) {
+                Ok(result) => {
+                    let _ = tx.send(result);
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    panic!("the Library load gave no answer in 60 s")
+                }
+                // The worker ended with no answer: the next frame finds the channel closed.
+                Err(mpsc::RecvTimeoutError::Disconnected) => {}
+            }
+            self.pending = Some(ready);
+        }
+    }
+
     /// Read the Library again from disk.
     pub fn reload(&mut self, ctx: &StateContext, campaigns: &Campaigns) {
         self.reselect = self.open_after_load.take().or_else(|| self.open_file_id());
@@ -2505,9 +2530,9 @@ impl Library {
         if let Some(error) = outcome.words(&path) {
             self.error = Some(error.into());
         }
-        if let Written::Done(bytes) | Written::Unsynced(bytes, _) = outcome {
+        if let Written::Done(removed) | Written::Unsynced(removed, _) = outcome {
             self.kept
-                .set_deleted((path, bytes, words, name, campaign_id, file));
+                .set_deleted((path, removed.into_undo(), words, name, campaign_id, file));
             self.stale = true;
             self.content_changed = Some(campaign_path);
         }
@@ -2523,7 +2548,7 @@ impl Library {
             return;
         };
         let (path, file) = (path.clone(), file.clone());
-        let outcome = write(&path, None, Some(bytes));
+        let outcome = write(&path, None, bytes);
         let words = outcome.words(&path);
         match outcome {
             Written::Done(()) | Written::Unsynced(..) => {
@@ -4574,7 +4599,7 @@ mod tests {
                     words: "bronze".into(),
                     filter: Filter::default(),
                 },
-                found,
+                std::sync::Arc::new(found),
             ));
             library.peek = None;
             if dirty {

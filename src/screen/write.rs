@@ -283,8 +283,15 @@ pub(super) fn write_checked(
     expected: Option<Vec<u8>>,
     bytes: Option<Vec<u8>>,
 ) -> Checked {
-    use splat_campaign::file_batch::{Written, write};
-    let error = match write(path, expected.as_deref(), bytes.as_deref()) {
+    use splat_campaign::file_batch::{OwnFile, Written, remove_read, write};
+    let written = match (bytes.as_deref(), expected.as_deref()) {
+        (Some(bytes), expected) => write(path, expected, bytes),
+        // Only an Undo removes the file: it takes back the file its act made, while the file
+        // holds the bytes that act wrote.
+        (None, Some(expected)) => remove_read(path, expected).forget_own(OwnFile::Undone),
+        (None, None) => Written::Done(()),
+    };
+    let error = match written {
         // On disk: the screen moves on. A folder the system did not confirm is not shown here
         // (a gap the PR names); the next write meets the same folder.
         Written::Done(()) | Written::Unsynced((), _) => return Checked::Written,

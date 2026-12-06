@@ -12,7 +12,8 @@ This reference describes how Splat behaves across pages. The
   a tile, and Ctrl+PageUp, Ctrl+PageDown and Ctrl+1 to Ctrl+9 change its grid; **Keys** (F1) lists them. With no session played it says when one plays and offers **Resume fight**, **New session** and **Arrange**.
   The Run slot shows the open run or the unfinished runs. Each page keeps its state when you leave it.
   Splat reopens on the last page or the open run, with the window at the size
-  and place you left it (on a screen that is still there). The window's title
+  and place you left it (on a screen that is still there), and maximized or full
+  screen if it was. The window's title
   names the open campaign and the page. `splat --version` prints the version,
   and Settings shows it under About, with **Keys** and **Report a problem**
   (it opens the project's issue page and copies the version and system to
@@ -23,8 +24,10 @@ This reference describes how Splat behaves across pages. The
   Ctrl+, opens Settings and F11 switches full screen. F6 and Shift+F6 move
   the keyboard to the next and the previous pane (a column, a side panel, a
   tile, the run strip, the rail), and back to the control it had there; they
-  wait while a menu, a list of results or a dialog is open. In a row of tabs,
-  Ctrl+Tab and Ctrl+Shift+Tab choose the next and the previous tab. On a first launch it opens
+  wait while a menu, a list of results or a dialog is open. Ctrl+Tab and
+  Ctrl+Shift+Tab choose the next and the previous tab, in a row of tabs or in
+  the page under it (a field, a list); a small choice such as the touchpad
+  speed is no row of tabs. On a first launch it opens
   on Encounters. With no campaign, each page that needs one says what it is
   for and offers **Add campaign** (or **Choose a campaign**) and **Open the
   Library**.
@@ -72,6 +75,16 @@ This reference describes how Splat behaves across pages. The
   Ctrl+F puts the keyboard in the page's search field (or Lookup's, while
   Lookup has the keyboard), its words selected. While a dialog or a menu is
   open, Ctrl+F finds only in it, and does nothing to the page under it.
+- In Write, the `Outline` button beside the note's state shows the note's
+  word count and lists its headings; a choice puts the caret on that heading.
+- Ctrl+H in a note in Write opens the find bar with a `Replace with` row.
+  Enter there replaces the current match, Ctrl+Alt+Enter (or `Replace all`)
+  every match. Each replace is one Ctrl+Z in the note. A match that crosses
+  formatting (`**bold** word`) is not replaced, and the bar says so.
+- Ctrl+E on the Session page switches the note between Read and Write, as the
+  tab row's `Read` and `Write` button does. The other view opens at the same
+  place: Read puts the line the caret was on at its top; Write keeps the caret
+  while Read still shows its line, else puts it on the line at Read's top.
 - A scene is a plan task. Checking it saves the note. Scenes fold together
   when they would push the next fight out of view. A scene linked to a creature
   or NPC can start a fight when no run is open. A checked scene linked to a
@@ -82,8 +95,11 @@ This reference describes how Splat behaves across pages. The
 - In Library, **Create entry**, **Copy to…**, **Choose for this campaign** and
   **Delete entry** (on an entry the campaign owns) each leave a result with
   Undo. Undo refuses, with its reason, when a file or the campaign's choices
-  changed since. In the search field, Down moves into the list; the list takes
-  Home, End, Page Up and Page Down, and Escape clears the search's words. Back
+  changed since. In the search field, Up, Down, Page Up and Page Down move the
+  list's active row from the open entry's row, and Enter opens it; the list
+  takes Home and End too, and Escape clears the search's words. An entry's row
+  copies its link on Ctrl+C, and its menu (Shift+F10 or a right-click) has Copy
+  link and Open in Lookup. Back
   shows the list where you left it. A World note or an encounter of the open
   campaign has **Open in World** or **Open in Encounters**. A creature has
   **Compare in Lookup**: it stays in Lookup while you open another creature in

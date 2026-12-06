@@ -115,9 +115,10 @@ fn without_campaign(
             }
         },
     );
-    let follow = kit::on_edit(cx, move |root, note: &str| {
+    let follow = kit::on_edit(cx, move |root, to: &crate::lookup::card::Destination| {
         let SplatRoot { app, ctx, .. } = root;
-        app.lookup.open_note_link(note, Some(id), ctx);
+        app.lookup.open_destination(to);
+        ctx.request_repaint();
     });
     let reader = crate::gui::pages::reader::entry::EntryView::of_item(
         ("lookup-entry-view", id.as_u128() as u64),

@@ -94,7 +94,6 @@ pub(super) struct Arranged<'a> {
     pub open_first: bool,
     pub ready: Rows<ReadyRow<'a>>,
     pub history: Rows<PastSession<'a>>,
-    pub unreadable: Rows<&'a SavedRunInfo>,
     /// The run list could not be read, and why: the lists say so, never that they are empty
     /// (AB1, R41).
     pub runs_unread: Option<&'a crate::encounter_run::RunFolderFault>,
@@ -190,7 +189,6 @@ pub(super) fn arrange<'a>(
     for run in on_disk {
         let template = templates.of(run);
         match run.standing {
-            Standing::Unreadable => page.unreadable.push(run),
             Standing::Unfinished => {
                 page.in_progress.push(run);
                 unfinished.extend(template.map(|template| template.id));
@@ -503,19 +501,6 @@ mod tests {
         let page = arrange(&templates, &runs, None, &no_story());
         assert_eq!(ready_names(&page), ["Bridge"]);
         assert!(page.history[0].runs[0].template.is_none());
-    }
-
-    #[test]
-    fn unreadable_runs_stand_apart() {
-        let runs = [SavedRunInfo {
-            id: None,
-            ..old_run("", Standing::Unreadable)
-        }];
-        let none = Templates::default();
-        let page = arrange(&none, &runs, None, &no_story());
-        assert_eq!(page.unreadable.len(), 1);
-        assert!(page.in_progress.is_empty());
-        assert_eq!(page.ended_count(), 0);
     }
 
     #[test]

@@ -1012,8 +1012,9 @@ pub(super) fn view(
                     root,
                     &room.key,
                     cx,
-                    move |root: &mut SplatRoot, note: &str, _, cx| {
-                        root.app.lookup.open_note_link(note, Some(id), &root.ctx);
+                    move |root: &mut SplatRoot, to: &crate::lookup::card::Destination, _, cx| {
+                        root.app.lookup.open_destination(to);
+                        root.ctx.request_repaint();
                         cx.notify();
                     },
                 ));
@@ -1116,6 +1117,21 @@ fn editing(
     // none (its links resolve from no note).
     if let NoteDraft::Session(session) = draft {
         editor = editor.rolls_of(session);
+    }
+    // The note's file, where a pasted or dropped image is saved beside (`NoteEditor::file`).
+    let file: Option<std::rc::Rc<std::path::Path>> = match draft {
+        NoteDraft::Session(session) => root
+            .app
+            .sessions
+            .gv_note_of(session)
+            .map(|note| note.path.as_path().into()),
+        NoteDraft::World { id, .. } => root.app.lookup.index().and_then(|index| {
+            let at = index.position(id)?;
+            Some(std::path::Path::new(&index.items[at].entry.path).into())
+        }),
+    };
+    if let Some(file) = file {
+        editor = editor.file(file);
     }
     if let (NoteDraft::World { id, .. }, Some(name)) = (draft, name) {
         editor = editor

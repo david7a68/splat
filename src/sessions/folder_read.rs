@@ -102,6 +102,18 @@ impl Stamp {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    static PARSED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many times a read of the folder on this thread parsed a file's words (`found_in`): a test
+/// reads it.
+#[cfg(any(test, feature = "test-support"))]
+pub fn files_parsed() -> usize {
+    PARSED.with(std::cell::Cell::get)
+}
+
 /// What the last read of one Markdown file of the folder found.
 #[derive(Clone, Debug, PartialEq)]
 enum Found {
@@ -323,6 +335,22 @@ impl SessionFolder {
     /// Read the file at `path` (stamp `stamp`) now and keep what it holds. Whether that differs
     /// from its last read.
     fn take(&mut self, path: PathBuf, stamp: Stamp, now: SystemTime) -> bool {
+        let bytes = read(&path);
+        let print = bytes
+            .as_ref()
+            .ok()
+            .map(|bytes| splat_campaign::file_batch::Print::of(bytes));
+        // The bytes of the last read again (a read within a tick of a write, a stamp that moved
+        // with no new words): what that read found stands, and nothing is parsed again.
+        if let Some(kept) = self.files.get_mut(&path)
+            && print.is_some()
+            && kept.print == print
+        {
+            kept.stamp = stamp;
+            kept.settled = stamp.settled(now);
+            kept.seen = self.scans;
+            return false;
+        }
         let before = self.files.remove(&path).map(|kept| kept.found);
         // A note's last read is kept only for the file that was its row: a second copy that
         // breaks must not bring back its older words when the row's file goes.
@@ -336,7 +364,7 @@ impl SessionFolder {
             Some(Found::Unread { last, .. } | Found::Unopened { last }) => last.clone(),
             _ => None,
         };
-        let (found, text, print) = found_in(&path, last);
+        let (found, text) = found_in(&path, bytes, last);
         match (&found, text) {
             (Found::Note { note, .. }, Some(body)) => {
                 self.words
@@ -610,24 +638,22 @@ fn plan_forms(text: &str) -> Arc<[PlanForm]> {
 /// words.
 fn found_in(
     path: &Path,
+    bytes: std::io::Result<Vec<u8>>,
     last: Option<Note>,
-) -> (
-    Found,
-    Option<String>,
-    Option<splat_campaign::file_batch::Print>,
-) {
-    let Ok(bytes) = read(path) else {
-        return (Found::Unopened { last }, None, None);
+) -> (Found, Option<String>) {
+    let Ok(bytes) = bytes else {
+        return (Found::Unopened { last }, None);
     };
-    let print = Some(splat_campaign::file_batch::Print::of(&bytes));
     let Ok(text) = String::from_utf8(bytes) else {
         let found = Found::Unread {
             named: false,
             mentions: None,
             last,
         };
-        return (found, None, print);
+        return (found, None);
     };
+    #[cfg(any(test, feature = "test-support"))]
+    PARSED.with(|parsed| parsed.set(parsed.get() + 1));
     if let Some(note) = parse_note(path, &text) {
         let mentions = crate::timeline::referenced_ids(&text);
         let body = super::body_of(&text).to_owned();
@@ -638,7 +664,6 @@ fn found_in(
                 plans: plan_forms(&text),
             },
             Some(body),
-            print,
         );
     }
     if unreadable_note(path, &text) {
@@ -647,7 +672,7 @@ fn found_in(
             mentions: Some(crate::timeline::referenced_ids(&text)),
             last,
         };
-        return (found, None, print);
+        return (found, None);
     }
-    (Found::Other, None, print)
+    (Found::Other, None)
 }

@@ -28,8 +28,9 @@ pub fn heading_of(line: &str) -> Option<(usize, &str)> {
 }
 
 /// One heading of a note, as the Reader's parse finds it (`note_editor::parse`): a block of the
-/// note itself. A `#` line in a code block, a quote, a list item or an HTML block is not one; a
-/// setext heading (`What happened` over `---`) is.
+/// note itself. A `#` line in a code block, a quote, a list item, an HTML block or a hidden
+/// comment (`%%`, which no reader shows) is not one; a setext heading (`What happened` over
+/// `---`) is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Heading {
     /// 1 to 6.
@@ -47,10 +48,9 @@ pub struct Heading {
 }
 
 /// The name a section is found by: words with each run of blanks (a no-break space too) one
-/// space, in lower case, as Obsidian resolves a heading link. Made only from words that are
-/// already words (`HeadingKey::of`): a heading's shown words (`Heading::words`), a fixed
-/// section name, or a name the DM typed or chose. Nothing reads a name as Markdown, so `*Traps*`
-/// is never `Traps`.
+/// space, in lower case. Made only from words that are already words (`HeadingKey::of`): a
+/// heading's shown words (`Heading::words`), a fixed section name, or a name the DM typed or
+/// chose. Nothing reads a name as Markdown, so `*Traps*` is never `Traps`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct HeadingKey(String);
 
@@ -65,6 +65,56 @@ impl HeadingKey {
                 .to_lowercase(),
         )
     }
+}
+
+/// Where a LINK's heading part lands (the Reader's jump, `kit::markdown::jump`): a heading, by
+/// its words as a link names them (`link_heading_words`), in lower case, as Obsidian resolves a
+/// heading link; or a block, by its id (`^id`). The jump keys every heading and block it draws
+/// and every link's heading part by it, and the link writer writes `link_heading_words`, so a
+/// written link finds the heading it was written for. The heading rule is applied to headings
+/// only: `[[Note#^ford]]` never lands on `## Ford`. A section found by its name is a
+/// `HeadingKey`: `What happened ##` is not the section `What happened`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum LinkHeading {
+    Heading(String),
+    Block(String),
+}
+
+impl LinkHeading {
+    /// A drawn heading's key, from its shown words.
+    pub fn heading(words: &str) -> Self {
+        Self::Heading(link_heading_words(words).to_lowercase())
+    }
+
+    /// A drawn block's key, from its id (no `^`).
+    pub fn block(id: &str) -> Self {
+        Self::Block(id.trim().to_owned())
+    }
+
+    /// A link's heading part (after the `#`): `^id` is a block, else a heading.
+    pub fn of_link(part: &str) -> Self {
+        match part.trim().strip_prefix('^') {
+            Some(id) => Self::block(id),
+            None => Self::heading(part),
+        }
+    }
+}
+
+/// The characters a wiki link cannot hold in its heading part: `#` starts a deeper heading, `|`
+/// starts the shown words, `[` and `]` end the link, `^` starts a block id.
+const LINK_BREAKS: [char; 5] = ['#', '|', '[', ']', '^'];
+
+/// A heading's words as a link names them: each character a link cannot hold (`LINK_BREAKS`) is
+/// a blank, and each run of blanks (a no-break space too) is one space (`Room #3` is `Room 3`).
+/// The one rule for both directions: the link writer writes these words, and `LinkHeading`
+/// reads every heading and every link's heading through them, so a written link finds the
+/// heading it was written for.
+pub fn link_heading_words(words: &str) -> String {
+    words
+        .split(|c: char| c.is_whitespace() || LINK_BREAKS.contains(&c))
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// One block of a note's words, as the Reader's parse reads them (`Headings::blocks`): the one
@@ -125,6 +175,16 @@ pub fn headings_read() -> usize {
     READS.get()
 }
 
+/// The words under the heading `heading` of `body` (whose headings `found` read), line by line
+/// and trimmed: none when there are none. A session's recap and an embed of a note's heading
+/// (`lookup::embed::part`) read a section by it.
+pub fn section_text(body: &str, found: &Headings, heading: &str) -> Option<String> {
+    let words = found.section(body, heading)?.words;
+    let words = body[words].lines().collect::<Vec<_>>().join("\n");
+    let words = words.trim();
+    (!words.is_empty()).then(|| words.to_owned())
+}
+
 /// The headings of `body` (`Heading`). The one reading of a note's headings: every section,
 /// plan line, insert and summary finds its heading here.
 pub fn headings(body: &str) -> Headings {
@@ -137,6 +197,9 @@ pub fn headings(body: &str) -> Headings {
     let mut depth = 0usize;
     // The heading being read at the top level: its level, its range and its words so far.
     let mut open: Option<(u8, Range<usize>, String)> = None;
+    // A heading in a hidden comment is no heading: no reader shows it, so no section, jump or
+    // outline finds it.
+    let hidden = crate::note_editor::comments::Commented::of(body);
     for (event, range) in crate::note_editor::parse(body) {
         match event {
             Event::Start(tag) => {
@@ -147,7 +210,9 @@ pub fn headings(body: &str) -> Headings {
                     });
                     code.push(range.clone());
                 }
-                if let (0, Tag::Heading { level, .. }) = (depth, &tag) {
+                if let (0, Tag::Heading { level, .. }) = (depth, &tag)
+                    && !hidden.holds(range.start)
+                {
                     open = Some((*level as u8, range, String::new()));
                 }
                 depth += 1;

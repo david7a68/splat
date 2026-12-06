@@ -1,5 +1,6 @@
 //! The app's one clock for words that end by themselves (round 30 B7d): `Recording saved` on the
-//! rail, `Hearing sound`, and the Add results of the plan and the Timeline with their Undo. It is
+//! rail, `Hearing sound`, and a kept result that is a plain notice. A result with an Undo never
+//! ends by time (#1093; `Results::record_timed` refuses one). It is
 //! the time since the app started, set once at the start of each pass of the frame logic
 //! (`tick`, from `StateContext::begin_pass`). It moves with real seconds, so every timing stays
 //! as it was. A unit test sets it (`set`), so the steps a test takes, not the machine's speed,
@@ -10,8 +11,19 @@ thread_local! {
     static NOW: Cell<f64> = const { Cell::new(0.0) };
 }
 
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    /// A test holds the clock (`hold`): the passes leave it where it is.
+    static HELD: Cell<bool> = const { Cell::new(false) };
+}
+
 /// Set the frame clock to `seconds`: at the start of each pass, before anything reads `now`.
+/// While a test holds the clock (`hold`), it stays where the test put it.
 pub fn tick(seconds: f64) {
+    #[cfg(any(test, feature = "test-support"))]
+    if HELD.with(Cell::get) {
+        return;
+    }
     NOW.with(|now| now.set(seconds));
 }
 
@@ -31,6 +43,20 @@ pub fn set(seconds: f64) {
     NOW.with(|now| now.set(seconds));
 }
 
+/// Hold the frame clock still on this thread: from now on only the test moves it (`set`,
+/// `advance`). The GUI harness holds it, so a timer of the frame logic comes due when a test
+/// moves the clock, never because the machine was slow.
+#[cfg(any(test, feature = "test-support"))]
+pub fn hold() {
+    HELD.with(|held| held.set(true));
+}
+
+/// Move the frame clock on by `by`, for a test that holds it (`hold`).
+#[cfg(any(test, feature = "test-support"))]
+pub fn advance(by: Duration) {
+    NOW.with(|now| now.set(now.get() + by.as_secs_f64()));
+}
+
 #[cfg(test)]
 mod tests {
     /// Every read of the frame clock outside this file, by file, outside test modules: a count
@@ -43,11 +69,13 @@ mod tests {
     ///   the entry's own end check;
     /// - `recording`: the recorder's start, a heard sound (`poll`, `simulate_health`), and
     ///   `Recorder::expire`;
-    /// - `sessions::page`: the stop (`stop_recorder`) and `Sessions::settle_words`.
+    /// - `sessions::page`: the stop (`stop_recorder`), `Sessions::settle_words`, and the page's
+    ///   disk look and folder scan (`Sessions::poll`), so a test that holds the clock decides
+    ///   when they come due.
     const READS: &[(&str, usize)] = &[
         ("src/design/results.rs", 4),
         ("src/recording.rs", 5),
-        ("src/sessions/page.rs", 3),
+        ("src/sessions/page.rs", 4),
     ];
 
     #[test]

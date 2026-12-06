@@ -1,5 +1,6 @@
-//! The one way Splat replaces or removes a file it read: [`write`] for one file, [`remove_seen`]
-//! (with the bytes for an Undo) and [`replace_seen`] for a file a list or a dialog showed,
+//! The one way Splat replaces or removes a file it read: [`write`] for one file, [`remove_read`]
+//! and [`remove_seen`] (with the bytes for an Undo, in a [`Removed`]) and [`replace_seen`] for a
+//! file a list or a dialog showed,
 //! [`apply`] for several, and [`discard_seen`] and [`discard_identified`] for a file of the DM's
 //! that no Undo can put back: it goes to the system Trash, or, after the DM agreed, nowhere
 //! ([`trash::Bin`]). Every caller gives what it read
@@ -103,6 +104,27 @@ impl Print {
     }
 }
 
+/// The fingerprint of a file of bytes that are not words (an image, an attachment): the length
+/// and SHA-256 of its exact bytes. A byte-order mark or a line ending is a change here: an
+/// attachment holds no words, so the rule of [`Print`] does not apply to it. Only
+/// [`remove_seen_bytes`] takes one, so a caller cannot give an attachment's removal the words'
+/// print.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct BytesPrint {
+    len: u64,
+    digest: [u8; 32],
+}
+
+impl BytesPrint {
+    /// The print of exactly `bytes`.
+    pub fn of(bytes: &[u8]) -> Self {
+        Self {
+            len: bytes.len() as u64,
+            digest: Sha256::digest(bytes).into(),
+        }
+    }
+}
+
 /// What Splat saw of a large file (a recording) without reading its bytes: the file's identity
 /// on the file system (its device and inode: a rename keeps them, and a file that a sync puts at
 /// the path is a new inode), its length and its time of change (an editor that writes the file in
@@ -141,6 +163,7 @@ impl Identity {
 enum Seen<'a> {
     Bytes(&'a [u8]),
     Print(&'a Print),
+    BytesPrint(&'a BytesPrint),
     Identity(&'a Identity),
 }
 
@@ -164,11 +187,12 @@ impl Seen<'_> {
                     Found::Other
                 });
             }
-            Self::Bytes(_) | Self::Print(_) => fs::read(at)?,
+            Self::Bytes(_) | Self::Print(_) | Self::BytesPrint(_) => fs::read(at)?,
         };
         let holds = match self {
             Self::Bytes(seen) => seen == held,
             Self::Print(seen) => *seen == Print::of(&held),
+            Self::BytesPrint(seen) => *seen == BytesPrint::of(&held),
             Self::Identity(_) => false,
         };
         Ok(if holds {
@@ -287,17 +311,93 @@ pub fn not_restored_words(path: &Path, kept: &Path, error: &io::Error) -> String
     )
 }
 
-/// Puts `after` at `path` (`None`: removes the file) only while the file holds `expected`
-/// (`None`: no file is there), then syncs the folder. See the module's text for how.
-pub fn write(path: &Path, expected: Option<&[u8]>, after: Option<&[u8]>) -> Written {
-    write_seen(path, expected.map(Seen::Bytes), after).map(drop)
+/// Puts `after` at `path` only while the file holds `expected` (`None`: no file is there), then
+/// syncs the folder. See the module's text for how. It never removes a file: a removal goes by
+/// [`remove_read`] or [`remove_seen`], whose [`Removed`] keeps the bytes for an Undo.
+pub fn write(path: &Path, expected: Option<&[u8]>, after: &[u8]) -> Written {
+    write_seen(path, expected.map(Seen::Bytes), Some(after)).map(drop)
+}
+
+/// The exact bytes a removal took from a file, for its Undo. Only [`remove_read`] and
+/// [`remove_seen`] make one. It leaves only as the bytes an Undo keeps ([`Removed::into_bytes`])
+/// or, for a file of Splat's own that no person wrote, by [`Removed::forget_own`] with the kind
+/// of file it was: a removal of a file of the DM's with no Undo does not compile by accident
+/// (#1113). A file of the DM's that no Undo puts back goes by [`discard_seen`], after the DM
+/// agreed ([`trash::Bin`]).
+#[must_use = "a removed file needs an Undo: keep its bytes in the action’s result, or say it was Splat’s own file (`forget_own`)"]
+#[derive(Debug, PartialEq, Eq)]
+pub struct Removed {
+    bytes: Vec<u8>,
+}
+
+/// Why a removal may forget the bytes it took: they are Splat's own, or they are kept
+/// elsewhere. Each caller names one; no person's words are lost by any of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OwnFile {
+    /// An Undo takes back a file its act made, while the file holds the bytes that act wrote.
+    Undone,
+    /// An act that failed part way takes back a file it made a moment ago, while the file holds
+    /// the bytes it wrote.
+    RolledBack,
+    /// A move's source: its bytes are at the move's destination now.
+    Moved,
+    /// A file only Splat writes, which holds nothing a person typed (a setup nobody touched, a
+    /// result Splat made again).
+    Generated,
+    /// A recording that holds no sound.
+    EmptyRecording,
+    /// A copy Splat generated, whose exact bytes an archive beside it holds now (the sheet
+    /// refresh's and the package review's retired copies).
+    Archived,
+    /// A second name Splat gave a file for one step of a removal, while the file it names is
+    /// still at its first name (an edit in place changed both names).
+    SecondName,
+}
+
+impl Removed {
+    /// The exact bytes removed, for the action's Undo that puts the file back. Give them to the
+    /// Undo's result in the same expression; a caller that drops them deletes the DM's words.
+    #[must_use = "the removed bytes are the action’s Undo: keep them in its result"]
+    pub fn into_undo(self) -> Vec<u8> {
+        self.bytes
+    }
+
+    /// A file of Splat's own: nothing keeps its bytes. `why` says which kind it was.
+    pub fn forget_own(self, why: OwnFile) {
+        let _ = why;
+    }
+}
+
+/// Removes the file at `path` only while it holds `read` (the bytes Splat read), and gives back
+/// the exact bytes it removed in a [`Removed`], for an Undo.
+pub fn remove_read(path: &Path, read: &[u8]) -> Written<Removed> {
+    removed(write_seen(path, Some(Seen::Bytes(read)), None))
 }
 
 /// Removes the file at `path` only while it holds the words `seen` was made from (the read that
-/// drew a row), and gives back the exact bytes it removed (for an Undo). It never reads the
-/// file to make its own baseline.
-pub fn remove_seen(path: &Path, seen: &Print) -> Written<Vec<u8>> {
-    write_seen(path, Some(Seen::Print(seen)), None).map(Option::unwrap_or_default)
+/// drew a row), and gives back the exact bytes it removed in a [`Removed`], for an Undo. It never
+/// reads the file to make its own baseline.
+pub fn remove_seen(path: &Path, seen: &Print) -> Written<Removed> {
+    removed(write_seen(path, Some(Seen::Print(seen)), None))
+}
+
+/// Removes the attachment at `path` (an image Splat saved) only while it holds exactly the bytes
+/// `seen` was made from, and gives back the exact bytes it removed in a [`Removed`].
+pub fn remove_seen_bytes(path: &Path, seen: &BytesPrint) -> Written<Removed> {
+    removed(write_seen(path, Some(Seen::BytesPrint(seen)), None))
+}
+
+impl Written<Removed> {
+    /// [`Removed::forget_own`] for a removal that was done: the outcome with no bytes.
+    pub fn forget_own(self, why: OwnFile) -> Written {
+        self.map(|removed| removed.forget_own(why))
+    }
+}
+
+fn removed(written: Written<Option<Vec<u8>>>) -> Written<Removed> {
+    written.map(|bytes| Removed {
+        bytes: bytes.unwrap_or_default(),
+    })
 }
 
 /// Puts `after` at `path` only while the file holds the words `seen` was made from (what a dialog
@@ -1261,7 +1361,10 @@ mod tests {
                         sync_installs(path, "synced words");
                     }
                 },
-                || write(&note, Some(b"read"), after.map(str::as_bytes)),
+                || match after {
+                    Some(after) => write(&note, Some(b"read"), after.as_bytes()),
+                    None => remove_read(&note, b"read").forget_own(OwnFile::Undone),
+                },
             ));
             assert!(
                 matches!(refusal, Refusal::Changed),
@@ -1498,7 +1601,10 @@ mod tests {
                         Moment::BeforeMove => sync_installs(path, "synced words"),
                         Moment::Displaced => later(path, "later words"),
                     },
-                    || write(&note, Some(b"read"), after.map(str::as_bytes)),
+                    || match after {
+                        Some(after) => write(&note, Some(b"read"), after.as_bytes()),
+                        None => remove_read(&note, b"read").forget_own(OwnFile::Undone),
+                    },
                 ));
                 assert!(matches!(refusal, Refusal::Changed), "{case}: {refusal:?}");
                 let names = names(dir.path());
@@ -1529,18 +1635,18 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         for name in ["Note.md".to_owned(), format!("{}.md", "n".repeat(247))] {
             let note = dir.path().join(&name);
-            done(write(&note, None, Some(b"first")));
+            done(write(&note, None, b"first"));
             assert!(matches!(
-                refused(write(&note, None, Some(b"again"))),
+                refused(write(&note, None, b"again")),
                 Refusal::Exists
             ));
-            done(write(&note, Some(b"first"), Some(b"second")));
+            done(write(&note, Some(b"first"), b"second"));
             assert_eq!(fs::read_to_string(&note).unwrap(), "second");
             assert_eq!(names(dir.path()), std::slice::from_ref(&name));
-            done(write(&note, Some(b"second"), None));
+            assert_eq!(done(remove_read(&note, b"second")).into_undo(), b"second");
             assert!(names(dir.path()).is_empty());
             assert!(matches!(
-                refused(write(&note, Some(b"second"), None)),
+                refused(remove_read(&note, b"second")),
                 Refusal::Changed
             ));
         }
@@ -1553,7 +1659,7 @@ mod tests {
         assert_eq!(fs::read_to_string(&run).unwrap(), "B\n", "B stays");
         // Line endings are not words: the row's print still holds after a change of them.
         fs::write(&run, "A\n").unwrap();
-        assert_eq!(done(remove_seen(&run, &row)), b"A\n");
+        assert_eq!(done(remove_seen(&run, &row)).into_undo(), b"A\n");
         assert!(names(dir.path()).is_empty());
 
         // A new file never replaces one, and neither does a move or a second name.
@@ -1576,7 +1682,7 @@ mod tests {
         fs::remove_file(&other).unwrap();
 
         fail_folder_sync(true);
-        let outcome = write(&run, None, Some(b"new"));
+        let outcome = write(&run, None, b"new");
         fail_folder_sync(false);
         assert!(matches!(outcome, Written::Unsynced((), _)), "{outcome:?}");
         assert_eq!(

@@ -1,13 +1,113 @@
 //! Schema 2 campaign lists and encounter tables. Unknown text stays in the source.
 use super::{
     Entry, Mapping, Value, formats,
-    layout::{Document, Fault, Flag, FlagKind},
+    layout::{Cell, Document, Fault, Flag, FlagKind},
     patch_fields,
 };
 use uuid::Uuid;
 
-pub const GROUP: &[&str] = &["Count", "Creature", "Name", "Changes", "Note"];
-pub const ROSTER: &[&str] = &["Side", "Creature", "Name", "Changes", "Note"];
+/// One column of the table a list note owns: a group's Members or an encounter's Roster.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Column {
+    Side,
+    Count,
+    Creature,
+    Name,
+    Changes,
+    Note,
+}
+
+const GROUP_COLUMNS: &[Column] = &[
+    Column::Count,
+    Column::Creature,
+    Column::Name,
+    Column::Changes,
+    Column::Note,
+];
+const ROSTER_COLUMNS: &[Column] = &[
+    Column::Side,
+    Column::Count,
+    Column::Creature,
+    Column::Name,
+    Column::Changes,
+    Column::Note,
+];
+impl Column {
+    fn word(self) -> &'static str {
+        match self {
+            Self::Side => "Side",
+            Self::Count => "Count",
+            Self::Creature => "Creature",
+            Self::Name => "Name",
+            Self::Changes => "Changes",
+            Self::Note => "Note",
+        }
+    }
+}
+
+/// The table a list note owns, read in a form the reader takes, with its columns: the one owner
+/// of where each cell is, for the reader, the writer and every caller.
+pub struct Owned {
+    pub table: super::layout::Table,
+    columns: &'static [Column],
+}
+
+impl Owned {
+    /// The row's cell in `column`; none when the form has no such column or the row is short.
+    pub fn cell<'r>(&self, row: &'r [Cell], column: Column) -> Option<&'r Cell> {
+        row.get(self.columns.iter().position(|c| *c == column)?)
+    }
+    /// The row's words in `column`, empty when it has none.
+    pub fn value<'r>(&self, row: &'r [Cell], column: Column) -> &'r str {
+        self.cell(row, column)
+            .map_or("", |cell| cell.value.as_str())
+    }
+    /// Whether the row has exactly one cell for each column.
+    pub fn whole(&self, row: &[Cell]) -> bool {
+        row.len() == self.columns.len()
+    }
+}
+
+/// The header the writer writes: a group's Members (`group`) or an encounter's Roster.
+pub fn owned_header(group: bool) -> Vec<&'static str> {
+    let columns = if group { GROUP_COLUMNS } else { ROSTER_COLUMNS };
+    columns.iter().map(|c| c.word()).collect()
+}
+
+/// The table a list note owns: a group's Members (`group`) or an encounter's Roster, with the
+/// header the writer writes (`owned_header`). Any other header is not this table. A group's
+/// Members may also stand outside its section.
+pub fn owned_table(text: &str, group: bool) -> Option<Owned> {
+    let columns = if group { GROUP_COLUMNS } else { ROSTER_COLUMNS };
+    let headers: Vec<&str> = columns.iter().map(|c| c.word()).collect();
+    table(text, member_section(group), &headers)
+        .or_else(|| group.then(|| Document::new(text).table(&headers)).flatten())
+        .map(|table| Owned { table, columns })
+}
+
+/// A Count cell, as Members and the Roster read it: empty is 1.
+fn read_count(cell: &str) -> Result<u64, String> {
+    let count = if cell.is_empty() {
+        1
+    } else {
+        cell.parse::<u64>()
+            .map_err(|_| "Count: use a positive integer")?
+    };
+    if !(1..=super::encounter_group::MAX_COUNT).contains(&count) {
+        return Err("Count: use 1 to 100".into());
+    }
+    Ok(count)
+}
+
+/// A row as the writer writes it, in `owned_header` order.
+fn owned_row(group: bool, lead: String, count: u64, rest: [String; 4]) -> String {
+    let mut cells = vec![lead];
+    if !group {
+        cells.push(count.to_string());
+    }
+    cells.extend(rest);
+    row(&cells)
+}
 const RULES: &[&str] = &["Rule", "Choice"];
 const STATS: &[(&str, &str)] = &[
     ("HP", "max_hp"),
@@ -250,25 +350,12 @@ fn table(text: &str, section: &str, headers: &[&str]) -> Option<super::layout::T
     Document::new(text)
         .section(section)
         .and_then(|s| s.table(headers))
-        .or_else(|| {
-            (headers == GROUP)
-                .then(|| Document::new(text).table(headers))
-                .flatten()
-        })
 }
 
-/// The section and columns go together on every read of these two tables.
-fn member_layout(group: bool) -> (&'static str, &'static [&'static str]) {
-    if group {
-        ("Members", GROUP)
-    } else {
-        ("Roster", ROSTER)
-    }
-}
-
-fn member_table(text: &str, group: bool) -> Option<super::layout::Table> {
-    let (section, headers) = member_layout(group);
-    table(text, section, headers)
+/// The section of the table a list note owns: a group's Members (`group`) or an encounter's
+/// Roster.
+fn member_section(group: bool) -> &'static str {
+    if group { "Members" } else { "Roster" }
 }
 
 fn model_key(group: bool) -> &'static str {
@@ -292,30 +379,21 @@ pub struct UnreadGroupMember {
 pub fn unread_group_members(text: &str, flags: &[Flag]) -> Vec<UnreadGroupMember> {
     let mut before = 0;
     let mut unread = Vec::new();
-    if let Some(table) = member_table(text, true) {
-        for row in table.rows {
+    if let Some(owned) = owned_table(text, true) {
+        for row in &owned.table.rows {
             if let Some(flag) = flags.iter().find(|flag| {
                 row.first().is_some_and(|c| c.line == flag.line)
                     && flag.kind != FlagKind::CreatureNotFound
             }) {
-                let label = row.get(1).map_or("", |cell| cell.value.as_str());
+                let label = owned.value(row, Column::Creature);
                 unread.push(UnreadGroupMember {
                     before,
                     creature: reference(label).ok(),
                     label: label.into(),
-                    name: row
-                        .get(2)
-                        .map_or_else(String::new, |cell| cell.value.clone()),
-                    count: row
-                        .first()
-                        .and_then(|cell| {
-                            if cell.value.is_empty() {
-                                Some(1)
-                            } else {
-                                cell.value.parse().ok()
-                            }
-                        })
-                        .filter(|count| (1..=super::encounter_group::MAX_COUNT).contains(count)),
+                    name: owned.value(row, Column::Name).to_owned(),
+                    count: owned
+                        .cell(row, Column::Count)
+                        .and_then(|cell| read_count(&cell.value).ok()),
                     flag: flag.clone(),
                 });
             } else {
@@ -331,8 +409,9 @@ pub fn unread_group_members(text: &str, flags: &[Flag]) -> Vec<UnreadGroupMember
 /// matter. A member with no line of its own (flow-style front matter) is left out, so a caller
 /// matches by index and finds no line for it.
 pub fn group_member_lines(text: &str, flags: &[Flag]) -> Vec<usize> {
-    if let Some(table) = member_table(text, true) {
-        return table
+    if let Some(owned) = owned_table(text, true) {
+        return owned
+            .table
             .rows
             .iter()
             .filter_map(|row| row.first())
@@ -639,15 +718,17 @@ pub fn read(text: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
     let mut rows = Vec::new();
     let mut keys = std::collections::BTreeSet::new();
     let mut party_slots = std::collections::BTreeSet::new();
-    if let Some(table) = member_table(text, group) {
-        for (index, row) in table.rows.into_iter().enumerate() {
+    if let Some(owned) = owned_table(text, group) {
+        for (index, row) in owned.table.rows.iter().enumerate() {
             let parsed = (|| {
-                if row.len() != 5 {
+                if !owned.whole(row) {
                     return Err("Missing or extra cells".into());
                 }
+                let at = |column| owned.value(row, column);
+                let line = row[0].line;
                 let mut start_hp = None;
                 let mut terms = Vec::new();
-                let (stats, loot) = super::loot::split_changes(&row[3].value);
+                let (stats, loot) = super::loot::split_changes(at(Column::Changes));
                 for term in stats.split(',').map(str::trim) {
                     if !group && term.to_ascii_lowercase().starts_with("start hp ") {
                         let hp = term[9..]
@@ -667,9 +748,12 @@ pub fn read(text: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
                 if let Some(loot) = loot {
                     text.push_str(&format!(", Loot {loot}"));
                 }
-                let mut overrides = read_changes(&text, &row[2].value, &visible(&row[4].value))?;
+                let mut overrides =
+                    read_changes(&text, at(Column::Name), &visible(at(Column::Note)))?;
+                // A Roster without the Count column counts each row once.
+                let count = read_count(at(Column::Count))?;
                 if group {
-                    let creature = reference(&row[1].value)?;
+                    let creature = reference(at(Column::Creature))?;
                     if let Some(extra) = model
                         .get("members_data")
                         .and_then(|v| v.get(index))
@@ -679,29 +763,18 @@ pub fn read(text: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
                             overrides.entry(key.clone()).or_insert(value.clone());
                         }
                     }
-                    let count = if row[0].value.is_empty() {
-                        1
-                    } else {
-                        row[0]
-                            .value
-                            .parse::<u64>()
-                            .map_err(|_| "Count: use a positive integer")?
-                    };
-                    if !(1..=super::encounter_group::MAX_COUNT).contains(&count) {
-                        return Err("Count: use 1 to 100".into());
-                    }
                     let mut member = map(&[("creature", creature), ("count", count.into())]);
                     if !overrides.is_empty() {
                         member["overrides"] = overrides.into();
                     }
                     Ok(member)
                 } else {
-                    let original_slot = machine(&row[4].value, "slot")
-                        .unwrap_or_else(|| format!("actor_line_{}", row[0].line));
+                    let original_slot = machine(at(Column::Note), "slot")
+                        .unwrap_or_else(|| format!("actor_line_{line}"));
                     let mut slot = original_slot.clone();
                     let mut suffix = 1;
                     while !keys.insert(slot.clone()) {
-                        slot = format!("actor_line_{}_{}", row[0].line, suffix);
+                        slot = format!("actor_line_{line}_{suffix}");
                         suffix += 1;
                     }
                     let mut extra = model
@@ -718,12 +791,17 @@ pub fn read(text: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
                     if slot != original_slot {
                         extra.clear();
                     }
-                    if row[1].value.is_empty() && extra.contains_key("party_slot") {
+                    if at(Column::Creature).is_empty() && extra.contains_key("party_slot") {
                         extra.remove("creature");
                     } else {
-                        extra.insert("creature".into(), reference(&row[1].value)?);
+                        extra.insert("creature".into(), reference(at(Column::Creature))?);
                     }
-                    let mut side = row[0].value.clone();
+                    // A count of 1 is the slot's own; the model writes only another.
+                    extra.remove("count");
+                    if count != 1 {
+                        extra.insert("count".into(), count.into());
+                    }
+                    let mut side = at(Column::Side).to_owned();
                     let explicit_role = side.ends_with(" (player)") || side.ends_with(" (GM)");
                     let role = if side.ends_with(" (player)") {
                         side.truncate(side.len() - 9);
@@ -785,6 +863,8 @@ pub fn read(text: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
                 )),
             }
         }
+    } else if !group && former::holds(text) {
+        flags.push(former::flag());
     } else {
         flags.push(Flag::new(1, "Member table not found".into()));
     }
@@ -942,9 +1022,8 @@ fn render(fields: &Mapping) -> Result<Rendered, String> {
         });
         front.push(("splat_encounter", flat));
     }
-    let (section, headers) = member_layout(group);
-    body.push_str(&format!("\n## {section}\n"));
-    body.push_str(&header(headers));
+    body.push_str(&format!("\n## {}\n", member_section(group)));
+    body.push_str(&header(&owned_header(group)));
     let mut slots = Mapping::new();
     let mut members_data = Vec::new();
     for member in members.as_sequence().into_iter().flatten() {
@@ -984,17 +1063,14 @@ fn render(fields: &Mapping) -> Result<Rendered, String> {
             shown_changes.push_str(&format!("Loot {loot}"));
         }
         let mut note = cell(words(&overrides, "note"));
+        let count = member.get("count").and_then(Value::as_u64).unwrap_or(1);
         let first = if group {
-            member
-                .get("count")
-                .and_then(Value::as_u64)
-                .unwrap_or(1)
-                .to_string()
+            count.to_string()
         } else {
             let key = words(member, "key");
             note.push_str(&format!(" %% splat slot={key} %%"));
             let mut extra = member.as_mapping().cloned().ok_or("Invalid roster slot")?;
-            for key in ["key", "creature", "side", "overrides"] {
+            for key in ["key", "creature", "side", "count", "overrides"] {
                 extra.remove(key);
             }
             if !overrides_left.is_empty() {
@@ -1028,17 +1104,21 @@ fn render(fields: &Mapping) -> Result<Rendered, String> {
                 side.to_owned()
             }
         };
-        body.push_str(&row(&[
+        body.push_str(&owned_row(
+            group,
             cell(&first),
-            if member.get("creature").is_none_or(Value::is_null) {
-                String::new()
-            } else {
-                show_reference(&member["creature"])
-            },
-            cell(words(&overrides, "name")),
-            shown_changes,
-            note,
-        ]));
+            count,
+            [
+                if member.get("creature").is_none_or(Value::is_null) {
+                    String::new()
+                } else {
+                    show_reference(&member["creature"])
+                },
+                cell(words(&overrides, "name")),
+                shown_changes,
+                note,
+            ],
+        ));
     }
     if group
         && members_data
@@ -1203,21 +1283,23 @@ pub fn patch(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, St
     let mut after = text.to_owned();
     for (key, value) in changes {
         let needs_slot_keys = *key == "splat_encounter"
-            && member_table(text, false).is_some_and(|table| {
-                table
+            && owned_table(text, false).is_some_and(|owned| {
+                owned
+                    .table
                     .rows
                     .iter()
                     .zip(seq(&original.fields["splat_encounter"], "roster"))
                     .any(|(row, slot)| {
-                        row.get(4)
-                            .and_then(|cell| machine(&cell.value, "slot"))
-                            .as_deref()
+                        machine(owned.value(row, Column::Note), "slot").as_deref()
                             != Some(words(&slot, "key"))
                             || (slot
                                 .get("initial")
                                 .and_then(|initial| initial.get("hp"))
                                 .is_some()
-                                && !row[3].value.to_ascii_lowercase().contains("start hp "))
+                                && !owned
+                                    .value(row, Column::Changes)
+                                    .to_ascii_lowercase()
+                                    .contains("start hp "))
                     })
             });
         if original.fields.get(*key) == value.as_ref() && !needs_slot_keys {
@@ -1409,11 +1491,11 @@ pub fn patch(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, St
             let group = original.kind == "encounter_group";
             let (front, body, data) = render(&expected)?;
             let proposed = format!("# Note\n{body}");
-            let old = member_table(&after, group).ok_or("Member table not found")?;
-            let next = member_table(&proposed, group).ok_or("Member table not found")?;
             if !original.flags.is_empty() {
                 return Err("Repair flagged table rows before saving this list.".into());
             }
+            let old = owned_table(&after, group).ok_or("Member table not found")?;
+            let next = owned_table(&proposed, group).ok_or("Member table not found")?;
             let members = if group { "members" } else { "roster" };
             let [old_model, new_model] = [&original.fields[*key], &expected[*key]].map(|model| {
                 model
@@ -1422,47 +1504,61 @@ pub fn patch(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, St
                     .map_or(&[][..], Vec::as_slice)
             });
             let mut patches = Vec::new();
-            for (index, (old, new)) in old.rows.iter().zip(&next.rows).enumerate() {
-                if old.len() != 5 || new.len() != 5 {
+            for (index, (was, now)) in old.table.rows.iter().zip(&next.table.rows).enumerate() {
+                if !old.whole(was) || !next.whole(now) {
                     return Err("Repair flagged table rows before saving".into());
                 }
                 let old_value = &old_model[index];
                 let new_value = &new_model[index];
-                let changed = [
-                    old_value.get(if group { "count" } else { "side" })
-                        != new_value.get(if group { "count" } else { "side" }),
-                    clean_reference(old_value.get("creature"))
-                        != clean_reference(new_value.get("creature")),
-                    old_value.get("overrides").and_then(|v| v.get("name"))
-                        != new_value.get("overrides").and_then(|v| v.get("name")),
-                    show_changes(&old_value["overrides"]) != show_changes(&new_value["overrides"])
-                        || old_value.get("initial").and_then(|v| v.get("hp"))
-                            != new_value.get("initial").and_then(|v| v.get("hp"))
-                        || (!group
-                            && new_value.get("initial").and_then(|v| v.get("hp")).is_some()
-                            && !old[3].value.to_ascii_lowercase().contains("start hp ")),
-                    old_value.get("overrides").and_then(|v| v.get("note"))
-                        != new_value.get("overrides").and_then(|v| v.get("note"))
-                        || old_value.get("key") != new_value.get("key")
-                        || (!group
-                            && machine(&old[4].value, "slot").as_deref()
-                                != new_value.get("key").and_then(Value::as_str)),
-                ];
-                for (column, (a, b)) in old.iter().zip(new).enumerate() {
-                    if changed[column] && a.value != b.value {
+                let differs = |key: &str| old_value.get(key) != new_value.get(key);
+                let changed = |column: Column| match column {
+                    Column::Side => differs("side"),
+                    Column::Count => differs("count"),
+                    Column::Creature => {
+                        clean_reference(old_value.get("creature"))
+                            != clean_reference(new_value.get("creature"))
+                    }
+                    Column::Name => {
+                        old_value.get("overrides").and_then(|v| v.get("name"))
+                            != new_value.get("overrides").and_then(|v| v.get("name"))
+                    }
+                    Column::Changes => {
+                        show_changes(&old_value["overrides"])
+                            != show_changes(&new_value["overrides"])
+                            || old_value.get("initial").and_then(|v| v.get("hp"))
+                                != new_value.get("initial").and_then(|v| v.get("hp"))
+                            || (!group
+                                && new_value.get("initial").and_then(|v| v.get("hp")).is_some()
+                                && !old
+                                    .value(was, Column::Changes)
+                                    .to_ascii_lowercase()
+                                    .contains("start hp "))
+                    }
+                    Column::Note => {
+                        old_value.get("overrides").and_then(|v| v.get("note"))
+                            != new_value.get("overrides").and_then(|v| v.get("note"))
+                            || differs("key")
+                            || (!group
+                                && machine(old.value(was, Column::Note), "slot").as_deref()
+                                    != new_value.get("key").and_then(Value::as_str))
+                    }
+                };
+                for (column, (a, b)) in old.columns.iter().zip(was.iter().zip(now)) {
+                    if changed(*column) && a.value != b.value {
                         patches.push((a.range.clone(), cell(&b.value)));
                     }
                 }
             }
-            for row in old.rows.iter().skip(next.rows.len()) {
+            for row in old.table.rows.iter().skip(next.table.rows.len()) {
                 patches.push((row[0].line_range(&after), String::new()));
             }
-            if next.rows.len() > old.rows.len() {
-                let at = old.end(&after);
+            if next.table.rows.len() > old.table.rows.len() {
+                let at = old.table.end(&after);
                 let mut addition = next
+                    .table
                     .rows
                     .iter()
-                    .skip(old.rows.len())
+                    .skip(old.table.rows.len())
                     .map(|r| row(&r.iter().map(|c| c.value.clone()).collect::<Vec<_>>()))
                     .collect::<String>();
                 if at > 0 && !after[..at].ends_with('\n') {
@@ -1589,9 +1685,12 @@ pub fn write_references<'a>(
     let mut patches = Vec::new();
     if ["encounter", "encounter_group"].contains(&entry.kind.as_str()) {
         let group = entry.kind == "encounter_group";
-        if let Some(table) = member_table(text, group) {
-            for row in table.rows {
-                let Some(cell) = row.get(1).filter(|cell| !cell.value.is_empty()) else {
+        if let Some(owned) = owned_table(text, group) {
+            for row in &owned.table.rows {
+                let Some(cell) = owned
+                    .cell(row, Column::Creature)
+                    .filter(|cell| !cell.value.is_empty())
+                else {
                     continue;
                 };
                 let reference = reference(&cell.value)?;
@@ -1740,9 +1839,9 @@ pub fn resolve(entry: &mut Entry, entries: &formats::Readable, source: &str) {
     }
     if ["encounter", "encounter_group"].contains(&entry.kind.as_str()) {
         let group = entry.kind == "encounter_group";
-        if let Some(table) = member_table(source, group) {
-            for row in table.rows {
-                if let Some(cell) = row.get(1)
+        if let Some(owned) = owned_table(source, group) {
+            for row in &owned.table.rows {
+                if let Some(cell) = owned.cell(row, Column::Creature)
                     && let Ok(reference) = reference(&cell.value)
                     && reference.get("id").is_none()
                     && reference.get("key").is_none()
@@ -1834,9 +1933,9 @@ pub fn resolve(entry: &mut Entry, entries: &formats::Readable, source: &str) {
 }
 
 fn owned_ranges(body: &str, group: bool) -> Vec<std::ops::Range<usize>> {
-    let (section, headers) = member_layout(group);
+    let section = member_section(group);
     let mut ranges = Vec::new();
-    if let Some(table) = table(body, section, headers) {
+    if let Some(Owned { table, .. }) = owned_table(body, group) {
         let start = table.header[0].line_range(body).start;
         let end = table.end(body);
         let heading = format!("## {section}");
@@ -1866,28 +1965,26 @@ fn owned_ranges(body: &str, group: bool) -> Vec<std::ops::Range<usize>> {
 /// reader reads, whose Creature cell links `target` as the reader reads that cell. Prose that
 /// only mentions an id, and any other table, is not a member.
 pub fn row_linking(entry: &Entry, target: &super::Reference) -> Option<usize> {
-    let (section, headers) = match entry.kind.as_str() {
-        "encounter_group" => member_layout(true),
-        "encounter" => member_layout(false),
+    let group = match entry.kind.as_str() {
+        "encounter_group" => true,
+        "encounter" => false,
         _ => return None,
     };
-    table(&entry.body, section, headers)?
-        .rows
-        .into_iter()
-        .find_map(|row| {
-            let cell = row.get(1)?;
-            let Ok(Value::Mapping(found)) = reference(&cell.value) else {
-                return None;
-            };
-            let field = |name: &str| found.get(name).and_then(Value::as_str);
-            let links = match target {
-                super::Reference::Id(id) => {
-                    field("id").and_then(|raw| Uuid::parse_str(raw).ok()) == Some(*id)
-                }
-                super::Reference::Key(key) => field("key") == Some(key.as_str()),
-            };
-            links.then(|| cell.line + entry.body_line.saturating_sub(1))
-        })
+    let owned = owned_table(&entry.body, group)?;
+    owned.table.rows.iter().find_map(|row| {
+        let cell = owned.cell(row, Column::Creature)?;
+        let Ok(Value::Mapping(found)) = reference(&cell.value) else {
+            return None;
+        };
+        let field = |name: &str| found.get(name).and_then(Value::as_str);
+        let links = match target {
+            super::Reference::Id(id) => {
+                field("id").and_then(|raw| Uuid::parse_str(raw).ok()) == Some(*id)
+            }
+            super::Reference::Key(key) => field("key") == Some(key.as_str()),
+        };
+        links.then(|| cell.line + entry.body_line.saturating_sub(1))
+    })
 }
 
 pub fn prose(entry: &Entry) -> String {
@@ -2049,6 +2146,9 @@ pub fn package_section_lines(text: &str) -> Vec<super::layout::Cell> {
         })
         .collect()
 }
+
+#[path = "list_formats_former.rs"]
+pub mod former;
 
 #[cfg(test)]
 mod iter6_b {

@@ -11,13 +11,14 @@ use splat_content_ui::note_editor::LinkContext;
 use splat_content_ui::npc_generator::Generated;
 use std::rc::Rc;
 
-/// A note as a row of the picker: its id and its FILE (its path in the campaign or in its
-/// package, with `#heading` for a heading). Two copies of one note (a sync conflict gives two
-/// files one id) are two rows; a pick finds that file again (`LinkSource::place`).
+/// A row of the picker: a note by its id and its FILE (its path in the campaign or in its
+/// package, with `#heading` for a heading), or a Timeline event by its id. Two copies of one note
+/// (a sync conflict gives two files one id) are two rows; a pick finds that file again
+/// (`LinkSource::place`).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct NoteKey {
-    pub id: uuid::Uuid,
-    pub path: SharedString,
+pub enum NoteKey {
+    File { id: uuid::Uuid, path: SharedString },
+    Event { id: SharedString },
 }
 
 /// The link written for a pick: one the vault reads (Obsidian opens it, and the Reader reads it
@@ -53,17 +54,107 @@ pub struct NewNote {
     pub link: String,
 }
 
-/// The campaign's notes as the link picker reads them. Each call reads the campaign as it is now.
+/// A file the editor made (a note `LinkSource::make` made, an image `LinkSource::attach` saved):
+/// its name, what it is, the check that its file still holds the bytes Splat wrote (it changes
+/// nothing), and its Undo, which removes the file only while it holds them. Each refuses with
+/// why, in the DM's words.
+#[derive(Clone)]
+pub struct MadeFile {
+    pub name: String,
+    pub kind: MadeKind,
+    pub check: Check,
+    pub unmake: Unmake,
+}
+
+/// What a made file is: the one owner of the words its result line and its Undo say.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MadeKind {
+    /// A World note; the words link to it.
+    Note,
+    /// An image the DM pasted or dropped; the words embed it. `folder`: where it was saved, as
+    /// the DM reads it (`Art`, `the note’s folder`).
+    Image { folder: String },
+}
+
+impl MadeKind {
+    /// The result line of a file made and written into the note.
+    pub fn done(&self, name: &str) -> String {
+        match self {
+            Self::Note => format!("Added “{name}” to the World and linked it."),
+            Self::Image { folder } => format!("Saved “{name}” in {folder} and embedded it."),
+        }
+    }
+
+    /// Why the Undo cannot put the words back: the link or embed changed since Splat wrote it.
+    pub fn words_changed(&self, name: &str) -> String {
+        match self {
+            Self::Note => format!(
+                "The link to “{name}” changed since Splat wrote it, so Undo cannot put the words back. “{name}” stays in the World."
+            ),
+            Self::Image { folder } => format!(
+                "The embed of “{name}” changed since Splat wrote it, so Undo cannot put the words back. “{name}” stays in {folder}."
+            ),
+        }
+    }
+
+    /// The file went, but the words stayed: the note changed as Splat took them out.
+    pub fn words_stay(&self, name: &str) -> String {
+        match self {
+            Self::Note => {
+                format!("Removed “{name}”. Its link stays: the note changed as Splat took it out.")
+            }
+            Self::Image { .. } => {
+                format!("Removed “{name}”. Its embed stays: the note changed as Splat took it out.")
+            }
+        }
+    }
+}
+
+/// An image the DM gives a note: pasted, or a file dropped on it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NewImage {
+    /// The clipboard's image: its bytes, which say what kind it is (`world::attach::Format`).
+    Pasted { bytes: Vec<u8> },
+    /// A file dropped on the note.
+    File(std::path::PathBuf),
+}
+
+/// What `LinkSource::attach` did: the embed to write (`![[name.png]]`), and the file it saved,
+/// with its Undo; none for a file that was already in the campaign.
+#[derive(Clone)]
+pub struct Attached {
+    pub embed: String,
+    pub made: Option<MadeFile>,
+}
+
+/// A made note's check (`MadeFile::check`).
+pub type Check = Rc<dyn Fn(&App) -> Result<(), String>>;
+
+/// A made note's Undo (`MadeFile::unmake`): `Err` is why it refused, in the DM's words.
+pub type Unmake = Rc<dyn Fn(&mut App) -> Result<(), String>>;
+
+/// The campaign's notes and Timeline events as the link picker reads them. Each call reads the
+/// campaign as it is now.
 pub trait LinkSource: 'static {
+    /// Whether every index `find` reads is there. O(1). An open picker asks for the rest
+    /// (`prepare`), outside a draw; a closed one never does, so no index is made for it.
+    fn prepared(&self) -> bool {
+        true
+    }
+
+    /// Make the indexes `find` reads that are not there yet (the Timeline's names). Called only
+    /// while a picker lists notes, and never in a draw.
+    fn prepare(&self, _: &mut App) {}
+
     /// Changes whenever the rows can change (a new read of the campaign's notes). O(1).
     fn revision(&self) -> u64;
 
     /// The campaign's notes are still being read: no row can show yet.
     fn loading(&self) -> bool;
 
-    /// The `best` notes that `words` find (by name, heading or words in the note), best first,
-    /// and how many it found: places in the source's own index, read only through `row` and
-    /// `place`. It reads an index, never every note.
+    /// The `best` rows that `words` find (a note by name, heading or words in it; an event by
+    /// its name), best first, and how many it found: places in the source's own indexes, read
+    /// only through `row` and `place`. It reads an index, never every note or event.
     fn find(&self, words: &str, best: usize) -> (Vec<usize>, usize);
 
     /// The row at place `at` of `find`'s answer: the note's file, its name, and what tells it
@@ -76,16 +167,43 @@ pub trait LinkSource: 'static {
 
     /// The link to the note `key` that the Reader reads back to that file and no other, showing
     /// `shown` when it is given (Ctrl+K on selected words), else the note's name; written for
-    /// `context` (`\|` in a table).
-    fn link(&self, key: &NoteKey, shown: Option<&str>, context: LinkContext) -> Option<NoteLink>;
+    /// `context` (`\|` in a table). Why there is none, in the DM's words: the note is gone, or
+    /// no link can name that file alone.
+    fn link(
+        &self,
+        key: &NoteKey,
+        shown: Option<&str>,
+        context: LinkContext,
+    ) -> Result<NoteLink, String>;
+
+    /// The link to an entry a row handed on (`kit::drag::Entry`, a drop on the note): that file
+    /// in that folder, at its heading, as `link` writes it; or why there is none.
+    fn entry_link(
+        &self,
+        entry: &crate::lookup::EntryFile,
+        shown: Option<&str>,
+        context: LinkContext,
+    ) -> Result<NoteLink, String>;
 
     /// Plan a note: where `make` would write it and the link to it, or why it would write none
     /// (the file is there), in the DM's words. Writes nothing.
     fn plan(&self, made: Made, context: LinkContext, cx: &mut App) -> Result<NewNote, String>;
 
     /// Make the planned note through the campaign's one create path (it never writes over a
-    /// file); or why it was not made.
-    fn make(&self, new: &NewNote, cx: &mut App) -> Result<(), String>;
+    /// file), and its Undo; or why it was not made.
+    fn make(&self, new: &NewNote, cx: &mut App) -> Result<MadeFile, String>;
+
+    /// `image` for the note whose file is `note` (its path in the campaign, or a whole path):
+    /// saved, whole and under a free name, where
+    /// Obsidian puts the vault's attachments while Splat can show it there, else beside the note;
+    /// or, for a dropped file already in the campaign, nothing saved. Or why not, in the DM's
+    /// words. It writes nothing into the note: the editor writes the embed.
+    fn attach(
+        &self,
+        note: &std::path::Path,
+        image: NewImage,
+        cx: &mut App,
+    ) -> Result<Attached, String>;
 
     /// A new NPC from the campaign's tables, or why none was made.
     fn roll_npc(&self) -> Result<Generated, String>;

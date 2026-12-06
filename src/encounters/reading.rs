@@ -90,7 +90,7 @@ fn lists_from(path: &std::path::Path, bytes: &[u8]) -> bool {
     let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
         return false;
     };
-    if !name.ends_with(".md") {
+    if !splat::content::is_note_file(path) {
         return false;
     }
     if name == "Campaign.md" {

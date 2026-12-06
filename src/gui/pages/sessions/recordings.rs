@@ -408,7 +408,7 @@ fn reading(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
                     })),
             )
     });
-    kit::v_flex()
+    kit::tabs::scope(kit::v_flex(), "reading-views")
         .size_full()
         .gap(XS)
         .child(head)

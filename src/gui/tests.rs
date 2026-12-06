@@ -159,6 +159,38 @@ fn the_rail_switches_pages() {
         shell.read_app(|app| app.touchpad_speed),
         crate::touchpad::TouchpadSpeed::Eight
     );
+    // From inside a tab's page (the speed, a choice with no scope of its own), Ctrl+Shift+Tab
+    // chooses the tab before of the Settings tabs over it; the speed stays. A click leaves the
+    // keyboard on the Touchpad tab: Tab takes it into the page.
+    shell.press("tab");
+    shell.press("ctrl-shift-tab");
+    assert!(
+        shell.read(|root| root.app.settings_tab == SettingsTab::Recording),
+        "Ctrl+Shift+Tab in the Touchpad page chose the tab before"
+    );
+    assert_eq!(
+        shell.read(|root| root.app.touchpad_speed),
+        crate::touchpad::TouchpadSpeed::Eight,
+        "a choice in the page heads no tabs"
+    );
+    // A step starts where Left and Right start: from the tab with the keyboard, chosen or not.
+    shell.click("Account and campaigns");
+    shell.press("tab");
+    shell.press("ctrl-tab");
+    assert!(
+        shell.read(|root| root.app.settings_tab == SettingsTab::Touchpad),
+        "Ctrl+Tab on Recording and processing (not chosen) steps to the tab after it"
+    );
+    // Lookup is beside the page, outside the Settings tabs' scope: Ctrl+Tab in it changes no tab.
+    shell.press("ctrl-k");
+    assert!(shell.read(|root| root.app.lookup.open));
+    shell.press("ctrl-tab");
+    assert!(
+        shell.read(|root| root.app.settings_tab == SettingsTab::Touchpad),
+        "Ctrl+Tab in Lookup leaves the Settings tabs behind it"
+    );
+    shell.press("escape");
+    shell.click("Touchpad");
     shell.capture("gpui-rail__01-settings-touchpad__1200x800");
     // The chosen speed moves every scroll area: a touchpad's scroll goes 8× as far; a mouse
     // wheel's lines and a scroll with Ctrl held (a zoom) keep their distance.
@@ -276,7 +308,7 @@ fn the_global_keys_open_and_close_panels() {
     shell.press("escape");
     assert!(!shell.read(|root| root.app.lookup.open));
     // F1 opens the Keys panel and closes it; Escape closes it too. It lists the app's keys.
-    let keys_open = |shell: &mut Shell| shell.update(|_, _, cx| super::keys::open(cx));
+    let keys_open = |shell: &mut Shell| shell.update(|_, window, cx| super::keys::open(window, cx));
     shell.press("f1");
     assert!(keys_open(&mut shell), "F1 opens the Keys panel");
     assert!(
@@ -361,7 +393,8 @@ fn escape_takes_the_menu_and_lookup_before_the_page() {
     assert!(form_open(&mut shell), "New session opens the form");
     shell.type_in("Session title", "Bridge night");
     shell.click("id:session-template");
-    let menu_open = |shell: &mut Shell| shell.update(|_, _, cx| super::kit::menu::any_open(cx));
+    let menu_open =
+        |shell: &mut Shell| shell.update(|_, window, cx| super::kit::menu::any_open(window, cx));
     assert!(menu_open(&mut shell), "the template list is open");
     shell.press("escape");
     assert!(!menu_open(&mut shell), "Escape closed the list");
@@ -908,6 +941,23 @@ fn the_picker_works(shell: &mut Shell) {
     assert!(!shell.has_target(search), "Escape closed the picker");
     shell.press("enter");
     assert!(shell.has_target(search), "Enter on its trigger opened it");
+    // A pick the act refuses keeps the picker open, with its words and the keyboard, and says
+    // why; new words end the reason.
+    let before = picked(shell);
+    shell.type_text("fight 7");
+    shell.press("enter");
+    let says = |shell: &mut Shell| shell.shows_text("Fight 7 is in use. Pick another.");
+    assert!(
+        says(shell) && shell.has_target("Fight 7") && !shell.has_target("Fight 2"),
+        "the refused pick kept its words and said why: {:?}",
+        shell.texts()
+    );
+    assert_eq!(picked(shell), before, "and picked nothing");
+    shell.press("backspace");
+    assert!(
+        !says(shell) && shell.has_target("Fight 2"),
+        "the search kept the keyboard"
+    );
     // A press outside closes it and presses nothing.
     let pressed = gallery_pressed(shell);
     shell.click("Start fight");
@@ -1755,7 +1805,7 @@ fn a_menu_closes_when_its_trigger_goes() {
     shown.set(false);
     shell.update(|_, _, cx| cx.notify());
     assert!(
-        !shell.update(|_, _, cx| super::kit::menu::any_open(cx)),
+        !shell.update(|_, window, cx| super::kit::menu::any_open(window, cx)),
         "the menu closed with its trigger"
     );
     shell.press("ctrl-k");
@@ -2033,7 +2083,8 @@ fn dialogs() {
     assert_eq!(destination(&mut shell), first);
     // Escape with the drop-down open closes only the drop-down; a second Escape is the
     // dialog's safe action.
-    let menu_open = |shell: &mut Shell| shell.update(|_, _, cx| super::kit::menu::any_open(cx));
+    let menu_open =
+        |shell: &mut Shell| shell.update(|_, window, cx| super::kit::menu::any_open(window, cx));
     let dialog_open = |shell: &mut Shell| shell.read_app(|app| app.copy_dialog.is_some());
     shell.click("Destination");
     assert!(menu_open(&mut shell), "the destination list is open");
@@ -2139,14 +2190,56 @@ fn dialogs() {
     // Ctrl+Q takes the close button's path: the same prompt, and the draft stays. The Keys panel,
     // open first, closes, so it never covers the prompt.
     shell.press("f1");
-    assert!(shell.update(|_, _, cx| super::keys::open(cx)));
+    assert!(shell.update(|_, window, cx| super::keys::open(window, cx)));
     // F6 moves the keyboard nowhere over an open layer, nor under the close prompt.
     let focused = |shell: &mut Shell| shell.update(|_, window, cx| window.focused(cx));
     let in_panel = focused(&mut shell);
     shell.press("f6");
     assert!(
-        focused(&mut shell) == in_panel && shell.update(|_, _, cx| super::keys::open(cx)),
+        focused(&mut shell) == in_panel
+            && shell.update(|_, window, cx| super::keys::open(window, cx)),
         "F6 keeps the keyboard in the open Keys panel"
+    );
+    // The open layer is this window's: another window of the app has none, and its Escape and a
+    // press in it close nothing here.
+    let elsewhere = shell.in_another_window(|window, cx| {
+        (
+            super::keys::open(window, cx),
+            super::kit::menu::any_open(window, cx),
+            super::kit::layer::raised_drawn(window, cx),
+            super::kit::menu::escape_open_popup(window, cx),
+            super::kit::menu::press_outside(gpui::point(gpui::px(1.0), gpui::px(1.0)), window, cx),
+        )
+    });
+    assert_eq!(
+        elsewhere,
+        (false, false, false, false, false),
+        "another window has no open layer, and closes none of this one's"
+    );
+    assert!(
+        shell.update(|_, window, cx| super::keys::open(window, cx)),
+        "the Keys panel stays open in its own window"
+    );
+    // A window that closes takes what the kit kept for it, whatever closed it: here GPUI's own
+    // remove, as the title bar's close does, and no path of Splat's.
+    let closed = shell.in_another_window(|window, cx| {
+        super::kit::menu::open_popup("elsewhere-menu", window, cx);
+        super::kit::focus::note_focus(window, cx);
+        super::kit::find::begin_frame(window, cx);
+        super::kit::undo_key::begin_frame(0, window, cx);
+        let _ = super::kit::pane_step::kept(window, cx);
+        let id = window.window_handle().window_id();
+        assert_eq!(
+            super::kit::kept_for(id, cx).len(),
+            6,
+            "the other window has an entry in each part"
+        );
+        id
+    });
+    let kept = shell.update(move |_, _, cx| super::kit::kept_for(closed, cx));
+    assert!(
+        kept.is_empty(),
+        "a closed window leaves nothing in the kit's maps: {kept:?}"
     );
     shell.press("ctrl-q");
     assert!(
@@ -2160,8 +2253,23 @@ fn dialogs() {
         focused(&mut shell) == under && shell.read(|root| root.app.confirm_close),
         "F6 moves nothing under the close prompt"
     );
+    let elsewhere = shell.in_another_window(|window, cx| {
+        (
+            super::kit::dialog::any_open(window, cx),
+            super::kit::dialog::escape_open_dialog(window, cx),
+        )
+    });
+    assert_eq!(
+        elsewhere,
+        (false, false),
+        "the close prompt is this window's: another window has no dialog and its Escape takes none"
+    );
     assert!(
-        !shell.update(|_, _, cx| super::keys::open(cx)),
+        shell.read(|root| root.app.confirm_close),
+        "the prompt stays"
+    );
+    assert!(
+        !shell.update(|_, window, cx| super::keys::open(window, cx)),
         "the Keys panel closed under the prompt"
     );
     shell.press("escape");
@@ -2427,6 +2535,56 @@ fn a_quiet_frame_makes_only_the_rows_in_view() {
         made.push(per_frame);
     }
     assert_eq!(made[0], made[1], "the work does not grow with the rows");
+    // A footer of many kept results (a clean-up of 200 notes) makes only the newest few: the
+    // older ones wait closed under `N older results`, and a quiet frame makes none of them.
+    let mut shell = Shell::new("gpui-footer-quiet", Seed::Campaign);
+    shell.update(|root, _, cx| {
+        root.pages.reader.preview = Some(Rc::new(|_, _, _| {
+            let lines = (1..=200u64)
+                .map(|ticket| {
+                    crate::design::outcome::plain::PlainLine::for_test_undo(
+                        &format!("Removed note {ticket}."),
+                        ticket,
+                        &format!("Undo remove note {ticket}"),
+                        (),
+                    )
+                })
+                .collect();
+            let scope = super::kit::UndoScope::new("footer-quiet");
+            gpui::div()
+                .flex()
+                .flex_col()
+                .children(super::kit::messages::lines(
+                    "footer-quiet",
+                    &scope,
+                    lines,
+                    |_, _, _| {},
+                ))
+                .into_any_element()
+        }));
+        cx.notify();
+    });
+    // `frame_cost` settles first: the difference of two runs is 20 frames.
+    let per_frame = |shell: &mut Shell| {
+        let count = || super::kit::messages::MADE.with(std::cell::Cell::get);
+        let before = count();
+        shell.frame_cost(10);
+        let ten = count() - before;
+        shell.frame_cost(30);
+        (count() - before - 2 * ten) / 20
+    };
+    let shows = |words: &str| !super::kit::probe::find_all(words).is_empty();
+    let closed = per_frame(&mut shell);
+    assert!(shows("Removed note 200."), "the newest result shows");
+    assert!(!shows("Removed note 1."), "the oldest waits closed");
+    assert_eq!(
+        closed,
+        super::kit::messages::KEPT_SHOWN,
+        "a quiet frame makes only the newest results"
+    );
+    shell.click("197 older results");
+    assert!(shows("Removed note 1."), "open, the oldest shows");
+    assert_eq!(per_frame(&mut shell), 200, "open, every result is made");
 }
 
 /// Each list keeps its place (`kit::list_place`) while the DM is on another page: the row they

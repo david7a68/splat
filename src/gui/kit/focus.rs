@@ -49,6 +49,20 @@ struct Seen {
 
 impl Global for Focus {}
 
+/// The window closed (`kit::window_closed`): its entry goes.
+pub(super) fn forget(id: WindowId, cx: &mut App) {
+    if cx.has_global::<Focus>() {
+        cx.global_mut::<Focus>().0.remove(&id);
+    }
+}
+
+/// Whether the app keeps an entry for the window `id`: for tests.
+#[cfg(test)]
+pub(super) fn keeps(id: WindowId, cx: &App) -> bool {
+    cx.try_global::<Focus>()
+        .is_some_and(|map| map.0.contains_key(&id))
+}
+
 /// Once per frame, before anything draws (the root's render): the control with the keyboard is
 /// due to come into view in this frame when the keyboard moved to it since the last frame, by
 /// a key. A press that gives the keyboard moves nothing, and a frame where the focus stayed

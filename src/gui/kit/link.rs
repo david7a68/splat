@@ -3,6 +3,10 @@
 //! events`, a note's name, a file). A link never changes data; an act that does is a quiet
 //! `Button`. Its target is at least `XL` wide and `MIN_TARGET` high, so two short links side by
 //! side never share a press area.
+//!
+//! A middle click on a link to an object (`Link::object`) opens the object beside, in Lookup, as
+//! a page's "open beside" does, from this one place (`open_beside`). A link to an act or a web
+//! address has no second place to open in: a middle click on it does nothing.
 use super::{OnClick, button::element_name, target, tooltip::tip};
 use crate::gui::theme::{MIN_TARGET, RADIUS_CONTROL, Type, TypeExt, XL, colors};
 use gpui::{
@@ -152,6 +156,7 @@ impl RenderOnce for Link {
             .aria_label(name.clone());
         let mut ring = None;
         let mut card = None;
+        let beside = self.opens.clone();
         link = match self.keyboard {
             Some((focus, reveal, named)) => {
                 ring = named;
@@ -217,6 +222,12 @@ impl RenderOnce for Link {
                 }
             }
         }
+        if let Some(to) = beside {
+            link = link.on_mouse_up(gpui::MouseButton::Middle, move |_, window, cx| {
+                open_beside(&to, window, cx);
+                cx.stop_propagation();
+            });
+        }
         if let Some(on_click) = self.on_click {
             // A press by the keyboard follows the link too: its card goes.
             link = link.on_click(move |event, window, cx| {
@@ -235,4 +246,15 @@ impl RenderOnce for Link {
         };
         target(link, element_name(&self.id))
     }
+}
+
+/// A link's object opened beside, in Lookup (a middle click): the app takes it from its context
+/// in the next frame (`markdown_view::take_destination`, `Splat::route`), as it takes a Reader
+/// link's press. The link's card goes, as for a followed link.
+fn open_beside(to: &super::link_card::Destination, window: &mut Window, cx: &mut App) {
+    super::link_card::followed(window, cx);
+    if let Some(host) = cx.try_global::<super::markdown::Host>() {
+        crate::markdown_view::send_destination(&host.0, to.clone());
+    }
+    window.refresh();
 }

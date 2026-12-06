@@ -27,10 +27,15 @@ pub struct State {
     pub(crate) repairs_open: std::collections::BTreeSet<String>,
     /// Packages' needed list: its scroll and its active row. A new search clears the row.
     pub(crate) needed: crate::gui::kit::KeyList,
+    /// Packages' column of packages (and `Needed by your entries`): its keys (`kit::Keys`).
+    pub(crate) packages: crate::gui::kit::KeyList,
+    /// A package's entries: their keys, and their index by the list they were made for.
+    pub(crate) entries: crate::gui::kit::KeyList,
+    pub(crate) entries_index: crate::gui::kit::KeptIndex,
 }
 
 /// Ctrl+S on the Campaign page (`pages::save_key`): the shown tab's save, exactly when its button
-/// can (`Save selections`, `Save run settings`, `Save folder`).
+/// can (`Save selections`, `Save run settings`, `Save folder`, `Save run folder`).
 pub(crate) fn save_key(root: &mut SplatRoot, _: &mut Context<SplatRoot>) {
     match root.app.campaign_tab() {
         crate::CampaignTab::Packages => {
@@ -48,14 +53,27 @@ pub(crate) fn save_key(root: &mut SplatRoot, _: &mut Context<SplatRoot>) {
                 .run_row(&active)
                 .is_some_and(|row| row.state.can_save())
             {
-                let SplatRoot { app, ctx, .. } = root;
-                app.encounters
-                    .save_run_settings(ctx, &active, &app.campaigns);
+                root.app.encounters.save_run_settings(&active);
             }
         }
         crate::CampaignTab::Link => {
-            // The details form while it owns the key (`campaign_save`), else the folder.
+            // The details form or the run folder while it owns the key (`campaign_save`), else
+            // the session folder.
             if crate::gui::pages::settings::campaign_list::save_details_key(root) {
+                return;
+            }
+            if crate::gui::pages::settings::campaign_list::campaign_save(root)
+                == crate::gui::pages::settings::campaign_list::CampaignSave::RunFolder
+            {
+                if let Some(active) = root.app.campaigns.active_campaign()
+                    && root
+                        .app
+                        .encounters
+                        .folder_row(&active)
+                        .is_some_and(|row| row.state.can_save())
+                {
+                    root.app.encounters.save_run_folder(&active);
+                }
                 return;
             }
             let lock = crate::campaigns::Campaigns::link_lock(root.app.blocked_switch());

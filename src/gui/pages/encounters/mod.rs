@@ -69,6 +69,10 @@ pub struct State {
     /// The form a press just opened, to bring into view in the next frame (M0237): owned by the
     /// editor that drew the press, it ends with that frame.
     pub reveal: Option<splat_encounters_ui::encounters::model::ChangesOf>,
+    /// The list's ledger column: its blocks, widths and GPUI list (`list::LedgerColumn`).
+    pub(crate) ledger: Option<list::LedgerColumn>,
+    /// The ledger's keys: its active row, by its object (`list::ledger_keys`).
+    pub ledger_keys: crate::gui::kit::KeyList,
 }
 
 /// Once per frame, before anything draws: the roster pane's scroll place ends when its draft

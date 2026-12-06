@@ -3,6 +3,7 @@
 //! than a short one. Each row has the spine and the kind's icon, the title (a day's in capitals),
 //! and its second line in `Small` with each status part in its own colour; an open fight's result
 //! is a link back to its run.
+use crate::gui::kit::RowIds as _;
 use crate::gui::theme::{HAIRLINE_WIDTH, S, Type, TypeExt, TypeFace, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::timeline::page::{RowTint, RowWords, long_rest_status, short_session};
@@ -104,15 +105,17 @@ pub(crate) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
                         view.days[index],
                         session,
                         view.flagged.get(&event.id).copied(),
-                        view.road.get(&event.id).map(String::as_str),
+                        root.app.timeline_page.road(&event.id),
                     );
                     let selected =
                         root.app.timeline_page.selected.as_deref() == Some(event.id.as_str());
+                    // The one answer the event's title and save word read too (issue #1155).
+                    let unsaved = root.app.timeline.event_unsaved(&event.id);
                     Some(row_element(
                         event.id.clone(),
                         event.kind,
                         words,
-                        selected,
+                        (selected, unsaved),
                         (&row_keys, row),
                         cx,
                     ))
@@ -256,7 +259,7 @@ fn row_element(
     id: String,
     kind: Kind,
     words: RowWords,
-    selected: bool,
+    (selected, unsaved): (bool, bool),
     (keys, at): (&kit::Keys<SplatRoot>, usize),
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -339,9 +342,10 @@ fn row_element(
         ElementId::Name(format!("timeline-row-{id}").into()),
         words.name.clone(),
     )
-    .listed()
+    .listed(keys.listed())
     .height(ROW)
     .selected(selected)
+    .unsaved(unsaved)
     .on_click(cx.listener(move |root, _, window, cx| keys.act(root, at, window, cx)))
     .child(icon)
     .child(text);

@@ -4,6 +4,7 @@
 //! Nothing here draws. A view reads the facts (`TitleFacts`, `BodyFacts`, `ValueRow`, …), draws
 //! them its own way, and calls the act a press asks for. An act returns the `Nav` the page takes,
 //! and the reader follows it.
+use super::rename_file::{Ended, RenameMove};
 use super::*;
 use crate::design::outcome::{Messages, plain};
 
@@ -36,6 +37,15 @@ pub struct FileLineFacts {
     pub shared_name: bool,
 }
 
+/// How a file rename ended at a frame (`Reader::follow_rename`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RenameEnd {
+    /// Its files are written.
+    Written,
+    /// It did not happen, and its row says why.
+    Refused,
+}
+
 /// What the read view draws between the title and the values, and how the body reads.
 pub struct BodyFacts {
     pub file_line: Option<FileLineFacts>,
@@ -47,6 +57,12 @@ pub struct BodyFacts {
     /// The file's name is not the note's: the file's stem, and the file that takes the note's
     /// name when it can.
     pub rename: Option<(String, Option<String>)>,
+    /// This note's file rename is checking the files (`rename_file`).
+    pub renaming: bool,
+    /// Why the file rename waits: this note's check runs, or another note's.
+    pub rename_blocked: Option<&'static str>,
+    /// Why the last file rename of this note did not happen.
+    pub rename_refused: Option<String>,
     /// Two files claim this note: each file with its repair's words and help, first the one to
     /// keep.
     pub duplicates: Vec<(String, String, Option<String>)>,
@@ -95,9 +111,7 @@ pub struct PickerView {
     pub key: &'static str,
     /// The search field's name and placeholder (`Find a location`).
     pub label: &'static str,
-    pub search: String,
-    pub new_location: String,
-    /// The field asks for the keyboard once.
+    /// The search is to open, once, as the picker opens.
     pub focus: bool,
 }
 
@@ -111,8 +125,47 @@ pub enum PickAct {
     /// `Clear value`.
     Clear,
     Cancel,
-    /// `Create location here`.
-    CreateLocation,
+    /// `Create location “words”` (Place): a new location note, which becomes the place.
+    CreateLocation(String),
+    /// `Create faction “words”` (Part of): a new note of type `faction`, which joins the groups.
+    CreateFaction(String),
+}
+
+/// What a picker press hands the writer: a value, or a note to make that then becomes the value
+/// (Place) or joins the list (Part of).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Chosen {
+    Value(FieldValue),
+    New(NewNote),
+}
+
+/// A value field's new value, in the field's shape: one note (Stat block, Place), the list of
+/// notes (Part of), or no note. Clear makes the shape of its field (`cleared`), so Part of's is
+/// an empty list, which the merge with the file's list reads as every shown group removed.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum FieldValue {
+    Note(Value),
+    Notes(Vec<Value>),
+    NoNote,
+}
+
+impl FieldValue {
+    /// No value, in the shape of field `key`: Part of's is an empty list.
+    pub(crate) fn cleared(key: &str) -> Self {
+        if key == "part_of" {
+            Self::Notes(Vec::new())
+        } else {
+            Self::NoNote
+        }
+    }
+
+    pub(crate) fn into_value(self) -> Value {
+        match self {
+            Self::Note(value) => value,
+            Self::Notes(values) => Value::Sequence(values),
+            Self::NoNote => Value::Null,
+        }
+    }
 }
 
 /// An open `Add to Log` field.
@@ -191,21 +244,32 @@ impl Reader {
         };
         #[cfg(not(any(test, feature = "test-support")))]
         let read = fs::read_to_string::<std::path::PathBuf>;
-        if let Some(ReaderResult::Change(change)) = self.result(Slot::Change)
-            && campaign.is_none_or(|campaign| {
-                read(campaign.path.join(&change.path)).ok().as_deref() != Some(change.after())
-            })
-        {
-            self.end(Slot::Change);
+        // Only the owners of the campaign just read (`kept::Kept::disk_changed_in`): another
+        // campaign's results stay while their files were not read. A change of a note's file
+        // ends that note's change result (one read per note the DM changed this session, at a
+        // new load only). A file rename's result ends when its file no longer holds its note
+        // and the bytes the rename left (moved away, changed, or another note in its place);
+        // a linking file that holds other bytes leaves its Undo for good. Every other result
+        // stays as it was.
+        if let Some(campaign) = campaign {
+            self.held
+                .results
+                .disk_changed_in(campaign.id, |result| match result {
+                    ReaderResult::Change(owner, change) => {
+                        read(campaign.path.join(&owner.path)).ok().as_deref()
+                            == Some(change.after())
+                    }
+                    ReaderResult::FileRename(owner, rename) => {
+                        let holds = read(campaign.path.join(&owner.path)).is_ok_and(|text| {
+                            splat::content::file_id(&text).whole() == Some(owner.id)
+                                && rename.holds(&text)
+                        });
+                        rename.links_read_again();
+                        holds
+                    }
+                    _ => true,
+                });
         }
-        // A linking file that holds other bytes leaves the file rename's Undo for good.
-        // Every other result stays as it was.
-        self.held.results.disk_changed(|result| {
-            if let ReaderResult::FileRename(rename) = result {
-                rename.links_read_again();
-            }
-            true
-        });
         if self.kept.as_ref().is_some_and(|(path, text)| {
             campaign
                 .is_none_or(|campaign| read(campaign.path.join(path)).ok().as_deref() != Some(text))
@@ -339,6 +403,21 @@ impl Reader {
 
     /// What the read view draws between the title and the values. It reads the note's file
     /// only at a new load of the index (`refresh_group_fault`).
+    /// The place loop's warning of the entry on show, made once for the entry and the index.
+    fn loop_words(&mut self, item: &Item, index: &ContentIndex) -> Option<String> {
+        let id = item.entry.id;
+        match &self.loop_words {
+            Some((kept, load, words)) if *kept == id && *load == index.generation() => {
+                words.clone()
+            }
+            _ => {
+                let words = index.place_loop_words(id);
+                self.loop_words = Some((id, index.generation(), words.clone()));
+                words
+            }
+        }
+    }
+
     pub fn body_facts(
         &mut self,
         item: &Item,
@@ -407,19 +486,30 @@ impl Reader {
         let warnings = index
             .errors
             .iter()
-            .filter(|error| {
-                error.starts_with(&format!("{}:", item.entry.path))
-                    || error.starts_with(&format!("{} is in ", item.entry.name))
-            })
+            .filter(|error| error.starts_with(&format!("{}:", item.entry.path)))
             .cloned()
+            .chain(self.loop_words(item, index))
             .collect();
         let duplicate = index.duplicate_world.contains_key(&item.entry.path);
         let has_prose = self.has_prose(item, index);
+        let rename_key = campaign.and_then(|campaign| NoteOwner::of(item, campaign));
+        let renaming = rename_key
+            .as_ref()
+            .is_some_and(|key| self.held.renames.checking(key));
         BodyFacts {
             file_line,
             unread,
             notices,
             rename,
+            renaming,
+            rename_blocked: if renaming {
+                Some(super::rename_file::CHECKING)
+            } else {
+                self.held.renames.busy().then_some(super::rename_file::BUSY)
+            },
+            rename_refused: rename_key
+                .as_ref()
+                .and_then(|key| self.held.renames.refused(key)),
             duplicates,
             warnings,
             values: item.entry.kind == "world" && !duplicate,
@@ -511,7 +601,9 @@ impl Reader {
         })();
         match result {
             Ok(change) => {
-                self.held.results.record(ReaderResult::Name(change));
+                self.keep(NoteOwner::of(item, campaign), |owner| {
+                    ReaderResult::Name(owner, change)
+                });
                 Some(Go::Reload(item.entry.id))
             }
             Err(error) => {
@@ -521,63 +613,88 @@ impl Reader {
         }
     }
 
-    /// `Rename the file to <name>.md`: the file takes the note's name, when the whole file is
-    /// still the one the index read.
+    /// `Rename the file to <name>.md`: the file takes the note's name, once the files are
+    /// checked away from the frame and the note is still the one the DM saw (`rename_file`).
+    /// `index` is the index on screen; `waker` asks for the frame that takes the check's answer
+    /// (`follow_rename`).
     pub fn rename_file(
         &mut self,
         campaign: &Campaign,
         item: &Item,
-        index: &ContentIndex,
+        index: Arc<ContentIndex>,
         to: &str,
-    ) -> Option<Nav> {
-        let go = self.file_renamed(campaign, item, index, to)?;
-        self.settle(go)
+        waker: crate::state_context::Waker,
+    ) {
+        self.held.renames.step(RenameMove::Press {
+            reader: self.held.number,
+            campaign,
+            item,
+            index,
+            to: to.to_owned(),
+            texts: &self.held.texts,
+            waker,
+        });
     }
 
-    /// `rename_file`.
-    pub(super) fn file_renamed(
+    /// A frame: this reader's file rename whose check is done is written, and its result kept
+    /// with its Undo. How it ended, at the frame it ends: the content index must take in the
+    /// files it wrote, or the outside change that refused it. `others_unsaved`: another page
+    /// holds unsaved words in a campaign note.
+    pub fn follow_rename(
         &mut self,
-        campaign: &Campaign,
-        item: &Item,
-        index: &ContentIndex,
-        to: &str,
-    ) -> Option<Go> {
-        // Typed words go with the file: they are saved first, and then the file is the bytes
-        // the note's text draft holds. So are the other notes' words, as their links may change.
-        let texts = self.held.texts.clone();
-        texts.save_now(campaign.id, item.entry.id);
-        texts.save_pending();
-        // The links are decided on the files as they are now: the saves above and any change
-        // from outside since the last load (a sync's new alias) are in this reading.
-        let fresh = match index.reloaded() {
-            Ok(fresh) => fresh,
-            Err(error) => {
-                self.error = Some(error);
-                return None;
-            }
-        };
-        let result = file_fault::read_note(&campaign.path, &item.entry.path).and_then(|text| {
-            if item.source_text() == Some(crate::lookup::text_hash(&text))
-                || texts.holds(campaign, item.entry.id, &text)
-            {
-                FileRename::apply(&texts, campaign, (&item.entry.path, to), &text, &fresh)
-            } else {
-                Err(format!(
-                    "{} changed on disk. Nothing was renamed.",
-                    item.entry.path
-                ))
-            }
-        });
-        match result {
-            Ok(rename) => {
-                self.held.results.record(ReaderResult::FileRename(rename));
-                Some(Go::Reload(item.entry.id))
-            }
-            Err(error) => {
-                self.error = Some(error);
-                None
-            }
+        campaign: Option<&Campaign>,
+        others_unsaved: bool,
+    ) -> Option<RenameEnd> {
+        #[cfg(any(test, feature = "test-support"))]
+        if self.hold_rename {
+            return None;
         }
+        match self.held.renames.step(RenameMove::Frame {
+            reader: self.held.number,
+            campaign,
+            texts: &self.held.texts,
+            others_unsaved,
+        })? {
+            Ended::Written(rename, owner) => {
+                self.keep(Some(owner), |owner| {
+                    ReaderResult::FileRename(owner, *rename)
+                });
+                Some(RenameEnd::Written)
+            }
+            Ended::Refused => Some(RenameEnd::Refused),
+        }
+    }
+
+    /// Whether the file rename of `item` in `campaign` is checking the files.
+    pub fn renaming_file(&self, campaign: &Campaign, item: &Item) -> bool {
+        NoteOwner::of(item, campaign).is_some_and(|owner| self.held.renames.checking(&owner))
+    }
+
+    /// Why the last file rename of `item` in `campaign` did not happen.
+    pub fn rename_refused(&self, campaign: &Campaign, item: &Item) -> Option<String> {
+        NoteOwner::of(item, campaign).and_then(|owner| self.held.renames.refused(&owner))
+    }
+
+    /// Block until the file rename's check has its answer, for the next frame (a test's wait).
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn wait_for_rename(&mut self) -> bool {
+        self.held.renames.wait_for_check()
+    }
+
+    /// Hold the next file rename check after its plan (`Renames::hold_next_check`): a test's
+    /// hold, to change a file during the check.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn hold_next_rename_check(
+        &self,
+    ) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
+        self.held.renames.hold_next_check()
+    }
+
+    /// Whether a file rename is checking the files and not held by a test (`hold_rename`), for
+    /// a test's wait.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn rename_busy(&self) -> bool {
+        !self.hold_rename && self.held.renames.busy()
     }
 
     /// A duplicate's repair: the file at `path` gets a new identity of its own.
@@ -610,6 +727,35 @@ impl Reader {
             self.choose_link(positions.clone(), target);
         }
         self.settle(followed)
+    }
+
+    /// A press on a note link, by where it goes (`Destination`), as the reader that showed the
+    /// link found it from its own note: the note, a choice of several, or a note that does not
+    /// exist.
+    pub fn follow_to(
+        &mut self,
+        index: &ContentIndex,
+        to: &crate::lookup::card::Destination,
+    ) -> Option<Nav> {
+        use crate::lookup::card::Destination;
+        let go = match to {
+            Destination::Object { id, path, heading } => {
+                Go::Item(index.place(*id, path)?, heading.clone())
+            }
+            Destination::Several { ids, words } => {
+                let positions: Vec<usize> =
+                    ids.iter().filter_map(|&id| index.position(id)).collect();
+                self.choose_link(positions.clone(), words);
+                Go::Many(positions)
+            }
+            Destination::Nothing { words } => {
+                // The note's name, as a missing note's link names it: no heading, no alias.
+                let name = words.split('|').next().unwrap_or(words);
+                Go::Missing(name.split('#').next().unwrap_or(name).trim().to_owned())
+            }
+            Destination::Timeline(id) => Go::Timeline(id.clone()),
+        };
+        self.settle(go)
     }
 
     /// A press on a link to the note at `at`.
@@ -748,11 +894,7 @@ impl Reader {
             self.status_editing = true;
             self.status_select = true;
         } else {
-            self.picker = Some(Picker {
-                key,
-                focus: true,
-                ..Default::default()
-            });
+            self.picker = Some(Picker { key, focus: true });
         }
     }
 
@@ -794,8 +936,6 @@ impl Reader {
                 "part_of" => "Find a group",
                 _ => "Find a stat block",
             },
-            search: picker.search.clone(),
-            new_location: picker.new_location.clone(),
             focus: picker.focus,
         })
     }
@@ -807,18 +947,6 @@ impl Reader {
         }
     }
 
-    pub fn set_picker_search(&mut self, words: &str) {
-        if let Some(picker) = &mut self.picker {
-            words.clone_into(&mut picker.search);
-        }
-    }
-
-    pub fn set_new_location(&mut self, words: &str) {
-        if let Some(picker) = &mut self.picker {
-            words.clone_into(&mut picker.new_location);
-        }
-    }
-
     /// The groups the picker starts from: the draft's, or the note's.
     fn picker_groups(item: &Item, draft_groups: Option<&[Value]>) -> Vec<Value> {
         draft_groups.map_or_else(
@@ -827,113 +955,87 @@ impl Reader {
         )
     }
 
-    /// The picker's matches (at most five), by place and the name they show, and Part of's
-    /// `Remove <group>` names.
-    pub fn picker_matches(
+    /// The notes the open picker leaves out: the note itself, and for Part of the groups it is
+    /// already part of (a few).
+    pub fn picker_leave_out(
         &self,
         item: &Item,
         index: &ContentIndex,
         draft_groups: Option<&[Value]>,
-    ) -> (Vec<(usize, String)>, Vec<String>) {
-        let Some(picker) = &self.picker else {
-            return (Vec::new(), Vec::new());
-        };
-        let key = picker.key;
-        let groups = Self::picker_groups(item, draft_groups);
-        let joined: Vec<usize> = groups
-            .iter()
-            .filter_map(|value| index.world_value_target(value))
-            .collect();
-        let matches = if key == "creature" {
-            index.creatures_matching(&picker.search, 5)
-        } else {
-            let wanted = picker.search.to_lowercase();
-            let mut found: Vec<(bool, usize)> = index
-                .items
-                .iter()
-                .enumerate()
-                .filter(|(at, i)| {
-                    i.is_private()
-                        && i.entry.kind == "world"
-                        && i.entry.id != item.entry.id
-                        && !(key == "part_of" && joined.contains(at))
-                        && i.entry.name.to_lowercase().contains(&wanted)
-                })
-                .map(|(at, i)| {
-                    (
-                        key == "in" && world_type(&i.entry) != crate::world::WorldType::LOCATION,
-                        at,
-                    )
-                })
-                .collect();
-            found.sort_by_key(|&(later, _)| later);
-            found.into_iter().map(|(_, at)| at).take(5).collect()
-        };
-        let removes = if key == "part_of" {
-            groups
-                .iter()
-                .map(|group| format!("Remove {}", link_name(group, "group")))
-                .collect()
-        } else {
-            Vec::new()
-        };
-        (
-            matches
-                .into_iter()
-                .map(|at| (at, index.shown_name(at)))
-                .collect(),
-            removes,
-        )
+    ) -> Vec<Uuid> {
+        let mut out = vec![item.entry.id];
+        if self
+            .picker
+            .as_ref()
+            .is_some_and(|picker| picker.key == "part_of")
+        {
+            out.extend(
+                Self::picker_groups(item, draft_groups)
+                    .iter()
+                    .filter_map(|value| index.world_value_target(value))
+                    .map(|at| index.items[at].entry.id),
+            );
+        }
+        out
     }
 
-    /// The value a picker press chooses (`Value::Null` clears it), or none; the picker closes
-    /// on a choice or Cancel.
-    pub fn pick_value(
+    /// Part of's `Remove <group>` names, one for each group, while its picker is open.
+    pub fn picker_removes(&self, item: &Item, draft_groups: Option<&[Value]>) -> Vec<String> {
+        if self
+            .picker
+            .as_ref()
+            .is_none_or(|picker| picker.key != "part_of")
+        {
+            return Vec::new();
+        }
+        Self::picker_groups(item, draft_groups)
+            .iter()
+            .map(|group| format!("Remove {}", link_name(group, "group")))
+            .collect()
+    }
+
+    /// What a picker press chooses, or none; the picker closes on a choice or Cancel. A create
+    /// row makes nothing here: the act that sets the field makes the note (`Chosen::New`).
+    pub(crate) fn pick_value(
         &mut self,
         act: PickAct,
         item: &Item,
         index: &ContentIndex,
-        campaign: &Campaign,
         draft_groups: Option<&[Value]>,
-    ) -> Option<Value> {
+    ) -> Option<Chosen> {
         let picker = self.picker.as_ref()?;
         let key = picker.key;
         let groups = Self::picker_groups(item, draft_groups);
+        let new = |name: &str, kind: WorldType| {
+            let name = name.trim();
+            (!name.is_empty()).then(|| {
+                Chosen::New(NewNote {
+                    name: name.to_owned(),
+                    kind,
+                })
+            })
+        };
         let chosen = match act {
-            PickAct::Match(at) => {
-                if key == "part_of" {
-                    let mut groups = groups;
-                    groups.push(index.link_to(at).into());
-                    Some(Value::Sequence(groups))
-                } else {
-                    serde_yaml_ng::to_value(EntryRef::id(index.items[at].entry.id)).ok()
-                }
-            }
+            PickAct::Match(at) => Some(Chosen::Value(if key == "part_of" {
+                let mut groups = groups;
+                groups.push(index.link_to(at).into());
+                FieldValue::Notes(groups)
+            } else {
+                FieldValue::Note(stored_link(&index.items[at].entry))
+            })),
             PickAct::Remove(at) if at < groups.len() => {
                 let mut groups = groups;
                 groups.remove(at);
-                Some(Value::Sequence(groups))
+                Some(Chosen::Value(FieldValue::Notes(groups)))
             }
             PickAct::Remove(_) => None,
-            PickAct::Clear => Some(Value::Null),
+            PickAct::Clear => Some(Chosen::Value(FieldValue::cleared(key))),
             PickAct::Cancel => None,
-            PickAct::CreateLocation => {
-                let name = picker.new_location.trim().to_owned();
-                if name.is_empty() {
-                    return None;
-                }
-                match create_entry(campaign, &name, &crate::world::WorldType::LOCATION) {
-                    Ok(id) => {
-                        let mut target = EntryRef::id(id);
-                        target.link = Some(name);
-                        serde_yaml_ng::to_value(target).ok()
-                    }
-                    Err(error) => {
-                        self.error = Some(error);
-                        None
-                    }
-                }
+            PickAct::CreateLocation(ref name) if key == "in" => new(name, WorldType::LOCATION),
+            PickAct::CreateFaction(ref name) if key == "part_of" => {
+                new(name, WorldType::from_words("faction"))
             }
+            PickAct::CreateLocation(_) | PickAct::CreateFaction(_) => None,
         };
         if chosen.is_some() || act == PickAct::Cancel {
             self.picker = None;
@@ -942,7 +1044,8 @@ impl Reader {
     }
 
     /// A picker press in the read view: the value it chooses is written at once, with its Log
-    /// line and one Undo.
+    /// line and one Undo. A create row makes its note, then sets the field to it by the same
+    /// write; the one Undo takes back both, and a write that fails names the note it made.
     pub fn pick_and_change(
         &mut self,
         act: PickAct,
@@ -951,8 +1054,26 @@ impl Reader {
         campaign: &Campaign,
     ) -> Option<Nav> {
         let key = self.picker.as_ref()?.key;
-        let value = self.pick_value(act, item, index, campaign, None)?;
-        let go = self.change(campaign, item, index, key, value)?;
+        let go = match self.pick_value(act, item, index, None)? {
+            Chosen::Value(value) => self.change(campaign, item, index, key, value.into_value()),
+            Chosen::New(note) => {
+                let (value, made) = match note.make(campaign, index) {
+                    Ok(made) => made,
+                    Err(error) => {
+                        self.error = Some(error);
+                        return None;
+                    }
+                };
+                let value = if key == "part_of" {
+                    let mut groups = Self::picker_groups(item, None);
+                    groups.push(value);
+                    Value::Sequence(groups)
+                } else {
+                    value
+                };
+                self.change_making(campaign, item, index, key, value, Some(made))
+            }
+        }?;
         self.settle(go)
     }
 
@@ -1176,11 +1297,13 @@ impl Reader {
                         campaign,
                         &item.entry,
                         "creature",
-                        stored_link(stat_block).into(),
+                        stored_link(stat_block),
                     ) {
                         Ok(mut change) => {
                             change.word = change_words("Stat block", None, Some(&stat_block.name));
-                            self.held.results.record(ReaderResult::Change(change));
+                            self.keep(NoteOwner::of(item, campaign), |owner| {
+                                ReaderResult::Change(owner, change)
+                            });
                             self.kept = None;
                         }
                         Err(error) => self.error = Some(error),

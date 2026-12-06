@@ -17,10 +17,10 @@ exercise Frighten, extra reactions, and the declared source-specific rules.
 
 ## Roster
 
-| Side | Creature | Name | Changes | Note |
-| --- | --- | --- | --- | --- |
-| blue | [controller warden](splat:my_homebrew:creatures/controller_warden) |  |  |  %% splat slot=defender %% |
-| red | [reactive warden](splat:my_homebrew:creatures/reactive_warden) |  |  |  %% splat slot=reinforcement %% |
+| Side | Count | Creature | Name | Changes | Note |
+| --- | --- | --- | --- | --- | --- |
+| blue | 1 | [controller warden](splat:my_homebrew:creatures/controller_warden) |  |  |  %% splat slot=defender %% |
+| red | 1 | [reactive warden](splat:my_homebrew:creatures/reactive_warden) |  |  |  %% splat slot=reinforcement %% |
 
 > [!note]- Splat data (edit in Splat)
 > <!-- splat:yaml path=splat_list_data -->

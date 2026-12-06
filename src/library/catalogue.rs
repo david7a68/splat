@@ -1266,6 +1266,13 @@ pub struct NoteAt {
     layout: Layout,
 }
 
+impl NoteAt {
+    /// The layout this number is of.
+    pub fn layout(self) -> Layout {
+        self.layout
+    }
+}
+
 /// What [`Loaded::apply`] did: the changed note's number (None for a removed note), and the
 /// numbers it moved.
 pub struct Applied {
@@ -3647,7 +3654,8 @@ pub fn load_all(modules: &[Module], campaign: Option<&Campaign>) -> Result<Loade
     }
     if let Some(campaign) = campaign {
         let owner = Owner::Campaign(campaign.clone());
-        match content::read_folder(&campaign.path) {
+        let read = crate::content_workspace::read_campaign_folder(&campaign.path);
+        match read {
             Ok(folder) => {
                 for entry in folder.entries.iter().filter(|e| {
                     e.kind != "campaign" && !splat::character::campaign_package::is_manifest(e)

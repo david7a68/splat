@@ -221,14 +221,16 @@ impl Text {
     }
 
     /// Save now, when there is something to save. A save that wrote marks the note for the
-    /// index.
-    fn save(&mut self) {
+    /// index. True when it wrote the file.
+    fn save(&mut self) -> bool {
         if self.draft.autosaves() || matches!(self.draft.state, DraftState::Failed(_)) {
             self.draft.save();
             if self.draft.state == DraftState::Saved {
                 self.stale = true;
+                return true;
             }
         }
+        false
     }
 }
 
@@ -283,6 +285,7 @@ impl Written {
             undo: self.undo.ok_or("Nothing changed.")?,
             word,
             kind,
+            created: Vec::new(),
         })
     }
 }
@@ -295,6 +298,8 @@ struct Store {
     draw: u64,
     /// When the shown drafts last looked at their files.
     checked: Option<Instant>,
+    /// How many times this store wrote a note's file (`Texts::writes`).
+    writes: u64,
 }
 
 impl Store {
@@ -458,27 +463,40 @@ impl Texts {
 
     /// Save the note's words now (Ctrl+S, `Edit in Obsidian`, leaving the note).
     pub fn save_now(&self, campaign: Uuid, id: Uuid) {
-        if let Some(text) = self.store.borrow_mut().find(campaign, id) {
-            text.save();
+        let mut store = self.store.borrow_mut();
+        if let Some(text) = store.find(campaign, id)
+            && text.save()
+        {
+            store.writes += 1;
         }
     }
 
     /// Save every draft's words that wait for the timer, now (a page change, a campaign
     /// change, the app's close; a test's view of what the timer would do).
     pub fn save_pending(&self) {
-        for text in self.store.borrow_mut().texts.values_mut() {
-            if text.draft.autosaves() {
-                text.save();
+        let mut store = self.store.borrow_mut();
+        let mut wrote = 0;
+        for text in store.texts.values_mut() {
+            if text.draft.autosaves() && text.save() {
+                wrote += 1;
             }
         }
+        store.writes += wrote;
+    }
+
+    /// How many times this store wrote a note's file: a save, an act's write, an overwrite or
+    /// an Undo. A change means Splat wrote a note since the last look (a file rename's check,
+    /// `world::rename_file`).
+    pub fn writes(&self) -> u64 {
+        self.store.borrow().writes
     }
 
     /// Once a frame, before the pages draw: save the drafts the DM stopped typing in
     /// `SAVE_AFTER` ago, let a shown clean draft follow its file every `CHECK_DISK_EVERY`, and
-    /// forget a draft that holds nothing and is not shown. True when the content index should
-    /// read the notes saved since its last load: the DM left them (no editor of one had the
+    /// forget a draft that holds nothing and is not shown. Gives the notes the content index
+    /// should read, saved since its last read: the DM left them (no editor of one had the
     /// keyboard in the last frame). Each look is one file per open draft, never per note.
-    pub fn poll(&self, now: Instant) -> bool {
+    pub fn poll(&self, now: Instant) -> crate::lookup::Changed {
         let mut store = self.store.borrow_mut();
         let check = store
             .checked
@@ -486,19 +504,20 @@ impl Texts {
         if check {
             store.checked = Some(now);
         }
-        let mut reload = false;
+        let mut reload = crate::lookup::Changed::Nothing;
         let draw = store.draw;
+        let mut wrote = 0;
         for text in store.texts.values_mut() {
             // Facts of the last completed draw, which this pass only reads.
             let (shown, writing) = (text.drawn_in == draw, text.writing_in == draw);
             #[cfg(not(any(test, feature = "test-support")))]
-            if text.draft.due_at(now) {
-                text.save();
+            if text.draft.due_at(now) && text.save() {
+                wrote += 1;
             }
             // No editor drew it in the last draw: the DM left the note (another note, another
             // page, Lookup closed, another campaign). Its words are saved now, not later.
-            if !shown && text.draft.autosaves() {
-                text.save();
+            if !shown && text.draft.autosaves() && text.save() {
+                wrote += 1;
             }
             if check {
                 if shown {
@@ -509,9 +528,10 @@ impl Texts {
             }
             if text.stale && !writing {
                 text.stale = false;
-                reload = true;
+                reload.add(crate::lookup::Changed::note(text.campaign, &text.relative));
             }
         }
+        store.writes += wrote;
         // A draft shown in the last draw, or with words to keep, stays.
         store.texts.retain(|_, text| {
             text.drawn_in == draw
@@ -547,6 +567,13 @@ impl Texts {
             .map(str::to_owned)
             .ok_or("Look at the file’s words first.")?;
         text.draft.overwrite();
+        let saved = text.draft.state == DraftState::Saved;
+        if saved {
+            store.writes += 1;
+        }
+        let text = store
+            .find(campaign.id, id)
+            .ok_or("This text is no longer open.")?;
         match &text.draft.state {
             DraftState::Saved => {
                 text.stale = true;
@@ -563,6 +590,7 @@ impl Texts {
                     undo,
                     word: super::edit::SAVED.into(),
                     kind: super::ChangeKind::Edit,
+                    created: Vec::new(),
                 })
             }
             DraftState::Failed(words) => Err(words.clone()),
@@ -799,6 +827,7 @@ impl Texts {
             let (_, wrote) =
                 crate::library::write_note_bytes(&campaign.path, relative, Some(&before), &after)?;
             undo = WriteUndo::of(&wrote);
+            self.store.borrow_mut().writes += 1;
             // The draft, whose words were saved first, takes the file's new words
             // (`NoteBody::loaded`, which ends the text history as an act does).
             if let Some(note) = note
@@ -839,15 +868,17 @@ impl Texts {
                 .undo_write(undo)
                 .map_err(|refused| refused.words().to_owned())?;
             text.stale = true;
-            return match &text.draft.state {
+            let result = match &text.draft.state {
                 DraftState::Failed(words) => Err(words.clone()),
                 _ => Ok(()),
             };
+            store.writes += 1;
+            return result;
         }
         drop(store);
         let path = crate::library::note_path(&campaign.path, relative)?;
         undo.write_back(Some(&campaign.path), &path)
-            .map(|_| ())
+            .map(|_| self.store.borrow_mut().writes += 1)
             .map_err(|refusal| match refusal {
                 Refusal::ReadOnly(reason) => reason.to_owned(),
                 Refusal::Changed | Refusal::Exists => {
@@ -890,7 +921,12 @@ impl Texts {
         ) {
             return Ok(());
         }
-        text.save();
+        if text.save() {
+            store.writes += 1;
+        }
+        let Some(text) = note.and_then(|note| store.find(campaign.id, note)) else {
+            return Ok(());
+        };
         match &text.draft.state {
             DraftState::Saved => Ok(()),
             DraftState::Failed(words) => Err(words.clone()),

@@ -39,11 +39,6 @@ struct Index {
     by_id: HashMap<Uuid, Vec<usize>>,
     /// Each row by its file: the first row, if two had one file.
     by_path: HashMap<PathBuf, usize>,
-    /// The unreadable rows by the encounter their save names.
-    unreadable_by_source: HashMap<Uuid, Vec<usize>>,
-    /// The unreadable rows, whatever their save names, by their encounter's words in ASCII
-    /// lower case.
-    unreadable_by_words: HashMap<String, Vec<usize>>,
 }
 
 #[derive(Default)]
@@ -80,20 +75,11 @@ impl SavedRuns {
                 index.by_id.entry(id).or_default().push(at);
             }
             let original = || saved_name(&row.encounter).to_owned();
-            let folded = || row.encounter.to_ascii_lowercase();
-            index.all.record(at, row.source, folded);
+            index
+                .all
+                .record(at, row.source, || row.encounter.to_ascii_lowercase());
             match row.standing {
                 Standing::Ended => index.ended.record(at, row.source, original),
-                Standing::Unreadable => {
-                    if let Some(id) = row.source {
-                        index.unreadable_by_source.entry(id).or_default().push(at);
-                    }
-                    index
-                        .unreadable_by_words
-                        .entry(folded())
-                        .or_default()
-                        .push(at);
-                }
                 Standing::Unfinished => {
                     index.unfinished.push(at);
                     index
@@ -363,17 +349,6 @@ impl<'a> RunsNow<'a> {
         }) || self
             .first_beside(self.rows.index.ended.unsourced.get(name))
             .is_some()
-    }
-
-    /// Whether a file that cannot be read names the encounter `id` named `name`: its save names
-    /// `id`, or its encounter's words are `name` in any ASCII case.
-    pub fn unreadable_of(&self, id: Uuid, name: &str) -> bool {
-        let index = &self.rows.index;
-        self.first_beside(index.unreadable_by_source.get(&id))
-            .is_some()
-            || self
-                .first_beside(index.unreadable_by_words.get(&name.to_ascii_lowercase()))
-                .is_some()
     }
 
     /// The run as it stands at `path`: the open run, if it is there, else the row of that file.

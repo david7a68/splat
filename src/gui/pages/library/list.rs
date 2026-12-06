@@ -64,11 +64,13 @@ fn section_row(
 
 /// The package's About row.
 fn about_row(
-    note: crate::library::NoteAt,
     label: String,
     selected: bool,
     unsaved: bool,
-    cx: &mut Context<SplatRoot>,
+    (press, listed): (
+        impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+        kit::Listed,
+    ),
 ) -> kit::Row {
     let c = colors();
     // The mark has the fault's tone (`about_label`): an unreadable manifest is an error, a
@@ -99,57 +101,143 @@ fn about_row(
                 .truncate()
                 .child(words),
         )
-        .on_click(kit::clicked(cx, move |root| {
-            root.app.library.open_about(note);
-        }))
+        .listed(listed)
+        .on_click(press)
 }
 
 /// The sections column of a wide page.
 pub(super) fn sections_column(
     root: &mut SplatRoot,
     list: &ListView,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let mut rows = kit::v_flex().w_full();
-    for (group_at, group) in list.groups.iter().enumerate() {
-        if !group.title.is_empty() {
-            rows = rows.child(kit::group_heading(group.title, group.count, false));
-        }
-        for (row_at, row) in group.rows.iter().enumerate() {
-            let (section, kind) = (row.section, row.kind);
-            rows = rows.child(
-                section_row(
-                    ElementId::Name(format!("library-section-{group_at}-{row_at}").into()),
-                    row.label,
-                    row.painted.then_some(row.count),
-                    row.selected,
-                )
-                .on_click(kit::clicked(cx, move |root| {
-                    root.app.library.choose_section(section, kind);
-                })),
-            );
-        }
-    }
+    let sections = sections_list(root, list, true, window, cx);
     kit::v_flex()
         .size_full()
         .gap(XS)
         .child(div().pr(SCROLL_BAR_WIDTH).child(scope_menu(root, cx)))
-        .children(list.about.as_ref().map(|(index, label, selected)| {
-            div().pr(SCROLL_BAR_WIDTH).child(about_row(
-                *index,
-                label.clone(),
-                *selected,
-                root.app.library.note_unsaved(*index),
-                cx,
-            ))
-        }))
         .child(
             div()
                 .flex_1()
                 .min_h_0()
-                .child(kit::scroll_column("library-sections", rows)),
+                .child(kit::scroll_column("library-sections", sections)),
         )
         .into_any_element()
+}
+
+/// What a row of the sections list opens.
+#[derive(Clone, Copy)]
+enum SectionStop {
+    About(crate::library::NoteAt),
+    Section(
+        crate::library::model::Section,
+        Option<crate::library::model::Section>,
+    ),
+}
+
+/// The package's About row, then (`groups`: a wide page) the sections by group, as one key list
+/// (`kit::Keys`): Up and Down move over the rows (a group's heading is no stop), Enter opens
+/// the row as a press does. A section has no command of its own, so its row opens no menu.
+fn sections_list(
+    root: &mut SplatRoot,
+    list: &ListView,
+    groups: bool,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    // The rows' ids and what each opens: a few dozen sections (exempt from the scale rules).
+    let mut stops: Vec<Option<(SharedString, SectionStop)>> = Vec::new();
+    let mut open = None;
+    if let Some((note, _, selected)) = &list.about {
+        if *selected {
+            open = Some(SharedString::from("about"));
+        }
+        stops.push(Some(("about".into(), SectionStop::About(*note))));
+    }
+    if groups {
+        for group in &list.groups {
+            if !group.title.is_empty() {
+                stops.push(None);
+            }
+            for row in &group.rows {
+                let id = SharedString::from(format!("{:?}/{:?}", row.section, row.kind));
+                if row.selected {
+                    open = Some(id.clone());
+                }
+                stops.push(Some((id, SectionStop::Section(row.section, row.kind))));
+            }
+        }
+    }
+    let index = std::rc::Rc::new(kit::RowIndex::new(
+        stops
+            .iter()
+            .map(|stop| stop.as_ref().map(|(id, _)| id.clone())),
+    ));
+    let stops = std::rc::Rc::new(stops);
+    let acted = std::rc::Rc::clone(&stops);
+    let keys = kit::Keys::new(
+        stops.len(),
+        stops.len(),
+        |root: &mut SplatRoot| &mut root.pages.library.sections,
+        move |root: &mut SplatRoot, row, _, cx| {
+            match acted
+                .get(row)
+                .and_then(|stop| stop.as_ref().map(|(_, stop)| *stop))
+            {
+                Some(SectionStop::About(note)) => root.app.library.open_about(note),
+                Some(SectionStop::Section(section, kind)) => {
+                    root.app.library.choose_section(section, kind);
+                }
+                None => return,
+            }
+            cx.notify();
+        },
+    )
+    .start_at(open)
+    .rows(move |_| std::rc::Rc::clone(&index), |_, _| Vec::new());
+    let press = |at: usize| {
+        let keys = keys.clone();
+        cx.listener(move |root, _: &gpui::ClickEvent, window, cx| {
+            keys.act(root, at, window, cx);
+        })
+    };
+    let mut rows = Vec::new();
+    if let Some((note, label, selected)) = &list.about {
+        let at = rows.len();
+        rows.push(
+            about_row(
+                label.clone(),
+                *selected,
+                root.app.library.note_unsaved(*note),
+                (press(at), keys.listed()),
+            )
+            .into_any_element(),
+        );
+    }
+    if groups {
+        for (group_at, group) in list.groups.iter().enumerate() {
+            if !group.title.is_empty() {
+                rows.push(kit::group_heading(group.title, group.count, false).into_any_element());
+            }
+            for (row_at, row) in group.rows.iter().enumerate() {
+                let at = rows.len();
+                rows.push(
+                    section_row(
+                        ElementId::Name(format!("library-section-{group_at}-{row_at}").into()),
+                        row.label,
+                        row.painted.then_some(row.count),
+                        row.selected,
+                    )
+                    .listed(keys.listed())
+                    .on_click(press(at))
+                    .into_any_element(),
+                );
+            }
+        }
+    }
+    let name = if groups { "Sections" } else { "About" };
+    keys.column("library-sections-keys", name, root, rows, window, cx)
 }
 
 /// A row's second line: a leading warning mark in its tone, then the words.
@@ -197,6 +285,7 @@ pub(super) fn entries_column(
     list: &ListView,
     index: &Option<Arc<ContentIndex>>,
     compact: bool,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
@@ -237,42 +326,35 @@ pub(super) fn entries_column(
                 }),
         );
     }
-    let search = root.app.library.search_text();
+    let search = root.app.library.search_text().to_owned();
+    let keys = entry_keys(root, list);
     let field = kit::TextField::search_for(
         "library-search",
-        search.to_owned(),
+        search.clone(),
         "Search the Library",
         "Search by name or detail…",
         cx,
         |root, words| root.app.library.set_search(words),
     );
-    // Escape clears the words before it reaches the page. Only movement keys enter the list.
+    // Escape clears the words first; with none, it goes on to the page. Down, Up, Page Down and
+    // Page Up move the list's active row, as in every key list (`kit::Keys`); Enter opens it.
     let field = div()
-        .capture_key_down(kit::handle_list_key(cx, |root, keystroke, window, cx| {
-            if keystroke.key == "escape"
+        .capture_key_down(kit::handle_list_key(cx, |root, keystroke, _, _| {
+            let escape = keystroke.key == "escape"
                 && !keystroke.modifiers.modified()
-                && !root.app.library.search_text().is_empty()
-            {
+                && !root.app.library.search_text().is_empty();
+            if escape {
                 root.app.library.set_search("");
-                return true;
             }
-            kit::ListCommand::from_key(keystroke, true)
-                .filter(|command| command.is_step())
-                .is_some_and(|command| key(root, command, window, cx))
+            escape
         }))
-        .child(field);
-    let clear = kit::clear_search("library-search-clear", search, cx, |root| {
+        .child(keys.field(field, cx));
+    let clear = kit::clear_search("library-search-clear", &search, cx, |root| {
         root.app.library.set_search("");
     });
     column = column.child(kit::search_line(field, clear));
-    if compact && let Some((at, label, selected)) = &list.about {
-        column = column.child(about_row(
-            *at,
-            label.clone(),
-            *selected,
-            root.app.library.note_unsaved(*at),
-            cx,
-        ));
+    if compact && list.about.is_some() {
+        column = column.child(sections_list(root, list, false, window, cx));
     }
     if let Some((facts, entries)) = list.filter_bar {
         let library = &root.app.library;
@@ -282,6 +364,7 @@ pub(super) fn entries_column(
                     "library-filter",
                     &library.filter(),
                     || library.filter_choices(),
+                    window,
                     cx,
                 )
                 .facts(facts)
@@ -378,43 +461,40 @@ pub(super) fn entries_column(
         }
         _ => {}
     }
-    // The row Up and Down gave the keyboard to, while the list still has it.
-    let row_focus = root.pages.library.keys.focus_handle(cx, false);
-    let keyboard_row = root.pages.library.keys.active(list.rows);
-    // What Up and Down step through (the page's keys, `move_row`).
     root.pages.library.list_rows = list.rows;
-    root.pages.library.list_selected = list.selected_row;
     let index = index.clone();
-    let rows = kit::uniform_column(
+    let row_keys = keys.clone();
+    let rows = keys.fill(
         "library-entries",
-        &handle,
-        list.rows,
+        "Entries",
+        root,
         kit::virtual_list::visible_rows(cx, move |root, row, _, cx| {
             let entry = root.app.library.entry_row(row, index.as_deref())?;
-            let (note, id) = (entry.note, entry.id);
+            let id = entry.id;
             let c = colors();
             let name: SharedString = entry.name.clone().into();
-            let keyboard = keyboard_row == Some(row);
+            let press = row_keys.clone();
+            // A drag of the row carries its entry (`kit::drag::Entry`: folder, file, id): into a
+            // note as its link, into an encounter as a creature.
+            let drag = entry
+                .entry
+                .clone()
+                .map(|file| (file, kit::drag::Ghost::new(icons::LIBRARY, name.clone())));
             Some(
                 div()
                     .id(ElementId::Name(format!("library-entry-{id}").into()))
                     .w_full()
-                    .rounded(crate::gui::theme::RADIUS_CONTROL)
-                    .when(keyboard, |cell| {
-                        cell.track_focus(&row_focus).focus(|s| {
-                            s.border(crate::gui::theme::FOCUS_WIDTH)
-                                .border_color(c.focus)
-                        })
-                    })
                     .with_tooltip(entry.hover.clone())
                     .child(
                         kit::Row::new(
                             ElementId::Name(format!("library-row-{id}").into()),
                             format!("{} · {}", entry.name, entry.subtitle),
                         )
+                        .listed(press.listed())
                         .height(px(crate::design::ENTRY_ROW_HEIGHT))
                         .selected(entry.selected)
                         .unsaved(root.app.library.unsaved_entry() == Some(entry.id))
+                        .drags(drag)
                         .child(
                             kit::v_flex()
                                 .flex_1()
@@ -434,53 +514,114 @@ pub(super) fn entries_column(
                         )
                         .on_click(cx.listener(
                             move |root, _, window, cx| {
-                                // The pressed row holds the keyboard, so Up and
-                                // Down go on from it.
-                                let library = &mut root.pages.library;
-                                library.keys.select(row);
-                                library.keys.focus(window, cx);
-                                root.app.library.press_entry(note);
-                                cx.notify();
+                                press.act(root, row, window, cx);
                             },
                         )),
                     ),
             )
         }),
+        cx,
     );
+    root.pages.library.entry_keys = Some(keys);
     column
         .child(div().flex_1().min_h_0().pt(XS).child(rows))
         .into_any_element()
 }
 
-/// Moving into the list starts at the open entry, or at the first row if none is open.
-pub(super) fn key(
-    root: &mut SplatRoot,
-    command: kit::ListCommand,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> bool {
+/// The Library list's rows by their notes, as the key list reads them (`Library::list_rows`).
+struct EntryIds(Option<crate::library::model::ListRows>);
+
+impl kit::RowIds for EntryIds {
+    fn id(&self, row: usize) -> Option<SharedString> {
+        self.0.as_ref()?.id(row).map(SharedString::from)
+    }
+
+    fn row_of(&self, id: &str) -> Option<usize> {
+        self.0.as_ref()?.row_of(id)
+    }
+}
+
+/// The entry list's keys (`kit::Keys`): Up, Down, Page Up, Page Down, Home and End move the
+/// active row, Enter or Space opens it as a press does (a draft keeps it: it opens beside, in
+/// Lookup). A row copies its `[[link]]` on Ctrl+C and opens in Lookup on Ctrl+click or a middle
+/// click; its menu (Shift+F10, right-click) lists both (`entry_commands`).
+fn entry_keys(root: &mut SplatRoot, list: &ListView) -> kit::Keys<SplatRoot> {
+    // A new list (other words, scope, section or filter) starts with no active row, as a
+    // search starts at its first result; a change to the notes keeps it on its note.
+    let query = root.app.library.list_query().cloned();
     let library = &mut root.pages.library;
-    let held = library.keys.focused(window);
-    let count = library.list_rows;
-    let cursor = if held {
-        library.keys.active(count).into()
-    } else {
-        kit::ListCursor::EnterAt(library.list_selected.unwrap_or(0))
-    };
-    let page = library.keys.page(px(crate::design::ENTRY_ROW_HEIGHT), 10);
-    let Some(effect) = command.effect(cursor, count, page) else {
-        return false;
-    };
-    library.keys.apply(effect);
-    match effect {
-        kit::ListEffect::Select(_) => library.keys.focus(window, cx),
-        kit::ListEffect::Open(row) => {
+    if library.entry_query != query {
+        library.keys.reset();
+        library.entry_query = query;
+    }
+    let open = list
+        .selected_row
+        .and_then(|row| root.app.library.list_rows()?.id(row));
+    kit::Keys::new(
+        list.rows,
+        10,
+        |root: &mut SplatRoot| &mut root.pages.library.keys,
+        |root: &mut SplatRoot, row, _, cx| {
             if let Some(entry) = root.app.library.entry_row(row, None) {
                 root.app.library.press_entry(entry.note);
+                cx.notify();
             }
-        }
-    }
-    true
+        },
+    )
+    .start_at(open)
+    .rows(
+        |root: &mut SplatRoot| std::rc::Rc::new(EntryIds(root.app.library.list_rows())),
+        entry_commands,
+    )
+}
+
+/// What an entry's row does from its keys and its menu: the one list of its commands, so a new
+/// command is one more item here.
+fn entry_commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
+    let Some((_, Some(file))) = root.app.library.listed_note(id) else {
+        return Vec::new();
+    };
+    // The row's own file in the link index, by the one resolver a drag of the row uses: two
+    // files can hold one id (a sync conflict's copy, two packages), and each row acts on its
+    // own. A file the index does not hold, or no link can name alone, has no Copy link.
+    let Some(index) = super::link_index(root) else {
+        return Vec::new();
+    };
+    let Ok(position) = index.at_entry_file(&file) else {
+        return Vec::new();
+    };
+    let Ok(link) = crate::gui::links::written_link(
+        &index,
+        position,
+        None,
+        splat_content_ui::note_editor::LinkContext::Prose,
+    ) else {
+        return Vec::new();
+    };
+    let link = link.text().to_owned();
+    let entry = &index.items[position].entry;
+    let to = crate::lookup::card::Destination::Object {
+        id: entry.id,
+        path: entry.path.clone(),
+        heading: None,
+    };
+    vec![
+        kit::RowCommand::keyed(
+            kit::RowAction::CopyLink,
+            "Copy link",
+            move |_: &mut SplatRoot, _, cx| {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(link.clone()));
+            },
+        ),
+        kit::RowCommand::keyed(
+            kit::RowAction::Beside,
+            "Open in Lookup",
+            move |root: &mut SplatRoot, _, cx| {
+                root.app.open_destination_in_lookup(&to);
+                cx.notify();
+            },
+        ),
+    ]
 }
 
 /// The campaign scope with no entries of its own: the scope drop-down, then a pane with the New

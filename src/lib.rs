@@ -288,6 +288,8 @@ pub(crate) enum SettingsForm {
     RunSettings,
     /// Campaign → Link and folder: the Session folder.
     SessionFolder,
+    /// Campaign → Link and folder: the run folder.
+    RunFolder,
     /// The campaign details form (name and folder), on Settings → Account and Link and folder.
     CampaignDetails,
     /// Settings → Recording and processing.
@@ -295,10 +297,11 @@ pub(crate) enum SettingsForm {
 }
 
 impl SettingsForm {
-    pub(crate) const ALL: [Self; 5] = [
+    pub(crate) const ALL: [Self; 6] = [
         Self::Packages,
         Self::RunSettings,
         Self::SessionFolder,
+        Self::RunFolder,
         Self::CampaignDetails,
         Self::Recording,
     ];
@@ -309,6 +312,7 @@ impl SettingsForm {
             Self::Packages => "content",
             Self::RunSettings => "run-settings",
             Self::SessionFolder => "session-folder",
+            Self::RunFolder => "run-folder",
             Self::CampaignDetails => "campaign-details",
             Self::Recording => "recording-settings",
         }
@@ -320,6 +324,7 @@ impl SettingsForm {
             Self::Packages => CAMPAIGN_DRAFT,
             Self::RunSettings => encounters::RUN_SETTINGS_DRAFT,
             Self::SessionFolder => "Session folder draft",
+            Self::RunFolder => "Run folder draft",
             Self::CampaignDetails => "Campaign details draft",
             Self::Recording => "Recording settings draft",
         }
@@ -330,7 +335,9 @@ impl SettingsForm {
         match self {
             Self::Packages => (Page::Campaign, DraftTab::Campaign(CampaignTab::Packages)),
             Self::RunSettings => (Page::Campaign, DraftTab::Campaign(CampaignTab::RunSettings)),
-            Self::SessionFolder => (Page::Campaign, DraftTab::Campaign(CampaignTab::Link)),
+            Self::SessionFolder | Self::RunFolder => {
+                (Page::Campaign, DraftTab::Campaign(CampaignTab::Link))
+            }
             Self::CampaignDetails => (Page::Settings, DraftTab::Settings(SettingsTab::Account)),
             Self::Recording => (Page::Settings, DraftTab::Settings(SettingsTab::Recording)),
         }
@@ -342,6 +349,7 @@ impl SettingsForm {
             Self::Packages => app.campaign_content.dirty(),
             Self::RunSettings => app.encounters.settings_unsaved(),
             Self::SessionFolder => app.sessions.folder_unsaved(),
+            Self::RunFolder => app.encounters.folder_unsaved(),
             Self::CampaignDetails => {
                 app.campaigns.editing().is_some() && !app.campaigns.form_unchanged()
             }
@@ -357,6 +365,7 @@ impl SettingsForm {
             Self::SessionFolder => {
                 format!("The session folder for {campaign} has unsaved changes.")
             }
+            Self::RunFolder => format!("The run folder for {campaign} has unsaved changes."),
             Self::CampaignDetails => "Campaign details have unsaved changes.".to_owned(),
             Self::Recording => "Recording and processing settings have unsaved changes.".to_owned(),
         }
@@ -629,7 +638,9 @@ impl Splat {
             .as_ref()
             .and_then(|campaign| self.encounters.run_directory(campaign));
         // The folder comes with a background read, so a restart gets here before it does. The
-        // key holds the Timeline's revision, so an unchanged frame walks no event.
+        // key holds the Timeline's revision, so an unchanged frame walks no event. A word edit
+        // that changed nothing the carry reads (`CarryInput`: not a fight's notes, nor any
+        // event's place) reads nothing again (`Book::word_edits_since`).
         let key = (
             session,
             self.timeline.revision(),
@@ -637,10 +648,26 @@ impl Splat {
             self.page,
             directory.is_some(),
         );
+        let only_words = self.carry_key.as_ref().is_some_and(|kept| {
+            (&kept.0, &kept.2, &kept.3, &kept.4) == (&key.0, &key.2, &key.3, &key.4)
+                && self
+                    .timeline
+                    .word_edits_since(kept.1)
+                    .is_some_and(|edits| edits.iter().all(|edit| !edit.carry))
+        });
+        if only_words {
+            self.carry_key = Some(key);
+            return;
+        }
         if self.carry_key.as_ref() == Some(&key) {
             return;
         }
         self.carry_key = Some(key);
+        if session.is_some() {
+            // One walk of the events (`party_state`), counted: a test sees that a word edit
+            // reads nothing again.
+            timeline::walked(self.timeline.events().len());
+        }
         let state = timeline::party_state(self.timeline.events(), session);
         let carry = active
             .filter(|_| state.rested || !state.fights.is_empty())
@@ -942,7 +969,7 @@ impl Splat {
         // World texts: the timer's saves, a shown text's look at its file, and the index's
         // read of the notes the DM has left (`world::texts::Texts::poll`).
         let texts = self.world_page.reader.texts().clone();
-        refresh |= texts.poll(std::time::Instant::now());
+        refresh.add(texts.poll(std::time::Instant::now()));
         if texts.timer_busy() {
             ctx.request_repaint_after(std::time::Duration::from_millis(500));
         }
@@ -1025,12 +1052,12 @@ impl Splat {
             {
                 run.add_group(join.group, join.total);
                 self.page = Page::Run;
-                refresh |= join.saved;
+                if join.saved {
+                    refresh.add(lookup::Changed::Everything);
+                }
             }
         }
-        if refresh {
-            self.lookup.refresh();
-        }
+        self.lookup.files_written(refresh);
         if let Some(fight) = start_fight {
             self.start_fight_with(&fight);
         }
@@ -1127,19 +1154,39 @@ impl Splat {
             if let Some(added) = self.timeline.event_mut(&event) {
                 added.title = title.clone();
             }
-            self.trackers.added = Some(trackers::Added {
-                entry,
-                event,
-                title,
-                at: std::time::Instant::now(),
-                not_saved: None,
-            });
+            // One Undo, owned by the event: the Timeline keeps it, and Trackers holds its ticket.
+            self.trackers.added =
+                self.timeline
+                    .record_added(&event)
+                    .map(|ticket| trackers::Added {
+                        entry,
+                        event,
+                        title,
+                        not_saved: None,
+                        ticket,
+                        refused: None,
+                        seen: None,
+                    });
+        }
+        if let Some(event) = self.trackers.wants_undo_add.take()
+            && let Some(added) = &self.trackers.added
+            && added.event == event
+        {
+            self.timeline.undo_added(&added.ticket);
+        }
+        // Read the Timeline's result again only when its events' acts changed.
+        let revision = self.timeline.acts_revision();
+        if let Some(added) = &mut self.trackers.added
+            && added.seen != Some(revision)
+        {
+            added.seen = Some(revision);
+            match self.timeline.added_by(&added.ticket) {
+                Some(refused) => added.refused = refused,
+                None => self.trackers.added = None,
+            }
         }
         if let Some(added) = &mut self.trackers.added {
             added.not_saved = self.timeline.event_not_saved(&added.event);
-        }
-        if let Some(event) = self.trackers.wants_undo_add.take() {
-            self.timeline.undo_add(&event);
         }
     }
 
@@ -1153,6 +1200,12 @@ impl Splat {
     pub(crate) fn open_in_lookup(&mut self, id: uuid::Uuid) {
         self.notes_give_way();
         self.lookup.open_id(id);
+    }
+
+    /// Open `to` beside, in Lookup: its own file, where two files hold one id.
+    pub(crate) fn open_destination_in_lookup(&mut self, to: &crate::lookup::card::Destination) {
+        self.notes_give_way();
+        self.lookup.open_destination(to);
     }
 
     fn notes_give_way(&mut self) {
@@ -1586,7 +1639,8 @@ impl Splat {
         }
         if std::mem::take(&mut self.encounters.wants_run_folder) {
             self.page = Page::Campaign;
-            self.set_campaign_tab(CampaignTab::RunSettings);
+            self.set_campaign_tab(CampaignTab::Link);
+            self.encounters.want_run_folder_focus();
         }
         let asker = self.plan_asker.take();
         if let Some(campaign) = &active {
@@ -1669,6 +1723,10 @@ impl Splat {
         if let Some(id) = self.sessions.wants_lookup_id.take() {
             self.notes_give_way();
             self.lookup.open_id(id);
+        }
+        if let Some(to) = self.sessions.wants_destination.take() {
+            self.notes_give_way();
+            self.lookup.open_destination(&to);
         }
         if let Some(name) = self.sessions.wants_lookup.take() {
             self.notes_give_way();
@@ -1828,7 +1886,30 @@ impl Splat {
             .map(|campaign| campaign.path);
         self.screen
             .follow(root.as_deref(), self.page == Page::Screen, activated, ctx);
+        // A file rename whose check is done writes its files, and the next index takes them in;
+        // one that an outside change refused has the files checked, so the next press reads it.
+        let open = self.campaigns.active_campaign();
+        let others_unsaved = self.sessions.has_unsaved_words();
+        let ends = [&mut self.world_page.reader, &mut self.lookup.reader]
+            .map(|reader| reader.follow_rename(open.as_ref(), others_unsaved));
+        for end in ends {
+            match end {
+                Some(world::model::RenameEnd::Written) => {
+                    self.lookup.files_written(lookup::Changed::Everything);
+                }
+                Some(world::model::RenameEnd::Refused) => self.lookup.check_files(),
+                None => {}
+            }
+        }
         self.lookup.poll(ctx, &self.campaigns);
+        // The portraits of the members made by hand, found through the index's images: only
+        // when the index or the members changed.
+        let index = self.lookup.index();
+        self.party
+            .by_hand
+            .find_portraits(index.as_ref().map(|index| index.generation()), |text| {
+                index.as_ref()?.portrait(text)
+            });
         if std::mem::take(&mut self.lookup.files_changed) {
             let roots: Vec<_> = self
                 .campaigns

@@ -11,12 +11,15 @@ pub use splat_content_ui::note_draft::WriteUndo;
 /// A note's words and their three writes, shared with a world entry's text.
 pub use splat_content_ui::note_draft::body as note_body;
 use splat_content_ui::note_draft::{
-    DroppedBody, FileDraft, NoteFile, Refusal, Refused, UndoRefused, not_saved, replace_owned_io,
+    ActWrite, DroppedBody, FileDraft, NoteFile, Refusal, Refused, UndoRefused, not_saved,
+    replace_owned_io,
 };
 #[path = "sessions/folder_read.rs"]
 pub mod folder_read;
 #[path = "sessions/page.rs"]
 pub mod page;
+#[path = "sessions/spliced.rs"]
+pub mod spliced;
 
 /// A view of the open session's note, each with its own editor and caret: the Sessions page's,
 /// the Notes panel's, or a DM screen section tile's on this session's note (by the tile's key,
@@ -302,7 +305,7 @@ pub fn storage_files(folder: &Path) -> Result<Vec<PathBuf>, String> {
     }
     for file in fs::read_dir(folder).map_err(|error| scan_fault(folder, &error))? {
         let path = file.map_err(|error| scan_fault(folder, &error))?.path();
-        if path.extension().is_some_and(|ext| ext == "md") && !out.contains(&path) {
+        if splat::content::is_note_file(&path) && !out.contains(&path) {
             let text = fs::read_to_string(&path).map_err(|error| scan_fault(&path, &error))?;
             if text.lines().any(|line| {
                 line.starts_with("session_id:") || line.starts_with("timeline_version:")
@@ -337,7 +340,7 @@ impl StorageCounts {
             files: files.len(),
             notes: count(&|path| {
                 path.parent() == Some(folder)
-                    && path.extension().is_some_and(|ext| ext == "md")
+                    && splat::content::is_note_file(path)
                     && !kept.contains(path)
             }),
             templates: count(&|path| path.starts_with(&templates)),
@@ -650,7 +653,7 @@ fn transfer_file(
     before_delete();
     // The one conditional write: the source goes only while it holds the bytes copied
     // (`file_batch`), checked on the very file it removes.
-    use splat_campaign::file_batch::{Refusal, Written, write};
+    use splat_campaign::file_batch::{OwnFile, Refusal, Written, remove_read};
     let removed = {
         #[cfg(test)]
         if let Some(error) = failing_transfer("remove") {
@@ -658,10 +661,10 @@ fn transfer_file(
                 file_batch::Act::Delete,
             )(error)))
         } else {
-            write(source, Some(&bytes), None)
+            remove_read(source, &bytes).forget_own(OwnFile::Moved)
         }
         #[cfg(not(test))]
-        write(source, Some(&bytes), None)
+        remove_read(source, &bytes).forget_own(OwnFile::Moved)
     };
     match removed {
         Written::Done(()) => {}
@@ -1446,6 +1449,12 @@ pub fn without_own_heading(body: &str, note: &Note) -> String {
 /// A note's headings with something under them, for reading. A template leaves headings the
 /// DM never filled, and a page of empty headings hides the few words there are.
 pub fn without_empty_sections(text: &str) -> String {
+    without_empty_sections_spliced(text).0
+}
+
+/// `without_empty_sections`, with what it took out (`spliced::Splices`): Read's lines keep the
+/// note's bytes they came from.
+pub fn without_empty_sections_spliced(text: &str) -> (String, spliced::Splices) {
     let found = headings(text);
     let list: Vec<&Heading> = found.iter().collect();
     // From the last heading up: a heading is empty when only blanks lie between it and the
@@ -1469,30 +1478,46 @@ pub fn without_empty_sections(text: &str) -> String {
         .filter(|(_, removed)| **removed)
         .map(|(heading, _)| heading.lines.clone())
         .peekable();
+    // Each line kept, by its words' bytes (without its line end): a removed section's lines
+    // go, and a blank line after a blank line (or at the start) goes.
     let mut next = 0;
-    let lines: Vec<&str> = text
-        .split_inclusive('\n')
-        .filter(|line| {
-            let at = next;
-            next += line.len();
-            while cut.peek().is_some_and(|range| range.end <= at) {
-                cut.next();
-            }
-            !cut.peek().is_some_and(|range| range.contains(&at))
-        })
-        .map(|line| line.trim_end_matches(['\n', '\r']))
-        .collect();
-    let mut kept = String::new();
     let mut blank = true;
-    for line in lines {
-        let is_blank = line.trim().is_empty();
+    let mut kept: Vec<Range<usize>> = Vec::new();
+    for line in text.split_inclusive('\n') {
+        let at = next;
+        next += line.len();
+        while cut.peek().is_some_and(|range| range.end <= at) {
+            cut.next();
+        }
+        if cut.peek().is_some_and(|range| range.contains(&at)) {
+            continue;
+        }
+        let words = at..at + line.trim_end_matches(['\n', '\r']).len();
+        let is_blank = text[words.clone()].trim().is_empty();
         if !(is_blank && blank) {
-            kept.push_str(line);
-            kept.push('\n');
+            kept.push(words);
         }
         blank = is_blank;
     }
-    format!("{}\n", kept.trim_end())
+    // No blank line at the end, and no blanks after the last words.
+    while kept
+        .last()
+        .is_some_and(|words| text[words.clone()].trim().is_empty())
+    {
+        kept.pop();
+    }
+    if let Some(last) = kept.last_mut() {
+        last.end = last.start + text[last.clone()].trim_end().len();
+    }
+    // One line end after each line kept, in place of what lay between them.
+    let mut made = spliced::Splicer::new(text);
+    let mut end = 0;
+    for (at, words) in kept.iter().enumerate() {
+        made.replace(end..words.start, if at == 0 { "" } else { "\n" });
+        end = words.end;
+    }
+    made.replace(end..text.len(), "\n");
+    made.finish()
 }
 
 /// The words under the heading `heading` (`section`), when it has any.
@@ -1502,10 +1527,7 @@ pub fn section_text(body: &str, heading: &str) -> Option<String> {
 
 /// The same, with the headings of `body` read before (`headings`).
 pub fn section_text_in(body: &str, headings: &Headings, heading: &str) -> Option<String> {
-    let words = headings.section(body, heading)?.words;
-    let words = body[words].lines().collect::<Vec<_>>().join("\n");
-    let words = words.trim();
-    (!words.is_empty()).then(|| words.to_owned())
+    splat_content_ui::note_draft::headings::section_text(body, headings, heading)
 }
 
 /// The heading of a session's plan.
@@ -1819,7 +1841,10 @@ pub fn rename_links(body: &mut String, old: &str, new: &str) -> bool {
         let (target, anchor) = name
             .split_once('#')
             .map_or((name, ""), |(target, _)| (target, &name[target.len()..]));
+        // A Timeline event's link names no note (`LinkText::event`): it keeps its name.
+        let event = splat::content::links::LinkText::of(name).event().is_some();
         if !excluded.iter().any(|range| range.contains(&offset))
+            && !event
             && target.trim().eq_ignore_ascii_case(old)
             && (tail.starts_with('|') || tail.starts_with("]]"))
         {
@@ -2245,12 +2270,15 @@ impl Draft {
             let _ = body.replace(after);
         });
         self.edited();
-        let mut undo = NoteUndo {
+        // The act waits in the draft for the write that writes it: its own save below, or a
+        // later one (`FileDraft::act_waits`).
+        let write_of = self.core.act_waits(act.after());
+        let undo = NoteUndo {
             path: self.path.as_path().into(),
             note,
             act,
             properties,
-            bytes: Box::new(ActBytes { saved: None }),
+            bytes: Box::new(ActBytes { write: write_of }),
         };
         if write == Apply::WithTyping {
             return Ok(undo);
@@ -2260,10 +2288,7 @@ impl Draft {
         // Otherwise the fragment waits in the draft, and the note's own state says why: a
         // failed save, or a file that changed or went between the check and the save.
         match &self.state {
-            DraftState::Saved => {
-                undo.bytes.saved = self.saved_act(&undo.act);
-                Ok(undo)
-            }
+            DraftState::Saved => Ok(undo),
             DraftState::Failed(error) => Err(ActFault::NotSaved(error.clone(), undo)),
             _ => Err(ActFault::NotSaved(String::new(), undo)),
         }
@@ -2534,12 +2559,13 @@ pub struct NoteUndo {
     bytes: Box<ActBytes>,
 }
 
-/// A note act's file bytes: the Undo of the save that wrote the fragment (`Draft::saved_act`,
-/// from what the guarded writer did). One that waits in the draft (`saved: None`) is taken back
-/// from the draft alone.
+/// A note act's file bytes: the write that wrote the act, which the draft's write hands to it
+/// (`ActWrite`). One state per act: it waits in the draft that made it (taken back from that
+/// draft alone); then it is written, with the Undo of THAT write (taken back from the file,
+/// exactly), or written together with other words (refused); a draft that ends first ends it.
 #[derive(Clone, Debug, PartialEq)]
 struct ActBytes {
-    saved: Option<WriteUndo>,
+    write: ActWrite,
 }
 
 /// Who writes a session note's file (`note_draft::Writer`): a rewards act leaves its record.
@@ -2585,7 +2611,7 @@ impl NoteUndo {
 
     /// Whether the act's fragment is in the file. One whose save failed waits in the draft.
     pub fn written(&self) -> bool {
-        self.bytes.saved.is_some()
+        matches!(self.bytes.write.written(), Some(Some(_)))
     }
 
     /// Whether this Undo still applies to the note in this draft.
@@ -2614,18 +2640,12 @@ impl NoteUndo {
         }
     }
 
-    /// An act of `Apply::Now` whose save failed: once a later save wrote the draft with the
-    /// fragment, the fragment is written, and its Undo goes back through the checked path.
-    pub fn follow_save(&mut self, draft: &Draft) {
-        if self.bytes.saved.is_none() && !draft.unsaved() && self.live(draft) {
-            self.bytes.saved = draft.saved_act(&self.act);
-        }
-    }
-
-    /// Put back the words from before the act. A fragment that waits in the draft leaves the
-    /// draft, with no look at the disk, as typed words would. A written one goes back only while
-    /// the file holds exactly the bytes the act's save wrote, and the file gets back exactly the
-    /// bytes from before the act, at once (`Draft::undo_saved_act`).
+    /// Put back the words from before the act. A fragment that waits in the draft that made it
+    /// leaves that draft, with no look at the disk, as typed words would. A written one goes back
+    /// only while the file holds exactly the bytes the write of the act wrote, and the file gets
+    /// back exactly the bytes from before that write, at once (`Draft::undo_saved_act`). One
+    /// written together with other words, or whose draft ended before a write, is refused: no
+    /// record is the act's alone.
     pub fn undo(&self, draft: &mut Draft) -> Result<(), ActFault> {
         if !self.owns(draft) {
             return Err(ActFault::OtherNote);
@@ -2639,7 +2659,13 @@ impl NoteUndo {
                 (prefix.to_owned(), self.act.before().to_owned())
             })
         };
-        if let Some(saved) = &self.bytes.saved {
+        let saved = match self.bytes.write.written() {
+            Some(Some(saved)) => Some(saved),
+            Some(None) => return Err(ActFault::LineChanged),
+            None if draft.holds_act(&self.bytes.write) => None,
+            None => return Err(ActFault::LineChanged),
+        };
+        if let Some(saved) = saved {
             // The act's Undo is an act's write too; nothing keeps an Undo of it.
             // The act's words and properties are still the ones it left.
             back(&draft.prefix, &draft.body).ok_or(ActFault::LineChanged)?;
@@ -2650,16 +2676,19 @@ impl NoteUndo {
             return match draft.undo_saved_act(saved, &self.act) {
                 Ok((_, None)) => Ok(()),
                 // The words are back in the draft; only the save failed.
-                Ok((act, Some(error))) => Err(ActFault::NotSaved(
-                    error,
-                    NoteUndo {
-                        path: self.path.clone(),
-                        note: self.note,
-                        act,
-                        properties,
-                        bytes: Box::new(ActBytes { saved: None }),
-                    },
-                )),
+                Ok((act, Some(error))) => {
+                    let write = draft.act_waits(act.after());
+                    Err(ActFault::NotSaved(
+                        error,
+                        NoteUndo {
+                            path: self.path.clone(),
+                            note: self.note,
+                            act,
+                            properties,
+                            bytes: Box::new(ActBytes { write }),
+                        },
+                    ))
+                }
                 // Other bytes in the file: the draft meets them as an act would (it follows the
                 // file while it holds no unsaved words), and nothing is written.
                 Err(ActFault::Changed) => {
@@ -2929,20 +2958,6 @@ pub fn rewards_stand(text: &str, written: &RewardsBlock) -> bool {
     };
     let line = text[..block.range.start].rfind('\n').map_or(0, |n| n + 1);
     matching.next().is_none() && text[line..block.range.end] == written.block
-}
-
-/// Where a link in a session's note or plan goes (`[[target]]`): a Timeline reference to its
-/// event, any other to the searched entry whose name is exactly the target
-/// (`ContentIndex::exact_name`). Its press opens that (`page::open_note_link`, `Lookup::open_name`)
-/// and its card shows it.
-pub fn note_link_destination(
-    index: &crate::lookup::ContentIndex,
-    target: &str,
-) -> crate::lookup::card::Destination {
-    match target.strip_prefix("Timeline#^") {
-        Some(id) => crate::lookup::card::Destination::Timeline(id.to_owned()),
-        None => index.exact_name(target),
-    }
 }
 
 #[cfg(test)]
@@ -3740,6 +3755,13 @@ mod tests {
             "- [[Cinder Pack]]\n- [[Cinder Pack|the pack]]\nAsh Pack is not a link.\n- [[Ash Packs]]\n"
         );
         assert!(!rename_links(&mut body, "Ash Pack", "Other"));
+        // A Timeline event's link is no link to a thing named Timeline.
+        let mut body = "- [[Timeline]]\n- [[Timeline#^t-1|Storm]]\n".to_owned();
+        assert!(rename_links(&mut body, "Timeline", "Calendar"));
+        assert_eq!(
+            body, "- [[Calendar]]\n- [[Timeline#^t-1|Storm]]\n",
+            "an event's link keeps its name"
+        );
     }
 
     #[test]
@@ -4106,8 +4128,15 @@ mod tests {
             .unwrap();
             let now = std::time::SystemTime::now();
             scan_at(&mut folder, now);
+            // A read of the same bytes again keeps what the last read found: it parses nothing.
+            let parsed = splat_content_ui::note_draft::headings::headings_read();
             scan_at(&mut folder, now);
             scan_at(&mut folder, later());
+            assert_eq!(
+                splat_content_ui::note_draft::headings::headings_read(),
+                parsed,
+                "the same bytes read again are parsed again by nothing"
+            );
             scan_at(&mut folder, later());
             reads
         };
@@ -5015,6 +5044,13 @@ mod tests {
         );
         assert_eq!(section_text(blocks, "Open threads").unwrap(), "B.");
         assert_eq!(section_text(blocks, "Dial"), None);
+        // Nor a `#` line in a hidden comment, which no reader shows.
+        let commented = "## What happened\n\nA.\n\n%%\n## Open threads\n%%\n\nB.\n";
+        assert_eq!(section_text(commented, "Open threads"), None);
+        assert_eq!(
+            section_text(commented, "What happened").as_deref(),
+            Some("A.\n\n%%\n## Open threads\n%%\n\nB.")
+        );
         // #990: a heading is matched by its words as the Reader shows them (`Heading::words`):
         // inline marks are no words, and a run of blanks, a no-break space too, is one space.
         // The Notes panel's part starts there.

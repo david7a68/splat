@@ -3787,6 +3787,96 @@ fn section_tiles_are_views_of_the_notes_one_draft() {
         "the tile on the note's file by its path shows the one draft"
     );
     shell.capture("screen-section-draft__01-one-edit-three-views__1920x1080");
+    // Files held over tile B, then released over tile A2, which has no caret: A2 takes them,
+    // at the end of its own section (never the note's end, under another heading), and B's
+    // hold ends. Its Undo takes the image back.
+    let outside = tempfile::tempdir().expect("a folder outside the campaign");
+    let ford = outside.path().join("Ford.png");
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a test's file outside the campaign"
+    )]
+    fs::write(&ford, b"\x89PNG\r\n\x1a\nford").expect("the dropped file");
+    let ford = ford.to_string_lossy().into_owned();
+    let before = session_words(&mut shell);
+    // A painted line of each tile: inside its editor.
+    let line_in = |shell: &mut Shell, words: &str, inside: Bounds<Pixels>| {
+        shell
+            .texts()
+            .into_iter()
+            .find(|(text, bounds)| text.contains(words) && inside.contains(&bounds.center()))
+            .map(|(_, bounds)| bounds.center())
+            .expect("the line")
+    };
+    let b_tile = tile(&mut shell, "Open threads");
+    let b_tile = line_in(&mut shell, "Who cut the ropes?", b_tile);
+    let a2_line = line_in(&mut shell, "Hobb paid the toll.", a2);
+    let b_note = section_note(&mut shell, "b");
+    let held = b_note.clone();
+    shell.hold_files(b_tile, &[ford.as_str()]);
+    assert!(
+        shell.update(move |_, _, cx| held.holds_drop(cx)),
+        "B holds the files"
+    );
+    shell.release_files(a2_line);
+    let now = session_words(&mut shell);
+    let campaign = shell.campaign().path;
+    let inside = path
+        .parent()
+        .and_then(|folder| folder.strip_prefix(&campaign).ok())
+        .expect("the note is in the campaign")
+        .to_string_lossy()
+        .into_owned();
+    let embed = format!("![[{inside}/Ford.png]]");
+    let at = now.find(&embed).expect("A2 took the files");
+    assert_eq!(
+        format!("{}{}", &now[..at], &now[at + embed.len()..]),
+        before,
+        "one embed went in, and nothing else changed"
+    );
+    assert!(
+        at < now.find("## Open threads").unwrap() && now[..at].ends_with("Rain."),
+        "the embed is at the end of A2's own section: {now:?}"
+    );
+    assert!(
+        !shell.update(move |_, _, cx| b_note.holds_drop(cx)),
+        "B's hold ended"
+    );
+    shell.update(|root, _, _| root.app.sessions.save_pending());
+    assert!(
+        fs::read_to_string(&path).unwrap().ends_with(&now),
+        "the saved note is the draft"
+    );
+    shell.click("Undo add “Ford.png”");
+    assert_eq!(
+        session_words(&mut shell),
+        before,
+        "Undo took the embed back"
+    );
+    // The other way: held over A2, released over B. A2 sees the release first, and its hold
+    // from the last move does not make it take the files: only the note the release is inside
+    // does.
+    let a2_note = section_note(&mut shell, "a2");
+    let held = a2_note.clone();
+    shell.hold_files(a2_line, &[ford.as_str()]);
+    assert!(
+        shell.update(move |_, _, cx| held.holds_drop(cx)),
+        "A2 holds the files"
+    );
+    shell.release_files(b_tile);
+    let now = session_words(&mut shell);
+    let at = now.find(&embed).expect("a note took the files");
+    assert!(
+        at > now.find("## Open threads").unwrap(),
+        "B took the files, in its own section: {now:?}"
+    );
+    assert!(
+        !shell.update(move |_, _, cx| a2_note.holds_drop(cx)),
+        "A2's hold ended"
+    );
+    shell.click("Undo add “Ford.png”");
+    assert_eq!(session_words(&mut shell), before);
+    shell.update(|root, _, _| root.app.sessions.save_pending());
     // The capture saved the note, as the autosave would.
     let file = fs::read_to_string(&path).unwrap();
     let a = section_read(&mut shell, "a");
@@ -5142,8 +5232,23 @@ fn arrange_mode_grids_tiles_and_row_height() {
         "a press on the line under `Party` adds a Party tile",
     );
     // `Keys` lists every key of the page's tables, the ones the keys dispatch by, and the app's.
+    // The list is taller than the window: its rows are read at the top and again scrolled to
+    // the end.
     shell.click("Keys");
-    let words = painted(&mut shell);
+    let top = painted(&mut shell);
+    shell.capture("screen-arrange-band__01c-keys__1920x1080");
+    let inside = shell
+        .texts()
+        .into_iter()
+        .find(|(words, _)| words == "Show or hide these keys")
+        .map(|(_, bounds)| bounds.center())
+        .expect("the Keys panel paints its rows");
+    shell.scroll(
+        inside,
+        gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-4000.0))),
+        Modifiers::default(),
+    );
+    let words = format!("{top}\n{}", painted(&mut shell));
     for section in crate::gui::keys::sections(crate::Page::Screen) {
         for (keys, row) in section.lines() {
             assert!(
@@ -5152,7 +5257,7 @@ fn arrange_mode_grids_tiles_and_row_height() {
             );
         }
     }
-    shell.capture("screen-arrange-band__01c-keys__1920x1080");
+    shell.capture("screen-arrange-band__01d-keys-end__1920x1080");
     shell.click("Keys");
     let added = shell.read(|root| {
         root.app.screen.screen().unwrap().grids()[1]

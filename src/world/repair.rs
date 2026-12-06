@@ -518,13 +518,13 @@ mod tests {
             uuid::Uuid::new_v4()
         );
         for row in [
-            "| Enemies |",                                  // Short row.
-            "| Enemies | Goblin | | | | extra |",           // Extra cell.
-            "| Enemies | | | | |",                          // Empty value.
-            "| Enemies | [[Missing]] | | not a change | |", // Unreadable value.
+            "| Enemies |",                                      // Short row.
+            "| Enemies | 1 | Goblin | | | | extra |",           // Extra cell.
+            "| Enemies | 1 | | | | |",                          // Empty value.
+            "| Enemies | 1 | [[Missing]] | | not a change | |", // Unreadable value.
         ] {
             let text = format!(
-                "{header}\n| Side | Creature | Name | Changes | Note |\n| --- | --- | --- | --- | --- |\n{row}\n"
+                "{header}\n| Side | Count | Creature | Name | Changes | Note |\n| --- | --- | --- | --- | --- | --- |\n{row}\n"
             );
             std::fs::write(&path, &text).unwrap();
             let mut repair = Repair::open(&campaign, "Broken.md").unwrap();

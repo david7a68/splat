@@ -1,9 +1,9 @@
-//! Campaign → Rules and runs: the run folder, how NPCs roll
-//! initiative, ties in roster order, the inspiration rule when there are several, the house
-//! rules in play, then the save row; the tab's footer holds the discard's Undo, the unread rule
-//! choices, the runs a folder change leaves with their two choices, and the errors.
+//! Campaign → Rules and runs: how NPCs roll initiative, ties in roster order, the inspiration
+//! rule when there are several, the house rules in play, then the save row; the tab's footer
+//! holds the discard's Undo, the unread rule choices and the errors. The run folder is on Link
+//! and folder, with the Session folder (`link.rs`).
 use crate::gui::SplatRoot;
-use crate::gui::kit::{self, Checkbox, Dropdown, Pane, TextField};
+use crate::gui::kit::{self, Checkbox, Dropdown, Pane};
 use crate::gui::theme::{FORM_WIDTH, L, S, Type, XS, colors};
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, SharedString, Styled, Window, div,
@@ -11,6 +11,14 @@ use gpui::{
 
 /// `Roll NPC initiative`'s help (`INITIATIVE_HELP`).
 const INITIATIVE_HELP: &str = "Run setup starts with this choice. You can change it there for one roll. Groups that arrive later use it too.";
+/// The stated party's help: when it weighs a fight.
+const WEIGH_FOR_HELP: &str =
+    "While the campaign has no party, each fight’s difficulty is weighed for this party.";
+/// The stated party's help while the campaign has a party.
+const WEIGH_FOR_PARTY_HELP: &str =
+    "The campaign has a party, so each fight’s difficulty is weighed for it, not for this one.";
+/// A new stated party: four characters at level 1.
+const WEIGH_FOR_NEW: (u64, u64) = (4, 1);
 /// The house rules' help (`HOUSE_RULES_HELP`).
 const HOUSE_RULES_HELP: &str = "Trackers (Ctrl+T) shows the trackers of each note in play.";
 
@@ -36,25 +44,10 @@ pub(super) fn render(
         .encounters
         .draft_dirty()
         .then_some("Save or discard the open encounter first.");
-    let lines = {
-        let SplatRoot { app, ctx, .. } = root;
-        app.encounters
-            .run_settings_lines(ctx, &active, &app.campaigns)
-    };
+    let lines = root.app.encounters.run_settings_lines(&active);
     let row = root.app.encounters.run_row(&active);
     let mut column = kit::v_flex().w_full().max_w(FORM_WIDTH).pt(S).pb(L);
     let id = |name: &str| ElementId::Name(SharedString::from(format!("{name}-{}", active.id)));
-    column = column.child(kit::field(
-        "Run folder",
-        Some("Relative to the campaign folder, or an absolute path.".into()),
-        None,
-        TextField::new(id("run_folder"), form.folder.clone())
-            .name("Run folder")
-            .disabled(closed.is_some())
-            .on_change(crate::gui::kit::on_edit(cx, |root, words: &str| {
-                root.app.encounters.set_run_folder(words);
-            })),
-    ));
     column = column.child(kit::field(
         "Roll NPC initiative",
         Some(INITIATIVE_HELP.into()),
@@ -85,6 +78,76 @@ pub(super) fn render(
             })),
         ),
     );
+    // Row 10: the party a fight is weighed for while the campaign has none.
+    let stated = form.weigh_for;
+    let mut weigh = kit::v_flex().gap(XS).child(
+        Checkbox::new(
+            id("run_weigh_for"),
+            "Weigh fights for a stated party",
+            stated.is_some(),
+        )
+        .blocked(closed)
+        .on_click(kit::clicked(cx, move |root| {
+            let next = if stated.is_some() {
+                None
+            } else {
+                Some(WEIGH_FOR_NEW)
+            };
+            root.app.encounters.set_weigh_for(next);
+        })),
+    );
+    if let Some((count, level)) = stated {
+        let (most, highest) = form.weigh_most;
+        let number = |at: i64| u64::try_from(at).unwrap_or(1);
+        weigh = weigh.child(
+            kit::h_flex()
+                .gap(S)
+                .child(
+                    kit::Stepper::new(
+                        id("run_weigh_count"),
+                        "Characters",
+                        i64::try_from(count).unwrap_or(1),
+                        1..=i64::try_from(most).unwrap_or(1),
+                    )
+                    .grouped()
+                    .disabled(closed.is_some())
+                    .on_change(kit::on_edit(cx, move |root, at: &i64| {
+                        root.app
+                            .encounters
+                            .set_weigh_for(Some((number(*at), level)));
+                    })),
+                )
+                .child(kit::body_text("characters at level"))
+                .child(
+                    kit::Stepper::new(
+                        id("run_weigh_level"),
+                        "Level",
+                        i64::try_from(level).unwrap_or(1),
+                        1..=i64::try_from(highest).unwrap_or(1),
+                    )
+                    .grouped()
+                    .disabled(closed.is_some())
+                    .on_change(kit::on_edit(cx, move |root, at: &i64| {
+                        root.app
+                            .encounters
+                            .set_weigh_for(Some((count, number(*at))));
+                    })),
+                ),
+        );
+    }
+    column = column.child(kit::field(
+        "Difficulty",
+        Some(
+            if form.has_party {
+                WEIGH_FOR_PARTY_HELP
+            } else {
+                WEIGH_FOR_HELP
+            }
+            .into(),
+        ),
+        None,
+        weigh,
+    ));
     if let Some((lines, chosen)) = form.inspiration.clone() {
         column = column.child(kit::field(
             "Inspiration rule",
@@ -152,9 +215,7 @@ pub(super) fn render(
             .key(true)
             .discard_locked(closed.is_some())
             .on_save(cx.listener(move |root, _, _, cx| {
-                let SplatRoot { app, ctx, .. } = root;
-                app.encounters
-                    .save_run_settings(ctx, &save_active, &app.campaigns);
+                root.app.encounters.save_run_settings(&save_active);
                 cx.notify();
             }))
             .on_discard(cx.listener(|root, _, _, cx| {

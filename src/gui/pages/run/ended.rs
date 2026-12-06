@@ -91,8 +91,8 @@ pub(super) fn render(
             order[at],
             roster::TurnMark::None,
             &plan,
-            at,
-            roster::Use::Final,
+            (at, roster::Use::Final),
+            window,
             cx,
         )
     });

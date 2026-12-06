@@ -66,6 +66,8 @@ actions!(
         ToggleTrackers,
         /// Ctrl+\: the Session page's list.
         ToggleSessionList,
+        /// Ctrl+E: the session note's Read or Write.
+        ToggleReading,
         /// Escape: close the open layer, then the notes panel or Lookup.
         Dismiss,
         /// Ctrl+S: save the draft the DM is working on (`SplatRoot::save`).
@@ -126,16 +128,18 @@ fn window_bounds(cx: &App) -> WindowBounds {
                     px(place.height.max(WINDOW_MIN_SIZE.1)),
                 ),
             );
-            (bounds, place.maximized)
+            (bounds, place.state)
         })
         .filter(|(bounds, _)| {
             cx.displays()
                 .iter()
                 .any(|display| display.bounds().intersects(bounds))
         });
+    use crate::ui_state::WindowState;
     match kept {
-        Some((bounds, true)) => WindowBounds::Maximized(bounds),
-        Some((bounds, false)) => WindowBounds::Windowed(bounds),
+        Some((bounds, WindowState::Normal)) => WindowBounds::Windowed(bounds),
+        Some((bounds, WindowState::Maximized)) => WindowBounds::Maximized(bounds),
+        Some((bounds, WindowState::FullScreen)) => WindowBounds::Fullscreen(bounds),
         None => WindowBounds::Windowed(Bounds::centered(
             None,
             size(px(WINDOW_SIZE.0), px(WINDOW_SIZE.1)),
@@ -160,7 +164,11 @@ pub fn init(cx: &mut App) {
     // The app's keys and the page tables GPUI binds, from their rows only (`keys`).
     keys::bind(cx);
     cx.bind_keys(kit::markdown_source::bindings());
-    cx.bind_keys(kit::find::bindings());
+    cx.bind_keys(kit::find::bindings(cx));
+    // Every close of a window passes here, whatever closed it (the title bar, Ctrl+Q, a close
+    // after an Apply): what the kit kept for it goes.
+    cx.on_window_closed(|cx, window| kit::window_closed(window, cx))
+        .detach();
 }
 
 /// What the rail says about the D&D Beyond account (`crate::Connection`).
@@ -411,14 +419,14 @@ impl SplatRoot {
     /// What the window shows, for Ctrl+Z (`kit::undo_key::begin_frame`): the page, its tab and
     /// whether a modal is open. A key for another view than the one drawn presses no Undo of
     /// the drawn one (a page changed by a key, with no frame between).
-    fn undo_view(&self, cx: &App) -> u64 {
+    fn undo_view(&self, window: &Window, cx: &App) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut view = std::collections::hash_map::DefaultHasher::new();
         std::mem::discriminant(&self.app.page).hash(&mut view);
         std::mem::discriminant(&self.app.settings_tab).hash(&mut view);
         std::mem::discriminant(&self.app.campaign_tab()).hash(&mut view);
         self.app.campaigns.active_id().hash(&mut view);
-        self.modal_open(cx).hash(&mut view);
+        self.modal_open(window, cx).hash(&mut view);
         view.finish()
     }
 
@@ -434,7 +442,7 @@ impl SplatRoot {
         if !keys::is(keys::AppKey::Undo, event, cx) {
             return;
         }
-        let view = self.undo_view(cx);
+        let view = self.undo_view(window, cx);
         if let Some(press) = kit::undo_key::key_down(event, &self.focus, view, window, cx) {
             cx.stop_propagation();
             if let Some(press) = press {
@@ -444,11 +452,11 @@ impl SplatRoot {
     }
 
     /// Whether a modal is open: the close prompt or the copy dialog (`Splat::modal_open`).
-    pub fn modal_open(&self, cx: &App) -> bool {
+    pub fn modal_open(&self, window: &Window, cx: &App) -> bool {
         self.app.copy_dialog.is_some()
             || self.app.confirm_close
-            || kit::menu::any_open(cx)
-            || kit::dialog::any_open(cx)
+            || kit::menu::any_open(window, cx)
+            || kit::dialog::any_open(window, cx)
     }
 
     /// Go to a page (the rail, a link). The page change's follow-up runs in the next frame.
@@ -500,8 +508,6 @@ impl SplatRoot {
             // The Apply's result is in: the close the DM asked for goes on, through the guard
             // (a draft still opens the prompt; after Discard and close, nothing does).
             if app.discard_on_close || self.should_close(window, cx) {
-                kit::pane_step::forget(window, cx);
-                kit::layer::forget(window, cx);
                 window.remove_window();
                 return;
             }
@@ -527,18 +533,19 @@ impl SplatRoot {
             window.set_window_title(&title);
             self.title = title;
         }
-        let (bounds, maximized) = match window.window_bounds() {
-            WindowBounds::Windowed(bounds) => (bounds, false),
-            WindowBounds::Maximized(bounds) => (bounds, true),
-            // Full screen (F11) is for now: the place kept is the one from before it.
-            WindowBounds::Fullscreen(_) => return,
+        use crate::ui_state::WindowState;
+        // Each state's bounds are its size as a window, to go back to.
+        let (bounds, state) = match window.window_bounds() {
+            WindowBounds::Windowed(bounds) => (bounds, WindowState::Normal),
+            WindowBounds::Maximized(bounds) => (bounds, WindowState::Maximized),
+            WindowBounds::Fullscreen(bounds) => (bounds, WindowState::FullScreen),
         };
         let place = crate::ui_state::WindowPlace {
             x: f32::from(bounds.origin.x),
             y: f32::from(bounds.origin.y),
             width: f32::from(bounds.size.width),
             height: f32::from(bounds.size.height),
-            maximized,
+            state,
         };
         if self.windows.get(crate::ui_state::MAIN_WINDOW) != Some(&place) {
             self.windows
@@ -555,8 +562,6 @@ impl SplatRoot {
             self.ctx.request_repaint();
             cx.notify();
         } else {
-            kit::pane_step::forget(window, cx);
-            kit::layer::forget(window, cx);
             window.remove_window();
         }
     }
@@ -634,7 +639,7 @@ impl SplatRoot {
     // The global keys (`update`'s shortcuts), each refused while a modal is open.
 
     fn toggle_lookup(&mut self, _: &ToggleLookup, window: &mut Window, cx: &mut Context<Self>) {
-        if self.modal_open(cx) {
+        if self.modal_open(window, cx) {
             return;
         }
         // The open side panel takes the keyboard when the keyboard is outside it, so its own
@@ -670,19 +675,19 @@ impl SplatRoot {
         self.app.lookup.set_host(host);
     }
 
-    fn toggle_notes(&mut self, _: &ToggleNotes, _: &mut Window, cx: &mut Context<Self>) {
-        self.notes_key(cx);
+    fn toggle_notes(&mut self, _: &ToggleNotes, window: &mut Window, cx: &mut Context<Self>) {
+        self.notes_key(window, cx);
     }
 
-    fn notes_key(&mut self, cx: &mut Context<Self>) {
-        if !self.modal_open(cx) {
+    fn notes_key(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if !self.modal_open(window, cx) {
             self.app.toggle_notes();
             cx.notify();
         }
     }
 
     fn toggle_trackers(&mut self, _: &ToggleTrackers, window: &mut Window, cx: &mut Context<Self>) {
-        if self.modal_open(cx) {
+        if self.modal_open(window, cx) {
             return;
         }
         self.place_lookup(window, cx);
@@ -699,16 +704,25 @@ impl SplatRoot {
     fn toggle_session_list(
         &mut self,
         _: &ToggleSessionList,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.modal_open(cx) {
+        if self.modal_open(window, cx) {
             return;
         }
         if self.app.page == Page::Sessions && self.app.sessions.list_toggle_key() {
             self.app.sessions.toggle_list();
             cx.notify();
         }
+    }
+
+    /// Ctrl+E on the Session page, while it offers Read or Write (`sessions::note::toggle_reading`).
+    fn toggle_reading(&mut self, _: &ToggleReading, window: &mut Window, cx: &mut Context<Self>) {
+        if self.modal_open(window, cx) || self.app.page != Page::Sessions {
+            return;
+        }
+        pages::sessions::toggle_reading(self, cx);
+        cx.notify();
     }
 
     /// Ctrl+S, with one owner for the whole window, side panels before the page: nothing
@@ -719,7 +733,7 @@ impl SplatRoot {
     /// (`world::reader::lookup_save_key`); else the page shown (`pages::save_key`). No page binds
     /// Ctrl+S itself, so the key saves the same thing wherever the keyboard is.
     fn save(&mut self, _: &Save, window: &mut Window, cx: &mut Context<Self>) {
-        if self.modal_open(cx) {
+        if self.modal_open(window, cx) {
             return;
         }
         let app = &mut self.app;
@@ -963,7 +977,7 @@ impl SplatRoot {
             SettingsTab::Recording => pages::settings::render_recording(self, window, cx),
             SettingsTab::Account => pages::settings::render_account(self, window, cx),
         };
-        v_flex()
+        kit::tabs::scope(v_flex(), "settings-tabs")
             .size_full()
             .child(kit::page_header("Settings", None, Vec::new()))
             .child(tabs)
@@ -1038,7 +1052,7 @@ impl SplatRoot {
             CampaignTab::RunSettings => pages::campaigns::render_run_settings(self, window, cx),
             CampaignTab::Link => pages::campaigns::render_link(self, window, cx),
         };
-        v_flex()
+        kit::tabs::scope(v_flex(), "campaign-tabs")
             .size_full()
             .child(kit::page_header(
                 "Campaign",
@@ -1056,7 +1070,8 @@ impl Render for SplatRoot {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(test)]
         kit::probe::clear(self.probe_window);
-        kit::dialog::begin_frame(cx);
+        kit::layer::begin_frame(window, cx);
+        kit::tabs::begin_frame(window, cx);
         kit::menu::begin_frame(window, cx);
         kit::link_card::begin_frame(&self.cards, window, cx);
         self.frame_logic(window, cx);
@@ -1069,7 +1084,7 @@ impl Render for SplatRoot {
         harness::drew_frame(self.app.lookup.index().map(|index| index.generation()));
         self.app.begin_draw();
         kit::find::begin_frame(window, cx);
-        kit::undo_key::begin_frame(self.undo_view(cx), window, cx);
+        kit::undo_key::begin_frame(self.undo_view(window, cx), window, cx);
         pages::screen::begin_results(self);
         let c = colors();
         let rail = rail::render(self, self.connection(), window, cx);
@@ -1177,6 +1192,7 @@ impl Render for SplatRoot {
             .on_action(cx.listener(Self::toggle_notes))
             .on_action(cx.listener(Self::toggle_trackers))
             .on_action(cx.listener(Self::toggle_session_list))
+            .on_action(cx.listener(Self::toggle_reading))
             .on_action(cx.listener(Self::dismiss))
             .on_action(cx.listener(Self::save))
             .on_action(cx.listener(keys::toggle_keys))
@@ -1185,6 +1201,8 @@ impl Render for SplatRoot {
             .on_action(cx.listener(keys::full_screen))
             .on_action(cx.listener(keys::next_pane))
             .on_action(cx.listener(keys::previous_pane))
+            .on_action(cx.listener(keys::next_tab))
+            .on_action(cx.listener(keys::previous_tab))
             .on_action(cx.listener(places::back))
             .on_action(cx.listener(places::forward))
             // Ctrl+F that no note or reader on the keyboard's path took (`kit::find`).
@@ -1200,12 +1218,14 @@ impl Render for SplatRoot {
             // The mouse's side buttons step the window; over Lookup they are Lookup's.
             .on_mouse_down(
                 gpui::MouseButton::Navigate(gpui::NavigationDirection::Back),
-                cx.listener(|root, _, _, cx| places::step(root, crate::history::Step::Back, cx)),
+                cx.listener(|root, _, window, cx| {
+                    places::step(root, crate::history::Step::Back, window, cx);
+                }),
             )
             .on_mouse_down(
                 gpui::MouseButton::Navigate(gpui::NavigationDirection::Forward),
-                cx.listener(|root, _, _, cx| {
-                    places::step(root, crate::history::Step::Forward, cx);
+                cx.listener(|root, _, window, cx| {
+                    places::step(root, crate::history::Step::Forward, window, cx);
                 }),
             )
             // The DM screen's keys, wherever the keyboard is while it is shown.

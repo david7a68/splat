@@ -54,22 +54,61 @@ pub(super) fn render(
 /// `Sessions` back to the notes, and the templates' rows. `alone`: the narrow page shows the
 /// list in place of the template, so the list's footer holds a deleted template's Undo.
 fn list(root: &mut SplatRoot, alone: bool, cx: &mut Context<SplatRoot>) -> AnyElement {
-    let rows = root.app.sessions.gv_template_rows();
-    let rows: Vec<_> = rows
-        .into_iter()
-        .map(|row| {
-            let name = row.name.clone();
-            kit::two_line_row(
-                id(format!("template-row-{}", row.name)),
-                row.name,
-                row.kind,
-                row.selected,
-            )
-            .on_click(kit::clicked(cx, move |root| {
-                root.app.sessions.gv_choose_template(&name);
-            }))
-        })
-        .collect();
+    let rows = Rc::new(root.app.sessions.gv_template_rows());
+    // A list of templates is small (exempt from the scale rules): its index is built with it.
+    let index = Rc::new(kit::RowIndex::new(
+        rows.iter()
+            .map(|row| Some(SharedString::from(row.name.clone()))),
+    ));
+    let open = rows
+        .iter()
+        .find(|row| row.selected)
+        .map(|row| row.name.clone());
+    // The templates as a key list (`kit::Keys`): Up and Down move, Enter shows the template,
+    // Delete deletes a campaign template (with its Undo), and the row's menu lists it.
+    let shown = Rc::clone(&rows);
+    let keys = kit::Keys::new(
+        rows.len(),
+        rows.len(),
+        |root: &mut SplatRoot| &mut root.pages.sessions.template_keys,
+        move |root: &mut SplatRoot, row, _, cx| {
+            if let Some(template) = shown.get(row) {
+                root.app.sessions.gv_choose_template(&template.name);
+                cx.notify();
+            }
+        },
+    )
+    .start_at(open)
+    .rows(move |_| Rc::clone(&index), commands);
+    let row_keys = keys.clone();
+    let list = keys.fill(
+        "template-list",
+        "Templates",
+        root,
+        cx.processor(move |_root, range: std::ops::Range<usize>, _, cx| {
+            range
+                .filter_map(|at| {
+                    let row = rows.get(at)?;
+                    let press = row_keys.clone();
+                    Some(
+                        kit::two_line_row(
+                            id(format!("template-row-{}", row.name)),
+                            row.name.clone(),
+                            row.kind,
+                            row.selected,
+                        )
+                        .listed(press.listed())
+                        .on_click(cx.listener(
+                            move |root, _, window, cx| {
+                                press.act(root, at, window, cx);
+                            },
+                        )),
+                    )
+                })
+                .collect::<Vec<_>>()
+        }),
+        cx,
+    );
     let lines = if alone {
         root.app.sessions.gv_template_list_footer()
     } else {
@@ -94,12 +133,36 @@ fn list(root: &mut SplatRoot, alone: bool, cx: &mut Context<SplatRoot>) -> AnyEl
                 })),
         )
         .child(kit::gap(S))
-        .child(div().flex_1().min_h_0().child(kit::scroll_column(
-            "template-list",
-            kit::v_flex().children(rows),
-        )))
+        .child(div().flex_1().min_h_0().child(list))
         .children(footer)
         .into_any_element()
+}
+
+/// What a template's row does from its keys and its menu: a campaign template's `Delete` (or
+/// `Go back to built-in`), as its editor's menu offers it, with its Undo.
+fn commands(root: &mut SplatRoot, name: &str) -> Vec<kit::RowCommand<SplatRoot>> {
+    let Some(word) = root.app.sessions.gv_template_delete_word(name) else {
+        return Vec::new();
+    };
+    // The bytes the row read now: a menu keeps its commands from when it opened, so a sync
+    // edit after that keeps its words (`gv_delete_template_row`).
+    let Some(read) = root.app.sessions.gv_template_read(name) else {
+        return Vec::new();
+    };
+    let name = name.to_owned();
+    vec![
+        kit::RowCommand::keyed(
+            kit::RowAction::Delete,
+            word,
+            move |root: &mut SplatRoot, _, cx| {
+                root.app
+                    .sessions
+                    .gv_delete_template_row(&name, read.clone());
+                cx.notify();
+            },
+        )
+        .destructive(),
+    ]
 }
 
 /// The shown template, or the New template form; the template's results in its footer.

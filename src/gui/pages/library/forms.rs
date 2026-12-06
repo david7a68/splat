@@ -37,7 +37,7 @@ fn kept_line(cancel: Option<AnyElement>, words: Option<String>) -> impl IntoElem
 /// The New entry form.
 pub(super) fn new_entry(
     root: &mut SplatRoot,
-    _window: &mut Window,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let view = {
@@ -48,7 +48,7 @@ pub(super) fn new_entry(
         return div().into_any_element();
     };
     let focus_name = root.app.library.take_focus_new_name();
-    let folder = folder_field(root, &view.folder, cx);
+    let folder = folder_field(root, &view.folder, window, cx);
     let kinds: Vec<String> = view.kinds.iter().map(|(kind, _)| kind.clone()).collect();
     let kind_at = kinds.iter().position(|kind| *kind == view.kind);
     let create = kit::Button::primary("library-create-entry", "Create entry")
@@ -159,7 +159,12 @@ pub(super) fn new_entry(
 }
 
 /// The New entry folder field (`folder_combo` over the destination's folders and the kind's).
-fn folder_field(root: &mut SplatRoot, value: &str, cx: &mut Context<SplatRoot>) -> AnyElement {
+fn folder_field(
+    root: &mut SplatRoot,
+    value: &str,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     folder_combo(
         root,
         "library-new-folder",
@@ -172,6 +177,7 @@ fn folder_field(root: &mut SplatRoot, value: &str, cx: &mut Context<SplatRoot>) 
                 .map(|(at, folders)| (at, kind, folders))
         },
         |root, words| root.app.library.set_new_folder(words),
+        window,
         cx,
     )
 }
@@ -189,10 +195,11 @@ pub(super) fn folder_combo(
     value: &str,
     read: impl FnOnce(&SplatRoot, Option<(&Path, &str)>) -> Option<(PathBuf, String, Vec<String>)>,
     set: impl Fn(&mut SplatRoot, &str) + Clone + 'static,
+    window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let menu = ElementId::Name(format!("{id}-menu").into());
-    if kit::menu::is_open(&menu, cx) {
+    if kit::menu::is_open(&menu, window, cx) {
         let kept = root
             .pages
             .library

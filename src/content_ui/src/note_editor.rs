@@ -284,6 +284,15 @@ pub enum BlockKind {
     Managed,
 }
 
+/// Where words from outside the text go (`NoteModel::insert_place`): `range` is replaced, and
+/// `before` and `then` go around the words (a line break before the next heading).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InsertPlace {
+    pub range: Range<usize>,
+    pub before: &'static str,
+    pub then: &'static str,
+}
+
 /// What a link would be part of where it is written (`NoteModel::link_context`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LinkContext {
@@ -1242,6 +1251,61 @@ impl NoteModel {
         (!in_code).then_some(context)
     }
 
+    /// Where words the DM adds from outside the text (a link, an image) go: over the selection,
+    /// else at the end of what this view shows (`window`: the whole note, or a section tile's
+    /// part), never in another part of the note. The one place for the link insertion, the
+    /// paste and the drop.
+    pub fn insert_place(&self) -> InsertPlace {
+        if let Some(selection) = self.selection() {
+            return InsertPlace {
+                range: selection.range(),
+                before: "",
+                then: "",
+            };
+        }
+        let at = self.window().end().0;
+        // A part with no line is the place before the next heading: the words go on a line of
+        // their own there.
+        let (before, then) = match self.gap() {
+            Some(gap) if gap.0 == at => (
+                if at > 0 && !self.source[..at].ends_with('\n') {
+                    "\n"
+                } else {
+                    ""
+                },
+                if at < self.source.len() { "\n" } else { "" },
+            ),
+            _ => ("", ""),
+        };
+        InsertPlace {
+            range: at..at,
+            before,
+            then,
+        }
+    }
+
+    /// What parts two things written one after the other at byte `at` (the embeds of one
+    /// drop): a space in a table or a list item, whose line a break would end; else a line
+    /// break that repeats the line's quote marks (`> `), so a quote or a callout keeps the next
+    /// one. O(the line), for an act.
+    pub fn joiner(&self, at: usize) -> String {
+        let at = floor_boundary(&self.source, at.min(self.source.len()));
+        let segment = &self.segments[owner(&self.segments, at)];
+        if matches!(segment.kind, BlockKind::Table | BlockKind::Item) {
+            return " ".to_owned();
+        }
+        let line = self.source[..at].rfind('\n').map_or(0, |found| found + 1);
+        let marks: String = self.source[line..]
+            .chars()
+            .take_while(|c| matches!(c, '>' | ' ' | '\t'))
+            .collect();
+        if marks.contains('>') {
+            format!("\n{marks}")
+        } else {
+            "\n".to_owned()
+        }
+    }
+
     /// The `[[link]]` whose bytes `range` reaches into, when there is one: a link is edited as
     /// one unit (Ctrl+K over part of it takes it whole). O(the segment).
     pub fn link_around(&self, range: Range<usize>) -> Option<Range<usize>> {
@@ -1303,6 +1367,31 @@ impl NoteModel {
         }
         let at = kept.value.0;
         Some(self.byte(change.covering(at..at).start))
+    }
+
+    /// A kept range carried into the words now, whole: as it is while the words are the same;
+    /// across the one change made since, moved with the words before it when that change does
+    /// not reach its inside (a change that ends at its start or starts at its end leaves it
+    /// whole); else `None`. A caller that keeps a range across many changes carries it after
+    /// each (the note editor's made notes).
+    pub fn carry_range(&self, kept: &Stamped<Range<NoteByte>>) -> Option<Stamped<Range<NoteByte>>> {
+        let (start, end) = (kept.value.start.0, kept.value.end.0);
+        if kept.revision == self.revision {
+            return Some(self.stamp(NoteByte(start)..NoteByte(end)));
+        }
+        let (made, change) = self.last_change?;
+        if made != self.revision || kept.revision.0 + 1 != made.0 {
+            return None;
+        }
+        let (old_end, new_end) = (change.at + change.old, change.at + change.new);
+        if old_end <= start {
+            let moved = start - old_end + new_end..end - old_end + new_end;
+            Some(self.stamp(NoteByte(moved.start)..NoteByte(moved.end)))
+        } else if change.at >= end {
+            Some(self.stamp(NoteByte(start)..NoteByte(end)))
+        } else {
+            None
+        }
     }
 
     /// A byte of the note from outside (the handle, the Reader, a press): clipped to the
@@ -1792,13 +1881,72 @@ impl NoteModel {
         self.apply_replace(proposal.edit)
     }
 
+    /// The find's replace (Ctrl+H): each of `ranges` (bytes of the whole note, in order) that
+    /// is still a match of the find's words there (`still`) becomes `with`, all as one edit that
+    /// comes back for the draft as `Exact::Replace` (one Undo step; on newer words the draft
+    /// makes no change), the caret after the last. A range that is out of order, not on
+    /// character boundaries, in a block the caller manages or no longer a match is left as it
+    /// is. `None`, and nothing changes, when none is left; else the edit and how many it
+    /// replaced.
+    pub fn replace_matches(
+        &mut self,
+        ranges: &[Range<usize>],
+        with: &str,
+        still: impl Fn(&str, &Range<usize>) -> bool,
+    ) -> Option<(Edit, usize)> {
+        let managed =
+            |at: usize| self.segments[owner(&self.segments, at)].kind == BlockKind::Managed;
+        let with = normalise_line_endings(with);
+        let mut kept: Vec<&Range<usize>> = Vec::new();
+        for range in ranges {
+            let fits = range.start < range.end
+                && self.source.get(range.clone()).is_some()
+                && kept.last().is_none_or(|last| last.end <= range.start)
+                && !managed(range.start)
+                && !managed(range.end)
+                && still(&self.source, range);
+            if fits {
+                kept.push(range);
+            }
+        }
+        let span = kept.first()?.start..kept.last()?.end;
+        let mut text = String::with_capacity(span.len() + kept.len() * with.len());
+        let mut at = span.start;
+        for range in &kept {
+            text.push_str(&self.source[at..range.start]);
+            text.push_str(&with);
+            at = range.end;
+        }
+        let caret = span.start + text.len();
+        let before = self
+            .selection()
+            .unwrap_or_else(|| Selection::of(span.start..span.start, false));
+        let count = kept.len();
+        self.apply_replace(Edit::Replace {
+            range: span.clone(),
+            text: text.clone(),
+            before,
+            after: Selection::of(caret..caret, false),
+            joining: Joining::Alone,
+        })?;
+        let edit = Edit::Exact(Exact::Replace {
+            range: span,
+            text,
+            before,
+        });
+        Some((edit, count))
+    }
+
     /// The bytes `range` become `text`, as one step of its own with the caret after it: the link
     /// the DM picked in the note editor's link picker, from a list drawn for these words. Its one
     /// edit is made here and comes back for the draft as `Exact::Pick`: on newer words the draft
-    /// makes no change. `None`, and nothing changes, when nothing is open, when `range` is not of
+    /// makes no change. A note at rest opens with the caret after it (the Undo of a made note
+    /// takes its link out from a button). `None`, and nothing changes, when `range` is not of
     /// the words, or when it touches a block the caller manages.
     pub fn pick(&mut self, range: Range<usize>, text: &str) -> Option<Edit> {
-        let before = self.selection()?;
+        let before = self
+            .selection()
+            .unwrap_or_else(|| Selection::of(range.start..range.start, false));
         let fits = |at: usize| at <= self.source.len() && self.source.is_char_boundary(at);
         if range.start > range.end || !fits(range.start) || !fits(range.end) {
             return None;
@@ -1823,7 +1971,7 @@ impl NoteModel {
         }))
     }
 
-    /// Make one rule's replace (a Markdown key, a pasted link, a pick) and leave its
+    /// Make one rule's replace (a Markdown key, a pasted link, a pick, a find's replace) and leave its
     /// selection: the one path by which a rule's edit changes the words.
     fn apply_replace(&mut self, edit: Edit) -> Option<Edit> {
         let Edit::Replace {

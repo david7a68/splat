@@ -105,6 +105,21 @@ pub fn local_stamp() -> String {
     format!("{} {:02}-{:02}", today(), time.tm_hour, time.tm_min)
 }
 
+/// The local date and time to the second, for a pasted image's name (`20261206153000`).
+#[cfg(not(any(test, feature = "test-support")))]
+pub fn image_stamp() -> String {
+    let time = local_time();
+    format!(
+        "{:04}{:02}{:02}{:02}{:02}{:02}",
+        time.tm_year + 1900,
+        time.tm_mon + 1,
+        time.tm_mday,
+        time.tm_hour,
+        time.tm_min,
+        time.tm_sec
+    )
+}
+
 /// This computer's lasting identity and its name, for `sheet_writer`. The identity lives in the
 /// user's config folder, outside the vault, so each computer keeps its own.
 #[allow(
@@ -150,7 +165,7 @@ pub fn device() -> (Uuid, String) {
 
 #[cfg(any(test, feature = "test-support"))]
 pub use closed::{
-    character_cache, device, file_time, local_stamp, new_uuid, now, pick_folder, today,
+    character_cache, device, file_time, image_stamp, local_stamp, new_uuid, now, pick_folder, today,
 };
 
 #[cfg(any(test, feature = "test-support"))]
@@ -221,6 +236,10 @@ pub mod closed {
 
     pub fn local_stamp() -> String {
         format!("{} 19-00", today())
+    }
+
+    pub fn image_stamp() -> String {
+        format!("{}190000", today().replace('-', ""))
     }
 
     /// One fixed computer, so a test never reads the user's config folder.

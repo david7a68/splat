@@ -7,6 +7,7 @@
 //! notes, new search words, a check or repair row), and only the rows in view are laid out. A
 //! row reads whether it is chosen from the page when it draws, so a press moves nothing.
 use super::{SplatRoot, on_words};
+use crate::gui::kit::RowIds as _;
 use crate::gui::{icons, kit, theme};
 use crate::lookup::ContentIndex;
 use crate::world::page::{ListRow, View};
@@ -23,6 +24,9 @@ use std::rc::Rc;
 enum Flat {
     Nothing,
     Check(View, &'static str, String),
+    /// The place of a check row that is not shown: no height, no stop for the keys. Each check
+    /// row keeps its place, so one that comes or goes moves no other row (`follow_rows`).
+    Gap(View),
     Heading {
         key: (u8, String),
         title: String,
@@ -49,6 +53,7 @@ impl Flat {
         match self {
             Self::Nothing => kit::RowKey::of(&"nothing"),
             Self::Check(_, label, _) => kit::RowKey::of(&("check", label)),
+            Self::Gap(view) => kit::RowKey::of(&("gap", *view == View::Questions)),
             Self::Heading { title, folder, .. } => kit::RowKey::of(&("heading", title, folder)),
             Self::Note(row) => kit::RowKey::of(&row.id),
             Self::BrokenHeading(_) => kit::RowKey::of(&"broken"),
@@ -126,7 +131,10 @@ struct Key {
     generation: u64,
     search: String,
     filter: Filter,
-    small: Vec<Flat>,
+    /// The check rows' places, above the notes.
+    before: Vec<Flat>,
+    /// The unreadable notes and the repair drafts, below them.
+    after: Vec<Flat>,
 }
 
 /// The list's rows and its virtual state.
@@ -160,8 +168,16 @@ fn small_rows(root: &mut SplatRoot, index: &ContentIndex) -> (Vec<Flat>, Vec<Fla
     let page = &mut root.app.world_page;
     let mut before = Vec::new();
     if page.search().trim().is_empty() {
-        for (view, title, detail, _) in page.check_rows_shown() {
-            before.push(Flat::Check(view, title, detail));
+        let shown = page.check_rows_shown();
+        for view in [View::Questions, View::Problems] {
+            before.push(
+                shown
+                    .iter()
+                    .find(|(shown, ..)| *shown == view)
+                    .map_or(Flat::Gap(view), |(view, title, detail, _)| {
+                        Flat::Check(*view, title, detail.clone())
+                    }),
+            );
         }
     }
     let mut after = Vec::new();
@@ -184,6 +200,7 @@ fn small_rows(root: &mut SplatRoot, index: &ContentIndex) -> (Vec<Flat>, Vec<Fla
 pub(super) fn render(
     root: &mut SplatRoot,
     index: &ContentIndex,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     // A note opened by any way in shows its row: the filter lets it in, its group opens.
@@ -194,11 +211,30 @@ pub(super) fn render(
         generation: index.generation(),
         search: page.search().to_owned(),
         filter: page.filter(),
-        small: before.iter().chain(&after).cloned().collect(),
+        before: before.clone(),
+        after: after.clone(),
     };
     let place =
         kit::PlaceKey::new("world-list", root.app.campaigns.active_id()).view(&page.search());
     let folds = page.fold_count();
+    // A patch of the index changed some notes only (`ContentIndex::changed_since`): with no
+    // words and no filter, their rows and the check rows change in place.
+    let changed = root.pages.world.list.key.as_ref().and_then(|old| {
+        let only_notes = old.search.trim().is_empty()
+            && old.filter.is_empty()
+            && old.search == key.search
+            && old.filter == key.filter
+            && old.after == key.after
+            && old.before.len() == key.before.len()
+            && root.pages.world.list.folds == folds;
+        only_notes
+            .then(|| index.changed_since(old.generation))
+            .flatten()
+    });
+    if let Some(changed) = changed {
+        follow_rows(&mut root.pages.world.list, index, changed, &key.before);
+        root.pages.world.list.key = Some(key.clone());
+    }
     let same = root.pages.world.list.key.as_ref() == Some(&key);
     if same && root.pages.world.list.folds != folds {
         refold(root, index);
@@ -254,13 +290,19 @@ pub(super) fn render(
     let search = root.app.world_page.search().to_owned();
     let filter = root.app.world_page.filter();
     // The choices are read from the index's facts only while the menu is open.
-    let filter_bar = kit::FilterBar::new("world-filter", &filter, || index.world_choices(), cx)
-        .facts(splat::content::creature_filter::Filtered::World.facets())
-        .entries("notes")
-        .on_change(cx.listener(|root: &mut SplatRoot, filter: &Filter, _, cx| {
-            root.app.world_page.set_filter(filter.clone());
-            cx.notify();
-        }));
+    let filter_bar = kit::FilterBar::new(
+        "world-filter",
+        &filter,
+        || index.world_choices(),
+        window,
+        cx,
+    )
+    .facts(splat::content::creature_filter::Filtered::World.facets())
+    .entries("notes")
+    .on_change(cx.listener(|root: &mut SplatRoot, filter: &Filter, _, cx| {
+        root.app.world_page.set_filter(filter.clone());
+        cx.notify();
+    }));
     let page = &root.app.world_page;
     let open = page
         .selected()
@@ -338,6 +380,44 @@ pub(super) fn render(
 
 /// The page's folds changed and nothing else did: each group whose fold changed loses its rows
 /// or gets them, made for that group only; every other row stays as it is.
+/// The rows after a patch of the index that changed the notes at `changed` only. A patch keeps
+/// each note's group and its order in it (`ContentIndex::follow_step`), so each changed note's
+/// row is made again where it is, and each check row takes its own place (`Flat::Gap`): no work
+/// here grows with the notes.
+fn follow_rows(cache: &mut ListCache, index: &ContentIndex, changed: &[usize], before: &[Flat]) {
+    let rows = Rc::make_mut(&mut cache.rows);
+    let ids = Rc::make_mut(&mut cache.index);
+    let state = &cache.state;
+    let remake = |at: usize, made: Flat, rows: &mut Vec<Flat>, ids: &mut kit::RowIndex| {
+        if rows[at] != made {
+            ids.set(at, row_id(&made));
+            rows[at] = made;
+            state.splice(at..at + 1, 1);
+        }
+    };
+    for (at, made) in before.iter().enumerate() {
+        remake(at, made.clone(), rows, ids);
+    }
+    let terms = Rc::new(Vec::new());
+    for &position in changed {
+        let id = index.items[position].entry.id.to_string();
+        // A note in a folded group has no row.
+        let Some(at) = ids.row_of(&id) else {
+            continue;
+        };
+        let Flat::Note(old) = &rows[at] else {
+            continue;
+        };
+        let row = crate::world::page::list_row(index, position, old.depth);
+        remake(
+            at,
+            Flat::Note(Rc::new(ListRowData::new(row, &terms))),
+            rows,
+            ids,
+        );
+    }
+}
+
 fn refold(root: &mut SplatRoot, index: &ContentIndex) {
     let cache = &mut root.pages.world.list;
     let page = &mut root.app.world_page;
@@ -396,9 +476,11 @@ fn row_id(flat: &Flat) -> Option<SharedString> {
         Flat::Note(note) => Some(note.id.to_string().into()),
         Flat::Broken { path, .. } => Some(format!("broken:{path}").into()),
         Flat::Draft(path) => Some(format!("draft:{path}").into()),
-        Flat::Nothing | Flat::Heading { .. } | Flat::BrokenHeading(_) | Flat::DraftHeading(_) => {
-            None
-        }
+        Flat::Nothing
+        | Flat::Gap(_)
+        | Flat::Heading { .. }
+        | Flat::BrokenHeading(_)
+        | Flat::DraftHeading(_) => None,
     }
 }
 
@@ -494,10 +576,11 @@ fn row(
         Flat::Nothing => kit::text(theme::Type::Body, c.muted, "Nothing here matches.")
             .py(theme::XS)
             .into_any_element(),
+        Flat::Gap(_) => div().into_any_element(),
         Flat::Check(view, title, detail) => {
             let open = page == Some(*view);
             kit::two_line_row(("world-check", at), *title, detail.clone(), open)
-                .listed()
+                .listed(keys.listed())
                 .height(px(40.0))
                 .on_click(press(entity, keys, at))
                 .into_any_element()
@@ -521,6 +604,7 @@ fn row(
                 (selected, unsaved),
                 index.as_deref(),
                 press(entity, keys, at),
+                keys.listed(),
             )
             .into_any_element()
         }
@@ -531,14 +615,21 @@ fn row(
             let open = entity
                 .upgrade()
                 .is_some_and(|root| root.read(cx).app.world_page.repair_open(path));
-            broken_row(at, path, cause, hover, open, press(entity, keys, at))
+            broken_row(
+                at,
+                path,
+                cause,
+                hover,
+                open,
+                (press(entity, keys, at), keys.listed()),
+            )
         }
         Flat::DraftHeading(count) => {
             kit::group_heading("Repair drafts", *count, false).into_any_element()
         }
         Flat::Draft(path) => {
             kit::two_line_row(("world-draft", at), path.clone(), "Unsaved repair", false)
-                .listed()
+                .listed(keys.listed())
                 .height(px(40.0))
                 .on_click(press(entity, keys, at))
                 .into_any_element()
@@ -610,6 +701,7 @@ fn note_row(
     (selected, unsaved): (bool, bool),
     index: Option<&ContentIndex>,
     press: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+    listed: kit::Listed,
 ) -> impl IntoElement {
     let c = theme::colors();
     let id = note.id;
@@ -626,7 +718,7 @@ fn note_row(
         &note.terms,
     );
     let row = kit::Row::new(("world-note", id.as_u128() as u64), name)
-        .listed()
+        .listed(listed)
         .selected(selected)
         .unsaved(unsaved)
         .on_click(press);
@@ -674,7 +766,10 @@ fn broken_row(
     cause: &str,
     hover: &str,
     open: bool,
-    press: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+    (press, listed): (
+        impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+        kit::Listed,
+    ),
 ) -> AnyElement {
     let c = theme::colors();
     div()
@@ -684,7 +779,7 @@ fn broken_row(
             kit::Row::new(("world-broken", at), format!("{path} · {cause}"))
                 .height(px(40.0))
                 .grows()
-                .listed()
+                .listed(listed)
                 .selected(open)
                 .on_click(press)
                 .child(

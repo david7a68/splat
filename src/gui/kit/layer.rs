@@ -8,6 +8,12 @@
 //! opened: it opens from that menu's trigger in place of its own (`menu::stand_in`), so a picker
 //! that the `⋯` menu opens shows even while its own field is scrolled away.
 //!
+//! **One owner per window** ([`Layers`], reached only through the window: [`of`], [`get`]) holds
+//! what is raised in that window: its open menu, drop-down, popover or picker (`menu::OpenPopup`),
+//! its dialog's Escape (`kit::dialog`), whether its last frame drew a raised layer, and where each
+//! layer's trigger was. No layer keeps its state for the whole app, so a layer open in one window
+//! is not open in another, takes no key there, and no press there closes it.
+//!
 //! **A raised layer is open** in a window while one was drawn in its last frame: every raised
 //! layer starts from `kit::menu::raised`, which marks the window ([`raised_mark`]); F6 asks
 //! [`raised_drawn`].
@@ -21,17 +27,46 @@ use gpui::{
     GlobalElementId, InspectorElementId, IntoElement, LayoutId, ParentElement, Pixels, Position,
     Style, Styled, Window, canvas, deferred, point, px,
 };
-use std::cell::{Cell, RefCell};
-use std::rc::Rc;
-
-/// Where a layer's trigger was, by the layer's id, kept from frame to frame.
-type Anchors = std::collections::HashMap<ElementId, Rc<Cell<Option<Anchor>>>>;
+use std::cell::RefCell;
+use std::collections::HashMap;
 
 thread_local! {
-    /// The rooms of the owners being laid out now, innermost last.
+    /// The rooms of the owners being laid out now, innermost last: a stack inside one window's
+    /// layout, empty between layouts.
     static ROOMS: RefCell<Vec<Bounds<Pixels>>> = const { RefCell::new(Vec::new()) };
-    /// Each open layer's anchor (one per layer id the DM opened, so a handful).
-    static ANCHORS: RefCell<Anchors> = RefCell::new(Anchors::new());
+}
+
+/// What is raised in one window. Only [`of`] and [`get`] reach it, through the window.
+#[derive(Default)]
+pub(super) struct Layers {
+    /// Its open menu, drop-down, popover or picker, and that layer's keys (`kit::menu`).
+    pub(super) popup: super::menu::OpenPopup,
+    /// The Escape of the dialog or full-window layer drawn in this frame (`kit::dialog`).
+    pub(super) dialog: Option<super::OnAct>,
+    /// Its last frame drew a raised layer ([`raised_drawn`]).
+    raised: bool,
+    /// Where each layer's trigger was, by the layer's id, kept from frame to frame (one per layer
+    /// id the DM opened, so a handful).
+    anchors: HashMap<ElementId, Anchor>,
+}
+
+/// Each window's [`Layers`], by its handle.
+#[derive(Default)]
+struct Windows(HashMap<gpui::AnyWindowHandle, Layers>);
+
+impl gpui::Global for Windows {}
+
+/// The layers of `window`, made empty the first time.
+pub(super) fn of<'a>(window: &Window, cx: &'a mut App) -> &'a mut Layers {
+    cx.default_global::<Windows>()
+        .0
+        .entry(window.window_handle())
+        .or_default()
+}
+
+/// The layers of `window`, if it has any yet.
+pub(super) fn get<'a>(window: &Window, cx: &'a App) -> Option<&'a Layers> {
+    cx.try_global::<Windows>()?.0.get(&window.window_handle())
 }
 
 /// Starts an owner's room: an invisible first child as large as the owner (which must be
@@ -98,14 +133,6 @@ fn placed(
     passive: bool,
     layer: impl FnOnce(Pixels, Pixels) -> AnyElement + 'static,
 ) -> Div {
-    let anchor = ANCHORS.with(|anchors| {
-        anchors
-            .borrow_mut()
-            .entry(id.clone())
-            .or_insert_with(|| Rc::new(Cell::new(None)))
-            .clone()
-    });
-    let record = anchor.clone();
     let placed_id = id.clone();
     container
         .child(
@@ -117,11 +144,11 @@ fn placed(
                     let room = room.intersect(&window_room(window));
                     let mut anchor = Anchor { trigger, room };
                     if out_of_view(&anchor)
-                        && let Some((trigger, room)) = super::menu::stand_in(&placed_id, cx)
+                        && let Some((trigger, room)) = super::menu::stand_in(&placed_id, window, cx)
                     {
                         anchor = Anchor { trigger, room };
                     }
-                    record.set(Some(anchor));
+                    of(window, cx).anchors.insert(placed_id.clone(), anchor);
                 },
                 |_, _, _, _| {},
             )
@@ -133,7 +160,6 @@ fn placed(
         .child(
             deferred(Placed {
                 id: id.clone(),
-                anchor,
                 match_width,
                 build: Some(Box::new(layer)),
                 child: None,
@@ -177,11 +203,18 @@ fn limits(anchor: &Anchor, match_width: bool) -> (Pixels, Pixels, Pixels) {
 
 /// Where the trigger of layer `id` was in the last frame, and its room: a menu item that opens
 /// another layer gives that layer its menu's place (`menu::stand_in`).
-pub(super) fn trigger_of(id: &ElementId) -> Option<(Bounds<Pixels>, Bounds<Pixels>)> {
-    ANCHORS.with(|anchors| {
-        let anchor = anchors.borrow().get(id)?.get()?;
-        Some((anchor.trigger, anchor.room))
-    })
+pub(super) fn trigger_of(
+    id: &ElementId,
+    window: &Window,
+    cx: &App,
+) -> Option<(Bounds<Pixels>, Bounds<Pixels>)> {
+    let anchor = anchor(id, window, cx)?;
+    Some((anchor.trigger, anchor.room))
+}
+
+/// Where the trigger of layer `id` was last recorded in `window`.
+fn anchor(id: &ElementId, window: &Window, cx: &App) -> Option<Anchor> {
+    get(window, cx)?.anchors.get(id).copied()
 }
 
 /// Whether the trigger is out of its room's view (scrolled away).
@@ -192,9 +225,9 @@ fn out_of_view(anchor: &Anchor) -> bool {
 /// The layer, sized in layout from the last frame's anchor and placed in prepaint from this
 /// frame's.
 struct Placed {
-    /// The layer's id: drawn in view, it tells the menu state so (`menu::mark_drawn`).
+    /// The layer's id: its anchor's key, and drawn in view, it tells the menu state so
+    /// (`menu::mark_drawn`).
     id: ElementId,
-    anchor: Rc<Cell<Option<Anchor>>>,
     match_width: bool,
     build: Option<Build>,
     child: Option<AnyElement>,
@@ -233,7 +266,7 @@ impl Element for Placed {
             };
             return (window.request_layout(style, None, cx), PlacedLayout(None));
         };
-        let sized = match self.anchor.get() {
+        let sized = match anchor(&self.id, window, cx) {
             Some(anchor) => limits(&anchor, self.match_width),
             None => {
                 let room = window_room(window);
@@ -277,7 +310,7 @@ impl Element for Placed {
         cx: &mut App,
     ) {
         let (Some((id, sized)), Some(anchor), Some(child)) =
-            (layout.0, self.anchor.get(), self.child.as_mut())
+            (layout.0, anchor(&self.id, window, cx), self.child.as_mut())
         else {
             return;
         };
@@ -310,7 +343,7 @@ impl Element for Placed {
         });
         self.shown = true;
         if !self.passive {
-            super::menu::mark_drawn(&self.id, cx);
+            super::menu::mark_drawn(&self.id, window, cx);
         }
     }
 
@@ -336,28 +369,19 @@ impl Element for Placed {
     }
 }
 
-/// The windows whose last frame drew a raised layer, by handle.
-#[derive(Default)]
-struct Raised(std::collections::HashMap<gpui::AnyWindowHandle, bool>);
-
-impl gpui::Global for Raised {}
-
-/// The window starts a frame (`undo_key::begin_frame`): no raised layer is drawn yet.
-pub(super) fn begin_frame(window: &Window, cx: &mut App) {
-    cx.default_global::<Raised>()
-        .0
-        .insert(window.window_handle(), false);
+/// The window starts a frame (the root calls it first): no raised layer and no dialog is drawn
+/// yet.
+pub fn begin_frame(window: &Window, cx: &mut App) {
+    let layers = of(window, cx);
+    layers.raised = false;
+    layers.dialog = None;
 }
 
 /// A raised layer was drawn (a child of `menu::raised`, the one start of every raised layer).
 pub(super) fn raised_mark() -> impl IntoElement {
     canvas(
         |_, _, _| {},
-        |_, _, window, cx| {
-            cx.default_global::<Raised>()
-                .0
-                .insert(window.window_handle(), true);
-        },
+        |_, _, window, cx| of(window, cx).raised = true,
     )
     .absolute()
     .size_0()
@@ -366,15 +390,21 @@ pub(super) fn raised_mark() -> impl IntoElement {
 /// Whether the window's last frame drew a raised layer: a menu, a popover, a picker's results, a
 /// dialog or the close prompt.
 pub fn raised_drawn(window: &Window, cx: &App) -> bool {
-    cx.try_global::<Raised>()
-        .and_then(|raised| raised.0.get(&window.window_handle()))
-        .copied()
-        .unwrap_or(false)
+    get(window, cx).is_some_and(|layers| layers.raised)
 }
 
-/// The window closes: its mark goes.
-pub fn forget(window: &Window, cx: &mut App) {
-    if cx.try_global::<Raised>().is_some() {
-        cx.global_mut::<Raised>().0.remove(&window.window_handle());
+/// The window closed (`kit::window_closed`): its entry goes.
+pub(super) fn forget(id: gpui::WindowId, cx: &mut App) {
+    if cx.has_global::<Windows>() {
+        cx.global_mut::<Windows>()
+            .0
+            .retain(|handle, _| handle.window_id() != id);
     }
+}
+
+/// Whether the app keeps an entry for the window `id`: for tests.
+#[cfg(test)]
+pub(super) fn keeps(id: gpui::WindowId, cx: &App) -> bool {
+    cx.try_global::<Windows>()
+        .is_some_and(|map| map.0.keys().any(|handle| handle.window_id() == id))
 }

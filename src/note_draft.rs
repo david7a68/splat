@@ -74,6 +74,40 @@ pub enum Writer<R> {
     Record(Box<R>),
 }
 
+/// The write of an act, as the act's Undo knows it: unset while the act waits in its draft;
+/// then set once, by the draft's next write that succeeds (`write_over`, the one place a write
+/// of the draft succeeds, by every path): the Undo of THAT write when it wrote exactly the act's
+/// words, `None` when it wrote other words with them. A draft that ends first (another session
+/// opened, the note saved again as a new file) leaves it unset: no later write is the act's.
+/// Its number (`next_revision`) is the act's: copies of it are the same act's write.
+#[derive(Clone, Debug)]
+pub struct ActWrite {
+    act: u64,
+    write: std::sync::Arc<std::sync::OnceLock<Option<WriteUndo>>>,
+}
+
+impl ActWrite {
+    fn new() -> Self {
+        Self {
+            act: next_revision(),
+            write: std::sync::Arc::default(),
+        }
+    }
+
+    /// The write that wrote the act: `None` while it waits; `Some(None)` when the write that wrote
+    /// it wrote other words too.
+    pub fn written(&self) -> Option<Option<&WriteUndo>> {
+        self.write.get().map(Option::as_ref)
+    }
+}
+
+impl PartialEq for ActWrite {
+    /// One act's write: the same act.
+    fn eq(&self, other: &Self) -> bool {
+        self.act == other.act
+    }
+}
+
 /// An act's write not made yet (it failed, or the file changed first): its exact bytes and its
 /// writer. Each later save writes them, as that act, while the words are still theirs, until
 /// one succeeds. Overwrite and a read of the file drop it.
@@ -204,8 +238,14 @@ pub struct FileDraft<F: NoteFile> {
     /// The record the last write left (`Writer::Record`), while the file holds what it wrote:
     /// every other write, and every read of the file, ends it.
     record: Option<F::Record>,
+    /// How many writes this draft made: a reader of the file's folder follows the draft's
+    /// writes by it (`writes`), with no read of the disk.
+    writes: u64,
     /// An act's write not made yet (`Waiting`).
     waiting: Option<Waiting<F::Record>>,
+    /// The acts whose own save failed, each with the words it left, waiting for the write that
+    /// writes them (`ActWrite`).
+    acts_waiting: Vec<(ActWrite, String)>,
     /// A test's failing disk: each write fails with this system error code (28 is a full disk),
     /// before anything is written or the baseline moves.
     #[cfg(any(test, feature = "test-support"))]
@@ -259,8 +299,10 @@ impl<F: NoteFile> FileDraft<F> {
             file,
             disk: None,
             wrote: None,
+            writes: 0,
             record: None,
             waiting: None,
+            acts_waiting: Vec::new(),
             #[cfg(any(test, feature = "test-support"))]
             failing_write: None,
         }
@@ -534,6 +576,22 @@ impl<F: NoteFile> FileDraft<F> {
         self.write_over(&baseline, text, writer);
     }
 
+    /// An act whose own save failed, with the words it left: its `ActWrite`, which the draft's
+    /// next write that succeeds sets.
+    pub fn act_waits(&mut self, after: &str) -> ActWrite {
+        let write = ActWrite::new();
+        self.acts_waiting.push((write.clone(), after.to_owned()));
+        write
+    }
+
+    /// Whether `write` is an act that still waits in this draft (not written yet, and this is
+    /// the draft it waits in).
+    pub fn holds_act(&self, write: &ActWrite) -> bool {
+        self.acts_waiting
+            .iter()
+            .any(|(waiting, _)| waiting == write)
+    }
+
     /// An act's write that waits for the next save (`Waiting`): its exact bytes and its writer.
     /// The act's own save follows (`save_as`).
     pub fn wait(&mut self, bytes: String, writer: Writer<F::Record>) {
@@ -606,6 +664,17 @@ impl<F: NoteFile> FileDraft<F> {
         let written = write_guarded(self.root.as_deref(), &self.path, Some(&expected.0), &text);
         match written {
             Ok(wrote) => {
+                // Each act that waited is written by this write: its Undo is this write's, when
+                // the words written are exactly the act's.
+                for (write, after) in self.acts_waiting.drain(..) {
+                    let exact = self.body.same_words(&after);
+                    // Set once: a copy of this draft that wrote first wrote the act.
+                    drop(
+                        write
+                            .write
+                            .set(exact.then(|| WriteUndo::of(&wrote)).flatten()),
+                    );
+                }
                 // On disk: the baseline moves. A folder the system did not confirm says so in
                 // the draft's status, and the next save writes the same bytes again.
                 self.state = match wrote.unsynced() {
@@ -613,6 +682,7 @@ impl<F: NoteFile> FileDraft<F> {
                     None => DraftState::Saved,
                 };
                 self.wrote = Some(wrote);
+                self.writes += 1;
                 self.baseline = Some(Own(text));
                 self.disk = None;
                 self.first_edit = None;
@@ -760,6 +830,12 @@ impl<F: NoteFile> FileDraft<F> {
         self.file.note_id(&self.path, self.file_text()?)
     }
 
+    /// How many writes this draft made. A count, not the bytes: a reader of the folder that
+    /// keeps the count it followed knows, with no read, that a save wrote the file since.
+    pub fn writes(&self) -> u64 {
+        self.writes
+    }
+
     /// What the guarded writer did in the write that left the file as this draft knows it: the
     /// one source of an act's Undo (`WriteUndo::of`). `None` when the draft last read the file
     /// rather than wrote it.
@@ -814,6 +890,7 @@ impl<F: NoteFile> FileDraft<F> {
         made.root = self.root.take();
         made.state = DraftState::Saved;
         made.wrote = Some(wrote);
+        made.writes = self.writes + 1;
         #[cfg(any(test, feature = "test-support"))]
         {
             made.failing_write = self.failing_write;
@@ -978,7 +1055,7 @@ pub fn write_guarded(
     }
     // The one conditional write: it checks the very file it replaces (`file_batch`).
     use splat_campaign::file_batch::{self, Written};
-    let outcome = file_batch::write(path, expected.map(str::as_bytes), Some(text.as_bytes()));
+    let outcome = file_batch::write(path, expected.map(str::as_bytes), text.as_bytes());
     let unsynced = match outcome {
         Written::Done(()) => None,
         // The bytes are on disk: the write is done, and its fault rides with it.

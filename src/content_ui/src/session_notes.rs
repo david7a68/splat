@@ -189,7 +189,7 @@ pub fn note_paths(folder: &Path) -> Vec<PathBuf> {
         };
         if kind.is_dir() {
             paths.extend(note_paths(&path));
-        } else if kind.is_file() && path.extension().is_some_and(|ext| ext == "md") {
+        } else if kind.is_file() && splat::content::is_note_file(&path) {
             paths.push(path);
         }
     }

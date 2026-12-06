@@ -127,7 +127,7 @@ pub(crate) fn key_down(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    if root.app.page != crate::Page::Screen || root.modal_open(cx) {
+    if root.app.page != crate::Page::Screen || root.modal_open(window, cx) {
         return;
     }
     // The mode as the page is at this key (`PageMode::at`), not as the last frame left it.

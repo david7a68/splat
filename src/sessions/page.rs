@@ -5,7 +5,7 @@ use super::{
     Template, body_of, create_note, create_template, folder_setting, insert_in_note,
     insert_in_plan, linked_names, list_recordings, list_templates, new_recording_path, parts_of,
     plain_links, recording_title, rename_links, rename_links_in_file, save_folder, update_details,
-    without_empty_sections, without_own_heading,
+    without_own_heading,
 };
 use crate::design::Color;
 use crate::design::save_row::SaveWord;
@@ -31,9 +31,44 @@ use splat_campaign::file_batch::owned::{self, Owned};
 use std::{
     fs,
     path::{Path, PathBuf},
-    time::{Duration, Instant},
+    time::Duration,
 };
 use uuid::Uuid;
+
+/// One look at the disk (`CHECK_DISK_EVERY`): its time on the frame clock and its count. A reader
+/// that kept what a look read knows a later look by its count, also at the same time (a test
+/// holds the clock still), so two looks are equal only when they are one look.
+#[derive(Clone, Copy, Debug)]
+struct DiskLook {
+    at: f64,
+    count: u64,
+}
+
+impl DiskLook {
+    /// The look after `last`, at `now` (frame clock seconds).
+    fn after(last: Option<Self>, now: f64) -> Self {
+        Self {
+            at: now,
+            count: last.map_or(1, |last| last.count + 1),
+        }
+    }
+
+    /// This look, with the next one due at the next frame.
+    fn due(self) -> Self {
+        Self {
+            at: f64::NEG_INFINITY,
+            ..self
+        }
+    }
+}
+
+impl PartialEq for DiskLook {
+    fn eq(&self, other: &Self) -> bool {
+        self.count == other.count
+    }
+}
+
+impl Eq for DiskLook {}
 
 #[path = "carry.rs"]
 mod carry;
@@ -48,6 +83,7 @@ mod kept;
 mod plan;
 #[path = "plan_order.rs"]
 mod plan_order;
+pub use plan::FIGHT_SEARCH_FROM;
 pub use plan_order::{Mover, PlanMove, RowId, RowOrder};
 
 const MOVE_FILES: &str = "Move files and save";
@@ -827,16 +863,8 @@ pub struct Sessions {
     events_to: Option<Option<Uuid>>,
     /// The session chosen when the app last closed, until its campaign opens.
     pub restored_session: Option<(Uuid, Option<Uuid>)>,
-    fight_search: String,
-    /// The Add menus' names, kept for the read of the fights they are (`plan::AddNames`).
+    /// The Add menus' lists, kept for the read of the fights they are (`plan::AddNames`).
     add_names: design::memo::Memo<design::memo::Revision, std::sync::Arc<plan::AddNames>>,
-    /// Each Add menu's search answer (Fight, Group), kept for the names and the words it was
-    /// found for: a frame with the menu open searches nothing.
-    menu_shown: [Option<(
-        design::memo::Revision,
-        String,
-        splat_content::matching::Shown,
-    )>; 2],
     draft: Option<Draft>,
     form: Option<Form>,
     /// The template the last session made in this run of the app used, by campaign. The New
@@ -884,10 +912,9 @@ pub struct Sessions {
     job_warned: bool,
     alerts: Vec<Alert>,
     /// The footer line of the book's newest Add result in the open session
-    /// (`Book::results.added`, owned by its event), kept as data across frames (ruling L9):
+    /// (`Book::results.acts`, owned by its event), kept as data across frames (ruling L9):
     /// made again only when the store, the book or the saved-run facts changed.
-    added_view:
-        design::results::Retained<crate::timeline::AddedEvent, SessionAct, plan::AddedInputs>,
+    added_view: design::results::Retained<crate::timeline::OfEvent, SessionAct, plan::AddedInputs>,
     /// A marker's `Add` result, by the session whose recording holds the marker.
     markers: design::Results<kept::OfSession, kept::MarkerAdd>,
     /// `Recording saved: …`, by the session whose recording it names.
@@ -940,8 +967,13 @@ pub struct Sessions {
     /// for the keyboard ends it, so it never moves the DM's typing (`gv_take_caret_to_show`).
     caret_to_show: Option<(Uuid, splat_content_ui::note_editor::history::Place)>,
     note_scroll_to_top: bool,
-    last_check: Option<Instant>,
-    last_scan: Option<Instant>,
+    /// The last look at the disk (`CHECK_DISK_EVERY`).
+    last_check: Option<DiskLook>,
+    /// When the folder was last scanned (`SCAN_EVERY`), on the frame clock.
+    last_scan: Option<f64>,
+    /// The open note's file and the count of its draft's writes that the folder's read last
+    /// followed (`follow_own_write`).
+    followed_write: Option<(PathBuf, u64)>,
     /// Row 123: a count that changes when a listing of the folder (`refresh`) finds other notes
     /// (an id, a file or a label), so a plan line's owner is checked against the notes only then.
     pub(super) notes_revision: u64,
@@ -987,7 +1019,6 @@ pub struct Sessions {
     pub wants_arrivals: bool,
     /// The path of a group to edit in the plan.
     pub wants_group: Option<String>,
-    group_search: String,
     /// What tonight's note links, kept while another session's note is open.
     tonight_links: Option<(Uuid, u64, Vec<String>)>,
     pub wants_back_to_run: bool,
@@ -999,6 +1030,8 @@ pub struct Sessions {
     pub wants_lookup: Option<String>,
     /// An entry to open in Lookup by its id: a planned fight's encounter.
     pub wants_lookup_id: Option<Uuid>,
+    /// Where a note link in Read goes, as the reader of its words found it: opens in Lookup.
+    pub wants_destination: Option<crate::lookup::card::Destination>,
     /// A scene's NPC or creature, by its ID, to start a fight that nobody planned with.
     pub wants_start_fight: Option<crate::world::StartFight>,
     /// A done scene's entry to open in Lookup with its Log field.
@@ -1200,8 +1233,15 @@ impl RecordingStatus {
 }
 
 fn words_to_read(body: &str, book: &Book) -> String {
+    words_to_read_spliced(body, book).0
+}
+
+/// `words_to_read`, with what its two steps replaced, in order (`spliced::Splices`).
+fn words_to_read_spliced(body: &str, book: &Book) -> (String, [super::spliced::Splices; 2]) {
     let _ = book;
-    without_empty_sections(&crate::world::with_links(body, &Default::default()))
+    let (linked, links) = crate::world::with_links_recorded(body, &Default::default());
+    let (read, sections) = super::without_empty_sections_spliced(&linked);
+    (read, [super::spliced::Splices::of(links), sections])
 }
 
 fn updated_event_links(body: &str, book: &Book) -> (String, usize) {
@@ -1223,7 +1263,9 @@ fn updated_event_links(body: &str, book: &Book) -> (String, usize) {
                 .is_some_and(|old| old.iter().any(|old| old == label))
             && label != timeline::reference_label(event, days[at])
         {
-            out.push_str(&timeline::reference(event, days[at]));
+            // A link in a table keeps its `\|` (`links::Inside`).
+            let bar = splat::content::links::Inside::of(&body[start + 2..end - 2]).bar();
+            out.push_str(&timeline::reference(event, days[at]).replacen('|', bar, 1));
             count += 1;
         } else {
             out.push_str(&body[start..end]);
@@ -1355,19 +1397,24 @@ pub(super) fn compact_plan_for_reading(
 }
 
 /// The same, with the range of the summary it put in place of the plan's words (none beside
-/// the plan, or when the plan stays as it is): Read takes the summary from there.
+/// the plan, or when the plan stays as it is): Read takes the summary from there. And the part
+/// of `body` it replaced, with the length it became (`spliced::Splices`).
 pub(super) fn compact_plan(
     body: &str,
     fights: &[PlanFight],
     groups: &[std::sync::Arc<crate::encounter_run::RunGroup>],
     scenes: &[&str],
     beside: bool,
-) -> (String, Option<std::ops::Range<usize>>) {
+) -> (
+    String,
+    Option<std::ops::Range<usize>>,
+    super::spliced::Splices,
+) {
     // The plan's heading and words, from one call: what is cut or replaced below is what was
     // read here.
     let headings = super::headings(body);
     let Some(found) = headings.section(body, super::PLAN) else {
-        return (body.to_owned(), None);
+        return (body.to_owned(), None, Default::default());
     };
     let plan = body[found.words.clone()].trim();
     // The plan's blocks (`Headings::blocks`): a heading or a code block in it is the DM's own,
@@ -1412,7 +1459,7 @@ pub(super) fn compact_plan(
             })
         });
     if !only_planned_links {
-        return (body.to_owned(), None);
+        return (body.to_owned(), None, Default::default());
     }
     let fight_count = lines
         .iter()
@@ -1459,10 +1506,12 @@ pub(super) fn compact_plan(
     let mut reading = body.to_owned();
     if beside {
         reading.replace_range(found.heading.start..end, "");
-        return (reading, None);
+        let cut = super::spliced::Splices::of([(found.heading.start..end, 0)]);
+        return (reading, None, cut);
     }
     reading.replace_range(start..end, &words);
-    (reading, Some(start..start + words.len()))
+    let cut = super::spliced::Splices::of([(start..end, words.len())]);
+    (reading, Some(start..start + words.len()), cut)
 }
 
 /// Whether `body` has written words (`Headings::blocks`): a code block, or a line of words that
@@ -1846,18 +1895,19 @@ impl Sessions {
         {
             if draft.autosaves() {
                 #[cfg(not(any(test, feature = "test-support")))]
-                if draft.due_at(Instant::now()) {
+                if draft.due_at(std::time::Instant::now()) {
                     draft.save();
                 }
                 ctx.request_repaint_after(Duration::from_millis(500));
             }
         }
-        let now = Instant::now();
+        // The page's timers run on the frame clock, which a test holds still.
+        let now = crate::frame_clock::now();
         if self
             .last_check
-            .is_none_or(|at| now.duration_since(at) >= CHECK_DISK_EVERY)
+            .is_none_or(|look| now - look.at >= CHECK_DISK_EVERY.as_secs_f64())
         {
-            self.last_check = Some(now);
+            self.last_check = Some(DiskLook::after(self.last_check, now));
             // A saved recording's result ends with its file, also while nothing records: one
             // look at each kept path at this bounded interval, never on every frame.
             self.saved.disk_changed(|saved| saved.path.exists());
@@ -1881,9 +1931,9 @@ impl Sessions {
         // also with no input, so while one is kept the app wakes for the next disk check. Only
         // then: with nothing kept, this asks for no frame.
         if !self.saved.is_empty() {
-            let since = self
-                .last_check
-                .map_or(CHECK_DISK_EVERY, |at| now.duration_since(at));
+            let since = self.last_check.map_or(CHECK_DISK_EVERY, |look| {
+                Duration::from_secs_f64((now - look.at).clamp(0.0, CHECK_DISK_EVERY.as_secs_f64()))
+            });
             ctx.request_repaint_after(CHECK_DISK_EVERY.saturating_sub(since));
         }
         if let Some(id) = self.draft.as_mut().and_then(|draft| draft.restored.take()) {
@@ -1891,10 +1941,11 @@ impl Sessions {
             self.selected = Some(id);
             self.refresh_recordings();
         }
+        self.follow_own_write();
         // Notes can be renamed or moved in Obsidian, so the list follows the folder.
         if self
             .last_scan
-            .is_none_or(|at| now.duration_since(at) >= SCAN_EVERY)
+            .is_none_or(|at| now - at >= SCAN_EVERY.as_secs_f64())
         {
             self.last_scan = Some(now);
             self.scan_folder();
@@ -2376,6 +2427,29 @@ impl Sessions {
         self.unreadable = self.folder_read.unreadable().to_vec();
     }
 
+    /// Splat's own save of the open note, by whichever act or timer made it: the folder's read
+    /// follows it in this frame (`read_file_again`), not at the next scan, so the list, the
+    /// links and the plans hold the saved words, and the next scan finds that file as it read it.
+    /// One count compared a frame; no read of the disk while no write was made.
+    fn follow_own_write(&mut self) {
+        let Some(draft) = &self.draft else {
+            return;
+        };
+        let writes = draft.writes();
+        if self
+            .followed_write
+            .as_ref()
+            .is_some_and(|(path, followed)| *path == draft.path && *followed == writes)
+        {
+            return;
+        }
+        let path = draft.path.clone();
+        self.followed_write = Some((path.clone(), writes));
+        if writes > 0 {
+            self.read_file_again(&path);
+        }
+    }
+
     /// Read the file at `path` again now, after Splat wrote it, so its row and links follow the
     /// write before the next scan.
     fn read_file_again(&mut self, path: &Path) {
@@ -2428,8 +2502,6 @@ impl Sessions {
         {
             draft.save();
         }
-        self.plan_lines_follow_save();
-        self.moves_follow_save();
     }
 
     pub fn folder_missing(&self) -> bool {
@@ -3418,6 +3490,12 @@ impl Sessions {
         self.draft.as_ref().filter(|draft| draft.needs_attention())
     }
 
+    /// Whether the open session note holds words its file does not (a file rename waits for
+    /// them: `world::rename_file`).
+    pub fn has_unsaved_words(&self) -> bool {
+        self.draft.as_ref().is_some_and(|draft| draft.unsaved())
+    }
+
     pub fn not_saved(&self) -> Vec<String> {
         let mut items = Vec::new();
         if let Some(draft) = self.unsaved_note() {
@@ -4278,13 +4356,24 @@ impl Sessions {
 
     /// Words at the end of the plan in this session's note, so that the file holds the plan.
     pub fn add_to_plan(&mut self, name: &str) {
-        let (Some(draft), Some(session)) = (&mut self.draft, self.selected) else {
+        if self.draft.is_none() || self.selected.is_none() {
             return;
+        }
+        if let Err(why) = self.add_link_to_plan(&format!("[[{name}]]")) {
+            self.say(Tone::Warning, why, None);
+        }
+    }
+
+    /// A plan line of `link` (`[[…]]`), added to the open note's plan. `Err`: nothing was
+    /// written, and why.
+    pub fn add_link_to_plan(&mut self, link: &str) -> Result<(), String> {
+        let (Some(draft), Some(session)) = (&mut self.draft, self.selected) else {
+            return Err("Open a session first, then add it.".to_owned());
         };
-        let line = format!("- [[{name}]]");
+        let line = format!("- {link}");
         // A picker's line: no result line, no Undo of its own. The note's own write: Ctrl+Z takes
         // it back. Read back (`insert_in_plan`): a line that would not show in the plan is not
-        // written, and the page says why.
+        // written, and the caller says why.
         let mut not_shown = None;
         let result = draft.apply_own(session, Apply::WithTyping, |words| {
             let mut words = words.to_owned();
@@ -4293,10 +4382,9 @@ impl Sessions {
                 .ok()?;
             Some(words)
         });
-        if let Err(fault @ crate::sessions::ActFault::NotShown(_)) =
-            crate::sessions::with_shown(result, not_shown)
-        {
-            self.say(Tone::Warning, fault.words().to_owned(), None);
+        match crate::sessions::with_shown(result, not_shown) {
+            Err(fault @ crate::sessions::ActFault::NotShown(_)) => Err(fault.words().to_owned()),
+            _ => Ok(()),
         }
     }
 
@@ -5152,11 +5240,19 @@ impl Sessions {
     /// else the list's read), and its Undo puts back exactly those bytes. Words the draft has
     /// not saved are saved first; a draft that cannot save stops the delete.
     fn delete_template(&mut self, index: usize) {
+        self.delete_template_read(index, None);
+    }
+
+    /// `delete_template`, for the shown template (`row_read` none: its draft's baseline), or
+    /// for a list row's template that the editor does not show: `row_read` is the bytes the
+    /// row's own read had when the DM acted, and the shown template's draft is not touched.
+    fn delete_template_read(&mut self, index: usize, row_read: Option<String>) {
         let Some(path) = self.templates[index].path.clone() else {
             return;
         };
         let name = self.templates[index].name.clone();
-        if let Some(draft) = &mut self.template_draft {
+        let owns_draft = row_read.is_none();
+        if owns_draft && let Some(draft) = &mut self.template_draft {
             draft.save();
             if draft.unsaved() {
                 self.template_error = Some(format!(
@@ -5165,10 +5261,13 @@ impl Sessions {
                 return;
             }
         }
-        let read = self.template_draft.as_ref().map_or_else(
-            || Some(self.templates[index].body.as_str().to_owned()),
-            |draft| draft.file_text().map(str::to_owned),
-        );
+        let read = match row_read {
+            Some(read) => Some(read),
+            None => self.template_draft.as_ref().map_or_else(
+                || Some(self.templates[index].body.as_str().to_owned()),
+                |draft| draft.file_text().map(str::to_owned),
+            ),
+        };
         let Some(read) = read else {
             return;
         };
@@ -5177,18 +5276,24 @@ impl Sessions {
             return;
         }
         use splat_campaign::file_batch::{Refusal, Written};
-        match splat_campaign::file_batch::write(&path, Some(read.as_bytes()), None) {
-            Written::Done(()) | Written::Unsynced((), _) => {
-                self.template_draft = None;
+        match splat_campaign::file_batch::remove_read(&path, read.as_bytes()) {
+            Written::Done(removed) | Written::Unsynced(removed, _) => {
+                if owns_draft {
+                    self.template_draft = None;
+                }
+                // Its Undo keeps the exact bytes the removal took.
+                let body = String::from_utf8(removed.into_undo()).unwrap_or(read);
                 self.deleted_templates.record(kept::DeletedTemplate {
                     template: kept::Template {
                         root: self.page().root,
                         path,
                     },
                     name,
-                    body: read,
+                    body,
                 });
-                self.template = None;
+                if owns_draft {
+                    self.template = None;
+                }
                 self.refresh();
             }
             Written::Refused(Refusal::Changed | Refusal::Exists) => {
@@ -5410,7 +5515,7 @@ impl Sessions {
     /// The next poll looks at the disk, as when its interval has passed: the window came back
     /// from another app, or a sync landed (`Splat::check_files`).
     pub fn check_files(&mut self) {
-        self.last_check = None;
+        self.last_check = self.last_check.map(DiskLook::due);
     }
 }
 
@@ -6013,6 +6118,11 @@ mod tests {
             .collect();
         book.events_mut()[0].title = "Rest at the mill".into();
         book.touch();
+        assert_eq!(
+            updated_event_links(&format!("| [[Timeline#^{id}\\|Long rest]] |\n"), &book).0,
+            format!("| [[Timeline#^{id}\\|Rest at the mill]] |\n"),
+            "a link in a table keeps its escaped bar"
+        );
         // Merely renaming never writes a note.
         for (note, before) in notes.iter().zip(&original) {
             assert_eq!(fs::read(&note.path).unwrap(), *before);

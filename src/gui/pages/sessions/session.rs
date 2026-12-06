@@ -171,10 +171,12 @@ pub(super) fn render(
         kit::Button::quiet("session-read-toggle", word)
             .icon(icon)
             .density(Density::Read)
-            .on_click(kit::clicked(cx, |root| {
-                root.app.sessions.gv_toggle_reading();
+            .on_click(cx.listener(|root, _, _, cx| {
+                super::note::toggle_reading(root, cx);
+                cx.notify();
             }))
     });
+    root.pages.sessions.note.read_toggle = offers_read.then_some(beside);
     let narrow_details = title_on_own_line.then(|| details(root, cx));
     let tab_row = (!conflict).then(|| {
         kit::h_flex()
@@ -244,9 +246,10 @@ pub(super) fn render(
         on_session_press(),
         cx,
     );
-    scope
-        .column()
+    // The surface's key context is the Undo scope's; the tabs' scope is the column inside it.
+    let page = kit::tabs::scope(kit::v_flex(), "session-tabs")
         .size_full()
+        .min_h_0()
         .child(
             kit::v_flex()
                 .w(edge)
@@ -264,19 +267,56 @@ pub(super) fn render(
         } else {
             div().flex_1().min_h_0().child(body)
         })
-        .children(footer::section(footer))
-        .into_any_element()
+        .children(footer::section(footer));
+    scope.column().size_full().child(page).into_any_element()
 }
 
-/// `Details`, with the note's state before it.
+/// `Details`, with the note's outline (its word count and headings) and its state before it.
 fn details(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let status = root
         .app
         .sessions
         .gv_note_status()
         .map(|status| kit::target(kit::status(&kit::Status::of(&status)), "Note state"));
+    // The note's outline: how many words it shows (read once per revision of its words), and
+    // its headings, a choice putting the caret on one in Write. One icon wide, so the tab row
+    // keeps its room.
+    let editor = super::note::page_editor(root).filter(|_| !root.app.sessions.gv_reading_note());
+    let menu =
+        root.app
+            .sessions
+            .gv_note_outline()
+            .zip(editor)
+            .map(|((headings, words), editor)| {
+                let noun = if words == 1 { "word" } else { "words" };
+                let menu = kit::MenuButton::icon(
+                    "session-outline",
+                    kit::IconButton::new("session-outline-button", icons::OUTLINE, "Outline")
+                        .hint("Outline and word count"),
+                )
+                .heading(format!(
+                    "{} {noun}",
+                    crate::design::components::grouped_number(words)
+                ));
+                // The headings' items are made only while the menu is open.
+                menu.items_when_open(move || {
+                    headings
+                        .iter()
+                        .enumerate()
+                        .map(|(at, heading)| {
+                            let (editor, start) = (editor.clone(), heading.text.start);
+                            kit::MenuItem::keyed(format!("heading-{at}"), heading.words.clone())
+                                .on_click(move |_, window, cx| {
+                                    editor.set_caret(start, window, cx);
+                                    editor.focus(window, cx);
+                                })
+                        })
+                        .collect()
+                })
+            });
     kit::h_flex()
         .gap(L)
+        .children(menu)
         .children(status)
         .child(
             kit::Button::quiet("session-details", "Details")

@@ -961,12 +961,13 @@ pub fn iter14_e_changed_files_end_every_undo_result(
         library.rosters.get(&i).is_some(),
         "fixture: the work's state is there"
     );
-    for _ in 0..400 {
+    // Each load the frames start is waited for on its own result, never on a clock.
+    for _ in 0..10 {
         frame(&mut library, campaigns);
         if library.loaded.is_some() && library.pending.is_none() && !library.stale {
             break;
         }
-        std::thread::sleep(std::time::Duration::from_millis(10));
+        library.wait_for_load();
     }
     assert!(
         library.loaded.is_some() && library.pending.is_none(),

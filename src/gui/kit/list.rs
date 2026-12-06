@@ -12,6 +12,25 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*,
 };
 
+/// The mark of a row in a key list: [`Row::listed`] takes one, and only a key list makes it
+/// (`Keys::listed`), with the arrows, Enter, the row keys and the row menu that come with it.
+/// [`Listed::by_hand`] is the named way around, for a list whose keys another part owns; the
+/// design lint counts it (`list-row-by-hand`).
+#[derive(Clone, Copy)]
+pub struct Listed(());
+
+impl Listed {
+    pub(super) fn made() -> Self {
+        Self(())
+    }
+
+    /// A listed row whose list is not a `kit::Keys` list: its keys belong to another part (a
+    /// field's suggestions, a dialog's picker). Each use is a named exception in the allowlist.
+    pub fn by_hand() -> Self {
+        Self(())
+    }
+}
+
 /// A row of a list. Its name is its accessible name and the harness's name for it.
 #[derive(IntoElement)]
 pub struct Row {
@@ -29,6 +48,8 @@ pub struct Row {
     /// The object the row opens, and whether the keyboard made it the active row: its card
     /// (`object`).
     object: Option<(super::link_card::Destination, bool)>,
+    /// The entry a drag of the row carries, and what follows the pointer (`drags`).
+    drag: Option<(super::drag::Entry, super::drag::Ghost)>,
 }
 
 impl Row {
@@ -46,6 +67,7 @@ impl Row {
             on_click: None,
             focus: None,
             object: None,
+            drag: None,
         }
     }
 
@@ -79,8 +101,9 @@ impl Row {
     }
 
     /// A row of a [`super::key_list`] list: the list holds the keyboard and its one Tab stop, so
-    /// the row takes no focus; the active row is the `selected` one.
-    pub fn listed(mut self) -> Self {
+    /// the row takes no focus; the active row is the `selected` one. Only a key list gives the
+    /// [`Listed`] it takes (`Keys::listed`), so a page's list of rows is a key list.
+    pub fn listed(mut self, _: Listed) -> Self {
         self.listed = true;
         self
     }
@@ -112,6 +135,15 @@ impl Row {
     /// the `active` row, shows the object's card (`kit::link_card`), as a link to it does.
     pub fn object(mut self, to: Option<super::link_card::Destination>, active: bool) -> Self {
         self.object = to.map(|to| (to, active));
+        self
+    }
+}
+
+impl Row {
+    /// A row of an entry that a drag takes elsewhere (`kit::drag::Entry`): into a note as its
+    /// link, into an encounter as a creature. `None`: the row does not drag.
+    pub fn drags(mut self, drag: Option<(super::drag::Entry, super::drag::Ghost)>) -> Self {
+        self.drag = drag;
         self
     }
 }
@@ -173,6 +205,7 @@ impl RenderOnce for Row {
                 .cursor_pointer()
                 .on_click(move |event, window, cx| on_click(event, window, cx));
         }
+        let mut row = super::drag::source(row, self.drag);
         if let Some((to, drawn)) = card {
             row = super::link_card::hook(row, self.id.clone(), self.id.clone(), to, &drawn)
                 .children(super::link_card::layer(&drawn, None));

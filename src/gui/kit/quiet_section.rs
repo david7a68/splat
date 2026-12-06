@@ -21,9 +21,13 @@ pub struct QuietSection {
     open: bool,
     on_toggle: Option<OnToggle>,
     children: Vec<AnyElement>,
+    later: Option<Later>,
 }
 
 type OnToggle = std::rc::Rc<dyn Fn(&bool, &mut Window, &mut App)>;
+
+/// Content made only while the section is open (`children_when_open`).
+type Later = Box<dyn FnOnce(&mut Window, &mut App) -> Vec<AnyElement>>;
 
 impl QuietSection {
     pub fn new(id: impl Into<ElementId>, title: impl Into<SharedString>) -> Self {
@@ -33,6 +37,7 @@ impl QuietSection {
             open: false,
             on_toggle: None,
             children: Vec::new(),
+            later: None,
         }
     }
 
@@ -47,6 +52,16 @@ impl QuietSection {
         /// The DM opened (`true`) or closed it; with `open`, the caller keeps the state.
         on_toggle(&bool)
     );
+
+    /// Content that `make` makes only while the section is open, after its children: a closed
+    /// section of many rows costs its frame nothing for them.
+    pub fn children_when_open(
+        mut self,
+        make: impl FnOnce(&mut Window, &mut App) -> Vec<AnyElement> + 'static,
+    ) -> Self {
+        self.later = Some(Box::new(make));
+        self
+    }
 
     /// Start open (a short list), until the DM closes it.
     pub fn default_open(mut self, open: bool) -> Self {
@@ -110,7 +125,14 @@ impl RenderOnce for QuietSection {
         let header = target(header, self.title.clone());
         let header = target(header, element_name(&self.id));
         v_flex().child(header).when(is_open, |section| {
-            section.child(v_flex().gap(S).pl(S).children(self.children))
+            let later = self.later.map(|make| make(window, cx)).unwrap_or_default();
+            section.child(
+                v_flex()
+                    .gap(S)
+                    .pl(S)
+                    .children(self.children)
+                    .children(later),
+            )
         })
     }
 }

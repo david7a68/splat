@@ -181,7 +181,7 @@ fn undo_pane(
 /// Draw the gallery.
 pub(crate) fn render(
     root: &mut SplatRoot,
-    _: &mut Window,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let Some(gallery) = &root.gallery else {
@@ -262,6 +262,10 @@ pub(crate) fn render(
             .clear("No fight")
             .create("Create")
             .on_pick(|root, pick, _, cx| {
+                // A pick the act refuses: the picker stays open and says why.
+                if pick == kit::Pick::Row(7) {
+                    return kit::Answer::Refused("Fight 7 is in use. Pick another.".into());
+                }
                 if let Some(gallery) = &mut root.gallery {
                     gallery.fight = match &pick {
                         kit::Pick::Row(key) => Some(*key),
@@ -270,6 +274,7 @@ pub(crate) fn render(
                     gallery.picked = Some(pick);
                 }
                 cx.notify();
+                kit::Answer::Took
             }),
     ));
     let rematch = div().w(px(240.0)).child(kit::field(
@@ -293,21 +298,24 @@ pub(crate) fn render(
                     };
                 }
                 cx.notify();
+                kit::Answer::Took
             }),
     ));
     let fields = fields.child(fights).child(rematch);
     let choices = row()
         .child(
-            kit::Segmented::new(
-                "g-tabs",
-                ["Packages", "Rules and runs", "Link and folder"],
-                gallery.tab,
-            )
-            .on_select(kit::on_edit(cx, |root, index: &usize| {
-                if let Some(gallery) = &mut root.gallery {
-                    gallery.tab = *index;
-                }
-            })),
+            kit::tabs::scope(div(), "g-tabs").child(
+                kit::Segmented::new(
+                    "g-tabs",
+                    ["Packages", "Rules and runs", "Link and folder"],
+                    gallery.tab,
+                )
+                .on_select(kit::on_edit(cx, |root, index: &usize| {
+                    if let Some(gallery) = &mut root.gallery {
+                        gallery.tab = *index;
+                    }
+                })),
+            ),
         )
         .child(
             kit::Checkbox::new("g-remember", "Remember my sign-in", gallery.remember).on_click(
@@ -351,7 +359,7 @@ pub(crate) fn render(
             // A menu that opens from code (a row's right-click or Shift+F10): `LayerMenu`.
             let id = gpui::ElementId::Name("g-layer-menu".into());
             let opener = id.clone();
-            let open = kit::menu::is_open(&id, cx);
+            let open = kit::menu::is_open(&id, window, cx);
             v_flex()
                 .child(kit::Button::quiet("g-layer-open", "Row actions").on_click(
                     move |_, window, cx| kit::menu::open_popup(opener.clone(), window, cx),

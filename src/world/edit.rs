@@ -73,7 +73,7 @@ pub(super) fn stored_value(index: &ContentIndex, mut value: Value) -> Value {
     }
     reference(&value)
         .and_then(|r| index.position_of(&r))
-        .map(|at| Value::String(stored_link(&index.items[at].entry)))
+        .map(|at| stored_link(&index.items[at].entry))
         .unwrap_or(value)
 }
 
@@ -159,6 +159,9 @@ pub(super) struct EditDraft {
     reloaded: Option<(Fields, Fields)>,
     /// Overwrite kept the note's unread groups in place of the draft's group change.
     groups_refused: bool,
+    /// The notes a create row asked for, each with the stand-in value the form holds for it
+    /// until Save makes the note (`NewNote::make`); a discarded form makes none.
+    new_notes: Vec<(Value, super::NewNote)>,
 }
 
 /// What Save did.
@@ -211,6 +214,7 @@ impl EditDraft {
             disk: None,
             reloaded: None,
             groups_refused: false,
+            new_notes: Vec::new(),
         })
     }
 
@@ -293,6 +297,17 @@ impl EditDraft {
         {
             return Err(unread.reason.clone());
         }
+        // The notes the form's create rows asked for, made now and set in place of their
+        // stand-ins. A failure from here on names them, since they stay.
+        let made = self.make_new_notes(campaign, index)?;
+        let kept = |error: String| {
+            let files: Vec<&str> = made.iter().map(super::Created::path).collect();
+            match files.as_slice() {
+                [] => error,
+                [file] => format!("{error} {file} was made and stays."),
+                files => format!("{error} {} were made and stay.", files.join(", ")),
+            }
+        };
         // Each changed value, and a status, place or group that play changed with its Log line,
         // made from the bytes it patches (`set_value`), as it is outside the form.
         let mut after = disk.clone();
@@ -328,7 +343,10 @@ impl EditDraft {
                 value if key == "status" => value.clone(),
                 value => stored_value(index, value.clone()),
             };
-            if let Some(next) = super::set_value(index, &after, key, now, stored, log_as)?.after {
+            if let Some(next) = super::set_value(index, &after, key, now, stored, log_as)
+                .map_err(&kept)?
+                .after
+            {
                 after = next;
             }
         }
@@ -338,16 +356,63 @@ impl EditDraft {
             return Ok(Saved::Unchanged(disk));
         }
         // The one World write: the values and any unsaved words of the note's text together.
-        let written = texts.write(campaign, &self.path, Some(self.id), |now| {
-            if now == disk {
-                Ok(after)
-            } else {
-                Err(crate::library::NOTE_CHANGED.as_str().into())
-            }
-        })?;
+        let written = texts
+            .write(campaign, &self.path, Some(self.id), |now| {
+                if now == disk {
+                    Ok(after)
+                } else {
+                    Err(crate::library::NOTE_CHANGED.as_str().into())
+                }
+            })
+            .map_err(&kept)?;
         written
             .change(campaign.id, &self.path, SAVED.into(), ChangeKind::Edit)
-            .map(Saved::Written)
+            .map_err(&kept)
+            .map(|change| Saved::Written(change.with_created(made)))
+    }
+
+    /// Make each note a create row asked for that the form still holds, and put its value in
+    /// place of its stand-in. One that fails keeps its stand-in, and the ones not yet made stay
+    /// asked for; the error names the notes already made.
+    fn make_new_notes(
+        &mut self,
+        campaign: &Campaign,
+        index: &ContentIndex,
+    ) -> Result<Vec<super::Created>, String> {
+        let mut made = Vec::new();
+        let asked = std::mem::take(&mut self.new_notes);
+        let mut rest = asked.into_iter();
+        while let Some((stand_in, note)) = rest.next() {
+            let held =
+                self.now.place.as_ref() == Some(&stand_in) || self.now.groups.contains(&stand_in);
+            if !held {
+                continue;
+            }
+            match note.make(campaign, index) {
+                Ok((value, created)) => {
+                    if self.now.place.as_ref() == Some(&stand_in) {
+                        self.now.place = Some(value.clone());
+                    }
+                    for group in &mut self.now.groups {
+                        if *group == stand_in {
+                            *group = value.clone();
+                        }
+                    }
+                    made.push(created);
+                }
+                Err(error) => {
+                    self.new_notes.push((stand_in, note));
+                    self.new_notes.extend(rest);
+                    let files: Vec<&str> = made.iter().map(super::Created::path).collect();
+                    return Err(if files.is_empty() {
+                        error
+                    } else {
+                        format!("{error} {} was made and stays.", files.join(", "))
+                    });
+                }
+            }
+        }
+        Ok(made)
     }
 
     /// What Overwrite does to each field that differs between the draft and the note on disk.
@@ -533,8 +598,9 @@ impl Reader {
         match EditDraft::open(campaign, &item.entry) {
             Ok(draft) => {
                 self.edits.insert(item.entry.id, draft);
-                self.end(super::Slot::Discarded);
-                self.end(super::Slot::Change);
+                // Only this note's draft let go ends: another note's keeps its Undo.
+                self.end(super::Slot::Discarded(campaign.id, item.entry.id));
+                self.end_change_of(item, campaign);
                 self.kept = None;
                 self.picker = None;
                 self.error = None;
@@ -933,21 +999,29 @@ impl Reader {
     /// Whether the Undo of a Discard that dropped changes shows: while the DM reads that entry
     /// again, or whatever entry is open when the draft's note is gone, in its own campaign. Its
     /// draft's name, when it shows.
+    #[cfg(test)]
     pub(super) fn discarded_shows(
         &self,
         campaign: &Campaign,
         id: Uuid,
         index: &ContentIndex,
     ) -> Option<&str> {
-        match self.held.results.get(&super::Slot::Discarded)?.value() {
-            super::ReaderResult::Discarded(at, draft)
-                if (*at == id || index.position(*at).is_none())
-                    && draft.campaign == campaign.id =>
-            {
-                Some(draft.name.as_str())
-            }
-            _ => None,
-        }
+        // Its own note's draft by its owner; one whose note is gone from the campaign's index of
+        // drafts and texts let go (`kept::Kept::anywhere_in`).
+        let own = self
+            .held
+            .results
+            .get(&super::Slot::Discarded(campaign.id, id));
+        own.into_iter()
+            .chain(self.held.results.anywhere_in(campaign.id))
+            .find_map(|shown| match shown.value() {
+                super::ReaderResult::Discarded(at, draft)
+                    if *at == id || index.position(*at).is_none() =>
+                {
+                    Some(draft.name.as_str())
+                }
+                _ => None,
+            })
     }
 
     /// The draft follows its file: a rename in Obsidian keeps the identity, and a draft with no
@@ -1015,16 +1089,19 @@ impl Reader {
             Ok(Saved::Written(change)) => {
                 self.picker = None;
                 self.form_focused = false;
-                self.held
-                    .results
-                    .record(super::ReaderResult::Change(change));
+                let owner = index
+                    .position(id)
+                    .and_then(|at| super::NoteOwner::of(&index.items[at], campaign));
+                self.keep(owner, |owner| super::ReaderResult::Change(owner, change));
                 self.kept = None;
                 return Some(Go::Reload(id));
             }
             Ok(Saved::Unchanged(disk)) => {
                 self.picker = None;
                 self.form_focused = false;
-                self.end(super::Slot::Change);
+                if let Some(at) = index.position(id) {
+                    self.end_change_of(&index.items[at], campaign);
+                }
                 // A refused group change is not in the note. The note's own warning says why.
                 self.kept = (!draft.groups_refused).then(|| (draft.path.clone(), disk));
                 return Some(Go::Reload(id));
@@ -1942,6 +2019,19 @@ mod tests {
             .held
             .results
             .record(super::super::ReaderResult::Discarded(id, Box::new(draft)));
+        // Review finding 6: the edit form of another note (Vell) leaves Rook's draft let go.
+        let vell =
+            super::super::create_entry(&home, "Vell", &super::super::WorldType::NPC).unwrap();
+        let index = ContentIndex::load(&[], Some(&home)).unwrap();
+        reader.begin_edit(&home, &index.items[index.position(vell).unwrap()]);
+        assert!(
+            reader
+                .held
+                .results
+                .get(&super::super::Slot::Discarded(home.id, id))
+                .is_some(),
+            "finding-6-other-form-keeps-it"
+        );
         // The note goes in its own campaign: the Undo is offered there.
         fs::remove_file(home_dir.path().join(&entry.path)).unwrap();
         let home_index = ContentIndex::load(&[], Some(&home)).unwrap();
@@ -1961,7 +2051,7 @@ mod tests {
             reader.discarded_shows(&other, open, &other_index).is_none(),
             "owner-other"
         );
-        reader.end(super::super::Slot::Discarded);
+        reader.end(super::super::Slot::Discarded(home.id, id));
     }
 
     #[test]
@@ -2257,11 +2347,7 @@ impl Reader {
 
     /// `Change` of a value in the form: its picker opens (Part of waits while it is not read).
     pub fn press_draft_change(&mut self, key: &'static str) {
-        self.picker = Some(super::Picker {
-            key,
-            focus: true,
-            ..Default::default()
-        });
+        self.picker = Some(super::Picker { key, focus: true });
     }
 
     /// A picker press in the edit form: the value it chooses goes to the form, not the note.
@@ -2270,25 +2356,45 @@ impl Reader {
         act: super::model::PickAct,
         item: &Item,
         index: &ContentIndex,
-        campaign: &Campaign,
     ) {
         let id = item.entry.id;
         let Some(key) = self.picker.as_ref().map(|picker| picker.key) else {
             return;
         };
         let groups = self.edits.get(&id).map(|draft| draft.now.groups.clone());
-        let Some(chosen) = self.pick_value(act, item, index, campaign, groups.as_deref()) else {
+        let Some(chosen) = self.pick_value(act, item, index, groups.as_deref()) else {
             return;
         };
         let Some(draft) = self.edits.get_mut(&id) else {
             return;
         };
-        match key {
-            "creature" => draft.now.creature = Some(chosen).filter(|value| !value.is_null()),
-            "in" => draft.now.place = Some(chosen).filter(|value| !value.is_null()),
-            _ => {
-                if let Value::Sequence(groups) = chosen {
-                    draft.now.groups = groups;
+        let value = match chosen {
+            super::model::Chosen::Value(value) => value,
+            // Nothing is made until Save: the form holds a stand-in named as the note will be.
+            super::model::Chosen::New(note) => {
+                let mut stand_in = serde_yaml_ng::Mapping::new();
+                stand_in.insert("link".into(), note.name.clone().into());
+                stand_in.insert("new".into(), crate::hermetic::new_uuid().to_string().into());
+                let stand_in = Value::Mapping(stand_in);
+                draft.new_notes.push((stand_in.clone(), note));
+                if key == "part_of" {
+                    let mut groups = draft.now.groups.clone();
+                    groups.push(stand_in);
+                    super::model::FieldValue::Notes(groups)
+                } else {
+                    super::model::FieldValue::Note(stand_in)
+                }
+            }
+        };
+        match (key, value) {
+            ("part_of", super::model::FieldValue::Notes(groups)) => draft.now.groups = groups,
+            ("part_of", _) => {}
+            (key, value) => {
+                let value = Some(value.into_value()).filter(|value| !value.is_null());
+                if key == "creature" {
+                    draft.now.creature = value;
+                } else {
+                    draft.now.place = value;
                 }
             }
         }

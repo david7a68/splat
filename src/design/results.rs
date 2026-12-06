@@ -146,6 +146,25 @@
 //! let undone = offers.undo(&a, |_| Ok::<(), String>(())); // <- an offer has no Undo
 //! ```
 //!
+//! Only a plain notice ends by time: a result with an Undo stays until the next action on its
+//! object, a change of its files, or the end of the session (#1093):
+//!
+//! ```compile_fail
+//! # use splat_design::ownership::{DiskChanged, Ends, Kept, Owner, OwnerChanged, Press, Results};
+//! # #[derive(Clone, PartialEq, Eq)] struct Entry { id: u32, root: String }
+//! # impl Owner for Entry { type Scope = str; fn scope(&self) -> &str { &self.root } }
+//! struct Added { entry: Entry }
+//! impl Kept for Added {
+//!     type Owner = Entry;
+//!     const ENDS: Ends = Ends { owner_changed: OwnerChanged::Ends, disk_changed: DiskChanged::Checked, press: Press::Undo };
+//!     const LIFE: Option<std::time::Duration> = Some(std::time::Duration::from_secs(30)); // <- an Undo with a timer
+//!     fn owner(&self) -> Entry { self.entry.clone() }
+//! }
+//! let mut added: Results<Entry, Added> = Results::new();
+//! let entry = Entry { id: 1, root: "campaign".into() };
+//! added.record_timed(Added { entry }, &splat_design::state_context::StateContext::new());
+//! ```
+//!
 //! Each kind says what every end event does to it; a kind that leaves one out does not compile,
 //! so a new end event makes every kind decide:
 //!
@@ -231,10 +250,13 @@ pub trait Kept {
     /// The object this result belongs to. The store reads it once, when the result is recorded.
     fn owner(&self) -> Self::Owner;
     /// How long the result lives on the frame clock (`crate::frame_clock`) after its act, for a
-    /// result that ends by itself (an Add's Undo). Such a kind is recorded with
-    /// [`Results::record_timed`], which arms its end, and its owner ends it with
-    /// [`Results::expire`] in its update, before any projection of it is made or shown. `None`:
-    /// it has no timer, and it is recorded with [`Results::record`].
+    /// plain notice that ends by itself: a kind with no action (`Press::Nothing`). A result
+    /// with an Undo or an offer never ends by time (AGENTS.md, Undo: the next action on its
+    /// object, a change of its files, or the end of the session), and
+    /// [`Results::record_timed`] does not compile for one. Such a kind is recorded with
+    /// `record_timed`, which arms its end, and its owner ends it with [`Results::expire`] in its
+    /// update, before any projection of it is made or shown. `None`: it has no timer, and it is
+    /// recorded with [`Results::record`].
     const LIFE: Option<Duration> = None;
 }
 
@@ -523,6 +545,15 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
         Hold { order }
     }
 
+    /// `record`, and a [`Ticket`] for the act's own Undo control on another page that is not
+    /// this store's kept line (Trackers' `Undo add` of a Timeline event). The holder presses
+    /// with [`Results::undo_or_refuse_kept`], which keeps a refusal on the entry, and reads the
+    /// entry with [`Results::get_by`] only when the store's revision changed.
+    pub fn record_ticketed(&mut self, value: T) -> Ticket {
+        let order = self.keep_untimed(value);
+        Ticket { order }
+    }
+
     /// Change the value of the entry `hold` names, in place, as `revise_by` does for a ticket:
     /// the same entry, place and owner; only the value changes, and no order is issued. An
     /// entry replaced or ended since is [`Gone`], and `change` does not run.
@@ -543,7 +574,11 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
             assert!(
                 T::LIFE.is_some(),
                 "this kind has no life: record it with `record`"
-            )
+            );
+            assert!(
+                matches!(T::ENDS.press, Press::Nothing),
+                "only a plain notice ends by time: a result with an Undo or an offer stays"
+            );
         };
         self.keep(value);
         self.expire(ctx);
@@ -658,10 +693,20 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
 
     /// The entry `ticket` names, if it still stands.
     pub fn get_by(&self, ticket: &Ticket) -> Option<Shown<'_, T>> {
+        self.at_order(ticket.order)
+            .map(|at| Self::shown(&self.entries[at]))
+    }
+
+    /// The place of the entry with this order. `keep` appends each entry with a newer order and
+    /// nothing else adds one, so the entries are in order: a binary search, which visits
+    /// O(log n) entries.
+    fn at_order(&self, order: ResultOrder) -> Option<usize> {
         self.entries
-            .iter()
-            .find(|entry| entry.order == ticket.order)
-            .map(Self::shown)
+            .binary_search_by(|entry| {
+                projection::count(|work| work.looked += 1);
+                entry.order.cmp(&order)
+            })
+            .ok()
     }
 
     /// The results of one scope, newest first.
@@ -749,8 +794,19 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
         ticket: Ticket,
         run: impl FnOnce(&T) -> Result<R, Refusal>,
     ) -> Result<(T, R), ByTicket<()>> {
+        self.undo_or_refuse_kept(&ticket, run)
+    }
+
+    /// [`Results::undo_or_refuse`] by a ticket its holder keeps ([`Results::record_ticketed`]):
+    /// after a refusal the entry and the ticket stay, so the holder shows the refusal and can
+    /// press again.
+    pub fn undo_or_refuse_kept<R>(
+        &mut self,
+        ticket: &Ticket,
+        run: impl FnOnce(&T) -> Result<R, Refusal>,
+    ) -> Result<(T, R), ByTicket<()>> {
         const { Self::assert_undo() };
-        let at = self.position_by(ticket.order).ok_or(ByTicket::Gone)?;
+        let at = self.at_order(ticket.order).ok_or(ByTicket::Gone)?;
         let result = run(&self.entries[at].value);
         let order = act_order();
         match result {
@@ -1015,13 +1071,13 @@ pub(crate) const STAGED: &[Staged] = &[
     // A key exists only as a row of a key table (`kit::key_table`): GPUI binds the rows
     // (`key_table::bindings`), and the Keys panel lists the same rows, so a key cannot work unseen.
     // A hand-made binding is a key the panel does not name (and a second Ctrl+S would save under a
-    // modal or save two drafts). Left: a part's own keys in its own context (an open find bar, the
-    // Markdown source's marks, a form's Escape, a step of the ordered Escape).
+    // modal or save two drafts). Left: a part's own keys in its own context (the Markdown source's
+    // marks, a form's Escape, a step of the ordered Escape). The find bar's keys are tables
+    // (`find::KEYS`, `find::REPLACE_KEYS`) in its context.
     (
         "KeyBinding::new(",
         "A key is a row of a key table (`kit::key_table`): bind it with `key_table::bindings` and list it in the page's `key_sections`, so the Keys panel names it.",
         &[
-            ("src/gui/kit/find.rs", 3),
             // Its marks and Ctrl+Shift+V (paste as plain text, #1127) in the text area.
             ("src/gui/kit/markdown_source.rs", 4),
             ("src/gui/pages/sessions/form.rs", 1),
@@ -1046,6 +1102,36 @@ pub(crate) const STAGED: &[Staged] = &[
         ".shadow_lg()",
         "A raised layer starts from `kit::menu::raised` (its look, and the mark F6 waits under).",
         &[("src/gui/kit/menu.rs", 1)],
+    ),
+    // A GPUI global is one value for the whole app. What one window holds (an open menu or dialog,
+    // its panes, its Undo keys, its find targets) lives in a map by the window's handle: a menu
+    // open in one window is then not open in another (#1124). A new global is a decision.
+    (
+        "Global for ",
+        "A GPUI global is shared by every window. Keep a window's state in a map by its handle (`kit::layer::of`); list a global here only when it is the whole app's.",
+        &[
+            // A filter bar's open facts and its long columns' scroll, by the bar's id.
+            ("src/gui/kit/creature_filter.rs", 2),
+            // Each edge column's width, and the splitter of the last press.
+            ("src/gui/kit/edge.rs", 2),
+            // Each window's targets, by handle.
+            ("src/gui/kit/find.rs", 1),
+            // Each window's focus as its last frame saw it, by window id.
+            ("src/gui/kit/focus.rs", 1),
+            // Each window's layers, by handle.
+            ("src/gui/kit/layer.rs", 1),
+            // The app's state context.
+            ("src/gui/kit/markdown/mod.rs", 1),
+            // Each window's panes, by handle.
+            ("src/gui/kit/pane_step.rs", 1),
+            // The surfaces of the frames being drawn: a stack inside one draw pass, empty between
+            // passes, so no window's state.
+            ("src/gui/kit/surface.rs", 1),
+            // Each window's rows of tabs, by handle.
+            ("src/gui/kit/tabs.rs", 1),
+            // Each window's Undo keys, by handle.
+            ("src/gui/kit/undo_key.rs", 1),
+        ],
     ),
     // A page splits into columns only through `kit::Columns` or `kit::EdgeColumn`, which mark
     // each column as a pane for F6 (`kit::pane_step::column`).
@@ -1753,11 +1839,12 @@ mod tests {
     /// entry once, ends them, and advances the revision.
     #[test]
     fn a_timed_store_does_no_entry_work_before_its_end() {
-        use super::super::outcome::{Said, UndoStep, Verb};
+        use super::super::outcome::Said;
         struct Timed(Note, String);
         impl Kept for Timed {
             type Owner = Note;
-            const ENDS: Ends = Ends::UNDO_UNTIL_OWNER_CHANGE;
+            // A plain notice: only a kind with no action ends by time.
+            const ENDS: Ends = Ends::NOTICE_UNTIL_OWNER_CHANGE;
             const LIFE: Option<Duration> = Some(Duration::from_secs(30));
             fn owner(&self) -> Note {
                 self.0.clone()
@@ -1768,7 +1855,6 @@ mod tests {
                 "{}.",
                 shown.value().1.trim_end_matches('.')
             ))
-            .undo(UndoStep::verb(Verb::Add).pressed_as(1_u8))
             .into()
         }
         let ctx = StateContext::new();

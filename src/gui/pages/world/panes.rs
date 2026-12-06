@@ -884,6 +884,7 @@ pub(super) fn edit_form(
     item: &Item,
     index: &ContentIndex,
     campaign: &Campaign,
+    window: &mut gpui::Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = theme::colors();
@@ -939,18 +940,13 @@ pub(super) fn edit_form(
         |cx: &mut Context<SplatRoot>, key: &'static str, label: &str, blocked: Option<String>| {
             // The form's value only: Save changes writes it (`ValueAct::Draft`).
             let act = crate::world::model::ValueAct::Draft;
-            kit::Button::quiet(
-                host.id(gpui::ElementId::Name(
-                    format!("world-draft-change-{key}").into(),
-                )),
-                act.word(),
-            )
-            .density(theme::Density::Read)
-            .name(act.name(label))
-            .blocked(blocked)
-            .on_click(kit::clicked(cx, move |root| {
-                host.reader(root).press_draft_change(key);
-            }))
+            kit::Button::quiet(super::reader::change_id(host, key, true), act.word())
+                .density(theme::Density::Read)
+                .name(act.name(label))
+                .blocked(blocked)
+                .on_click(kit::clicked(cx, move |root| {
+                    host.reader(root).press_draft_change(key);
+                }))
         };
     let picker_key = host.reader(root).picker_view().map(|view| view.key);
     let status_focus = host.jump(root).field(super::reader::Field::Status, cx);
@@ -1000,7 +996,9 @@ pub(super) fn edit_form(
             );
         }
         if picker_key == Some(key) {
-            form = form.child(super::reader::picker(root, host, item, index, true, cx));
+            form = form.child(super::reader::picker(
+                root, host, item, index, true, window, cx,
+            ));
         }
     }
     form = form.child(kit::field(

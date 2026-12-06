@@ -80,7 +80,7 @@ pub(super) fn narrow_panes(
     root: &SplatRoot,
     (id, list, add): (&'static str, &'static str, &'static str),
     count: usize,
-    (list_pane, add_pane): (kit::Pane, AnyElement),
+    (list_pane, add_pane): (AnyElement, AnyElement),
     summary: Option<Div>,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -110,12 +110,12 @@ pub(super) fn narrow_panes(
             .child(summary),
         None => div().flex().child(tabs),
     };
-    kit::v_flex()
+    kit::tabs::scope(kit::v_flex(), id)
         .size_full()
         .gap(S)
         .child(header)
         .child(div().flex_1().min_h_0().child(match pane {
-            NarrowPane::Roster => list_pane.into_any_element(),
+            NarrowPane::Roster => list_pane,
             NarrowPane::Add => add_pane,
         }))
         .into_any_element()

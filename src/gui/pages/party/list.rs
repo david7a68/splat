@@ -1,7 +1,8 @@
 //! The member list: to compare the party at a glance,
 //! each member's portrait, name, class and level, conditions, the compare columns (passive
 //! Perception and Insight, spell DC), AC and HP with its bar.
-use crate::gui::kit::{self, Row, WithTooltip as _};
+use crate::gui::kit::RowIds as _;
+use crate::gui::kit::{self, Row};
 use crate::gui::theme::{M, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons};
 use gpui::{
@@ -13,13 +14,16 @@ const AC_WIDTH: Pixels = px(34.0);
 const HP_WIDTH: Pixels = px(112.0);
 const MEMBER_ROW: Pixels = px(54.0);
 const ROW_PORTRAIT: Pixels = px(38.0);
-/// The compare columns' headings, each with its whole name on hover.
+/// The compare columns' headings, each with its whole name on hover and as its name; a row's name
+/// gives each value with its whole name, so the keyboard reaches the words (`row`).
 const COMPARE: [(&str, &str); 3] = [
     ("PER", "Passive Perception"),
     ("INS", "Passive Insight"),
     ("DC", "Spell save DC"),
 ];
-const COMPARE_WORDS: [&str; 3] = ["Per", "Ins", "DC"];
+/// The compare values' words on a row's own line, where the list is too narrow for the
+/// columns: whole words, so no heading or hover is needed to read them.
+const COMPARE_WORDS: [&str; 3] = ["Perception", "Insight", "DC"];
 const COMPARE_WIDTH: Pixels = px(30.0);
 /// A list narrower than this has no room for the compare columns: they take a line.
 const COMPARE_FROM: Pixels = px(480.0);
@@ -36,7 +40,7 @@ fn numbers(cells: impl IntoIterator<Item = (Pixels, AnyElement)>) -> gpui::Div {
 pub(super) fn list(
     root: &mut SplatRoot,
     width: Pixels,
-    _window: &mut Window,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
@@ -45,13 +49,35 @@ pub(super) fn list(
     let mut header_cells: Vec<(Pixels, AnyElement)> = Vec::new();
     if wide {
         for (word, whole) in COMPARE {
+            // A keyboard stop: Tab reaches it, and focus shows its whole name as hover does. The
+            // kit keeps its focus handle.
+            let id = ElementId::Name(SharedString::from(format!("party-compare-{word}")));
+            let heading = div()
+                .id(id.clone())
+                .flex()
+                .items_center()
+                .h(px(24.0))
+                .px(XS - crate::gui::theme::FOCUS_WIDTH)
+                .rounded(crate::gui::theme::RADIUS_CONTROL)
+                .border(crate::gui::theme::FOCUS_WIDTH)
+                .border_color(gpui::transparent_black())
+                .child(label(word));
+            let heading = kit::tooltip::on_focus(
+                heading,
+                (id, None),
+                kit::focus::Ring::Edge,
+                whole,
+                (
+                    format!("party-compare-{word}-words"),
+                    gpui::Anchor::TopRight,
+                ),
+                window,
+                cx,
+            );
+            let heading = kit::target(heading, format!("party-compare-{word}"));
             header_cells.push((
                 COMPARE_WIDTH,
-                div()
-                    .id(SharedString::from(format!("party-compare-{word}")))
-                    .child(label(word))
-                    .with_tooltip(whole)
-                    .into_any_element(),
+                kit::target(heading, whole).into_any_element(),
             ));
         }
     }
@@ -59,7 +85,7 @@ pub(super) fn list(
     // The header keeps a row's columns: the names and the compare columns, then HP against them
     // (`-S` takes back the row's gap, so the columns meet).
     let header = kit::h_flex()
-        .h(px(18.0))
+        .h(px(24.0))
         .px(S)
         .gap(S)
         .child(
@@ -125,7 +151,7 @@ pub(super) fn list(
         let data = RowData {
             id: member.id.to_string(),
             name: facts.name.clone(),
-            portrait: None,
+            portrait: member.portrait.clone(),
             summary: splat_party_page::classes_and_level(&facts.class, facts.level),
             compare: [
                 known(facts.perception),
@@ -165,7 +191,8 @@ pub(super) fn list(
         |at| placed.id(at).map(|id| kit::RowKey::of(&id.to_string())),
     );
     // The members as a key list (`kit::Keys`): Up and Down move, Enter opens the sheet. A
-    // member has no row command of its own, so its row opens no menu.
+    // member made by hand has Delete, by its key and its row's menu (`commands`); a linked
+    // member has no row command, so its row opens no menu.
     let keys = kit::Keys::new(
         rows.len(),
         8,
@@ -178,7 +205,7 @@ pub(super) fn list(
         },
     )
     .start_at(open)
-    .rows(move |_| index.clone(), |_, _| Vec::new());
+    .rows(move |_| index.clone(), commands);
     let row_keys = keys.clone();
     let list = keys.fill(
         "party_members_list",
@@ -203,6 +230,34 @@ pub(super) fn list(
         .child(kit::rule())
         .child(div().flex_1().min_h_0().child(list))
         .into_any_element()
+}
+
+/// What member `id` offers from its row's keys and its menu: Delete, for a member made by hand,
+/// with its Undo under the page (`ByHand::delete`). It waits while that member's form has
+/// unsaved values. A linked member's note belongs to the sync: it has none.
+fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
+    use splat_party::members::{FormOf, SAVE_OR_DISCARD};
+    let by_hand = &root.app.party.by_hand;
+    let Some(member) = uuid::Uuid::parse_str(id)
+        .ok()
+        .and_then(|id| by_hand.member(id))
+    else {
+        return Vec::new();
+    };
+    let id = member.id;
+    let unsaved = by_hand.unsaved() == Some(FormOf::Member(id));
+    vec![
+        kit::RowCommand::keyed(
+            kit::RowAction::Delete,
+            "Delete",
+            move |root: &mut SplatRoot, _, cx| {
+                root.app.party.by_hand.delete(id);
+                cx.notify();
+            },
+        )
+        .blocked(unsaved.then_some(SAVE_OR_DISCARD))
+        .destructive(),
+    ]
 }
 
 /// Open the member `id`'s sheet, as a press on its row does.
@@ -259,16 +314,22 @@ fn row(
         selected,
         unsaved,
     } = data;
-    let compared = COMPARE_WORDS
-        .iter()
-        .zip(&compare)
-        .filter(|(word, value)| **word != "DC" || value.as_str() != "—")
-        .map(|(word, value)| format!("{word} {value}"))
-        .collect::<Vec<_>>()
-        .join(" · ");
+    // The values a member has: a spell DC only for a caster. The narrow line uses the short words;
+    // the row's name the whole ones.
+    let values = |words: &dyn Fn(usize) -> &'static str| {
+        compare
+            .iter()
+            .enumerate()
+            .filter(|(at, value)| *at != 2 || value.as_str() != "—")
+            .map(|(at, value)| format!("{} {value}", words(at)))
+            .collect::<Vec<_>>()
+            .join(" · ")
+    };
+    let compared = values(&|at| COMPARE_WORDS[at]);
+    let compared_whole = values(&|at| COMPARE[at].1);
     let known = |n: Option<i64>| n.map_or_else(|| "?".to_owned(), |n| n.to_string());
     let name = format!(
-        "{member_name}{}{} · {summary} · {compared} · HP {} · AC {}{}",
+        "{member_name}{}{} · {summary} · {compared_whole} · HP {} · AC {}{}",
         if guest { " · Guest" } else { "" },
         if local_edits { " · Local edits" } else { "" },
         splat_party::combat_sync::fraction(known(hp), known(max_hp)),
@@ -369,7 +430,7 @@ fn row(
         } else {
             MEMBER_ROW + px(16.0)
         })
-        .listed()
+        .listed(keys.listed())
         .selected(selected)
         .unsaved(unsaved)
         .on_click({

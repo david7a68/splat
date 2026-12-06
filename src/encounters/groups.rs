@@ -1442,9 +1442,9 @@ impl RemovedNote {
         }
         use splat_campaign::file_batch::{Refusal, Written, remove_seen};
         let (bytes, unsynced) = match remove_seen(&path, &shown.print) {
-            Written::Done(bytes) => (bytes, None),
-            Written::Unsynced(bytes, error) => (
-                bytes,
+            Written::Done(removed) => (removed.into_undo(), None),
+            Written::Unsynced(removed, error) => (
+                removed.into_undo(),
                 Some(splat_campaign::file_batch::unsynced_words(&path, &error)),
             ),
             Written::Refused(Refusal::Changed | Refusal::Exists) => {
@@ -1474,7 +1474,7 @@ impl RemovedNote {
     pub(super) fn restore(&self) -> Result<(), String> {
         // The one write path: a first creation, refused where a file has the path now.
         use splat_campaign::file_batch::{Written, write};
-        match write(&self.path, None, Some(&self.bytes)) {
+        match write(&self.path, None, &self.bytes) {
             Written::Done(()) | Written::Unsynced((), _) => Ok(()),
             outcome => Err(outcome.words(&self.path).unwrap_or_default()),
         }
@@ -2676,11 +2676,13 @@ mod tests {
                 crate::encounter_run::Standing::Unfinished,
             )
         };
-        encounters
-            .snapshot
-            .as_mut()
-            .unwrap()
-            .take_run_list(Ok(vec![run.clone()]), false);
+        encounters.snapshot.as_mut().unwrap().take_run_list(
+            Ok(crate::encounter_run::RunFolder {
+                runs: vec![run.clone()],
+                unread: Vec::new(),
+            }),
+            false,
+        );
         encounters.note_run_facts();
         let kept = encounters.plan_kept();
         assert!(
@@ -2715,7 +2717,13 @@ mod tests {
         }
         runs.reverse();
         let count = runs.len();
-        snapshot.take_run_list(Ok(runs), false);
+        snapshot.take_run_list(
+            Ok(crate::encounter_run::RunFolder {
+                runs,
+                unread: Vec::new(),
+            }),
+            false,
+        );
         encounters.note_run_facts();
         let before = super::super::rows_walked();
         let kept = encounters.plan_kept();

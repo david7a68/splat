@@ -5,8 +5,47 @@
 use super::{Entry, Reference};
 use uuid::Uuid;
 
-/// A link's words as every reader reads them: the part before `|` (the shown words), split at
-/// the first `#` into the note's name and the heading part, each trimmed.
+/// A link's inside (the words between `[[` and `]]`) as its target and its shown words: split at
+/// the first `|`. In a Markdown table the bar is written `\|` (`escaped`), so the target's last
+/// `\` is the escape, not a letter of it. The one split of every reader and writer of links.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Inside<'a> {
+    pub target: &'a str,
+    pub label: Option<&'a str>,
+    pub escaped: bool,
+}
+
+impl<'a> Inside<'a> {
+    pub fn of(inside: &'a str) -> Self {
+        match inside.split_once('|') {
+            Some((target, label)) => match target.strip_suffix('\\') {
+                Some(target) => Self {
+                    target,
+                    label: Some(label),
+                    escaped: true,
+                },
+                None => Self {
+                    target,
+                    label: Some(label),
+                    escaped: false,
+                },
+            },
+            None => Self {
+                target: inside,
+                label: None,
+                escaped: false,
+            },
+        }
+    }
+
+    /// The bar between the target and the shown words, as this link writes it.
+    pub fn bar(&self) -> &'static str {
+        if self.escaped { "\\|" } else { "|" }
+    }
+}
+
+/// A link's words as every reader reads them: the target (`Inside`), split at the first `#`
+/// into the note's name and the heading part, each trimmed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LinkText<'a> {
     pub name: &'a str,
@@ -15,7 +54,7 @@ pub struct LinkText<'a> {
 
 impl<'a> LinkText<'a> {
     pub fn of(target: &'a str) -> Self {
-        let target = target.split('|').next().unwrap_or(target);
+        let target = Inside::of(target).target;
         match target.split_once('#') {
             Some((name, heading)) => Self {
                 name: name.trim(),
@@ -25,6 +64,15 @@ impl<'a> LinkText<'a> {
                 name: target.trim(),
                 heading: None,
             },
+        }
+    }
+
+    /// The whole target (`Inside`) as one note's name, `#` and all (`Room #3`): what the
+    /// resolve step tries first (`leads_to`).
+    pub fn whole(target: &'a str) -> Self {
+        Self {
+            name: Inside::of(target).target.trim(),
+            heading: None,
         }
     }
 
@@ -40,11 +88,29 @@ impl<'a> LinkText<'a> {
         )
     }
 
-    /// The name, file name or path the link compares with [`names_of`]: in lower case, without
-    /// `.md`. None for a link to a heading of its own note.
-    pub fn lower(&self) -> Option<String> {
-        (!self.name.is_empty()).then(|| self.name.trim_end_matches(".md").to_lowercase())
+    /// The Timeline event this link names (`[[Timeline#^<id>|…]]`, the form `timeline::reference`
+    /// writes), else `None`. Such a link names no note, even when a note is named `Timeline`: the
+    /// resolver opens the event, and the use index and the rename writers leave it alone.
+    pub fn event(&self) -> Option<&'a str> {
+        if !self.name.eq_ignore_ascii_case("timeline") {
+            return None;
+        }
+        self.heading?.strip_prefix('^').filter(|id| !id.is_empty())
     }
+
+    /// The name, file name or path the link compares with [`names_of`]: folded ([`fold`]),
+    /// without `.md`. None for a link to a heading of its own note.
+    pub fn lower(&self) -> Option<String> {
+        (!self.name.is_empty()).then(|| fold(self.name.trim_end_matches(".md")))
+    }
+}
+
+/// The one case fold for names that a link or a requirement compares: Unicode lower case, so
+/// `[[Élan]]` finds the alias `élan`. Link words, an entry's names, file names, paths and
+/// aliases ([`names_of`]) and a load's requirement index (`formats::Readable`) all fold
+/// through it.
+pub fn fold(words: &str) -> String {
+    words.to_lowercase()
 }
 
 /// A relative Markdown link's destination (`[Gate](Places/Gate%20House.md#Door)`,
@@ -93,6 +159,16 @@ impl RelativePath {
             path: path.to_owned(),
             section: heading.map_or_else(String::new, |heading| format!("#{heading}")),
         })
+    }
+
+    /// The Timeline event this link names (`[Rest](Timeline.md#^<id>)`), by the rule of a
+    /// `[[link]]` (`LinkText::event`), else `None`.
+    pub fn event(&self) -> Option<&str> {
+        LinkText {
+            name: self.path.trim(),
+            heading: self.section.strip_prefix('#').map(str::trim),
+        }
+        .event()
     }
 
     /// It starts with `./` or `../`: it names only the place it gives from its note's folder.
@@ -144,17 +220,16 @@ pub fn percent_decoded(text: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-/// Every name a link can open `entry` by, in lower case: its name, file name, path (without
+/// Every name a link can open `entry` by, folded ([`fold`]): its name, file name, path (without
 /// `.md`) and aliases.
 pub fn names_of(entry: &Entry) -> Vec<String> {
-    let path = entry.path.trim_end_matches(".md").to_lowercase();
+    let path = fold(entry.path.trim_end_matches(".md"));
     let stem = path.rsplit('/').next().unwrap_or(&path).to_owned();
-    let mut names = vec![entry.name.trim().to_lowercase(), stem, path];
+    let mut names = vec![fold(entry.name.trim()), stem, path];
     names.extend(
         super::formats::aliases(entry)
             .iter()
-            // Aliases compare without regard to ASCII case only, as Lookup always did.
-            .map(|alias| alias.trim().to_ascii_lowercase()),
+            .map(|alias| fold(alias.trim())),
     );
     names.sort_unstable();
     names.dedup();
@@ -192,6 +267,24 @@ pub enum Leads<At> {
     /// A name that more than one note has: the reader asks which.
     Many(Vec<At>),
     Missing,
+}
+
+/// Where a link's words (`target`, the part before `|` at most) lead in `index`, and the link as
+/// read: first the whole words as one note's name (a `#` can be part of a name: `[[Room #3]]`
+/// opens the note `Room #3`); only when no note has that name, the words split at the first `#`
+/// into the note and its heading ([`LinkText::of`]). The one resolve step of every reader.
+pub fn leads_to<'a, I: LinkIndex>(index: &I, target: &'a str) -> (Leads<I::At>, LinkText<'a>) {
+    let link = LinkText::of(target);
+    if link.heading.is_some() {
+        let whole = LinkText::whole(target);
+        if whole
+            .lower()
+            .is_some_and(|lower| !index.named(&lower).is_empty())
+        {
+            return (leads(index, &whole), whole);
+        }
+    }
+    (leads(index, &link), link)
 }
 
 /// Where `link` leads in `index`: an id; else a key as written; else a name, file name, path or

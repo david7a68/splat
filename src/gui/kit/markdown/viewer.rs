@@ -89,7 +89,7 @@ pub(super) fn viewer(
     let c = colors();
     let viewport = window.viewport_size();
     // A layer above the page: the root's Escape and Ctrl+S see it as they see a dialog.
-    super::super::dialog::open_layer(cx, close.clone());
+    super::super::dialog::open_layer(window, cx, close.clone());
     // A modal layer: Close takes the keyboard when it opens, and Tab and Shift+Tab stay inside
     // it (gpui-component's focus trap, which the window root's Tab honours), so no control
     // under it takes a key (as `kit::Dialog`).

@@ -593,7 +593,7 @@ fn detail_line(run: &Run, p: &Participant) -> Vec<(String, gpui::Hsla)> {
     let c = colors();
     let display = |value: Option<i64>| value.map_or_else(|| "—".to_owned(), |n| n.to_string());
     let mut parts = Vec::new();
-    if let Some(line) = run.roster_fault_line(&p.key) {
+    if let Some(line) = run.roster_fault_line(p.row_key()) {
         parts.push((format!("Line {line} not read"), c.result.error));
     }
     if !p.present {

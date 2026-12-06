@@ -88,10 +88,10 @@ pub use empty::empty_state;
 pub use field::{EditorHandle, TextEditor, TextField, field, help};
 pub use find::{FindBar, FindHandle};
 pub use fold::FoldHeading;
-pub use key_list::{KeptIndex, KeyList, Keys, ROW_KEYS, RowAction, RowCommand, RowIndex};
+pub use key_list::{KeptIndex, KeyList, Keys, ROW_KEYS, RowAction, RowCommand, RowIds, RowIndex};
 pub use key_table::{Chord, Held, KeyRow};
 pub use link::{Link, link};
-pub use list::{Row, selected_look, selected_mark, two_line_row, unsaved_mark};
+pub use list::{Listed, Row, selected_look, selected_mark, two_line_row, unsaved_mark};
 pub use list_input::{
     ListCommand, ListCursor, ListEffect, clear_search, handle_list_key, search_line,
 };
@@ -100,12 +100,12 @@ pub use markdown::{Markdown, markdown};
 pub use menu::{Dropdown, LayerMenu, MenuButton, MenuItem, Popover, StatusMenu, raised};
 pub use nav::{NavItem, NavToggle};
 pub use note_editor::{
-    EditAnswer, LinkSource, Made, NewNote, NoteEditor, NoteHandle, NoteKey, NoteLink, NoteLinks,
-    NoteRead,
+    Attached, EditAnswer, LinkSource, Made, MadeFile, MadeKind, NewImage, NewNote, NoteEditor,
+    NoteHandle, NoteKey, NoteLink, NoteLinks, NoteRead,
 };
 pub use outcome::{Message, Tone};
 pub use panes::{Columns, Pane};
-pub use picker::{Pick, Picker, PickerRow, PickerSource};
+pub use picker::{Answer, Pick, Picker, PickerRow, PickerSource};
 pub use portrait::portrait;
 pub use quiet_section::QuietSection;
 pub use roll_link::RollNumber;
@@ -242,6 +242,33 @@ pub(crate) fn covered<E: ParentElement>(element: E) -> E {
     let mut element = element;
     element.extend(std::iter::once(probe::cover().into_any_element()));
     element
+}
+
+/// A window closed: what each part kept for it (layers, rows of tabs, panes, targets, Undo keys,
+/// focus) goes. The one place for it: GPUI runs it for every close (`gui::init`).
+pub fn window_closed(id: gpui::WindowId, cx: &mut gpui::App) {
+    layer::forget(id, cx);
+    tabs::forget(id, cx);
+    pane_step::forget(id, cx);
+    find::forget(id, cx);
+    undo_key::forget(id, cx);
+    focus::forget(id, cx);
+}
+
+/// The parts that still keep something for the window `id`: for tests.
+#[cfg(test)]
+pub(crate) fn kept_for(id: gpui::WindowId, cx: &gpui::App) -> Vec<&'static str> {
+    [
+        ("layer", layer::keeps(id, cx)),
+        ("tabs", tabs::keeps(id, cx)),
+        ("pane_step", pane_step::keeps(id, cx)),
+        ("find", find::keeps(id, cx)),
+        ("undo_key", undo_key::keeps(id, cx)),
+        ("focus", focus::keeps(id, cx)),
+    ]
+    .into_iter()
+    .filter_map(|(part, keeps)| keeps.then_some(part))
+    .collect()
 }
 
 /// The harness's record of named targets and where they were last laid out.

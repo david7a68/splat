@@ -1,12 +1,18 @@
-//! The campaign's notes as every note editor's link picker reads them (`kit::LinkSource`). Each
-//! host of `kit::NoteEditor` gives `note_links(root, cx)`: one source, so the session note, World
-//! and Lookup's notes and a DM screen tile find, link and make notes the same way.
+//! The campaign's notes and Timeline events as every note editor's link picker reads them
+//! (`kit::LinkSource`). Each host of `kit::NoteEditor` gives `note_links(root, cx)`: one source,
+//! so the session note, World and Lookup's notes and a DM screen tile find, link and make notes
+//! the same way.
 //!
-//! Rows come from the content index's search (`ContentIndex::search_best`: the best few and a
-//! count); a row is a FILE (`kit::NoteKey`); a link is written by `written_link`, which reads it
-//! back as the Reader does and says when only Splat can read it.
+//! Note rows come from the content index's search (`ContentIndex::search_best`: the best few and
+//! a count), which holds the campaign's notes, sessions and every installed package's entries
+//! (the Library's); a note row is a FILE (`kit::NoteKey::File`), and its link is written by
+//! `written_link`, which reads it back as the Reader does and says when only Splat can read it.
+//! Event rows come from the Timeline's name index (`timeline::EventNames`); an event's link is
+//! `[[Timeline#^id|name]]` (`timeline::reference`), read back by the same rule
+//! (`ContentIndex::note_link` gives `Destination::Timeline`).
 use super::{SplatRoot, kit};
 use crate::lookup::{ContentIndex, card::Destination};
+use crate::timeline::EventNames;
 use crate::world::WorldType;
 use gpui::{App, Context, WeakEntity};
 use kit::{Made, NewNote, NoteKey, NoteLink};
@@ -14,18 +20,30 @@ use splat_content_ui::note_editor::LinkContext;
 use std::rc::Rc;
 use std::sync::{Arc, Weak};
 
-/// The link source for a note editor drawn in this frame. It keeps the index weakly: an editor
+/// The link source for a note editor drawn in this frame. It keeps the indexes weakly: an editor
 /// kept for a session that is not on screen holds no old index alive; the next frame that draws
-/// it gives the index then.
-pub(crate) fn note_links(root: &SplatRoot, cx: &Context<SplatRoot>) -> kit::NoteLinks {
+/// it gives the indexes then. A draw never makes the events' index: it gives the one made for
+/// the events now, if any, and an open picker asks for it (`LinkSource::prepare`).
+pub(crate) fn note_links(root: &mut SplatRoot, cx: &Context<SplatRoot>) -> kit::NoteLinks {
+    #[cfg(test)]
+    SOURCES_GIVEN.with(|given| given.set(given.get() + 1));
     Rc::new(campaign_links(root, cx))
 }
 
-fn campaign_links(root: &SplatRoot, cx: &Context<SplatRoot>) -> CampaignLinks {
+#[cfg(test)]
+thread_local! {
+    /// How many link sources this thread gave note editors (one per editor per draw).
+    pub(crate) static SOURCES_GIVEN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn campaign_links(root: &mut SplatRoot, cx: &Context<SplatRoot>) -> CampaignLinks {
     let index = root.app.lookup.index();
+    let events = root.app.timeline.event_names_made();
     CampaignLinks {
         generation: index.as_ref().map_or(0, |index| index.generation()),
         index: index.as_ref().map_or_else(Weak::new, Arc::downgrade),
+        serial: events.as_ref().map_or(0, |events| events.serial()),
+        events: events.as_ref().map_or_else(Weak::new, Arc::downgrade),
         root: cx.weak_entity(),
     }
 }
@@ -33,7 +51,90 @@ fn campaign_links(root: &SplatRoot, cx: &Context<SplatRoot>) -> CampaignLinks {
 struct CampaignLinks {
     index: Weak<ContentIndex>,
     generation: u64,
+    events: Weak<EventNames>,
+    serial: u64,
     root: WeakEntity<SplatRoot>,
+}
+
+/// A row's place in what `find` gave: a note's in the content index, or an event's in the
+/// events' index. `encode` and `decode` are the one pair that turns it into the picker's `usize`
+/// and back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Place {
+    Note(usize),
+    Event(usize),
+}
+
+impl Place {
+    fn encode(self) -> usize {
+        match self {
+            Self::Note(at) => at * 2,
+            Self::Event(at) => at * 2 + 1,
+        }
+    }
+
+    fn decode(place: usize) -> Self {
+        if place.is_multiple_of(2) {
+            Self::Note(place / 2)
+        } else {
+            Self::Event(place / 2)
+        }
+    }
+}
+
+/// How many of `best` rows go to events when both kinds found more than fit: up to half, and
+/// every row the notes leave.
+fn event_rows(notes: usize, events: usize, best: usize) -> usize {
+    events.min(best.saturating_sub(notes).max(best / 2))
+}
+
+/// The event `id`'s row: its name, and that it is on the Timeline and on which day.
+fn event_row(events: &EventNames, at: usize) -> Option<kit::PickerRow<NoteKey>> {
+    let event = events.event(at)?;
+    let place = match event.day {
+        0 => "Timeline".to_owned(),
+        day => format!("Timeline · Day {day}"),
+    };
+    // A link that only Splat follows says so before the pick (`event_link`).
+    let detail = if event.block {
+        place
+    } else {
+        format!("Splat only · {place}")
+    };
+    Some(kit::PickerRow {
+        key: NoteKey::Event {
+            id: event.id.clone().into(),
+        },
+        words: event.name.clone().into(),
+        detail: Some(kit::picker::Detail::Words(detail.into())),
+    })
+}
+
+/// The link to the event at `at`, showing `shown` (else its name), as written in `context`, when
+/// the Reader reads it back to that event (`Destination::Timeline`). A vault link when Obsidian
+/// follows it to the event's block in `Timeline.md`; a Day has no block there (`EventName::block`),
+/// so its link is Splat only.
+fn event_link(
+    index: &ContentIndex,
+    events: &EventNames,
+    at: usize,
+    shown: Option<&str>,
+    context: LinkContext,
+) -> Option<NoteLink> {
+    let event = events.event(at)?;
+    let link = match shown {
+        Some(shown) => format!("[[Timeline#^{}|{shown}]]", event.id),
+        None => event.link.clone(),
+    };
+    let (target, words) = parsed(&link)?;
+    let reads_back = shown.is_none_or(|shown| words == shown)
+        && matches!(index.note_link(&target, None), Destination::Timeline(id) if id == event.id);
+    let link = for_context(&link, context);
+    reads_back.then_some(if event.block {
+        NoteLink::Vault(link)
+    } else {
+        NoteLink::SplatOnly(link)
+    })
 }
 
 /// The planned note's link: a bare name when the name is the file's and names nothing else, else
@@ -76,24 +177,104 @@ fn plan(root: &SplatRoot, made: Made, context: LinkContext) -> Result<NewNote, S
 }
 
 /// Make the planned note by the campaign's one create path (it never writes over a file); the
-/// index reads the files again.
-fn make(root: &mut SplatRoot, new: &NewNote) -> Result<(), String> {
+/// index reads the files again. Its Undo removes that file of that campaign only while it holds
+/// the bytes made, and the index reads the files again.
+fn make(root: &mut SplatRoot, new: &NewNote) -> Result<crate::world::MadeNote, String> {
     let campaign = root
         .app
         .campaigns
         .active_campaign()
         .ok_or_else(|| "Open a campaign first.".to_owned())?;
-    match &new.made {
+    let made = match &new.made {
         Made::Note(name) => {
-            crate::world::create_entry(&campaign, name, &WorldType::from_words(""))?;
+            crate::world::create_made(&campaign, name, &WorldType::from_words(""), "")?
         }
         Made::Npc(npc) => {
-            crate::world::create_generated(&campaign, npc)?;
+            crate::world::create_made(&campaign, &npc.name, &WorldType::NPC, &npc.details())?
         }
-    }
+    };
     root.app.lookup.refresh();
     root.app.lookup.files_changed = true;
-    Ok(())
+    Ok(made)
+}
+
+/// What an attach did: an image saved (where, as the DM reads it), or a file already in the
+/// campaign, embedded as it is.
+enum Attach {
+    Saved(crate::world::attach::MadeImage, String),
+    Embed(String),
+}
+
+/// `image` for the note at `note` in the campaign at `campaign` (`LinkSource::attach`): its kind
+/// read from its first bytes, then saved under a free name where the campaign keeps a new
+/// image (`attach::folder_for`), or, for a file the scan already reads, embedded as it is.
+fn attach(
+    campaign: &std::path::Path,
+    note: &std::path::Path,
+    image: kit::NewImage,
+) -> Result<Attach, String> {
+    use crate::world::attach;
+    let (bytes, stem, extension) = match image {
+        kit::NewImage::Pasted { bytes } => {
+            let extension = attach::pasted(&bytes)?.to_owned();
+            let stem = format!("Pasted image {}", crate::hermetic::image_stamp());
+            (bytes, stem, extension)
+        }
+        kit::NewImage::File(path) => {
+            let name = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let read = |error: &std::io::Error| {
+                crate::world::file_fault::FileFault::read(&path, error).message()
+            };
+            // The dropped file the DM gave: Splat reads it and never changes it.
+            let mut head = Vec::new();
+            std::fs::File::open(&path)
+                .and_then(|file| {
+                    use std::io::Read;
+                    file.take(attach::HEAD as u64).read_to_end(&mut head)
+                })
+                .map_err(|error| read(&error))?;
+            attach::dropped(&name, &head)?;
+            // A file of the campaign's own: embedded as it is, while the scan reads it.
+            if path.starts_with(campaign) {
+                if !path
+                    .parent()
+                    .is_some_and(|folder| crate::world::scan_reaches(campaign, folder))
+                {
+                    return Err(format!(
+                        "“{name}” is in a folder Splat does not read (a hidden folder, or a link \
+                         to another folder), so it cannot show here. Move it, then drop it again."
+                    ));
+                }
+                return Ok(Attach::Embed(attach::embed_for(campaign, &path)?));
+            }
+            let bytes = std::fs::read(&path).map_err(|error| read(&error))?;
+            let stem = path
+                .file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let extension = path
+                .extension()
+                .map(|extension| extension.to_string_lossy().to_lowercase())
+                .unwrap_or_default();
+            (bytes, stem, extension)
+        }
+    };
+    let folder = attach::folder_for(campaign, note);
+    let made = attach::save(campaign, &folder, &stem, &extension, &bytes)?;
+    let words = if Some(folder.as_path()) == note.parent() {
+        "the note’s folder".to_owned()
+    } else if folder == campaign {
+        "the campaign folder".to_owned()
+    } else {
+        folder
+            .strip_prefix(campaign)
+            .map(|inside| inside.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_else(|_| folder.display().to_string())
+    };
+    Ok(Attach::Saved(made, words))
 }
 
 /// The row of the item at `at`: its file, name, and what tells it from another of the same name.
@@ -101,9 +282,10 @@ fn make(root: &mut SplatRoot, new: &NewNote) -> Result<(), String> {
 /// entry says what it is. A row whose link only Splat reads says so before the pick.
 fn note_row(index: &ContentIndex, at: usize) -> Option<kit::PickerRow<NoteKey>> {
     let item = index.items.get(at)?;
-    let splat_only = matches!(
+    // A file no link can name alone (`written_link` refuses) says so too: its pick says why.
+    let splat_only = !matches!(
         written_link(index, at, None, LinkContext::Prose),
-        NoteLink::SplatOnly(_)
+        Ok(NoteLink::Vault(_))
     );
     let detail = match (item.is_campaign_note(), splat_only) {
         (true, false) => kit::picker::Detail::Path(item.entry.path.clone().into()),
@@ -116,7 +298,7 @@ fn note_row(index: &ContentIndex, at: usize) -> Option<kit::PickerRow<NoteKey>> 
         ),
     };
     Some(kit::PickerRow {
-        key: NoteKey {
+        key: NoteKey::File {
             id: item.entry.id,
             path: item.entry.path.clone().into(),
         },
@@ -162,11 +344,6 @@ fn for_context(link: &str, context: LinkContext) -> String {
     }
 }
 
-/// The link to the item at `at`, showing `shown` (else as `ContentIndex::link_to` shows it), as
-/// written in `context`. Read back as the Reader reads it, the link names that item with those
-/// words; when its name or path cannot (two files one name can make sure of, `]]` in a file
-/// name), the link names the item's id. It is a vault link when the item is a file of the
-/// campaign named by its name or path; a book's entry or a link by id only Splat reads.
 /// Whether a link's target leads to the note at `at`, its file and no other, by the rule every
 /// link host follows (`ContentIndex::note_link`, the card's and the press's `Destination`).
 fn leads_to(index: &ContentIndex, target: &str, at: usize) -> bool {
@@ -177,12 +354,20 @@ fn leads_to(index: &ContentIndex, target: &str, at: usize) -> bool {
     )
 }
 
-fn written_link(
+/// The link to the item at `at`, showing `shown` (else as `ContentIndex::link_to` shows it), as
+/// written in `context`. Read back as the Reader reads it, the link names that item with those
+/// words; when its name or path cannot (two files one name can make sure of, `]]` in a file
+/// name), the link names the item's id. It is a vault link when the item is a file of the
+/// campaign named by its name or path; a book's entry or a link by id only Splat reads. The one
+/// writer of a link to an item, for every caller (the picker, Copy link, a drop): a link that
+/// does not read back to that file, by the Reader's own resolver, is refused with why (two files
+/// claim the id, and no name or path tells this one apart).
+pub(crate) fn written_link(
     index: &ContentIndex,
     at: usize,
     shown: Option<&str>,
     context: LinkContext,
-) -> NoteLink {
+) -> Result<NoteLink, String> {
     let item = &index.items[at];
     let note = index.entry_of(at);
     let base = index.link_to(at);
@@ -201,18 +386,32 @@ fn written_link(
         parsed(&link).is_some_and(|(found, words)| words == shown && leads_to(index, &found, note));
     let by_id = target.parse::<uuid::Uuid>().is_ok();
     match (reads_back, item.is_campaign_note() && !by_id) {
-        (true, true) => NoteLink::Vault(for_context(&link, context)),
-        (true, false) => NoteLink::SplatOnly(for_context(&link, context)),
-        (false, _) => NoteLink::SplatOnly(for_context(
-            &format!("[[{}|{shown}]]", item.entry.id),
-            context,
-        )),
+        (true, true) => Ok(NoteLink::Vault(for_context(&link, context))),
+        (true, false) => Ok(NoteLink::SplatOnly(for_context(&link, context))),
+        (false, _) => {
+            let by_id = format!("[[{}|{shown}]]", item.entry.id);
+            let reads_back = parsed(&by_id)
+                .is_some_and(|(found, words)| words == shown && leads_to(index, &found, note));
+            if reads_back {
+                Ok(NoteLink::SplatOnly(for_context(&by_id, context)))
+            } else {
+                Err(format!(
+                    "Two files claim the id of {}, and no link can name this one alone. Repair \
+                     one of them first.",
+                    item.entry.path
+                ))
+            }
+        }
     }
 }
 
 impl CampaignLinks {
     fn index(&self) -> Option<Arc<ContentIndex>> {
         self.index.upgrade()
+    }
+
+    fn events(&self) -> Option<Arc<EventNames>> {
+        self.events.upgrade()
     }
 
     fn in_root<T>(
@@ -231,8 +430,21 @@ impl CampaignLinks {
 }
 
 impl kit::LinkSource for CampaignLinks {
+    fn prepared(&self) -> bool {
+        self.events.strong_count() > 0
+    }
+
+    fn prepare(&self, cx: &mut App) {
+        let _ = self.root.update(cx, |root, cx| {
+            if root.app.timeline.event_names_made().is_none() {
+                root.app.timeline.event_names();
+                cx.notify();
+            }
+        });
+    }
+
     fn revision(&self) -> u64 {
-        self.generation
+        self.generation.rotate_left(32) ^ self.serial
     }
 
     fn loading(&self) -> bool {
@@ -240,30 +452,152 @@ impl kit::LinkSource for CampaignLinks {
     }
 
     fn find(&self, words: &str, best: usize) -> (Vec<usize>, usize) {
-        self.index()
-            .map_or_else(Default::default, |index| index.search_best(words, best))
+        let Some(index) = self.index() else {
+            return Default::default();
+        };
+        let (notes, all_notes) = index.search_best(words, best);
+        let (events, all_events) = self
+            .events()
+            .map_or_else(Default::default, |events| events.find(words, best));
+        let shown_events = event_rows(notes.len(), events.len(), best);
+        let shown_notes = notes.len().min(best - shown_events);
+        let found = (notes.into_iter().take(shown_notes).map(Place::Note))
+            .chain(events.into_iter().take(shown_events).map(Place::Event))
+            .map(Place::encode)
+            .collect();
+        (found, all_notes + all_events)
     }
 
     fn row(&self, at: usize) -> Option<kit::PickerRow<NoteKey>> {
-        note_row(&*self.index()?, at)
+        match Place::decode(at) {
+            Place::Note(at) => note_row(&*self.index()?, at),
+            Place::Event(at) => event_row(&*self.events()?, at),
+        }
     }
 
     fn place(&self, key: &NoteKey) -> Option<usize> {
-        self.index()?.at_file(key.id, &key.path)
+        let place = match key {
+            NoteKey::File { id, path } => Place::Note(self.index()?.at_file(*id, path)?),
+            NoteKey::Event { id } => Place::Event(self.events()?.place(id)?),
+        };
+        Some(place.encode())
     }
 
-    fn link(&self, key: &NoteKey, shown: Option<&str>, context: LinkContext) -> Option<NoteLink> {
-        let index = self.index()?;
-        let at = index.at_file(key.id, &key.path)?;
-        Some(written_link(&index, at, shown, context))
+    fn link(
+        &self,
+        key: &NoteKey,
+        shown: Option<&str>,
+        context: LinkContext,
+    ) -> Result<NoteLink, String> {
+        let gone = || "That note is gone from the campaign.".to_owned();
+        let index = self.index().ok_or_else(gone)?;
+        match key {
+            NoteKey::File { id, path } => {
+                let at = index.at_file(*id, path).ok_or_else(gone)?;
+                written_link(&index, at, shown, context)
+            }
+            NoteKey::Event { id } => self
+                .events()
+                .and_then(|events| event_link(&index, &events, events.place(id)?, shown, context))
+                .ok_or_else(gone),
+        }
+    }
+
+    fn entry_link(
+        &self,
+        entry: &crate::lookup::EntryFile,
+        shown: Option<&str>,
+        context: LinkContext,
+    ) -> Result<NoteLink, String> {
+        let index = self
+            .index()
+            .ok_or_else(|| "The campaign’s notes are still loading.".to_owned())?;
+        let at = index.at_entry_file(entry)?;
+        written_link(&index, at, shown, context)
     }
 
     fn plan(&self, made: Made, context: LinkContext, cx: &mut App) -> Result<NewNote, String> {
         self.in_root(cx, |root| plan(root, made, context))
     }
 
-    fn make(&self, new: &NewNote, cx: &mut App) -> Result<(), String> {
-        self.in_root(cx, |root| make(root, new))
+    fn make(&self, new: &NewNote, cx: &mut App) -> Result<kit::MadeFile, String> {
+        let (made, campaign) = self.in_root(cx, |root| {
+            let made = make(root, new)?;
+            let campaign = root.app.campaigns.active_campaign().map(|c| c.path.clone());
+            Ok((made, campaign))
+        })?;
+        let Some(campaign) = campaign else {
+            return Err("Open a campaign first.".to_owned());
+        };
+        let root = self.root.clone();
+        let (checked, checked_in) = (made.clone(), campaign.clone());
+        Ok(kit::MadeFile {
+            name: made.name.clone(),
+            kind: kit::MadeKind::Note,
+            check: Rc::new(move |_| crate::world::made_unchanged(&checked_in, &checked)),
+            unmake: Rc::new(move |cx| {
+                crate::world::unmake(&campaign, &made)?;
+                // The index reads the files again (the window may be gone: the file is).
+                let _ = root.update(cx, |root, cx| {
+                    root.app.lookup.refresh();
+                    root.app.lookup.files_changed = true;
+                    cx.notify();
+                });
+                Ok(())
+            }),
+        })
+    }
+
+    fn attach(
+        &self,
+        note: &std::path::Path,
+        image: kit::NewImage,
+        cx: &mut App,
+    ) -> Result<kit::Attached, String> {
+        let (campaign, id) = self.in_root(cx, |root| {
+            root.app
+                .campaigns
+                .active_campaign()
+                .map(|campaign| (campaign.path.clone(), campaign.id))
+                .ok_or_else(|| "Open a campaign first.".to_owned())
+        })?;
+        // A World note's path is its path in the campaign; a session note's may be a whole path
+        // (a sessions folder outside the campaign): joining keeps a whole path as it is.
+        let note = campaign.join(note);
+        let (made, folder) = match attach(&campaign, &note, image)? {
+            Attach::Embed(embed) => return Ok(kit::Attached { embed, made: None }),
+            Attach::Saved(made, folder) => (made, folder),
+        };
+        // The index takes the one image in (`ContentIndex::follow_image`), so the embed finds it
+        // at once; its Undo takes it out the same way.
+        let inside = made
+            .path
+            .strip_prefix(&campaign)
+            .map(|inside| inside.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_default();
+        let followed = crate::lookup::Changed::note(id, &inside);
+        let _ = self.in_root(cx, |root| {
+            root.app.lookup.files_written(followed.clone());
+            Ok(())
+        });
+        let root = self.root.clone();
+        let checked = made.clone();
+        Ok(kit::Attached {
+            embed: made.embed.clone(),
+            made: Some(kit::MadeFile {
+                name: made.name.clone(),
+                kind: kit::MadeKind::Image { folder },
+                check: Rc::new(move |_| crate::world::attach::unchanged(&checked)),
+                unmake: Rc::new(move |cx| {
+                    crate::world::attach::unmake(&made)?;
+                    let _ = root.update(cx, |root, cx| {
+                        root.app.lookup.files_written(followed.clone());
+                        cx.notify();
+                    });
+                    Ok(())
+                }),
+            }),
+        })
     }
 
     fn roll_npc(&self) -> Result<splat_content_ui::npc_generator::Generated, String> {
@@ -331,7 +665,10 @@ impl kit::PickerSource<SplatRoot> for Notes {
     }
 
     fn position(&self, root: &SplatRoot, found: &Vec<usize>, key: &NoteKey) -> Option<usize> {
-        let at = root.app.lookup.index()?.at_file(key.id, &key.path)?;
+        let NoteKey::File { id, path } = key else {
+            return None;
+        };
+        let at = root.app.lookup.index()?.at_file(*id, path)?;
         found.iter().position(|&other| other == at)
     }
 }
@@ -345,13 +682,17 @@ pub(crate) fn picked(root: &mut SplatRoot, pick: kit::Pick<NoteKey>) -> Result<S
             .lookup
             .index()
             .and_then(|index| {
-                let at = index.at_file(key.id, &key.path)?;
+                let NoteKey::File { id, path } = &key else {
+                    return None;
+                };
+                let at = index.at_file(*id, path)?;
                 Some(written_link(&index, at, None, LinkContext::Prose))
             })
-            .map(|link| link.text().to_owned())
-            .ok_or_else(|| "That note is gone from the campaign.".to_owned()),
+            .unwrap_or_else(|| Err("That note is gone from the campaign.".to_owned()))
+            .map(|link| link.text().to_owned()),
         kit::Pick::Create(name) => {
             let new = plan(root, Made::Note(name), LinkContext::Prose)?;
+            // The Scene field's Create has no Undo of its own yet.
             make(root, &new)?;
             Ok(new.link)
         }
@@ -422,7 +763,7 @@ mod tests {
                 let written = written_link(&index, at, None, LinkContext::Prose);
                 let row = note_row(&index, at).expect("a row");
                 let says = matches!(&row.detail, Some(kit::picker::Detail::Words(words)) if words.starts_with("Splat only"));
-                match &written {
+                match &written.expect("a link") {
                     NoteLink::Vault(link) => {
                         let (target, _) = parsed(link).expect("one wiki link");
                         assert!(
@@ -453,12 +794,12 @@ mod tests {
             };
             assert_eq!(
                 written_link(&index, at("Places/Bran.md"), Some("a [b] c"), LinkContext::Prose),
-                NoteLink::Vault("[[Places/Bran|a [b] c]]".to_owned()),
+                Ok(NoteLink::Vault("[[Places/Bran|a [b] c]]".to_owned())),
                 "the words shown stay as given"
             );
             assert_eq!(
                 written_link(&index, at("Places/Bran.md"), None, LinkContext::Table),
-                NoteLink::Vault("[[Places/Bran\\|Bran]]".to_owned()),
+                Ok(NoteLink::Vault("[[Places/Bran\\|Bran]]".to_owned())),
                 "a table writes \\|"
             );
         });
@@ -473,6 +814,163 @@ mod tests {
         assert!(
             links.loading() && links.index().is_none(),
             "the old index is freed while the source lives"
+        );
+        // A file of the campaign by its name, in any folder.
+        let found = |name: &str| {
+            let mut folders = vec![dir.clone()];
+            while let Some(folder) = folders.pop() {
+                for entry in std::fs::read_dir(&folder).unwrap().flatten() {
+                    let path = entry.path();
+                    if path.is_dir() {
+                        folders.push(path);
+                    } else if path.file_name().is_some_and(|file| file == name) {
+                        return Some(path);
+                    }
+                }
+            }
+            None
+        };
+        // A Timeline event is a row by its name, after the notes; its link is the Timeline's
+        // own form, which the Reader reads back to that event (`Destination::Timeline`), in
+        // prose and in a table. A Day is a heading in the Timeline file, with no block for
+        // Obsidian to follow: its row and link are Splat only.
+        shell.update(|root, _, _| {
+            use crate::timeline::{Event, Kind};
+            let mut day = Event::new("t-eve".into(), Kind::Day, None);
+            day.title = "Storm eve".into();
+            let mut storm = Event::new("t-storm".into(), Kind::Event, None);
+            storm.title = "Storm over the [ford]|marsh".into();
+            root.app.timeline.events_mut().extend([day, storm]);
+            root.app.timeline.touch();
+            root.app.timeline.save();
+        });
+        // A draw makes no events' index; the open picker asks for it.
+        let links = shell.update(|root, _, cx| campaign_links(root, cx));
+        assert!(!links.prepared(), "a draw made no events' index");
+        let links = Rc::new(links);
+        let asks = links.clone();
+        outside(&mut shell, move |cx| asks.prepare(cx));
+        let links = shell.update(|root, _, cx| campaign_links(root, cx));
+        assert!(links.prepared(), "the picker's ask made it");
+        let saved = shell.read(|root| {
+            let book = &root.app.timeline;
+            assert!(
+                book.error.is_none(),
+                "the Timeline was saved: {:?}",
+                book.error
+            );
+            std::fs::read_to_string(book.path().expect("the Timeline file's path"))
+                .expect("the Timeline file")
+        });
+        let event_row = |links: &CampaignLinks, id: &str| {
+            let (found, all) = links.find("storm", kit::note_editor::BEST);
+            assert!(all >= 2, "the events are found");
+            found
+                .iter()
+                .find_map(|&at| {
+                    links
+                        .row(at)
+                        .filter(|row| row.key == NoteKey::Event { id: id.into() })
+                })
+                .unwrap_or_else(|| panic!("{id} is a row"))
+        };
+        let eve = event_row(&links, "t-eve");
+        assert!(
+            !saved.contains("^t-eve")
+                && matches!(&eve.detail, Some(kit::picker::Detail::Words(words)) if words.starts_with("Splat only"))
+                && matches!(
+                    links.link(&eve.key, None, LinkContext::Prose),
+                    Ok(NoteLink::SplatOnly(_))
+                ),
+            "a Day has no block in the Timeline file, so its row and link are Splat only"
+        );
+        let row = event_row(&links, "t-storm");
+        assert!(
+            saved.contains("^t-storm"),
+            "the event's block is in the file"
+        );
+        assert_eq!(&*row.words, "Storm over the [ford]|marsh");
+        assert_eq!(
+            links
+                .place(&row.key)
+                .and_then(|at| links.row(at))
+                .map(|again| again.key),
+            Some(row.key.clone()),
+            "a pick finds the event again"
+        );
+        let index = shell.read(|root| root.app.lookup.index().expect("the index"));
+        for (shown, context) in [
+            (None, LinkContext::Prose),
+            (Some("the storm"), LinkContext::Prose),
+            (Some("the storm"), LinkContext::Table),
+        ] {
+            let Ok(NoteLink::Vault(link)) = links.link(&row.key, shown, context) else {
+                panic!("an event's link is a vault link");
+            };
+            // The bytes as written, `\|` and all, through each reader's one split.
+            let inside = splat::content::links::Inside::of(&link[2..link.len() - 2]);
+            assert!(
+                matches!(index.note_link(inside.target, None), Destination::Timeline(id) if id == "t-storm"),
+                "{link} reads back to the event"
+            );
+            assert_eq!(
+                crate::timeline::referenced_ids(&link),
+                ["t-storm"],
+                "{link}: the session's reference scan reads the event's one id"
+            );
+            assert_eq!(
+                inside.label,
+                Some(shown.unwrap_or("Storm over the fordmarsh")),
+                "{link}"
+            );
+            assert_eq!(context == LinkContext::Table, inside.escaped, "{link}");
+        }
+        // The events' index is the book's: a change of the events makes a new one, and the
+        // source holds the old one weakly.
+        shell.update(|root, _, _| {
+            root.app.timeline.events_mut().pop();
+            let _ = root.app.timeline.event_names();
+        });
+        assert!(links.events().is_none(), "the old events' index is freed");
+        // Create's Undo, on the campaign's files: the made note goes while it holds the bytes
+        // Splat wrote; one changed since stays as it is, and the reason says so.
+        // The editor calls the source outside the root's own update, as here.
+        fn outside<R: 'static>(shell: &mut Shell, act: impl FnOnce(&mut App) -> R + 'static) -> R {
+            let out = Rc::new(std::cell::RefCell::new(None));
+            let put = out.clone();
+            shell.update(move |_, window, cx| {
+                window.defer(cx, move |_, cx| *put.borrow_mut() = Some(act(cx)));
+            });
+            out.take().expect("the act ran")
+        }
+        let links = Rc::new(shell.update(|root, _, cx| campaign_links(root, cx)));
+        let make = |shell: &mut Shell, name: &str| {
+            let (links, name) = (links.clone(), name.to_owned());
+            outside(shell, move |cx| {
+                let new = links.plan(Made::Note(name), LinkContext::Prose, cx)?;
+                links.make(&new, cx)
+            })
+            .expect("the note is made")
+        };
+        let mere = make(&mut shell, "Quiet Mere");
+        assert!(found("Quiet Mere.md").is_some(), "Create made the file");
+        assert_eq!(outside(&mut shell, move |cx| (mere.unmake)(cx)), Ok(()));
+        assert!(found("Quiet Mere.md").is_none(), "its Undo removed it");
+        let pool = make(&mut shell, "Still Pool");
+        let file = found("Still Pool.md").expect("Create made the file");
+        let changed = format!("{}More words.\n", std::fs::read_to_string(&file).unwrap());
+        std::fs::write(&file, &changed).unwrap();
+        let refused = outside(&mut shell, move |cx| (pool.unmake)(cx));
+        assert!(
+            refused
+                .as_ref()
+                .is_err_and(|reason| reason.contains("“Still Pool” changed or moved")),
+            "a file changed since its make refuses its Undo: {refused:?}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            changed,
+            "the changed file stays as it is"
         );
     }
 }

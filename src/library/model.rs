@@ -224,6 +224,9 @@ pub struct EntryRow {
     pub subtitle: String,
     pub hover: String,
     pub selected: bool,
+    /// The note's entry as a row hands it on (its folder, file and id), when it has one: what a
+    /// drag of the row carries and what its Copy link names.
+    pub entry: Option<crate::lookup::EntryFile>,
 }
 
 /// The open note, and who opened it.
@@ -847,7 +850,7 @@ impl Library {
                 words: query.clone(),
                 filter,
             };
-            self.matches = Some((kept, found));
+            self.matches = Some((kept, Arc::new(found)));
         }
         let mut groups = Vec::new();
         for &(group, sections) in Section::GROUPS {
@@ -1016,6 +1019,23 @@ impl Library {
         })
     }
 
+    /// The list's rows by their notes, as the entry list's keys read them (`ListRows`): one
+    /// clone of the matches' handle.
+    pub fn list_rows(&self) -> Option<ListRows> {
+        Some(ListRows {
+            found: Arc::clone(&self.matches.as_ref()?.1),
+            layout: self.loaded.as_ref()?.note_at(0).layout(),
+        })
+    }
+
+    /// The note and entry of a list row's id (`ListRows::id`), while its layout lasts.
+    pub fn listed_note(&self, id: &str) -> Option<(NoteAt, Option<crate::lookup::EntryFile>)> {
+        let loaded = self.loaded.as_ref()?;
+        let at = ListRows::note_of(id, loaded.note_at(0).layout())?;
+        let note = loaded.notes.get(at)?;
+        Some((loaded.note_at(at), entry_file(note)))
+    }
+
     /// Row `row` of the list's matches.
     pub fn entry_row(
         &self,
@@ -1033,6 +1053,7 @@ impl Library {
             hover: format!("{}\n{}\n{}", note.name(), subtitle, note.path),
             subtitle,
             selected: self.selected() == Some(i),
+            entry: entry_file(note),
         })
     }
 
@@ -1538,32 +1559,33 @@ impl Library {
         )]
         write_note(root, path, Some(after), before)?;
         // The one conditional write: the copy goes only while it holds the text it was given.
-        use splat_campaign::file_batch::{Refusal, Written, write};
-        let unsynced = match write(&copied, Some(copied_text.as_bytes()), None) {
-            Written::Done(()) => None,
-            // The copy is gone: the Undo is done, and the fault shows after it.
-            outcome @ Written::Unsynced(..) => outcome.words(&copied),
-            outcome => {
-                let mut words = match outcome {
-                    Written::Refused(Refusal::Changed | Refusal::Exists) => {
-                        "The copy changed on disk. Keep it, and change the link in Markdown."
-                            .to_owned()
+        use splat_campaign::file_batch::{OwnFile, Refusal, Written, remove_read};
+        let unsynced =
+            match remove_read(&copied, copied_text.as_bytes()).forget_own(OwnFile::Undone) {
+                Written::Done(()) => None,
+                // The copy is gone: the Undo is done, and the fault shows after it.
+                outcome @ Written::Unsynced(..) => outcome.words(&copied),
+                outcome => {
+                    let mut words = match outcome {
+                        Written::Refused(Refusal::Changed | Refusal::Exists) => {
+                            "The copy changed on disk. Keep it, and change the link in Markdown."
+                                .to_owned()
+                        }
+                        outcome => outcome.words(&copied).unwrap_or_default(),
+                    };
+                    // The link goes back to the copy; if it cannot, the DM is told.
+                    #[allow(
+                        clippy::disallowed_methods,
+                        reason = "a Library note, not a world note"
+                    )]
+                    let written = write_note(root, path, Some(before), after);
+                    if let Err(error) = written {
+                        words.push(' ');
+                        words.push_str(&error);
                     }
-                    outcome => outcome.words(&copied).unwrap_or_default(),
-                };
-                // The link goes back to the copy; if it cannot, the DM is told.
-                #[allow(
-                    clippy::disallowed_methods,
-                    reason = "a Library note, not a world note"
-                )]
-                let written = write_note(root, path, Some(before), after);
-                if let Err(error) = written {
-                    words.push(' ');
-                    words.push_str(&error);
+                    return Err(words);
                 }
-                return Err(words);
-            }
-        };
+            };
         self.content_changed = Some(root.clone());
         self.kept.remove_copy(at);
         self.stale = true;
@@ -3357,4 +3379,43 @@ fn unregister_users(module: &Module, campaigns: &Campaigns) -> Option<String> {
         used,
         name_list(&users)
     ))
+}
+
+/// The entry list's rows by their notes (`Library::list_rows`): a row's id is its note's number
+/// in the notes' layout, so a load or a Remove (a new layout) ends it. Finding a note's row reads
+/// the matches' own index (`Found::row_of`), never the rows one by one.
+pub struct ListRows {
+    found: Arc<index::Found>,
+    layout: Layout,
+}
+
+impl ListRows {
+    /// The id of row `row`'s note.
+    pub fn id(&self, row: usize) -> Option<String> {
+        Some(format!("{:?}#{}", self.layout, self.found.note(row)?))
+    }
+
+    /// The row of the note whose id is `id`, if the list has it.
+    pub fn row_of(&self, id: &str) -> Option<usize> {
+        self.found.row_of(Self::note_of(id, self.layout)?)
+    }
+
+    /// The note number in `id`, when `id` is of `layout`.
+    fn note_of(id: &str, layout: Layout) -> Option<usize> {
+        let (of, at) = id.rsplit_once('#')?;
+        (of == format!("{layout:?}")).then_some(())?;
+        at.parse().ok()
+    }
+}
+
+/// The Library row's entry as it hands it on: its owner's folder, its file there, its id. Two
+/// packages can each hold one path under one id, and the folder tells them apart.
+fn entry_file(note: &Note) -> Option<crate::lookup::EntryFile> {
+    let entry = note.entry.as_ref()?;
+    Some(crate::lookup::EntryFile {
+        folder: crate::lookup::Folder::from(&note.owner.key()),
+        path: entry.path.clone(),
+        id: entry.id,
+        heading: None,
+    })
 }

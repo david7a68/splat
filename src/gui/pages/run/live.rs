@@ -137,8 +137,8 @@ pub(super) fn render(
             index,
             roster::TurnMark::of(index, current, next_up),
             &plan,
-            at,
-            roster::Use::Live,
+            (at, roster::Use::Live),
+            window,
             cx,
         )
     });

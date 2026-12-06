@@ -46,6 +46,7 @@ pub mod encounter_group;
 pub mod inspiration;
 pub mod overrides;
 mod reading;
+pub mod row_count;
 #[cfg(any(test, feature = "test-support"))]
 pub mod work;
 pub use reading::Reading;
@@ -1668,6 +1669,30 @@ fn splat_fields(text: &str) -> Result<bool, &'static str> {
     Ok(false)
 }
 
+/// Whether a file is a note: its extension is `md`, in any case (`Harbor.MD`). The one rule for
+/// every scan of a campaign or a package and for the stamp walk that follows their changes
+/// (`world::stamps`), so a file a scan reads is a file the walk stamps.
+pub fn is_note_file(path: &std::path::Path) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
+}
+
+/// How a folder's reading takes a Markdown file: as a Splat note (its properties have a
+/// `splat_` line), or not, with the problems it names in the file. The one rule for a whole
+/// folder ([`read_folder`]) and for one changed file.
+pub fn file_reading(name: &str, text: &str) -> (bool, Vec<Diagnostic>) {
+    match splat_fields(text) {
+        Ok(note) => (note, Vec::new()),
+        Err(message) => (
+            false,
+            vec![Diagnostic {
+                path: name.to_owned(),
+                message: message.into(),
+            }],
+        ),
+    }
+}
+
 /// [`read_directory`], shared: later reads of unchanged notes return the same `Folder`.
 pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
     // Pages name some folders by their canonical path. Both names share one reading.
@@ -1695,7 +1720,7 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
             });
         };
         let path = match file {
-            Ok(path) if path.extension().is_some_and(|ext| ext == "md") => path,
+            Ok(path) if is_note_file(&path) => path,
             Ok(_) => return,
             Err(issue) => return report(issue),
         };

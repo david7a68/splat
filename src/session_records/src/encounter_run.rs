@@ -57,9 +57,6 @@ pub fn find_run_typed(directory: &Path, campaign: Uuid, id: Uuid) -> Result<Path
 pub enum Standing {
     Unfinished,
     Ended,
-    /// The file is not a run this campaign can open. It can belong to another campaign that
-    /// shares the folder, so the page offers nothing that would change it.
-    Unreadable,
 }
 
 /// R41: why the campaign's run folder cannot be listed. This one value gives the footer
@@ -242,9 +239,12 @@ impl DeletedRun {
             .ok();
         use splat_campaign::file_batch::{Refusal, Written, remove_seen, unsynced_words};
         let (bytes, unsynced) = match remove_seen(&info.path, seen) {
-            Written::Done(bytes) => (bytes, None),
+            Written::Done(removed) => (removed.into_undo(), None),
             // Gone: the Undo is made, and the fault shows in the deletion's message.
-            Written::Unsynced(bytes, error) => (bytes, Some(unsynced_words(&info.path, &error))),
+            Written::Unsynced(removed, error) => (
+                removed.into_undo(),
+                Some(unsynced_words(&info.path, &error)),
+            ),
             Written::Refused(Refusal::Changed | Refusal::Exists) => return Err(CHANGED.into()),
             outcome => return Err(outcome.words(&info.path).unwrap_or_default()),
         };
