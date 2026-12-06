@@ -16,6 +16,7 @@ use gpui::{
     AnyElement, Context, Div, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
     Styled, Window, div, px,
 };
+use splat_encounters_ui::encounters::ResultSort;
 use splat_encounters_ui::encounters::model::DuplicateRepair;
 use splat_encounters_ui::encounters::model::{
     AddView, ChangesOf, EditorView, GroupAt, HeadAct, NarrowPane, OwnedAct, PartyButton, ResultRow,
@@ -1439,12 +1440,40 @@ pub(super) fn search(
                 })),
         );
     }
-    div()
-        .flex()
-        .flex_col()
-        .gap(XS)
-        .child(field)
-        .child(super::filter::bar(&add.filter, choices, cx))
+    // The results' order: by name (the search's ranking) or by challenge rating.
+    let sorts = [ResultSort::Name, ResultSort::Cr];
+    let sort = kit::Segmented::new(
+        "encounter-result-sort",
+        ["Name", "CR"],
+        sorts.iter().position(|sort| *sort == add.sort).unwrap_or(0),
+    )
+    .small()
+    .on_select(cx.listener(move |root: &mut SplatRoot, at: &usize, _, cx| {
+        root.app.encounters.set_result_sort(sorts[*at]);
+        cx.notify();
+    }));
+    div().flex().flex_col().gap(XS).child(field).child(
+        div()
+            .flex()
+            .flex_row()
+            .items_start()
+            .gap(S)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(super::filter::bar(&add.filter, choices, cx)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(XS)
+                    .child(kit::text(Type::Small, colors().muted, "Sort"))
+                    .child(sort),
+            ),
+    )
 }
 
 /// Add participants: its head, then the results in a virtual list that fills the column.
@@ -1478,9 +1507,15 @@ pub(super) struct ResultColumns {
     pub wrapped: bool,
 }
 
-/// Each stat cell's width in `Small`: its widest value (`CR 1/8`, `HP 999`, `AC 25`) and the gap
-/// after it, `M` after the challenge rating and `S` after the others (`detail_columns`).
-const STAT_CELLS: [(&str, Pixels); 3] = [("CR ", px(49.0)), ("HP ", px(49.0)), ("AC ", px(41.0))];
+/// Each stat cell's width in `Small`: its widest value (`CR 1/8`, `XP 10,000`, `HP 999`, `AC 25`)
+/// and the gap after it, `M` after the challenge rating and `S` after the others
+/// (`detail_columns`).
+const STAT_CELLS: [(&str, Pixels); 4] = [
+    ("CR ", px(49.0)),
+    ("XP ", px(64.0)),
+    ("HP ", px(49.0)),
+    ("AC ", px(41.0)),
+];
 
 /// An NPC's `NPC · as Guard`, which follows the stat cells (`detail_columns`).
 fn npc_words(detail: &str) -> Option<String> {
@@ -1532,17 +1567,16 @@ pub(super) fn results_columns(
                 .results
                 .iter()
                 .map(|row| {
-                    let name = kit::measure::width(window, Type::Body, &row.name);
+                    // The name line holds the package after the name (`result_row`).
+                    let name = kit::measure::width(window, Type::Body, &row.name)
+                        + row.source.as_deref().map_or(px(0.0), |source| {
+                            XS + kit::measure::width(window, Type::Small, source)
+                        });
                     let detail = match &row.unavailable {
                         Some(why) => {
                             kit::measure::width(window, Type::Small, why) + Type::Small.size() + XS
                         }
-                        None => {
-                            stats_width(window, &row.detail, row.hp_missing)
-                                + row.source.as_deref().map_or(px(0.0), |source| {
-                                    XS + kit::measure::width(window, Type::Small, source)
-                                })
-                        }
+                        None => stats_width(window, &row.detail, row.hp_missing),
                     };
                     name.max(detail)
                 })
@@ -1700,31 +1734,27 @@ fn result_row(
                 why.clone(),
             )))
             .into_any_element(),
-        None => {
-            // The package only whole: a cut name says nothing, and Read always shows it.
-            let source = row.source.clone().filter(|source| {
-                !columns.wrapped
-                    || stats_width(window, &row.detail, row.hp_missing)
-                        + XS
-                        + kit::measure::width(window, Type::Small, source)
-                        <= columns.facts
-            });
-            div()
-                .flex()
-                .flex_row()
-                .items_baseline()
-                .ty(Type::Small)
-                .text_color(c.muted)
-                .whitespace_nowrap()
-                .min_w_0()
-                .overflow_hidden()
-                .children(stat_cells(&row.detail, row.hp_missing))
-                .children(
-                    source.map(|source| kit::target(div().ml(XS).child(source.clone()), source)),
-                )
-                .into_any_element()
-        }
+        None => div()
+            .flex()
+            .flex_row()
+            .items_baseline()
+            .ty(Type::Small)
+            .text_color(c.muted)
+            .whitespace_nowrap()
+            .min_w_0()
+            .overflow_hidden()
+            .children(stat_cells(&row.detail, row.hp_missing))
+            .into_any_element(),
     };
+    // The package follows the name, only whole: a cut name says nothing, and Read always shows
+    // it. The stats line keeps its room for CR, XP, HP and AC.
+    let source = row.source.clone().filter(|source| {
+        !columns.wrapped
+            || kit::measure::width(window, Type::Body, &row.name)
+                + XS
+                + kit::measure::width(window, Type::Small, source)
+                <= columns.facts
+    });
     let action: AnyElement = if row.in_roster {
         kit::status(&kit::Status::new(icons::OK, "In roster", c.muted)).into_any_element()
     } else {
@@ -1763,7 +1793,26 @@ fn result_row(
         .w(columns.facts)
         .max_w_full()
         .min_w_0()
-        .child(div().flex().min_w_0().child(name_link(row, cx)))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_baseline()
+                .min_w_0()
+                .child(div().flex().min_w_0().child(name_link(row, cx)))
+                .children(source.map(|source| {
+                    kit::target(
+                        div()
+                            .flex_none()
+                            .ml(XS)
+                            .ty(Type::Small)
+                            .text_color(c.muted)
+                            .whitespace_nowrap()
+                            .child(source.clone()),
+                        source,
+                    )
+                })),
+        )
         .child(detail);
     let row_box = div()
         .id(ElementId::Name(format!("result:{}", row.id).into()))
@@ -1827,16 +1876,16 @@ enum StatCell<'a> {
     HpNotSet,
 }
 
-/// A result's stat cells (`detail_columns`): CR (or a party copy's word), HP and AC, each with
+/// A result's stat cells (`detail_columns`): CR (or a party copy's word), XP, HP and AC, each with
 /// the least width it keeps. Drawing (`stat_cells`) and fitting (`stats_width`) read them.
 fn stat_parts(detail: &str, hp_missing: bool) -> Vec<(StatCell<'_>, Pixels)> {
     let parts: Vec<&str> = detail.split(" · ").collect();
     let other = parts
         .iter()
         .find(|part| {
-            !["CR ", "HP ", "AC "]
+            !STAT_CELLS
                 .iter()
-                .any(|prefix| part.starts_with(prefix))
+                .any(|(prefix, _)| part.starts_with(prefix))
         })
         .copied();
     STAT_CELLS
@@ -1857,7 +1906,7 @@ fn stat_parts(detail: &str, hp_missing: bool) -> Vec<(StatCell<'_>, Pixels)> {
         .collect()
 }
 
-/// A result's stats, each in its own cell (`detail_columns`): CR, HP and AC.
+/// A result's stats, each in its own cell (`detail_columns`): CR, XP, HP and AC.
 pub(super) fn stat_cells(detail: &str, hp_missing: bool) -> Vec<Div> {
     let c = colors();
     let mut cells = Vec::new();

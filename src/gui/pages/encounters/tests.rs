@@ -410,6 +410,39 @@ fn a_new_encounter_is_built_saved_and_removed() {
         "Add at {add:?} is clear of the package at {source:?}"
     );
     shell.capture("encounter-build__03-find-creature__1200x800");
+    // Row 8: a result says its XP beside its CR, and the results can go by challenge rating,
+    // lowest first.
+    let ratings = |shell: &mut Shell| -> Vec<String> {
+        shell.settle();
+        shell
+            .texts()
+            .into_iter()
+            .map(|(text, _)| text)
+            .filter(|text| text.starts_with("CR ") || text.starts_with("XP "))
+            .collect()
+    };
+    shell.click("Find a creature or party member");
+    shell.click("id:encounter-search-clear");
+    let by_name = ratings(&mut shell);
+    assert!(
+        by_name
+            .windows(2)
+            .any(|pair| pair[0].starts_with("CR ") && pair[1].starts_with("XP ")),
+        "a result's XP stands beside its CR: {by_name:?}"
+    );
+    shell.click("CR");
+    let by_cr = ratings(&mut shell);
+    assert_eq!(
+        (
+            by_cr.first().map(String::as_str),
+            by_name.first() == by_cr.first()
+        ),
+        (Some("CR 0"), false),
+        "by challenge rating, the lowest rating comes first: {by_cr:?}"
+    );
+    shell.click("Name");
+    shell.click("Find a creature or party member");
+    shell.type_text("wolf");
     let before = roster_len(&mut shell);
     let add = first_target(&mut shell, "id:add:");
     shell.click(&add);
@@ -1472,7 +1505,8 @@ fn the_editors_at_the_smallest_window() {
     shell.capture("encounter-groups__02-group-editor__960x640");
 
     // In a wide editor a result's cells as drawn fit beside its Add: a large HP widens its
-    // cell, and the AC and the package after it stay inside the facts, before Add.
+    // cell, and the AC after it stays inside the facts, before Add, as does the package after
+    // the name.
     let mut shell = Shell::new("encounter-build", Seed::Campaign);
     shell.update(|root, _, _| {
         let campaign = root.app.campaigns.active_campaign().unwrap();
@@ -1504,14 +1538,16 @@ fn the_editors_at_the_smallest_window() {
         hp.right() <= ac.left() + px(0.5) && ac.right() <= facts_end,
         "HP {hp:?} and AC {ac:?} end inside the facts, before Add at {add:?}"
     );
-    // The package's name stands on the AC's line (the rail's Campaign is elsewhere).
+    // The package's name stands on the name's line, after it (the rail's Campaign is
+    // elsewhere), so the stats line keeps its room for CR, XP, HP and AC.
+    let name = shell.bounds("Zorp").expect("Zorp's name");
     let source = crate::gui::kit::probe::find_all("Campaign")
         .into_iter()
-        .find(|source| (source.center().y - ac.center().y).abs() < px(4.0))
+        .find(|source| (source.center().y - name.center().y).abs() < px(4.0))
         .expect("the package is shown, as the wide row has room for it");
     assert!(
-        source.left() >= ac.right() - px(0.5) && source.right() <= facts_end,
-        "the package {source:?} ends before Add at {add:?}"
+        source.left() >= name.right() - px(0.5) && source.right() <= facts_end,
+        "the package {source:?} follows the name {name:?} and ends before Add at {add:?}"
     );
 }
 

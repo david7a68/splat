@@ -1962,6 +1962,8 @@ struct Creature {
     character: Option<String>,
     /// Habitat, type, size and the other facts that search and the filter use.
     facets: Option<Facets>,
+    /// Its challenge rating as a number, for the results' CR order (`ResultSort::Cr`).
+    cr: Option<f64>,
 }
 
 impl Creature {
@@ -1990,8 +1992,8 @@ fn creature_detail(
     changed: Option<&Resolved>,
 ) -> String {
     let stat = |name: &str| entry.fields.stat(name);
-    let cr = crate::library::presentation::challenge_text(entry)
-        .and_then(|text| text.split_whitespace().next());
+    let challenge = crate::library::presentation::challenge_text(entry);
+    let cr = challenge.and_then(|text| text.split_whitespace().next());
     let mut parts = Vec::new();
     match member {
         Some(splat_party::members::Source::Linked { .. }) => parts.push("Party copy".to_owned()),
@@ -2005,6 +2007,13 @@ fn creature_detail(
     }
     if let Some(cr) = cr {
         parts.push(format!("CR {cr}"));
+        // XP beside CR, as the note prints it or as its rating gives it.
+        if let Some(xp) = challenge.and_then(splat::content::stat_blocks::challenge_xp) {
+            parts.push(format!(
+                "XP {}",
+                design::components::grouped_number(xp as usize)
+            ));
+        }
     }
     if let Some(hp) = max_hp(entry, changed) {
         parts.push(format!("HP {hp}"));
@@ -2615,6 +2624,17 @@ struct SearchKey {
     unlinked: bool,
     query: String,
     filter: Filter,
+    sort: ResultSort,
+}
+
+/// The order of Add participants' results: by name (the search's ranking), or by challenge
+/// rating, lowest first, with the name's order inside one rating and a creature with no rating
+/// last.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ResultSort {
+    #[default]
+    Name,
+    Cr,
 }
 
 /// A search's ranking, kept for its view (the field's id) until its key changes: the creatures
@@ -2671,7 +2691,14 @@ impl SearchRanked {
             ranked.sort_by_key(|&(rank, at)| (rank, list.creatures[at].origin));
         }
         let as_typed = ranked.iter().take_while(|(rank, _)| !rank.typo).count();
-        let found: Vec<usize> = ranked.into_iter().map(|(_, at)| at).collect();
+        let mut found: Vec<usize> = ranked.into_iter().map(|(_, at)| at).collect();
+        if key.sort == ResultSort::Cr {
+            // Stable: the name's order stays inside one rating.
+            found.sort_by(|&a, &b| {
+                let cr = |at: usize| list.creatures[at].cr.unwrap_or(f64::INFINITY);
+                cr(a).total_cmp(&cr(b))
+            });
+        }
         Self {
             key,
             on_roster,
@@ -2889,6 +2916,9 @@ impl Snapshot {
                     lower: e.entry.name.to_lowercase(),
                     facets: Facets::of(&e.entry),
                     detail: creature_detail(&e.entry, member.as_ref(), None),
+                    cr: crate::library::presentation::challenge_text(&e.entry)
+                        .and_then(|text| text.split_whitespace().next())
+                        .and_then(splat::content::creature_filter::challenge_value),
                     hp_missing: max_hp(&e.entry, None).is_none(),
                     origin: crate::lookup::entry_origin(Some(&e.entry), e.private),
                     source: match (party, e.private) {
@@ -2947,6 +2977,7 @@ impl Snapshot {
                     ),
                     hp_missing: stat.is_some_and(|stat| stat.hp_missing),
                     facets: stat.and_then(|stat| stat.facets.clone()),
+                    cr: stat.and_then(|stat| stat.cr),
                     origin: crate::lookup::entry_origin(Some(npc), entry.private),
                     source: None,
                     party: false,
@@ -3606,6 +3637,8 @@ pub struct Encounters {
     reading: reading::Reading,
     draft: Option<Draft>,
     search: String,
+    /// The order of Add participants' results.
+    result_sort: ResultSort,
     /// The campaign whose run folder this page has seen hold runs, or fail to read (AB1).
     runs_known: Option<Uuid>,
     error: Option<String>,

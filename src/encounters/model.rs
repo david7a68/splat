@@ -1089,6 +1089,7 @@ pub struct AddView {
     pub adding_to: Option<String>,
     pub search: String,
     pub filter: Filter,
+    pub sort: ResultSort,
     pub results: Arc<Vec<ResultRow>>,
     /// No result matches as typed: the close names say so.
     pub close_names: bool,
@@ -1646,6 +1647,7 @@ impl Encounters {
             unlinked: list.unlinked,
             query,
             filter: filter.clone(),
+            sort: self.result_sort,
         };
         let draft = self.draft.as_ref()?;
         let roster = OnRoster::Slots(&draft.setup.roster);
@@ -1686,6 +1688,7 @@ impl Encounters {
             adding_to,
             search: self.search.clone(),
             filter,
+            sort: self.result_sort,
             close_names: ranked.0.as_typed == 0 && !ranked.0.found.is_empty(),
             results: ranked.1,
         })
@@ -1700,6 +1703,7 @@ impl Encounters {
             unlinked: list.unlinked,
             query: self.search.to_lowercase(),
             filter: filter.clone(),
+            sort: self.result_sort,
         };
         let ranked = match self.search_ranked.as_ref().filter(|kept| kept.0.key == key) {
             Some(kept) => kept.clone(),
@@ -1732,6 +1736,7 @@ impl Encounters {
             adding_to: None,
             search: self.search.clone(),
             filter,
+            sort: self.result_sort,
             close_names: ranked.0.as_typed == 0 && !ranked.0.found.is_empty(),
             results: ranked.1,
         })
@@ -1740,6 +1745,11 @@ impl Encounters {
     /// The search's words.
     pub fn set_search(&mut self, words: &str) {
         self.search = words.to_owned();
+    }
+
+    /// The order of Add participants' results.
+    pub fn set_result_sort(&mut self, sort: ResultSort) {
+        self.result_sort = sort;
     }
 
     /// Whether the search asked for the keyboard (after an add); asking ends it.
