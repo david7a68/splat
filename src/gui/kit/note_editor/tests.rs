@@ -174,17 +174,33 @@ impl super::LinkSource for TestLinks {
         key: &super::NoteKey,
         shown: Option<&str>,
         context: splat_content_ui::note_editor::LinkContext,
-    ) -> Option<super::NoteLink> {
-        let (_, name, path) = &self.notes[self.place(key)?];
+    ) -> Result<super::NoteLink, String> {
+        let at = self
+            .place(key)
+            .ok_or("That note is gone from the campaign.")?;
+        let (_, name, path) = &self.notes[at];
         let target = path.trim_end_matches(".md");
         let bar = match context {
             splat_content_ui::note_editor::LinkContext::Prose => "|",
             splat_content_ui::note_editor::LinkContext::Table => "\\|",
         };
-        Some(super::NoteLink::Vault(format!(
+        Ok(super::NoteLink::Vault(format!(
             "[[{target}{bar}{}]]",
             shown.unwrap_or(name)
         )))
+    }
+
+    fn entry_link(
+        &self,
+        entry: &crate::lookup::EntryFile,
+        shown: Option<&str>,
+        context: splat_content_ui::note_editor::LinkContext,
+    ) -> Result<super::NoteLink, String> {
+        let key = super::NoteKey::File {
+            id: entry.id,
+            path: entry.path.clone().into(),
+        };
+        self.link(&key, shown, context)
     }
 
     fn plan(

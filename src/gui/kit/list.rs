@@ -48,6 +48,8 @@ pub struct Row {
     /// The object the row opens, and whether the keyboard made it the active row: its card
     /// (`object`).
     object: Option<(super::link_card::Destination, bool)>,
+    /// The entry a drag of the row carries, and what follows the pointer (`drags`).
+    drag: Option<(super::drag::Entry, super::drag::Ghost)>,
 }
 
 impl Row {
@@ -65,6 +67,7 @@ impl Row {
             on_click: None,
             focus: None,
             object: None,
+            drag: None,
         }
     }
 
@@ -142,6 +145,15 @@ impl Row {
     }
 }
 
+impl Row {
+    /// A row of an entry that a drag takes elsewhere (`kit::drag::Entry`): into a note as its
+    /// link, into an encounter as a creature. `None`: the row does not drag.
+    pub fn drags(mut self, drag: Option<(super::drag::Entry, super::drag::Ghost)>) -> Self {
+        self.drag = drag;
+        self
+    }
+}
+
 impl RenderOnce for Row {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let card = self.object.map(|(to, active)| {
@@ -199,6 +211,7 @@ impl RenderOnce for Row {
                 .cursor_pointer()
                 .on_click(move |event, window, cx| on_click(event, window, cx));
         }
+        let mut row = super::drag::source(row, self.drag);
         if let Some((to, drawn)) = card {
             row = super::link_card::hook(row, self.id.clone(), self.id.clone(), to, &drawn)
                 .children(super::link_card::layer(&drawn, None));
