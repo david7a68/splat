@@ -951,6 +951,23 @@ pub struct Read {
     pub faults: Vec<Fault>,
 }
 
+impl Read {
+    /// The files that hold member `id` in this read: its note, or each copy of it.
+    pub fn files_of(&self, id: Uuid) -> Vec<&str> {
+        self.members
+            .iter()
+            .filter(|member| member.id == id)
+            .map(|member| member.path.as_str())
+            .chain(
+                self.faults
+                    .iter()
+                    .filter(|fault| fault.copy_of == Some(id))
+                    .map(|fault| fault.path.as_str()),
+            )
+            .collect()
+    }
+}
+
 /// Read the by-hand folder of the campaign at `root`. It reads only that folder's notes, so it
 /// costs O(party), not O(campaign).
 pub fn read(root: &Path) -> Read {
@@ -1391,6 +1408,13 @@ impl ByHand {
         self.portraits_for = Some((index, self.read.revision()));
     }
 
+    /// The files that hold member `id`, as the last read of the folder found them: its note,
+    /// or each copy of it (a sync conflict leaves two). The one answer Save, Delete and the
+    /// Undo of a Delete ask, each after it reads the folder again.
+    pub fn files_of(&self, id: Uuid) -> Vec<&str> {
+        self.read.files_of(id)
+    }
+
     /// Delete the member `id`: its note goes while it still holds the bytes Splat read
     /// (`file_batch::remove_seen`), and its result keeps those exact bytes for Undo. Not while
     /// its form has unsaved values (the row's Delete waits with [`SAVE_OR_DISCARD`]). A note
@@ -1404,6 +1428,20 @@ impl ByHand {
             return;
         }
         self.delete_error = None;
+        let name = self.member(id).map(|member| member.facts.name.clone());
+        // Read the folder first: a copy that came since (a sync conflict) means two notes hold
+        // the member, and Delete waits until the DM keeps one.
+        self.reload();
+        if self.files_of(id).len() > 1 {
+            self.delete_error = Some((
+                id,
+                format!(
+                    "Two notes hold {}. Keep one and delete the other.",
+                    name.as_deref().unwrap_or("this character")
+                ),
+            ));
+            return;
+        }
         let Some(member) = self.member(id).cloned() else {
             return;
         };
@@ -1418,9 +1456,13 @@ impl ByHand {
                 bytes,
             });
             self.dropped.owner_changed(&FormOf::Member(id));
+            // The form and the selection have their own owners: the form closes only when it
+            // is this member's (a new character's form stays, with its typed values).
+            if self.form.as_ref().map(Draft::of) == Some(FormOf::Member(id)) {
+                self.form = None;
+            }
             if self.selected == Some(id) {
                 self.selected = None;
-                self.form = None;
             }
         }
         if let Some(words) = words {
@@ -1443,6 +1485,10 @@ impl ByHand {
         };
         use splat_campaign::file_batch::{Refusal as Refused, Written, write};
         self.delete_error = None;
+        // Read the folder first: a note that holds the member's id again (a sync brought a
+        // copy back) refuses the Undo, so no two notes hold one character.
+        self.reload();
+        let read = &self.read;
         let undone = self.deleted.undo_or_refuse(ticket, |deleted| {
             let refused = |cause, step| {
                 let fallback = || Name::fallback(Fallback::ThisCharacter);
@@ -1456,6 +1502,11 @@ impl ByHand {
                     Recovery::First(step),
                 )
             };
+            if !read.files_of(deleted.id).is_empty() {
+                let fallback = || Name::fallback(Fallback::ThisCharacter);
+                let name = Name::new(&deleted.name).unwrap_or_else(fallback);
+                return Err(refused(Cause::CharacterElsewhere(name), Step::MoveAside));
+            }
             match write(&deleted.path, None, Some(&deleted.bytes)) {
                 Written::Done(()) | Written::Unsynced(..) => Ok(()),
                 Written::Refused(Refused::Exists | Refused::Changed) => Err(refused(
@@ -1485,16 +1536,12 @@ impl ByHand {
         self.reload();
         let disputed = self.form.as_ref().and_then(|draft| {
             let (id, ..) = draft.of.as_ref()?;
-            self.read
-                .faults
-                .iter()
-                .any(|f| f.copy_of == Some(*id))
-                .then(|| {
-                    format!(
-                        "Two notes hold {}. Keep one and delete the other, then save.",
-                        draft.saved.name
-                    )
-                })
+            (self.files_of(*id).len() > 1).then(|| {
+                format!(
+                    "Two notes hold {}. Keep one and delete the other, then save.",
+                    draft.saved.name
+                )
+            })
         });
         let Some(draft) = &mut self.form else {
             return;

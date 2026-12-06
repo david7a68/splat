@@ -219,11 +219,20 @@ impl Party<'_> {
         }
         // A member made by hand that Delete removed, each with its Undo (`ByHand::deleted`); a
         // refused Undo keeps its line, which then says why.
-        for shown in self.party.by_hand.deleted() {
+        // While a note holds the member's id again (a sync brought a copy back), its Undo waits
+        // with the reason (`ByHand::files_of`): putting it back would make two.
+        let by_hand = &self.party.by_hand;
+        for shown in by_hand.deleted() {
             messages.kept(shown.outcome(frame, |deleted| {
-                design::outcome::Done::new(design::outcome::Verb::Delete, deleted.name.clone())
-                    .undo(PartyPress::UndoDelete)
-                    .into()
+                let done =
+                    design::outcome::Done::new(design::outcome::Verb::Delete, deleted.name.clone())
+                        .undo(PartyPress::UndoDelete);
+                if by_hand.files_of(deleted.id).is_empty() {
+                    done.into()
+                } else {
+                    let reason = crate::sentence!("Another note now holds {}.", deleted.name);
+                    done.more(reason.clone()).undo_blocked(reason).into()
+                }
             }));
         }
         if let Some((_, error)) = &self.party.by_hand.delete_error {

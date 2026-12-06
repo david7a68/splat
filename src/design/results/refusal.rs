@@ -623,6 +623,9 @@ pub enum Cause {
     CreatureUnreadable(Name),
     /// `Two files claim the creature Cinder Wolf.` A warning, as Library shows it (issue #530).
     CreatureDuplicate(Name),
+    /// `Another note now holds Ana Brightwater.` A warning: a note with the character's id came
+    /// back (a sync), so putting the deleted one back would make two.
+    CharacterElsewhere(Name),
     /// `The package Ashen Marches of Cinder Wolf was not found.` A warning (R41: missing): the
     /// creature's file may still exist (issue #530).
     PackageNotFound { creature: Name, package: Name },
@@ -923,6 +926,7 @@ impl Refusal {
             | Cause::NotOnTimeline
             | Cause::CreatureDeleted(_)
             | Cause::CreatureDuplicate(_)
+            | Cause::CharacterElsewhere(_)
             | Cause::PackageNotFound { .. }
             | Cause::EncounterUnnamed
             | Cause::LootHeadingInNotes
@@ -1114,6 +1118,9 @@ impl Refusal {
             }
             Cause::CreatureDuplicate(creature) => {
                 crate::sentence!("Two files claim the creature {}.", creature.as_str())
+            }
+            Cause::CharacterElsewhere(character) => {
+                crate::sentence!("Another note now holds {}.", character.as_str())
             }
             Cause::PackageNotFound { creature, package } => crate::sentence!(
                 "The package {} of {} was not found.",
@@ -1979,6 +1986,19 @@ mod tests {
                 ),
                 "The character Ana Brightwater was not put back into Characters. Another file \
                  now stands where the character note was. Move the other file away first.",
+                Tone::Warning,
+            ),
+            (
+                Refusal::new(
+                    FailedAct::NotPutBack {
+                        what: Thing::new(Kind::Character, name("Ana Brightwater")),
+                        into: name("Characters"),
+                    },
+                    Cause::CharacterElsewhere(name("Ana Brightwater")),
+                    Recovery::First(Step::MoveAside),
+                ),
+                "The character Ana Brightwater was not put back into Characters. Another note \
+                 now holds Ana Brightwater. Move the other file away first.",
                 Tone::Warning,
             ),
             (
