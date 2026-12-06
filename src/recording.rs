@@ -590,15 +590,18 @@ impl Layout {
     /// Divide the sound into parts, each at most `seconds` long and `max_bytes` as a file.
     /// A cut in a sentence loses words, so each cut goes to the quietest moment shortly
     /// before the limit. The same file always gives the same parts, so a transcript resumes.
+    /// Parts are whole frames (`Part`): a trailing piece of a frame, which a cut-off recording
+    /// can end with, is no sound and is in no part.
     pub fn parts(&self, path: &Path, seconds: u64, max_bytes: u64) -> Result<Vec<Part>, String> {
         let block = self.block().max(1);
         let limit = (self.byte_rate() * seconds).min(max_bytes.saturating_sub(WAV_HEADER as u64));
-        let limit = (limit - limit % block).max(block);
+        let limit = (limit / block).max(1);
+        let frames = self.data_length / block;
         let mut file = fs::File::open(path).map_err(splat_content::file_fault::on_read(path))?;
         let mut parts = Vec::new();
         let mut start = 0;
-        while start < self.data_length {
-            let remaining = self.data_length - start;
+        while start < frames {
+            let remaining = frames - start;
             let length = if remaining <= limit {
                 remaining
             } else {
@@ -610,7 +613,7 @@ impl Layout {
         Ok(parts)
     }
 
-    /// How far before the limit to cut, in bytes.
+    /// How far before the limit to cut, in frames (`start` and `limit` are frames too).
     fn quiet_offset(
         &self,
         file: &mut fs::File,
@@ -623,6 +626,7 @@ impl Layout {
             return Ok(0);
         }
         let block = self.block();
+        let (start, limit) = (start * block, limit * block);
         let reach = (self.byte_rate() * CUT_SEARCH_SECONDS).min(limit / 2);
         let reach = reach - reach % block;
         let frame = (self.byte_rate() / 10).max(block);
@@ -646,36 +650,47 @@ impl Layout {
                 (loudness, usize::MAX - index)
             })
             .map_or(0, |(index, _)| index as u64);
-        // Cut in the middle of the quiet frame.
-        Ok(reach - (quietest * frame + frame / 2 - (frame / 2) % block))
+        // Cut in the middle of the quiet frame. Each term is whole frames, so the cut is too.
+        Ok((reach - (quietest * frame + frame / 2 - (frame / 2) % block)) / block)
     }
 
     /// One part, as a complete WAV file of its own.
     pub fn read_part(&self, path: &Path, part: Part) -> Result<Vec<u8>, String> {
         let fault = splat_content::file_fault::on_read(path);
         let mut file = fs::File::open(path).map_err(&fault)?;
-        file.seek(SeekFrom::Start(self.data_start + part.start))
+        let block = self.block().max(1);
+        let (start, length) = (part.start * block, part.length * block);
+        file.seek(SeekFrom::Start(self.data_start + start))
             .map_err(&fault)?;
-        let mut bytes =
-            wav_header(part.length as u32, self.rate, self.channels, self.bits).to_vec();
-        file.take(part.length)
-            .read_to_end(&mut bytes)
-            .map_err(&fault)?;
+        let mut bytes = wav_header(length as u32, self.rate, self.channels, self.bits).to_vec();
+        file.take(length).read_to_end(&mut bytes).map_err(&fault)?;
         Ok(bytes)
     }
 
     /// When a part starts in the recording.
     pub fn seconds_at(&self, part: Part) -> u64 {
         let rate = self.byte_rate().max(1);
-        (part.start + rate / 2) / rate
+        (part.start * self.block().max(1) + rate / 2) / rate
     }
 }
 
-/// A stretch of a recording's sound, in bytes from the start of the sound.
+/// A stretch of a recording's sound, in whole frames (one sample of each channel) from the start
+/// of the sound. Only `Layout::parts` makes one, so no part starts or ends inside a sample:
+///
+/// ```compile_fail,E0451
+/// let _ = splat_sessions_ui::recording::Part { start: 0, length: 3 }; // <- three bytes: half a sample
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Part {
-    pub start: u64,
-    pub length: u64,
+    start: u64,
+    length: u64,
+}
+
+impl Part {
+    /// How many frames the part holds.
+    pub fn frames(self) -> u64 {
+        self.length
+    }
 }
 
 /// Write the true lengths into a header that a recorder left wrong. The lengths are measured
@@ -892,14 +907,14 @@ mod tests {
         let parts = layout.parts(&path, 2, 1_000_000).unwrap();
         let mut joined = Vec::new();
         for part in &parts {
-            assert!(part.length <= 2 * BYTES_PER_SECOND);
+            assert!(part.frames() <= 2 * u64::from(SAMPLE_RATE));
             let file = write(
                 dir.path(),
                 "part.wav",
                 &layout.read_part(&path, *part).unwrap(),
             );
             let inner = Layout::read(&file).unwrap();
-            assert_eq!(inner.data_length, part.length);
+            assert_eq!(inner.data_length, part.frames() * 2);
             joined.extend(fs::read(&file).unwrap()[44..].to_vec());
         }
         assert_eq!(joined, fs::read(&path).unwrap()[44..]);
@@ -915,12 +930,12 @@ mod tests {
         let layout = Layout::read(&path).unwrap();
         let parts = layout.parts(&path, 60, 24_000_000).unwrap();
         assert_eq!(parts.len(), 2);
-        let cut = parts[0].length / 2;
+        // One channel: a frame is a sample.
+        let cut = parts[0].frames();
         assert!(
             (16_000 * 50..16_000 * 51).contains(&cut),
             "cut at sample {cut}"
         );
-        assert_eq!(parts[0].length % 2, 0);
         assert_eq!(layout.seconds_at(parts[1]), 51);
         assert_eq!(layout.parts(&path, 60, 24_000_000).unwrap(), parts);
     }
@@ -932,7 +947,8 @@ mod tests {
         let layout = Layout::read(&path).unwrap();
         let parts = layout.parts(&path, 60, 24_000_000).unwrap();
         // Within one 100 ms frame of the limit.
-        assert!(parts[0].length >= 60 * BYTES_PER_SECOND - BYTES_PER_SECOND / 10);
+        let second = u64::from(SAMPLE_RATE);
+        assert!(parts[0].frames() >= 60 * second - second / 10);
     }
 
     #[test]
