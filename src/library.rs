@@ -1663,7 +1663,7 @@ impl Library {
                     let _ = tx.send(result);
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {
-                    panic!("the Library's load gave no answer in 60 s")
+                    panic!("the Library load gave no answer in 60 s")
                 }
                 // The worker ended with no answer: the next frame finds the channel closed.
                 Err(mpsc::RecvTimeoutError::Disconnected) => {}
