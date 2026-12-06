@@ -156,24 +156,25 @@ fn plan(root: &SplatRoot, made: Made, context: LinkContext) -> Result<NewNote, S
 }
 
 /// Make the planned note by the campaign's one create path (it never writes over a file); the
-/// index reads the files again.
-fn make(root: &mut SplatRoot, new: &NewNote) -> Result<(), String> {
+/// index reads the files again. Its Undo removes that file of that campaign only while it holds
+/// the bytes made, and the index reads the files again.
+fn make(root: &mut SplatRoot, new: &NewNote) -> Result<crate::world::MadeNote, String> {
     let campaign = root
         .app
         .campaigns
         .active_campaign()
         .ok_or_else(|| "Open a campaign first.".to_owned())?;
-    match &new.made {
+    let made = match &new.made {
         Made::Note(name) => {
-            crate::world::create_entry(&campaign, name, &WorldType::from_words(""))?;
+            crate::world::create_made(&campaign, name, &WorldType::from_words(""), "")?
         }
         Made::Npc(npc) => {
-            crate::world::create_generated(&campaign, npc)?;
+            crate::world::create_made(&campaign, &npc.name, &WorldType::NPC, &npc.details())?
         }
-    }
+    };
     root.app.lookup.refresh();
     root.app.lookup.files_changed = true;
-    Ok(())
+    Ok(made)
 }
 
 /// The row of the item at `at`: its file, name, and what tells it from another of the same name.
@@ -373,8 +374,29 @@ impl kit::LinkSource for CampaignLinks {
         self.in_root(cx, |root| plan(root, made, context))
     }
 
-    fn make(&self, new: &NewNote, cx: &mut App) -> Result<(), String> {
-        self.in_root(cx, |root| make(root, new))
+    fn make(&self, new: &NewNote, cx: &mut App) -> Result<kit::MadeFile, String> {
+        let (made, campaign) = self.in_root(cx, |root| {
+            let made = make(root, new)?;
+            let campaign = root.app.campaigns.active_campaign().map(|c| c.path.clone());
+            Ok((made, campaign))
+        })?;
+        let Some(campaign) = campaign else {
+            return Err("Open a campaign first.".to_owned());
+        };
+        let root = self.root.clone();
+        Ok(kit::MadeFile {
+            name: made.name.clone(),
+            unmake: Rc::new(move |cx| {
+                crate::world::unmake(&campaign, &made)?;
+                // The index reads the files again (the window may be gone: the file is).
+                let _ = root.update(cx, |root, cx| {
+                    root.app.lookup.refresh();
+                    root.app.lookup.files_changed = true;
+                    cx.notify();
+                });
+                Ok(())
+            }),
+        })
     }
 
     fn roll_npc(&self) -> Result<splat_content_ui::npc_generator::Generated, String> {
@@ -455,6 +477,7 @@ pub(crate) fn picked(root: &mut SplatRoot, pick: kit::Pick<NoteKey>) -> Result<S
             .ok_or_else(|| "That note is gone from the campaign.".to_owned()),
         kit::Pick::Create(name) => {
             let new = plan(root, Made::Note(name), LinkContext::Prose)?;
+            // The Scene field's Create has no Undo of its own yet.
             make(root, &new)?;
             Ok(new.link)
         }

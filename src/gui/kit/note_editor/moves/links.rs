@@ -21,7 +21,7 @@
 //! the list was drawn for (`history::Exact`), and a note is made only after the draft took the
 //! link (else the step is taken back). One Ctrl+Z takes a written link back. While an input
 //! method composes, keys are the composition's.
-use super::super::link_source::{BEST, Made, NoteKey, NoteLinks};
+use super::super::link_source::{BEST, Made, MadeFile, NoteKey, NoteLinks};
 use super::{Key, NoteState};
 use crate::gui::kit::picker::{Detail, Hosted, Pick, PickerRow, PickerSource};
 use crate::gui::theme::{self, S, Type, XS, colors};
@@ -30,7 +30,7 @@ use gpui::{
     IntoElement, ParentElement as _, Styled as _, Window, div, px,
 };
 use splat_content_ui::note_editor::markdown_keys::MarkdownKey;
-use splat_content_ui::note_editor::{LinkContext, NoteByte, Stamped, Toward, slice};
+use splat_content_ui::note_editor::{LinkContext, NoteByte, NoteModel, Stamped, Toward, slice};
 use splat_content_ui::npc_generator::Generated;
 use std::cell::Cell;
 use std::ops::Range;
@@ -41,6 +41,48 @@ const WIDTH: gpui::Pixels = px(320.0);
 const LONGEST_TYPED: usize = 64;
 /// More letters after `/` than any command has: the `/` was not a command.
 const LONGEST_COMMAND: usize = 16;
+
+/// Selected words as a link takes them (Ctrl+K, `insert_link`).
+struct Chosen {
+    /// The bytes the link goes over.
+    range: Range<usize>,
+    /// The words the link shows.
+    shown: String,
+    /// The DM's selection.
+    selected: Range<usize>,
+}
+
+/// The words selected on one line, as a link takes them: white space at either end stays
+/// outside the link; over part of a link, that link whole, with the words it shows. `None` with
+/// no selection, one over lines, or words a link cannot show.
+fn chosen(model: &NoteModel) -> Option<Chosen> {
+    let selection = model.selection()?;
+    let words = model.source();
+    let range = selection.range();
+    let selected = range.clone();
+    let chosen = slice(words, range.clone());
+    let start = range.start + (chosen.len() - chosen.trim_start().len());
+    let end = range.end - (chosen.len() - chosen.trim_end().len());
+    if start >= end || slice(words, start..end).contains('\n') {
+        return None;
+    }
+    let (range, shown) = match model.link_around(start..end) {
+        Some(link) => {
+            let inner = slice(words, link.start + 2..link.end - 2);
+            let shown = inner.split_once('|').map_or(inner, |(_, shown)| shown);
+            (link, shown.trim_end_matches('\\').to_owned())
+        }
+        None => (start..end, slice(words, start..end).to_owned()),
+    };
+    if shown.contains("[[") || shown.contains("]]") {
+        return None;
+    }
+    Some(Chosen {
+        range,
+        shown,
+        selected,
+    })
+}
 
 /// A `/` command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -255,6 +297,33 @@ struct Open {
 pub(in crate::gui::kit::note_editor) struct Links {
     view: Option<Entity<LinkView>>,
     open: Option<Open>,
+    /// The notes this editor's picker made, each with its Undo (`links_unmake`), shown under
+    /// the note. Each is the result of its own note's make: it ends at its Undo, and the next
+    /// make clears only the lines whose Undo ended. They go with the editor (the session).
+    made: Vec<MadeLink>,
+    /// The last `MadeLink::serial` given.
+    serial: u64,
+}
+
+/// A note the picker made and the link it wrote to it: the result line under the note.
+struct MadeLink {
+    /// Names this line's Undo button and press.
+    serial: u64,
+    made: MadeFile,
+    /// The link as written: the Undo takes it out only while the words hold it once.
+    link: String,
+    stage: MadeStage,
+}
+
+/// Where a made note's Undo is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum MadeStage {
+    /// Undo is offered.
+    Made,
+    /// The last Undo press did nothing, for this reason; Undo is still offered.
+    Held(String),
+    /// The Undo ended, for this reason (the file changed, or could not be removed).
+    Ended(String),
 }
 
 impl Links {
@@ -314,31 +383,14 @@ impl NoteState {
     /// can go.
     pub(super) fn links_selection(&mut self, cx: &mut Context<Self>) -> bool {
         let model = self.note.read();
-        let Some(selection) = model.selection() else {
+        let Some(Chosen {
+            range,
+            shown,
+            selected,
+        }) = chosen(model)
+        else {
             return false;
         };
-        let words = model.source();
-        let range = selection.range();
-        let selected = range.clone();
-        // White space at either end stays outside the link.
-        let chosen = slice(words, range.clone());
-        let start = range.start + (chosen.len() - chosen.trim_start().len());
-        let end = range.end - (chosen.len() - chosen.trim_end().len());
-        if start >= end || slice(words, start..end).contains('\n') {
-            return false;
-        }
-        // Over part of a link, the link is taken whole and keeps the words it shows.
-        let (range, shown) = match model.link_around(start..end) {
-            Some(link) => {
-                let inner = slice(words, link.start + 2..link.end - 2);
-                let shown = inner.split_once('|').map_or(inner, |(_, shown)| shown);
-                (link, shown.trim_end_matches('\\').to_owned())
-            }
-            None => (start..end, slice(words, start..end).to_owned()),
-        };
-        if shown.contains("[[") || shown.contains("]]") {
-            return false;
-        }
         let Some(context) = model.link_context(range.start) else {
             return false;
         };
@@ -547,7 +599,10 @@ impl NoteState {
             return;
         };
         match links.make(&new, cx) {
-            Ok(()) => self.links_close(cx),
+            Ok(made) => {
+                self.links_made(made, new.link.clone());
+                self.links_close(cx);
+            }
             Err(error) => {
                 self.links_step_back(window, cx);
                 let model = self.note.read();
@@ -614,18 +669,149 @@ impl NoteState {
             return None;
         };
         let start = range.start;
-        let Some(edit) = self.dm(window, cx, |model, _, _| model.pick(range, text)) else {
-            self.links_close(cx);
-            return None;
-        };
-        self.note.edited(edit);
-        let made = self.flush(window, cx);
+        let made = self.write_exact(range, text, window, cx);
         self.keyboard_to_note(window, cx);
         if !made {
             self.links_close(cx);
             return None;
         }
         Some(start)
+    }
+
+    /// `text` in place of `range` (bytes of the words now), as one step of its own
+    /// (`Exact::Pick`): the one path by which the picker, a made note's Undo and `insert_link`
+    /// change the words. Whether the draft made it (it makes none on newer words).
+    fn write_exact(
+        &mut self,
+        range: Range<usize>,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(edit) = self.dm(window, cx, |model, _, _| model.pick(range, text)) else {
+            return false;
+        };
+        self.note.edited(edit);
+        self.flush(window, cx)
+    }
+
+    /// The note `key`'s link, at the caret or over the selected words on one line (they are the
+    /// words the link shows; over part of a link, that link is replaced whole), or at the end of
+    /// a note at rest; written for its place (`\|` in a table). The one "insert this link here"
+    /// of the editor (`NoteHandle::insert_link`). Why it wrote none, in the DM's words.
+    pub(super) fn insert_link(
+        &mut self,
+        key: &NoteKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let links = self
+            .links_source(cx)
+            .ok_or_else(|| "The campaign’s notes are still loading.".to_owned())?;
+        // The model takes the text area before the place is read.
+        self.dm(window, cx, |_, _, _| ());
+        let model = self.note.read();
+        let (range, shown) = match chosen(model) {
+            Some(Chosen { range, shown, .. }) => (range, Some(shown)),
+            None => {
+                let at = model
+                    .selection()
+                    .map_or(model.source().len(), |selection| selection.head.get());
+                (at..at, None)
+            }
+        };
+        let context = model.link_context(range.start).ok_or_else(|| {
+            "No link can go here: it is code, a comment or the front matter.".to_owned()
+        })?;
+        let link = links
+            .link(key, shown.as_deref(), context)
+            .ok_or_else(|| "That note is gone from the campaign.".to_owned())?;
+        if self.write_exact(range, link.text(), window, cx) {
+            Ok(())
+        } else {
+            Err("The note changed as the link went in, so nothing was written.".to_owned())
+        }
+    }
+
+    /// A note the picker made, and its link: its result line, with Undo. Lines whose Undo
+    /// ended go now.
+    fn links_made(&mut self, made: MadeFile, link: String) {
+        let state = &mut self.links_state;
+        state
+            .made
+            .retain(|line| !matches!(line.stage, MadeStage::Ended(_)));
+        state.serial += 1;
+        state.made.push(MadeLink {
+            serial: state.serial,
+            made,
+            link,
+            stage: MadeStage::Made,
+        });
+    }
+
+    /// Undo of the note `serial` names: its file goes only while it holds the bytes Splat wrote
+    /// (else the Undo ends, and its line says why); then its link goes, only while the words
+    /// hold it once. A link written twice since stops the Undo before it acts, and it says so.
+    pub(super) fn links_unmake(
+        &mut self,
+        serial: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(at) =
+            self.links_state.made.iter().position(|line| {
+                line.serial == serial && !matches!(line.stage, MadeStage::Ended(_))
+            })
+        else {
+            return;
+        };
+        // The model takes the text area before the words are read.
+        self.dm(window, cx, |_, _, _| ());
+        let (name, link, unmake) = {
+            let line = &self.links_state.made[at];
+            (
+                line.made.name.clone(),
+                line.link.clone(),
+                line.made.unmake.clone(),
+            )
+        };
+        let places: Vec<usize> = self
+            .note
+            .read()
+            .source()
+            .match_indices(link.as_str())
+            .map(|(place, _)| place)
+            .take(2)
+            .collect();
+        if places.len() > 1 {
+            self.links_state.made[at].stage = MadeStage::Held(format!(
+                "The note links “{name}” more than once now, so Splat cannot tell which link to take out. Take out the links you do not want, then press Undo again."
+            ));
+            cx.notify();
+            return;
+        }
+        if let Err(reason) = unmake(cx) {
+            self.links_state.made[at].stage = MadeStage::Ended(reason);
+            cx.notify();
+            return;
+        }
+        let kept = places
+            .first()
+            .is_some_and(|&place| !self.write_exact(place..place + link.len(), "", window, cx));
+        if kept {
+            self.links_state.made[at].stage = MadeStage::Ended(format!(
+                "Removed “{name}”. Its link stays: the note changed as Splat took it out."
+            ));
+        } else {
+            self.links_state.made.remove(at);
+        }
+        cx.notify();
+    }
+
+    /// The line of `serial` goes (its Dismiss).
+    fn links_dismiss_made(&mut self, serial: u64, cx: &mut Context<Self>) {
+        self.links_state.made.retain(|line| line.serial != serial);
+        cx.notify();
     }
 
     /// `Save to World`: the rolled NPC becomes a World note, and its link goes in.
@@ -734,6 +920,66 @@ struct Shown {
     loading: bool,
     /// The words are empty: nothing searched yet.
     empty: bool,
+}
+
+/// The result lines of the notes this editor's picker made (`Links::made`), each with its Undo
+/// while it is offered; `None` with none.
+pub(super) fn made_lines(
+    state: &Entity<NoteState>,
+    id: &ElementId,
+    cx: &App,
+) -> Option<AnyElement> {
+    use crate::design::outcome::{UndoStep, Verb};
+    use crate::gui::kit;
+    let lines = &state.read(cx).links_state.made;
+    if lines.is_empty() {
+        return None;
+    }
+    let scope = kit::UndoScope::new(id.clone());
+    let child = |part: String| ElementId::NamedChild(std::sync::Arc::new(id.clone()), part.into());
+    let mut column = div().flex().flex_col().gap(XS).pt(XS);
+    for line in lines {
+        let serial = line.serial;
+        let name = &line.made.name;
+        let (tone, words) = match &line.stage {
+            MadeStage::Made => (
+                kit::Tone::Success,
+                format!("Added “{name}” to the World and linked it."),
+            ),
+            MadeStage::Held(reason) | MadeStage::Ended(reason) => {
+                (kit::Tone::Warning, reason.clone())
+            }
+        };
+        let mut message = kit::Message::new(tone, words).small();
+        if matches!(line.stage, MadeStage::Ended(_)) {
+            let dismisses = state.clone();
+            message = message.dismiss(
+                kit::IconButton::new(
+                    child(format!("made-dismiss-{serial}")),
+                    crate::gui::icons::CLOSE,
+                    "Dismiss",
+                )
+                .on_click(move |_, _, cx| {
+                    dismisses.update(cx, |state, cx| state.links_dismiss_made(serial, cx));
+                }),
+            );
+        } else {
+            let undoes = state.clone();
+            let label = UndoStep::of(Verb::Add, format!("“{name}”")).label();
+            message = message.action(kit::Undo::new(
+                &scope,
+                None,
+                kit::Button::quiet(child(format!("made-undo-{serial}")), label)
+                    .density(theme::Density::Read)
+                    .line_start(),
+                move |window, cx| {
+                    undoes.update(cx, |state, cx| state.links_unmake(serial, window, cx));
+                },
+            ));
+        }
+        column = column.child(message);
+    }
+    Some(column.into_any_element())
 }
 
 /// The open picker's layer, under the place it opened at.

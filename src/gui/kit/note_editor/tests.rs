@@ -103,7 +103,9 @@ thread_local! {
 /// index); the rows asked are counted (`ROWS_ASKED`).
 struct TestLinks {
     notes: Vec<(uuid::Uuid, String, String)>,
-    created: RefCell<Vec<String>>,
+    /// The notes made and not taken back: a test takes one out to stand for a file changed
+    /// since (its Undo then refuses).
+    created: Rc<RefCell<Vec<String>>>,
 }
 
 impl TestLinks {
@@ -120,7 +122,7 @@ impl TestLinks {
                     )
                 })
                 .collect(),
-            created: RefCell::default(),
+            created: Rc::default(),
         }
     }
 }
@@ -200,11 +202,26 @@ impl super::LinkSource for TestLinks {
         }
     }
 
-    fn make(&self, new: &super::NewNote, _: &mut gpui::App) -> Result<(), String> {
-        if let super::Made::Note(name) = &new.made {
-            self.created.borrow_mut().push(name.clone());
-        }
-        Ok(())
+    fn make(&self, new: &super::NewNote, _: &mut gpui::App) -> Result<super::MadeFile, String> {
+        let super::Made::Note(name) = &new.made else {
+            return Err("No World in a test.".to_owned());
+        };
+        self.created.borrow_mut().push(name.clone());
+        let (created, made) = (self.created.clone(), name.clone());
+        Ok(super::MadeFile {
+            name: name.clone(),
+            unmake: Rc::new(move |_| {
+                let mut created = created.borrow_mut();
+                let at = created
+                    .iter()
+                    .position(|other| *other == made)
+                    .ok_or_else(|| {
+                        format!("“{made}” changed or moved since Splat made it, so it stays.")
+                    })?;
+                created.remove(at);
+                Ok(())
+            }),
+        })
     }
 
     fn roll_npc(&self) -> Result<splat_content_ui::npc_generator::Generated, String> {
@@ -10723,7 +10740,9 @@ fn a_double_press_is_the_platforms_count() {
 /// The link picker (`moves::links`): `[[` opens it at the marks, the words typed after them find
 /// notes, and Enter writes the chosen note's link in place of the marks and the words, as one
 /// step that one Ctrl+Z takes back. Two notes of one name are two rows, and the link names the
-/// one chosen. `Create` makes a note of the words. Escape and a new line close it and leave the
+/// one chosen. `Create` makes a note of the words, and its Undo takes the note and the link
+/// back, only while each is as Splat left it. `NoteHandle::insert_link` writes a link over the
+/// selected words. Escape and a new line close it and leave the
 /// words. `/` lists the commands, and `Link a note` turns it into `[[`. Ctrl+K on selected words
 /// links them. A key asks the source for the same rows at 5,000 notes and at 20,000.
 #[test]
@@ -10823,6 +10842,88 @@ fn the_link_picker() {
     shell.press("enter");
     assert_eq!(words(&pair), "[[Ash Tower]]");
     assert_eq!(links.created.borrow().as_slice(), ["Ash Tower"]);
+    // Its Undo, under the note: the note goes, and its link with it.
+    let says =
+        |shell: &mut Shell, part: &str| shell.texts().iter().any(|(words, _)| words.contains(part));
+    assert!(says(
+        &mut shell,
+        "Added “Ash Tower” to the World and linked it."
+    ));
+    shell.click("Undo add “Ash Tower”");
+    assert_eq!(words(&pair), "", "Undo took the link out");
+    assert!(links.created.borrow().is_empty(), "Undo removed the note");
+    assert!(
+        shell.bounds("Undo add “Ash Tower”").is_none(),
+        "its line went with its Undo"
+    );
+    // A, then an unrelated B: Undo of A leaves B's note, B's link and the words between.
+    pair.reset(&mut shell, Which::Note, "", 0..0, false);
+    shell.type_text("[[Ash Tower");
+    shell.press("enter");
+    shell.type_text(" and ");
+    shell.type_text("[[Brook Mill");
+    shell.press("enter");
+    assert_eq!(words(&pair), "[[Ash Tower]] and [[Brook Mill]]");
+    shell.click("Undo add “Ash Tower”");
+    assert_eq!(words(&pair), " and [[Brook Mill]]", "B's words stay");
+    assert_eq!(
+        links.created.borrow().as_slice(),
+        ["Brook Mill"],
+        "B's note stays"
+    );
+    // B's file changed since: its Undo refuses, says why, and the link stays.
+    links.created.borrow_mut().clear();
+    shell.click("Undo add “Brook Mill”");
+    assert_eq!(
+        words(&pair),
+        " and [[Brook Mill]]",
+        "a refused Undo takes no link"
+    );
+    assert!(says(
+        &mut shell,
+        "“Brook Mill” changed or moved since Splat made it"
+    ));
+    assert!(
+        shell.bounds("Undo add “Brook Mill”").is_none(),
+        "a refused Undo ends"
+    );
+    // The link written twice since: the Undo does nothing and says why; with no link left, it
+    // removes the note.
+    pair.reset(&mut shell, Which::Note, "", 0..0, false);
+    shell.type_text("[[Cold Ford");
+    shell.press("enter");
+    pair.reset(
+        &mut shell,
+        Which::Note,
+        "[[Cold Ford]] [[Cold Ford]]",
+        0..0,
+        false,
+    );
+    shell.click("Undo add “Cold Ford”");
+    assert_eq!(words(&pair), "[[Cold Ford]] [[Cold Ford]]");
+    assert_eq!(links.created.borrow().as_slice(), ["Cold Ford"]);
+    assert!(says(
+        &mut shell,
+        "The note links “Cold Ford” more than once now"
+    ));
+    pair.reset(&mut shell, Which::Note, "Cold", 0..0, false);
+    shell.click("Undo add “Cold Ford”");
+    assert_eq!(words(&pair), "Cold");
+    assert!(links.created.borrow().is_empty(), "the note went");
+    // `NoteHandle::insert_link`: over the selected words, which it shows, as one step.
+    pair.reset(&mut shell, Which::Note, "Met wolf today", 4..8, false);
+    let (note, wolf) = (
+        pair.note.clone(),
+        super::NoteKey::File {
+            id: uuid::Uuid::from_u128(3),
+            path: "Creatures/Cinder Wolf.md".into(),
+        },
+    );
+    let inserted = shell.update(move |_, window, cx| note.insert_link(&wolf, window, cx));
+    assert_eq!(inserted, Ok(()));
+    assert_eq!(words(&pair), "Met [[Creatures/Cinder Wolf|wolf]] today");
+    shell.press("ctrl-z");
+    assert_eq!(words(&pair), "Met wolf today", "one Ctrl+Z takes it back");
     // `/` where a word starts lists the commands; `Link a note` turns it into `[[`.
     pair.reset(&mut shell, Which::Note, "Met ", 4..4, false);
     shell.type_text("and/");

@@ -54,6 +54,17 @@ pub struct NewNote {
     pub link: String,
 }
 
+/// A note that `LinkSource::make` made: its name, and its Undo, which removes the file only while
+/// it holds the bytes Splat wrote (else it refuses, and says why in the DM's words).
+#[derive(Clone)]
+pub struct MadeFile {
+    pub name: String,
+    pub unmake: Unmake,
+}
+
+/// A made note's Undo (`MadeFile::unmake`): `Err` is why it refused, in the DM's words.
+pub type Unmake = Rc<dyn Fn(&mut App) -> Result<(), String>>;
+
 /// The campaign's notes and Timeline events as the link picker reads them. Each call reads the
 /// campaign as it is now.
 pub trait LinkSource: 'static {
@@ -86,8 +97,8 @@ pub trait LinkSource: 'static {
     fn plan(&self, made: Made, context: LinkContext, cx: &mut App) -> Result<NewNote, String>;
 
     /// Make the planned note through the campaign's one create path (it never writes over a
-    /// file); or why it was not made.
-    fn make(&self, new: &NewNote, cx: &mut App) -> Result<(), String>;
+    /// file), and its Undo; or why it was not made.
+    fn make(&self, new: &NewNote, cx: &mut App) -> Result<MadeFile, String>;
 
     /// A new NPC from the campaign's tables, or why none was made.
     fn roll_npc(&self) -> Result<Generated, String>;

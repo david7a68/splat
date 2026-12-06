@@ -1824,10 +1824,13 @@ impl NoteModel {
     /// The bytes `range` become `text`, as one step of its own with the caret after it: the link
     /// the DM picked in the note editor's link picker, from a list drawn for these words. Its one
     /// edit is made here and comes back for the draft as `Exact::Pick`: on newer words the draft
-    /// makes no change. `None`, and nothing changes, when nothing is open, when `range` is not of
+    /// makes no change. A note at rest opens with the caret after it (the Undo of a made note
+    /// takes its link out from a button). `None`, and nothing changes, when `range` is not of
     /// the words, or when it touches a block the caller manages.
     pub fn pick(&mut self, range: Range<usize>, text: &str) -> Option<Edit> {
-        let before = self.selection()?;
+        let before = self
+            .selection()
+            .unwrap_or_else(|| Selection::of(range.start..range.start, false));
         let fits = |at: usize| at <= self.source.len() && self.source.is_char_boundary(at);
         if range.start > range.end || !fits(range.start) || !fits(range.end) {
             return None;

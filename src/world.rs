@@ -1483,7 +1483,45 @@ fn create_with_details(
     kind: &WorldType,
     details: &str,
 ) -> Result<Uuid, String> {
-    create_at(campaign, name, kind, details).map(|(id, _)| id)
+    create_at(campaign, name, kind, details).map(|made| made.id)
+}
+
+/// A new note's file as Splat made it (`create_made`): what its Undo checks before it removes
+/// the file (`unmake`). Only the create makes one, from the bytes it wrote.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MadeNote {
+    pub id: Uuid,
+    pub name: String,
+    /// Its path from the campaign's root.
+    pub relative: String,
+    print: batch::Print,
+}
+
+/// `create_entry` (or `create_generated`, with the NPC's `details`), giving back what it made,
+/// for an Undo.
+pub fn create_made(
+    campaign: &Campaign,
+    name: &str,
+    kind: &WorldType,
+    details: &str,
+) -> Result<MadeNote, String> {
+    create_at(campaign, name, kind, details)
+}
+
+/// Undo of a made note: the file goes only while it holds the bytes Splat wrote; else it stays,
+/// and the reason says why.
+pub fn unmake(campaign_root: &Path, made: &MadeNote) -> Result<(), String> {
+    let path = note_path(campaign_root, &made.relative)?;
+    match batch::remove_seen(&path, &made.print) {
+        batch::Written::Done(_) | batch::Written::Unsynced(..) => Ok(()),
+        batch::Written::Refused(batch::Refusal::Changed) => Err(format!(
+            "“{}” changed or moved since Splat made it, so it stays.",
+            made.name
+        )),
+        other => Err(other
+            .words(&path)
+            .unwrap_or_else(|| format!("“{}” could not be removed.", made.name))),
+    }
 }
 
 /// Where a new entry named `name` of `kind` would go, from the campaign's root: the path
@@ -1508,7 +1546,7 @@ fn create_at(
     name: &str,
     kind: &WorldType,
     details: &str,
-) -> Result<(Uuid, String), String> {
+) -> Result<MadeNote, String> {
     let relative = planned_entry(campaign, name, kind)?;
     let name = name.trim();
     let folder = folder_for(campaign, kind);
@@ -1540,7 +1578,12 @@ fn create_at(
     } else {
         id
     };
-    Ok((id, relative))
+    Ok(MadeNote {
+        id,
+        name: name.to_owned(),
+        relative,
+        print: batch::Print::of(text.as_bytes()),
+    })
 }
 
 /// What giving a note a type gives the DM, in the DM's words. It does not repeat the section
@@ -1802,7 +1845,8 @@ pub fn make_npc_note(
     campaign: &Campaign,
     entry: &Entry,
 ) -> Result<Uuid, String> {
-    let (id, path) = create_at(campaign, &entry.name, &WorldType::NPC, "")?;
+    let made = create_at(campaign, &entry.name, &WorldType::NPC, "")?;
+    let (id, path) = (made.id, made.relative);
     let text = file_fault::read_note(&campaign.path, &path)?;
     let npc = Entry::parse(&path, &text)?;
     set_world_field(
