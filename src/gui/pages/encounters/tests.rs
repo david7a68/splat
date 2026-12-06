@@ -92,49 +92,94 @@ fn encounter_list() {
         "the ledger lists the new encounters"
     );
     let (run_walks, other_walks) = (walked().0 - before.0, walked().1 - before.1);
-    // The long ledger is a measured column, which makes only the rows in view: Tab carries it
-    // on to the rows past the view, and Shift+Tab back to its top. Each control that a key gives
-    // the keyboard comes whole into the window. A control is named by its target.
+    // The long ledger is a key list of rows of their own heights (`kit::Keys::measured`), which
+    // makes only the rows in view. From the search, Down and Up walk the rows of runs,
+    // encounters and groups, each known by its file, on past the view and back; the active row
+    // comes into view with its mark. The row menu holds the row's ⋯ items. Tab leaves the list
+    // where it is: each control it reaches is whole in the window.
     let height = shell.size().height;
-    let focused_name = |shell: &mut Shell| {
-        let (bounds, _) = crate::gui::kit::probe::focused().expect("a control has the keyboard");
-        assert!(
-            bounds.top() >= px(0.0) && bounds.bottom() <= height,
-            "the control with the keyboard is in the window: {bounds:?}"
-        );
-        let name = crate::gui::kit::probe::names()
-            .into_iter()
-            .find(|name| shell.bounds(name) == Some(bounds));
-        (bounds, name)
+    let active = |shell: &mut Shell| {
+        shell.read(|root| {
+            let page = &root.pages.encounters;
+            page.ledger
+                .as_ref()
+                .and_then(|column| column.active(&page.ledger_keys))
+        })
     };
-    let drawn: std::collections::HashSet<String> =
-        crate::gui::kit::probe::names().into_iter().collect();
-    let mut stops = Vec::new();
+    let top = |shell: &mut Shell| {
+        shell.read(|root| {
+            root.pages
+                .encounters
+                .ledger
+                .as_ref()
+                .map(|column| column.top())
+        })
+    };
+    let mark_in_view = |shell: &mut Shell, at: usize| {
+        let mark = shell
+            .bounds("Keyboard row")
+            .unwrap_or_else(|| panic!("the active row {at} shows its mark"));
+        assert!(
+            mark.top() >= px(0.0) && mark.bottom() <= height,
+            "the active row {at} is in the window: {mark:?}"
+        );
+    };
+    shell.click("Search encounters, groups and runs by name");
+    shell.press("down");
+    let (first_at, first) = active(&mut shell).expect("Down from the search starts the ledger");
+    let start_top = top(&mut shell);
+    let mut walked = vec![first_at];
     for _ in 0..100 {
-        shell.press("tab");
-        let (bounds, name) = focused_name(&mut shell);
-        if bounds.top() > px(120.0)
-            && let Some(name) = name
-        {
-            stops.push(name);
-        }
+        shell.press("down");
+        let (at, _) = active(&mut shell).expect("an active row");
+        mark_in_view(&mut shell, at);
+        walked.push(at);
     }
-    let first = stops.first().cloned().expect("Tab reached the ledger");
-    let beyond = stops.iter().find(|name| !drawn.contains(*name));
+    let (far, far_name) = active(&mut shell).expect("an active row");
     assert!(
-        stops.len() > 60 && beyond.is_some(),
-        "Tab walked the ledger to a control that was out of view before: {} stops, {beyond:?}",
-        stops.len()
+        walked.windows(2).all(|pair| pair[0] < pair[1]) && top(&mut shell) > start_top,
+        "Down walked the ledger's rows past the view, one at a time and over the headings: \
+         {walked:?}, to {far_name}"
     );
-    let mut back = false;
-    for _ in 0..100 {
-        shell.press("shift-tab");
-        if focused_name(&mut shell).1.as_ref() == Some(&first) {
-            back = true;
-            break;
+    shell.press("shift-f10");
+    assert!(
+        shell.bounds("Delete the saved run").is_some() || shell.bounds("Remove").is_some(),
+        "the active row's menu holds its ⋯ items"
+    );
+    shell.press("escape");
+    shell.press("tab");
+    let place = top(&mut shell);
+    for key in ["tab", "shift-tab"] {
+        for _ in 0..12 {
+            shell.press(key);
+            if let Some((bounds, _)) = crate::gui::kit::probe::focused() {
+                assert!(
+                    bounds.top() >= px(0.0) && bounds.bottom() <= height,
+                    "the control with the keyboard is in the window: {bounds:?}"
+                );
+            }
         }
+        assert_eq!(
+            top(&mut shell),
+            place,
+            "{key} leaves the key list where it is"
+        );
     }
-    assert!(back, "Shift+Tab walked the ledger back to {first}");
+    assert_eq!(
+        active(&mut shell).map(|(at, _)| at),
+        Some(far),
+        "Tab leaves the active row as it was"
+    );
+    shell.click("Search encounters, groups and runs by name");
+    for _ in 0..100 {
+        shell.press("up");
+    }
+    assert_eq!(
+        active(&mut shell),
+        Some((first_at, first.clone())),
+        "Up walked the ledger back to {first}"
+    );
+    mark_in_view(&mut shell, first_at);
     let rows = encounters + runs;
     assert!(
         run_walks <= 6 * rows,

@@ -71,6 +71,8 @@ pub struct State {
     pub reveal: Option<splat_encounters_ui::encounters::model::ChangesOf>,
     /// The list's ledger column: its blocks, widths and GPUI list (`list::LedgerColumn`).
     pub(crate) ledger: Option<list::LedgerColumn>,
+    /// The ledger's keys: its active row, by its object (`list::ledger_keys`).
+    pub ledger_keys: crate::gui::kit::KeyList,
 }
 
 /// Once, when the root is built.

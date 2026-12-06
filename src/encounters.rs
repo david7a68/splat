@@ -4162,15 +4162,24 @@ impl Encounters {
 
     /// Issue #1048: `encounters` more encounters, each with a group of its own, and `runs` saved
     /// runs of them (every other one ended), as if the last read found them: a test of the
-    /// ledger's cost at scale. Returns the new runs' ids.
+    /// ledger's cost at scale. Returns the new runs' ids. A second call adds new files, numbered
+    /// on from the first call's, as a folder holds one file of a path.
     #[cfg(any(test, feature = "test-support"))]
     pub fn simulate_scale(&mut self, encounters: usize, runs: usize) -> Vec<Uuid> {
         let snapshot = self.snapshot.as_mut().expect("a read of the encounters");
         let mut templates = std::mem::take(&mut snapshot.templates).into_rows();
         let mut groups: Vec<_> = snapshot.groups.shared().iter().cloned().collect();
         let mut rows: Vec<_> = snapshot.runs.iter().cloned().collect();
+        let made = groups
+            .iter()
+            .filter(|group| group.path.starts_with("Scale group "))
+            .count();
+        let ran = rows
+            .iter()
+            .filter(|run| run.path.to_string_lossy().starts_with("scale-"))
+            .count();
         let mut ids = Vec::new();
-        for n in 0..encounters {
+        for n in made..made + encounters {
             let (id, name) = (Uuid::new_v4(), format!("Scale fight {n}"));
             groups.push(Arc::new(crate::encounter_run::RunGroup {
                 id: Uuid::new_v4(),
@@ -4204,7 +4213,7 @@ impl Encounters {
             let id = Uuid::new_v4();
             ids.push(id);
             rows.push(crate::encounter_run::SavedRunInfo {
-                path: format!("scale-{n}.json").into(),
+                path: format!("scale-{}.json", ran + n).into(),
                 id: Some(id),
                 source: Some(template.id),
                 encounter: template.name.clone(),
