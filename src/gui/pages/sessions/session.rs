@@ -322,19 +322,21 @@ fn details(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
                     "{} {noun}",
                     crate::design::components::grouped_number(words)
                 ));
-                headings
-                    .iter()
-                    .enumerate()
-                    .fold(menu, |menu, (at, heading)| {
-                        let (editor, start) = (editor.clone(), heading.text.start);
-                        menu.item(
+                // The headings' items are made only while the menu is open.
+                menu.items_when_open(move || {
+                    headings
+                        .iter()
+                        .enumerate()
+                        .map(|(at, heading)| {
+                            let (editor, start) = (editor.clone(), heading.text.start);
                             kit::MenuItem::keyed(format!("heading-{at}"), heading.words.clone())
                                 .on_click(move |_, window, cx| {
                                     editor.set_caret(start, window, cx);
                                     editor.focus(window, cx);
-                                }),
-                        )
-                    })
+                                })
+                        })
+                        .collect()
+                })
             });
     div()
         .flex()

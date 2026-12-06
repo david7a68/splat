@@ -5,7 +5,7 @@ use super::{
     Template, body_of, create_note, create_template, folder_setting, insert_in_note,
     insert_in_plan, linked_names, list_recordings, list_templates, new_recording_path, parts_of,
     plain_links, recording_title, rename_links, rename_links_in_file, save_folder, update_details,
-    without_empty_sections, without_own_heading,
+    without_own_heading,
 };
 use crate::design::Color;
 use crate::design::save_row::SaveWord;
@@ -1166,8 +1166,15 @@ impl RecordingStatus {
 }
 
 fn words_to_read(body: &str, book: &Book) -> String {
+    words_to_read_spliced(body, book).0
+}
+
+/// `words_to_read`, with what its two steps replaced, in order (`spliced::Splices`).
+fn words_to_read_spliced(body: &str, book: &Book) -> (String, [super::spliced::Splices; 2]) {
     let _ = book;
-    without_empty_sections(&crate::world::with_links(body, &Default::default()))
+    let (linked, links) = crate::world::with_links_recorded(body, &Default::default());
+    let (read, sections) = super::without_empty_sections_spliced(&linked);
+    (read, [super::spliced::Splices::of(links), sections])
 }
 
 fn updated_event_links(body: &str, book: &Book) -> (String, usize) {
@@ -1321,19 +1328,24 @@ pub(super) fn compact_plan_for_reading(
 }
 
 /// The same, with the range of the summary it put in place of the plan's words (none beside
-/// the plan, or when the plan stays as it is): Read takes the summary from there.
+/// the plan, or when the plan stays as it is): Read takes the summary from there. And the part
+/// of `body` it replaced, with the length it became (`spliced::Splices`).
 pub(super) fn compact_plan(
     body: &str,
     fights: &[PlanFight],
     groups: &[std::sync::Arc<crate::encounter_run::RunGroup>],
     scenes: &[&str],
     beside: bool,
-) -> (String, Option<std::ops::Range<usize>>) {
+) -> (
+    String,
+    Option<std::ops::Range<usize>>,
+    super::spliced::Splices,
+) {
     // The plan's heading and words, from one call: what is cut or replaced below is what was
     // read here.
     let headings = super::headings(body);
     let Some(found) = headings.section(body, super::PLAN) else {
-        return (body.to_owned(), None);
+        return (body.to_owned(), None, Default::default());
     };
     let plan = body[found.words.clone()].trim();
     // The plan's blocks (`Headings::blocks`): a heading or a code block in it is the DM's own,
@@ -1378,7 +1390,7 @@ pub(super) fn compact_plan(
             })
         });
     if !only_planned_links {
-        return (body.to_owned(), None);
+        return (body.to_owned(), None, Default::default());
     }
     let fight_count = lines
         .iter()
@@ -1430,10 +1442,12 @@ pub(super) fn compact_plan(
     let mut reading = body.to_owned();
     if beside {
         reading.replace_range(found.heading.start..end, "");
-        return (reading, None);
+        let cut = super::spliced::Splices::of([(found.heading.start..end, 0)]);
+        return (reading, None, cut);
     }
     reading.replace_range(start..end, &words);
-    (reading, Some(start..start + words.len()))
+    let cut = super::spliced::Splices::of([(start..end, words.len())]);
+    (reading, Some(start..start + words.len()), cut)
 }
 
 /// Whether `body` has written words (`Headings::blocks`): a code block, or a line of words that

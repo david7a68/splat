@@ -262,6 +262,11 @@ pub(crate) struct Paragraph {
 #[derive(Clone, Debug)]
 pub(crate) struct Table {
     pub rows: Vec<Vec<String>>,
+    /// Each cell's map from its words to the source, by row and column as `rows` holds them:
+    /// the parser carries where a cell's words are, so a find's replace changes only bytes
+    /// that hold the words drawn. Empty when the source is not tracked; a cell drawn in other
+    /// words than its own (a dice header, a compact table's Yes) has no map.
+    pub sources: Vec<Vec<Map>>,
     pub columns: Vec<usize>,
     /// An inventory table, shown by its item, quantity, equipment and attunement.
     pub compact: bool,
@@ -412,6 +417,7 @@ impl Block {
             (Block::Table(a), Block::Table(b)) => {
                 let Table {
                     rows,
+                    sources: _,
                     columns,
                     compact,
                     rolls,
@@ -1296,6 +1302,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
     };
     let mut table: Option<Vec<Vec<String>>> = None;
     let mut row_starts = Vec::new();
+    let mut cell_sources: Vec<Vec<Map>> = Vec::new();
     let mut figures: Vec<Figure> = Vec::new();
     let mut in_figure = false;
     // The size of the words of the paragraph being read: a heading's own, else the prose's.
@@ -1564,6 +1571,9 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
             Event::Start(Tag::TableHead | Tag::TableRow) => {
                 if let Some(rows) = &mut table {
                     rows.push(Vec::new());
+                    if blocks.offsets.is_some() {
+                        cell_sources.push(Vec::new());
+                    }
                     if let Some((offsets, lines)) =
                         blocks.offsets.as_ref().zip(blocks.lines.as_ref())
                     {
@@ -1577,10 +1587,14 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
             Event::Start(Tag::TableCell) => {
                 if let Some(row) = table.as_mut().and_then(|rows| rows.last_mut()) {
                     row.push(String::new());
+                    if let Some(row) = cell_sources.last_mut() {
+                        row.push(Map::default());
+                    }
                 }
             }
             Event::End(TagEnd::Table) => {
                 if let Some(mut rows) = table.take() {
+                    let mut sources = std::mem::take(&mut cell_sources);
                     if dense && rows.first().is_some_and(|row| row == &["Field", "Value"]) {
                         rows.remove(0);
                         blocks.push_at(Block::Fields(rows), Some(range));
@@ -1611,6 +1625,9 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                         && let Some(header) = rows.first_mut().and_then(|row| row.first_mut())
                         && header.trim().is_empty()
                     {
+                        if let Some(map) = sources.first_mut().and_then(|row| row.first_mut()) {
+                            *map = Map::default();
+                        }
                         *header = dice
                             .strip_prefix('1')
                             .filter(|value| value.starts_with('d'))
@@ -1624,6 +1641,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                     blocks.push_with_source(
                         Block::Table(Box::new(Table {
                             rows,
+                            sources,
                             columns,
                             compact,
                             control,
@@ -1635,13 +1653,29 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                 }
                 inventory_table = false;
             }
-            Event::Text(text) | Event::Code(text) if table.is_some() => {
+            event @ (Event::Text(_) | Event::Code(_)) if table.is_some() => {
+                let (Event::Text(text) | Event::Code(text)) = &event else {
+                    continue;
+                };
                 if let Some(cell) = table
                     .as_mut()
                     .and_then(|rows| rows.last_mut())
                     .and_then(|row| row.last_mut())
                 {
-                    cell.push_str(&text);
+                    if let Some((map, offsets)) = cell_sources
+                        .last_mut()
+                        .and_then(|row| row.last_mut())
+                        .zip(blocks.offsets.as_ref())
+                    {
+                        if matches!(event, Event::Code(_)) {
+                            source::code_span(map, text, parsed, range.clone(), offsets);
+                        } else if parsed.get(range.clone()) == Some(&**text) {
+                            map.copy(offsets, range.clone());
+                        } else {
+                            map.push(text.len(), offsets.range(range.clone()), false);
+                        }
+                    }
+                    cell.push_str(text);
                 }
             }
             Event::Start(Tag::Heading {

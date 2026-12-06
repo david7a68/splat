@@ -560,6 +560,9 @@ pub(super) struct Frame {
     pub focus: FocusHandle,
     pub probe: SourceProbe,
     pub reveal: bool,
+    /// The words this frame draws (`words`), stamped: a replace made from the matches drawn
+    /// on them is refused once they change (`NoteState::replace`).
+    pub drawn: Stamped<()>,
 }
 
 /// What one note's editor keeps: the model and its text area (`Note`, the only way to them),
@@ -877,6 +880,7 @@ impl NoteState {
             focus: self.focus.clone(),
             probe: self.probe.clone(),
             reveal: self.note.reveal(),
+            drawn: model.stamp(()),
         }
     }
 
@@ -1951,17 +1955,23 @@ impl NoteState {
         }
     }
 
-    /// The find's replace (Ctrl+H, `kit::find::Replacer`): the ranges still a match of `query`
-    /// become `with`, as one edit of the DM's through the note's one edit path (one Undo step).
-    /// How many it replaced.
+    /// The find's replace (Ctrl+H, `kit::find::Replacer`): `ranges`, drawn on the words
+    /// `drawn` stamps, become `with`, as one edit of the DM's through the note's one edit path
+    /// (one Undo step). Refused whole, before any edit, when the words changed since they were
+    /// drawn; else the ranges still a match of `query` are replaced, and it says how many.
     pub(super) fn replace(
         &mut self,
+        drawn: &Stamped<()>,
         query: &crate::gui::kit::find::Needle,
         ranges: &[std::ops::Range<usize>],
         with: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> usize {
+    ) -> crate::gui::kit::find::Replaced {
+        use crate::gui::kit::find::Replaced;
+        if self.note.read().read(drawn).is_none() {
+            return Replaced::Changed;
+        }
         self.inputs += 1;
         let replaced = self.dm(window, cx, |model, _, _| {
             model.replace_matches(ranges, with, |words, range| {
@@ -1975,7 +1985,7 @@ impl NoteState {
         // On words newer than the matches (`Exact::Replace`) the draft makes no change.
         let made = self.flush(window, cx);
         cx.notify();
-        if made { count } else { 0 }
+        Replaced::Done(if made { count } else { 0 })
     }
 
     /// Ctrl+Enter: with the caret inside a link's source, follow it (as Ctrl+click does); else

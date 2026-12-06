@@ -16,9 +16,9 @@ use super::{SplatRoot, kit};
 use crate::Splat;
 use crate::fixtures::{Seed, World};
 use gpui::{
-    AnyWindowHandle, AppContext, Bounds, Context, Entity, HeadlessAppContext, Keystroke, Modifiers,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point,
-    ScrollDelta, ScrollEvent, Size, Window, point, px, size,
+    AnyWindowHandle, App, AppContext, Bounds, Context, Entity, HeadlessAppContext, Keystroke,
+    Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput,
+    Point, ScrollDelta, ScrollEvent, Size, Window, point, px, size,
 };
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -467,6 +467,17 @@ impl Shell {
             .update_window(self.window, |_, window, cx| {
                 root.update(cx, |root, cx| update(root, window, cx))
             })
+            .expect("the window");
+        self.settle();
+        result
+    }
+
+    /// Act in the window as an event does, with no entity held (a kit handle's own act, which
+    /// may update the root), then settle. Nothing draws while `act` runs.
+    pub(crate) fn in_window<R>(&mut self, act: impl FnOnce(&mut Window, &mut App) -> R) -> R {
+        let result = self
+            .cx
+            .update_window(self.window, |_, window, cx| act(window, cx))
             .expect("the window");
         self.settle();
         result

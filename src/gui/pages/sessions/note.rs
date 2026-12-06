@@ -39,9 +39,10 @@ pub(crate) struct State {
     /// The session page drew `Read` or `Write` in the last frame, beside the plan or not
     /// (`session::render`): what Ctrl+E acts on.
     pub(super) read_toggle: Option<bool>,
-    /// The find in the page's note, in Write and in Read, and in the Notes panel's (`kit::find`).
-    find: kit::FindHandle,
-    panel_find: kit::FindHandle,
+    /// The find in the page's note, in Write and in Read, and in the Notes panel's (`kit::find`),
+    /// each owned by the session note it is drawn on.
+    find: OwnedFind,
+    panel_find: OwnedFind,
     /// Where words typed or pasted while the keyboard is with the page go in this frame: the
     /// Notes panel's editor, only while the panel drew an editable note (`panel::render`). The
     /// shell writes it once a frame (`set_page_text`), so it never outlives the editor it names.
@@ -50,6 +51,37 @@ pub(crate) struct State {
     /// what the platform sends an input method's composition to (tests).
     #[cfg(test)]
     pub(crate) platform_text: Option<NoteText>,
+}
+
+/// A find bar and its owner: one session's note in one view (the page's, or the Notes
+/// panel's). Its words, current match, held place and the replace of its matches are that
+/// note's only: when the view draws another session's note, the bar is that note's, a new one,
+/// so nothing found in one note can replace words in another.
+#[derive(Default)]
+struct OwnedFind {
+    owner: Option<Uuid>,
+    find: kit::FindHandle,
+}
+
+impl State {
+    /// The page's find bar, for the note drawn in the page now (tests).
+    #[cfg(test)]
+    pub(super) fn page_find(&self) -> kit::FindHandle {
+        self.find.find.clone()
+    }
+}
+
+impl OwnedFind {
+    /// The bar of `owner`'s note: this one while it is that note's, else a new one.
+    fn of(&mut self, owner: Option<Uuid>) -> kit::FindHandle {
+        if self.owner != owner {
+            *self = Self {
+                owner,
+                find: kit::FindHandle::default(),
+            };
+        }
+        self.find.clone()
+    }
 }
 
 /// The words the DM types or pastes while the keyboard is with the page (the shell's page area,
@@ -543,8 +575,8 @@ fn drawn_editor(
                 .flatten()
         });
     let find = match frame {
-        Frame::Page => root.pages.sessions.note.find.clone(),
-        Frame::Panel => root.pages.sessions.note.panel_find.clone(),
+        Frame::Page => root.pages.sessions.note.find.of(session),
+        Frame::Panel => root.pages.sessions.note.panel_find.of(session),
     };
     let editor = editor.find(&find);
     let drawn = div()
@@ -675,7 +707,8 @@ fn read(root: &mut SplatRoot, beside: bool, cx: &mut Context<SplatRoot>) -> AnyE
         return div().into_any_element();
     };
     let measure = frame_width(cx) - frame_edges();
-    let find = root.pages.sessions.note.find.clone();
+    let session = root.app.sessions.gv_selected();
+    let find = root.pages.sessions.note.find.of(session);
     let mut column = div().flex().flex_col().gap(S).max_w(measure);
     if !view.written {
         column = column.child(

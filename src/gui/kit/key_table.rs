@@ -277,6 +277,8 @@ pub struct Line {
 pub struct Section {
     pub heading: &'static str,
     mode: Option<&'static str>,
+    /// Its rows are a text field's own keys (`in_field`).
+    field: bool,
     lines: Vec<Line>,
     /// One line of words under the rows: when the keys work.
     note: Option<&'static str>,
@@ -290,6 +292,7 @@ impl Section {
         Self {
             heading,
             mode: None,
+            field: false,
             lines: rows
                 .iter()
                 .map(|row| Line {
@@ -335,6 +338,18 @@ impl Section {
         }
     }
 
+    /// A text field's own keys (a find bar's Enter and Escape), acting while `field` has the
+    /// keyboard. They are bound in the field's own context, the deepest one there, so the field
+    /// takes their strokes before any page or app row: they meet only other rows of the same
+    /// field, never a page's or the app's.
+    pub fn in_field<A>(heading: &'static str, field: &'static str, rows: &[KeyRow<A>]) -> Self {
+        Self {
+            mode: Some(field),
+            field: true,
+            ..Self::new(heading, rows)
+        }
+    }
+
     /// Its lines as the panel shows them: keys, then words.
     pub fn lines(&self) -> impl Iterator<Item = (&str, &'static str)> {
         self.lines
@@ -360,7 +375,12 @@ pub fn clashes(sections: &[Section]) -> Vec<String> {
     for (at, (section, line, stroke)) in rows.iter().enumerate() {
         for (other_section, other, other_stroke) in &rows[at + 1..] {
             let (mode, other_mode) = (section.mode, other_section.mode);
-            let live_together = mode.is_none() || other_mode.is_none() || mode == other_mode;
+            // A field's own rows take their strokes first while it has the keyboard.
+            let live_together = if section.field || other_section.field {
+                section.field && other_section.field && mode == other_mode
+            } else {
+                mode.is_none() || other_mode.is_none() || mode == other_mode
+            };
             // A page's step under the app's order of that key.
             let ordered = section.orders_stroke(stroke) != other_section.orders_stroke(stroke);
             if live_together && !ordered && stroke == other_stroke && !std::ptr::eq(*line, *other) {
@@ -553,5 +573,18 @@ mod tests {
         ]);
         assert_eq!(found.len(), 1, "two page Escapes clash: {found:?}");
         assert!(found[0].contains("Dismiss") && found[0].contains("Step back"));
+        // A field's own keys meet no page or app row, only the same field's other rows.
+        let found = clashes(&[
+            Section::new("App", APP).orders(&[Chord::Plain("escape")]),
+            Section::new("Page", STEP),
+            Section::in_field("Field", "a field", STEP),
+        ]);
+        assert_eq!(found, Vec::<String>::new());
+        let found = clashes(&[
+            Section::in_field("Field", "a field", STEP),
+            Section::in_field("Field", "a field", PLAY),
+            Section::in_field("Other", "another field", STEP),
+        ]);
+        assert_eq!(found.len(), 1, "one field's two Escapes clash: {found:?}");
     }
 }

@@ -36,8 +36,9 @@ pub(crate) struct Match {
     /// the current match by when the matches are found again.
     pub anchor: usize,
     /// The source bytes that hold the matched words exactly as they are drawn: what a replace
-    /// changes. `None` where they do not (a match across a mark, a field drawn in other words,
-    /// a cell whose row the source does not pair match for match): no replace reaches it.
+    /// changes, as the parser carried them (`source::Map`). `None` where they are not one exact
+    /// run (a match across a mark or a link, a field or a title drawn in other words): no
+    /// replace reaches it.
     pub source: Option<Range<usize>>,
 }
 
@@ -88,48 +89,31 @@ fn searched(text: &str, map: &super::source::Map, query: &Needle) -> Vec<Range<u
         .collect()
 }
 
-/// A block drawn whole (a section's title, field rows) matched the words `drawn`, in order.
-fn whole(
-    found: &mut Vec<Match>,
-    block: usize,
-    drawn: &[String],
-    source: &str,
-    range: Range<usize>,
-    query: &Needle,
-) {
-    let first = found.len();
-    found.extend(drawn.iter().map(|_| Match {
+/// A block drawn whole (a section's title, field rows): one match for each of its `count`
+/// matches, marked on its rows. Its words are not drawn as they are written, so no replace
+/// reaches them.
+fn whole(found: &mut Vec<Match>, block: usize, count: usize, range: Range<usize>) {
+    found.extend((0..count).map(|_| Match {
         block,
         place: Place::Whole,
         anchor: range.start,
         source: None,
     }));
-    paired(&mut found[first..], drawn, source, range, query);
 }
 
-/// A block's matches drawn in other places than its source's words (a table's cells, field
-/// rows, a title): each takes the source match at its number in the block's source `range`,
-/// only when the source holds as many matches as the block draws, and only where that source
-/// match holds the drawn words byte for byte. So a replace changes no word but the one drawn.
-fn paired(
-    found: &mut [Match],
-    drawn: &[String],
+/// The source bytes of shown bytes `shown` of words whose map is `map`: only when they are one
+/// run of the source that holds the shown words byte for byte. The parser carries where words
+/// are (`source::Map`); nothing here finds them again by comparing text, so a match across a
+/// mark or beside a link's hidden target has no source and no replace reaches it.
+fn exact_source(
+    map: &super::source::Map,
+    words: &str,
+    shown: Range<usize>,
     source: &str,
-    range: Range<usize>,
-    query: &Needle,
-) {
-    let Some(range) = source.get(range.clone()).map(|_| range) else {
-        return;
-    };
-    let sourced = query.matches(source, range);
-    if sourced.len() != found.len() {
-        return;
-    }
-    for ((found, drawn), sourced) in found.iter_mut().zip(drawn).zip(sourced) {
-        if source.get(sourced.clone()) == Some(drawn.as_str()) {
-            found.source = Some(sourced);
-        }
-    }
+) -> Option<Range<usize>> {
+    let SourceByte(start) = map.at(ShownByte(shown.start), false)?;
+    let SourceByte(end) = map.at(ShownByte(shown.end), true)?;
+    (source.get(start..end)? == words.get(shown)?).then_some(start..end)
 }
 
 /// The matches of `query` in the words `shown` draws within source bytes `within`, in draw
@@ -194,13 +178,12 @@ pub(super) fn matches(shown: &Shown<'_>, within: Range<usize>, query: &Needle) -
                         continue;
                     };
                     if inside(anchor) {
-                        let source = map
-                            .at(ShownByte(shown_range.end), true)
-                            .map(|SourceByte(end)| anchor..end)
-                            .filter(|source| {
-                                shown.source.get(source.clone())
-                                    == paragraph.words.text.get(shown_range.clone())
-                            });
+                        let source = exact_source(
+                            map,
+                            &paragraph.words.text,
+                            shown_range.clone(),
+                            shown.source,
+                        );
                         found.push(Match {
                             block: at,
                             place: Place::Words(shown_range),
@@ -211,54 +194,52 @@ pub(super) fn matches(shown: &Shown<'_>, within: Range<usize>, query: &Needle) -
                 }
             }
             Block::Table(table) => {
-                let first = found.len();
-                let mut drawn = Vec::new();
                 for (row, start) in block_source.rows.iter().enumerate().take(table.rows.len()) {
                     if !inside(start.0) {
                         continue;
                     }
                     for position in 0..table.columns.len() {
                         let cell = table.cell(row, position);
+                        // The cell's own map, only while it draws its own words.
+                        let map = table
+                            .sources
+                            .get(row)
+                            .and_then(|maps| maps.get(table.columns[position]))
+                            .filter(|_| {
+                                table.rows[row]
+                                    .get(table.columns[position])
+                                    .map(String::as_str)
+                                    == Some(cell)
+                            });
                         for range in query.matches(cell, 0..cell.len()) {
-                            drawn.push(cell[range].to_owned());
                             found.push(Match {
                                 block: at,
                                 place: Place::Cell { row, position },
                                 anchor: start.0,
-                                source: None,
+                                source: map
+                                    .and_then(|map| exact_source(map, cell, range, shown.source)),
                             });
                         }
                     }
                 }
-                paired(&mut found[first..], &drawn, shown.source, range, query);
             }
             Block::Fields(rows) => {
                 if !inside(range.start) {
                     continue;
                 }
-                let drawn: Vec<String> = rows
+                let count = rows
                     .iter()
                     .flat_map(|row| super::field_row(row))
-                    .flat_map(|cell| {
-                        query
-                            .matches(&cell, 0..cell.len())
-                            .into_iter()
-                            .map(|found| cell[found].to_owned())
-                            .collect::<Vec<_>>()
-                    })
-                    .collect();
-                whole(&mut found, at, &drawn, shown.source, range, query);
+                    .map(|cell| query.matches(&cell, 0..cell.len()).len())
+                    .sum();
+                whole(&mut found, at, count, range);
             }
             Block::Section { title, .. } => {
                 if !inside(range.start) {
                     continue;
                 }
-                let drawn: Vec<String> = query
-                    .matches(title, 0..title.len())
-                    .into_iter()
-                    .map(|found| title[found].to_owned())
-                    .collect();
-                whole(&mut found, at, &drawn, shown.source, range, query);
+                let count = query.matches(title, 0..title.len()).len();
+                whole(&mut found, at, count, range);
             }
             // A figure's caption is its paragraph's words, searched there; a managed block's
             // name, a heading's jump words, rules, gaps and hidden lines are not the note's words.
@@ -360,7 +341,8 @@ mod tests {
         let note = "Café 🐉 東京: the **bold** word and [the gate](gate-notes) here.\n\n\
                     A [label](https://gate.example) and %% the gate is a trap %% done.\n\n\
                     | Who | Where | See |\n| --- | --- | --- |\n\
-                    | Ash | the ash gate | [Ford](ford-notes) |\n\n\
+                    | Ash | the ash gate | [Ford](ford-notes) |\n\
+                    | Bo | [ir**on**](iron) | an iron bar |\n\n\
                     > [!warning] Bridge out\n> The river rose.\n";
         for written in [false, true] {
             // A phrase across a mark that is not drawn is found where it is drawn.
@@ -393,9 +375,9 @@ mod tests {
         let war = found(note, false, None, "war");
         assert_eq!(war.len(), 1, "{war:?}");
         assert!(war[0].eq_ignore_ascii_case("war"), "{war:?}");
-        // A replace changes the source bytes that hold a match as it is drawn: a link's label,
-        // a cell whose row the source pairs match for match. Not a match across a mark, nor a
-        // cell whose source holds the words more often than it draws them (a link's target).
+        // A replace changes the source bytes that hold a match as it is drawn, as the parser
+        // carried them: a link's label, in a paragraph or a cell. Not a match across a mark,
+        // even where a link's hidden target holds the same words.
         let some = |words: &str| Some(words.to_owned());
         assert_eq!(replaced(note, "the gate"), [some("the gate")]);
         assert_eq!(replaced(note, "東京"), [some("東京")]);
@@ -403,7 +385,9 @@ mod tests {
         assert_eq!(replaced(note, "bold"), [some("bold")]);
         assert_eq!(replaced(note, "ash"), [some("Ash"), some("ash")]);
         assert_eq!(found(note, true, None, "ford"), ["1,2=Ford"]);
-        assert_eq!(replaced(note, "ford"), [None]);
+        assert_eq!(replaced(note, "ford"), [some("Ford")]);
+        assert_eq!(replaced(note, "iron"), [None, some("iron")]);
+        assert_eq!(replaced(note, "on"), [some("on"), some("on"), some("on")]);
         // The open block shows its source: there the source is searched, marks and all.
         let first = 0..note.find("\n\n").unwrap();
         assert_eq!(

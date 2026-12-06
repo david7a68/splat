@@ -197,10 +197,21 @@ struct Held {
 }
 
 /// A document's replace (`Markdown::replace`): the source ranges of its words to become
-/// `with`, in order. The document keeps only the ranges that are still a match of the query
-/// there, makes them one edit through its own edit path (one Undo step), and says how many it
-/// replaced.
-pub type Replacer = Rc<dyn Fn(&Needle, &[Range<usize>], &str, &mut Window, &mut App) -> usize>;
+/// `with`, in order. The replace is made in the frame its matches were drawn in, and knows the
+/// words they were drawn on: when its words changed since (a second Enter before the next
+/// frame, a key typed), it refuses the whole request before any edit (`Replaced::Changed`).
+/// Else the document keeps only the ranges that are still a match of the query there, makes
+/// them one edit through its own edit path (one Undo step), and says how many it replaced.
+pub type Replacer = Rc<dyn Fn(&Needle, &[Range<usize>], &str, &mut Window, &mut App) -> Replaced>;
+
+/// What a document's replace did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Replaced {
+    /// It replaced this many.
+    Done(usize),
+    /// Its words changed since the matches were drawn: it replaced none.
+    Changed,
+}
 
 /// One document's matches in the frame it was drawn in, and its replace when it has one.
 #[derive(Clone)]
@@ -216,6 +227,8 @@ struct Told {
     done: usize,
     /// Matches no replace reaches (across a mark, a field drawn in other words).
     left: usize,
+    /// A document's words changed after its matches were drawn: it replaced none of them.
+    changed: bool,
 }
 
 /// Where the DM is in the matches, while the bar is open.
@@ -565,15 +578,33 @@ impl FindHandle {
             .find(|reported| reported.id == held.id)
             .and_then(|reported| reported.replace.clone());
         let (done, after) = match (replace, held.at.source.clone()) {
-            (Some(replace), Some(range)) => {
-                let done = replace(&query, std::slice::from_ref(&range), &with, window, cx);
-                (done, range.start + with.len())
+            (Some(replace), Some(range)) => (
+                replace(&query, std::slice::from_ref(&range), &with, window, cx),
+                range.start + with.len(),
+            ),
+            _ => (Replaced::Done(0), held.at.anchor),
+        };
+        let done = match done {
+            Replaced::Done(done) => done,
+            // The words changed: the current match stays the one the next frame finds.
+            Replaced::Changed => {
+                let told = Told {
+                    done: 0,
+                    left: 1,
+                    changed: true,
+                };
+                self.step(Move::Replaced {
+                    told,
+                    after: Some(held),
+                });
+                window.refresh();
+                return;
             }
-            _ => (0, held.at.anchor),
         };
         let told = Told {
             done,
             left: usize::from(done == 0),
+            changed: false,
         };
         self.step(Move::Replaced {
             told,
@@ -602,7 +633,11 @@ impl FindHandle {
             return;
         };
         let shown = self.0.borrow().shown.clone();
-        let mut told = Told { done: 0, left: 0 };
+        let mut told = Told {
+            done: 0,
+            left: 0,
+            changed: false,
+        };
         for reported in shown {
             let Some(replace) = reported.replace else {
                 continue;
@@ -615,7 +650,13 @@ impl FindHandle {
             let done = if ranges.is_empty() {
                 0
             } else {
-                replace(&query, &ranges, &with, window, cx)
+                match replace(&query, &ranges, &with, window, cx) {
+                    Replaced::Done(done) => done,
+                    Replaced::Changed => {
+                        told.changed = true;
+                        0
+                    }
+                }
             };
             told.done += done;
             told.left += reported.found.len() - done;
@@ -648,8 +689,17 @@ impl FindHandle {
         if open.words.is_empty() {
             return None;
         }
-        if let Some(Told { done, left }) = open.told {
+        if let Some(Told {
+            done,
+            left,
+            changed,
+        }) = open.told
+        {
             return Some(match (done, left) {
+                (0, _) if changed => "Not replaced: the note changed".into(),
+                (done, _) if changed => {
+                    format!("Replaced {done}; the note changed, so the rest were not").into()
+                }
                 (_, 0) => format!("Replaced {done}").into(),
                 (0, 1) => "Not replaced: it crosses formatting".into(),
                 (done, left) => format!("Replaced {done}; {left} left (formatting)").into(),
