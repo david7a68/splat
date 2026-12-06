@@ -3192,6 +3192,12 @@ impl NoteHandle {
         self.bounds_at(self.caret(cx), cx)
     }
 
+    /// Whether files from another program are held over the note now (tests).
+    #[cfg(test)]
+    pub(crate) fn holds_drop(&self, cx: &App) -> bool {
+        self.0.read(cx).holds_drop()
+    }
+
     /// The rows the open link picker lists, or `None` while it is closed or lists none
     /// (tests).
     #[cfg(test)]

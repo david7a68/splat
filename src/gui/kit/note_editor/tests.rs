@@ -11055,6 +11055,17 @@ fn the_link_picker() {
     );
     shell.click("Undo add “Mill.png”");
     assert_eq!(words(&pair), "Seen");
+    // Files held over the note and taken out of the window again: the hold ends with the
+    // drag, so the ring goes and no later drag drops them; nothing went in.
+    let held = |shell: &mut Shell, pair: &Pair| {
+        let note = pair.note.clone();
+        shell.update(move |_, _, cx| note.holds_drop(cx))
+    };
+    shell.hold_files(note, &["/elsewhere/Gate.png"]);
+    assert!(held(&mut shell, &pair), "files held over the note are held");
+    shell.files_leave();
+    assert!(!held(&mut shell, &pair), "the hold ends with the drag");
+    assert_eq!(words(&pair), "Seen");
     // `NoteHandle::insert_link`: over the selected words, which it shows, as one step.
     pair.reset(&mut shell, Which::Note, "Met wolf today", 4..8, false);
     let (note, wolf) = (
