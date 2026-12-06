@@ -81,27 +81,105 @@ fn encounter_list() {
                 .run = Some(run);
         }
     });
+    shell.settle();
     assert!(
-        shell.bounds("More actions for Scale fight 198").is_some(),
+        shell.read(|root| root
+            .pages
+            .encounters
+            .ledger
+            .as_ref()
+            .is_some_and(|column| column.lists("Scale fight 198"))),
         "the ledger lists the new encounters"
     );
     let (run_walks, other_walks) = (walked().0 - before.0, walked().1 - before.1);
-    // The long ledger is a kept column: each control that Tab gives the keyboard comes whole
-    // into the window.
+    // The long ledger is a key list of rows of their own heights (`kit::Keys::measured`), which
+    // makes only the rows in view. From the search, Down and Up walk the rows of runs,
+    // encounters and groups, each known by its file, on past the view and back; the active row
+    // comes into view with its mark. The row menu holds the row's ⋯ items. Tab leaves the list
+    // where it is: each control it reaches is whole in the window.
     let height = shell.size().height;
-    let mut ledger = 0;
-    for _ in 0..100 {
-        shell.press("tab");
-        let (bounds, _) = crate::gui::kit::probe::focused().expect("a control has the keyboard");
-        if bounds.top() > px(120.0) {
-            ledger += 1;
-        }
+    let active = |shell: &mut Shell| {
+        shell.read(|root| {
+            let page = &root.pages.encounters;
+            page.ledger
+                .as_ref()
+                .and_then(|column| column.active(&page.ledger_keys))
+        })
+    };
+    let top = |shell: &mut Shell| {
+        shell.read(|root| {
+            root.pages
+                .encounters
+                .ledger
+                .as_ref()
+                .map(|column| column.top())
+        })
+    };
+    let mark_in_view = |shell: &mut Shell, at: usize| {
+        let mark = shell
+            .bounds("Keyboard row")
+            .unwrap_or_else(|| panic!("the active row {at} shows its mark"));
         assert!(
-            bounds.top() >= px(0.0) && bounds.bottom() <= height,
-            "the control with the keyboard is in the window: {bounds:?}"
+            mark.top() >= px(0.0) && mark.bottom() <= height,
+            "the active row {at} is in the window: {mark:?}"
+        );
+    };
+    shell.click("Search encounters, groups and runs by name");
+    shell.press("down");
+    let (first_at, first) = active(&mut shell).expect("Down from the search starts the ledger");
+    let start_top = top(&mut shell);
+    let mut walked = vec![first_at];
+    for _ in 0..100 {
+        shell.press("down");
+        let (at, _) = active(&mut shell).expect("an active row");
+        mark_in_view(&mut shell, at);
+        walked.push(at);
+    }
+    let (far, far_name) = active(&mut shell).expect("an active row");
+    assert!(
+        walked.windows(2).all(|pair| pair[0] < pair[1]) && top(&mut shell) > start_top,
+        "Down walked the ledger's rows past the view, one at a time and over the headings: \
+         {walked:?}, to {far_name}"
+    );
+    shell.press("shift-f10");
+    assert!(
+        shell.bounds("Delete the saved run").is_some() || shell.bounds("Remove").is_some(),
+        "the active row's menu holds its ⋯ items"
+    );
+    shell.press("escape");
+    shell.press("tab");
+    let place = top(&mut shell);
+    for key in ["tab", "shift-tab"] {
+        for _ in 0..80 {
+            shell.press(key);
+            if let Some((bounds, _)) = crate::gui::kit::probe::focused() {
+                assert!(
+                    bounds.top() >= px(0.0) && bounds.bottom() <= height,
+                    "the control with the keyboard is in the window: {bounds:?}"
+                );
+            }
+        }
+        assert_eq!(
+            top(&mut shell),
+            place,
+            "{key} leaves the key list where it is"
         );
     }
-    assert!(ledger > 60, "Tab walked the ledger: {ledger} stops");
+    assert_eq!(
+        active(&mut shell).map(|(at, _)| at),
+        Some(far),
+        "Tab leaves the active row as it was"
+    );
+    shell.click("Search encounters, groups and runs by name");
+    for _ in 0..100 {
+        shell.press("up");
+    }
+    assert_eq!(
+        active(&mut shell),
+        Some((first_at, first.clone())),
+        "Up walked the ledger back to {first}"
+    );
+    mark_in_view(&mut shell, first_at);
     let rows = encounters + runs;
     assert!(
         run_walks <= 6 * rows,
@@ -118,9 +196,11 @@ fn encounter_list() {
     // each of the 600 rows (200 encounters, 200 groups and 200 runs), and the frame after it,
     // with nothing changed, searches nothing.
     let tested = || splat_content::matching::NAMES_TESTED.with(|tested| tested.replace(0));
-    shell.click("Groups section");
     shell.click("Search encounters, groups and runs by name");
     shell.type_text("group 1");
+    // The search leaves no run, so Groups' heading is in view.
+    shell.click("Groups section");
+    shell.click("Search encounters, groups and runs by name");
     tested();
     shell.type_text("9");
     let names = tested();
@@ -129,17 +209,26 @@ fn encounter_list() {
         "a key of the search tests the names its words can be in, not a quarter of the rows: \
          {names} of 600"
     );
+    // The rows the column lists, in view or not.
+    let lists = |shell: &mut Shell, name: &str| {
+        shell.settle();
+        shell.read(|root| {
+            root.pages
+                .encounters
+                .ledger
+                .as_ref()
+                .is_some_and(|column| column.lists(name))
+        })
+    };
+    assert!(
+        shell.bounds("Edit group Scale group 19").is_some(),
+        "the search's first group is in view"
+    );
     for name in ["Scale group 19", "Scale group 190", "Scale group 199"] {
-        assert!(
-            shell.bounds(&format!("Edit group {name}")).is_some(),
-            "the search keeps {name}"
-        );
+        assert!(lists(&mut shell, name), "the search keeps {name}");
     }
     for name in ["Scale group 1", "Scale group 20"] {
-        assert!(
-            shell.bounds(&format!("Edit group {name}")).is_none(),
-            "the search leaves out {name}"
-        );
+        assert!(!lists(&mut shell, name), "the search leaves out {name}");
     }
     shell.settle();
     tested();
@@ -149,6 +238,17 @@ fn encounter_list() {
         0,
         "a frame where nothing changed searches nothing"
     );
+    // A quiet frame of the ledger makes only the blocks in view, measures no row, lists no
+    // block and makes no session link, at 600 rows and at 1,200 (after the renames below).
+    let quiet = |shell: &mut Shell| {
+        shell.settle();
+        let work = || super::list::LEDGER_WORK.with(|work| work.take());
+        work();
+        shell.frame_cost(1);
+        work()
+    };
+    shell.press("escape");
+    let small_frame = quiet(&mut shell);
     // One changed note costs the index its own entry, at 600 rows and at 1,200: a renamed
     // encounter is indexed once in the page's list and once in the list's search.
     let indexed = || splat_content::matching::NAMES_INDEXED.with(|indexed| indexed.replace(0));
@@ -168,6 +268,14 @@ fn encounter_list() {
         (small_cost, large_cost),
         (2, 2),
         "a rename indexes its one name, whatever the count of rows"
+    );
+    let large_frame = quiet(&mut shell);
+    assert!(
+        (1..=120).contains(&small_frame.made)
+            && large_frame == small_frame
+            && (small_frame.measured, small_frame.listed, small_frame.links) == (0, 0, 0),
+        "a quiet frame makes the ledger's blocks in view only, the same at 600 rows and at \
+         1,200, and measures, lists and links nothing: {small_frame:?} and {large_frame:?}"
     );
     shell.press("escape");
     shell.click("Search encounters, groups and runs by name");
@@ -435,6 +543,24 @@ fn a_new_encounter_is_built_saved_and_removed() {
         Some("Ashfall Crossing".to_owned())
     );
     shell.capture("encounter-build__02-new-encounter__1200x800");
+    // Issue #1149: the creature filter's choices are made once for the campaign read, and a
+    // frame where nothing changed shares them while the menu is open.
+    shell.click("Filter creatures");
+    let made = || splat_encounters_ui::encounters::FILTER_CHOICES_MADE.with(std::cell::Cell::get);
+    let before = made();
+    shell.update(|_, _, cx| cx.notify());
+    shell.settle();
+    shell.frame_cost(3);
+    assert_eq!(
+        made(),
+        before,
+        "an unchanged frame shares the filter menu's choices"
+    );
+    assert!(
+        made() > 0,
+        "the open menu's choices were made: the count above saw the menu"
+    );
+    shell.click("Filter creatures");
     shell.click("Find a creature or party member");
     shell.type_text("wolf");
     // Each result's facts are whole: Add starts `L` after the widest of them, here Cinder
@@ -448,6 +574,39 @@ fn a_new_encounter_is_built_saved_and_removed() {
         "Add at {add:?} is clear of the package at {source:?}"
     );
     shell.capture("encounter-build__03-find-creature__1200x800");
+    // Row 8: a result says its XP beside its CR, and the results can go by challenge rating,
+    // lowest first.
+    let ratings = |shell: &mut Shell| -> Vec<String> {
+        shell.settle();
+        shell
+            .texts()
+            .into_iter()
+            .map(|(text, _)| text)
+            .filter(|text| text.starts_with("CR ") || text.starts_with("XP "))
+            .collect()
+    };
+    shell.click("Find a creature or party member");
+    shell.click("id:encounter-search-clear");
+    let by_name = ratings(&mut shell);
+    assert!(
+        by_name
+            .windows(2)
+            .any(|pair| pair[0].starts_with("CR ") && pair[1].starts_with("XP ")),
+        "a result's XP stands beside its CR: {by_name:?}"
+    );
+    shell.click("CR");
+    let by_cr = ratings(&mut shell);
+    assert_eq!(
+        (
+            by_cr.first().map(String::as_str),
+            by_name.first() == by_cr.first()
+        ),
+        (Some("CR 0"), false),
+        "by challenge rating, the lowest rating comes first: {by_cr:?}"
+    );
+    shell.click("Name");
+    shell.click("Find a creature or party member");
+    shell.type_text("wolf");
     let before = roster_len(&mut shell);
     let add = first_target(&mut shell, "id:add:");
     shell.click(&add);
@@ -1401,6 +1560,31 @@ fn the_editors_at_the_smallest_window() {
         field.top() >= view.top() && field.bottom() <= view.bottom(),
         "the opened form’s first field {field:?} is whole in the roster’s view {view:?}"
     );
+    // Row 2: a creature's row has a Count beside its side, as a group's member has; its +
+    // makes the row bring two, and the title says so.
+    let count = |shell: &mut Shell| {
+        shell.update(|root, _, _| {
+            let ctx = root.ctx.clone();
+            root.app
+                .encounters
+                .roster_view(&ctx, &root.app.party, false)
+                .and_then(|roster| roster.rows.last().map(|row| (row.count, row.title())))
+                .expect("the roster’s last row")
+        })
+    };
+    let (one, title) = count(&mut shell);
+    assert_eq!(one, 1);
+    let more = first_target(&mut shell, "Increase How many of");
+    shell.click(&more);
+    shell.settle();
+    let (two, counted) = count(&mut shell);
+    assert_eq!(two, 2, "+ counts the row twice");
+    assert_eq!(
+        counted,
+        title.replacen(". ", ". 2 × ", 1),
+        "the row's title"
+    );
+    shell.capture("encounter-build__09b-roster-count__960x640");
     // The roster's scroll is its draft's: another long encounter, B, opens at its top, and
     // typing in it moves nothing. B is A saved and copied under its own id and name.
     let offset = |shell: &mut Shell| {
@@ -1583,7 +1767,8 @@ fn the_editors_at_the_smallest_window() {
     shell.capture("encounter-groups__02-group-editor__960x640");
 
     // In a wide editor a result's cells as drawn fit beside its Add: a large HP widens its
-    // cell, and the AC and the package after it stay inside the facts, before Add.
+    // cell, and the AC after it stays inside the facts, before Add, as does the package after
+    // the name.
     let mut shell = Shell::new("encounter-build", Seed::Campaign);
     shell.update(|root, _, _| {
         let campaign = root.app.campaigns.active_campaign().unwrap();
@@ -1615,14 +1800,16 @@ fn the_editors_at_the_smallest_window() {
         hp.right() <= ac.left() + px(0.5) && ac.right() <= facts_end,
         "HP {hp:?} and AC {ac:?} end inside the facts, before Add at {add:?}"
     );
-    // The package's name stands on the AC's line (the rail's Campaign is elsewhere).
+    // The package's name stands on the name's line, after it (the rail's Campaign is
+    // elsewhere), so the stats line keeps its room for CR, XP, HP and AC.
+    let name = shell.bounds("Zorp").expect("Zorp's name");
     let source = crate::gui::kit::probe::find_all("Campaign")
         .into_iter()
-        .find(|source| (source.center().y - ac.center().y).abs() < px(4.0))
+        .find(|source| (source.center().y - name.center().y).abs() < px(4.0))
         .expect("the package is shown, as the wide row has room for it");
     assert!(
-        source.left() >= ac.right() - px(0.5) && source.right() <= facts_end,
-        "the package {source:?} ends before Add at {add:?}"
+        source.left() >= name.right() - px(0.5) && source.right() <= facts_end,
+        "the package {source:?} follows the name {name:?} and ends before Add at {add:?}"
     );
 }
 

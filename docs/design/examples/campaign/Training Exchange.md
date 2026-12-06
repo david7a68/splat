@@ -19,12 +19,12 @@ initiative dice to obtain Cinder, Aster, Briar, Dusk in that order.
 
 ## Roster
 
-| Side | Creature | Name | Changes | Note |
-| --- | --- | --- | --- | --- |
-| blue | [guard](splat:my_homebrew:creatures/guard) |  | Start HP 30 |  %% splat slot=aster %% |
-| blue | [guard](splat:my_homebrew:creatures/guard) |  | Start HP 18 |  %% splat slot=briar %% |
-| red | [guard](splat:my_homebrew:creatures/guard) |  | Start HP 30 |  %% splat slot=cinder %% |
-| blue | [guard](splat:my_homebrew:creatures/guard) |  | Start HP 30 |  %% splat slot=dusk %% |
+| Side | Count | Creature | Name | Changes | Note |
+| --- | --- | --- | --- | --- | --- |
+| blue | 1 | [guard](splat:my_homebrew:creatures/guard) |  | Start HP 30 |  %% splat slot=aster %% |
+| blue | 1 | [guard](splat:my_homebrew:creatures/guard) |  | Start HP 18 |  %% splat slot=briar %% |
+| red | 1 | [guard](splat:my_homebrew:creatures/guard) |  | Start HP 30 |  %% splat slot=cinder %% |
+| blue | 1 | [guard](splat:my_homebrew:creatures/guard) |  | Start HP 30 |  %% splat slot=dusk %% |
 
 > [!note]- Splat data (edit in Splat)
 > <!-- splat:yaml path=splat_list_data -->

@@ -906,16 +906,36 @@ fn fmt_f3_roster_golden_one_cell_noise_and_bad_rows() {
         ),
         "# Rook\n\nDM prose.\n",
     );
-    let new=note("encounter","",&format!("# Rook\n\nDM prose.\n\n## Roster\n\n| Side | Creature | Name | Changes | Note |\n| --- | --- | --- | --- | --- |\n| enemies | [Goblin](splat:{key}) | | HP +5 | %% splat slot=actor_one %% |\n")).text();
+    let new=note("encounter","",&format!("# Rook\n\nDM prose.\n\n## Roster\n\n| Side | Count | Creature | Name | Changes | Note |\n| --- | --- | --- | --- | --- | --- |\n| enemies | 1 | [Goblin](splat:{key}) | | HP +5 | %% splat slot=actor_one %% |\n")).text();
     assert_eq!(model(&old.write("Rook.md").unwrap()), model(&new));
     let written = old.write("Encounter.md").unwrap();
     assert_eq!(model(&old), model(&written));
+    // `new`'s row has Count 1: the model says no count, as for a row with none.
+    assert!(
+        model(&new)["splat_encounter"]["roster"][0]
+            .get("count")
+            .is_none()
+    );
+    assert!(
+        old.write("Rook.md")
+            .unwrap()
+            .contains("| Side | Count | Creature |")
+    );
     let mut encounter = model(&new)["splat_encounter"].clone();
     encounter["roster"][0]["overrides"]["max_hp"]["add"] = 10.into();
-    let edited = formats::patch_model(&new, &[("splat_encounter", Some(encounter))]).unwrap();
+    let edited =
+        formats::patch_model(&new, &[("splat_encounter", Some(encounter.clone()))]).unwrap();
+    // A saved change changes only that cell.
     assert_eq!(edited, new.replace("HP +5", "HP +10"));
+    assert_eq!(model(&edited)["splat_encounter"], encounter);
+    // A Count writes in its cell, as a group member's does, and reads back.
+    encounter["roster"][0]["count"] = 3.into();
+    let three =
+        formats::patch_model(&edited, &[("splat_encounter", Some(encounter.clone()))]).unwrap();
+    assert_eq!(three, edited.replace("| enemies | 1 |", "| enemies | 3 |"));
+    assert_eq!(model(&three)["splat_encounter"], encounter);
     let bad = format!(
-        "{new}| enemies | [Goblin](splat:{key}) | | HP lots | %% splat slot=actor_two %% |\n"
+        "{new}| enemies | 1 | [Goblin](splat:{key}) | | HP lots | %% splat slot=actor_two %% |\n"
     );
     let entry = Entry::parse("Encounter.md", &bad).unwrap();
     assert_eq!(entry.flags.len(), 1);
@@ -928,6 +948,42 @@ fn fmt_f3_roster_golden_one_cell_noise_and_bad_rows() {
     );
     let renamed = formats::patch_model(&bad, &[("splat_name", Some("New name".into()))]).unwrap();
     assert!(renamed.contains("HP lots"));
+    // A mistyped Count is the row's own fault, as a group member's is: the other rows read. An
+    // empty Count counts 1.
+    let row = |count: &str, slot: &str| {
+        format!("| enemies | {count} | [Goblin](splat:{key}) | | | %% splat slot={slot} %% |\n")
+    };
+    let counts = format!(
+        "{three}{}{}{}",
+        row("0", "zero"),
+        row("lots", "word"),
+        row("", "empty")
+    );
+    let entry = Entry::parse("Encounter.md", &counts).unwrap();
+    // Each flag's words after its line (`Line 19: …`).
+    let faults: Vec<_> = entry
+        .flags
+        .iter()
+        .map(|flag| flag.message.split_once(": ").map_or("", |(_, words)| words))
+        .collect();
+    assert_eq!(
+        faults,
+        ["Count: use 1 to 100", "Count: use a positive integer"],
+        "{counts}"
+    );
+    let roster = entry.fields["splat_encounter"]["roster"]
+        .as_sequence()
+        .unwrap();
+    assert_eq!(
+        roster
+            .iter()
+            .map(|slot| (
+                slot["key"].as_str().unwrap(),
+                slot.get("count").and_then(Value::as_u64)
+            ))
+            .collect::<Vec<_>>(),
+        [("actor_one", Some(3)), ("empty", None)]
+    );
 }
 
 #[test]
@@ -939,7 +995,7 @@ fn fmt_f3_roster_custom_sides_party_slots_and_controller_round_trip() {
     );
     let new = old.write("Encounter.md").unwrap();
     assert!(new.contains("splat_sides:"));
-    assert!(new.contains("Rivals (player) |  |"));
+    assert!(new.contains("Rivals (player) | 1 |  |"));
     assert_eq!(model(&old.write("Rook.md").unwrap()), model(&new));
     let mut setup = model(&new)["splat_encounter"].clone();
     setup["roster"][0]["initial"]["hp"] = 13.into();
@@ -1425,8 +1481,8 @@ fn i19_package_tasks_and_only_links_accept_obsidian_lists_without_selecting_all(
 
 #[test]
 fn i19_x3_copied_roster_row_becomes_a_new_saved_slot() {
-    let row = "| enemies | [Goblin](splat:dnd2024:creatures/goblin_warrior) | | HP +5 | %% splat slot=actor_one %% |\n";
-    let text = note("encounter", "", &format!("## Roster\n\n| Side | Creature | Name | Changes | Note |\n| --- | --- | --- | --- | --- |\n{row}{row}")).text();
+    let row = "| enemies | 1 | [Goblin](splat:dnd2024:creatures/goblin_warrior) | | HP +5 | %% splat slot=actor_one %% |\n";
+    let text = note("encounter", "", &format!("## Roster\n\n| Side | Count | Creature | Name | Changes | Note |\n| --- | --- | --- | --- | --- | --- |\n{row}{row}")).text();
     let entry = Entry::parse("Encounter.md", &text).unwrap();
     assert!(entry.flags.is_empty(), "{:?}", entry.flags);
     let setup = &entry.fields["splat_encounter"];
@@ -1451,21 +1507,21 @@ fn i19_x4_unique_creature_names_read_and_save_as_named_links() {
     .replace("splat_name: Rook", "splat_name: Goblin Warrior")
     .entry("goblin_warrior.md");
     for name in ["Goblin Warrior", "[[Goblin Warrior]]"] {
-        for (kind, heading, first, columns) in [
-            (
-                "encounter_group",
-                "Members",
-                "2",
-                super::list_formats::GROUP,
-            ),
-            (
-                "encounter",
-                "Roster",
-                "enemies",
-                super::list_formats::ROSTER,
-            ),
+        for (kind, heading, first, group) in [
+            ("encounter_group", "Members", "2", true),
+            ("encounter", "Roster", "enemies | 1", false),
         ] {
-            let text = note(kind, "splat_side: enemies", &format!("## {heading}\n\n| {} |\n| --- | --- | --- | --- | --- |\n| {first} | {name} | | | |\n", columns.join(" | "))).text();
+            let columns = super::list_formats::owned_header(group);
+            let rule = vec!["---"; columns.len()].join(" | ");
+            let text = note(
+                kind,
+                "splat_side: enemies",
+                &format!(
+                    "## {heading}\n\n| {} |\n| {rule} |\n| {first} | {name} | | | |\n",
+                    columns.join(" | ")
+                ),
+            )
+            .text();
             let mut entry = Entry::parse("List.md", &text).unwrap();
             resolve_in(&mut entry, std::slice::from_ref(&target), &text);
             assert!(entry.flags.is_empty(), "{name}: {:?}", entry.flags);
@@ -1629,7 +1685,7 @@ fn i20_x21_note_keeps_text_on_both_sides_of_machine_comments() {
         "Watch %% splat slot=actor_one %% the door",
         "Watch the door %% splat slot=actor_one %%",
     ] {
-        let text = note("encounter", "", &format!("## Roster\n\n| Side | Creature | Name | Changes | Note |\n| --- | --- | --- | --- | --- |\n| enemies | [[Rook]] | | | {note_cell} |\n")).text();
+        let text = note("encounter", "", &format!("## Roster\n\n| Side | Count | Creature | Name | Changes | Note |\n| --- | --- | --- | --- | --- | --- |\n| enemies | 1 | [[Rook]] | | | {note_cell} |\n")).text();
         let entry = Entry::parse("Fight.md", &text).unwrap();
         assert_eq!(
             entry.fields["splat_encounter"]["roster"][0]["overrides"]["note"],
@@ -1661,16 +1717,13 @@ fn i20_x22_visible_vault_link_wins_over_backup_id_in_roster_group_and_only() {
             format!(
                 "## Packages\n\n- [x] Friends ^00000000-0000-0000-0000-000000000004\n  - Only: {link}\n"
             )
+        } else if kind == "encounter" {
+            format!(
+                "## Roster\n\n| Side | Count | Creature | Name | Changes | Note |\n| --- | --- | --- | --- | --- | --- |\n| party | 1 | {link} | | | %% splat slot=actor_one %% |\n"
+            )
         } else {
             format!(
-                "## {}\n\n| {} | Creature | Name | Changes | Note |\n| --- | --- | --- | --- | --- |\n| {} | {link} | | | %% splat slot=actor_one %% |\n",
-                if kind == "encounter" {
-                    "Roster"
-                } else {
-                    "Members"
-                },
-                if kind == "encounter" { "Side" } else { "Count" },
-                if kind == "encounter" { "party" } else { "1" }
+                "## Members\n\n| Count | Creature | Name | Changes | Note |\n| --- | --- | --- | --- | --- |\n| 1 | {link} | | | %% splat slot=actor_one %% |\n"
             )
         };
         let text = note(
@@ -2037,7 +2090,7 @@ fn readable_link_to_a_path_that_two_notes_share_is_refused_and_a_key_still_resol
 #[test]
 fn loot_is_the_last_term_of_a_changes_cell_in_a_roster_and_a_group() {
     let key = "dnd2024:creatures/goblin_warrior";
-    let roster = note("encounter", "", &format!("# Rook\n\n## Roster\n\n| Side | Creature | Name | Changes | Note |\n| --- | --- | --- | --- | --- |\n| enemies | [Goblin](splat:{key}) | | HP +5, Loot Iron key, rusty; Roll gems | %% splat slot=actor_one %% |\n")).text();
+    let roster = note("encounter", "", &format!("# Rook\n\n## Roster\n\n| Side | Count | Creature | Name | Changes | Note |\n| --- | --- | --- | --- | --- | --- |\n| enemies | 1 | [Goblin](splat:{key}) | | HP +5, Loot Iron key, rusty; Roll gems | %% splat slot=actor_one %% |\n")).text();
     let slot = &model(&roster)["splat_encounter"]["roster"][0];
     assert_eq!(slot["overrides"]["loot"], "Iron key, rusty; Roll gems");
     assert_eq!(slot["overrides"]["max_hp"]["add"], 5);

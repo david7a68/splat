@@ -84,6 +84,29 @@ pub struct Rules {
     pub house_rules: Vec<(Uuid, String)>,
     /// The house rule notes in play (`splat_in_play`), in the manifest's order.
     pub in_play: Vec<Uuid>,
+    /// The party that fights are weighed for while the campaign has none yet
+    /// (`WEIGH_FOR_KEYS`, `difficulty::Scale::weighed_party`).
+    pub weigh_for: Option<crate::difficulty::Stated>,
+}
+/// The most characters and the highest level a stated party can have.
+pub const WEIGH_FOR_MOST: (u64, u64) = (10, 20);
+/// The stated party's two keys in `Campaign.md`: `splat_weigh_for_characters: 4` and
+/// `splat_weigh_for_level: 3`. Each is a scalar of its own, so a save changes only the value it
+/// owns, and a comment on its line stays.
+const WEIGH_FOR_KEYS: (&str, &str) = ("splat_weigh_for_characters", "splat_weigh_for_level");
+/// The stated party in `fields`: both keys, each a whole number in its range. Any other value is
+/// no stated party: the rest of the settings load, and the form shows none to state again.
+fn read_weigh_for(fields: &splat::content::Fields) -> Option<crate::difficulty::Stated> {
+    let number = |key: &str, most: u64| {
+        fields
+            .get(key)
+            .and_then(Value::as_u64)
+            .filter(|n| (1..=most).contains(n))
+    };
+    Some(crate::difficulty::Stated {
+        count: number(WEIGH_FOR_KEYS.0, WEIGH_FOR_MOST.0)?,
+        level: number(WEIGH_FOR_KEYS.1, WEIGH_FOR_MOST.1)?,
+    })
 }
 impl Rules {
     /// What inspiration does in this campaign's runs: its only rule, or the chosen one of
@@ -184,6 +207,7 @@ impl Options {
         result.rules.house_rules = house_rule_notes(campaign, catalogue, document);
         result.rules.in_play =
             splat_campaign::trackers::read_in_play(entry.fields.get("splat_in_play"))?;
+        result.rules.weigh_for = read_weigh_for(&entry.fields);
         // A note in play that is gone keeps its row, so that the DM can switch it off.
         for id in &result.rules.in_play {
             if !result.rules.house_rules.iter().any(|(note, _)| note == id) {
@@ -331,6 +355,28 @@ impl Options {
                     .transpose()
                     .map_err(|e| e.to_string())?,
             ));
+        }
+        // The stated party: each key changes only when its own value changed, so a campaign that
+        // states none gains no key, and a value the form did not change keeps its line whole.
+        let was = read_weigh_for(&entry.fields);
+        if was != self.rules.weigh_for {
+            let now = self.rules.weigh_for;
+            for (key, before, after) in [
+                (
+                    WEIGH_FOR_KEYS.0,
+                    was.map(|stated| stated.count),
+                    now.map(|stated| stated.count),
+                ),
+                (
+                    WEIGH_FOR_KEYS.1,
+                    was.map(|stated| stated.level),
+                    now.map(|stated| stated.level),
+                ),
+            ] {
+                if before != after || after.is_none() {
+                    fields.push((key, after.map(Value::from)));
+                }
+            }
         }
         let text = splat::content::formats::patch_model(&document.text, &fields)?;
         let folder = rule_path.parent().ok_or("Invalid rules folder")?;
@@ -892,6 +938,7 @@ mod tests {
         let party = |budgets| crate::difficulty::Scale {
             budgets,
             party: crate::difficulty::party_of(&[3; 5]),
+            stated: None,
         };
         let rated = |budgets| party(budgets).weigh(&[], [Some(800)]).rating.unwrap();
         // A new campaign uses the SRD 5.2.1 package's table: 5 at level 3 have Low 750.
@@ -1032,12 +1079,59 @@ mod tests {
         let rule = Entry::parse(rule, &source).unwrap();
         assert_eq!(splat::content::validate(&[rule]).warnings.len(), 0);
         let text = fs::read_to_string(dir.path().join("Campaign.md")).unwrap();
-        // A campaign with no house rule note gains no in-play key (F4).
+        // A campaign with no house rule note gains no in-play key (F4), and one that states
+        // no party no weigh-for key.
         assert!(!text.contains("splat_in_play"), "{text}");
+        assert!(!text.contains("splat_weigh_for"), "{text}");
         assert!(options.save(&campaign, &document.text).is_err());
         assert_eq!(
             fs::read_to_string(dir.path().join("Campaign.md")).unwrap(),
             text
+        );
+        // Row 10: a stated party saves in its two keys and reads back.
+        let campaign_md = dir.path().join("Campaign.md");
+        let stated = |count, level| Options {
+            rules: Rules {
+                weigh_for: Some(crate::difficulty::Stated { count, level }),
+                ..loaded.rules.clone()
+            },
+            ..loaded.clone()
+        };
+        stated(4, 3).save(&campaign, &text).unwrap();
+        let saved = fs::read_to_string(&campaign_md).unwrap();
+        let reload = || {
+            let catalogue = Catalogue::load(&[], Some(&campaign)).unwrap();
+            Options::load(&campaign, &catalogue).unwrap()
+        };
+        assert_eq!(reload().rules.weigh_for, stated(4, 3).rules.weigh_for);
+        // Splat keeps words it did not write: a comment on the level's line and a key of the
+        // DM's own beside it stay, byte for byte, when the level changes.
+        let edited = saved.replace(
+            "splat_weigh_for_level: 3\n",
+            "splat_weigh_for_level: 3 # Winter party\nweigh_note: Guest joins on Friday\n",
+        );
+        assert_ne!(edited, saved, "the DM's edit went in");
+        fs::write(&campaign_md, &edited).unwrap();
+        stated(4, 4).save(&campaign, &edited).unwrap();
+        assert_eq!(
+            fs::read_to_string(&campaign_md).unwrap(),
+            edited.replace(
+                "splat_weigh_for_level: 3 # Winter party",
+                "splat_weigh_for_level: 4 # Winter party"
+            ),
+            "the save changed the level's value and nothing else"
+        );
+        // A value that does not read is no stated party; the rest of the settings load.
+        let changed = fs::read_to_string(&campaign_md).unwrap();
+        fs::write(
+            &campaign_md,
+            changed.replace("splat_weigh_for_level: 4", "splat_weigh_for_level: four"),
+        )
+        .unwrap();
+        let unread = reload();
+        assert_eq!(
+            (unread.rules.weigh_for, &unread.folder),
+            (None, &options.folder)
         );
         let invalid = Options {
             folder: "../escape".into(),

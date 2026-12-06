@@ -12,6 +12,14 @@ use gpui::{
 
 /// `Roll NPC initiative`'s help (`INITIATIVE_HELP`).
 const INITIATIVE_HELP: &str = "Run setup starts with this choice. You can change it there for one roll. Groups that arrive later use it too.";
+/// The stated party's help: when it weighs a fight.
+const WEIGH_FOR_HELP: &str =
+    "While the campaign has no party, each fight’s difficulty is weighed for this party.";
+/// The stated party's help while the campaign has a party.
+const WEIGH_FOR_PARTY_HELP: &str =
+    "The campaign has a party, so each fight’s difficulty is weighed for it, not for this one.";
+/// A new stated party: four characters at level 1.
+const WEIGH_FOR_NEW: (u64, u64) = (4, 1);
 /// The house rules' help (`HOUSE_RULES_HELP`).
 const HOUSE_RULES_HELP: &str = "Trackers (Ctrl+T) shows the trackers of each note in play.";
 
@@ -79,6 +87,82 @@ pub(super) fn render(
             })),
         ),
     );
+    // Row 10: the party a fight is weighed for while the campaign has none.
+    let stated = form.weigh_for;
+    let mut weigh = div().flex().flex_col().gap(XS).child(
+        Checkbox::new(
+            id("run_weigh_for"),
+            "Weigh fights for a stated party",
+            stated.is_some(),
+        )
+        .blocked(closed)
+        .on_click(cx.listener(move |root, _, _, cx| {
+            let next = if stated.is_some() {
+                None
+            } else {
+                Some(WEIGH_FOR_NEW)
+            };
+            root.app.encounters.set_weigh_for(next);
+            cx.notify();
+        })),
+    );
+    if let Some((count, level)) = stated {
+        let (most, highest) = form.weigh_most;
+        let number = |at: i64| u64::try_from(at).unwrap_or(1);
+        weigh = weigh.child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(S)
+                .child(
+                    kit::Stepper::new(
+                        id("run_weigh_count"),
+                        "Characters",
+                        i64::try_from(count).unwrap_or(1),
+                        1..=i64::try_from(most).unwrap_or(1),
+                    )
+                    .grouped()
+                    .disabled(closed.is_some())
+                    .on_change(cx.listener(move |root, at: &i64, _, cx| {
+                        root.app
+                            .encounters
+                            .set_weigh_for(Some((number(*at), level)));
+                        cx.notify();
+                    })),
+                )
+                .child(kit::text(Type::Body, c.text, "characters at level"))
+                .child(
+                    kit::Stepper::new(
+                        id("run_weigh_level"),
+                        "Level",
+                        i64::try_from(level).unwrap_or(1),
+                        1..=i64::try_from(highest).unwrap_or(1),
+                    )
+                    .grouped()
+                    .disabled(closed.is_some())
+                    .on_change(cx.listener(move |root, at: &i64, _, cx| {
+                        root.app
+                            .encounters
+                            .set_weigh_for(Some((count, number(*at))));
+                        cx.notify();
+                    })),
+                ),
+        );
+    }
+    column = column.child(kit::field(
+        "Difficulty",
+        Some(
+            if form.has_party {
+                WEIGH_FOR_PARTY_HELP
+            } else {
+                WEIGH_FOR_HELP
+            }
+            .into(),
+        ),
+        None,
+        weigh,
+    ));
     if let Some((lines, chosen)) = form.inspiration.clone() {
         column = column.child(kit::field(
             "Inspiration rule",

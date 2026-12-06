@@ -1073,15 +1073,21 @@ impl Run {
     }
 
     pub fn request_close(&mut self) -> bool {
-        if self.strip().not_saved
-            || !self.stranded_names().is_empty()
-            || !self.unsent_only_here_names().is_empty()
-        {
+        if self.closes_without_asking() {
+            self.close_run()
+        } else {
             self.closing.open();
             false
-        } else {
-            self.close_run()
         }
+    }
+
+    /// Whether Close run closes it at once, with nothing to ask the DM first: it is saved, and
+    /// no change waits to reach D&D Beyond.
+    pub fn closes_without_asking(&self) -> bool {
+        !self.strip().not_saved
+            && self.stranded_names().is_empty()
+            && self.unsent_only_here_names().is_empty()
+            && self.close_block().is_none()
     }
 
     pub fn close_run(&mut self) -> bool {

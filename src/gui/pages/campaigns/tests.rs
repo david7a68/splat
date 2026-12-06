@@ -598,6 +598,17 @@ fn rules_and_runs_discard_and_undo() {
     assert!(shell.read(|root| root.app.campaign_tab() == CampaignTab::RunSettings));
     run_settings_read(&mut shell);
     shell.capture("campaign-rules__01-rules-and-runs__1200x800");
+    // Row 10: the stated party a fight is weighed for, while the campaign has none. Its switch
+    // starts it at four at level 1, and its steppers change it.
+    let stated = |shell: &mut Shell| {
+        shell.read(|root| root.app.encounters.run_form().expect("the form").weigh_for)
+    };
+    assert_eq!(stated(&mut shell), None);
+    shell.click("Weigh fights for a stated party");
+    assert_eq!(stated(&mut shell), Some((4, 1)));
+    shell.click("Increase Level");
+    assert_eq!(stated(&mut shell), Some((4, 2)));
+    shell.capture("campaign-rules__01b-stated-party__1200x800");
     let ties = |shell: &mut Shell| {
         shell.read(|root| {
             root.app
