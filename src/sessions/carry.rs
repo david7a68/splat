@@ -1927,6 +1927,16 @@ mod tests {
             (reached + 4, work),
             "a quiet scan keeps Read's prepared words"
         );
+        // A change of the book (another revision): its events name the plan's fights and the
+        // embeds' sessions, so Read prepares its words again.
+        with_plan(&[], |plan| {
+            page.gv_read(Some(&index), plan, true, &Book::default())
+                .expect("the Read view");
+        });
+        assert!(
+            counts(&page).1 > work,
+            "a change of the book prepares Read's words again"
+        );
         // Splat's own save of the note, by any act: the folder's read follows it in the next
         // frame, so the next scan finds the file as it read it.
         let draft = page.draft.as_mut().unwrap();

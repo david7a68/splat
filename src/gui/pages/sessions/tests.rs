@@ -2617,12 +2617,20 @@ fn plan_add_and_undo() {
             )
         };
         let before = counts();
-        shell.update(|_, _, cx| cx.notify());
+        // The page's own timers come due in the quiet frame, as they do every few seconds: a
+        // look at the disk and a scan of the folder that find the files as Splat read and wrote
+        // them work on nothing.
+        shell.update(|root, _, cx| {
+            root.app.sessions.check_files();
+            root.app.sessions.scan_folder_now();
+            cx.notify();
+        });
         shell.settle();
         assert_eq!(
             counts(),
             before,
-            "a quiet frame (Read: {reading}) reads no headings and walks no blocks"
+            "a quiet frame (Read: {reading}) with a disk look and a folder scan due reads no \
+             headings and walks no blocks"
         );
     }
 }
