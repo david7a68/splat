@@ -493,10 +493,21 @@ pub struct EventName {
     pub day: u32,
     /// `[[Timeline#^id|name]]`, the one form a link to an event has (`reference`).
     pub link: String,
+    /// The Timeline file marks the event with its `^id`, so Obsidian follows the link to it. A
+    /// Day is a heading with its id in a `%% splat id=… %%` comment: only Splat follows it.
+    pub block: bool,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    /// How many events' name indexes this thread made (`EventNames::new`).
+    pub static EVENT_NAMES_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 impl EventNames {
     fn new(events: &[Event]) -> Self {
+        #[cfg(any(test, feature = "test-support"))]
+        EVENT_NAMES_MADE.with(|made| made.set(made.get() + 1));
         static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         crate::walks::walked(events.len());
         let days = day_numbers(events);
@@ -508,6 +519,7 @@ impl EventNames {
                 name: event.label(day),
                 day,
                 link: reference(event, day),
+                block: event.kind != Kind::Day,
             })
             .collect();
         Self {
@@ -1177,6 +1189,12 @@ impl Book {
     }
 
     /// The events by name, for the link picker: made again only when the events changed.
+    /// The events' name index when it is made for the events now; `None` else. O(1): a draw
+    /// reads it, and only the link picker's search makes it (`event_names`).
+    pub fn event_names_made(&self) -> Option<std::sync::Arc<EventNames>> {
+        self.names.get(self.revision()).cloned()
+    }
+
     pub fn event_names(&mut self) -> std::sync::Arc<EventNames> {
         let revision = self.revision();
         let events = &self.events;

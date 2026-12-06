@@ -22,19 +22,28 @@ use std::sync::{Arc, Weak};
 
 /// The link source for a note editor drawn in this frame. It keeps the indexes weakly: an editor
 /// kept for a session that is not on screen holds no old index alive; the next frame that draws
-/// it gives the indexes then. The events' index is made again only when the events changed.
+/// it gives the indexes then. A draw never makes the events' index: it gives the one made for
+/// the events now, if any, and an open picker asks for it (`LinkSource::prepare`).
 pub(crate) fn note_links(root: &mut SplatRoot, cx: &Context<SplatRoot>) -> kit::NoteLinks {
+    #[cfg(test)]
+    SOURCES_GIVEN.with(|given| given.set(given.get() + 1));
     Rc::new(campaign_links(root, cx))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many link sources this thread gave note editors (one per editor per draw).
+    pub(crate) static SOURCES_GIVEN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 fn campaign_links(root: &mut SplatRoot, cx: &Context<SplatRoot>) -> CampaignLinks {
     let index = root.app.lookup.index();
-    let events = root.app.timeline.event_names();
+    let events = root.app.timeline.event_names_made();
     CampaignLinks {
         generation: index.as_ref().map_or(0, |index| index.generation()),
         index: index.as_ref().map_or_else(Weak::new, Arc::downgrade),
-        serial: events.serial(),
-        events: Arc::downgrade(&events),
+        serial: events.as_ref().map_or(0, |events| events.serial()),
+        events: events.as_ref().map_or_else(Weak::new, Arc::downgrade),
         root: cx.weak_entity(),
     }
 }
@@ -82,9 +91,15 @@ fn event_rows(notes: usize, events: usize, best: usize) -> usize {
 /// The event `id`'s row: its name, and that it is on the Timeline and on which day.
 fn event_row(events: &EventNames, at: usize) -> Option<kit::PickerRow<NoteKey>> {
     let event = events.event(at)?;
-    let detail = match event.day {
+    let place = match event.day {
         0 => "Timeline".to_owned(),
         day => format!("Timeline · Day {day}"),
+    };
+    // A link that only Splat follows says so before the pick (`event_link`).
+    let detail = if event.block {
+        place
+    } else {
+        format!("Splat only · {place}")
     };
     Some(kit::PickerRow {
         key: NoteKey::Event {
@@ -96,8 +111,9 @@ fn event_row(events: &EventNames, at: usize) -> Option<kit::PickerRow<NoteKey>> 
 }
 
 /// The link to the event at `at`, showing `shown` (else its name), as written in `context`, when
-/// the Reader reads it back to that event (`Destination::Timeline`). It is a vault link: Obsidian
-/// follows it to the event's block in `Timeline.md`.
+/// the Reader reads it back to that event (`Destination::Timeline`). A vault link when Obsidian
+/// follows it to the event's block in `Timeline.md`; a Day has no block there (`EventName::block`),
+/// so its link is Splat only.
 fn event_link(
     index: &ContentIndex,
     events: &EventNames,
@@ -113,7 +129,12 @@ fn event_link(
     let (target, words) = parsed(&link)?;
     let reads_back = shown.is_none_or(|shown| words == shown)
         && matches!(index.note_link(&target, None), Destination::Timeline(id) if id == event.id);
-    reads_back.then(|| NoteLink::Vault(for_context(&link, context)))
+    let link = for_context(&link, context);
+    reads_back.then_some(if event.block {
+        NoteLink::Vault(link)
+    } else {
+        NoteLink::SplatOnly(link)
+    })
 }
 
 /// The planned note's link: a bare name when the name is the file's and names nothing else, else
@@ -316,6 +337,19 @@ impl CampaignLinks {
 }
 
 impl kit::LinkSource for CampaignLinks {
+    fn prepared(&self) -> bool {
+        self.events.strong_count() > 0
+    }
+
+    fn prepare(&self, cx: &mut App) {
+        let _ = self.root.update(cx, |root, cx| {
+            if root.app.timeline.event_names_made().is_none() {
+                root.app.timeline.event_names();
+                cx.notify();
+            }
+        });
+    }
+
     fn revision(&self) -> u64 {
         self.generation.rotate_left(32) ^ self.serial
     }
@@ -384,8 +418,10 @@ impl kit::LinkSource for CampaignLinks {
             return Err("Open a campaign first.".to_owned());
         };
         let root = self.root.clone();
+        let (checked, checked_in) = (made.clone(), campaign.clone());
         Ok(kit::MadeFile {
             name: made.name.clone(),
+            check: Rc::new(move |_| crate::world::made_unchanged(&checked_in, &checked)),
             unmake: Rc::new(move |cx| {
                 crate::world::unmake(&campaign, &made)?;
                 // The index reads the files again (the window may be gone: the file is).
@@ -600,29 +636,80 @@ mod tests {
             links.loading() && links.index().is_none(),
             "the old index is freed while the source lives"
         );
+        // A file of the campaign by its name, in any folder.
+        let found = |name: &str| {
+            let mut folders = vec![dir.clone()];
+            while let Some(folder) = folders.pop() {
+                for entry in std::fs::read_dir(&folder).unwrap().flatten() {
+                    let path = entry.path();
+                    if path.is_dir() {
+                        folders.push(path);
+                    } else if path.file_name().is_some_and(|file| file == name) {
+                        return Some(path);
+                    }
+                }
+            }
+            None
+        };
         // A Timeline event is a row by its name, after the notes; its link is the Timeline's
         // own form, which the Reader reads back to that event (`Destination::Timeline`), in
-        // prose and in a table.
+        // prose and in a table. A Day is a heading in the Timeline file, with no block for
+        // Obsidian to follow: its row and link are Splat only.
         shell.update(|root, _, _| {
-            let mut storm =
-                crate::timeline::Event::new("t-storm".into(), crate::timeline::Kind::Event, None);
+            use crate::timeline::{Event, Kind};
+            let mut day = Event::new("t-eve".into(), Kind::Day, None);
+            day.title = "Storm eve".into();
+            let mut storm = Event::new("t-storm".into(), Kind::Event, None);
             storm.title = "Storm over the [ford]|marsh".into();
-            root.app.timeline.events_mut().push(storm);
+            root.app.timeline.events_mut().extend([day, storm]);
+            root.app.timeline.touch();
+            root.app.timeline.save();
         });
+        // A draw makes no events' index; the open picker asks for it.
         let links = shell.update(|root, _, cx| campaign_links(root, cx));
-        let (found, all) = links.find("storm", kit::note_editor::BEST);
-        assert!(all >= 1, "the event is found");
-        let row = found
-            .iter()
-            .find_map(|&at| {
-                links.row(at).filter(|row| {
-                    row.key
-                        == NoteKey::Event {
-                            id: "t-storm".into(),
-                        }
+        assert!(!links.prepared(), "a draw made no events' index");
+        let links = Rc::new(links);
+        let asks = links.clone();
+        outside(&mut shell, move |cx| asks.prepare(cx));
+        let links = shell.update(|root, _, cx| campaign_links(root, cx));
+        assert!(links.prepared(), "the picker's ask made it");
+        let saved = shell.read(|root| {
+            let book = &root.app.timeline;
+            assert!(
+                book.error.is_none(),
+                "the Timeline was saved: {:?}",
+                book.error
+            );
+            std::fs::read_to_string(book.path().expect("the Timeline file's path"))
+                .expect("the Timeline file")
+        });
+        let event_row = |links: &CampaignLinks, id: &str| {
+            let (found, all) = links.find("storm", kit::note_editor::BEST);
+            assert!(all >= 2, "the events are found");
+            found
+                .iter()
+                .find_map(|&at| {
+                    links
+                        .row(at)
+                        .filter(|row| row.key == NoteKey::Event { id: id.into() })
                 })
-            })
-            .expect("the event is a row");
+                .unwrap_or_else(|| panic!("{id} is a row"))
+        };
+        let eve = event_row(&links, "t-eve");
+        assert!(
+            !saved.contains("^t-eve")
+                && matches!(&eve.detail, Some(kit::picker::Detail::Words(words)) if words.starts_with("Splat only"))
+                && matches!(
+                    links.link(&eve.key, None, LinkContext::Prose),
+                    Some(NoteLink::SplatOnly(_))
+                ),
+            "a Day has no block in the Timeline file, so its row and link are Splat only"
+        );
+        let row = event_row(&links, "t-storm");
+        assert!(
+            saved.contains("^t-storm"),
+            "the event's block is in the file"
+        );
         assert_eq!(&*row.words, "Storm over the [ford]|marsh");
         assert_eq!(
             links
@@ -641,17 +728,23 @@ mod tests {
             let Some(NoteLink::Vault(link)) = links.link(&row.key, shown, context) else {
                 panic!("an event's link is a vault link");
             };
-            let (target, words) = parsed(&link.replace("\\|", "|")).expect("one wiki link");
+            // The bytes as written, `\|` and all, through each reader's one split.
+            let inside = splat::content::links::Inside::of(&link[2..link.len() - 2]);
             assert!(
-                matches!(index.note_link(&target, None), Destination::Timeline(id) if id == "t-storm"),
+                matches!(index.note_link(inside.target, None), Destination::Timeline(id) if id == "t-storm"),
                 "{link} reads back to the event"
             );
-            assert_eq!(words, shown.unwrap_or("Storm over the fordmarsh"), "{link}");
             assert_eq!(
-                context == LinkContext::Table,
-                link.contains("\\|"),
+                crate::timeline::referenced_ids(&link),
+                ["t-storm"],
+                "{link}: the session's reference scan reads the event's one id"
+            );
+            assert_eq!(
+                inside.label,
+                Some(shown.unwrap_or("Storm over the fordmarsh")),
                 "{link}"
             );
+            assert_eq!(context == LinkContext::Table, inside.escaped, "{link}");
         }
         // The events' index is the book's: a change of the events makes a new one, and the
         // source holds the old one weakly.
@@ -662,20 +755,6 @@ mod tests {
         assert!(links.events().is_none(), "the old events' index is freed");
         // Create's Undo, on the campaign's files: the made note goes while it holds the bytes
         // Splat wrote; one changed since stays as it is, and the reason says so.
-        let found = |name: &str| {
-            let mut folders = vec![dir.clone()];
-            while let Some(folder) = folders.pop() {
-                for entry in std::fs::read_dir(&folder).unwrap().flatten() {
-                    let path = entry.path();
-                    if path.is_dir() {
-                        folders.push(path);
-                    } else if path.file_name().is_some_and(|file| file == name) {
-                        return Some(path);
-                    }
-                }
-            }
-            None
-        };
         // The editor calls the source outside the root's own update, as here.
         fn outside<R: 'static>(shell: &mut Shell, act: impl FnOnce(&mut App) -> R + 'static) -> R {
             let out = Rc::new(std::cell::RefCell::new(None));

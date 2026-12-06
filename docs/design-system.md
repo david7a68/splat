@@ -3744,12 +3744,15 @@ link picker, owned by the editor part (`moves::links`). It reads the campaign's 
 index and its Timeline events from the Timeline's name index (`LinkSource`), never every note or event:
 `find` ranks only the best rows (`ContentIndex::search_best`, 8; `EventNames::find`) and gives the count,
 and a key asks for the rows in view only. The source holds both indexes weakly, so an old one is freed
-when the campaign or the events are read again.
+when the campaign or the events are read again. A draw never makes the events' index: only an open
+picker asks for it (`LinkSource::prepare`), so typing in a note with the picker closed costs no
+Timeline work.
 
 - `[[` opens it under the marks, where a link can go: not in code, inline code, HTML, a `%%` comment or
   the front matter. The words typed after them find notes, World notes, creatures, sessions, encounters
   and Library entries by name, heading or words in the note, best first; then Timeline events by name
-  (the row says `Timeline · Day N`). While the campaign is read, the list
+  (the row says `Timeline · Day N`; a Day has no block in the Timeline file, so its row says
+`Splat only`). While the campaign is read, the list
   says so. Up and Down choose, Enter writes the link in place of the marks and the words. The footer says
   how many it found when it shows only the best.
 - A row is a FILE (`NoteKey`: id and path): two copies of one note, or two notes of one name, are two rows,
@@ -3758,16 +3761,23 @@ when the campaign or the events are read again.
   is plain; one only Splat reads (a book's entry, a file no name or path can name alone) says
   `Splat only` on its row before the pick. In a table the link's bar is `\|`. An event's link is the
   Timeline's own form, `[[Timeline#^<id>|<name>]]`, and reads back through the same rule
-  (`Destination::Timeline`).
+  (`Destination::Timeline`). Every reader of links (the resolver, mentions, the use index, the rename
+  writers, the Timeline's own scan) reads a link's target, label and table bar by one parser
+  (`links::Inside`) and knows an event's link by one rule (`LinkText::event`), so a World note named
+  `Timeline` is never renamed through an event's link.
 - A heading's part of a link is its words with the marks a link cannot hold (`#`, `|`, `[`, `]`, `^`)
   taken out (`link_heading_words`); the Reader's jump finds a heading by the same rule (`LinkHeading`), so
-  every heading that has a word is linked as a heading.
+  every heading that has a word is linked as a heading. A block id (`#^id`) is a jump target of its
+  own (`LinkHeading::Block`), never a heading of the same words.
 - `Create “words”` plans a World note of the words first (the World's create path; it never writes over a
   file), writes the link, then makes the file. When the file cannot be made, the picker says why and the
   link is taken back. A made note leaves a line under the editor, `Added “X” to the World and linked it.`,
-  with `Undo add “X”`: it removes the file only while it holds the bytes Splat wrote, and takes the link
-  out only while the note holds it once. Otherwise it does nothing and says why. Each made note has its
-  own line until its Undo; a line whose Undo ended goes with its Dismiss or at the next make.
+  with `Undo add “X”`. The line keeps the edit itself: the words the link replaced and the range it
+  wrote, carried through later edits. Undo is the inverse of that one edit. It acts only while that range
+  holds exactly the link and the file holds the bytes Splat wrote; else it changes nothing and says why.
+  Then it removes the file and puts the replaced words back. It never searches the note for the link.
+  Each made note has its own line until its Undo; a line whose Undo ended goes with its Dismiss or at the
+  next make.
 - `/` where a line or a word starts lists the commands: `Link a note` (the `/` becomes `[[`) and
   `Generate NPC` (a card with `Save to World`, `Roll again` and `Discard`; Enter saves it and links it).
   The letters typed after the `/` narrow the list (`/generate n` too); with only the `/`, Enter ends the
