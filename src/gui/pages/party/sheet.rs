@@ -182,17 +182,11 @@ fn sync_footer(root: &SplatRoot, connected: bool, cx: &mut Context<SplatRoot>) -
     if !connected {
         return Vec::new();
     }
-    let frame = crate::design::outcome::PaneFrame::new();
-    let mut messages = crate::design::outcome::Messages::new();
-    root.app.party.combat.footer_messages(&frame, &mut messages);
-    kit::messages::lines(
-        "party-sheet-footer",
+    super::sync_editor::result(
+        super::sync_editor::Host::Party,
+        Some(&root.app.party.combat),
         &scope(),
-        messages.into_plain(),
-        crate::gui::pages::settings::on_press(cx, |root, press, cx| {
-            root.app.party.combat.footer_press(Some(press));
-            cx.notify();
-        }),
+        cx,
     )
 }
 

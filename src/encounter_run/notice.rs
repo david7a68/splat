@@ -24,14 +24,14 @@ impl Run {
                     .iter()
                     .filter(|c| c.clock().and_then(|clock| clock.by.as_deref()) == Some(&p.key))
                     .filter_map(super::Condition::reminder)
-                    .map(|words| format!("{}: {words}", other.name)),
+                    .map(|words| format!("{}: {words}", other.shown_name())),
             );
         }
         if reminders.is_empty() {
             return None;
         }
         let whole = reminders.join(" · ");
-        let full = format!("Reminders for {}: {whole}", p.name);
+        let full = format!("Reminders for {}: {whole}", p.shown_name());
         Some((whole, reminders.len().to_string(), full))
     }
 }
