@@ -4614,6 +4614,8 @@ mod tests {
         write("Creatures/Gull.md", &gull);
         write("Tower.md", "---\naliases: [Rookery]\n---\n# Tower\n");
         write("Locked.md", "Locked: [[Broken]].\n");
+        // A link in the properties alone: the link words hold the properties too.
+        write("Props.md", "---\nrelated: '[[Broken]]'\n---\n# Props\n");
         let index = Arc::new(ContentIndex::load(&[], Some(&campaign)).unwrap());
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(
@@ -4656,10 +4658,15 @@ mod tests {
             "fd5-typed-entry"
         );
         assert_eq!(on_disk("Locked.md"), "Locked: [[Broken]].\n");
+        assert_eq!(
+            on_disk("Props.md"),
+            "---\nrelated: '[[Rook]]'\n---\n# Props\n",
+            "fd5-properties-only"
+        );
         let message = rename.message();
         assert!(
             message.starts_with(
-                "The file is now Rook.md. Links in 4 notes now name it. Kept Locked.md: "
+                "The file is now Rook.md. Links in 5 notes now name it. Kept Locked.md: "
             ),
             "unread-named: {message}"
         );
@@ -6069,8 +6076,46 @@ mod tests {
             "Rook.md",
             crate::state_context::Waker::default(),
         );
-        assert!(reader.rename_refused(item.entry.id).is_none() && reader.renaming_file(item.entry.id));
-        reader.wait_for_rename();
+        assert!(
+            reader.rename_refused(item.entry.id).is_none() && reader.renaming_file(item.entry.id)
+        );
+        // That press saw the note before the outside edit: the check reads the edit, and the
+        // frame refuses.
+        assert!(reader.wait_for_rename());
+        assert_eq!(
+            reader.follow_rename(Some(&campaign)),
+            Some(model::RenameEnd::Refused)
+        );
+        assert_eq!(
+            reader.rename_refused(item.entry.id),
+            Some("Broken.md changed on disk. Nothing was renamed."),
+            "refused-at-press"
+        );
+        // Another campaign opened during the check: nothing is written there.
+        let index = index.checked().unwrap();
+        let item = &index.items[index.at_path("Broken.md").unwrap()];
+        reader.rename_file(
+            &campaign,
+            item,
+            Arc::clone(&index),
+            "Rook.md",
+            crate::state_context::Waker::default(),
+        );
+        assert!(reader.wait_for_rename());
+        let other = Campaign {
+            id: Uuid::new_v4(),
+            ..campaign.clone()
+        };
+        assert_eq!(
+            reader.follow_rename(Some(&other)),
+            Some(model::RenameEnd::Refused)
+        );
+        assert_eq!(
+            reader.rename_refused(item.entry.id),
+            Some("Another campaign is open now. Nothing was renamed."),
+            "refused-other-campaign"
+        );
+        assert!(dir.path().join("Broken.md").exists() && !dir.path().join("Rook.md").exists());
     }
 
     /// The heart of the one-writer rule (`texts::Texts::write`): with words the DM typed in a
