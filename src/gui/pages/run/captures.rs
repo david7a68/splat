@@ -2071,7 +2071,8 @@ fn run_folder_defect() {
         let campaign = root.app.campaigns.active_campaign().unwrap();
         root.app.encounters.run_directory(&campaign).unwrap()
     });
-    std::fs::write(folder.join("Broken run.json"), "{ not a run").unwrap();
+    splat_campaign::file_batch::outside::write(folder.join("Broken run.json"), "{ not a run")
+        .expect("a file that does not read");
     let id = shell.read(|root| root.app.campaigns.active_campaign().expect("a campaign").id);
     shell.click(&format!("id:run_folder-{id}"));
     shell.press("ctrl-a");
