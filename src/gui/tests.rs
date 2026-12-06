@@ -121,6 +121,19 @@ fn the_rail_switches_pages() {
         shell.read(|root| root.app.touchpad_speed),
         crate::touchpad::TouchpadSpeed::Eight
     );
+    // From inside a tab's page (the speed, a choice and no row of tabs), Ctrl+Shift+Tab chooses
+    // the tab before of the Settings tabs over it; the speed stays.
+    shell.press("ctrl-shift-tab");
+    assert!(
+        shell.read(|root| root.app.settings_tab == SettingsTab::Recording),
+        "Ctrl+Shift+Tab in the Touchpad page chose the tab before"
+    );
+    assert_eq!(
+        shell.read(|root| root.app.touchpad_speed),
+        crate::touchpad::TouchpadSpeed::Eight,
+        "a choice in the page heads no tabs"
+    );
+    shell.click("Touchpad");
     shell.capture("gpui-rail__01-settings-touchpad__1200x800");
     // The chosen speed moves every scroll area: a touchpad's scroll goes 8× as far; a mouse
     // wheel's lines and a scroll with Ctrl held (a zoom) keep their distance.

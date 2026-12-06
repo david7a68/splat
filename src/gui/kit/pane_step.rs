@@ -147,16 +147,29 @@ pub(super) fn not_first(focus: &FocusHandle) -> impl IntoElement {
     .size_0()
 }
 
+/// The pane a key context names, if it is one.
+fn pane_named(context: &KeyContext) -> Option<SharedString> {
+    super::undo_key::scope_named(context).or_else(|| {
+        context
+            .contains(STOP)
+            .then(|| context.get(STOP_ID).cloned())
+            .flatten()
+    })
+}
+
 /// The pane the keyboard is in: the innermost pane on its path.
 fn keyboard_pane_of(window: &Window) -> Option<SharedString> {
-    window.context_stack().iter().rev().find_map(|context| {
-        super::undo_key::scope_named(context).or_else(|| {
-            context
-                .contains(STOP)
-                .then(|| context.get(STOP_ID).cloned())
-                .flatten()
-        })
-    })
+    window.context_stack().iter().rev().find_map(pane_named)
+}
+
+/// Every pane on the keyboard's path, the outermost first (`kit::tabs::step`: a row of tabs in
+/// one of them heads the control with the keyboard).
+pub(super) fn panes_on_path(window: &Window) -> Vec<SharedString> {
+    window
+        .context_stack()
+        .iter()
+        .filter_map(pane_named)
+        .collect()
 }
 
 /// The pane the keyboard is in, by its name: for tests.
@@ -188,7 +201,10 @@ pub(crate) fn splitter_has_keyboard(window: &Window, cx: &mut App) -> bool {
 
 /// Every Tab stop of the window in Tab order, each with its pane. The walk moves the keyboard and
 /// puts it back where it was.
-fn tab_map(window: &mut Window, cx: &mut App) -> Vec<(FocusHandle, Option<SharedString>)> {
+pub(super) fn tab_map(
+    window: &mut Window,
+    cx: &mut App,
+) -> Vec<(FocusHandle, Option<SharedString>)> {
     let start = window.focused(cx);
     window.blur(cx);
     let mut stops: Vec<(FocusHandle, Option<SharedString>)> = Vec::new();

@@ -494,6 +494,7 @@ impl SplatRoot {
             if app.discard_on_close || self.should_close(window, cx) {
                 kit::pane_step::forget(window, cx);
                 kit::layer::forget(window, cx);
+                kit::tabs::forget(window, cx);
                 window.remove_window();
                 return;
             }
@@ -549,6 +550,7 @@ impl SplatRoot {
         } else {
             kit::pane_step::forget(window, cx);
             kit::layer::forget(window, cx);
+            kit::tabs::forget(window, cx);
             window.remove_window();
         }
     }
@@ -979,6 +981,7 @@ impl SplatRoot {
             .position(|(speed, _)| *speed == self.app.touchpad_speed)
             .unwrap_or(0);
         let choice = kit::Segmented::new("touchpad-speed", speeds.map(|(_, words)| words), chosen)
+            .choice()
             .on_select(cx.listener(|root, index: &usize, _, cx| {
                 if let Some((speed, _)) = crate::touchpad::TouchpadSpeed::ALL.get(*index) {
                     root.app.touchpad_speed = *speed;
@@ -1067,6 +1070,7 @@ impl Render for SplatRoot {
         #[cfg(test)]
         kit::probe::clear(self.probe_window);
         kit::layer::begin_frame(window, cx);
+        kit::tabs::begin_frame(window, cx);
         kit::menu::begin_frame(window, cx);
         kit::link_card::begin_frame(&self.cards, window, cx);
         self.frame_logic(window, cx);
@@ -1199,6 +1203,8 @@ impl Render for SplatRoot {
             .on_action(cx.listener(keys::full_screen))
             .on_action(cx.listener(keys::next_pane))
             .on_action(cx.listener(keys::previous_pane))
+            .on_action(cx.listener(keys::next_tab))
+            .on_action(cx.listener(keys::previous_tab))
             .on_action(cx.listener(places::back))
             .on_action(cx.listener(places::forward))
             // Ctrl+F that no note or reader on the keyboard's path took (`kit::find`).

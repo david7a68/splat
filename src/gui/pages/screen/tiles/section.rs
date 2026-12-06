@@ -1533,6 +1533,7 @@ pub(super) fn settings_form(
             ["This session", "A note"],
             usize::from(on == On::Note),
         )
+        .choice()
         .on_select(super::super::settings::on_draft(
             root,
             cx,

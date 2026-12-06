@@ -1066,6 +1066,8 @@ pub(crate) const STAGED: &[Staged] = &[
             ("src/gui/kit/markdown/mod.rs", 1),
             // Each window's panes, by handle.
             ("src/gui/kit/pane_step.rs", 1),
+            // Each window's rows of tabs, by handle.
+            ("src/gui/kit/tabs.rs", 1),
             // Each window's Undo keys, by handle.
             ("src/gui/kit/undo_key.rs", 1),
         ],
