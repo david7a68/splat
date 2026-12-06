@@ -39,9 +39,7 @@ pub(super) fn pane(view: &CreatureView, cx: &mut Context<SplatRoot>) -> AnyEleme
             "creature-disk",
             disk,
             |root: &mut SplatRoot, keep| {
-                with_page(root, |page, _, active, campaigns| {
-                    page.creature_disk_choice(keep, active, campaigns.modules())
-                });
+                with_page(root, |page, _, _, _| page.creature_disk_choice(keep));
             },
             cx,
         );
@@ -51,11 +49,15 @@ pub(super) fn pane(view: &CreatureView, cx: &mut Context<SplatRoot>) -> AnyEleme
         .flex_row()
         .items_center()
         .min_h(Density::Read.control())
-        .child(
-            div()
-                .flex_1()
-                .child(kit::text(Type::Heading, c.text, "This campaign’s creature")),
-        );
+        .child(div().flex_1().child(kit::text(
+            Type::Heading,
+            c.text,
+            match &view.copy_of {
+                Some(from) => format!("Copy of {from}"),
+                None if view.new => "New creature".to_owned(),
+                None => "This campaign’s creature".to_owned(),
+            },
+        )));
     if !view.dirty {
         heading = heading.child(
             kit::Button::quiet("creature-done", "Done")
@@ -64,6 +66,20 @@ pub(super) fn pane(view: &CreatureView, cx: &mut Context<SplatRoot>) -> AnyEleme
                 .on_click(act(cx, CreatureAct::Close)),
         );
     }
+    let heading = div()
+        .flex()
+        .flex_col()
+        .child(heading)
+        .children(
+            view.new
+                .then(|| kit::help("Its first Save adds it where Add puts a creature.")),
+        )
+        .children(view.copy_of.is_some().then(|| {
+            kit::help(
+                "Save creature makes this copy in the campaign and puts it in this row. Closing \
+                 it leaves no copy.",
+            )
+        }));
     // The save row by its one rule: the word and Discard at the left, Save creature at the right.
     // The encounter beside it owns the primary, so Save stays secondary.
     let (icon, word, color) = &view.state;
@@ -112,8 +128,14 @@ pub(super) fn pane(view: &CreatureView, cx: &mut Context<SplatRoot>) -> AnyEleme
             )
             .name("Name")
             .placeholder("Name")
+            .focus_selected(view.focus_name)
             .on_change(field(cx, CreatureField::Name)),
         ))
+        .children(
+            view.name_warning
+                .clone()
+                .map(|words| kit::Message::new(kit::Tone::Warning, words)),
+        )
         .child(
             div()
                 .flex()
@@ -145,6 +167,33 @@ pub(super) fn pane(view: &CreatureView, cx: &mut Context<SplatRoot>) -> AnyEleme
                     .placeholder("AC")
                     .width(px(56.0))
                     .on_change(field(cx, CreatureField::ArmorClass)),
+                ))
+                .child(kit::field(
+                    "Initiative",
+                    None,
+                    None,
+                    kit::TextField::new(
+                        ElementId::Name(format!("creature-initiative:{key}").into()),
+                        view.initiative.clone(),
+                    )
+                    .name("Initiative bonus")
+                    .placeholder("+0")
+                    .width(px(56.0))
+                    .on_change(field(cx, CreatureField::Initiative)),
+                ))
+                .child(kit::field(
+                    "CR",
+                    None,
+                    None,
+                    kit::TextField::new(
+                        ElementId::Name(format!("creature-cr:{key}").into()),
+                        view.cr.clone(),
+                    )
+                    .name("Challenge rating")
+                    .placeholder("CR")
+                    .width(px(56.0))
+                    .focus_selected(view.focus_cr)
+                    .on_change(field(cx, CreatureField::Cr)),
                 )),
         )
         .child(

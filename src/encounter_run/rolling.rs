@@ -564,7 +564,7 @@ impl Run {
                 .spent_inspiration
                 .remove(&self.state.participants[row].key)
         {
-            self.dirty = true;
+            self.changed();
         }
     }
 
@@ -575,6 +575,7 @@ impl Run {
         if self.spent_inspiration.is_empty() {
             return;
         }
+        let mut spent = false;
         for (row, sync) in &mut self.syncs {
             let Some(p) = self.state.participants.get(*row) else {
                 continue;
@@ -594,8 +595,11 @@ impl Run {
             }
             if sync.confirmed().and_then(has) == Some(false) && has(sync.values()) != Some(true) {
                 self.spent_inspiration.remove(&p.key);
-                self.dirty = true;
+                spent = true;
             }
+        }
+        if spent {
+            self.changed();
         }
     }
 
@@ -610,7 +614,7 @@ impl Run {
     pub fn spend_inspiration(&mut self, row: usize) {
         self.spent_inspiration
             .insert(self.state.participants[row].key.clone());
-        self.dirty = true;
+        self.changed();
         self.settle_spent_inspiration();
     }
 
@@ -719,7 +723,9 @@ impl Run {
         }
         self.dm_steps += 1;
         self.move_offer(OfferMove::Step);
-        self.dirty = true;
+        // A roll is no step: its lines are in every kept state, and no file's bytes from
+        // before hold them.
+        self.changed();
         self.error = None;
         Ok(made)
     }
@@ -3379,6 +3385,45 @@ mod tests {
             run.row_badge(other),
             saved.get(&other).cloned(),
             "the other target keeps its save"
+        );
+
+        // #1089: arming takes the run's older results away. They are not saved
+        // (`State::roll_results`), so arm, a step, Undo and Redo leave the file and the run the
+        // same.
+        let dir = tempfile::tempdir().unwrap();
+        let campaign = uuid::Uuid::new_v4();
+        let mut run = live();
+        let actor = run.current().unwrap();
+        let row = (0..3).find(|row| *row != actor).unwrap();
+        run.roll_link(ask(fire_breath(), actor));
+        run.target(row, None);
+        run.saves.insert(row, 1);
+        let armed = run.armed.clone().unwrap();
+        run.state.random = Random::controlled([1, 1, 1, 1]);
+        run.save_damage(&armed).unwrap();
+        enter(&mut run);
+        run.configure_storage(campaign, dir.path(), Default::default())
+            .unwrap();
+        run.save().unwrap();
+        let path = run.path().unwrap().to_path_buf();
+        assert!(!run.state.roll_results.is_empty(), "the save's results");
+        run.roll_link(ask(attack(), actor));
+        assert!(run.state.roll_results.is_empty(), "arming took them away");
+        run.apply(Command::Damage(row, 1)).unwrap();
+        run.save().unwrap();
+        let state = |run: &Run| serde_json::to_value(&run.state).unwrap();
+        let on_disk = |path: &std::path::Path| state(&Run::open(path, campaign).unwrap());
+        run.undo();
+        assert_eq!(
+            on_disk(&path),
+            state(&run),
+            "after Undo, disk and memory agree"
+        );
+        run.redo();
+        assert_eq!(
+            on_disk(&path),
+            state(&run),
+            "after Redo, disk and memory agree"
         );
     }
 

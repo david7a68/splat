@@ -47,6 +47,324 @@ pub fn fight_of_run(fights: &[PlanFight]) -> std::collections::HashMap<Uuid, usi
     by_run
 }
 
+/// A plan line's form, as the plan's fight rule reads it (`PlanForm::is_fight_line`): what a
+/// session note holds, before anyone knows the campaign's fights. Made from each plan line
+/// (`sessions::PlanEntry::form`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PlanForm {
+    /// A line with no box: every name it links.
+    Links(Vec<String>),
+    /// A task line (`- [ ] …`): `lead`, the name its words start with when they start with a
+    /// link, and every name it links.
+    Task {
+        lead: Option<String>,
+        links: Vec<String>,
+    },
+}
+
+impl PlanForm {
+    /// Whether the line is a fight line, by its own form, never by a link inside its words: a
+    /// line with no box lists fights and groups; a task line is a fight line only when it starts
+    /// with the link to a planned fight or a saved group (`- [ ] [[Bridge Ambush]] Bring
+    /// silver.`). A scene whose words link a fight (`- [ ] Warn [[Hobb]] of the [[Bridge
+    /// Ambush]]`) stays a scene. `known` says whether a fight or a group has a linked name. The
+    /// ONE rule: the plan's rows, Carry over and the Encounters list ask it.
+    pub fn is_fight_line(&self, known: impl Fn(&str) -> bool) -> bool {
+        match self {
+            Self::Links(names) => names.iter().any(|name| known(name)),
+            Self::Task { lead, .. } => lead.as_deref().is_some_and(known),
+        }
+    }
+
+    /// Whether the line can be a fight line for some fights: a list with links, or a task line
+    /// that starts with a link. A session's plan index keeps only these.
+    pub fn may_plan(&self) -> bool {
+        match self {
+            Self::Links(names) => !names.is_empty(),
+            Self::Task { lead, .. } => lead.is_some(),
+        }
+    }
+
+    fn links(&self) -> &[String] {
+        match self {
+            Self::Links(names) | Self::Task { links: names, .. } => names,
+        }
+    }
+}
+
+/// What a plan link names: a fight or a group, by its place in the lists that `PlanNames` was
+/// made from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlanTarget {
+    Fight(usize),
+    Group(usize),
+}
+
+/// A link's target as a file's path from the campaign's root, in lower case, with no heading
+/// and no `.md` (`Encounters/Bridge Ambush.md#Notes` → `encounters/bridge ambush`).
+fn bare_path(target: &str) -> String {
+    let target = target.split('#').next().unwrap_or(target).trim();
+    target.strip_suffix(".md").unwrap_or(target).to_lowercase()
+}
+
+/// One kind's items by lower-case name, by path and by id: no kind can name one copy of an id
+/// that two files claim.
+#[derive(Default)]
+struct Named {
+    names: std::collections::HashMap<String, Vec<usize>>,
+    paths: std::collections::HashMap<String, Vec<usize>>,
+    ids: std::collections::HashMap<Uuid, Vec<usize>>,
+    id_of: Vec<Uuid>,
+}
+
+impl Named {
+    fn new<'a>(items: impl Iterator<Item = (&'a str, &'a str, Uuid)>) -> Self {
+        let mut named = Self::default();
+        for (at, (name, path, id)) in items.enumerate() {
+            named.names.entry(name.to_lowercase()).or_default().push(at);
+            named.paths.entry(bare_path(path)).or_default().push(at);
+            named.ids.entry(id).or_default().push(at);
+            named.id_of.push(id);
+        }
+        named
+    }
+
+    /// Every item that the link target `target` names, by its name (in any case) or by its path
+    /// from the campaign's root (with or without `.md`, as the link picker writes a link that one
+    /// name cannot make sure of), and each item that shares an id with one of them, in their
+    /// order.
+    fn named(&self, target: &str) -> Vec<usize> {
+        let target = target.split('#').next().unwrap_or(target).trim();
+        let mut found: Vec<usize> = self
+            .names
+            .get(&target.to_lowercase())
+            .into_iter()
+            .chain(self.paths.get(&bare_path(target)))
+            .flatten()
+            .flat_map(|&at| self.ids[&self.id_of[at]].iter().copied())
+            .collect();
+        found.sort_unstable();
+        found.dedup();
+        found
+    }
+}
+
+/// The one way from a plan line's linked name to what it names (Obsidian links match in any
+/// case), over fights and groups at once: every encounter and every group of that name, each with
+/// the items that share an id with it (a sync conflict's copy). A name that an encounter and a
+/// group share, or two encounters share, is `Many`: it names none. Made once for each change of
+/// the lists, so a link costs its own matches. The Session plan and the Encounters list both
+/// resolve through it.
+#[derive(Default)]
+pub struct PlanNames {
+    fights: Named,
+    groups: Named,
+}
+
+impl PlanNames {
+    /// From the fights' and the groups' names and ids, in their lists' order.
+    /// Each item is its name, its path from the campaign's root, and its id.
+    pub fn new<'a>(
+        fights: impl Iterator<Item = (&'a str, &'a str, Uuid)>,
+        groups: impl Iterator<Item = (&'a str, &'a str, Uuid)>,
+    ) -> Self {
+        Self {
+            fights: Named::new(fights),
+            groups: Named::new(groups),
+        }
+    }
+
+    /// Whether the link target `name` names a fight (by its name or its path).
+    pub fn has_fight(&self, name: &str) -> bool {
+        !self.fights.named(name).is_empty()
+    }
+
+    /// Whether the link target `name` names a fight or a group: a fight line's `known`.
+    pub fn knows(&self, name: &str) -> bool {
+        self.has_fight(name) || !self.groups.named(name).is_empty()
+    }
+
+    /// Everything the link target `name` names, of both kinds.
+    pub fn resolve(&self, name: &str) -> splat_design::design::resolved::Resolved<PlanTarget> {
+        splat_design::design::resolved::Resolved::from_matches(
+            self.fights
+                .named(name)
+                .into_iter()
+                .map(PlanTarget::Fight)
+                .chain(self.groups.named(name).into_iter().map(PlanTarget::Group)),
+        )
+    }
+
+    /// The fight `name` names when it names exactly one: its id.
+    pub fn one_fight(&self, name: &str) -> Option<Uuid> {
+        match self.resolve(name).one()? {
+            PlanTarget::Fight(at) => Some(self.fights.id_of[*at]),
+            PlanTarget::Group(_) => None,
+        }
+    }
+}
+
+/// Which sessions plan each fight, kept for each session note: a note's fight lines
+/// (`PlanForm::may_plan`), by the names they link in ASCII lower case. The session folder puts a
+/// note's lines when its file changed and takes them out when the note goes (`put`, `keep_only`),
+/// so one edited note costs its own lines. A fight's words (`words_of`) resolve its name as the
+/// plan does (`PlanNames`): an ambiguous name, or one that names another fight or a group, gives
+/// none, and a task line counts only when it starts with the link to a fight or a group.
+#[derive(Clone, Debug, Default)]
+pub struct PlannedIn {
+    /// Each note's number and fight lines, as last put.
+    notes: std::collections::HashMap<Uuid, (u32, std::sync::Arc<[PlanForm]>)>,
+    /// A name that a list line links, or that a task line starts with: its sessions, with the
+    /// count of such lines.
+    direct: std::collections::HashMap<String, std::collections::BTreeMap<u32, usize>>,
+    /// A name that a task line links after its lead: its sessions and the lead, with the count.
+    led: std::collections::HashMap<String, std::collections::BTreeMap<(u32, String), usize>>,
+}
+
+impl PlannedIn {
+    /// Note `note` (session `number`) holds the lines `forms` now. Whether that changed anything.
+    pub fn put(&mut self, note: Uuid, number: u32, forms: std::sync::Arc<[PlanForm]>) -> bool {
+        if self
+            .notes
+            .get(&note)
+            .is_some_and(|(was, lines)| *was == number && *lines == forms)
+        {
+            return false;
+        }
+        self.take_out(note);
+        self.count(number, &forms, 1);
+        self.notes.insert(note, (number, forms));
+        true
+    }
+
+    /// Keep only the notes `keep` says yes to. Whether any went.
+    pub fn keep_only(&mut self, keep: impl Fn(&Uuid) -> bool) -> bool {
+        let gone: Vec<Uuid> = self.notes.keys().filter(|id| !keep(id)).copied().collect();
+        for note in &gone {
+            self.take_out(*note);
+        }
+        !gone.is_empty()
+    }
+
+    /// No note: the folder is gone. Whether any was kept.
+    pub fn clear(&mut self) -> bool {
+        let had = !self.notes.is_empty();
+        *self = Self::default();
+        had
+    }
+
+    fn take_out(&mut self, note: Uuid) {
+        if let Some((number, forms)) = self.notes.remove(&note) {
+            self.count(number, &forms, -1);
+        }
+    }
+
+    /// Add (`by` 1) or take out (`by` -1) one note's lines. Each name once per line.
+    fn count(&mut self, number: u32, forms: &[PlanForm], by: isize) {
+        fn step<K: Ord>(map: &mut std::collections::BTreeMap<K, usize>, key: K, by: isize) {
+            let count = map.entry(key).or_default();
+            *count = count.saturating_add_signed(by);
+            map.retain(|_, count| *count > 0);
+        }
+        for form in forms {
+            let mut seen = std::collections::HashSet::new();
+            let lead = match form {
+                PlanForm::Task {
+                    lead: Some(lead), ..
+                } => {
+                    let lead = bare_path(lead);
+                    seen.insert(lead.clone());
+                    step(self.direct.entry(lead.clone()).or_default(), number, by);
+                    Some(lead)
+                }
+                _ => None,
+            };
+            for name in form.links() {
+                let name = bare_path(name);
+                if !seen.insert(name.clone()) {
+                    continue;
+                }
+                match &lead {
+                    None => step(self.direct.entry(name.clone()).or_default(), number, by),
+                    Some(lead) => step(
+                        self.led.entry(name.clone()).or_default(),
+                        (number, lead.clone()),
+                        by,
+                    ),
+                }
+            }
+        }
+        self.direct.retain(|_, sessions| !sessions.is_empty());
+        self.led.retain(|_, sessions| !sessions.is_empty());
+    }
+
+    /// The numbers of the sessions whose fight lines link `name`, smallest first, once each:
+    /// `known` says whether a fight or a group has a name (a task line's lead must).
+    pub fn sessions_of(&self, name: &str, known: impl Fn(&str) -> bool) -> Vec<u32> {
+        let name = bare_path(name);
+        let mut numbers: Vec<u32> = self
+            .direct
+            .get(&name)
+            .into_iter()
+            .flat_map(|sessions| sessions.keys().copied())
+            .chain(
+                self.led
+                    .get(&name)
+                    .into_iter()
+                    .flatten()
+                    .filter(|((_, lead), _)| known(lead))
+                    .map(|((number, _), _)| *number),
+            )
+            .collect();
+        numbers.sort_unstable();
+        numbers.dedup();
+        numbers
+    }
+
+    /// `Planned in Session 4`, `Planned in Sessions 4 and 7`, `Planned in Sessions 4, 7, 9 and
+    /// 2 more` for the fight `fight` named `name` in the file `path`, linked by either; `None`
+    /// when no plan links it. A link counts only where it names this one fight (`PlanNames`):
+    /// not where its name names another fight, a group or more than one item.
+    pub fn words_of(
+        &self,
+        fight: Uuid,
+        name: &str,
+        path: &str,
+        names: &PlanNames,
+    ) -> Option<String> {
+        let mut numbers: Vec<u32> = [name, path]
+            .into_iter()
+            .filter(|target| names.one_fight(target) == Some(fight))
+            .flat_map(|target| self.sessions_of(target, |lead| names.knows(lead)))
+            .collect();
+        numbers.sort_unstable();
+        numbers.dedup();
+        planned_words(&numbers)
+    }
+}
+
+/// The words for the sessions `numbers` (smallest first).
+fn planned_words(numbers: &[u32]) -> Option<String> {
+    const NAMED: usize = 3;
+    let list = |numbers: &[u32]| -> Vec<String> { numbers.iter().map(u32::to_string).collect() };
+    match numbers {
+        [] => None,
+        [one] => Some(format!("Planned in Session {one}")),
+        _ if numbers.len() <= NAMED => {
+            let (last, first) = numbers.split_last()?;
+            Some(format!(
+                "Planned in Sessions {} and {last}",
+                list(first).join(", ")
+            ))
+        }
+        _ => Some(format!(
+            "Planned in Sessions {} and {} more",
+            list(&numbers[..NAMED]).join(", "),
+            numbers.len() - NAMED
+        )),
+    }
+}
+
 /// One encounter note, as the page lists it.
 pub struct Template {
     pub path: String,
@@ -145,45 +463,23 @@ fn indexed(count: usize) {
     let _ = count;
 }
 
-/// A search of the rows' names that a save keeps. A read of the rows indexes every name once
-/// (`index`, by the file of each of its entries). A save that keeps a row's name changes nothing
-/// here; one that gives a row a new name, or adds one, puts that one row beside the index
-/// (`since`) and leaves its old entry out (`stale`), so a save costs O(1) here. A search reads
-/// the index and tests the few rows saved since one by one. The next read builds it whole.
+/// A search of the rows' names that a save keeps (`KeyedNames`, by each row's file). A read of
+/// the rows indexes every name once. A save that keeps a row's name changes nothing here; one
+/// that gives a row a new name, or adds one, changes that one entry, so a save costs O(1) here.
+/// The next read builds it whole.
 #[derive(Default)]
 struct NameSearch {
-    /// The names as the read found them, by their entries.
-    index: splat_content::matching::NameList,
-    /// Each entry's file.
-    files: Vec<Box<str>>,
-    /// The entry of each file.
-    entries: std::collections::HashMap<Box<str>, u32>,
-    /// Entries whose row has another name now.
-    stale: std::collections::HashSet<u32>,
-    /// Rows given a new name, or added, since the read: each file's name in lower case.
-    since: std::collections::HashMap<Box<str>, Box<str>>,
+    names: splat_content::matching::KeyedNames<Box<str>>,
 }
 
 impl NameSearch {
     fn new(rows: &[Template]) -> Self {
         indexed(rows.len());
-        let files: Vec<Box<str>> = rows.iter().map(|row| row.path.as_str().into()).collect();
-        let entries = files
-            .iter()
-            .enumerate()
-            .map(|(at, file)| {
-                (
-                    file.clone(),
-                    u32::try_from(at).expect("fewer than 2^32 rows"),
-                )
-            })
-            .collect();
         Self {
-            index: splat_content::matching::NameList::new(rows.iter().map(|row| row.name.as_str())),
-            files,
-            entries,
-            stale: std::collections::HashSet::new(),
-            since: std::collections::HashMap::new(),
+            names: splat_content::matching::KeyedNames::new(
+                rows.iter()
+                    .map(|row| (Box::from(row.path.as_str()), row.name.as_str())),
+            ),
         }
     }
 
@@ -193,25 +489,12 @@ impl NameSearch {
             return;
         }
         indexed(1);
-        if let Some(&entry) = self.entries.get(file) {
-            self.stale.insert(entry);
-        }
-        self.since.insert(file.into(), name.to_lowercase().into());
+        self.names.put(file.into(), name);
     }
 
     /// The files whose names hold `words` (lower case, not empty).
     fn files_holding<'a>(&'a self, words: &'a str) -> impl Iterator<Item = &'a str> + 'a {
-        let found = self.index.holding(words);
-        (0..found.len())
-            .filter_map(move |row| found.at(row))
-            .filter(|&entry| !self.stale.contains(&(entry as u32)))
-            .map(|entry| &*self.files[entry])
-            .chain(
-                self.since
-                    .iter()
-                    .filter(move |(_, name)| name.contains(words))
-                    .map(|(file, _)| &**file),
-            )
+        self.names.holding(words).map(|file| &**file)
     }
 }
 

@@ -4886,8 +4886,9 @@ mod tests {
             content::contracts::specification(&original).unwrap()
         );
         assert_eq!(
-            serde_json::to_value(content::required_references(entry).unwrap()).unwrap(),
-            serde_json::to_value(content::required_references(&original).unwrap()).unwrap()
+            serde_json::to_value(content::required_references(entry).or_stop().unwrap()).unwrap(),
+            serde_json::to_value(content::required_references(&original).or_stop().unwrap())
+                .unwrap()
         );
         assert!(
             entry
