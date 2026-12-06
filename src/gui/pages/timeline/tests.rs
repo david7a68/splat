@@ -1038,6 +1038,9 @@ fn a_long_timeline_opens_at_its_end_and_a_form_at_its_top() {
     // Issue #1152: a letter typed in the notes, with the list's search empty or in force,
     // and a redraw walk no event: the book's shape (days, starts, places, sessions) stays
     // through a word edit, and the list re-tests the one edited event.
+    // Review of PR 1184: a letter under a search that holds most events copies no row and
+    // makes no row index; a letter in a journey's title changes its one fight's road day and
+    // walks no other event; a letter in a recorded fight's notes reads no carry again.
     use crate::timeline::choices::{LABELS_MADE, ROWS_GIVEN, SEARCHES};
     use splat_content::matching::NAMES_TESTED;
     let count = || {
@@ -1047,13 +1050,54 @@ fn a_long_timeline_opens_at_its_end_and_a_form_at_its_top() {
             ROWS_GIVEN.with(std::cell::Cell::get),
             SEARCHES.with(std::cell::Cell::get),
             crate::encounters::ledger_rows_walked(),
+            crate::timeline::page::ROWS_COPIED.with(std::cell::Cell::get),
+            crate::gui::kit::key_list::ROWS_INDEXED.with(std::cell::Cell::get),
         ]
     };
     let cost = |shell: &mut Shell, act: &dyn Fn(&mut Shell)| {
         let before = count();
         act(shell);
         let after = count();
-        std::array::from_fn::<usize, 5, _>(|at| after[at] - before[at])
+        std::array::from_fn::<usize, 7, _>(|at| after[at] - before[at])
+    };
+    // A journey with one fight played in it, and a recorded fight of the session being played.
+    shell.click("Session");
+    shell.update(|root, _, _| root.app.encounters.wait_for_load());
+    shell.settle();
+    shell.click("New session");
+    shell.type_text("Scale Night");
+    shell.click("Create session");
+    shell.click("Timeline");
+    let (road, in_road, recorded) = shell.update(|root, _, _| {
+        let session = root.app.sessions.current();
+        assert!(session.is_some(), "a session is being played");
+        let book = &mut root.app.timeline;
+        let road = book.add(Kind::Travel, None);
+        let in_road = book.add(Kind::Encounter, None);
+        let recorded = book.add(Kind::Encounter, session);
+        for event in book.events_mut() {
+            if event.id == road {
+                event.title = "Road".to_owned();
+            } else if event.id == in_road {
+                event.within = Some(crate::timeline::Within {
+                    journey: road.clone(),
+                    at: 0,
+                });
+            } else if event.id == recorded {
+                event.run = Some(uuid::Uuid::from_u128(1184));
+            }
+        }
+        book.touch();
+        (road, in_road, recorded)
+    });
+    let open = |shell: &mut Shell, id: &str, title: bool| {
+        let id = id.to_owned();
+        shell.update(move |root, _, cx| {
+            root.app.timeline_page.select(Some(id));
+            root.app.timeline_page.focus_title = title;
+            cx.notify();
+        });
+        shell.settle();
     };
     let mut costs = Vec::new();
     for size in [5_000, 10_000] {
@@ -1071,7 +1115,7 @@ fn a_long_timeline_opens_at_its_end_and_a_form_at_its_top() {
             root.app.timeline_page.search.clear();
             cx.notify();
         });
-        shell.settle();
+        open(&mut shell, &ids[57], false);
         shell.click("Notes on this event");
         let typed = cost(&mut shell, &|shell| shell.type_text("s"));
         let opened = cost(&mut shell, &|shell| shell.click("Place this event after"));
@@ -1090,18 +1134,65 @@ fn a_long_timeline_opens_at_its_end_and_a_form_at_its_top() {
         let quiet = cost(&mut shell, &|shell| {
             shell.frame_cost(2);
         });
-        costs.push([typed, opened, redraw, key, search, searching, quiet]);
+        // A search that holds every added event (their kind's word).
+        shell.update(|root, _, cx| {
+            root.app.timeline_page.search = "event".to_owned();
+            cx.notify();
+        });
+        shell.settle();
+        shell.click("Notes on this event");
+        let broad = cost(&mut shell, &|shell| shell.type_text("s"));
+        shell.update(|root, _, cx| {
+            root.app.timeline_page.search.clear();
+            cx.notify();
+        });
+        // A letter in the journey's title.
+        open(&mut shell, &road, true);
+        let journey = cost(&mut shell, &|shell| shell.type_text("s"));
+        let (title, day) = shell.update(|root, _, _| {
+            let _ = root.app.timeline_page.view(&root.app.timeline);
+            let book = &root.app.timeline;
+            let title = book.events()[book.position(&road).expect("the journey")]
+                .title
+                .clone();
+            let day = root.app.timeline_page.road(&in_road).map(str::to_owned);
+            (title, day)
+        });
+        assert_eq!(
+            day,
+            Some(format!("Day 1 of {title}")),
+            "the fight's road day names the journey's new title"
+        );
+        // A letter in the recorded fight's notes.
+        open(&mut shell, &recorded, false);
+        shell.click("Notes on this event");
+        let fight = cost(&mut shell, &|shell| shell.type_text("s"));
+        costs.push([
+            typed, opened, redraw, key, search, searching, quiet, broad, journey, fight,
+        ]);
     }
     assert_eq!(
         costs[0], costs[1],
-        "a typed letter, an open, a redraw, a key, a search, a letter under the list's search \
-         and a quiet frame cost as much at 10,000 events as at 5,000 ([labels made, names \
-         tested, rows given, searches, events walked]): {costs:?}"
+        "a typed letter, an open, a redraw, a key, a search, a letter under the list's search, \
+         a quiet frame, a letter under a broad search, in a journey's title and in a recorded \
+         fight's notes cost as much at 10,000 events as at 5,000 ([labels made, names tested, \
+         rows given, searches, events walked, rows copied, rows indexed]): {costs:?}"
     );
-    let [typed, opened, redraw, key, search, searching, quiet] = costs[0];
+    let [
+        typed,
+        opened,
+        redraw,
+        key,
+        search,
+        searching,
+        quiet,
+        broad,
+        journey,
+        fight,
+    ] = costs[0];
     assert_eq!(
         typed,
-        [1, 0, 0, 0, 0],
+        [1, 0, 0, 0, 0, 0, 0],
         "a letter in the notes makes the event's one label and walks no event: {costs:?}"
     );
     assert_eq!(
@@ -1127,6 +1218,20 @@ fn a_long_timeline_opens_at_its_end_and_a_form_at_its_top() {
         "under the list's search, a letter in the notes compares its one event's words: {costs:?}"
     );
     assert_eq!(quiet[4], 0, "a quiet frame walks no event: {costs:?}");
+    assert_eq!(
+        [broad[4], broad[5], broad[6]],
+        [1, 0, 0],
+        "under a search that holds most events, a letter compares one event, copies no row \
+         and makes no row index: {costs:?}"
+    );
+    assert_eq!(
+        journey[4], 1,
+        "a letter in a journey's title walks its one fight: {costs:?}"
+    );
+    assert_eq!(
+        fight[4], 0,
+        "a letter in a recorded fight's notes reads no carry again: {costs:?}"
+    );
     // Each picker open, at the smallest window: its layer stays clear of the window's edge.
     let (mut shell, ids) = long_timeline("timeline-pickers", size(px(960.0), px(1080.0)));
     shell.click(&format!("id:timeline-row-{}", ids[57]));

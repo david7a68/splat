@@ -630,8 +630,8 @@ impl Splat {
             .and_then(|campaign| self.encounters.run_directory(campaign));
         // The folder comes with a background read, so a restart gets here before it does. The
         // key holds the Timeline's revision, so an unchanged frame walks no event. A word edit
-        // of an event with no run (a typed letter in its form) changes no fight's name, so it
-        // reads nothing again (`Book::word_edits_since`).
+        // that changed nothing the carry reads (`CarryInput`: not a fight's notes, nor any
+        // event's place) reads nothing again (`Book::word_edits_since`).
         let key = (
             session,
             self.timeline.revision(),
@@ -644,11 +644,7 @@ impl Splat {
                 && self
                     .timeline
                     .word_edits_since(kept.1)
-                    .is_some_and(|edited| {
-                        edited
-                            .iter()
-                            .all(|&at| self.timeline.events()[at].run.is_none())
-                    })
+                    .is_some_and(|edits| edits.iter().all(|edit| !edit.carry))
         });
         if only_words {
             self.carry_key = Some(key);
@@ -658,6 +654,11 @@ impl Splat {
             return;
         }
         self.carry_key = Some(key);
+        if session.is_some() {
+            // One walk of the events (`party_state`), counted: a test sees that a word edit
+            // reads nothing again.
+            timeline::walked(self.timeline.events().len());
+        }
         let state = timeline::party_state(self.timeline.events(), session);
         let carry = active
             .filter(|_| state.rested || !state.fights.is_empty())

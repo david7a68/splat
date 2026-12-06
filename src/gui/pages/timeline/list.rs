@@ -108,7 +108,7 @@ pub(crate) fn render(
                         view.days[index],
                         session,
                         view.flagged.get(&event.id).copied(),
-                        view.road.get(&event.id).map(String::as_str),
+                        root.app.timeline_page.road(&event.id),
                     );
                     let selected =
                         root.app.timeline_page.selected.as_deref() == Some(event.id.as_str());

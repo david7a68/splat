@@ -290,6 +290,43 @@ pub struct PartyState {
 }
 
 /// One session's events in order. A marked rest wipes out what came before it.
+/// What `party_state` reads of one event: a fight's run, name and play order, or a rest's
+/// kind, ruling and order. The carry follows an edit of an event only when this changed
+/// (`WordEdit::carry`); it reads no notes, place or result.
+#[derive(Debug, PartialEq, Eq)]
+pub enum CarryInput<'a> {
+    Fight {
+        run: Uuid,
+        title: &'a str,
+        kind: Kind,
+        played_order: u64,
+    },
+    Other {
+        kind: Kind,
+        restores: bool,
+        played_order: u64,
+    },
+}
+
+impl<'a> CarryInput<'a> {
+    pub fn of(event: &'a Event) -> Self {
+        match event.run {
+            // A fight's name is its label: its title and kind (`Event::label`).
+            Some(run) => Self::Fight {
+                run,
+                title: &event.title,
+                kind: event.kind,
+                played_order: event.played_order,
+            },
+            None => Self::Other {
+                kind: event.kind,
+                restores: event.restores,
+                played_order: event.played_order,
+            },
+        }
+    }
+}
+
 pub fn party_state(events: &[Event], session: Option<Uuid>) -> PartyState {
     let mut state = PartyState::default();
     if session.is_none() {
@@ -436,31 +473,52 @@ fn inside_journey(before: &[Event], starts: &[Option<u64>], event: &Event) -> Op
 
 /// Round 27 FE10: each fight played at a journey's check, by its ID, with its day on the road in
 /// the plan row's words (`Day 2 of Travel`), while its journey is before it and covers the check.
+/// One walk, with each journey found by a look-up.
 pub fn road_days(events: &[Event]) -> std::collections::HashMap<String, String> {
     let starts = clock(events);
+    let mut journeys: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    for (at, event) in events.iter().enumerate() {
+        if event.kind == Kind::Travel {
+            journeys.entry(event.id.as_str()).or_insert(at);
+        }
+    }
     events
         .iter()
         .enumerate()
         .filter_map(|(index, event)| {
-            let within = event
-                .within
-                .as_ref()
-                .filter(|_| event.kind == Kind::Encounter)?;
-            let at = events[..index]
-                .iter()
-                .position(|journey| journey.id == within.journey && journey.kind == Kind::Travel)?;
-            if !covers(&events[at], within.at) {
-                return None;
-            }
-            let minute = starts[at]
-                .unwrap_or(0)
-                .saturating_add(within.at.saturating_mul(HOUR));
-            Some((
-                event.id.clone(),
-                format!("Day {} of {}", minute / DAY + 1, events[at].label(0)),
-            ))
+            let within = event.within.as_ref()?;
+            let journey = *journeys.get(within.journey.as_str())?;
+            Some((event.id.clone(), road_day(events, &starts, index, journey)?))
         })
         .collect()
+}
+
+/// The road day of the fight at `fight` (`road_days`), played in the journey at `journey`:
+/// none unless it is a fight, the journey is a journey before it that it names, and the journey
+/// covers its check. `starts` is the events' clock (`clock`).
+pub fn road_day(
+    events: &[Event],
+    starts: &[Option<u64>],
+    fight: usize,
+    journey: usize,
+) -> Option<String> {
+    let event = &events[fight];
+    let within = event
+        .within
+        .as_ref()
+        .filter(|_| event.kind == Kind::Encounter)?;
+    let road = &events[journey];
+    if journey >= fight
+        || road.id != within.journey
+        || road.kind != Kind::Travel
+        || !covers(road, within.at)
+    {
+        return None;
+    }
+    let minute = starts[journey]
+        .unwrap_or(0)
+        .saturating_add(within.at.saturating_mul(HOUR));
+    Some(format!("Day {} of {}", minute / DAY + 1, road.label(0)))
 }
 
 /// The clock after every event, for the page to say where the story is now.

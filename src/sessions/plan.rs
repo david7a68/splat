@@ -3873,7 +3873,7 @@ impl Sessions {
         let notes = &self.notes;
         let view = &mut self.added_view;
         let projection = added.as_ref().map(|key| {
-            view.refresh(&book.results.added, key, inputs, |shown| {
+            view.refresh(&book.results.acts, key, inputs, |shown| {
                 let just = shown.value();
                 // The session it is in, named only when the line is made.
                 let to = Self::session_name(notes, session);
@@ -3889,7 +3889,7 @@ impl Sessions {
             })
         });
         if let Some((key, projection)) = added.as_ref().zip(projection)
-            && let Ok(Some(line)) = book.results.added.present(frame, projection, key, inputs)
+            && let Ok(Some(line)) = book.results.acts.present(frame, projection, key, inputs)
         {
             messages.kept(line);
         } else if !self.removal_superseded(book)
@@ -6833,6 +6833,26 @@ mod tests {
                 splat_session_records::walks::rows_walked() - walked,
                 3,
                 "a quiet frame walks the session's own three events, not the timeline's {count}"
+            );
+            // Review of PR 1184: a move of one of the plan's events, then its notes typed in the
+            // plan. The plan edits through the book's one edit path, which ends the move's Undo.
+            book.place_with_undo("own-2", &crate::timeline::Place::Start)
+                .expect("a move");
+            assert_eq!(book.placed_shown().count(), 1, "the move has its Undo");
+            page.gv_plan_act(
+                crate::sessions::page::gpui_facade::PlanAct::EventNotes(
+                    "own-2".into(),
+                    "Moved here.".into(),
+                ),
+                &mut book,
+                &plan,
+                None,
+                &crate::state_context::StateContext::new(),
+            );
+            assert_eq!(
+                book.placed_shown().count(),
+                0,
+                "notes typed in the plan end the move's Undo"
             );
             assert_eq!(view.menus.revision(), again.menus.revision());
             let mut asked = Vec::new();

@@ -3075,23 +3075,16 @@ impl Sessions {
             PlanAct::ReadEncounter(name) => self.wants_lookup = Some(name),
             PlanAct::ReadEntry(id) => self.wants_lookup_id = Some(id),
             PlanAct::OpenEventOnTimeline(id) => self.wants_event = Some(id),
+            // An edit of an event's words goes through the book's one edit path, which ends the
+            // event's last act (`Book::edit_event`), as the Timeline's form does.
             PlanAct::EventTitle(id, words) => {
-                if let Some(event) = book.events_mut().iter_mut().find(|event| event.id == id) {
-                    event.title = words;
-                    book.touch();
-                }
+                book.edit_event(&id, |event| event.title = words);
             }
             PlanAct::EventNotes(id, words) => {
-                if let Some(event) = book.events_mut().iter_mut().find(|event| event.id == id) {
-                    event.notes = words;
-                    book.touch();
-                }
+                book.edit_event(&id, |event| event.notes = words);
             }
             PlanAct::EventPlace(id, words) => {
-                if let Some(event) = book.events_mut().iter_mut().find(|event| event.id == id) {
-                    event.place = words;
-                    book.touch();
-                }
+                book.edit_event(&id, |event| event.place = words);
             }
             PlanAct::RestRuling(id, restores) => {
                 crate::timeline::page::RestRulingAction::Set(restores).apply(book, &id);
