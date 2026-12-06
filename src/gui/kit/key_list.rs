@@ -437,6 +437,8 @@ impl RowIds for RowIndex {
 #[derive(Default)]
 pub struct KeptIndex {
     source: Option<std::sync::Arc<dyn std::any::Any>>,
+    /// What the rows were made from, for rows a page knows by a stamp (`made`).
+    stamp: Option<Box<dyn std::any::Any>>,
     index: Rc<RowIndex>,
 }
 
@@ -455,6 +457,26 @@ impl KeptIndex {
             self.source = Some(source.clone());
         }
         Rc::clone(&self.index)
+    }
+
+    /// The index of rows that a page knows by `stamp` (what they were made from: a search's
+    /// number and its row count), made again only for another stamp; and whether it is new.
+    pub fn made<S: PartialEq + 'static>(
+        &mut self,
+        stamp: S,
+        ids: impl FnOnce() -> Vec<Option<SharedString>>,
+    ) -> (Rc<RowIndex>, bool) {
+        let same = self
+            .stamp
+            .as_ref()
+            .and_then(|kept| kept.downcast_ref::<S>())
+            .is_some_and(|kept| *kept == stamp);
+        if !same {
+            self.index = Rc::new(RowIndex::new(ids()));
+            self.stamp = Some(Box::new(stamp));
+            self.source = None;
+        }
+        (Rc::clone(&self.index), !same)
     }
 }
 
@@ -478,8 +500,8 @@ pub struct Keys<V> {
     page: usize,
     rows: Option<Rc<Rows<V>>>,
     start: Option<SharedString>,
-    /// A move opens the row it lands on (`opens_as_it_moves`).
-    live: bool,
+    /// What a move does to the row it lands on (`opens_as_it_moves`).
+    live: Option<RowAct<V>>,
 }
 
 impl<V> Clone for Keys<V> {
@@ -491,7 +513,7 @@ impl<V> Clone for Keys<V> {
             page: self.page,
             rows: self.rows.clone(),
             start: self.start.clone(),
-            live: self.live,
+            live: self.live.clone(),
         }
     }
 }
@@ -547,7 +569,7 @@ impl<V: 'static> Keys<V> {
             page,
             rows: None,
             start: None,
-            live: false,
+            live: None,
         }
     }
 
@@ -571,10 +593,13 @@ impl<V: 'static> Keys<V> {
         self
     }
 
-    /// Each move opens the row it lands on, as a press does (Lookup's results: the reader shows
-    /// each match as the arrows reach it). The keyboard stays where it is.
-    pub fn opens_as_it_moves(mut self) -> Self {
-        self.live = true;
+    /// Each move opens the row it lands on with `open` (Lookup's results: the reader shows each
+    /// match as the arrows reach it, and the list stays open). The keyboard stays where it is.
+    pub fn opens_as_it_moves(
+        mut self,
+        open: impl Fn(&mut V, usize, &mut Window, &mut Context<V>) + 'static,
+    ) -> Self {
+        self.live = Some(Rc::new(open));
         self
     }
 
@@ -582,6 +607,12 @@ impl<V: 'static> Keys<V> {
     pub fn start_at(mut self, id: Option<impl Into<SharedString>>) -> Self {
         self.start = id.map(Into::into);
         self
+    }
+
+    /// Row `row` is the active one (a page's own move: Lookup's new matches start on the match
+    /// it opened).
+    pub fn set_active(&self, view: &mut V, row: usize) {
+        self.choose(view, row);
     }
 
     /// The active row, as the page draws it.
@@ -819,8 +850,8 @@ impl<V: 'static> Keys<V> {
         if let Some(row) = start {
             // The first move starts at the open object's row.
             self.choose(view, row);
-            if self.live {
-                self.act_on(view, row, window, cx);
+            if let Some(open) = self.live.clone() {
+                open(view, row, window, cx);
             }
             return true;
         }
@@ -832,8 +863,8 @@ impl<V: 'static> Keys<V> {
                 if let Some(row) = (self.owner)(view).active {
                     let row = self.object_row(view, row, down);
                     self.choose(view, row);
-                    if self.live {
-                        self.act_on(view, row, window, cx);
+                    if let Some(open) = self.live.clone() {
+                        open(view, row, window, cx);
                     }
                 }
             }

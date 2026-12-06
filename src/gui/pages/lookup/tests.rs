@@ -93,6 +93,22 @@ fn search_open_and_back() {
         chosen + 1 == shown,
         "Down stops at the last row shown: row {chosen} of {shown}"
     );
+    // The active result's menu (Shift+F10 from the field): Copy link copies its `[[link]]`.
+    let link = shell.read(move |root| {
+        let lookup = &root.app.lookup;
+        let id = lookup.result_id(chosen).expect("the active row");
+        let entry = lookup.result_entry_of(&id).expect("an entry");
+        let index = lookup.index().expect("the index");
+        index.link_to(index.position(entry).expect("the entry"))
+    });
+    shell.press("shift-f10");
+    assert!(
+        shell.bounds("Copy link").is_some(),
+        "the result's menu is open"
+    );
+    shell.press("enter");
+    let clipboard = shell.update(|_, _, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(clipboard, Some(link), "Copy link copied the result's link");
     // A press on a row reads it and closes the list.
     shell.click("id:lookup-result-0");
     assert_eq!(shell.read(entry_name), first);

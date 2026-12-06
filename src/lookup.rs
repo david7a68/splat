@@ -67,6 +67,12 @@ pub struct Written {
     pub place: WrittenIn,
 }
 
+/// A new number for new matches (`Matches::made`).
+pub(crate) fn next_made() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 /// One line of the results.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Hit {
@@ -2626,6 +2632,8 @@ pub struct Lookup {
 /// The answers to one search text, worked out together when the text, the index or the found
 /// notes change (`Lookup::refresh_matches`), and read by every frame and action until then.
 struct Matches {
+    /// A number of its own (`next_made`): the result list's keys know new matches by it.
+    made: u64,
     /// The text, trimmed and in lower case.
     query: String,
     /// Its words, marked in each row (`matching::search_terms`).

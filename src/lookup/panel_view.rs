@@ -103,6 +103,7 @@ impl Lookup {
                 && !index.names_exactly(&query)
                 && !self.written_search.has_title(&query);
             self.matches = Some(Matches {
+                made: super::next_made(),
                 query: query.clone(),
                 terms: crate::matching::search_terms(&query, false),
                 hits,
@@ -276,19 +277,36 @@ impl Lookup {
         self.highlight
     }
 
-    /// An arrow key in the field: the highlight moves over the rows the list shows, and its
-    /// match opens.
-    pub fn move_highlight(&mut self, down: bool) {
-        let count = rows_shown(self.hits().len(), self.show_all);
-        let next = if down {
-            (self.highlight + 1 < count).then_some(self.highlight + 1)
-        } else {
-            self.highlight.checked_sub(1)
-        };
-        if let Some(row) = next {
+    /// An arrow key reached row `row` (the result list's keys, `kit::Keys`): its match opens and
+    /// the list stays open.
+    pub fn arrow_to(&mut self, row: usize) {
+        if row < self.result_count() {
             self.choose_result(row, true);
             self.arrowed = true;
         }
+    }
+
+    /// What the result list was made from: the matches (new words make new ones) and how many
+    /// rows it shows. The list's keys keep their index while it is the same.
+    pub fn results_made(&self) -> (u64, usize) {
+        (
+            self.matches.as_ref().map_or(0, |found| found.made),
+            self.result_count(),
+        )
+    }
+
+    /// Row `row`'s match, as the list's keys know it.
+    pub fn result_id(&self, row: usize) -> Option<String> {
+        let hit = self.hits().get(row)?;
+        (row < self.result_count()).then(|| format!("{hit:?}"))
+    }
+
+    /// The entry of the row whose id is `id` (`result_id`), when the row is an entry (not a
+    /// note the DM wrote).
+    pub fn result_entry_of(&self, id: &str) -> Option<uuid::Uuid> {
+        let index = self.index.as_ref()?;
+        let position: usize = id.strip_prefix("Entry(")?.strip_suffix(')')?.parse().ok()?;
+        Some(index.items.get(position)?.entry.id)
     }
 
     /// Back is there.
