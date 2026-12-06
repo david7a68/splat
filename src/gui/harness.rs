@@ -1013,6 +1013,30 @@ impl Shell {
         }
     }
 
+    /// Change the root's state, then press `keystroke` before any frame is drawn: the key acts on
+    /// what the last frame drew, as a key the DM presses just as a sync lands; then settle.
+    pub(crate) fn update_then_press(
+        &mut self,
+        update: impl FnOnce(&mut SplatRoot, &mut Window, &mut Context<SplatRoot>),
+        keystroke: &str,
+    ) {
+        let os = self.cx.update(|cx| cx.platform_info().os);
+        let keystroke = Keystroke::parse_with_os(keystroke, os)
+            .unwrap_or_else(|_| panic!("{keystroke:?} is not a keystroke"));
+        let up = PlatformInput::KeyUp(gpui::KeyUpEvent {
+            keystroke: keystroke.clone(),
+        });
+        let root = self.root.clone();
+        self.cx
+            .update_window(self.window, |_, window, cx| {
+                root.update(cx, |root, cx| update(root, window, cx));
+                window.dispatch_keystroke(keystroke, cx);
+                window.dispatch_event(up, cx);
+            })
+            .expect("the window");
+        self.settle();
+    }
+
     /// Put the key `keystroke` down (as GPUI writes it), without letting it up, then settle.
     pub(crate) fn key_down(&mut self, keystroke: &str) {
         let os = self.cx.update(|cx| cx.platform_info().os);
