@@ -314,7 +314,11 @@ mod tests {
         assert_eq!(list.position(&found, &"b"), None);
         // Several left out: each goes, and the rest keep their order.
         let found = list.find("", &["d", "b"]);
-        let keys: Vec<&str> = list.rows(&found, 0..found.len()).iter().map(|row| row.key).collect();
+        let keys: Vec<&str> = list
+            .rows(&found, 0..found.len())
+            .iter()
+            .map(|row| row.key)
+            .collect();
         assert_eq!(keys, ["a", "c", "e"], "several rows left out");
     }
 }

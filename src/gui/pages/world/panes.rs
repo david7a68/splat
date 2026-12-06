@@ -1035,18 +1035,19 @@ pub(super) fn edit_form(
         DraftValue::NotSet => kit::text(theme::Type::Small, c.muted, "not set"),
         DraftValue::NotRead => kit::text(theme::Type::Small, c.result.warning, "not read"),
     };
-    let change = |cx: &mut Context<SplatRoot>, key: &'static str, label: &str, blocked: Option<String>| {
-        // The form's value only: Save changes writes it (`ValueAct::Draft`).
-        let act = crate::world::model::ValueAct::Draft;
-        kit::Button::quiet(super::reader::change_id(host, key, true), act.word())
-            .density(theme::Density::Read)
-            .name(act.name(label))
-            .blocked(blocked)
-            .on_click(cx.listener(move |root: &mut SplatRoot, _, _, cx| {
-                host.reader(root).press_draft_change(key);
-                cx.notify();
-            }))
-    };
+    let change =
+        |cx: &mut Context<SplatRoot>, key: &'static str, label: &str, blocked: Option<String>| {
+            // The form's value only: Save changes writes it (`ValueAct::Draft`).
+            let act = crate::world::model::ValueAct::Draft;
+            kit::Button::quiet(super::reader::change_id(host, key, true), act.word())
+                .density(theme::Density::Read)
+                .name(act.name(label))
+                .blocked(blocked)
+                .on_click(cx.listener(move |root: &mut SplatRoot, _, _, cx| {
+                    host.reader(root).press_draft_change(key);
+                    cx.notify();
+                }))
+        };
     let picker_key = host.reader(root).picker_view().map(|view| view.key);
     let status_focus = host.jump(root).field(super::reader::Field::Status, cx);
     let mut rows: Vec<(&'static str, &'static str, &DraftValue, Option<String>)> = Vec::new();
