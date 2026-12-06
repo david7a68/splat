@@ -984,9 +984,9 @@ fn a_long_timeline_opens_at_its_end_and_a_form_at_its_top() {
         "the move's result has its Undo"
     );
     shell.update(|root, _, cx| {
-        root.app
-            .timeline
-            .edit_event(&ids[10], |event| event.notes = "The bell rings twice.".to_owned());
+        root.app.timeline.edit_event(&ids[10], |event| {
+            event.notes = "The bell rings twice.".to_owned()
+        });
         cx.notify();
     });
     shell.click("Undo move Stop 57");

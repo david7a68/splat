@@ -216,7 +216,12 @@ pub struct KeptView {
 impl ListView {
     /// The event at `at` had a word edit: only its own row can come or go, and only while a
     /// search reads its words. One test of that event.
-    fn follow(&mut self, book: &Book, at: usize, (filter, search, session): &(Filter, String, Option<Uuid>)) {
+    fn follow(
+        &mut self,
+        book: &Book,
+        at: usize,
+        (filter, search, session): &(Filter, String, Option<Uuid>),
+    ) {
         let keep = matches(*filter, search, *session, &book.events()[at], self.days[at]);
         match self.rows.binary_search(&at) {
             Ok(row) if !keep => {

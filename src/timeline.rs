@@ -656,7 +656,10 @@ impl BookRevision {
         let after = if seen == self.from {
             0
         } else {
-            self.words.iter().position(|(revision, _)| *revision == seen)? + 1
+            self.words
+                .iter()
+                .position(|(revision, _)| *revision == seen)?
+                + 1
         };
         Some(self.words.iter().skip(after).map(|(_, at)| *at).collect())
     }
@@ -887,9 +890,11 @@ impl Book {
         let file = self.file();
         // Its removal ends when the edit is of an event of its session (`owned`).
         if !self.keep_removal
-            && self.results.removal.get(&file).is_some_and(|shown| {
-                self.events[at].is_in(shown.value().event.own_session())
-            })
+            && self
+                .results
+                .removal
+                .get(&file)
+                .is_some_and(|shown| self.events[at].is_in(shown.value().event.own_session()))
         {
             self.results.removal.owner_changed(&file);
         }
@@ -963,7 +968,10 @@ impl Book {
         self.results.placed.source_changed(|placed| {
             placed.owner.file != file
                 || (events.len() == placed.after.len()
-                    && events.iter().zip(placed.after.iter()).all(|(event, id)| event.id == *id))
+                    && events
+                        .iter()
+                        .zip(placed.after.iter())
+                        .all(|(event, id)| event.id == *id))
         });
     }
 

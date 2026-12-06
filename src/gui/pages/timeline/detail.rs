@@ -195,7 +195,9 @@ pub(crate) fn render(
                     line.child(kit::text(Type::Small, c.muted, kind_word).flex_none())
                 })
                 .child(kit::text::one_line(Type::Heading, c.text, title.clone()).min_w_0())
-                .when(unsaved, |line| line.child(kit::unsaved_mark(part(id, "unsaved")))),
+                .when(unsaved, |line| {
+                    line.child(kit::unsaved_mark(part(id, "unsaved")))
+                }),
         )
         .children(copy_inline)
         .child(div().flex_none().w(status_room).child(kit::status(&now)))

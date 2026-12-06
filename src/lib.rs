@@ -630,11 +630,14 @@ impl Splat {
         );
         let only_words = self.carry_key.as_ref().is_some_and(|kept| {
             (&kept.0, &kept.2, &kept.3, &kept.4) == (&key.0, &key.2, &key.3, &key.4)
-                && self.timeline.word_edits_since(kept.1).is_some_and(|edited| {
-                    edited
-                        .iter()
-                        .all(|&at| self.timeline.events()[at].run.is_none())
-                })
+                && self
+                    .timeline
+                    .word_edits_since(kept.1)
+                    .is_some_and(|edited| {
+                        edited
+                            .iter()
+                            .all(|&at| self.timeline.events()[at].run.is_none())
+                    })
         });
         if only_words {
             self.carry_key = Some(key);
