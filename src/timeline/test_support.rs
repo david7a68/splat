@@ -7,6 +7,8 @@ pub enum TestUndo {
     Remove,
     Reload,
     Ruling,
+    /// A Place after's `Undo move` (`Book::undo_placed`).
+    Placed,
 }
 
 /// Press that result's Undo in a footer made from the book's store, as the pages make it: the
@@ -22,6 +24,7 @@ pub fn press_footer_undo(book: &mut Book, which: TestUndo) -> Option<String> {
         TestUndo::Remove => UndoStep::verb(Verb::Remove),
         TestUndo::Reload => UndoStep::verb(Verb::Reload),
         TestUndo::Ruling => UndoStep::of(Verb::Change, "ruling"),
+        TestUndo::Placed => UndoStep::of(Verb::Move, "event"),
     };
     // Each store keeps its own kind of result: the same line from each.
     macro_rules! line {
@@ -37,6 +40,11 @@ pub fn press_footer_undo(book: &mut Book, which: TestUndo) -> Option<String> {
         TestUndo::Remove => line!(removal),
         TestUndo::Reload => line!(reloaded),
         TestUndo::Ruling => line!(ruling),
+        TestUndo::Placed => book.placed_shown().next().map(|shown| {
+            shown.outcome(&frame, |_| {
+                Said::new(words).undo(step.pressed_as(())).into()
+            })
+        }),
     };
     if let Some(kept) = kept {
         messages.kept(kept);
@@ -56,5 +64,6 @@ pub fn press_footer_undo(book: &mut Book, which: TestUndo) -> Option<String> {
             book.undo_restores(ticket);
             None
         }
+        TestUndo::Placed => book.undo_placed(ticket),
     }
 }
