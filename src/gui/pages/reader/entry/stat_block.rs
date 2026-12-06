@@ -129,7 +129,7 @@ impl Prose {
                     spellcasting = Some(group);
                     continue;
                 }
-                if paragraph.lines().all(crate::library::spells::list_line) {
+                if splat::content::spell_list::lines(paragraph).is_some() {
                     let words = group.split("\n\n").next().unwrap_or_default().to_owned();
                     steps.push(if spells {
                         Step::List {
@@ -597,7 +597,8 @@ impl SpellLinks<'_> {
     /// label, its tiles, and the spells not found.
     pub(super) fn list(&mut self, out: &mut Out<'_>, spellcasting: &str, paragraph: &str) {
         let caster = crate::library::spells::caster(self.entry, spellcasting);
-        for text in paragraph.lines() {
+        let texts = splat::content::spell_list::lines(paragraph).unwrap_or_default();
+        for text in texts.iter().map(String::as_str) {
             // Resolved with the entry, unless the reader's words differ from its body's.
             let resolved = std::sync::Arc::clone(&self.resolved);
             let fresh;

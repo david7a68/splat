@@ -50,79 +50,11 @@ pub struct SpellLine {
     pub missing: Vec<String>,
 }
 
-/// A line of a list of spells: how often, a colon, then the spells (`At Will: Light`,
-/// `1/Day Each: Fear`, `2/Day Each (Elder Only): Fly`, `Cantrips (at will): fire bolt`,
-/// `1st level (4 slots): shield`). A line ends with `\` when another follows. A book may print
-/// the label in bold: `**At Will:** Light`. Other labels, such as `Environments: Forest`,
-/// are not lists of spells.
-pub fn list_line(line: &str) -> bool {
-    let line = line.trim().trim_end_matches('\\').trim_end();
-    line.split_once(':').is_some_and(|(label, spells)| {
-        how_often(plain_label(label)) && !spells.trim_matches(['*', '_', ' ']).is_empty()
-    })
-}
-
-/// Whether a label says how often its spells are cast: `At Will`, `3/Day`, `Cantrips`, or a
-/// spell slot level, `1st level`.
-fn how_often(label: &str) -> bool {
-    let lower = label.to_lowercase();
-    let digits = lower.len() - lower.trim_start_matches(|c: char| c.is_ascii_digit()).len();
-    let after = &lower[digits..];
-    lower.starts_with("at will")
-        || lower.starts_with("cantrip")
-        || (digits > 0 && after.starts_with("/day"))
-        || (digits > 0
-            && ["st level", "nd level", "rd level", "th level"]
-                .iter()
-                .any(|ordinal| after.starts_with(ordinal)))
-}
-
-/// A list label without its emphasis: `**At Will` is `At Will`.
-fn plain_label(label: &str) -> &str {
-    label.trim().trim_matches(['*', '_']).trim()
-}
-
-/// The spells of a list, split at the commas outside brackets: `Shapechange (Beast or
-/// Humanoid form only, …)` is one spell.
-fn list_items(spells: &str) -> Vec<&str> {
-    let mut items = Vec::new();
-    let (mut depth, mut start) = (0_usize, 0);
-    for (at, c) in spells.char_indices() {
-        match c {
-            '(' => depth += 1,
-            ')' => depth = depth.saturating_sub(1),
-            ',' if depth == 0 => {
-                items.push(&spells[start..at]);
-                start = at + 1;
-            }
-            _ => {}
-        }
-    }
-    items.push(&spells[start..]);
-    items
-}
-
-/// A list item's spell name and the level it is cast at, if the item says one:
-/// `Guiding Bolt (level 2 version)` is `Guiding Bolt` at level 2.
-fn item_name(item: &str) -> (&str, Option<u32>) {
-    let item = item
-        .trim()
-        .trim_end_matches('\\')
-        .trim()
-        .trim_matches(['*', '_']);
-    let (name, rest) = item.split_once(" (").unwrap_or((item, ""));
-    let level = rest
-        .to_lowercase()
-        .split_once("level ")
-        .and_then(|(_, after)| {
-            after
-                .split(|c: char| !c.is_ascii_digit())
-                .next()?
-                .parse()
-                .ok()
-        });
-    (name.trim().trim_matches(['*', '_']).trim(), level)
-}
+/// A list line, read in `splat::content::spell_list` with the run's day counters.
+pub use splat::content::spell_list::list_line;
+#[cfg(test)]
+use splat::content::spell_list::plain_label;
+use splat::content::spell_list::{item_name, list_items};
 
 /// A creature's numbers for its spells: the save DC its data gives, or else its words
 /// (`spell save DC 13`), and its bonus to hit (`+6 to hit with spell attacks`).
@@ -378,19 +310,19 @@ pub fn line(
     references: &[Option<(usize, String)>],
     links: &dyn Links,
 ) -> Option<SpellLine> {
-    let line = line.trim().trim_end_matches('\\').trim_end();
-    let (label, spells) = line.split_once(':')?;
+    // Read once, as the run's day counters read it (`spell_list::read`).
+    let read = splat::content::spell_list::read(line)?;
     let mut tiles = Vec::new();
     let mut missing = Vec::new();
-    for (position, item) in list_items(spells).into_iter().enumerate() {
-        match item_tile(position, item, caster, references, links) {
+    for (position, item) in read.items.iter().enumerate() {
+        match item_tile(position, item.printed, caster, references, links) {
             Some(Ok(spell)) => tiles.push(spell),
             Some(Err(name)) => missing.push(name),
             None => {}
         }
     }
     Some(SpellLine {
-        label: plain_label(label).to_owned(),
+        label: read.label.to_owned(),
         tiles,
         missing,
     })
@@ -500,7 +432,7 @@ pub fn groups(body: &str) -> Vec<(&str, Vec<&str>)> {
             groups.push((paragraph, Vec::new()));
             open = true;
         } else if open && aside(paragraph) {
-        } else if open && paragraph.lines().all(list_line) {
+        } else if open && splat::content::spell_list::lines(paragraph).is_some() {
             if let Some((_, lists)) = groups.last_mut() {
                 lists.push(paragraph);
             }
@@ -719,8 +651,8 @@ fn build(entry: &Entry, links: &dyn Links) -> Resolved {
             if aside(paragraph) {
                 continue;
             }
-            if paragraph.lines().all(list_line) {
-                for (row, text) in paragraph.lines().enumerate() {
+            if let Some(texts) = splat::content::spell_list::lines(paragraph) {
+                for (row, text) in texts.iter().enumerate() {
                     if let Some(mut found) = line(text, caster, &resolved.references, links) {
                         resolved.number(&mut found, at, row);
                         resolved.lines.push((words(text), caster, found));
@@ -1052,6 +984,58 @@ mod tests {
         );
         // The SRD drops the name of a spell's maker.
         let index = crate::lookup::ContentIndex::load(&[], None).unwrap();
+        // Each form of a list: the tiles and the run's day counters read it once
+        // (`spell_list`), so they name the same spells.
+        let long = "1/Day: Detect Thoughts, Hold Person, Levitate, Fly, Shield, Misty Step";
+        for (paragraph, tiles, counters) in [
+            (
+                "2/Day Each: Fly (self only, outdoors), Shield",
+                &["Fly", "Shield"][..],
+                &["Fly 2 of 2", "Shield 2 of 2"][..],
+            ),
+            ("1/Day Each (Elder Only): Fly", &["Fly"], &["Fly 1 of 1"]),
+            (
+                "1/Day: [[Fly]], [Levitate](spells/levitate.md)",
+                &["Fly", "Levitate"],
+                &["Fly or Levitate 1 of 1"],
+            ),
+            (
+                "1/Day Each: Fly,\nShield",
+                &["Fly", "Shield"],
+                &["Fly 1 of 1", "Shield 1 of 1"],
+            ),
+            (
+                long,
+                &[
+                    "Detect Thoughts",
+                    "Hold Person",
+                    "Levitate",
+                    "Fly",
+                    "Shield",
+                    "Misty Step",
+                ],
+                &[
+                    "Detect Thoughts or Hold Person or Levitate or Fly or Shield or Misty Step 1 of 1",
+                ],
+            ),
+            // One spell on two lines: two allowances, two counters.
+            (
+                "2/Day Each: Fly\n1/Day: Fly",
+                &["Fly", "Fly"],
+                &["Fly 2 of 2", "Fly 1 of 1"],
+            ),
+        ] {
+            let lines = splat::content::spell_list::lines(paragraph).expect(paragraph);
+            let names: Vec<String> = lines
+                .iter()
+                .flat_map(|text| line(text, Caster::default(), &[], &index).unwrap().tiles)
+                .map(|tile| tile.name)
+                .collect();
+            assert_eq!(names, tiles, "tiles of {paragraph}");
+            let made = splat_campaign::encounter_run::effect::from_stat_block(paragraph);
+            let words: Vec<String> = made.iter().map(|c| c.words()).collect();
+            assert_eq!(words, counters, "counters of {paragraph}");
+        }
         let laughter = line(
             "1/Day: Vellora’s Hideous Laughter",
             Caster::default(),

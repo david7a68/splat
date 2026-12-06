@@ -1679,7 +1679,14 @@ fn run_correct_sync_editor() {
             .simulate_sync_state("Iselle Marrowind", SyncState::Matching);
     });
     let queued = shell.update(|root, _, cx| {
-        let sync = root.app.encounters.run_mut().unwrap().syncs.get_mut(&at).unwrap();
+        let sync = root
+            .app
+            .encounters
+            .run_mut()
+            .unwrap()
+            .syncs
+            .get_mut(&at)
+            .unwrap();
         cx.notify();
         sync.request(splat_party::combat_sync::SheetAction::LongRest {
             reset_max_hp_bonus: false,
@@ -1689,7 +1696,10 @@ fn run_correct_sync_editor() {
     assert_eq!(queued, Ok(()), "the rest waits for the next exchange");
     shell.click("Sync this sheet with D&D Beyond");
     let dropped = "Sync stopped. The long rest did not go to D&D Beyond.";
-    assert!(shell.bounds(dropped).is_some(), "Correct says the rest did not go");
+    assert!(
+        shell.bounds(dropped).is_some(),
+        "Correct says the rest did not go"
+    );
     let other = shell.read(|root| {
         let run = root.app.encounters.run().unwrap();
         run.state
@@ -1704,9 +1714,15 @@ fn run_correct_sync_editor() {
         shell.read(|root| root.app.encounters.run().unwrap().panel),
         Panel::Record
     );
-    assert!(shell.bounds(dropped).is_none(), "the result stays with its row");
+    assert!(
+        shell.bounds(dropped).is_none(),
+        "the result stays with its row"
+    );
     shell.click("Iselle Marrowind");
-    assert!(shell.bounds(dropped).is_some(), "back on its row, it shows again");
+    assert!(
+        shell.bounds(dropped).is_some(),
+        "back on its row, it shows again"
+    );
     shell.click("Dismiss this message");
     assert!(shell.bounds(dropped).is_none(), "Dismiss ends it");
 }

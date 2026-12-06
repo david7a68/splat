@@ -56,6 +56,7 @@ pub mod list_formats;
 pub mod loot;
 mod markdown;
 mod model;
+pub mod spell_list;
 pub mod spell_rolls;
 pub mod uses;
 pub use markdown::{body_text, inline_text};

@@ -2635,7 +2635,9 @@ impl Run {
                 if condition.name().is_empty() {
                     return Err("Enter a condition name.".into());
                 }
-                match p.conditions.iter().position(|c| c.same(condition.name())) {
+                // Only an entry that is its name is found by name: a counter the stat block
+                // made stays beside a timer the DM types with its name (`Identity`).
+                match p.conditions.iter().position(|c| c.named(condition.name())) {
                     // Words already on the row change their time and add nothing. Exhaustion
                     // at another level is the same entry: its level changes, and its time
                     // stays unless the words give one.
@@ -3167,7 +3169,7 @@ impl Run {
                     .state
                     .participants
                     .get(*i)
-                    .and_then(|p| p.conditions.iter().find(|c| c.same(read.name())));
+                    .and_then(|p| p.conditions.iter().find(|c| c.named(read.name())));
                 match (read, old) {
                     (Condition::Label(words), Some(old))
                         if old.name() != words && words.starts_with("Exhaustion") =>
@@ -6615,7 +6617,10 @@ mod tests {
     fn a_turn_moves_each_effect_by_its_clock() {
         let mut drake = creature();
         drake.body = "## Actions\n\n**Fire Breath (Recharge 6).** Dexterity Saving Throw: DC 13.\n\n## Legendary Actions\n\nLegendary Action Uses: 2. After another creature’s turn, the drake can expend a use.\n".into();
-        let participants = [drake, creature(), creature()]
+        // Row 1 casts Fly from two list lines: two allowances, two counters.
+        let mut mage = creature();
+        mage.body = "## Actions\n\nSpellcasting. The mage casts one of the following spells:\n\n2/Day Each: Fly (self only)\\\n1/Day Each: Fly, Shield\n".into();
+        let participants = [drake, mage, creature()]
             .into_iter()
             .enumerate()
             .map(|(i, entry)| {
@@ -6749,6 +6754,34 @@ mod tests {
             "a roll of 1 keeps it spent: {}",
             last(&run)
         );
+        // A counter is its place in the stat block, not its name: `Fly 10 rounds` typed on
+        // the row is a timer beside the spent counter, the file keeps both as they are, and
+        // Undo of the timer leaves the spent use (then Undo of the spend gives it back).
+        let fly = |run: &Run| run.state.participants[1].conditions[1..].to_vec();
+        assert_eq!(
+            fly(&run),
+            vec!["Fly 2 of 2", "Fly 1 of 1", "Shield 1 of 1"],
+            "one spell on two lines"
+        );
+        run.apply(Command::Spend(1, 1)).unwrap();
+        run.apply(Command::Condition(1, "Fly 10 rounds".into()))
+            .unwrap();
+        assert_eq!(
+            run.undo_label(),
+            format!("Undo: add effect Fly on {}", names[1])
+        );
+        assert_eq!(
+            fly(&run),
+            vec!["Fly 1 of 2", "Fly 1 of 1", "Shield 1 of 1", "Fly 10"],
+            "the timer stands beside the counter"
+        );
+        let file = serde_json::to_string(&run.state.participants[1]).unwrap();
+        let reopened: Participant = serde_json::from_str(&file).unwrap();
+        assert_eq!(reopened.conditions, run.state.participants[1].conditions);
+        run.undo();
+        assert_eq!(fly(&run), vec!["Fly 1 of 2", "Fly 1 of 1", "Shield 1 of 1"]);
+        run.undo();
+        assert_eq!(fly(&run)[0], "Fly 2 of 2");
     }
 
     #[test]
