@@ -1172,7 +1172,7 @@ fn applied_words(
     let mut left: Vec<Sentence> = Vec::new();
     let count = applied.done();
     let archives: BTreeSet<&std::path::Path> = applied
-        .lines
+        .lines()
         .iter()
         .flat_map(|line| match &line.outcome {
             Outcome::Moved { archived, .. } => archived.iter().collect::<Vec<_>>(),
@@ -1197,7 +1197,7 @@ fn applied_words(
         }
     }
     let name = |line: &campaign_package::Line| line.proposal.name.clone();
-    for line in &applied.lines {
+    for line in applied.lines() {
         if let Outcome::Moved {
             kept: Some(reason), ..
         } = &line.outcome
@@ -1209,7 +1209,7 @@ fn applied_words(
             )));
         }
     }
-    for line in &applied.lines {
+    for line in applied.lines() {
         if let Outcome::Unfinished { left: step, error } = &line.outcome {
             let words = match step {
                 Left::Sheets(sheets) => format!(
@@ -1228,7 +1228,7 @@ fn applied_words(
         }
     }
     let stale = applied
-        .lines
+        .lines()
         .iter()
         .filter(|line| line.outcome == Outcome::Stale)
         .count();
@@ -1242,7 +1242,7 @@ fn applied_words(
             design::count(stale, "change", "changes")
         )),
     }
-    for line in &applied.lines {
+    for line in applied.lines() {
         if let Outcome::NotDone {
             reason,
             added,
