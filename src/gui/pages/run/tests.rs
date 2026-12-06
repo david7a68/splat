@@ -1660,6 +1660,55 @@ fn run_correct_sync_editor() {
         log + 1,
         "the check rolls for this row, into the run's Log"
     );
+    // #1099 on the run: a long rest waits for this row's sync, then the DM stops sync in
+    // Correct. Correct's footer says the rest did not go; another row's Correct does not show
+    // it; back on this row, Dismiss ends it there.
+    shell.click("Correct");
+    let at = shell.read(|root| {
+        let run = root.app.encounters.run().unwrap();
+        run.state
+            .participants
+            .iter()
+            .position(|p| p.name == "Iselle Marrowind")
+            .unwrap()
+    });
+    // A sync with nothing unsent, so the rest can wait for the next exchange.
+    shell.update(|root, _, _| {
+        root.app
+            .encounters
+            .simulate_sync_state("Iselle Marrowind", SyncState::Matching);
+    });
+    let queued = shell.update(|root, _, cx| {
+        let sync = root.app.encounters.run_mut().unwrap().syncs.get_mut(&at).unwrap();
+        cx.notify();
+        sync.request(splat_party::combat_sync::SheetAction::LongRest {
+            reset_max_hp_bonus: false,
+            reduce_exhaustion: false,
+        })
+    });
+    assert_eq!(queued, Ok(()), "the rest waits for the next exchange");
+    shell.click("Sync this sheet with D&D Beyond");
+    let dropped = "Sync stopped. The long rest did not go to D&D Beyond.";
+    assert!(shell.bounds(dropped).is_some(), "Correct says the rest did not go");
+    let other = shell.read(|root| {
+        let run = root.app.encounters.run().unwrap();
+        run.state
+            .participants
+            .iter()
+            .find(|p| p.name != "Iselle Marrowind")
+            .map(|p| p.name.clone())
+            .unwrap()
+    });
+    shell.click(&other);
+    assert_eq!(
+        shell.read(|root| root.app.encounters.run().unwrap().panel),
+        Panel::Record
+    );
+    assert!(shell.bounds(dropped).is_none(), "the result stays with its row");
+    shell.click("Iselle Marrowind");
+    assert!(shell.bounds(dropped).is_some(), "back on its row, it shows again");
+    shell.click("Dismiss this message");
+    assert!(shell.bounds(dropped).is_none(), "Dismiss ends it");
 }
 /// Every harness name now drawn.
 fn names() -> Vec<String> {

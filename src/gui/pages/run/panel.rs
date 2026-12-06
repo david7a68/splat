@@ -83,6 +83,14 @@ pub(super) fn render(
         && p.definition.path != "Made up in this fight";
     let footer = if stat_block {
         super::stat_block::footer(run, index, cx)
+    } else if run.panel == Panel::Record && !fight {
+        // This row's sync result (a rest D&D Beyond took, or one Stop sync dropped).
+        crate::gui::pages::party::sync_editor::result(
+            crate::gui::pages::party::sync_editor::Host::Run(index),
+            run.syncs.get(&index),
+            &super::page_scope(),
+            cx,
+        )
     } else {
         Vec::new()
     };
