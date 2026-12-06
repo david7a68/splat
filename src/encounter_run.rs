@@ -8194,7 +8194,12 @@ mod tests {
             run.apply(Command::Next).unwrap();
         }
         run.save().unwrap();
-        let full = fs::read(&new_path).unwrap();
+        // Bytes that Splat would not write itself: a serialized Undo would not give them back.
+        let value: serde_json::Value =
+            serde_json::from_slice(&fs::read(&new_path).unwrap()).unwrap();
+        let full = serde_json::to_vec(&value).unwrap();
+        fs::write(&new_path, &full).unwrap();
+        run.baseline_moved(Some(Bytes::New(full.clone())));
         let oldest = run.history_labels[0].clone();
         run.join_from_plan(guard_group("Reserve", 1)).unwrap();
         assert_eq!(run.history.len(), undo::LIMIT);
@@ -10897,9 +10902,13 @@ mod tests {
     fn initiative_digits_merge_into_one_undo_step() {
         let dir = tempfile::tempdir().unwrap();
         let mut run = run();
-        stored(&mut run, dir.path());
+        let campaign = stored(&mut run, dir.path());
         let path = run.path().unwrap().to_path_buf();
-        let before = fs::read(&path).unwrap();
+        // Bytes that Splat would not write itself, as a sync tool can leave them.
+        let value: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let before = serde_json::to_vec(&value).unwrap();
+        fs::write(&path, &before).unwrap();
+        let mut run = Run::open(&path, campaign).unwrap();
         run.apply(Command::Initiative(0, Some(1))).unwrap();
         // An autosave between the digits: the merged step keeps the bytes from before its
         // first digit (#1089).

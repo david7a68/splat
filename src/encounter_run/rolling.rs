@@ -474,11 +474,7 @@ impl Run {
             self.run_command(Command::Concentration(actor, true));
         }
         self.badges.clear();
-        // The run's older results end: a change of the run that is not a step.
-        if !self.state.roll_results.is_empty() {
-            self.state.roll_results.clear();
-            self.changed();
-        }
+        self.state.roll_results.clear();
         self.saves.clear();
         self.asking = None;
         self.reroll = None;
@@ -1206,9 +1202,7 @@ impl Run {
         let words = words.join(" · ");
         // A fresh attack takes the place of a result applied on this row before (a save's that
         // Undo brought back), as a new save's damage does (`show_save_damage`).
-        if self.state.roll_results.remove(&row).is_some() {
-            self.changed();
-        }
+        self.state.roll_results.remove(&row);
         // Each total's dice, and a run change with the bonus it replaced, for the row's words.
         let detail = rolls::plain::outcome_parts(outcome)
             .into_iter()
@@ -1488,9 +1482,7 @@ impl Run {
             }
             // A result applied to these rows before no longer says what this roll does.
             for row in self.save_targets() {
-                if self.state.roll_results.remove(&row).is_some() {
-                    self.changed();
-                }
+                self.state.roll_results.remove(&row);
                 self.badges
                     .insert(row, "No damage · see the text".to_owned().into());
             }
@@ -1524,9 +1516,7 @@ impl Run {
         self.amount_typed = false;
         for row in self.save_targets() {
             self.badges.remove(&row);
-            if self.state.roll_results.remove(&row).is_some() {
-                self.changed();
-            }
+            self.state.roll_results.remove(&row);
         }
         if let Some(armed) = self.armed.as_mut() {
             armed.damage = Some(rolled.total.max(0));
@@ -3273,8 +3263,9 @@ mod tests {
             "the other target keeps its save"
         );
 
-        // #1089: arming takes the run's older results away, a change that is not a step. Arm,
-        // a step, Undo and Redo then leave the file and the run the same.
+        // #1089: arming takes the run's older results away. They are not saved
+        // (`State::roll_results`), so arm, a step, Undo and Redo leave the file and the run the
+        // same.
         let dir = tempfile::tempdir().unwrap();
         let campaign = uuid::Uuid::new_v4();
         let mut run = live();
