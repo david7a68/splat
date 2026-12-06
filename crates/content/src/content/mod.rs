@@ -45,6 +45,7 @@ pub mod encounter_group;
 pub mod inspiration;
 pub mod overrides;
 mod reading;
+pub mod row_count;
 #[cfg(any(test, feature = "test-support"))]
 pub mod work;
 pub use reading::Reading;

@@ -20,6 +20,7 @@ use splat::content::{
     creature_filter::{Facets, Filter, Query},
     list_formats::Column,
     overrides::{Overrides, Resolved},
+    row_count::{self, RowCount},
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -388,10 +389,9 @@ struct Slot {
     #[serde(skip_serializing_if = "Option::is_none")]
     party_slot: Option<String>,
     side: String,
-    /// How many of its creature the row brings to a fight: the Roster's Count, 1 when it has
-    /// none. Start fight makes that many participants, as a group's member does.
-    #[serde(default = "one", skip_serializing_if = "is_one")]
-    count: u64,
+    /// The Roster's Count, 1 when it has none. Only `Slot::count` reads it (`RowCount`).
+    #[serde(default, skip_serializing_if = "RowCount::is_one")]
+    count: RowCount,
     controller: Value,
     #[serde(default, skip_serializing_if = "Mapping::is_empty")]
     initial: Mapping,
@@ -422,11 +422,19 @@ struct Setup {
 fn sync_by_default() -> bool {
     true
 }
-fn one() -> u64 {
-    1
-}
-fn is_one(count: &u64) -> bool {
-    *count == 1
+impl Slot {
+    /// The side the row fights on: its change's, else its own.
+    fn side_now(&self) -> &str {
+        self.overrides
+            .get("side")
+            .and_then(Value::as_str)
+            .unwrap_or(&self.side)
+    }
+    /// How many of its creature the row brings to a fight (`RowCount::brings`): Start fight
+    /// makes that many participants, as a group's member does. A party row brings one.
+    fn count(&self) -> u64 {
+        self.count.brings(self.side_now())
+    }
 }
 fn is_true(value: &bool) -> bool {
     *value
@@ -1177,7 +1185,7 @@ impl Draft {
             creature: Some(EntryRef::id(id)),
             party_slot: None,
             side: if party { "party" } else { "enemies" }.into(),
-            count: 1,
+            count: RowCount::ONE,
             controller: yaml(if party {
                 "{kind: manual, role: player}"
             } else {
@@ -2090,19 +2098,15 @@ fn roster_difficulty(
     let (mut party, mut party_names) = (Vec::new(), Vec::new());
     let (mut foes, mut foe_names) = (Vec::new(), Vec::new());
     for slot in &setup.roster {
-        let side = slot
-            .overrides
-            .get("side")
-            .and_then(Value::as_str)
-            .unwrap_or(&slot.side);
+        let side = slot.side_now();
         let entry = slot
             .creature
             .as_ref()
             .and_then(|reference| catalogue.resolve_ref(reference).ok())
             .and_then(|id| catalogue.entries.get(&id))
             .map(|entry| &entry.entry);
-        let count = usize::try_from(slot.count).unwrap_or(1);
-        if side.trim() == "party" {
+        let count = usize::try_from(slot.count()).unwrap_or(1);
+        if row_count::is_party(side) {
             match entry {
                 Some(entry) => {
                     if let Some(level) = crate::difficulty::character_level(entry) {
@@ -2160,13 +2164,9 @@ fn roster_summary(
     // creature named `Wolf (as Bat)` and `Bat` renamed `Wolf` stay two members.
     let mut creatures = std::collections::BTreeMap::<(String, String, bool), usize>::new();
     for slot in &setup.roster {
-        let side = slot
-            .overrides
-            .get("side")
-            .and_then(Value::as_str)
-            .unwrap_or(&slot.side);
-        let count = usize::try_from(slot.count).unwrap_or(1);
-        if side.trim() == "party" {
+        let side = slot.side_now();
+        let count = usize::try_from(slot.count()).unwrap_or(1);
+        if row_count::is_party(side) {
             party += count;
         } else {
             let entry = slot
@@ -5111,6 +5111,7 @@ impl Encounters {
                             .and_then(|reference| snapshot.catalogue.resolve_ref(reference).ok()),
                         slot.party_slot.clone(),
                         slot.side.clone(),
+                        slot.count(),
                         text(&slot.controller),
                         text(&Value::Mapping(slot.initial.clone())),
                         text(&Value::Mapping(slot.overrides.clone())),
@@ -5841,7 +5842,7 @@ impl Encounters {
             {
                 sheets.push((participants.len(), sheet.0, sheet.1));
             }
-            participants.extend(crate::encounter_run::copies(participant, slot.count));
+            participants.extend(crate::encounter_run::copies(participant, slot.count()));
         }
         let mut run_setup = fresh.setup.clone();
         for slot in &mut run_setup.roster {
@@ -8995,6 +8996,22 @@ mod tests {
         encounters.start_fight_with(&with_bandit, &active, &[]);
         assert!(encounters.run.is_some());
         assert!(encounter("Fight with Bandit 2").exists());
+        // An encounter that was never run, with three bandits, is another fight: its rows bring
+        // more than the press would save (`Slot::count`).
+        let mut three = Draft::new();
+        three.add(party, true);
+        three.add(bandit, false);
+        three.setup.roster[1].count = RowCount::new(3);
+        three.name = "Fight with Bandit 3".into();
+        three.save(&active, &[]).unwrap();
+        let mut encounters = fresh();
+        encounters.start_fight_with(&with_bandit, &active, &[]);
+        assert_ne!(
+            encounters.run.as_ref().and_then(|run| run.source()),
+            Some(three.id),
+            "Start fight does not reuse the fight with three bandits"
+        );
+        assert!(encounter("Fight with Bandit 4").exists());
 
         // An NPC with no stat block: the party, and the made-up form with its name.
         let mut encounters = fresh();
@@ -9453,7 +9470,7 @@ mod tests {
         // scouts are 600 XP, and the summary says `3 × Scout`.
         let mut scouts = Draft::new();
         scouts.add(scout, false);
-        scouts.setup.roster[0].count = 3;
+        scouts.setup.roster[0].count = RowCount::new(3);
         let weighed = roster_difficulty(
             &scouts.setup,
             &snapshot.catalogue,
@@ -9902,11 +9919,18 @@ mod tests {
             ..Default::default()
         };
         assert!(editor.start_run(&campaign, &[]).is_err());
+        // A party row brings its one character, whatever its Count says (`RowCount::brings`).
+        editor.draft.as_mut().unwrap().setup.roster[0].count = RowCount::new(2);
         editor.draft.as_mut().unwrap().save(&campaign, &[]).unwrap();
         let path = dir.path().join(&editor.draft.as_ref().unwrap().path);
         let original = fs::read_to_string(&path).unwrap();
         let character = fs::read_to_string(dir.path().join("Hero.md")).unwrap();
         let run = editor.start_run(&campaign, &[]).unwrap();
+        assert_eq!(
+            run.participant_count(),
+            1,
+            "a party row brings one character"
+        );
         assert!(!editor.dirty());
         editor.run = Some(run);
         assert!(editor.dirty());
@@ -10820,7 +10844,7 @@ mod tests {
             opened.setup, d.setup,
             "the earlier form reads as the same rows"
         );
-        assert!(opened.setup.roster.iter().all(|slot| slot.count == 1));
+        assert!(opened.setup.roster.iter().all(|slot| slot.count() == 1));
         assert!(!opened.dirty());
         assert_eq!(
             fs::read_to_string(&file).unwrap(),
@@ -10830,7 +10854,7 @@ mod tests {
         // Count 3: the row brings three, by the rule a group's member has (`copies`). The save
         // writes the Count column.
         let mut d = opened;
-        d.setup.roster[1].count = 3;
+        d.setup.roster[1].count = RowCount::new(3);
         d.save(&campaign, &[]).unwrap();
         let reopened = Draft::open(dir.path(), &d.path).unwrap();
         assert_eq!(reopened.setup, d.setup, "the block survives its note");

@@ -1892,7 +1892,7 @@ impl DraftEdit<'_> {
     /// How many of a row's creature come to the fight, from 1 to a group member's most.
     pub fn count(&mut self, key: &str, count: u64) {
         if let Some(slot) = self.slot(key) {
-            slot.count = count.clamp(1, splat::content::encounter_group::MAX_COUNT);
+            slot.count = RowCount::new(count);
         }
     }
     /// A row's initiative group; blank removes it.
@@ -2034,7 +2034,7 @@ fn roster_row(
         .or_else(|| (changed && !open && !missing).then(|| "Changed".to_owned()));
     let form = (open && !missing).then(|| RowForm {
         side: slot.side.clone(),
-        count: (slot.side != "party").then_some(slot.count),
+        count: (!row_count::is_party(slot.side_now())).then_some(slot.count()),
         sides: sides.to_vec(),
         group: slot
             .extra
@@ -2069,7 +2069,7 @@ fn roster_row(
         key: slot.key.clone(),
         index: i,
         name,
-        count: slot.count,
+        count: slot.count(),
         faults_before,
         parts,
         missing: missing.then(|| {

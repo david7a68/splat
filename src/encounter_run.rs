@@ -5968,6 +5968,10 @@ impl Run {
         let p = &self.state.participants[index];
         (p.name.clone(), p.max_hp, p.present)
     }
+    /// How many participants the run holds.
+    pub fn participant_count(&self) -> usize {
+        self.state.participants.len()
+    }
     pub fn keeps_party_synced(&self) -> bool {
         self.keep_party_synced
     }

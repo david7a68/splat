@@ -291,7 +291,8 @@ pub fn preparation_parts(
     if let Some(encounter) = entry.fields.get("splat_encounter") {
         let mut facts = Vec::new();
         if let Some(roster) = encounter.get("roster").and_then(|v| v.as_sequence()) {
-            facts.push(("Participants".into(), roster.len().to_string()));
+            let participants = splat::content::row_count::participants(roster);
+            facts.push(("Participants".into(), participants.to_string()));
         }
         if let Some(sides) = encounter.get("sides").and_then(|v| v.as_mapping()) {
             facts.push(("Sides".into(), sides.len().to_string()));
@@ -363,6 +364,26 @@ mod tests {
         assert!(prose.contains("Keep this custom rule."));
         assert!(prose.contains("Range: This is part of the rule."));
         assert!(!prose.contains("Casting Time:"));
+    }
+
+    /// An encounter's Participants figure counts what each Roster row brings
+    /// (`row_count::brings`): a row's Count, and one for a party row whatever its Count says.
+    #[test]
+    fn an_encounter_counts_the_creatures_its_rows_bring() {
+        let text = "---\nsplat_id: 00000000-0000-0000-0000-000000000001\nsplat_kind: encounter\n\
+                    splat_name: Bridge\n---\n\n## Roster\n\n\
+                    | Side | Count | Creature | Name | Changes | Note |\n\
+                    | --- | --- | --- | --- | --- | --- |\n\
+                    | party | 2 | [[Hero]] | | | |\n\
+                    | enemies | 3 | [[Wolf]] | | | |\n\
+                    | enemies | | [[Bat]] | | | |\n";
+        let entry = Entry::parse("Encounters/Bridge.md", text).unwrap();
+        let (groups, _) = preparation_parts(&entry, false);
+        assert_eq!(
+            groups[0][0],
+            ("Participants".to_owned(), "5".to_owned()),
+            "one hero, three wolves and a bat"
+        );
     }
 
     #[test]
