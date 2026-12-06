@@ -4509,6 +4509,38 @@ fn notes_panel_beside_another_page() {
         taken.is_empty(),
         "a press on blank room in the body of {taken:?} leaves the keyboard with no control"
     );
+    // An entry dragged from the Library's list onto the Notes panel's note goes in as its link,
+    // at the place it is dropped, as one step that Ctrl+Z takes back.
+    shell.click(Page::Library.name());
+    if !shell.read(|root| root.app.sessions.notes_open) {
+        shell.press("ctrl-j");
+    }
+    let (row, name) = shell.read(|root| {
+        let library = &root.app.library;
+        (0..root.pages.library.list_rows)
+            .filter_map(|row| library.entry_row(row, None))
+            .find(|row| row.entry.is_some())
+            .map(|row| (row.id, row.name))
+            .expect("a Library row with an entry")
+    });
+    let from = shell
+        .bounds(&format!("id:library-row-{row}"))
+        .expect("the entry's row")
+        .center();
+    let note = shell.bounds("Note text").expect("the Notes panel's note");
+    let before = note_words(&mut shell);
+    shell.drag(from, note.center());
+    let linked = note_words(&mut shell);
+    assert!(
+        linked.len() > before.len() && linked.contains(&name) && linked.contains("[["),
+        "the entry dropped on the note is linked in it: {linked:?}"
+    );
+    shell.press("ctrl-z");
+    assert_eq!(
+        note_words(&mut shell),
+        before,
+        "one Ctrl+Z takes the dropped link back"
+    );
 }
 
 /// A press on no control inside the run page: above its dock (the Amount row), at the page

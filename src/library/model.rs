@@ -230,6 +230,8 @@ pub struct EntryRow {
     pub subtitle: String,
     pub hover: String,
     pub selected: bool,
+    /// The note's entry, by its id and file, when it has one: what a drag of the row carries.
+    pub entry: Option<(uuid::Uuid, String)>,
 }
 
 /// The open note, and who opened it.
@@ -1067,6 +1069,10 @@ impl Library {
             hover: format!("{}\n{}\n{}", note.name(), subtitle, note.path),
             subtitle,
             selected: self.selected() == Some(i),
+            entry: note
+                .entry
+                .as_ref()
+                .map(|entry| (entry.id, entry.path.clone())),
         })
     }
 

@@ -2692,6 +2692,15 @@ thread_local! {
     static ROSTER_COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// A creature a dropped entry can add (`Snapshot::drops`): its file, whether it is the party's
+/// copy, and the stat block and name of an NPC.
+#[derive(Clone, Debug)]
+struct Droppable {
+    path: String,
+    party: bool,
+    npc: Option<(Uuid, String)>,
+}
+
 struct Snapshot {
     revision: Uuid,
     catalogue: Arc<Catalogue>,
@@ -2737,6 +2746,9 @@ struct Snapshot {
         OnceLock<crate::design::memo::Revised<Arc<Vec<Arc<crate::encounter_run::RunCreature>>>>>,
     /// The party members (`members::source`) a run can let join late, from Arrivals.
     run_party: OnceLock<Arc<Vec<Arc<crate::encounter_run::RunCreature>>>>,
+    /// The creatures an entry dropped on the editor can add, by id (`Snapshot::drops`), made
+    /// once per read at the first drag.
+    drops: OnceLock<Arc<std::collections::HashMap<Uuid, Droppable>>>,
     /// The campaign's XP budget table and its party's levels, for each fight's difficulty.
     scale: Arc<crate::difficulty::Scale>,
 }
@@ -2770,6 +2782,10 @@ impl Snapshot {
         self.saved_options.directory(campaign)
     }
     fn npc_stat_block(&self, id: Uuid) -> Option<(Uuid, String)> {
+        self.npc_stat_block_of(id, |stat| self.creatures.iter().any(|c| c.id == stat))
+    }
+    /// `npc_stat_block`, with `listed` saying whether a stat block is one of `creatures`.
+    fn npc_stat_block_of(&self, id: Uuid, listed: impl Fn(Uuid) -> bool) -> Option<(Uuid, String)> {
         let npc = &self.catalogue.entries.get(&id)?.entry;
         if npc.kind != "world" || !crate::world::fights(npc) {
             return None;
@@ -2777,10 +2793,33 @@ impl Snapshot {
         let value = npc.fields.get("splat_world")?.get("creature")?;
         let reference: EntryRef = serde_yaml_ng::from_value(value.clone()).ok()?;
         let stat = self.catalogue.resolve_ref(&reference).ok()?;
-        self.creatures
-            .iter()
-            .any(|c| c.id == stat)
-            .then(|| (stat, npc.name.clone()))
+        listed(stat).then(|| (stat, npc.name.clone()))
+    }
+    /// The creatures an entry dropped on the editor can add (`DropRule`), by id: each one the
+    /// Add list offers with no fault, with its file. Made once per read, in O(n).
+    fn drops(&self) -> Arc<std::collections::HashMap<Uuid, Droppable>> {
+        Arc::clone(self.drops.get_or_init(|| {
+            let ids: std::collections::HashSet<Uuid> =
+                self.creatures.iter().map(|c| c.id).collect();
+            Arc::new(
+                self.creatures
+                    .iter()
+                    .filter(|c| c.unavailable.is_none())
+                    .filter_map(|c| {
+                        let path = self.catalogue.entries.get(&c.id)?.entry.path.clone();
+                        let npc = self.npc_stat_block_of(c.id, |stat| ids.contains(&stat));
+                        Some((
+                            c.id,
+                            Droppable {
+                                path,
+                                party: c.party,
+                                npc,
+                            },
+                        ))
+                    })
+                    .collect(),
+            )
+        }))
     }
     /// The creatures a search offers from this read: all, or only those no NPC links.
     fn search_list(&self, unlinked: bool) -> SearchList<'_> {
@@ -3064,6 +3103,7 @@ impl Snapshot {
             entry_names,
             run_creatures: OnceLock::new(),
             run_party: OnceLock::new(),
+            drops: OnceLock::new(),
             scale: Arc::new(scale),
             saved_options: options,
             campaign_text: document.text,

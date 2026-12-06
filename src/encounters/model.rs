@@ -1809,6 +1809,47 @@ impl Encounters {
         self.focus_search = true;
     }
 
+    /// What an entry dropped on the open encounter or group adds (`kit::drag::Entry`), as the
+    /// Add list offers it: read at each step of a drag over the editor, so it costs O(1) in the
+    /// campaign's creatures (the roster is small). `None` with no editor open.
+    pub fn drop_rule(&self) -> Option<DropRule> {
+        let snapshot = self.snapshot.as_ref()?;
+        let roster = match (&self.draft, &self.group_draft) {
+            (Some(draft), _) => Some(
+                draft
+                    .setup
+                    .roster
+                    .iter()
+                    .filter_map(|slot| {
+                        let id = slot.creature.as_ref()?.id?;
+                        let name = slot
+                            .overrides
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned);
+                        Some((id, name))
+                    })
+                    .collect(),
+            ),
+            (None, Some(_)) => None,
+            (None, None) => return None,
+        };
+        Some(DropRule {
+            creatures: snapshot.drops(),
+            roster,
+        })
+    }
+
+    /// An entry dropped on the open encounter or group: the creature of that file, added by the
+    /// Add list's own function (`add_result`), when the Add list offers it. Whether it added.
+    pub fn add_dropped(&mut self, id: Uuid, path: &str) -> bool {
+        let Some(party) = self.drop_rule().and_then(|rule| rule.takes(id, path)) else {
+            return false;
+        };
+        self.add_result(id, party);
+        true
+    }
+
     /// Enter in the search: the best match as typed, when it can be added (`creature_search`).
     pub fn add_best_match(&mut self, results: &[ResultRow], close_names: bool) {
         if self.search.trim().is_empty() || close_names {
@@ -1820,6 +1861,39 @@ impl Encounters {
         {
             self.add_result(first.id, first.party);
         }
+    }
+}
+
+/// Which dropped entries the open editor takes (`Encounters::drop_rule`): the creatures the Add
+/// list offers with no fault, by id and file; and in an encounter, the roster's creatures (with
+/// a name of their own), so a party member or an NPC already in it is not added again, as its
+/// Add row says `In roster`.
+#[derive(Clone)]
+pub struct DropRule {
+    creatures: Arc<std::collections::HashMap<Uuid, Droppable>>,
+    roster: Option<Vec<(Uuid, Option<String>)>>,
+}
+
+impl DropRule {
+    /// Whether the entry of `id` in the file `path` adds a creature: whether it is the party's
+    /// copy, or `None` when it adds nothing (another file of the id, no creature, or in the
+    /// roster).
+    pub fn takes(&self, id: Uuid, path: &str) -> Option<bool> {
+        let creature = self.creatures.get(&id).filter(|c| c.path == path)?;
+        let Some(roster) = &self.roster else {
+            return Some(creature.party);
+        };
+        let in_roster = |id: Uuid, name: Option<&str>| {
+            roster
+                .iter()
+                .any(|(slot, named)| *slot == id && (name.is_none() || named.as_deref() == name))
+        };
+        let already = (creature.party && in_roster(id, None))
+            || creature
+                .npc
+                .as_ref()
+                .is_some_and(|(stat, name)| in_roster(*stat, Some(name)));
+        (!already).then_some(creature.party)
     }
 }
 

@@ -528,6 +528,17 @@ pub(super) fn entries_column(
                         let c = colors();
                         let name: SharedString = entry.name.clone().into();
                         let press = row_keys.clone();
+                        // A drag of the row carries its entry (`kit::drag::Entry`): into a note
+                        // as its link, into an encounter as a creature.
+                        let drag = entry.entry.clone().map(|(id, path)| {
+                            (
+                                kit::drag::Entry {
+                                    id,
+                                    path: path.into(),
+                                },
+                                kit::drag::Ghost::new(icons::LIBRARY, name.clone()),
+                            )
+                        });
                         Some(
                             div()
                                 .id(ElementId::Name(format!("library-entry-{id}").into()))
@@ -542,6 +553,7 @@ pub(super) fn entries_column(
                                     .height(px(crate::design::ENTRY_ROW_HEIGHT))
                                     .selected(entry.selected)
                                     .unsaved(unsaved == Some(entry.id))
+                                    .drags(drag)
                                     .child(
                                         div()
                                             .flex()

@@ -568,12 +568,32 @@ impl RenderOnce for NoteEditor {
             .size_0()
         });
         let content = div()
+            .id(ElementId::NamedChild(
+                std::sync::Arc::new(self.id.clone()),
+                "drop".into(),
+            ))
             .relative()
             .w_full()
             .cursor_text()
             .child(column)
             .children(after)
             .child(watch);
+        // An entry dragged from a list (Library, Lookup) goes in as its link, where it is
+        // dropped: the link picker's insert (`NoteState::drop_link`).
+        let drops = state.clone();
+        let content = super::drag::target(
+            content,
+            |_: &super::drag::Entry| true,
+            |_| super::drag::Mark::Into,
+            move |entry, window, cx| {
+                let key = NoteKey::File {
+                    id: entry.id,
+                    path: entry.path.clone(),
+                };
+                let position = window.mouse_position();
+                drops.update(cx, |state, cx| state.drop_link(&key, position, window, cx));
+            },
+        );
         // Filling its parent, the note scrolls in the kit's column: its bar has a lane of its
         // own, so no word runs under it.
         let column = if self.fill {

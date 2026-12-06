@@ -122,6 +122,7 @@ pub(super) fn render(
                 .flush()
                 .scroll(&roster_scroll)
                 .child(roster_column);
+            let roster_pane = roster_drop("encounter-roster-drop", root, roster_pane, cx);
             let side: AnyElement = match &creature {
                 Some(creature) => super::creature::pane(creature, cx),
                 None => {
@@ -223,7 +224,7 @@ fn narrow_body(
     root: &SplatRoot,
     roster: &RosterView,
     creature: bool,
-    roster_pane: kit::Pane,
+    roster_pane: AnyElement,
     side: AnyElement,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -277,7 +278,7 @@ fn narrow_body(
                 .child(difficulty),
         )
         .child(div().flex_1().min_h_0().child(match pane {
-            NarrowPane::Roster => roster_pane.into_any_element(),
+            NarrowPane::Roster => roster_pane,
             NarrowPane::Add => side,
         }))
         .into_any_element()
@@ -1579,6 +1580,33 @@ pub(super) fn results_columns(
             wrapped: false,
         }
     }
+}
+
+/// The roster as a place that takes an entry dragged from a list (Library, Lookup): a creature
+/// the Add list offers goes in by its Add (`Encounters::add_dropped`); any other entry does not
+/// land (`Encounters::drop_rule`).
+pub(super) fn roster_drop(
+    id: &'static str,
+    root: &SplatRoot,
+    pane: impl IntoElement,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    let rule = root.app.encounters.drop_rule();
+    let place = kit::target(div().id(id).size_full().child(pane), format!("id:{id}"));
+    kit::drag::target(
+        place,
+        move |entry: &kit::drag::Entry| {
+            rule.as_ref()
+                .is_some_and(|rule| rule.takes(entry.id, &entry.path).is_some())
+        },
+        |_| kit::drag::Mark::Into,
+        cx.listener(|root: &mut SplatRoot, entry: &kit::drag::Entry, _, cx| {
+            if root.app.encounters.add_dropped(entry.id, &entry.path) {
+                cx.notify();
+            }
+        }),
+    )
+    .into_any_element()
 }
 
 /// Add participants (or Add creatures, with the members' summary in the narrow group editor).

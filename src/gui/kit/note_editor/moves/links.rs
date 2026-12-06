@@ -22,7 +22,7 @@
 //! link (else the step is taken back). One Ctrl+Z takes a written link back. While an input
 //! method composes, keys are the composition's.
 use super::super::link_source::{BEST, Made, MadeFile, NoteKey, NoteLinks};
-use super::{Key, NoteState};
+use super::{Answer, Key, NoteState};
 use crate::gui::kit::picker::{Detail, Hosted, Pick, PickerRow, PickerSource};
 use crate::gui::theme::{self, S, Type, XS, colors};
 use gpui::{
@@ -305,6 +305,9 @@ pub(in crate::gui::kit::note_editor) struct Links {
     made: Vec<MadeLink>,
     /// The last `MadeLink::serial` given.
     serial: u64,
+    /// A dropped entry that wrote no link, and why (`drop_link`): one line under the note, until
+    /// the next drop on this editor, or its Dismiss.
+    refused: Option<String>,
 }
 
 /// A note the picker made and the link it wrote to it: the result line under the note.
@@ -753,6 +756,44 @@ impl NoteState {
         }
     }
 
+    /// An entry dropped on the note at `position` (window coordinates, `kit::drag::Entry`): its
+    /// link at the byte under the pointer, by `insert_link`, as one step of its own, and the
+    /// note takes the keyboard, so the next key (Ctrl+Z among them) is the note's. The byte is
+    /// read on the frame on screen (`pointed`), as a press reads it. When no link goes in, the
+    /// line under the note says why (`Links::refused`).
+    pub(in crate::gui::kit::note_editor) fn drop_link(
+        &mut self,
+        key: &NoteKey,
+        position: gpui::Point<gpui::Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let written = match self.pointed(position, window, cx) {
+            Answer::At(at) => {
+                self.dm(window, cx, |model, _, _| {
+                    if let Some(at) = model.read(&at).map(|at| at.get()) {
+                        model.set_selection(model.select(at..at, false));
+                    }
+                });
+                self.insert_link(key, window, cx)
+            }
+            Answer::Nothing | Answer::NotYet => {
+                Err("The note moved under the pointer. Drop the entry again.".to_owned())
+            }
+        };
+        if written.is_ok() {
+            self.keyboard_to_note(window, cx);
+        }
+        self.links_state.refused = written.err();
+        cx.notify();
+    }
+
+    /// The line of a drop that wrote no link goes (its Dismiss).
+    pub(super) fn links_dismiss_refused(&mut self, cx: &mut Context<Self>) {
+        self.links_state.refused = None;
+        cx.notify();
+    }
+
     /// A note the picker made, and its one edit (the link at `at`, over `replaced`): its result
     /// line, with Undo. Lines whose Undo ended go now.
     fn links_made(
@@ -1016,13 +1057,31 @@ pub(super) fn made_lines(
 ) -> Option<AnyElement> {
     use crate::design::outcome::{UndoStep, Verb};
     use crate::gui::kit;
-    let lines = &state.read(cx).links_state.made;
-    if lines.is_empty() {
+    let links = &state.read(cx).links_state;
+    let lines = &links.made;
+    if lines.is_empty() && links.refused.is_none() {
         return None;
     }
     let scope = kit::UndoScope::new(id.clone());
     let child = |part: String| ElementId::NamedChild(std::sync::Arc::new(id.clone()), part.into());
     let mut column = div().flex().flex_col().gap(XS).pt(XS);
+    if let Some(why) = &links.refused {
+        let dismisses = state.clone();
+        column = column.child(
+            kit::Message::new(kit::Tone::Warning, why.clone())
+                .small()
+                .dismiss(
+                    kit::IconButton::new(
+                        child("drop-dismiss".to_owned()),
+                        crate::gui::icons::CLOSE,
+                        "Dismiss",
+                    )
+                    .on_click(move |_, _, cx| {
+                        dismisses.update(cx, |state, cx| state.links_dismiss_refused(cx));
+                    }),
+                ),
+        );
+    }
     for line in lines {
         let serial = line.serial;
         let name = &line.made.name;

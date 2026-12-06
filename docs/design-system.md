@@ -970,6 +970,14 @@ with many rows keeps one entry for each row in `Memos` and drops the rows it no 
   `After` draw an accent line at its top or bottom edge. A mark takes no room, so no row moves while a drag
   passes. A drag that does not land shows no mark, and its release does nothing. Escape during a drag
   ends it, and nothing is dropped (`drag::escape`, the first step of the window's Escape order).
+- An entry of a list (a Library row, a Lookup result) drags as itself: `Row::drags` gives it a
+  `drag::Entry`, its id and its file, never its name, and a ghost with the Library icon and its name. A
+  note editor takes any entry: the drop writes its link at the byte under the pointer through the link
+  picker's insert (`NoteHandle::insert_link`), as one step that Ctrl+Z takes back, and the note takes the
+  keyboard; when no link can go there, a small warning under the note says why, with Dismiss. An encounter
+  or group editor's roster takes a creature that its Add list offers, and adds it by that Add
+  (`Encounters::add_dropped`); any other entry, another file of the id, or a party member or NPC already in
+  the roster does not land. The key paths for the same acts are the link picker (`[[`) and the Add search.
 - An image viewer shows an image in a modal over a rail-coloured backdrop, with Close (Esc) and its name.
   A click on the image closes it. A known size (from the file's header) sizes the modal before the image
   loads, fitted to the window and never grown.

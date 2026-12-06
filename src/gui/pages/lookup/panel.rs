@@ -545,6 +545,18 @@ fn result_row(
     let row = root.app.lookup.result_row(at)?;
     let full = format!("{} · {}", row.title, row.detail);
     let key = (row.title.clone(), row.detail.clone());
+    // A drag of an entry's row carries the entry (`kit::drag::Entry`): into a note as its link,
+    // into an encounter as a creature. A found note's row does not drag.
+    let drag = match &row.to {
+        Some(crate::lookup::card::Destination::Object { id, path, .. }) => Some((
+            kit::drag::Entry {
+                id: *id,
+                path: path.clone().into(),
+            },
+            kit::drag::Ghost::new(icons::LIBRARY, row.title.clone()),
+        )),
+        _ => None,
+    };
     let fitted = match root.pages.lookup.fitted.1.get(&key) {
         Some(fitted) => fitted.clone(),
         None => {
@@ -574,6 +586,7 @@ fn result_row(
             .height(RESULT_ROW)
             .selected(row.selected)
             .object(row.to, row.active)
+            .drags(drag)
             // A press is the key list's act, as Enter is: the list's active row is the one
             // owner of which result is chosen (`result_keys`), and Lookup's highlight follows.
             .on_click({

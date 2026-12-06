@@ -86,6 +86,7 @@ pub(super) fn render(
                         ("group-members-scroll", view.id.as_u128() as u64),
                         fields(root, GroupAt::Open, &view.fields, cx).max_w(LIST_MEASURE),
                     ));
+                let members = super::editor::roster_drop("group-members-drop", root, members, cx);
                 super::common::reveal_drawn(root);
                 let room = if narrow { content } else { add_width - M };
                 let columns = super::editor::results_columns(root, &add, room, window);
@@ -166,7 +167,7 @@ pub(super) fn render(
 fn narrow_body(
     root: &SplatRoot,
     view: &GroupView,
-    members: kit::Pane,
+    members: AnyElement,
     side: AnyElement,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -199,7 +200,7 @@ fn narrow_body(
         .gap(S)
         .child(div().flex().child(tabs))
         .child(div().flex_1().min_h_0().child(match pane {
-            NarrowPane::Roster => members.into_any_element(),
+            NarrowPane::Roster => members,
             NarrowPane::Add => side,
         }))
         .into_any_element()

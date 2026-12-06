@@ -9,6 +9,8 @@
 //!   while one that lands is held over it, its [`Mark`] shows where it will land; a drop does
 //!   `on_drop`. A drag that does not land shows nothing and does nothing.
 //! - Escape during a drag cancels it ([`escape`], the first step of the root's Escape order).
+//! - [`Entry`]: an entry of a list (Library, Lookup), by its own identity: a row gives it
+//!   ([`super::Row::drags`]); a note editor takes it as a link, an encounter as a creature.
 use crate::gui::kit;
 use crate::gui::theme::{self, Density, Type, colors};
 use gpui::{
@@ -65,6 +67,16 @@ where
         }),
         None => element,
     }
+}
+
+/// An entry dragged from a list: its id and its file, never its name. Two files can hold one id
+/// (a sync conflict's copy), so the file says which one the DM held. A place that takes it acts
+/// on that file through its own key path's function (the link picker's insert, the encounter's
+/// Add).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    pub id: uuid::Uuid,
+    pub path: SharedString,
 }
 
 /// Where a held drag will land on a target.

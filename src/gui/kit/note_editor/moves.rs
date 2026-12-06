@@ -3066,6 +3066,19 @@ impl NoteHandle {
             .update(cx, |state, cx| state.insert_link(key, window, cx))
     }
 
+    /// An entry dropped at `position` (window coordinates): its link there, as `insert_link`
+    /// writes one; or the line under the note says why not (`NoteState::drop_link`).
+    pub fn drop_link(
+        &self,
+        key: &super::NoteKey,
+        position: gpui::Point<gpui::Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.0
+            .update(cx, |state, cx| state.drop_link(key, position, window, cx));
+    }
+
     /// The editor's window on the note, bytes of the whole note: from where it starts to its
     /// last byte (`NoteModel::window`).
     pub fn window(&self, cx: &App) -> Range<usize> {
