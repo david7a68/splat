@@ -1901,7 +1901,14 @@ fn each_write_path_of_the_ledger_holds() {
     assert!(saved.contains("Crowd cheers"), "{saved}");
     fs::write(&timeline, saved.replace("Crowd cheers", "Crowd hushes")).unwrap();
     let event = app.trackers.added.as_ref().unwrap().event.clone();
-    app.trackers.wants_undo_add = Some(event.clone());
+    // The DM's press on Trackers' own line: its footer ticket, then the act.
+    fn press_undo_add(trackers: &mut Trackers) {
+        let line = trackers.test_newest_ticket().expect("the act's line");
+        let from = trackers.asker(TRACKERS);
+        trackers.press_footer(super::view::TrackerPress::UndoAdd, &line, from);
+        trackers.apply_pressed();
+    }
+    press_undo_add(&mut app.trackers);
     app.add_tracker_act_to_timeline();
     let added = app.trackers.added.as_ref().expect("a refused Undo stays");
     assert!(
@@ -1910,7 +1917,7 @@ fn each_write_path_of_the_ledger_holds() {
     );
     assert!(app.timeline.added_by(&added.ticket) == Some(added.refused.clone()));
     fs::write(&timeline, &saved).unwrap();
-    app.trackers.wants_undo_add = Some(event.clone());
+    press_undo_add(&mut app.trackers);
     app.add_tracker_act_to_timeline();
     assert!(
         app.trackers.added.is_none() && app.timeline.event_mut(&event).is_none(),
