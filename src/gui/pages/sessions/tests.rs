@@ -2356,6 +2356,19 @@ fn plan_order(shell: &mut Shell) {
         before,
         "the dropped event stayed where it was"
     );
+    // An event the note links shows it is in the notes (the words' links, read once per change
+    // of the words); an event it does not link keeps Add to notes.
+    shell.click("Add to notes: Rest at the inn");
+    assert!(
+        shell.bounds("Add to notes: Rest at the inn").is_none()
+            && shell.texts().iter().any(|(text, _)| text == "In notes"),
+        "the linked event's row says it is in the notes: {:?}",
+        shell.texts()
+    );
+    assert!(
+        shell.bounds("Add to notes: Rest by the river").is_some(),
+        "an event the note does not link keeps Add to notes"
+    );
 }
 
 /// The plan's Add strip adds an event, and the footer's Undo takes it back; the plan's rows
