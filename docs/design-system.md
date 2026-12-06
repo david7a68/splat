@@ -294,7 +294,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Scroll (`scroll`) | `scroll_column(id, content)`, `scroll::scroll_column_with(id, &ScrollHandle, content)`, `scroll::sideways(id, content)` | A column that keeps its bar's lane whether or not the bar shows: its content ends one lane before its right edge, so nothing moves when the bar comes. The bar shows whenever the content runs past the column (not only while it scrolls) |
 | Virtual list (`virtual_list`) | `uniform_column(id, &UniformListScrollHandle, count, cx.processor(\|root, range, window, cx\| Vec<row>))`, `measured_column(id, &ListState, \|at, window, cx\| AnyElement)` | A long list that builds only the rows in view, in a column that keeps its bar's lane. `uniform_column` when every row has one height (Library entries, Timeline events); `measured_column` when rows have their own heights (World's headings and notes; `splice` the `ListState` when the rows change). Keep the handle or state in the page's GPUI state, and give it to `ListPlaces::keep` with the rows' ids |
 | List place (`list_place`) | `root.pages.lists.keep(&PlaceKey::new(list, campaign).view(&view), &handle, count, \|row\| Some(RowKey::of(&id)))`, `kept_column(&mut root.pages.lists, &key, gap, rows, \|row\| id, window)` | The row at a list's top, kept by the window for each list, campaign and view (Lists and rows). `kept_column` is a scroll column whose scroll the window keeps; a row's id is asked for only when the place needs it |
-| Key list (`key_list`) | `Keys::new(count, page, \|root\| &mut root.pages.…list, \|root, row, window, cx\| …)`, `keys.field(search_field, cx)`, `keys.list(id, name, root, row_height, cx.processor(\|root, range, window, cx\| Vec<Row::listed()>), cx)`, `keys.active(root)`, `keys.act(root, row, window, cx)`; the page keeps a `KeyList` in its GPUI state and calls `reset()` when the rows change | A long list with a search, walked by the keyboard (an Add menu's names, Packages' needed entries). One active row (the `selected` one) and one Tab stop for the list. Up, Down, Page Up and Page Down move the active row from the search and from the list; Home and End from the list. Enter acts on it from both, Space from the list; a press on a row does the same. `keys.field` gives the search the list's keys only while no input method composes, and lets every other key reach the field. The active row comes into view. Tab leaves the list. Its rows are `Row::listed()`, which take no focus of their own |
+| Key list (`key_list`) | `Keys::new(count, page, \|root\| &mut root.pages.…list, \|root, row, window, cx\| …)`, `keys.field(search_field, cx)`, `keys.list(id, name, root, row_height, cx.processor(\|root, range, window, cx\| Vec<Row::listed()>), cx)`, `keys.active(root)`, `keys.act(root, row, window, cx)`; a page's list adds `.rows(|root| Rc<RowIndex>, |root, id| commands)` (its rows' objects as a `RowIndex`, built once when its rows change, or kept for an `Arc` of rows by a `KeptIndex`; and the commands of an object by its id: `RowCommand::keyed(RowAction, words, act)` or `RowCommand::menu(words, act)`) and `.start_at(open_id)`, and draws with `keys.fill(…)` (it fills its column) or `keys.measured(id, name, root, &list_state, row, cx)` (rows of their own heights); the page keeps a `KeyList` in its GPUI state and calls `reset()` when the rows change | Every list of a page (World, Timeline, Party, the encounter creature search), and a long list with a search (an Add menu's names, Packages' needed entries). The design lint counts a page's pressed `Row` that is not `listed` (`list-row-by-hand`). One active row (the `selected` one) and one Tab stop for the list. Up, Down, Page Up and Page Down move the active row from the search and from the list; Home and End from the list. Enter acts on it from both, Space from the list; a press on a row does the same. `keys.field` gives the search the list's keys only while no input method composes, and lets every other key reach the field. The active row comes into view. Tab leaves the list. Its rows are `Row::listed()`, which take no focus of their own. With `.rows`, the active row belongs to its object: when the rows change it follows the object, and goes when the object went; a row with no object (a heading) is no stop. A command reaches its object by id, never by a row number, so it cannot reach an object that moved into the row; the page offers nothing for an object that went. A page finds an object's row only in its `RowIndex`, never by a scan. The row keys are one table (`ROW_KEYS`): F2 renames, Ctrl+C copies a `[[link]]`, Delete removes (with its Undo or its question), each where the row has that command. Shift+F10 or the Menu key (from the list, or from its search on the active row) and a right-click open one menu under the row, with the row's commands and their keys; a row with no commands opens none. Ctrl+click or a middle click opens the row's object beside, in Lookup, where it has that command. A control inside a row (a link, a button) keeps its own Enter and Space: the list's keys act only while the list itself, or its search, has the keyboard. While the list or its search has the keyboard, the active row has the focus ring inside its edge and the list has none |
 | Key table (`key_table`) | `const KEYS: &[KeyRow<Action>] = &[KeyRow { action, chords: &[Chord::Plain("n")], words }, …]`; `key_table::find(KEYS, key, modifiers, ctrl)` in a key listener, or `key_table::bindings(KEYS, \|action\| vec![(Box::new(…), Some("Context"))], cx)` for GPUI actions; `Section::new(heading, KEYS)` (or `Section::in_mode`) in the page's `key_sections` | Keys as tables: each row an action, its chords (`Plain`, `Shift`, `Ctrl`, `CtrlShift`, `Alt`, `Digit`, `CtrlDigit`, `AltDigit`, `Arrows`, `ShiftArrows`, `OneToNine`, or listed-only `Click`) and its words. A key exists only as a row: the dispatch or GPUI's bindings and the Keys panel read the same rows; a part that dispatches its own keys (a DM screen tile) still names their real chords. The design lint refuses a hand-made `KeyBinding::new` outside a part's own context, and `KeyBinding::load` outside `key_table`. `gui::keys` holds the app's table (`APP_KEYS`) and each page's sections; a test refuses one keystroke in two rows that are live together on a page (`key_table::clashes`: rows of two modes, or two places of the keyboard, never are; the app's Escape and Ctrl+Z rows are the order of every press of those keys (`Section::orders`), so one page row of such a key under them is no clash, and two page rows are) |
 | Panes (`panes`) | `Pane::new(id).header(..).footer(element).fixed().flush().scope(&UndoScope).scroll(&ScrollHandle).child(..)`, `Columns::new(id).column(width, min..max, pane).saved(key).rest(pane)` | Task columns with splitters; messages in the footer. `.saved(key)` keeps the DM's width after a restart (`library_entries`, `world_list_panel`, …). A saved column is the harness target `column <key>`. Every `Pane`, every column of `Columns` and `EdgeColumn` (`pane_step::column`; the design lint keeps the split primitives in `panes`) and every Undo scope's surface is a pane for F6 and Shift+F6 (`kit::pane_step`: the panes go in the Tab order of their first stops; F6 gives back the control it left in a pane while it is still a Tab stop there, else the pane's own focus, else its first stop, never a splitter). F6 waits while a raised layer shows: every raised layer starts from `menu::raised`, which marks the window (`layer::raised_drawn`), and the design lint keeps the layer's shadow there. See [Panes and footers](#panes-and-footers) |
 | Undo (`undo_key`) | `UndoScope::new(id)`, `scope.surface(element)`, `scope.surface_in(element, "Context")`, `scope.surface_claimed(element, "Context", claims)`; `Undo::new(&scope, order, Button::quiet(id, words), press).blocked(Option<reason>).fixed_width()` | The one Undo control: the Undo icon, its press by click, Enter or Space, and by Ctrl+Z where the keyboard shares its scope, with `Ctrl+Z` after its words while the key presses it. A kept result's Undo comes from `kit::messages`, which makes one. See [Messages and results](#messages-and-results) (Ctrl+Z) |
@@ -680,7 +680,9 @@ package, Register a copy; the Library's New entry):
 - A long list that builds only its rows in view and is walked by the keyboard (a search's matches) is a
   key list (`kit::key_list`): one Tab stop, one active row that the arrows, Page Up, Page Down, Home and
   End move into view, and Enter or Space acts on it. A page does not keep a second active row or scroll
-  for such a list.
+  for such a list. Every list of a page is one (`kit::Keys`): its rows' commands have their keys
+  (F2, Ctrl+C, Delete), Shift+F10, the Menu key and a right-click open the row's menu, and Ctrl+click or
+  a middle click opens the row's object beside, in Lookup.
 
 ### Status, HP and facts
 
@@ -934,9 +936,16 @@ with many rows keeps one entry for each row in `Memos` and drops the rows it no 
 
 ### Other parts
 
-- A drag source is a grip that carries a payload while dragged (none when the item cannot move), with the
-  grabbing cursor and a ghost by the pointer: the icon and words in the accent colour on a raised plate,
-  `M` right of the pointer, kept inside the window.
+- Drag (`kit::drag`) is the one way a page moves a row or brings a thing to a place with the mouse, and
+  always a second way: every drop calls the same function as a key path or a menu item. `drag::source`
+  gives an element the grab cursor and a payload; a thing that cannot go now gets `None`, so it shows no
+  grab cursor and starts no drag, and its hover or name says why. While it is dragged, a `drag::Ghost`
+  follows the pointer: its icon and name in `text` on a `raised` plate with a `rule` hairline.
+  `drag::target` takes one kind of payload: `accepts` says whether this drag lands there, and while one
+  that lands is held over it, its `Mark` shows where: `Into` outlines the target in accent, `Before` and
+  `After` draw an accent line at its top or bottom edge. A mark takes no room, so no row moves while a drag
+  passes. A drag that does not land shows no mark, and its release does nothing. Escape during a drag
+  ends it, and nothing is dropped (`drag::escape`, the first step of the window's Escape order).
 - An image viewer shows an image in a modal over a rail-coloured backdrop, with Close (Esc) and its name.
   A click on the image closes it. A known size (from the file's header) sizes the modal before the image
   loads, fitted to the window and never grown.
@@ -3180,7 +3189,7 @@ d20`); its choices start at the heading's words. A damage question opens there t
 cultist moved 10+ feet straight toward the target immediately before the hit:`), then `Yes · …`, `No · …` and
 `Cancel`, starting at the condition's words. Headings in these menus are left aligned too.
 
-Every such menu opens from the keyboard as well: Shift+F10 on the focused tile, number or row, or a screen reader's
+Every such menu opens from the keyboard as well (a page list's row menu too, `kit::Keys`): Shift+F10 on the focused tile, number or row, or a screen reader's
 `show context menu`, opens it with the focus on its first choice, and the focus goes back to its owner when it
 closes. The Menu key does the same where the toolkit passes it on. Hover on a roll says
 `Right-click or Shift+F10 for more`. On the run page, Shift+F10 or the Menu key opens the menu of the keyboard’s
@@ -3998,6 +4007,26 @@ from (its place and its whole text): a refused act is a bounded `Refusal` (`The 
 <session>.`, its cause and its next step; ruling M7), drawn where the DM acted (`row_fault`) or in the footer,
 until the note's words change; a save that failed is the error `Notes not saved.` until the note saves. An act
 whose save failed keeps its Undo.
+
+A plan row changes its place in the plan (`sessions::plan_order`): Alt+Up and Alt+Down on the row (its menu
+button has the keyboard), `Move up` and `Move down` in its row menu (`icons::UP`, `icons::DOWN`, before the
+last item), or a drag of the row (`kit::drag`), all through one function (`move_plan_row`). An event moves
+among the session's events, in story order (`Book::place_after`). A scene or a planned fight's item moves
+among the plan's items, through `Draft::apply` with `Apply::Now`: an item is its whole Markdown list item, its
+line and every indented line under it (`item_span`), and a move puts the items in their new order and changes
+no other byte (blank lines and text between items stay where they are). Two rows with the same words are two
+rows: each is known by its words and how many rows of those words come before it. An item that Splat cannot
+bound (a nested item, or one that the next line may continue) does not move, and nor does a group, which has
+no line of its own. A row moves only within its own part: a drag shows no mark over a row of the other part,
+and the first and last rows of a part have no `Move up` or `Move down`. Held over a row, a drag from above marks
+that row's bottom edge and a drag from below its top edge; the drop puts the row there. The keyboard stays on
+the moved row. A move says `Moved “<name>” up.` (or `down`) in the plan's message footer, with `Undo move
+<name>`. The Undo is the record of the move's write: it puts back the note's bytes from before, only while the
+file holds the bytes the move wrote (for an event, the story order from before, only while the order is the
+one the move left). Else it keeps the file, refuses with `The scene “<words>” was not moved in <session>.`,
+its cause and its next step, and stays. A later move that writes the same file (the note, or the Timeline for
+an event) ends the older moves' Undo for that file, because its bytes are gone; the footer shows only an Undo
+that can work.
 
 Remove from tonight removes one fight or group link (a fight's row removes its own link, at the place the
 row was read from; when that line changed since, nothing is removed and the page says `<name> was not removed:

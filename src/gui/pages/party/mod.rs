@@ -36,6 +36,8 @@ pub struct State {
     /// A member was chosen: on a page too narrow for the sheet beside the list, the chosen
     /// sheet takes the list's place until `Back to the party`.
     pub(crate) sheet_open: bool,
+    /// The member list's keys and scroll (`kit::KeyList`).
+    pub(crate) members: crate::gui::kit::KeyList,
 }
 
 /// Once, when the root is built.

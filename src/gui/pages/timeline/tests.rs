@@ -341,6 +341,80 @@ fn add_name_rule_remove_and_save() {
     shell.settle();
     assert_eq!(title(&mut shell).as_deref(), Some("Rest at the mill"));
 
+    // The list's keys (`kit::Keys`): Down, Down and Enter open the second row's event, known by
+    // its id. Shift+F10 opens that row's menu with its first item (Copy link) on the keyboard,
+    // and Enter copies the row's link. A right-click on the first row opens the same menu there.
+    // Delete removes the active row's event (the first), and the open one stays open; its Undo
+    // puts it back.
+    let rows = shell.update(|root, _, _| {
+        let view = root.app.timeline_page.view(&root.app.timeline);
+        let days = crate::timeline::day_numbers(root.app.timeline.events());
+        view.rows
+            .iter()
+            .map(|&index| {
+                let event = &root.app.timeline.events()[index];
+                (
+                    event.id.clone(),
+                    crate::timeline::reference(event, days[index]),
+                    event.label(days[index]),
+                )
+            })
+            .collect::<Vec<_>>()
+    });
+    assert!(rows.len() >= 2, "two rows at least: {}", rows.len());
+    shell.update(|root, window, cx| {
+        root.app.timeline_page.select(None);
+        let list = root.pages.timeline.list.focus_handle(cx);
+        window.focus(&list, cx);
+        cx.notify();
+    });
+    shell.settle();
+    shell.press("down down enter");
+    assert_eq!(
+        selected(&mut shell),
+        Some(rows[1].0.clone()),
+        "Enter opened row 2"
+    );
+    shell.press("shift-f10");
+    assert!(shell.bounds("Remove").is_some(), "the row’s menu is open");
+    shell.press("enter");
+    let clipboard = shell.update(|_, _, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(
+        clipboard,
+        Some(rows[1].1.clone()),
+        "Copy link had the keyboard"
+    );
+    assert!(
+        shell.bounds("Remove").is_none(),
+        "the choice closed the menu"
+    );
+    shell.right_click(&format!("id:timeline-row-{}", rows[0].0));
+    assert!(
+        shell.bounds("Remove").is_some(),
+        "a right-click opens the row’s menu"
+    );
+    shell.press("escape");
+    assert!(shell.bounds("Remove").is_none(), "Escape closed it");
+    let first = rows[0].0.clone();
+    let gone = move |shell: &mut Shell| {
+        let first = first.clone();
+        shell.read(move |root| root.app.timeline.events().iter().all(|e| e.id != first))
+    };
+    shell.update(|root, window, cx| {
+        let list = root.pages.timeline.list.focus_handle(cx);
+        window.focus(&list, cx);
+    });
+    shell.press("delete");
+    assert!(gone(&mut shell), "Delete removed the active row’s event");
+    assert_eq!(
+        selected(&mut shell),
+        Some(rows[1].0.clone()),
+        "the open event stays open"
+    );
+    shell.click(&format!("Undo remove {}", rows[0].2));
+    shell.settle();
+    assert!(!gone(&mut shell), "its Undo puts it back");
+
     // A filter: the header says how many show.
     shell.click("Days");
     shell.settle();
@@ -441,6 +515,13 @@ fn an_open_event_at_the_smallest_window() {
         &mut shell,
         "session-notes__18-timeline-event__960x640",
     );
+    // A row's menu at the narrowest window: under its row, inside the list's column.
+    let open = shell
+        .read(|root| root.app.timeline_page.selected.clone())
+        .expect("the new event is open");
+    shell.right_click(&format!("id:timeline-row-{open}"));
+    assert!(shell.bounds("Remove").is_some(), "the row’s menu is open");
+    crate::gui::pages::sessions::tests::capture(&mut shell, "timeline__row-menu__960x640");
 }
 
 /// F9: a journey's encounter checks on Timeline: `Roll for encounters` from its menu, a table,
@@ -984,10 +1065,19 @@ fn a_long_timeline_opens_at_its_end_and_a_form_at_its_top() {
 
 /// A Timeline of 60 events, `Stop 00` to `Stop 59`, in a `window` of its own, on its page.
 fn long_timeline(name: &str, window: gpui::Size<gpui::Pixels>) -> (Shell, Vec<String>) {
+    long_timeline_of(name, window, 60)
+}
+
+/// A Timeline of `count` events, `Stop 00` on.
+fn long_timeline_of(
+    name: &str,
+    window: gpui::Size<gpui::Pixels>,
+    count: usize,
+) -> (Shell, Vec<String>) {
     let mut shell = Shell::with_size(name, Seed::Campaign, window);
     let ids: Vec<String> = shell.update(|root, _, _| {
         let book = &mut root.app.timeline;
-        (0..60)
+        (0..count)
             .map(|at| {
                 let id = book.add(Kind::Event, None);
                 book.event_mut(&id).unwrap().title = format!("Stop {at:02}");
@@ -998,6 +1088,61 @@ fn long_timeline(name: &str, window: gpui::Size<gpui::Pixels>) -> (Shell, Vec<St
     shell.click("Timeline");
     shell.settle();
     (shell, ids)
+}
+
+/// A key in the event list costs the rows on screen (`kit::Keys`), not the timeline's
+/// length: the same keys visit as many rows at 5,000 events as at 10,000. The last event is
+/// active; an event above it goes, so it moves to another row between draws; Ctrl+C then
+/// reaches it, and finding it reads as many ids at 10,000 events as at 5,000.
+#[test]
+fn a_key_in_a_long_list_costs_the_rows_on_screen() {
+    let visits = |count: usize| {
+        let (mut shell, ids) = long_timeline_of(
+            &format!("timeline-keys-{count}"),
+            size(px(1200.0), px(800.0)),
+            count,
+        );
+        shell.update(|root, window, cx| {
+            let list = root.pages.timeline.list.focus_handle(cx);
+            window.focus(&list, cx);
+        });
+        shell.press("down");
+        crate::gui::kit::key_list::take_visits();
+        shell.press("down pagedown end up home");
+        let keys = crate::gui::kit::key_list::take_visits();
+        shell.press("end");
+        let last = shell.update(|root, _, _| {
+            let view = root.app.timeline_page.view(&root.app.timeline);
+            let index = *view.rows.last().expect("rows");
+            root.app.timeline.events()[index].id.clone()
+        });
+        let first = ids[0].clone();
+        shell.update(move |root, _, _| root.app.timeline.remove_linked(&first, 0));
+        shell.settle();
+        crate::gui::kit::key_list::take_visits();
+        shell.press("ctrl-c");
+        let found = crate::gui::kit::key_list::take_visits();
+        let link = shell.update(move |root, _, _| {
+            let events = root.app.timeline.events();
+            let days = crate::timeline::day_numbers(events);
+            let at = events
+                .iter()
+                .position(|event| event.id == last)
+                .expect("the last event");
+            crate::timeline::reference(&events[at], days[at])
+        });
+        let clipboard =
+            shell.update(|_, _, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+        assert_eq!(clipboard, Some(link), "Ctrl+C reached the moved event");
+        (keys, found)
+    };
+    let (small, large) = (visits(5_000), visits(10_000));
+    assert!(small.0 > 0, "the keys drew rows");
+    assert_eq!(small.0, large.0, "a key costs the rows on screen");
+    assert_eq!(
+        small.1, large.1,
+        "finding the moved event reads as many ids at 10,000 events"
+    );
 }
 
 /// Narrow (the open event takes the list's place). Review of #817 (`m-p0-back-keeps-list`): an
