@@ -240,7 +240,7 @@ impl RenderOnce for Dialog {
                     .flex_col()
                     .items_center()
                     .pt(DIALOG_INSET)
-                    .child(frame),
+                    .child(super::surface::raised(frame)),
             ),
         )
         .with_priority(2)

@@ -97,7 +97,7 @@ pub fn fit_run_detail(window: &Window, detail: &str, item_width: gpui::Pixels) -
 }
 
 impl RenderOnce for NavItem {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = colors();
         let two_lines = self.detail.is_some();
         let height = if two_lines {
@@ -148,10 +148,7 @@ impl RenderOnce for NavItem {
             .when(self.selected, |item| item.bg(c.selected))
             .when(!self.selected, |item| item.hover(|s| s.bg(c.hover)))
             .cursor_pointer()
-            .focusable()
-            .tab_stop(true)
             .role(gpui::Role::Button)
-            .focus_visible(|s| s.border(FOCUS_WIDTH).border_color(c.focus))
             .aria_label(name)
             .aria_selected(self.selected)
             .child(
@@ -175,6 +172,8 @@ impl RenderOnce for NavItem {
                         .bg(c.accent),
                 )
             });
+        let keyboard = super::focus::own_handle(&self.id, window, cx).tab_stop(true);
+        item = super::focus::tab_stop(item, &keyboard, super::focus::Ring::Border, window, cx);
         if let Some(hint) = self.hint {
             item = item.tooltip(tip(hint));
         }
@@ -233,7 +232,7 @@ impl NavToggle {
 }
 
 impl RenderOnce for NavToggle {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = colors();
         let color = if self.open { c.text } else { c.muted };
         let mut item = div()
@@ -249,10 +248,7 @@ impl RenderOnce for NavToggle {
             .when(self.open, |item| item.bg(c.selected))
             .when(!self.open, |item| item.hover(|s| s.bg(c.hover)))
             .cursor_pointer()
-            .focusable()
-            .tab_stop(true)
             .role(gpui::Role::Button)
-            .focus_visible(|s| s.border(FOCUS_WIDTH).border_color(c.focus))
             // The name, and the state apart from it (`expanded`): assistive technology reads
             // `Lookup`, expanded, never the shown words run together (`LookupOpen`).
             .aria_label(self.label.clone())
@@ -284,6 +280,8 @@ impl RenderOnce for NavToggle {
                         self.key.clone()
                     }),
             );
+        let keyboard = super::focus::own_handle(&self.id, window, cx).tab_stop(true);
+        item = super::focus::tab_stop(item, &keyboard, super::focus::Ring::Border, window, cx);
         if let Some(hint) = self.hint {
             item = item.tooltip(tip(hint));
         }

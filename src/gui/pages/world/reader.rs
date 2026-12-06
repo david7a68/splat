@@ -14,6 +14,7 @@ use gpui::{
     AnyElement, Context, Hsla, IntoElement, ParentElement, SharedString, Styled, Window, div,
     prelude::*, px,
 };
+use splat_content::matching::choices::{ChoiceDetail, ChoiceList, Found};
 use uuid::Uuid;
 
 /// The label column of a value row.
@@ -407,7 +408,7 @@ pub(crate) fn render_reader(
     if editing {
         // The edit form takes the value rows' place; the text stays below it.
         column = column.child(super::panes::edit_form(
-            root, host, item, index, campaign, cx,
+            root, host, item, index, campaign, window, cx,
         ));
     } else {
         column = column.child(faults(&facts, host, item, campaign, cx));
@@ -653,6 +654,7 @@ fn text_editor(
         }
         cx.notify();
     });
+    let on_table = table_acts(host, id, cx);
     // One note, one history: World's editor and Lookup's report the DM's edits and steps to
     // the note's one draft (`world::texts`), and each follows the draft's logged changes.
     let snapshot = move |root: &mut SplatRoot| host.reader(root).texts().snapshot(campaign_id, id);
@@ -671,6 +673,7 @@ fn text_editor(
     .lands(landing)
     .find(find)
     .on_note_link(follow)
+    .on_table(move |act, window, cx| on_table(&act, window, cx))
     .on_edit(move |edit, base, _, cx| {
         on_edit
             .update(cx, |root, cx| {
@@ -1232,16 +1235,13 @@ fn values(
                 .into_any_element(),
         };
         let act = crate::world::model::ValueAct::Now;
-        let change = kit::Button::quiet(
-            host.id(gpui::ElementId::Name(format!("world-change-{key}").into())),
-            act.word(),
-        )
-        .name(act.name(row.label))
-        .blocked(row.blocked)
-        .on_click(on_item(cx, host, id, move |page, item, _, _| {
-            page.reader.press_change(key, item);
-            None
-        }));
+        let change = kit::Button::quiet(change_id(host, key, false), act.word())
+            .name(act.name(row.label))
+            .blocked(row.blocked)
+            .on_click(on_item(cx, host, id, move |page, item, _, _| {
+                page.reader.press_change(key, item);
+                None
+            }));
         column = column.child(value_row(
             row.label,
             value,
@@ -1254,7 +1254,7 @@ fn values(
     }
     let reader = &mut host.reader(root);
     if reader.picker_view().is_some() {
-        column = column.child(picker(root, host, item, index, false, cx));
+        column = column.child(picker(root, host, item, index, false, window, cx));
     }
     column = column.child(status_field(root, host, item, cx));
     if crate::world::fights(&item.entry) {
@@ -1390,15 +1390,18 @@ fn place_chooser(
     column.into_any_element()
 }
 
-/// The open picker of a value: its search field, its matches, Part of's removes, a new
-/// location's form, `Clear value` and `Cancel`. `in_form`: the edit form's picker, whose choice
-/// goes to the form (its groups), not to the note.
+/// The open picker of a value: a `kit::Picker` over the campaign's notes (Place, Part of) or
+/// creatures (Stat block), opened with it, whose first row is `Clear value` and, for Place and
+/// Part of, a last row that creates a note of the typed words. Part of also shows its
+/// `Remove <group>` and `Cancel`; the other pickers close as their search closes. `in_form`: the
+/// edit form's picker, whose choice goes to the form (its groups), not to the note.
 pub(super) fn picker(
     root: &mut SplatRoot,
     host: Host,
     item: &Item,
     index: &ContentIndex,
     in_form: bool,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let reader = &mut host.reader(root);
@@ -1409,16 +1412,26 @@ pub(super) fn picker(
     let Some(view) = reader.picker_view() else {
         return div().into_any_element();
     };
+    let key = view.key;
+    let picker_id = host.id(gpui::ElementId::Name(format!("world-picker-{key}").into()));
     if view.focus {
         reader.picker_focused();
+        kit::picker::open(picker_id.clone(), window, cx);
+    } else if key != "part_of" && !kit::menu::is_open(&picker_id, cx) {
+        // Its search closed with no choice (Escape, a press outside): so does the picker, and
+        // its trigger with it. The picker gives the keyboard back to the row's Change (or
+        // Choose), which opened it.
+        reader.escape();
+        window.refresh();
+        return div().into_any_element();
     }
-    let (matches, removes) = reader.picker_matches(item, index, draft);
+    let leave_out = reader.picker_leave_out(item, index, draft);
+    let removes = reader.picker_removes(item, draft);
     let id = item.entry.id;
     let pick = move |cx: &mut Context<SplatRoot>, pick: PickAct| {
         on_item::<gpui::ClickEvent>(cx, host, id, move |page, item, index, campaign| {
             if in_form {
-                page.reader
-                    .pick_into_draft(pick.clone(), item, index, campaign);
+                page.reader.pick_into_draft(pick.clone(), item, index);
                 None
             } else {
                 page.reader
@@ -1426,123 +1439,221 @@ pub(super) fn picker(
             }
         })
     };
+    let (trigger, placeholder) = match key {
+        "in" => ("Place", "Choose a place"),
+        "part_of" => ("Add to a group", "Add to a group"),
+        _ => ("Stat block", "Choose a stat block"),
+    };
+    let mut part = kit::Picker::new(
+        picker_id,
+        trigger,
+        ValueChoices {
+            key,
+            leave_out: leave_out.clone(),
+        },
+        cx,
+    )
+    .search_name(view.label)
+    .placeholder(placeholder)
+    .clear("Clear value");
+    // The value now: the note's place or stat block. Part of has several: its first group
+    // stands for them, so `Clear value` is not marked while it has one (the groups are left
+    // out of the rows, so no row is marked either).
+    let now = if key == "part_of" {
+        leave_out.get(1).and_then(|group| index.position(*group))
+    } else {
+        host.reader(root)
+            .value_rows(item, index)
+            .into_iter()
+            .find(|row| row.key == key)
+            .and_then(|row| match row.value {
+                ValueShown::Link(at, _) => Some(at),
+                _ => None,
+            })
+    };
+    if let Some(at) = now {
+        let words = if key == "part_of" {
+            placeholder.to_owned()
+        } else {
+            index.items[at].entry.name.clone()
+        };
+        part = part.chosen(words, Some(index.items[at].entry.id));
+    }
+    part = match key {
+        "in" => part.create("Create location"),
+        "part_of" => part.create("Create faction"),
+        _ => part,
+    };
+    let part = part.on_pick(move |root, pick, _, cx| {
+        let Some((campaign, index)) = super::world(root) else {
+            return;
+        };
+        let Some(at) = index.position(id) else {
+            return;
+        };
+        let act = match pick {
+            kit::Pick::Row(to) => match index.position(to) {
+                Some(to) => PickAct::Match(to),
+                None => return,
+            },
+            kit::Pick::Clear => PickAct::Clear,
+            kit::Pick::Create(words) if key == "in" => PickAct::CreateLocation(words.to_string()),
+            kit::Pick::Create(words) => PickAct::CreateFaction(words.to_string()),
+        };
+        let item = &index.items[at];
+        let page = ReaderAct {
+            reader: host.reader(root),
+            nav: None,
+        };
+        let nav = if in_form {
+            page.reader.pick_into_draft(act, item, &index);
+            None
+        } else {
+            page.reader.pick_and_change(act, item, &index, &campaign)
+        };
+        if let Some(nav) = nav.or(page.nav) {
+            host.take_nav(root, nav, &index);
+        }
+        cx.notify();
+    });
     let mut column = div()
         .flex()
         .flex_col()
         .gap(theme::XS)
         .py(theme::S)
         .max_w(theme::FORM_WIDTH)
-        .child(
-            kit::TextField::new(
-                host.id(gpui::ElementId::Name(
-                    format!("world-picker-{}", view.key).into(),
-                )),
-                view.search,
-            )
-            .search()
-            .placeholder(view.label)
-            .name(view.label)
-            .focus_selected(view.focus)
-            .on_change(on_words(cx, move |root, words| {
-                host.reader(root).set_picker_search(words);
-            }))
-            .on_escape(on_key(cx, move |root, campaign, index, _, _| {
-                if let Some(at) = index.position(id) {
-                    let _ = host.reader(root).pick_value(
-                        PickAct::Cancel,
-                        &index.items[at],
-                        index,
-                        campaign,
-                        None,
-                    );
-                }
-            })),
-        );
-    for (at, name) in matches {
-        // The match by its identity: its place is found again at the press.
-        let to = index.items[at].entry.id;
-        column = column.child(
-            kit::Link::new(host.id(("world-pick", at)), name)
-                .wrap()
-                .on_click(on_item::<gpui::ClickEvent>(
-                    cx,
-                    host,
-                    id,
-                    move |page, item, index, campaign| {
-                        let pick = PickAct::Match(index.position(to)?);
-                        if in_form {
-                            page.reader.pick_into_draft(pick, item, index, campaign);
-                            None
-                        } else {
-                            page.reader.pick_and_change(pick, item, index, campaign)
-                        }
-                    },
-                )),
-        );
+        .child(part);
+    if key == "part_of" {
+        for (at, name) in removes.into_iter().enumerate() {
+            column = column.child(
+                kit::Button::quiet(host.id(("world-pick-remove", at)), name)
+                    .line_start()
+                    .on_click(pick(cx, PickAct::Remove(at))),
+            );
+        }
+        column = column.child(kit::button::line(vec![
+            kit::Button::quiet(host.id("world-pick-cancel"), "Cancel")
+                .on_click(pick(cx, PickAct::Cancel)),
+        ]));
     }
-    for (at, name) in removes.into_iter().enumerate() {
-        column = column.child(
-            kit::Button::quiet(host.id(("world-pick-remove", at)), name)
-                .line_start()
-                .on_click(pick(cx, PickAct::Remove(at))),
-        );
+    column.into_any_element()
+}
+
+/// A World value picker's list (`ContentIndex::world_lists`), less the notes it leaves out:
+/// the note itself, and for Part of the groups it is already part of. It reads the index the
+/// page reads, made once for each read of the notes; its revision is that index's.
+/// The id of value `key`'s Change: the reader's row, or the edit form's (`in_form`).
+pub(super) fn change_id(host: Host, key: &str, in_form: bool) -> gpui::ElementId {
+    let form = if in_form { "draft-" } else { "" };
+    host.id(gpui::ElementId::Name(
+        format!("world-{form}change-{key}").into(),
+    ))
+}
+
+struct ValueChoices {
+    key: &'static str,
+    leave_out: Vec<Uuid>,
+}
+
+impl ValueChoices {
+    fn list<'a>(&self, index: &'a ContentIndex) -> &'a ChoiceList<Uuid> {
+        let choices = index.world_lists();
+        match self.key {
+            "in" => &choices.places,
+            "part_of" => &choices.notes,
+            _ => &choices.creatures,
+        }
     }
-    if view.key == "in" {
-        let reason = view
-            .new_location
-            .trim()
-            .is_empty()
-            .then_some("Type a name first.");
-        column = column.child(
-            kit::QuietSection::new(
-                host.id(("world-new-location", id.as_u128() as u64)),
-                "New location…",
-            )
-            .child(kit::field(
-                "Location name",
-                None,
-                None,
-                kit::TextField::new(
-                    host.id(("world-new-location-name", id.as_u128() as u64)),
-                    view.new_location,
-                )
-                .name("Location name")
-                .on_change(on_words(cx, move |root, words| {
-                    host.reader(root).set_new_location(words);
-                })),
-            ))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(theme::S)
-                    .child(
-                        kit::Button::secondary(
-                            host.id("world-create-location"),
-                            "Create location here",
-                        )
-                        .blocked(reason)
-                        .on_click(pick(cx, PickAct::CreateLocation)),
-                    )
-                    .when_some(reason, |line, reason| {
-                        line.child(kit::text(theme::Type::Small, theme::colors().muted, reason))
-                    }),
-            ),
-        );
+}
+
+/// The rows a value picker found: places in its list (Place, Part of, and Stat block with no
+/// words), or for typed words of Stat block the creatures the index ranks
+/// (`ContentIndex::creatures_matching`: the exact name first, then a prefix, anywhere, a typo).
+enum ValueMatches {
+    Listed(Found),
+    Ranked(Vec<usize>),
+}
+
+impl kit::PickerSource<SplatRoot> for ValueChoices {
+    type Key = Uuid;
+    type Matches = Option<ValueMatches>;
+    type Revision = Option<u64>;
+
+    fn revision(&self, root: &SplatRoot) -> Option<u64> {
+        root.app.lookup.index().map(|index| index.generation())
     }
-    let mut actions = Vec::new();
-    if view.key != "part_of" {
-        actions.push(
-            kit::Button::quiet(host.id("world-pick-clear"), "Clear value")
-                .on_click(pick(cx, PickAct::Clear)),
-        );
+
+    fn find(&self, root: &SplatRoot, words: &str) -> Option<ValueMatches> {
+        let index = root.app.lookup.index()?;
+        if self.key == "creature" && !words.trim().is_empty() {
+            let mut ranked = index.creatures_matching(words, usize::MAX);
+            ranked.retain(|&at| !self.leave_out.contains(&index.items[at].entry.id));
+            return Some(ValueMatches::Ranked(ranked));
+        }
+        Some(ValueMatches::Listed(
+            self.list(&index).find(words, &self.leave_out),
+        ))
     }
-    actions.push(
-        kit::Button::quiet(host.id("world-pick-cancel"), "Cancel")
-            .on_click(pick(cx, PickAct::Cancel)),
-    );
-    column.child(kit::button::line(actions)).into_any_element()
+
+    fn count(&self, found: &Option<ValueMatches>) -> usize {
+        match found {
+            Some(ValueMatches::Listed(found)) => found.len(),
+            Some(ValueMatches::Ranked(ranked)) => ranked.len(),
+            None => 0,
+        }
+    }
+
+    fn rows(
+        &self,
+        root: &SplatRoot,
+        found: &Option<ValueMatches>,
+        range: std::ops::Range<usize>,
+    ) -> Vec<kit::PickerRow<Uuid>> {
+        let (Some(index), Some(found)) = (root.app.lookup.index(), found) else {
+            return Vec::new();
+        };
+        let list = self.list(&index);
+        let rows = match found {
+            ValueMatches::Listed(found) => list.rows(found, range),
+            ValueMatches::Ranked(ranked) => ranked
+                .get(range.start.min(ranked.len())..range.end.min(ranked.len()))
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|&at| list.get(&index.items[at].entry.id))
+                .collect(),
+        };
+        let creature = self.key == "creature";
+        rows.into_iter()
+            .map(|row| kit::PickerRow {
+                key: row.key,
+                words: row.words.into(),
+                detail: row.detail.map(|detail| match detail {
+                    ChoiceDetail::File(owner) if creature => {
+                        kit::picker::Detail::Words(owner.into())
+                    }
+                    ChoiceDetail::File(path) => kit::picker::Detail::Path(path.into()),
+                    ChoiceDetail::Place(place) => {
+                        kit::picker::Detail::Words(format!("Note {place}").into())
+                    }
+                }),
+            })
+            .collect()
+    }
+
+    fn position(
+        &self,
+        root: &SplatRoot,
+        found: &Option<ValueMatches>,
+        key: &Uuid,
+    ) -> Option<usize> {
+        let index = root.app.lookup.index()?;
+        match found.as_ref()? {
+            ValueMatches::Listed(found) => self.list(&index).position(found, key),
+            ValueMatches::Ranked(ranked) => ranked
+                .iter()
+                .position(|&at| index.items[at].entry.id == *key),
+        }
+    }
 }
 
 /// The Status field while it is open: its words, and while they differ from the note's, the
@@ -1836,6 +1947,9 @@ fn note_text(
             Links {
                 on_note: std::rc::Rc::new(follow),
                 on_named: None,
+                // The read-only words are rebuilt by section: only the text editor, whose
+                // words are the file's, offers a table's acts (`table_acts`).
+                on_table: None,
                 at_top: false,
                 landing: Some(landing.clone()),
                 find: Some(find.clone()),
@@ -1844,12 +1958,40 @@ fn note_text(
         .into_any_element()
 }
 
+/// The acts under a roll table in note `id`'s words, which the host's reader takes
+/// (`world::Reader::press_table`): `Add to roll tables` and `Add to Log`.
+fn table_acts(host: Host, id: Uuid, cx: &mut Context<SplatRoot>) -> OnTable {
+    std::rc::Rc::new(cx.listener(
+        move |root: &mut SplatRoot, act: &crate::roll_table::TableAct, _, cx| {
+            if let Some((campaign, index)) = super::world(root)
+                && let Some(position) = index.position(id)
+                && let Some(nav) = host.reader(root).press_table(
+                    act.clone(),
+                    &index.items[position],
+                    &index,
+                    Some(&campaign),
+                )
+            {
+                host.take_nav(root, nav, &index);
+            }
+            cx.notify();
+        },
+    ))
+}
+
+/// A handler of a press under a roll table.
+pub(crate) type OnTable =
+    std::rc::Rc<dyn Fn(&crate::roll_table::TableAct, &mut Window, &mut gpui::App)>;
+
 /// What a plain note's links do in one reader, and where its words start.
 pub(crate) struct Links {
     /// Follows a note link.
     pub on_note: crate::gui::pages::reader::entry::OnNote,
     /// Takes a bold name, when given (else it goes to Lookup).
     pub on_named: Option<crate::gui::pages::reader::entry::OnNote>,
+    /// Acts on a press under a roll table, when given (`Markdown::on_table`): with none, a
+    /// table offers neither `Add to roll tables` nor `Add to Log`.
+    pub on_table: Option<OnTable>,
     /// The pane's side of its typed jump to a heading, when the reader is a pane's that
     /// navigates (World's, Lookup's): only its own jump lands here.
     pub landing: Option<kit::markdown::Landing>,
@@ -1931,6 +2073,7 @@ impl RenderOnce for NoteSections {
                 Links {
                     on_note,
                     on_named,
+                    on_table,
                     landing,
                     find,
                     at_top,
@@ -1966,6 +2109,9 @@ impl RenderOnce for NoteSections {
         }
         if let Some(on_named) = on_named {
             markdown = markdown.on_named(move |words, window, cx| on_named(words, window, cx));
+        }
+        if let Some(on_table) = on_table {
+            markdown = markdown.on_table(move |act, window, cx| on_table(&act, window, cx));
         }
         markdown.into_any_element()
     }

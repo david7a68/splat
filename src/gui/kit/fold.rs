@@ -11,9 +11,7 @@
 use super::button::element_name;
 use super::target;
 use crate::gui::icons;
-use crate::gui::theme::{
-    FOCUS_WIDTH, ICON_SLOT, MIN_TARGET, RADIUS_CONTROL, Type, TypeExt, colors,
-};
+use crate::gui::theme::{ICON_SLOT, MIN_TARGET, RADIUS_CONTROL, Type, TypeExt, colors};
 use gpui::{
     AnyElement, App, ElementId, IntoElement, ParentElement, RenderOnce, SharedString, Styled,
     Window, div, prelude::*,
@@ -57,9 +55,10 @@ impl ParentElement for FoldHeading {
 }
 
 impl RenderOnce for FoldHeading {
-    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = colors();
         let open = self.open;
+        let keyboard = super::focus::own_handle(&self.id, window, cx).tab_stop(true);
         let (press, key) = (self.on_toggle.clone(), self.on_toggle);
         let heading = div()
             .id(self.id.clone())
@@ -69,10 +68,7 @@ impl RenderOnce for FoldHeading {
             .min_h(MIN_TARGET)
             .rounded(RADIUS_CONTROL)
             .cursor_pointer()
-            .focusable()
-            .tab_stop(true)
             .role(gpui::Role::Button)
-            .focus_visible(|s| s.border(FOCUS_WIDTH).border_color(c.focus))
             .aria_label(self.name.clone())
             .aria_expanded(open)
             .hover(|s| s.bg(c.hover))
@@ -107,6 +103,8 @@ impl RenderOnce for FoldHeading {
                     toggle(&to, window, cx);
                 }
             });
+        let heading =
+            super::focus::tab_stop(heading, &keyboard, super::focus::Ring::Border, window, cx);
         let heading = target(heading, self.name.clone());
         target(heading, element_name(&self.id))
     }

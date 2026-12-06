@@ -117,6 +117,14 @@ pub trait LinkSource: 'static {
 
     /// A new NPC from the campaign's tables, or why none was made.
     fn roll_npc(&self) -> Result<Generated, String>;
+
+    /// One part of `npc` rolled again from the campaign's tables, the others kept; or why not
+    /// (the part stays).
+    fn reroll_npc_part(
+        &self,
+        npc: &mut Generated,
+        part: splat_content_ui::npc_generator::Part,
+    ) -> Result<(), String>;
 }
 
 /// The rows a search shows: its best. More belong in Lookup; the list says how many it found.

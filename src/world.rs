@@ -1508,6 +1508,8 @@ pub struct MadeNote {
     pub name: String,
     /// Its path from the campaign's root.
     pub relative: String,
+    /// The words it wrote.
+    pub text: String,
     print: batch::Print,
 }
 
@@ -1568,7 +1570,7 @@ pub fn planned_entry(campaign: &Campaign, name: &str, kind: &WorldType) -> Resul
     Ok(relative)
 }
 
-/// The new entry's identity and its path in the campaign.
+/// The new entry's identity, its path in the campaign and the bytes written.
 fn create_at(
     campaign: &Campaign,
     name: &str,
@@ -1611,6 +1613,7 @@ fn create_at(
         name: name.to_owned(),
         relative,
         print: batch::Print::of(text.as_bytes()),
+        text,
     })
 }
 
@@ -1652,11 +1655,104 @@ pub fn make_entry(
 }
 
 /// What a note keeps to point at an entry: its key, or a link Obsidian can follow too.
-fn stored_link(entry: &Entry) -> String {
-    entry
-        .key
-        .clone()
-        .unwrap_or_else(|| format!("[[{}|{}]]", entry.path.trim_end_matches(".md"), entry.name))
+fn stored_link(entry: &Entry) -> Value {
+    Value::String(
+        entry.key.clone().unwrap_or_else(|| {
+            format!("[[{}|{}]]", entry.path.trim_end_matches(".md"), entry.name)
+        }),
+    )
+}
+
+/// The link a field keeps for a note made at `relative` named `name`, before the index reads
+/// it: its bare name while that is its file's name and no other note has it, else its file, as
+/// the index's own link to a note says it (`ContentIndex::link_to`). A file whose path a link
+/// cannot hold (`#`, `|`, `[`, `]`, `^`) is refused, before anything is made.
+fn new_note_link(index: &ContentIndex, name: &str, relative: &str) -> Result<String, String> {
+    let name = name.trim();
+    let stem = sessions::file_safe(name);
+    let taken =
+        index.has_file_named(&stem) || !matches!(index.resolve_link(name, None), Go::Missing(_));
+    if stem == name && !taken && !name.contains(['#', '|', '[', ']', '^']) {
+        return Ok(format!("[[{name}]]"));
+    }
+    let path = relative.trim_end_matches(".md");
+    if path.contains(['#', '|', '[', ']', '^']) {
+        return Err(format!(
+            "A link cannot name {relative}, because its path has #, |, [, ] or ^. Nothing was made."
+        ));
+    }
+    let shown: String = name
+        .chars()
+        .filter(|c| !matches!(c, '|' | '[' | ']'))
+        .collect();
+    Ok(format!("[[{path}|{shown}]]"))
+}
+
+/// A note a create row makes (`Create location “words”`, `Create faction “words”`): nothing is
+/// on disk until `make`, which the act that sets the field calls, so an edit form that is
+/// discarded makes no file.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct NewNote {
+    pub name: String,
+    pub kind: WorldType,
+}
+
+impl NewNote {
+    /// Make the note: the link its field keeps (`new_note_link`), worked out before the file is
+    /// made, and the file made, for Undo.
+    pub(crate) fn make(
+        &self,
+        campaign: &Campaign,
+        index: &ContentIndex,
+    ) -> Result<(Value, Created), String> {
+        let relative = planned_entry(campaign, &self.name, &self.kind)?;
+        let link = new_note_link(index, &self.name, &relative)?;
+        let made = create_at(campaign, &self.name, &self.kind, "")?;
+        let (path, text) = (made.relative, made.text);
+        if path != relative {
+            return Err(format!(
+                "{path} was made in place of {relative}, so the value was not set."
+            ));
+        }
+        Ok((Value::String(link), Created { path, text }))
+    }
+}
+
+/// A note file that an act made, with the bytes it wrote: the act's Undo removes it while it
+/// still holds them.
+#[derive(Clone, Debug)]
+pub(crate) struct Created {
+    path: String,
+    text: String,
+}
+
+impl Created {
+    /// The file, from the campaign's folder.
+    pub(crate) fn path(&self) -> &str {
+        &self.path
+    }
+
+    /// Why Undo cannot remove the file now, or none.
+    fn changed(&self, campaign: &Campaign) -> Option<String> {
+        match file_fault::read_note(&campaign.path, &self.path) {
+            Ok(text) if text == self.text => None,
+            Ok(_) => Some(format!(
+                "{} changed since it was made, so nothing was undone.",
+                self.path
+            )),
+            Err(error) => Some(error),
+        }
+    }
+
+    fn remove(&self, campaign: &Campaign) -> Result<(), String> {
+        let path = campaign.path.join(&self.path);
+        match batch::remove_seen(&path, &batch::Print::of(self.text.as_bytes())) {
+            batch::Written::Done(_) | batch::Written::Unsynced(..) => Ok(()),
+            refused => Err(refused
+                .words(&path)
+                .unwrap_or_else(|| format!("Splat could not remove {}.", self.path))),
+        }
+    }
 }
 
 /// Change one field of a world entry's `splat_world`, keeping the rest of the note.
@@ -1887,11 +1983,11 @@ pub fn make_npc_note(
     Ok(id)
 }
 
+/// An open value picker: its value's key, and whether its search is still to open (once).
+/// The search's words are the kit picker's own (`kit::Picker`).
 #[derive(Default)]
 struct Picker {
     key: &'static str,
-    search: String,
-    new_location: String,
     focus: bool,
 }
 
@@ -1906,6 +2002,8 @@ pub struct Change {
     undo: crate::note_draft::WriteUndo,
     word: String,
     kind: ChangeKind,
+    /// The notes the act made for its value (a create row): its Undo removes them too.
+    created: Vec<Created>,
 }
 
 /// What a change touched, which decides its Undo words and the row that shows it.
@@ -1921,6 +2019,8 @@ pub(crate) enum ChangeKind {
     Edit,
     /// One line that `Add to Log` added, in the DM's words.
     Log,
+    /// The marker `Add to roll tables` wrote above a table.
+    RollTable,
 }
 
 impl ChangeKind {
@@ -1949,6 +2049,7 @@ impl ChangeKind {
             Self::Identity(_) => UndoStep::of(Verb::Separate, file),
             Self::Edit => UndoStep::of(Verb::Change, note),
             Self::Log => UndoStep::of(Verb::Add, "Log line"),
+            Self::RollTable => UndoStep::of(Verb::Add, "roll table"),
         }
     }
 }
@@ -1977,7 +2078,22 @@ impl Change {
         if campaign.id != self.campaign {
             return Err("This change belongs to another campaign. Nothing was changed.".into());
         }
-        texts.undo_write(campaign, &self.path, &self.undo)
+        // A note the act made goes with it, only while it holds what Splat wrote: checked
+        // before the value is put back, so a refusal changes nothing.
+        if let Some(reason) = self.created.iter().find_map(|made| made.changed(campaign)) {
+            return Err(reason);
+        }
+        texts.undo_write(campaign, &self.path, &self.undo)?;
+        for made in &self.created {
+            made.remove(campaign)?;
+        }
+        Ok(())
+    }
+
+    /// The change, with the notes its act made for its value (`NewNote::make`).
+    pub(crate) fn with_created(mut self, created: Vec<Created>) -> Self {
+        self.created = created;
+        self
     }
 
     /// The file the change replaced, exactly.
@@ -3068,6 +3184,8 @@ enum Slot {
     /// A recovery of a world entry's text (`recovery`): one per kind, campaign and note, so
     /// each note keeps its own Undo.
     Recovery(Recovery, Uuid, Uuid),
+    /// A change with its own Undo per campaign and note (`ReaderResult::NoteChange`).
+    NoteChange(Uuid, Uuid),
 }
 
 /// What a recovery of a world entry's text did (`Slot::Recovery`).
@@ -3111,6 +3229,9 @@ enum ReaderResult {
     TextDiscarded(texts::Discarded),
     /// `Overwrite with my draft` of a world entry's text (its campaign and note), with its Undo.
     TextOverwritten(Uuid, Uuid, Change),
+    /// A change of one note (its campaign and note) whose Undo is that note's own: a change of
+    /// another note, or another note opening, leaves it (`Add to roll tables`).
+    NoteChange(Uuid, Uuid, Change),
 }
 
 impl design::results::Kept for ReaderResult {
@@ -3135,6 +3256,7 @@ impl design::results::Kept for ReaderResult {
                 recovery(Recovery::Discard, discarded.campaign(), discarded.id())
             }
             Self::TextOverwritten(campaign, id, _) => recovery(Recovery::Overwrite, *campaign, *id),
+            Self::NoteChange(campaign, id, _) => Slot::NoteChange(*campaign, *id),
         }
     }
 }
@@ -3496,6 +3618,25 @@ impl Reader {
         key: &str,
         value: Value,
     ) -> Option<Go> {
+        self.change_making(campaign, item, index, key, value, None)
+    }
+
+    /// `change`, after a create row made the note `made` for the value: its Undo removes that
+    /// note too, and a change that fails names it, since it stays.
+    fn change_making(
+        &mut self,
+        campaign: &Campaign,
+        item: &Item,
+        index: &ContentIndex,
+        key: &str,
+        value: Value,
+        made: Option<Created>,
+    ) -> Option<Go> {
+        // What stays when the change is not made: the note made for it, by its file.
+        let kept = |error: String| match &made {
+            Some(made) => format!("{error} {} was made and stays.", made.path()),
+            None => error,
+        };
         // A picker can outlive an outside edit. Re-read before deriving a replacement or Log.
         let fresh = if key == "part_of" {
             // The last value says whether the file itself could not be read.
@@ -3521,7 +3662,7 @@ impl Reader {
                 Ok(fresh) => Some(fresh),
                 Err((error, unread, unread_file)) => {
                     self.picker = None;
-                    self.error = Some(error);
+                    self.error = Some(kept(error));
                     self.group_error = true;
                     self.group_error_unread_file = unread_file;
                     // The file on disk has an unread list now. Show that state at once, and
@@ -3616,10 +3757,16 @@ impl Reader {
             Ok(None) => {
                 self.picker = None;
                 self.place_choices_open = None;
+                if made.is_some() {
+                    self.error = Some(kept(format!(
+                        "{} already held that value.",
+                        item.entry.path
+                    )));
+                }
                 return None;
             }
-            Ok(Some(change)) => Ok(change),
-            Err(error) => Err(error),
+            Ok(Some(change)) => Ok(change.with_created(made.into_iter().collect())),
+            Err(error) => Err(kept(error)),
         };
         let go = self.written(result, item.entry.id);
         if go.is_some() {
@@ -3657,6 +3804,59 @@ impl Reader {
             self.held.log_fields.remove(&(campaign.id, item.entry.id));
         }
         go
+    }
+
+    /// `Add to roll tables`: the marker the table reads as, written on the line above it, so
+    /// loot, journeys and the generator can roll it by its key. The key is made unique among
+    /// the campaign's tables. It reads the file now and writes only when the file still holds
+    /// what it read (`roll_table::mark_table` finds the table there by its first column).
+    fn table_marked(
+        &mut self,
+        campaign: &Campaign,
+        item: &Item,
+        index: &ContentIndex,
+        table: crate::roll_table::MarkTable,
+    ) -> Option<Go> {
+        let mut choice = table;
+        let sources = index.loot_sources();
+        let taken = |key: &str| sources.tables.iter().any(|table| table.key == key);
+        if taken(&choice.marker.key) {
+            let stem = std::mem::take(&mut choice.marker.key);
+            choice.marker.key = (2..)
+                .map(|n| format!("{stem}_{n}"))
+                .find(|key| !taken(key))
+                .unwrap_or(stem);
+        }
+        let result = (|| {
+            let written = self.held.texts.write(
+                campaign,
+                &item.entry.path,
+                Some(item.entry.id),
+                |before| {
+                    // The choice's bytes are in the words the text editor showed: the file
+                    // without its head.
+                    let (head, words) = texts::split_world(before, &item.entry.name)
+                        .ok_or_else(|| crate::roll_table::MARK_STALE.to_owned())?;
+                    Ok(format!(
+                        "{head}{}",
+                        crate::roll_table::mark_table(words, &choice)?
+                    ))
+                },
+            )?;
+            written.change(
+                campaign.id,
+                &item.entry.path,
+                format!("Added a roll table with the key {}.", choice.marker.key),
+                ChangeKind::RollTable,
+            )
+        })();
+        // Its Undo is this note's own (`NoteChange`): a change of another note leaves it.
+        let change = result.map_err(|error| self.error = Some(error)).ok()?;
+        self.error = None;
+        self.held
+            .results
+            .record(ReaderResult::NoteChange(campaign.id, item.entry.id, change));
+        Some(Go::Reload(item.entry.id))
     }
 
     /// A change to one World note, written or not: its result and Undo, or its error, in the
@@ -3813,7 +4013,8 @@ impl Reader {
                 // Drawn below, one per note.
                 ReaderResult::TextDiscarded(_)
                 | ReaderResult::TextReloaded(..)
-                | ReaderResult::TextOverwritten(..) => false,
+                | ReaderResult::TextOverwritten(..)
+                | ReaderResult::NoteChange(..) => false,
                 // Its own entry's open form, while the draft still holds what Undo restores.
                 ReaderResult::Reloaded(at) => {
                     *at == id
@@ -3860,7 +4061,8 @@ impl Reader {
                     ),
                     ReaderResult::TextDiscarded(_)
                     | ReaderResult::TextReloaded(..)
-                    | ReaderResult::TextOverwritten(..) => unreachable!("drawn below, per note"),
+                    | ReaderResult::TextOverwritten(..)
+                    | ReaderResult::NoteChange(..) => unreachable!("drawn below, per note"),
                 }
             }));
         }
@@ -3872,7 +4074,8 @@ impl Reader {
                 ReaderResult::TextReloaded(owner, at) => {
                     *owner == campaign.id && *at == id && self.held.texts.reloaded(*owner, *at)
                 }
-                ReaderResult::TextOverwritten(owner, at, _) => *owner == campaign.id && *at == id,
+                ReaderResult::TextOverwritten(owner, at, _)
+                | ReaderResult::NoteChange(owner, at, _) => *owner == campaign.id && *at == id,
                 _ => false,
             };
             if !shows {
@@ -3888,10 +4091,11 @@ impl Reader {
                     )),
                     UndoStep::of(Verb::Reload, &item.entry.name).pressed_as(FooterAct::Undo),
                 ),
-                ReaderResult::TextOverwritten(_, _, change) => Said::new(said(&change.word))
+                ReaderResult::TextOverwritten(_, _, change)
+                | ReaderResult::NoteChange(_, _, change) => Said::new(said(&change.word))
                     .undo(change.undo_step(&item.entry.name).pressed_as(FooterAct::Undo))
                     .into(),
-                _ => unreachable!("a text recovery"),
+                _ => unreachable!("a text recovery or a change of one note"),
             }));
         }
         // The form closed because the note already held every change. Nothing to undo.
@@ -3931,7 +4135,8 @@ impl Reader {
             ReaderResult::Discarded(..)
             | ReaderResult::Reloaded(_)
             | ReaderResult::TextReloaded(..) => Ok(()),
-            ReaderResult::TextOverwritten(_, _, change) => change.undo(&texts, campaign),
+            ReaderResult::TextOverwritten(_, _, change)
+            | ReaderResult::NoteChange(_, _, change) => change.undo(&texts, campaign),
             // Consumed only when it can be made: the words never drop.
             ReaderResult::TextDiscarded(discarded) => texts.can_restore(discarded),
         }) {
