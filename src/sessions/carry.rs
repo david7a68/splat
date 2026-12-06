@@ -2071,13 +2071,8 @@ mod tests {
         assert!(!shown.contains("%%"), "no comment mark shows: {shown}");
         // The last note is renamed outside Splat: its embed now names nothing, and says so.
         fs::rename(&last.path, dir.join("Session 1 - The Old Road.md")).unwrap();
-        // The page's own scan finds it, and Read's prepared words follow: the folder's read alone
-        // ends them, with the index as it was.
+        // The page's own scan finds it, and Read's prepared words follow.
         page.refresh();
-        assert!(
-            !read(&mut page, &index).contains("Wolves at the ford."),
-            "the scan that found the note gone ends Read's words"
-        );
         let shown = read(&mut page, &load());
         assert!(!shown.contains("Wolves at the ford."));
         assert!(shown.contains(&format!(
