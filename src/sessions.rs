@@ -1822,7 +1822,10 @@ pub fn rename_links(body: &mut String, old: &str, new: &str) -> bool {
         let (target, anchor) = name
             .split_once('#')
             .map_or((name, ""), |(target, _)| (target, &name[target.len()..]));
+        // A Timeline event's link names no note (`LinkText::event`): it keeps its name.
+        let event = splat::content::links::LinkText::of(name).event().is_some();
         if !excluded.iter().any(|range| range.contains(&offset))
+            && !event
             && target.trim().eq_ignore_ascii_case(old)
             && (tail.starts_with('|') || tail.starts_with("]]"))
         {
@@ -3787,6 +3790,13 @@ mod tests {
             "- [[Cinder Pack]]\n- [[Cinder Pack|the pack]]\nAsh Pack is not a link.\n- [[Ash Packs]]\n"
         );
         assert!(!rename_links(&mut body, "Ash Pack", "Other"));
+        // A Timeline event's link is no link to a thing named Timeline.
+        let mut body = "- [[Timeline]]\n- [[Timeline#^t-1|Storm]]\n".to_owned();
+        assert!(rename_links(&mut body, "Timeline", "Calendar"));
+        assert_eq!(
+            body, "- [[Calendar]]\n- [[Timeline#^t-1|Storm]]\n",
+            "an event's link keeps its name"
+        );
     }
 
     #[test]

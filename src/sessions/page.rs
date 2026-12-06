@@ -1200,7 +1200,9 @@ fn updated_event_links(body: &str, book: &Book) -> (String, usize) {
                 .is_some_and(|old| old.iter().any(|old| old == label))
             && label != timeline::reference_label(event, days[at])
         {
-            out.push_str(&timeline::reference(event, days[at]));
+            // A link in a table keeps its `\|` (`links::Inside`).
+            let bar = splat::content::links::Inside::of(&body[start + 2..end - 2]).bar();
+            out.push_str(&timeline::reference(event, days[at]).replacen('|', bar, 1));
             count += 1;
         } else {
             out.push_str(&body[start..end]);

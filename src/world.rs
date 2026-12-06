@@ -426,9 +426,9 @@ pub fn each_link(text: &str) -> Vec<(std::ops::Range<usize>, bool, String, Optio
             break;
         };
         let embed = text[..start].ends_with('!');
-        let mut parts = text[inner..end].splitn(2, '|');
-        let target = parts.next().unwrap_or("").trim_end_matches('\\').trim();
-        let words = parts.next().map(|words| words.trim().to_owned());
+        let inside = splat::content::links::Inside::of(&text[inner..end]);
+        let target = inside.target.trim();
+        let words = inside.label.map(|words| words.trim().to_owned());
         if !target.is_empty() && !target.contains('\n') {
             let at = if embed { start - 1 } else { start };
             found.push((at..end + 2, embed, target.to_owned(), words));
@@ -443,6 +443,13 @@ pub fn links_in(body: &str) -> Vec<String> {
     let mut links = Vec::new();
     outside_code(body, |part, _| {
         for (_, _, target, _) in each_link(part) {
+            // A Timeline event's link names no note (`LinkText::event`).
+            if splat::content::links::LinkText::of(&target)
+                .event()
+                .is_some()
+            {
+                continue;
+            }
             let name = target.split('#').next().unwrap_or("").trim().to_lowercase();
             if !name.is_empty() {
                 links.push(name);
@@ -513,13 +520,20 @@ pub fn rename_links_with(
                 .map_or((target.as_str(), String::new()), |(name, heading)| {
                     (name, format!("#{heading}"))
                 });
-            match new_name(name) {
-                // An embed stays one: its `!` is in the link's range.
+            // A Timeline event's link names no note (`LinkText::event`): it keeps its name.
+            let event = splat::content::links::LinkText::of(&target)
+                .event()
+                .is_some();
+            match (!event).then(|| new_name(name)).flatten() {
+                // An embed stays one: its `!` is in the link's range. A table's `\|` stays.
                 Some(new) => {
+                    let written = part[range.clone()].trim_start_matches('!');
+                    let bar =
+                        splat::content::links::Inside::of(&written[2..written.len() - 2]).bar();
                     output.push_str(&format!(
                         "{}[[{new}{heading}{}]]",
                         if embed { "!" } else { "" },
-                        words.map_or(String::new(), |words| format!("|{words}"))
+                        words.map_or(String::new(), |words| format!("{bar}{words}"))
                     ));
                     count += 1;
                 }
@@ -1508,16 +1522,30 @@ pub fn create_made(
     create_at(campaign, name, kind, details)
 }
 
+/// Why a made note's file is not as Splat made it, in the DM's words.
+fn made_changed(made: &MadeNote) -> String {
+    format!(
+        "“{}” changed or moved since Splat made it, so it stays.",
+        made.name
+    )
+}
+
+/// Whether the made note's file still holds the bytes Splat wrote: the check before its Undo
+/// acts. It reads and changes nothing else.
+pub fn made_unchanged(campaign_root: &Path, made: &MadeNote) -> Result<(), String> {
+    match file_fault::read_note(campaign_root, &made.relative) {
+        Ok(text) if batch::Print::of(text.as_bytes()) == made.print => Ok(()),
+        _ => Err(made_changed(made)),
+    }
+}
+
 /// Undo of a made note: the file goes only while it holds the bytes Splat wrote; else it stays,
 /// and the reason says why.
 pub fn unmake(campaign_root: &Path, made: &MadeNote) -> Result<(), String> {
     let path = note_path(campaign_root, &made.relative)?;
     match batch::remove_seen(&path, &made.print) {
         batch::Written::Done(_) | batch::Written::Unsynced(..) => Ok(()),
-        batch::Written::Refused(batch::Refusal::Changed) => Err(format!(
-            "“{}” changed or moved since Splat made it, so it stays.",
-            made.name
-        )),
+        batch::Written::Refused(batch::Refusal::Changed) => Err(made_changed(made)),
         other => Err(other
             .words(&path)
             .unwrap_or_else(|| format!("“{}” could not be removed.", made.name))),
@@ -4878,6 +4906,14 @@ mod tests {
             text.replacen("[[Cinder Wolf]]", "[[Ash Wolf]]", 1)
                 .replace("[[Cinder Wolf#Bite|fang]]", "[[Ash Wolf#Bite|fang]]")
                 .replace("![[cinder wolf#^den]]", "![[Ash Wolf#^den]]")
+        );
+        // A note named Timeline: its own links follow it; an event's link keeps its name.
+        let text = "[[Timeline]] [[Timeline#Days]] [[Timeline#^t-1|Storm]]\n";
+        let (after, count) = rename_note_links(text, "Timeline", "Calendar");
+        assert_eq!(count, 2);
+        assert_eq!(
+            after, "[[Calendar]] [[Calendar#Days]] [[Timeline#^t-1|Storm]]\n",
+            "an event's link is not a link to the note named Timeline"
         );
     }
 

@@ -1679,9 +1679,7 @@ impl ContentIndex {
         use splat::content::links::{Leads, LinkText, leads};
         let target = target.split('|').next().unwrap_or(target);
         let link = LinkText::of(target);
-        if link.name.eq_ignore_ascii_case("timeline")
-            && let Some(id) = link.heading.and_then(|h| h.strip_prefix('^'))
-        {
+        if let Some(id) = link.event() {
             return Go::Timeline(id.into());
         }
         // A block id (`^id`) is kept: the Reader lands on its block as on a heading.
@@ -5788,8 +5786,8 @@ mod tests {
                 Go::Item(found, Some(words)) => {
                     assert_eq!(found, verori, "{link}");
                     assert_eq!(
-                        LinkHeading::of(&words),
-                        LinkHeading::of(heading),
+                        LinkHeading::of_link(&words),
+                        LinkHeading::heading(heading),
                         "{link} reads back to the heading {heading:?}"
                     );
                 }
@@ -5797,6 +5795,26 @@ mod tests {
             }
         }
         assert!(checked >= 7, "the headings were found as items: {checked}");
+        // Links already in the DM's notes, as Obsidian writes them for these headings, jump to
+        // them: the marks a link cannot hold are blanks there too.
+        for (written, heading) in [
+            ("Verori#Room 3", "Room #3"),
+            ("Verori#Fire Ice", "Fire | Ice"),
+            ("Verori#Secret door", "[Secret] door"),
+            ("verori#room 3", "Room #3"),
+        ] {
+            match index.resolve_link(written, None) {
+                Go::Item(found, Some(words)) => {
+                    assert_eq!(found, verori, "{written}");
+                    assert_eq!(
+                        LinkHeading::of_link(&words),
+                        LinkHeading::heading(heading),
+                        "[[{written}]] jumps to {heading:?}"
+                    );
+                }
+                _ => panic!("[[{written}]] does not lead to Verori"),
+            }
+        }
         let twin = index.position(world::note_id("A/Twin.md")).unwrap();
         assert_eq!(index.link_to(twin), "[[A/Twin|Twin]]");
         // Every result's link leads back to it, a book's too.
@@ -5808,7 +5826,8 @@ mod tests {
                 let target = link.trim_start_matches("[[").trim_end_matches("]]");
                 let target = target.split('|').next().unwrap_or(target);
                 let (want, heading) = index.target_of(position);
-                let key = |heading: Option<String>| heading.map(|words| LinkHeading::of(&words));
+                let key =
+                    |heading: Option<String>| heading.map(|words| LinkHeading::of_link(&words));
                 match index.resolve_link(target, None) {
                     Go::Item(at, found) => {
                         assert_eq!((at, key(found)), (want, key(heading)), "{link}");
