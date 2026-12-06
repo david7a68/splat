@@ -701,6 +701,45 @@ impl Shell {
         self.settle();
     }
 
+    /// Files from another program dropped at `at` (`ExternalPaths`), as the platform sends a
+    /// drop: they enter the window, move over it (`hold_files`), and land. Then settle.
+    pub(crate) fn drop_files(&mut self, at: Point<Pixels>, paths: &[&str]) {
+        self.hold_files(at, paths);
+        self.file_drop(gpui::FileDropEvent::Submit { position: at });
+    }
+
+    /// Files from another program held at `at`: they enter the window and move over it. Then
+    /// settle.
+    pub(crate) fn hold_files(&mut self, at: Point<Pixels>, paths: &[&str]) {
+        let paths = gpui::ExternalPaths(paths.iter().map(std::path::PathBuf::from).collect());
+        self.file_drop(gpui::FileDropEvent::Entered {
+            position: at,
+            paths,
+        });
+        self.file_drop(gpui::FileDropEvent::Pending { position: at });
+    }
+
+    /// The held files are released at `at`, with no move there first (a drop from another
+    /// program ends so). Then settle.
+    pub(crate) fn release_files(&mut self, at: Point<Pixels>) {
+        self.file_drop(gpui::FileDropEvent::Submit { position: at });
+    }
+
+    /// The held files leave the window with no drop. Then settle.
+    pub(crate) fn files_leave(&mut self) {
+        self.file_drop(gpui::FileDropEvent::Exited);
+    }
+
+    fn file_drop(&mut self, event: gpui::FileDropEvent) {
+        self.cx
+            .update_window(self.window, |_, window, cx| {
+                window.dispatch_event(PlatformInput::FileDrop(event), cx);
+            })
+            .expect("the window");
+        self.cx.run_until_parked();
+        self.settle();
+    }
+
     /// Press at `from`, move to `to` in a few steps with the button held, and let go (a splitter's
     /// drag), then settle.
     pub(crate) fn drag(&mut self, from: Point<Pixels>, to: Point<Pixels>) {

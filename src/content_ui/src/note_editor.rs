@@ -304,6 +304,15 @@ pub enum BlockKind {
     Managed,
 }
 
+/// Where words from outside the text go (`NoteModel::insert_place`): `range` is replaced, and
+/// `before` and `then` go around the words (a line break before the next heading).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InsertPlace {
+    pub range: Range<usize>,
+    pub before: &'static str,
+    pub then: &'static str,
+}
+
 /// What a link would be part of where it is written (`NoteModel::link_context`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LinkContext {
@@ -1269,6 +1278,61 @@ impl NoteModel {
                 && inside < range.end
         });
         (!in_code).then_some(context)
+    }
+
+    /// Where words the DM adds from outside the text (a link, an image) go: over the selection,
+    /// else at the end of what this view shows (`window`: the whole note, or a section tile's
+    /// part), never in another part of the note. The one place for the link insertion, the
+    /// paste and the drop.
+    pub fn insert_place(&self) -> InsertPlace {
+        if let Some(selection) = self.selection() {
+            return InsertPlace {
+                range: selection.range(),
+                before: "",
+                then: "",
+            };
+        }
+        let at = self.window().end().0;
+        // A part with no line is the place before the next heading: the words go on a line of
+        // their own there.
+        let (before, then) = match self.gap() {
+            Some(gap) if gap.0 == at => (
+                if at > 0 && !self.source[..at].ends_with('\n') {
+                    "\n"
+                } else {
+                    ""
+                },
+                if at < self.source.len() { "\n" } else { "" },
+            ),
+            _ => ("", ""),
+        };
+        InsertPlace {
+            range: at..at,
+            before,
+            then,
+        }
+    }
+
+    /// What parts two things written one after the other at byte `at` (the embeds of one
+    /// drop): a space in a table or a list item, whose line a break would end; else a line
+    /// break that repeats the line's quote marks (`> `), so a quote or a callout keeps the next
+    /// one. O(the line), for an act.
+    pub fn joiner(&self, at: usize) -> String {
+        let at = floor_boundary(&self.source, at.min(self.source.len()));
+        let segment = &self.segments[owner(&self.segments, at)];
+        if matches!(segment.kind, BlockKind::Table | BlockKind::Item) {
+            return " ".to_owned();
+        }
+        let line = self.source[..at].rfind('\n').map_or(0, |found| found + 1);
+        let marks: String = self.source[line..]
+            .chars()
+            .take_while(|c| matches!(c, '>' | ' ' | '\t'))
+            .collect();
+        if marks.contains('>') {
+            format!("\n{marks}")
+        } else {
+            "\n".to_owned()
+        }
     }
 
     /// The `[[link]]` whose bytes `range` reaches into, when there is one: a link is edited as

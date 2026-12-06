@@ -2,6 +2,8 @@
 //! made from them. Obsidian stays a plain note's editor; an entry also has Edit here. A plain
 //! note becomes a Lookup item, not an entry, so nothing depends on it.
 //! See `docs/design/world-and-house-rules.md`.
+#[path = "world/attach.rs"]
+pub mod attach;
 #[path = "world/checks.rs"]
 pub mod checks;
 #[path = "world/edit.rs"]
@@ -101,6 +103,9 @@ pub struct Images {
     /// Each image under every lower-case tail of its path that starts at a folder edge
     /// (`maps/cellar/map.png`, `cellar/map.png`, `map.png`): a short link's matches.
     tails: HashMap<String, Vec<PathBuf>>,
+    /// The lower-case names of the images in the vault's attachment folder when it is outside the
+    /// campaign (`attach::vault_attachments`): an embed of one says why it does not show.
+    outside: std::collections::HashSet<String>,
 }
 
 /// What an embed such as `![[Cellar/map.png]]` shows.
@@ -110,6 +115,9 @@ pub enum ImageFound<'a> {
     /// More than one image matches the embed: the file name and how many have it. Splat shows
     /// none of them, as no one image is the one the DM meant.
     Several(String, usize),
+    /// No image of the campaign matches, but the vault's attachment folder outside the campaign
+    /// holds one of the name (`Images::outside`): Splat shows only the campaign's images.
+    Outside(String),
     Missing,
 }
 
@@ -137,13 +145,44 @@ impl Images {
             return ImageFound::Found(file);
         }
         match self.tails.get(&wanted.to_lowercase()).map(Vec::as_slice) {
-            None | Some([]) => ImageFound::Missing,
+            None | Some([]) => {
+                let name = wanted.rsplit('/').next().unwrap_or(&wanted);
+                if self.outside.contains(&name.to_lowercase()) {
+                    ImageFound::Outside(name.to_owned())
+                } else {
+                    ImageFound::Missing
+                }
+            }
             Some([file]) => ImageFound::Found(file),
             Some(many) => {
                 let name = wanted.rsplit('/').next().unwrap_or(&wanted).to_owned();
                 ImageFound::Several(name, many.len())
             }
         }
+    }
+
+    /// The image at `path` under the campaign's folder is gone: the one change `add` undoes.
+    pub fn remove(&mut self, path: &str) {
+        let path = path.replace('\\', "/");
+        let Some(file) = self.exact.remove(&path) else {
+            return;
+        };
+        let lower = path.to_lowercase();
+        let starts = std::iter::once(0).chain(lower.match_indices('/').map(|(at, _)| at + 1));
+        for start in starts {
+            let tail = &lower[start..];
+            if let Some(files) = self.tails.get_mut(tail) {
+                files.retain(|other| *other != file);
+                if files.is_empty() {
+                    self.tails.remove(tail);
+                }
+            }
+        }
+    }
+
+    /// An image file named `name` in the vault's attachment folder outside the campaign.
+    pub fn add_outside(&mut self, name: &str) {
+        self.outside.insert(name.to_lowercase());
     }
 
     #[cfg(test)]
@@ -178,10 +217,55 @@ pub fn image_words(found: &ImageFound, target: &str, name: impl Fn(&str) -> Stri
             },
             name(file)
         ),
+        ImageFound::Outside(file) => format!(
+            "(Image outside the campaign: {}. Move it into the campaign folder to show it here.)",
+            name(file)
+        ),
         ImageFound::Found(_) | ImageFound::Missing => {
             format!("(Image not found: {})", name(target))
         }
     }
+}
+
+/// Whether the scan reads the file or folder at `path`, and what it is: not a hidden name (a
+/// vault's `.obsidian` and `.trash` hold Markdown that is nobody's world), not a symbolic link.
+/// The one rule for which files hold the campaign's notes and images (`walk`, `scan_reaches`).
+fn scanned(path: &Path) -> Option<fs::Metadata> {
+    if hidden(path) {
+        return None;
+    }
+    let meta = fs::symlink_metadata(path).ok()?;
+    (!meta.file_type().is_symlink()).then_some(meta)
+}
+
+/// Whether `path`'s name is hidden (starts with `.`).
+fn hidden(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|name| name.to_string_lossy().starts_with('.'))
+}
+
+/// Whether the scan of the campaign at `root` reads the images of `folder`, now or once it is
+/// made: it is under `root`, and the scan enters each folder from `root` down to it
+/// (`scanned`). A part not made yet is entered once made, as a folder of its own. So a folder
+/// the scan does not reach is never where Splat saves an image (`attach::folder_for`).
+pub fn scan_reaches(root: &Path, folder: &Path) -> bool {
+    let Ok(inside) = folder.strip_prefix(root) else {
+        return false;
+    };
+    let mut at = root.to_path_buf();
+    for part in inside.components() {
+        let std::path::Component::Normal(part) = part else {
+            return false;
+        };
+        at.push(part);
+        if hidden(&at) {
+            return false;
+        }
+        if fs::symlink_metadata(&at).is_ok() && !scanned(&at).is_some_and(|meta| meta.is_dir()) {
+            return false;
+        }
+    }
+    true
 }
 
 fn walk(current: &Path, files: &mut Vec<PathBuf>) {
@@ -191,19 +275,9 @@ fn walk(current: &Path, files: &mut Vec<PathBuf>) {
     let mut paths: Vec<_> = entries.flatten().map(|entry| entry.path()).collect();
     paths.sort();
     for path in paths {
-        // A vault's `.obsidian` and `.trash` hold Markdown that is nobody's world.
-        if path
-            .file_name()
-            .is_some_and(|name| name.to_string_lossy().starts_with('.'))
-        {
-            continue;
-        }
-        let Ok(meta) = fs::symlink_metadata(&path) else {
+        let Some(meta) = scanned(&path) else {
             continue;
         };
-        if meta.file_type().is_symlink() {
-            continue;
-        }
         if meta.is_dir() {
             walk(&path, files);
         } else {
@@ -319,6 +393,21 @@ pub fn scan(root: &Path, sessions_folder: &Path) -> Scan {
     // A session folder can be an absolute path outside the campaign.
     if !sessions_folder.starts_with(root) {
         walk(sessions_folder, &mut files);
+    }
+    // The vault's attachments outside the campaign: their names only, one folder, so an embed
+    // of one says why it does not show.
+    if let Some(folder) = attach::vault_attachments(root)
+        && let Ok(entries) = fs::read_dir(folder)
+    {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let extension = name.rsplit_once('.').map(|(_, tail)| tail).unwrap_or("");
+            if attach::shown_extension(extension).is_some()
+                && entry.file_type().is_ok_and(|kind| kind.is_file())
+            {
+                scan.images.add_outside(&name);
+            }
+        }
     }
     for path in files {
         let extension = path
@@ -5570,6 +5659,23 @@ mod tests {
         );
         assert_eq!(scan.notes[2].body, "best\n");
         assert!(matches!(scan.images.find("map.png"), ImageFound::Found(_)));
+        // A campaign inside a larger vault: an image in the vault's attachment folder (its own
+        // folder here) is named as outside the campaign, and not shown; one of the campaign's
+        // own with another name is found.
+        let vault = root.join("Vault");
+        let campaign = vault.join("Campaign");
+        fs::create_dir_all(vault.join(".obsidian")).unwrap();
+        fs::create_dir_all(&campaign).unwrap();
+        fs::write(vault.join("Pasted.png"), b"x").unwrap();
+        fs::write(vault.join("Notes.txt"), b"x").unwrap();
+        fs::write(campaign.join("Own.png"), b"x").unwrap();
+        let scan = super::scan(&campaign, &campaign.join("Sessions"));
+        assert_eq!(
+            scan.images.find("pasted.png"),
+            ImageFound::Outside("pasted.png".to_owned())
+        );
+        assert_eq!(scan.images.find("Notes.txt"), ImageFound::Missing);
+        assert!(matches!(scan.images.find("own.png"), ImageFound::Found(_)));
     }
 
     #[test]
@@ -5602,9 +5708,10 @@ mod tests {
 
     #[test]
     fn links_become_reader_links_outside_code() {
-        let images = Images::from_paths(&[("Map.png", "/c/Map.png")]);
+        let mut images = Images::from_paths(&[("Map.png", "/c/Map.png")]);
+        images.add_outside("Art.png");
         let body = "See [[Verori]], [[Gate Mechanics#Reliability]] and [[Kaun|the East]].\n\
-                    ![[Map.png]]\n![[Gone.png]]\n`[[code]]`\n```\n[[fence]]\n```\n";
+                    ![[Map.png]]\n![[Gone.png]]\n![[art.png]]\n`[[code]]`\n```\n[[fence]]\n```\n";
         let text = with_links(body, &images);
         // The rewrite records each change it makes: every other byte is the source's.
         let escaped = format!("{body}[[Ash|edge[é]]] and ![[Note#Part]] Ünï\n");
@@ -5619,6 +5726,12 @@ mod tests {
         assert!(text.contains("[the East](<splat-note:Kaun>)"));
         assert!(text.contains("[image](<splat-file:/c/Map.png>)"));
         assert!(text.contains("(Image not found: Gone\\.png)"));
+        assert!(
+            text.contains(
+                "(Image outside the campaign: art\\.png. Move it into the campaign folder to show it here.)"
+            ),
+            "{text}"
+        );
         // An embed's path finds its image as Obsidian does: the written path, then the one
         // image whose path ends with it. Two images with the name are a named state.
         let maps = Images::from_paths(&[
@@ -5700,7 +5813,14 @@ mod tests {
         );
         assert_eq!(
             links_in(body),
-            ["verori", "gate mechanics", "kaun", "map.png", "gone.png"]
+            [
+                "verori",
+                "gate mechanics",
+                "kaun",
+                "map.png",
+                "gone.png",
+                "art.png"
+            ]
         );
         assert_eq!(
             links_in("[[Timeline#^t-1|Storm]] [[Timeline]]"),
