@@ -122,7 +122,9 @@ fn the_rail_switches_pages() {
         crate::touchpad::TouchpadSpeed::Eight
     );
     // From inside a tab's page (the speed, a choice and no row of tabs), Ctrl+Shift+Tab chooses
-    // the tab before of the Settings tabs over it; the speed stays.
+    // the tab before of the Settings tabs over it; the speed stays. A click leaves the keyboard on
+    // the Touchpad tab: Tab takes it into the page.
+    shell.press("tab");
     shell.press("ctrl-shift-tab");
     assert!(
         shell.read(|root| root.app.settings_tab == SettingsTab::Recording),
