@@ -699,6 +699,10 @@ pub enum Origin {
     Book,
     Sheet,
 }
+// The rank is the declared order (`Ord` is derived): a reorder of the variants does not compile.
+const _: () = assert!(
+    (Origin::Own as u8) < (Origin::Book as u8) && (Origin::Book as u8) < (Origin::Sheet as u8)
+);
 
 pub fn entry_origin(entry: Option<&Entry>, private: bool) -> Origin {
     let from_sheet = entry.is_some_and(|entry| {
@@ -4762,7 +4766,6 @@ mod tests {
         assert_eq!(item.origin(), Origin::Own, "the DM's own entry ranks first");
         item.from_sheet = true;
         assert_eq!(item.origin(), Origin::Sheet, "a sheet's copy ranks last");
-        assert!(Origin::Own < Origin::Book && Origin::Book < Origin::Sheet);
     }
 
     fn browsed_lookup() -> Lookup {
