@@ -3083,7 +3083,10 @@ mod tests {
             );
         }
         let shown = embeds("![[Self]]", Some(&[me]));
-        assert!(shown.contains("This note embeds itself"), "{shown}");
+        assert!(
+            shown.contains("This note embeds itself"),
+            "a note that embeds itself: {shown}"
+        );
         // Loop shows Self, which embeds itself; Self shown inside Loop that embeds Loop again
         // is a note already shown around it.
         let shown = embeds("![[Loop]]", Some(&[looped, me]));
