@@ -30,6 +30,7 @@ use std::collections::HashMap;
 
 /// See the module's words. The one way to make one is [`WordIndex::new`]: an empty index is
 /// the index of no documents (`Default`), with the same parts as any other.
+#[derive(Clone)]
 pub struct WordIndex {
     /// How many documents the index was made for.
     len: usize,
@@ -116,6 +117,29 @@ impl WordIndex {
             suffixes: Blocks::of(suffixes),
             marks,
         }
+    }
+
+    /// Each word that a document has, with its documents, and each mark with its documents, in
+    /// order: what the index finds, apart from how it keeps it. Two indexes of the same
+    /// documents give the same, however each was made (`new`, or `apply` after a change).
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn postings(&self) -> (Vec<(&str, &[u32])>, Vec<(char, &[u32])>) {
+        let mut words: Vec<(&str, &[u32])> = self
+            .words
+            .iter()
+            .zip(&self.docs)
+            .filter(|(_, docs)| !docs.is_empty())
+            .map(|(word, docs)| (&**word, docs.as_slice()))
+            .collect();
+        words.sort_unstable();
+        let mut marks: Vec<(char, &[u32])> = self
+            .marks
+            .iter()
+            .filter(|(_, docs)| !docs.is_empty())
+            .map(|(mark, docs)| (*mark, docs.as_slice()))
+            .collect();
+        marks.sort_unstable();
+        (words, marks)
     }
 
     /// Document `doc`'s texts change from those `old` gives to those `new` gives (each calls its
