@@ -978,7 +978,7 @@ pub fn read(root: &Path) -> Read {
     };
     let mut paths: Vec<PathBuf> = listing
         .filter_map(|item| item.ok().map(|item| item.path()))
-        .filter(|path| path.extension().is_some_and(|ext| ext == "md") && path.is_file())
+        .filter(|path| splat::content::is_note_file(path) && path.is_file())
         .collect();
     paths.sort();
     for path in paths {
