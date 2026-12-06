@@ -874,10 +874,11 @@ impl Book {
         self.end_removal_if_its_session_changed();
         self.end_adds_that_changed();
         self.end_placed_that_moved();
-        let days = self.shape();
-        crate::walks::walked(self.events.len());
-        for at in 0..self.events.len() {
-            self.follow_link_title(at, days.days()[at]);
+        // The days here, not from the shape: a batch of adds makes its shape once, at its
+        // next read, not at each add.
+        let days = day_numbers(&self.events);
+        for (at, day) in days.into_iter().enumerate() {
+            self.follow_link_title(at, day);
         }
     }
 
