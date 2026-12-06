@@ -57,6 +57,7 @@ src/sessions.rs ban-allow 1
 src/sessions/page.rs ban-allow 1
 src/sessions/plan.rs ban-allow 1
 src/test_support.rs ban-allow 1
+src/timeline.rs ban-allow 1
 src/timeline/page.rs ban-allow 1
 src/trackers.rs ban-allow 2
 src/ui_state.rs ban-allow 2
