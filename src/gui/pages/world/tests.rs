@@ -455,6 +455,58 @@ fn list_tools(mut shell: Shell, size: &str) {
         row_shown(&mut shell, "Old Mill"),
         "the chip's press ends it"
     );
+    // The same with keys only (#1167): Tab from the search reaches the filter button and Enter
+    // opens its menu, whose first fact takes the keyboard. Enter opens Type, Down reaches its first
+    // value and Space chooses it; Escape closes the fact, then the menu, and the keyboard is back on
+    // the button: Enter opens the menu again.
+    let menu = crate::gui::kit::FilterBar::menu_id(&"world-filter".into());
+    let menu_open = |shell: &mut Shell| {
+        shell.update(|_, window, cx| crate::gui::kit::menu::is_open(&menu, window, cx))
+    };
+    let types = |shell: &mut Shell| {
+        shell.read(|root| {
+            root.app
+                .world_page
+                .filter()
+                .chosen
+                .get(&splat::content::creature_filter::Facet::WorldType)
+                .map_or(0, std::collections::BTreeSet::len)
+        })
+    };
+    shell.click("Search the world");
+    shell.press("tab");
+    shell.press("enter");
+    assert!(menu_open(&mut shell), "Tab and Enter open the filter menu");
+    shell.press("enter");
+    shell.press("down");
+    shell.press("space");
+    assert_eq!(types(&mut shell), 1, "Enter, Down and Space choose a type");
+    shell.press("escape");
+    assert!(menu_open(&mut shell), "Escape closes the open fact first");
+    // The value with the keyboard went with its fact: the keyboard is on the fact's heading, so
+    // Enter opens Type again, and Down and Space take the type back.
+    shell.press("enter");
+    shell.press("down");
+    shell.press("space");
+    assert_eq!(
+        types(&mut shell),
+        0,
+        "after Escape the keyboard is on Type: Enter opens it again"
+    );
+    shell.press("escape");
+    assert!(menu_open(&mut shell), "Escape closes the open fact first");
+    shell.press("escape");
+    assert!(!menu_open(&mut shell), "then the menu");
+    shell.press("enter");
+    assert!(
+        menu_open(&mut shell),
+        "the keyboard went back to the filter button: Enter opens the menu again"
+    );
+    shell.press("escape");
+    shell.update(|root, _, cx| {
+        root.app.world_page.set_filter(Default::default());
+        cx.notify();
+    });
     // A search: each row's second line holds the words around the match in its text, read for
     // the rows drawn only, and once.
     let read = || crate::lookup::MATCH_LINES.with(std::cell::Cell::get);
@@ -596,6 +648,13 @@ fn world_places_change_and_undo() {
         "# Visitors\n\nRook Ambry guards [[Ashfall Keep]].\n",
     )
     .unwrap();
+    let vell = entry(
+        &mut shell,
+        "NPCs/Vell Orrin.md",
+        "Vell Orrin",
+        "npc",
+        "  in: '[[The Keep]]'\n",
+    );
     reload(&mut shell, Some(rook));
     shell.update(|root, _, _| root.app.world_page.press_note(rook));
     shell.capture("world-places__01-npc-place__1200x800");
@@ -626,11 +685,52 @@ fn world_places_change_and_undo() {
     );
     reload(&mut shell, None);
     shell.capture("world-places__02-npc-stat-block-changed__1200x800");
+    // An unrelated change of another note leaves Rook's Undo (#1160): each note keeps the
+    // result of its own last action, also when another note opens.
+    shell.update(|root, _, _| root.app.world_page.press_note(vell));
+    shell.settle();
+    assert!(
+        shell.bounds("Undo change to Stat block").is_none(),
+        "Rook's Undo shows on Rook only"
+    );
+    let vell_path = root(&mut shell).join("NPCs/Vell Orrin.md");
+    shell.click("Change Stat block");
+    shell.type_text("Guard");
+    shell.click("Guard");
+    reload(&mut shell, None);
+    let vell_changed = std::fs::read(&vell_path).unwrap();
+    assert!(String::from_utf8_lossy(&vell_changed).contains("splat_stat_block:"));
+    shell.update(|root, _, _| root.app.world_page.press_note(rook));
+    shell.settle();
+    assert!(
+        shell.bounds("Guard").is_some(),
+        "Rook's stat block shows before the Undo"
+    );
+    // The app's own path brings the note back after the Undo: no reload by the test.
+    let before = shell.read(|root| root.app.lookup.index().map(|index| index.generation()));
     shell.click("Undo change to Stat block");
+    until(&mut shell, "the Undo's note loads again", |root| {
+        root.app.lookup.index().map(|index| index.generation()) != before
+    });
     assert_eq!(
         std::fs::read(&path).unwrap(),
         original,
         "Undo restores the bytes"
+    );
+    assert!(
+        shell.bounds("Guard").is_none(),
+        "Rook's stat block goes from the screen with its Undo"
+    );
+    assert_eq!(
+        std::fs::read(&vell_path).unwrap(),
+        vell_changed,
+        "the other note's change stays"
+    );
+    shell.update(|root, _, _| root.app.world_page.press_note(vell));
+    shell.settle();
+    assert!(
+        shell.bounds("Undo change to Stat block").is_some(),
+        "the other note keeps its own Undo"
     );
 }
 

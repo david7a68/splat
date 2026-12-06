@@ -315,7 +315,7 @@ fn remove_asks_first() {
             is_held: false,
             prefer_character_input: false,
         };
-        let view = root.undo_view(cx);
+        let view = root.undo_view(window, cx);
         let pressed = crate::gui::kit::undo_key::key_down(&down, &root.focus, view, window, cx);
         crate::gui::kit::undo_key::key_up(&gpui::KeyUpEvent { keystroke }, window, cx);
         pressed.flatten().is_some()

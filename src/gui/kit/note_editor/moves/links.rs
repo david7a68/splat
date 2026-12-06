@@ -1050,20 +1050,16 @@ pub(super) fn made_lines(
             let undoes = state.clone();
             let label = UndoStep::of(Verb::Add, format!("“{name}”")).label();
             // It may start a line (under the words): its words start at the text edge, and
-            // beside the words the gap takes its hang back.
+            // beside the words the gap takes its hang back (the message reads the hang from
+            // its first action).
             let button = kit::undo_key::look(
                 kit::Button::quiet(child(format!("made-undo-{serial}")), label)
                     .density(theme::Density::Read)
                     .line_start(),
             );
-            message = message.hang(button.hang()).action(kit::Undo::new(
-                &scope,
-                None,
-                button,
-                move |window, cx| {
-                    undoes.update(cx, |state, cx| state.links_unmake(serial, window, cx));
-                },
-            ));
+            message = message.action(kit::Undo::new(&scope, None, button, move |window, cx| {
+                undoes.update(cx, |state, cx| state.links_unmake(serial, window, cx));
+            }));
         }
         column = column.child(message);
     }

@@ -255,11 +255,12 @@ pub(super) fn render(
         on_session_press(),
         cx,
     );
-    scope
-        .surface(div())
+    // The surface's key context is the Undo scope's; the tabs' scope is the column inside it.
+    let page = kit::tabs::scope(div(), "session-tabs")
         .flex()
         .flex_col()
         .size_full()
+        .min_h_0()
         .child(
             div()
                 .flex()
@@ -290,7 +291,13 @@ pub(super) fn render(
                     .border_color(c.hairline)
                     .children(footer),
             )
-        })
+        });
+    scope
+        .surface(div())
+        .flex()
+        .flex_col()
+        .size_full()
+        .child(page)
         .into_any_element()
 }
 

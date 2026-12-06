@@ -7,7 +7,7 @@ use super::checks;
 use crate::gui::theme::{Density, L, M, S, Type, TypeExt, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::timeline::page::{DetailActs, PlaceHelp, saving_blocked, saving_now, saving_states};
-use crate::timeline::{EventDisplay as _, Kind, Place, clock, clock_words, day_numbers, reference};
+use crate::timeline::{EventDisplay as _, Kind, Place, clock_words, reference};
 use gpui::{
     AnyElement, ClipboardItem, Context, ElementId, IntoElement, ParentElement, SharedString,
     Styled, Window, div, prelude::*, px,
@@ -31,17 +31,18 @@ pub(crate) fn apply(root: &mut SplatRoot, id: &str, acts: DetailActs, cx: &mut C
     cx.notify();
 }
 
-/// Change the open event `id` with `edit`, as a field's edit: the book saves after its pause.
-/// Place after's list makes only this event's entry again (`follow_event_edit`).
+/// Change the open event `id` with `edit`, as a field's edit (`Book::edit_event`): the book
+/// saves after its pause. Place after's list makes only this event's entry again
+/// (`follow_event_edit`).
 fn edit(root: &mut SplatRoot, id: &str, edit: impl FnOnce(&mut crate::timeline::Event)) {
     let book = &mut root.app.timeline;
     let before = book.revision();
-    let Some(event) = book.event_mut(id) else {
+    let Some(kind) = book.position(id).map(|at| book.events()[at].kind) else {
         return;
     };
-    let kind = event.kind;
-    edit(event);
-    book.touch();
+    if !book.edit_event(id, edit) {
+        return;
+    }
     root.app
         .timeline_page
         .follow_event_edit(before, kind, &root.app.timeline, id);
@@ -56,7 +57,7 @@ pub(crate) fn render(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
-    let Some(index) = root.app.timeline.events().iter().position(|e| e.id == id) else {
+    let Some(index) = root.app.timeline.position(id) else {
         return div().into_any_element();
     };
     crate::timeline::checks::settle_length(&mut root.app.timeline, Some(index));
@@ -76,7 +77,8 @@ pub(crate) fn render(
     let focus_title = std::mem::take(&mut root.app.timeline_page.focus_title);
     let focus_length = std::mem::take(&mut root.app.timeline_page.focus_length);
     let book = &root.app.timeline;
-    let days = day_numbers(book.events());
+    let shape = book.shape();
+    let days = shape.days();
     let event = &book.events()[index];
     let title = event.label(days[index]);
     let link = reference(event, days[index]);
@@ -146,6 +148,8 @@ pub(crate) fn render(
     // The title line keeps its title, its save state and its menu on one line; Copy link takes
     // a line of its own under them when the column has no room for it there.
     let measure = crate::gui::pages::trackers::measure::width;
+    // The title's mark: the one answer its list row reads too (issue #1155).
+    let unsaved = book.event_unsaved(id);
     let status_room = saving
         .iter()
         .map(|state| measure(window, Type::Small, state.word))
@@ -160,6 +164,11 @@ pub(crate) fn render(
             true,
         )
         + status_room
+        + if unsaved {
+            crate::gui::theme::ICON_SLOT
+        } else {
+            px(0.0)
+        }
         + Density::Read.control()
         + S * 5.0;
     let (copy_inline, copy_below) = if need > width - M {
@@ -185,7 +194,10 @@ pub(crate) fn render(
                 .when(!kind_word.is_empty(), |line| {
                     line.child(kit::text(Type::Small, c.muted, kind_word).flex_none())
                 })
-                .child(kit::text::one_line(Type::Heading, c.text, title.clone()).min_w_0()),
+                .child(kit::text::one_line(Type::Heading, c.text, title.clone()).min_w_0())
+                .when(unsaved, |line| {
+                    line.child(kit::unsaved_mark(part(id, "unsaved")))
+                }),
         )
         .children(copy_inline)
         .child(div().flex_none().w(status_room).child(kit::status(&now)))
@@ -291,7 +303,7 @@ fn form(
     let sessions = root.app.sessions.links();
     let book = &root.app.timeline;
     let event = &book.events()[index];
-    let starts = clock(book.events())[index];
+    let starts = book.shape().starts()[index];
     let mut form = div()
         .flex()
         .flex_col()
@@ -565,7 +577,7 @@ fn form(
         }
     }
     // Link text, folded.
-    let link = reference(event, day_numbers(book.events())[index]);
+    let link = reference(event, book.shape().days()[index]);
     let link_open = root.pages.timeline.link_open;
     form = form.child(crate::gui::pages::trackers::section_heading(
         part(id, "link-text"),

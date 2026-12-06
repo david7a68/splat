@@ -16,10 +16,16 @@ pub enum HeldEnd {
     ToWorld,
 }
 
-/// The held NPC, if any, and its card's `Undo reroll all`. Its fields are private to this file,
-/// so no other code clears them.
+/// The held NPC, if any, its card's `Undo reroll all`, and the NPC that `Discard` let go in a
+/// campaign, for its `Undo discard`. Its fields are private to this file, so no other code
+/// clears them; Lookup's one transition (`Lookup::transition`) ends what a view or a campaign
+/// held.
 #[derive(Default)]
-pub struct HeldNpc(Option<Generated>, crate::npc_generator::RerollUndo);
+pub struct HeldNpc(
+    Option<Generated>,
+    crate::npc_generator::RerollUndo,
+    Option<(Option<uuid::Uuid>, Generated)>,
+);
 
 impl HeldNpc {
     pub fn get(&self) -> Option<&Generated> {
@@ -55,6 +61,7 @@ impl HeldNpc {
     pub fn hold(&mut self, npc: Generated) {
         self.0 = Some(npc);
         self.1.end();
+        self.2 = None;
     }
 
     /// `Reroll all`: a new roll in place of the held NPC, which its Undo brings back.
@@ -77,14 +84,47 @@ impl HeldNpc {
         }
     }
 
-    /// The card closed: its `Undo reroll all` ends; the NPC stays held.
+    /// The card closed, or another view opened in its place: its `Undo reroll all` and a
+    /// Discard's Undo end; the NPC stays held.
     pub fn card_closed(&mut self) {
         self.1.end();
+        self.2 = None;
+    }
+
+    /// The campaign changed to `campaign`: a Discard's Undo of another campaign ends, so the
+    /// NPC never comes back into a campaign it was not let go in. The held NPC stays (the
+    /// campaign change asks about it first).
+    pub fn campaign_changed(&mut self, campaign: Option<uuid::Uuid>) {
+        if self.2.as_ref().is_some_and(|(owner, _)| *owner != campaign) {
+            self.2 = None;
+        }
     }
 
     /// The held NPC ends, for one of the reasons in `HeldEnd`.
     pub fn end(&mut self, _why: HeldEnd) -> Option<Generated> {
         self.1.end();
+        self.2 = None;
         self.0.take()
+    }
+
+    /// `Discard` in `campaign`: the NPC ends and is kept, whole, for its Undo (`undo_discard`),
+    /// until the next roll, another view or another campaign.
+    pub fn discard(&mut self, campaign: Option<uuid::Uuid>) {
+        let gone = self.end(HeldEnd::Discarded);
+        self.2 = gone.map(|npc| (campaign, npc));
+    }
+
+    /// The NPC that `Discard` let go, while its Undo stands.
+    pub fn discarded(&self) -> Option<&Generated> {
+        self.2.as_ref().map(|(_, npc)| npc)
+    }
+
+    /// `Undo discard`: the NPC that Discard let go is held again, whole. True when it came back.
+    pub fn undo_discard(&mut self) -> bool {
+        if self.0.is_some() {
+            return false;
+        }
+        self.0 = self.2.take().map(|(_, npc)| npc);
+        self.0.is_some()
     }
 }

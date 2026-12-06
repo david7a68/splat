@@ -854,10 +854,9 @@ pub struct Sessions {
     job_warned: bool,
     alerts: Vec<Alert>,
     /// The footer line of the book's newest Add result in the open session
-    /// (`Book::results.added`, owned by its event), kept as data across frames (ruling L9):
+    /// (`Book::results.acts`, owned by its event), kept as data across frames (ruling L9):
     /// made again only when the store, the book or the saved-run facts changed.
-    added_view:
-        design::results::Retained<crate::timeline::AddedEvent, SessionAct, plan::AddedInputs>,
+    added_view: design::results::Retained<crate::timeline::OfEvent, SessionAct, plan::AddedInputs>,
     /// A marker's `Add` result, by the session whose recording holds the marker.
     markers: design::Results<kept::OfSession, kept::MarkerAdd>,
     /// `Recording saved: …`, by the session whose recording it names.

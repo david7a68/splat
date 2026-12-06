@@ -17,24 +17,29 @@ actions!(
 );
 
 /// Alt+Left at the root.
-pub(crate) fn back(root: &mut SplatRoot, _: &Back, _: &mut Window, cx: &mut Context<SplatRoot>) {
-    step(root, Step::Back, cx);
+pub(crate) fn back(
+    root: &mut SplatRoot,
+    _: &Back,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) {
+    step(root, Step::Back, window, cx);
 }
 
 /// Alt+Right at the root.
 pub(crate) fn forward(
     root: &mut SplatRoot,
     _: &Forward,
-    _: &mut Window,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    step(root, Step::Forward, cx);
+    step(root, Step::Forward, window, cx);
 }
 
 /// One step of the window's history, by key, side button or the Library's Back button. Nothing
 /// while a dialog or a menu is open.
-pub(crate) fn step(root: &mut SplatRoot, step: Step, cx: &mut Context<SplatRoot>) {
-    if root.modal_open(cx) {
+pub(crate) fn step(root: &mut SplatRoot, step: Step, window: &Window, cx: &mut Context<SplatRoot>) {
+    if root.modal_open(window, cx) {
         return;
     }
     if root.places.step(step, &mut root.app) {

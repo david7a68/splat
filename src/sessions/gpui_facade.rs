@@ -2279,10 +2279,12 @@ impl Sessions {
         let mut moves: Vec<Option<(super::Mover, String)>> = Vec::new();
         let movable = &projection.movable;
         let events_move = book.unreadable.is_none();
-        for (at, event) in book.events().iter().enumerate() {
-            if !event.is_in(session) {
-                continue;
-            }
+        // The session's events from the book's index by session (`Shape::of_session`), made
+        // once per change of the book's shape: never a walk of every event per render.
+        let shape = book.shape();
+        for &at in shape.of_session(session) {
+            let event = &book.events()[at];
+            splat_session_records::walks::walked(1);
             let day = days.get(at).copied().unwrap_or(0);
             let label = event.label(day);
             let open = self.open_event.as_ref() == Some(&event.id);
@@ -3054,23 +3056,16 @@ impl Sessions {
             PlanAct::ReadEncounter(name) => self.wants_lookup = Some(name),
             PlanAct::ReadEntry(id) => self.wants_lookup_id = Some(id),
             PlanAct::OpenEventOnTimeline(id) => self.wants_event = Some(id),
+            // An edit of an event's words goes through the book's one edit path, which ends the
+            // event's last act (`Book::edit_event`), as the Timeline's form does.
             PlanAct::EventTitle(id, words) => {
-                if let Some(event) = book.events_mut().iter_mut().find(|event| event.id == id) {
-                    event.title = words;
-                    book.touch();
-                }
+                book.edit_event(&id, |event| event.title = words);
             }
             PlanAct::EventNotes(id, words) => {
-                if let Some(event) = book.events_mut().iter_mut().find(|event| event.id == id) {
-                    event.notes = words;
-                    book.touch();
-                }
+                book.edit_event(&id, |event| event.notes = words);
             }
             PlanAct::EventPlace(id, words) => {
-                if let Some(event) = book.events_mut().iter_mut().find(|event| event.id == id) {
-                    event.place = words;
-                    book.touch();
-                }
+                book.edit_event(&id, |event| event.place = words);
             }
             PlanAct::RestRuling(id, restores) => {
                 crate::timeline::page::RestRulingAction::Set(restores).apply(book, &id);

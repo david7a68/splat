@@ -523,7 +523,7 @@ enum Outcome<K> {
 
 impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let open = is_open(&self.id, cx);
+        let open = is_open(&self.id, window, cx);
         // Blocked: its layer holds only the reason (`menu::blocked_reason`).
         let held = self.blocked.clone().filter(|_| open);
         let open = open && held.is_none();

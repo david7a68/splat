@@ -734,9 +734,16 @@ pub fn patch(
             after.replace_range(row.head.range.start..end, &chunks[&event.id]);
         }
     }
-    // Normalize headings after moving chunks, using the app's words and day numbers.
+    // A day's heading holds its number, which follows the order: it is written again with the
+    // app's number (a day written with another number is flagged so: "Splat renumbers it when
+    // it saves"). No other heading changes here: an event the app did not change keeps the
+    // file's words (a kind word of the DM's, say), so a move rewrites no words of the blocks it
+    // moves, and its Undo gives the bytes back.
     let (current, _) = rows(&after);
     for (row, day) in current.iter().zip(day_numbers(events)).rev() {
+        if row.event.kind != Kind::Day {
+            continue;
+        }
         let heading = head(Stored::of(&row.event), day).replace('\n', newline);
         if after[row.head.range.clone()] != heading {
             after.replace_range(row.head.range.clone(), &heading);
@@ -784,7 +791,14 @@ mod tests {
                     assert_eq!(events.len(), 1, "{text}");
                     assert_eq!(events[0].kind, kind);
                     let after = patch(&text, &events, &BTreeMap::new(), false).unwrap();
-                    assert!(after.contains(&format!("- {}", kind.word())), "{after}");
+                    // A heading with its id is the file's words, and stays; one without is
+                    // written again with its id, in Splat's words.
+                    let heading = if suffix.contains('^') {
+                        format!("- {label}{suffix}")
+                    } else {
+                        format!("- {}", kind.word())
+                    };
+                    assert!(after.contains(&heading), "{after}");
                     assert_eq!(parse(&after).0, events);
                 }
             }
@@ -1048,11 +1062,8 @@ mod tests {
         let mut events = parse(new).0;
         events[1].result = "Party won".into();
         let edited = patch(new, &events, &BTreeMap::new(), true).unwrap();
-        assert_eq!(
-            edited,
-            new.replace("Round 1", "Party won")
-                .replace("- Encounter:", "- Fight:")
-        );
+        // The heading keeps the DM's kind word: the edit is of the result alone.
+        assert_eq!(edited, new.replace("Round 1", "Party won"));
     }
     #[test]
     fn fmt_f3_timeline_bad_items_duplicates_and_missing_ids_survive() {

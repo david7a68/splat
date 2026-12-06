@@ -3154,7 +3154,7 @@ fn template_delete_and_undo() {
     shell.type_text("Rest days.");
     shell.click("id:template-more-button");
     assert!(
-        shell.update(|root, _, cx| root.modal_open(cx)),
+        shell.update(|root, window, cx| root.modal_open(window, cx)),
         "the menu is open"
     );
     shell.press("ctrl-s");
@@ -5331,10 +5331,14 @@ fn plan_fight_picker_search() {
         shown.top() >= list.top() && shown.bottom() <= list.bottom(),
         "the last row is whole in view: {shown:?} {list:?}"
     );
+    // The menu is a popover, whose Up and Down walk its stops; in its list they are the list's:
+    // Up makes the row before active, and the keyboard stays in the list.
+    shell.press("up");
     shell.press("enter");
+    let words = note_words(&mut shell);
     assert!(
-        note_words(&mut shell).contains("Shrine of Cinders"),
-        "Enter in the list chooses its active row"
+        words.contains("Fight 9") && !words.contains("Shrine of Cinders"),
+        "Up in the list makes the row before active, and Enter chooses it: {words}"
     );
     shell.click("id:plan-add-fight-button");
     shell.type_text("fight 7");

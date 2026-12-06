@@ -71,14 +71,14 @@ pub(crate) fn save_key(root: &mut SplatRoot, _: &mut Context<SplatRoot>) {
 }
 
 /// Once per frame, before anything draws: what the app gives the page before it draws.
-pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, cx: &mut Context<SplatRoot>) {
+pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     let on_page = root.app.page == Page::Timeline;
     let came_back = on_page && !root.pages.timeline.shown;
     root.pages.timeline.shown = on_page;
     if !on_page || root.app.campaigns.active_campaign().is_none() {
         return;
     }
-    let modal = root.modal_open(cx);
+    let modal = root.modal_open(window, cx);
     let app = &mut root.app;
     if came_back {
         app.timeline_page.reopen();
@@ -183,8 +183,8 @@ pub(crate) fn render(
         (!context.is_empty()).then(|| context.into()),
         Vec::new(),
     );
-    let mut page = div()
-        .key_context("Timeline")
+    // The kinds' tabs head the page (`kit::tabs::scope`).
+    let mut page = kit::tabs::scope_with(div(), "Timeline", "timeline-filter")
         .flex()
         .flex_col()
         .size_full()
