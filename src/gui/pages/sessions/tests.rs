@@ -2497,6 +2497,28 @@ fn plan_order(shell: &mut Shell) {
         shell.bounds("Add to notes: Rest by the river").is_some(),
         "an event the note does not link keeps Add to notes"
     );
+    // The same for a link in a table's row (its bar written `\|`) and for a Markdown block link
+    // to the Timeline.
+    let words = note_words(shell);
+    for (form, linked) in [
+        (
+            "a table row",
+            format!("{words}\n| Event |\n| --- |\n| [[Timeline#^{river}\\|Rest]] |\n"),
+        ),
+        (
+            "a Markdown block link",
+            format!("{words}\nWe rested [by the river](Timeline.md#^{river}).\n"),
+        ),
+    ] {
+        set_note(shell, &linked);
+        assert!(
+            shell.bounds("Add to notes: Rest by the river").is_none(),
+            "an event linked in {form} says it is in the notes: {:?}",
+            shell.texts()
+        );
+        set_note(shell, &words);
+        assert!(shell.bounds("Add to notes: Rest by the river").is_some());
+    }
 }
 
 /// The plan's Add strip adds an event, and the footer's Undo takes it back; the plan's rows
