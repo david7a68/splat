@@ -4910,11 +4910,11 @@ mod tests {
         // A note named Timeline: its own links follow it; an event's link keeps its name.
         let text = "[[Timeline]] [[Timeline#Days]] [[Timeline#^t-1|Storm]]\n";
         let (after, count) = rename_note_links(text, "Timeline", "Calendar");
-        assert_eq!(count, 2);
         assert_eq!(
             after, "[[Calendar]] [[Calendar#Days]] [[Timeline#^t-1|Storm]]\n",
             "an event's link is not a link to the note named Timeline"
         );
+        assert_eq!(count, 2, "two links to the note named Timeline");
         let (after, _) =
             rename_note_links("| [[Cinder Wolf\\|fang]] |\n", "Cinder Wolf", "Ash Wolf");
         assert_eq!(
