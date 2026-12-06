@@ -1065,9 +1065,7 @@ fn faults(
                         },
                     )
                     .density(theme::Density::Read)
-                    .blocked(facts.renaming.then_some(
-                        "Splat checks the files before it renames. You can go on working.",
-                    ))
+                    .blocked(facts.rename_blocked)
                     .on_click(act(cx, move |root, campaign, _, _, _| {
                         let Some(index) = root.app.lookup.index() else {
                             return;

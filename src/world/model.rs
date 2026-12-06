@@ -4,7 +4,7 @@
 //! Nothing here draws. A view reads the facts (`TitleFacts`, `BodyFacts`, `ValueRow`, …), draws
 //! them its own way, and calls the act a press asks for. An act returns the `Nav` the page takes,
 //! and the reader follows it.
-use super::rename_file::{Ended, RenameMove};
+use super::rename_file::{Ended, RenameKey, RenameMove};
 use super::*;
 use crate::design::outcome::{Messages, plain};
 
@@ -57,8 +57,10 @@ pub struct BodyFacts {
     /// The file's name is not the note's: the file's stem, and the file that takes the note's
     /// name when it can.
     pub rename: Option<(String, Option<String>)>,
-    /// The file rename is checking the files (`RenameFile`): its press waits.
+    /// This note's file rename is checking the files (`rename_file`).
     pub renaming: bool,
+    /// Why the file rename waits: this note's check runs, or another note's.
+    pub rename_blocked: Option<&'static str>,
     /// Why the last file rename of this note did not happen.
     pub rename_refused: Option<String>,
     /// Two files claim this note: each file with its repair's words and help, first the one to
@@ -486,13 +488,27 @@ impl Reader {
             .collect();
         let duplicate = index.duplicate_world.contains_key(&item.entry.path);
         let has_prose = self.has_prose(item, index);
+        let rename_key = campaign.map(|campaign| RenameKey::of(campaign.id, item));
+        let renaming = rename_key
+            .as_ref()
+            .is_some_and(|key| self.held.renames.checking(key));
         BodyFacts {
             file_line,
             unread,
             notices,
             rename,
-            renaming: self.renaming.checking(id),
-            rename_refused: self.renaming.refused(id).map(str::to_owned),
+            renaming,
+            rename_blocked: if renaming {
+                Some(super::rename_file::CHECKING)
+            } else {
+                self.held
+                    .renames
+                    .busy()
+                    .then_some(super::rename_file::BUSY)
+            },
+            rename_refused: rename_key
+                .as_ref()
+                .and_then(|key| self.held.renames.refused(key)),
             duplicates,
             warnings,
             values: item.entry.kind == "world" && !duplicate,
@@ -595,7 +611,7 @@ impl Reader {
     }
 
     /// `Rename the file to <name>.md`: the file takes the note's name, once the files are
-    /// checked away from the frame and the note is still the one the DM saw (`RenameFile`).
+    /// checked away from the frame and the note is still the one the DM saw (`rename_file`).
     /// `index` is the index on screen; `waker` asks for the frame that takes the check's answer
     /// (`follow_rename`).
     pub fn rename_file(
@@ -606,29 +622,35 @@ impl Reader {
         to: &str,
         waker: crate::state_context::Waker,
     ) {
-        let texts = self.held.texts.clone();
-        self.renaming.step(RenameMove::Press {
+        self.held.renames.step(RenameMove::Press {
+            reader: self.held.number,
             campaign,
             item,
             index,
             to: to.to_owned(),
-            texts: &texts,
+            texts: &self.held.texts,
             waker,
         });
     }
 
-    /// A frame: a file rename whose check is done is written, and its result kept with its
-    /// Undo. How it ended, at the frame it ends: the content index must take in the files it
-    /// wrote, or the outside change that refused it.
-    pub fn follow_rename(&mut self, campaign: Option<&Campaign>) -> Option<RenameEnd> {
+    /// A frame: this reader's file rename whose check is done is written, and its result kept
+    /// with its Undo. How it ended, at the frame it ends: the content index must take in the
+    /// files it wrote, or the outside change that refused it. `others_unsaved`: another page
+    /// holds unsaved words in a campaign note.
+    pub fn follow_rename(
+        &mut self,
+        campaign: Option<&Campaign>,
+        others_unsaved: bool,
+    ) -> Option<RenameEnd> {
         #[cfg(any(test, feature = "test-support"))]
         if self.hold_rename {
             return None;
         }
-        let texts = self.held.texts.clone();
-        match self.renaming.step(RenameMove::Frame {
+        match self.held.renames.step(RenameMove::Frame {
+            reader: self.held.number,
             campaign,
-            texts: &texts,
+            texts: &self.held.texts,
+            others_unsaved,
         })? {
             Ended::Written(rename) => {
                 self.held.results.record(ReaderResult::FileRename(rename));
@@ -638,29 +660,27 @@ impl Reader {
         }
     }
 
-    /// Whether the file rename of `note` is checking the files.
-    pub fn renaming_file(&self, note: Uuid) -> bool {
-        self.renaming.checking(note)
+    /// Whether the file rename of `item` in `campaign` is checking the files.
+    pub fn renaming_file(&self, campaign: Uuid, item: &Item) -> bool {
+        self.held.renames.checking(&RenameKey::of(campaign, item))
     }
 
-    /// Why the last file rename of `note` did not happen.
-    pub fn rename_refused(&self, note: Uuid) -> Option<&str> {
-        self.renaming.refused(note)
+    /// Why the last file rename of `item` in `campaign` did not happen.
+    pub fn rename_refused(&self, campaign: Uuid, item: &Item) -> Option<String> {
+        self.held.renames.refused(&RenameKey::of(campaign, item))
     }
 
     /// Block until the file rename's check has its answer, for the next frame (a test's wait).
     #[cfg(any(test, feature = "test-support"))]
     pub fn wait_for_rename(&mut self) -> bool {
-        self.renaming.wait_for_check()
+        self.held.renames.wait_for_check()
     }
 
-    /// Whether a file rename is checking the files, for a test's wait.
+    /// Whether a file rename is checking the files and not held by a test (`hold_rename`), for
+    /// a test's wait.
     #[cfg(any(test, feature = "test-support"))]
     pub fn rename_busy(&self) -> bool {
-        matches!(
-            self.renaming,
-            super::rename_file::RenameFile::Checking { .. }
-        )
+        !self.hold_rename && self.held.renames.busy()
     }
 
     /// A duplicate's repair: the file at `path` gets a new identity of its own.

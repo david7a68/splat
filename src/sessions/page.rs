@@ -3403,6 +3403,12 @@ impl Sessions {
         self.draft.as_ref().filter(|draft| draft.needs_attention())
     }
 
+    /// Whether the open session note holds words its file does not (a file rename waits for
+    /// them: `world::rename_file`).
+    pub fn has_unsaved_words(&self) -> bool {
+        self.draft.as_ref().is_some_and(|draft| draft.unsaved())
+    }
+
     pub fn not_saved(&self) -> Vec<String> {
         let mut items = Vec::new();
         if let Some(draft) = self.unsaved_note() {

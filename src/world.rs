@@ -248,16 +248,12 @@ fn transcript_name(path: &Path) -> Option<String> {
 /// Splat file, a recording's other files). The one reading of a plain note, for the scan of the
 /// campaign and for one changed file (`ContentIndex::followed`).
 pub fn plain_note(root: &Path, sessions_folder: &Path, path: &Path) -> Option<PlainNote> {
-    let extension = path
-        .extension()
-        .map(|e| e.to_string_lossy().to_lowercase())
-        .unwrap_or_default();
     let file_name = path
         .file_name()
         .map(|n| n.to_string_lossy().to_lowercase())
         .unwrap_or_default();
     let recordings = sessions_folder.join(sessions::RECORDINGS);
-    if extension != "md"
+    if !splat::content::is_note_file(path)
         || (file_name.eq_ignore_ascii_case(timeline::FILE)
             && path.parent() == Some(sessions_folder))
     {
@@ -349,16 +345,29 @@ pub fn scan(root: &Path, sessions_folder: &Path) -> Scan {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Stamp {
     len: u64,
+    /// The modification time, at the precision the file system keeps.
     modified: Option<std::time::SystemTime>,
+    /// On Unix, the file's inode and its change time (seconds and nanoseconds): a write to a
+    /// new file and a rename over the old one (a sync tool's way) changes both, even when the
+    /// length and the modification time stay. No byte of the file is read for a stamp.
+    #[cfg(unix)]
+    node: (u64, i64, i64),
 }
 
 impl Stamp {
     /// The file's stamp now; `None` when it cannot be read.
     pub fn of(path: &Path) -> Option<Self> {
         let meta = fs::metadata(path).ok()?;
+        #[cfg(unix)]
+        let node = {
+            use std::os::unix::fs::MetadataExt;
+            (meta.ino(), meta.ctime(), meta.ctime_nsec())
+        };
         Some(Self {
             len: meta.len(),
             modified: meta.modified().ok(),
+            #[cfg(unix)]
+            node,
         })
     }
 }
@@ -371,11 +380,10 @@ pub fn stamps(root: &Path, into: &mut HashMap<PathBuf, Stamp>) {
     for path in files {
         // Images count too: an image that sync adds, moves or removes changes what a short
         // embed finds (`Images`).
-        let counted = path.extension().is_some_and(|e| {
-            e == "md"
-                || e == "json"
-                || FORMATS.contains(&e.to_string_lossy().to_lowercase().as_str())
-        });
+        let counted = splat::content::is_note_file(&path)
+            || path.extension().is_some_and(|e| {
+                e == "json" || FORMATS.contains(&e.to_string_lossy().to_lowercase().as_str())
+            });
         if counted && let Some(stamp) = Stamp::of(&path) {
             into.insert(path, stamp);
         }
@@ -2238,17 +2246,13 @@ pub(crate) struct FileRename {
 /// A file rename decided before any write (`FileRename::plan`): the index it was decided on,
 /// the note's text as the check read it, and each note that may link to it with the bytes read.
 pub(crate) struct RenamePlan {
-    index: Arc<crate::lookup::ContentIndex>,
-    /// The moved note's place in `index`.
-    at: usize,
     from: String,
     to: String,
     /// The note's file as the check read it: the move refuses unless the file still holds it.
     seen: String,
-    /// The note each linking file is, by its path (the moved one at its new path).
-    sources: HashMap<String, Uuid>,
-    linking: Vec<crate::link_rename::Linking>,
-    kept: Vec<crate::link_rename::Kept>,
+    /// Each file whose links change, with its exact bytes before and after (the moved note's
+    /// own at its new path), and the files kept as they are. Nothing is parsed after the plan.
+    edits: crate::link_rename::PlannedEdits,
 }
 
 impl RenamePlan {
@@ -2363,9 +2367,9 @@ impl FileRename {
     pub(crate) fn plan(
         campaign: &Campaign,
         (from, to): (&str, &str),
-        index: Arc<crate::lookup::ContentIndex>,
+        index: &crate::lookup::ContentIndex,
     ) -> Result<RenamePlan, String> {
-        use crate::link_rename::{Kept, Linking};
+        use crate::link_rename::{Kept, LinkEdits, Linking, Renames};
         let changed = |path: &str| {
             format!("{path} changed while the files were checked. Nothing was renamed.")
         };
@@ -2395,7 +2399,7 @@ impl FileRename {
         let mut linking = Vec::new();
         let mut kept = Vec::new();
         let links = MovedLinks {
-            index: &index,
+            index,
             at,
             old_path,
             old_stem,
@@ -2451,15 +2455,30 @@ impl FileRename {
                 }),
             }
         }
+        // The links decided on this index, and each file's bytes after them: the moved
+        // note's own links at its new path, with its bytes from before for the Undo.
+        let links = MovedLinks {
+            sources,
+            bare: index.names_only(new_stem, at),
+            ..links
+        };
+        linking.push(Linking {
+            root: campaign.path.clone(),
+            path: to.to_owned(),
+            text: seen.clone(),
+        });
+        let link = |path: &str, name: &str| links.link(path, name);
+        let markdown = |path: &str, destination: &str| links.markdown(path, destination);
+        let renames = Renames {
+            link: &link,
+            markdown: Some((&markdown, new_stem)),
+        };
+        let edits = LinkEdits::plan(linking, kept, renames);
         Ok(RenamePlan {
-            index,
-            at,
             from: from.to_owned(),
             to: to.to_owned(),
             seen,
-            sources,
-            linking,
-            kept,
+            edits,
         })
     }
 
@@ -2473,44 +2492,16 @@ impl FileRename {
         campaign: &Campaign,
         plan: RenamePlan,
     ) -> Result<Self, String> {
-        use crate::link_rename::{LinkEdits, Linking, Renames};
         let RenamePlan {
-            index,
-            at,
             from,
             to,
             seen,
-            sources,
-            mut linking,
-            kept,
+            edits,
         } = plan;
-        let (old_path, old_stem) = path_and_stem(&from);
-        let (new_path, new_stem) = path_and_stem(&to);
-        let links = MovedLinks {
-            index: &index,
-            at,
-            old_path,
-            old_stem,
-            new_path,
-            new_stem,
-            bare: index.names_only(new_stem, at),
-            sources,
-        };
         move_note(&campaign.path, &from, &to, &seen, || {})?;
         // The note's text draft follows its file.
         texts.moved(campaign, splat::content::file_id(&seen).whole(), &to);
-        linking.push(Linking {
-            root: campaign.path.clone(),
-            path: to.clone(),
-            text: seen.clone(),
-        });
-        let link = |path: &str, name: &str| links.link(path, name);
-        let markdown = |path: &str, destination: &str| links.markdown(path, destination);
-        let renames = Renames {
-            link: &link,
-            markdown: Some((&markdown, new_stem)),
-        };
-        let links = LinkEdits::write(linking, kept, renames, || Ok(()))?;
+        let links = edits.write(|| Ok(()))?;
         Ok(Self {
             campaign: campaign.id,
             from,
@@ -2530,7 +2521,7 @@ impl FileRename {
         seen: &str,
         index: Arc<crate::lookup::ContentIndex>,
     ) -> Result<Self, String> {
-        let plan = Self::plan(campaign, (from, to), index)?;
+        let plan = Self::plan(campaign, (from, to), &index)?;
         if plan.seen != seen {
             return Err(format!("{from} changed on disk. Nothing was renamed."));
         }
@@ -3119,6 +3110,10 @@ pub struct Held {
     /// The world entries' text drafts, the same store in both readers (`Reader::use_texts_of`):
     /// the DM's typed words, and the one path of every World write (`texts::Texts::write`).
     texts: texts::Texts,
+    /// The app's file renames, the same owner in both readers (`Reader::use_texts_of`).
+    renames: rename_file::Renames,
+    /// This reader's number: the reader that pressed a file rename takes its answer.
+    number: u64,
 }
 
 impl Default for Held {
@@ -3129,6 +3124,11 @@ impl Default for Held {
             dismissed: design::Results::default(),
             results: design::Results::default(),
             texts: texts::Texts::new(),
+            renames: rename_file::Renames::default(),
+            number: {
+                static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+                NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            },
         }
     }
 }
@@ -3235,8 +3235,6 @@ pub struct Reader {
     /// The place loop's warning of the entry on show, for the entry and the index's load: made
     /// once, not in every frame (#1100).
     loop_words: Option<(Uuid, u64, Option<String>)>,
-    /// Where `Rename the file` is: checking the files, or refused with its reason (#1150).
-    renaming: rename_file::RenameFile,
     /// A test holds the file rename's check in flight: no frame takes its answer, and the
     /// harness does not wait for it.
     #[cfg(any(test, feature = "test-support"))]
@@ -3587,11 +3585,14 @@ impl Reader {
         self.error = Some(error);
     }
 
-    /// Use `other`'s text drafts, so the two readers hold one draft per note. The frame logic
-    /// calls it each frame; it changes nothing once they share.
+    /// Use `other`'s text drafts and file renames, so the two readers hold one draft per note
+    /// and one rename. The frame logic calls it each frame; it changes nothing once they share.
     pub fn use_texts_of(&mut self, other: &Reader) {
         if !self.held.texts.same(&other.held.texts) {
             self.held.texts = other.held.texts.clone();
+        }
+        if !self.held.renames.same(&other.held.renames) {
+            self.held.renames = other.held.renames.clone();
         }
     }
 
@@ -6028,10 +6029,10 @@ mod tests {
             &to,
             crate::state_context::Waker::default(),
         );
-        assert!(reader.renaming_file(hob) && reader.wait_for_rename());
+        assert!(reader.renaming_file(campaign.id, item) && reader.wait_for_rename());
         assert!(
-            reader.follow_rename(Some(&campaign)) == Some(model::RenameEnd::Written)
-                && !reader.renaming_file(hob)
+            reader.follow_rename(Some(&campaign), false) == Some(model::RenameEnd::Written)
+                && !reader.renaming_file(campaign.id, item)
         );
         let arena_text = fs::read_to_string(dir.path().join(&arena_item.entry.path)).unwrap();
         assert!(
@@ -6120,7 +6121,7 @@ mod tests {
             FileRename::plan(
                 &campaign,
                 ("Broken.md", "Rook.md"),
-                index.checked().unwrap(),
+                &index.checked().unwrap(),
             )
             .unwrap();
             let looked = LINKING_READ.with(Cell::get) - before;
@@ -6135,12 +6136,12 @@ mod tests {
                 "Rook.md",
                 crate::state_context::Waker::default(),
             );
-            assert!(reader.renaming_file(item.entry.id) && reader.wait_for_rename());
+            assert!(reader.renaming_file(campaign.id, item) && reader.wait_for_rename());
             assert_eq!(
-                reader.follow_rename(Some(&campaign)),
+                reader.follow_rename(Some(&campaign), false),
                 Some(model::RenameEnd::Written),
                 "{:?}",
-                reader.rename_refused(item.entry.id)
+                reader.rename_refused(campaign.id, item)
             );
             let end = counts();
             let frame = (end.0 - start.0, end.1 - start.1, end.2 - start.2);
@@ -6162,7 +6163,7 @@ mod tests {
         for (changed, path) in [("Link 1.md", "Link 1.md"), ("Broken.md", "Broken.md")] {
             let checked = index.checked().unwrap();
             append(&dir.path().join(changed), "An edit during the check.\n");
-            let refused = FileRename::plan(&campaign, ("Broken.md", "Rook.md"), checked);
+            let refused = FileRename::plan(&campaign, ("Broken.md", "Rook.md"), &checked);
             assert_eq!(
                 refused.err().as_deref(),
                 Some(
@@ -6191,15 +6192,15 @@ mod tests {
             "An edit before the writes.\n",
         );
         assert_eq!(
-            reader.follow_rename(Some(&campaign)),
+            reader.follow_rename(Some(&campaign), false),
             Some(model::RenameEnd::Refused)
         );
         assert!(
-            reader.rename_refused(item.entry.id).is_some()
+            reader.rename_refused(campaign.id, item).is_some()
                 && dir.path().join("Broken.md").exists()
                 && !dir.path().join("Rook.md").exists(),
             "refused-before-writes: {:?}",
-            reader.rename_refused(item.entry.id)
+            reader.rename_refused(campaign.id, item)
         );
         reader.rename_file(
             &campaign,
@@ -6209,19 +6210,19 @@ mod tests {
             crate::state_context::Waker::default(),
         );
         assert!(
-            reader.rename_refused(item.entry.id).is_none() && reader.renaming_file(item.entry.id)
+            reader.rename_refused(campaign.id, item).is_none() && reader.renaming_file(campaign.id, item)
         );
         // That press saw the note before the outside edit: the check reads the edit, and the
         // frame refuses.
         assert!(reader.wait_for_rename());
         assert_eq!(
-            reader.follow_rename(Some(&campaign)),
+            reader.follow_rename(Some(&campaign), false),
             Some(model::RenameEnd::Refused),
             "refused-at-press"
         );
         assert_eq!(
-            reader.rename_refused(item.entry.id),
-            Some("Broken.md changed on disk. Nothing was renamed."),
+            reader.rename_refused(campaign.id, item),
+            Some("Broken.md changed on disk. Nothing was renamed.".to_owned()),
             "refused-at-press"
         );
         // Another campaign opened during the check: nothing is written there.
@@ -6240,13 +6241,13 @@ mod tests {
             ..campaign.clone()
         };
         assert_eq!(
-            reader.follow_rename(Some(&other)),
+            reader.follow_rename(Some(&other), false),
             Some(model::RenameEnd::Refused),
             "refused-other-campaign"
         );
         assert_eq!(
-            reader.rename_refused(item.entry.id),
-            Some("Another campaign is open now. Nothing was renamed."),
+            reader.rename_refused(campaign.id, item),
+            Some("Another campaign is open now. Nothing was renamed.".to_owned()),
             "refused-other-campaign"
         );
         assert!(dir.path().join("Broken.md").exists() && !dir.path().join("Rook.md").exists());

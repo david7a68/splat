@@ -1853,8 +1853,9 @@ impl Splat {
         // A file rename whose check is done writes its files, and the next index takes them in;
         // one that an outside change refused has the files checked, so the next press reads it.
         let open = self.campaigns.active_campaign();
+        let others_unsaved = self.sessions.has_unsaved_words();
         let ends = [&mut self.world_page.reader, &mut self.lookup.reader]
-            .map(|reader| reader.follow_rename(open.as_ref()));
+            .map(|reader| reader.follow_rename(open.as_ref(), others_unsaved));
         for end in ends {
             match end {
                 Some(world::model::RenameEnd::Written) => {

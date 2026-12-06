@@ -65,6 +65,49 @@ pub fn by_name<'a>(old: &'a str, new: &'a str) -> impl Fn(&str, &str) -> Option<
     move |_, name| name.eq_ignore_ascii_case(old).then(|| new.to_owned())
 }
 
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    /// The notes `renamed_in` parsed for their links on this thread.
+    pub static PARSED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// A rename's link changes, made from the files' bytes and not written yet (`LinkEdits::plan`):
+/// each file that changes with its exact bytes before and after, and the files kept as they
+/// are. It holds no index, so it can be made on one thread and written on another.
+pub struct PlannedEdits {
+    changes: Vec<Written>,
+    kept: Vec<Kept>,
+}
+
+impl PlannedEdits {
+    /// The files that change.
+    pub fn files(&self) -> usize {
+        self.changes.len()
+    }
+
+    /// Write each change, only while its file holds the bytes read. `check` runs once, directly
+    /// before the first write; its refusal writes nothing. A file that cannot be written is kept
+    /// and named; the others are written. Nothing is parsed here.
+    pub fn write(self, check: impl FnOnce() -> Result<(), String>) -> Result<LinkEdits, String> {
+        let mut edits = LinkEdits {
+            written: Vec::new(),
+            kept: self.kept,
+            left: Vec::new(),
+        };
+        check()?;
+        for change in self.changes {
+            match write(&change.root, &change.path, &change.before, &change.after) {
+                Ok(()) => edits.written.push(change),
+                Err(reason) => edits.kept.push(Kept {
+                    path: change.path,
+                    reason,
+                }),
+            }
+        }
+        Ok(edits)
+    }
+}
+
 /// What a rename makes of one note.
 pub struct Renamed {
     pub text: String,
@@ -79,6 +122,8 @@ pub struct Renamed {
 /// in its words; in its properties, only when they still read after the change. A byte order
 /// mark and line ends stay as they are.
 pub fn renamed_in(text: &str, path: &str, renames: Renames<'_>) -> Renamed {
+    #[cfg(any(test, feature = "test-support"))]
+    PARSED.with(|count| count.set(count.get() + 1));
     let bom = if text.starts_with('\u{feff}') {
         '\u{feff}'.len_utf8()
     } else {
@@ -235,32 +280,24 @@ impl LinkEdits {
             .sum()
     }
 
-    /// Change the links in `files`. `check` runs once, directly before the first write; its
-    /// refusal writes nothing. A file that cannot be written is kept and named, and so is a
-    /// file whose properties keep their links; the others are written. `kept` are files the
-    /// caller could not read, named in the result too.
-    pub fn write(
-        files: Vec<Linking>,
-        kept: Vec<Kept>,
-        renames: Renames<'_>,
-        check: impl FnOnce() -> Result<(), String>,
-    ) -> Result<Self, String> {
-        let mut edits = Self {
-            written: Vec::new(),
+    /// The link changes in `files`, not written yet: each file's bytes after the rename, by
+    /// `renames`. A file whose properties keep their links is kept and named. `kept` are files
+    /// the caller could not read, named in the result too.
+    pub fn plan(files: Vec<Linking>, kept: Vec<Kept>, renames: Renames<'_>) -> PlannedEdits {
+        let mut planned = PlannedEdits {
+            changes: Vec::new(),
             kept,
-            left: Vec::new(),
         };
-        let mut changes = Vec::new();
         for file in files {
             let renamed = renamed_in(&file.text, &file.path, renames);
             if renamed.properties_stay {
-                edits.kept.push(Kept {
+                planned.kept.push(Kept {
                     path: file.path.clone(),
                     reason: PROPERTIES_STAY.to_owned(),
                 });
             }
             if renamed.count > 0 {
-                changes.push(Written {
+                planned.changes.push(Written {
                     root: file.root,
                     path: file.path,
                     before: file.text,
@@ -268,17 +305,17 @@ impl LinkEdits {
                 });
             }
         }
-        check()?;
-        for change in changes {
-            match write(&change.root, &change.path, &change.before, &change.after) {
-                Ok(()) => edits.written.push(change),
-                Err(reason) => edits.kept.push(Kept {
-                    path: change.path,
-                    reason,
-                }),
-            }
-        }
-        Ok(edits)
+        planned
+    }
+
+    /// Change the links in `files`: `plan`, then its guarded writes (`PlannedEdits::write`).
+    pub fn write(
+        files: Vec<Linking>,
+        kept: Vec<Kept>,
+        renames: Renames<'_>,
+        check: impl FnOnce() -> Result<(), String>,
+    ) -> Result<Self, String> {
+        Self::plan(files, kept, renames).write(check)
     }
 
     /// Tests only: edits that wrote `after` over `before` in each file.

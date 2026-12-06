@@ -1239,6 +1239,17 @@ impl ContentIndex {
         }
     }
 
+    /// Whether a note file of the campaign or the packages moved since this index read it (a
+    /// new walk of the stamps): an action decided on this index waits for another look. Away
+    /// from the frame, as the files check.
+    pub(crate) fn notes_moved(&self) -> bool {
+        let now = walk_stamps(&self.modules, self.campaign.as_ref());
+        self.files_seen
+            .changed(&now)
+            .iter()
+            .any(|file| splat::content::is_note_file(file))
+    }
+
     /// The campaign file at `path`, read now, when it still holds the bytes this index read:
     /// its stamp is the one taken with the index's read, before and after this read. `Ok(None)`
     /// when it changed since; `Err` with the reason when it cannot be read.
@@ -1637,8 +1648,7 @@ impl ContentIndex {
                     .components()
                     .map(|part| part.as_os_str().to_str())
                     .collect::<Option<_>>()?;
-                file.extension()
-                    .is_some_and(|e| e == "md")
+                splat::content::is_note_file(file)
                     .then(|| Changed::note(campaign.id, &words.join("/")))
             });
             match note {
