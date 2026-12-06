@@ -13,7 +13,8 @@ const AC_WIDTH: Pixels = px(34.0);
 const HP_WIDTH: Pixels = px(112.0);
 const MEMBER_ROW: Pixels = px(54.0);
 const ROW_PORTRAIT: Pixels = px(38.0);
-/// The compare columns' headings, each with its whole name on hover.
+/// The compare columns' headings, each with its whole name on hover and as its name; a row's name
+/// gives each value with its whole name, so the keyboard reaches the words (`row`).
 const COMPARE: [(&str, &str); 3] = [
     ("PER", "Passive Perception"),
     ("INS", "Passive Insight"),
@@ -47,11 +48,14 @@ pub(super) fn list(
         for (word, whole) in COMPARE {
             header_cells.push((
                 COMPARE_WIDTH,
-                div()
-                    .id(SharedString::from(format!("party-compare-{word}")))
-                    .child(label(word))
-                    .with_tooltip(whole)
-                    .into_any_element(),
+                kit::target(
+                    div()
+                        .id(SharedString::from(format!("party-compare-{word}")))
+                        .child(label(word))
+                        .with_tooltip(whole),
+                    whole,
+                )
+                .into_any_element(),
             ));
         }
     }
@@ -265,16 +269,22 @@ fn row(
         selected,
         unsaved,
     } = data;
-    let compared = COMPARE_WORDS
-        .iter()
-        .zip(&compare)
-        .filter(|(word, value)| **word != "DC" || value.as_str() != "—")
-        .map(|(word, value)| format!("{word} {value}"))
-        .collect::<Vec<_>>()
-        .join(" · ");
+    // The values a member has: a spell DC only for a caster. The narrow line uses the short words;
+    // the row's name the whole ones.
+    let values = |words: &dyn Fn(usize) -> &'static str| {
+        compare
+            .iter()
+            .enumerate()
+            .filter(|(at, value)| *at != 2 || value.as_str() != "—")
+            .map(|(at, value)| format!("{} {value}", words(at)))
+            .collect::<Vec<_>>()
+            .join(" · ")
+    };
+    let compared = values(&|at| COMPARE_WORDS[at]);
+    let compared_whole = values(&|at| COMPARE[at].1);
     let known = |n: Option<i64>| n.map_or_else(|| "?".to_owned(), |n| n.to_string());
     let name = format!(
-        "{member_name}{}{} · {summary} · {compared} · HP {} · AC {}{}",
+        "{member_name}{}{} · {summary} · {compared_whole} · HP {} · AC {}{}",
         if guest { " · Guest" } else { "" },
         if local_edits { " · Local edits" } else { "" },
         splat_party::combat_sync::fraction(known(hp), known(max_hp)),

@@ -4851,7 +4851,9 @@ sheet read does not come, check the connection in Settings.`), so the state has 
 The Party header states the connection and the sheet's age: `Connected · Fetched 3 h ago`, never `Cached`.
 The sheet's `D&D Beyond ↗` link follows its kind line (`Dwarf · Fighter · Level 6`), `L` after the words, so it
 stays with the sheet at any width. In the list, temporary HP keeps `S` before the HP it adds to, so the two numbers
-read apart. The sync panel's help for the maximum HP modifier sits directly under its stepper, before the death
+read apart. The compare headings `PER`, `INS` and `DC` show their whole names on hover, and each
+heading's name is its whole name; a member's row gives the values with the whole names
+(`Passive Perception 13 · Passive Insight 12 · Spell save DC 14`), so the keys that reach the row reach the words. The sync panel's help for the maximum HP modifier sits directly under its stepper, before the death
 saves.
 
 The Party page's notices and results that come and go sit in the page's one footer, below the list and the

@@ -81,6 +81,23 @@ fn list_and_sheet() {
         Some(members[0].clone()),
         "Up and Enter open the first member"
     );
+    // Issue 1119: the compare headings' whole names are their names, and the row the keys reach
+    // names each value with its whole name; no hover is needed.
+    for whole in ["Passive Perception", "Passive Insight", "Spell save DC"] {
+        assert!(
+            crate::gui::kit::probe::names().iter().any(|name| name == whole),
+            "the heading {whole}"
+        );
+    }
+    let first = shell.read(|root| root.app.party.reader.members[0].name.clone());
+    let row = crate::gui::kit::probe::names()
+        .into_iter()
+        .find(|name| name.starts_with(&format!("{first} · ")))
+        .expect("the first member's row");
+    assert!(
+        row.contains(" · Passive Perception ") && row.contains(" · Passive Insight "),
+        "the row's whole names: {row}"
+    );
     shell.press("shift-f10");
     assert!(
         !shell.update(|_, _, cx| crate::gui::kit::menu::any_open(cx)),
