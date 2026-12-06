@@ -1334,6 +1334,31 @@ impl NoteModel {
         Some(self.byte(change.covering(at..at).start))
     }
 
+    /// A kept range carried into the words now, whole: as it is while the words are the same;
+    /// across the one change made since, moved with the words before it when that change does
+    /// not reach its inside (a change that ends at its start or starts at its end leaves it
+    /// whole); else `None`. A caller that keeps a range across many changes carries it after
+    /// each (the note editor's made notes).
+    pub fn carry_range(&self, kept: &Stamped<Range<NoteByte>>) -> Option<Stamped<Range<NoteByte>>> {
+        let (start, end) = (kept.value.start.0, kept.value.end.0);
+        if kept.revision == self.revision {
+            return Some(self.stamp(NoteByte(start)..NoteByte(end)));
+        }
+        let (made, change) = self.last_change?;
+        if made != self.revision || kept.revision.0 + 1 != made.0 {
+            return None;
+        }
+        let (old_end, new_end) = (change.at + change.old, change.at + change.new);
+        if old_end <= start {
+            let moved = start - old_end + new_end..end - old_end + new_end;
+            Some(self.stamp(NoteByte(moved.start)..NoteByte(moved.end)))
+        } else if change.at >= end {
+            Some(self.stamp(NoteByte(start)..NoteByte(end)))
+        } else {
+            None
+        }
+    }
+
     /// A byte of the note from outside (the handle, the Reader, a press): clipped to the
     /// words, to the window (`window`) and to a character boundary. The one way a plain number
     /// becomes a `NoteByte`.

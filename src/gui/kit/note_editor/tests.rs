@@ -208,8 +208,18 @@ impl super::LinkSource for TestLinks {
         };
         self.created.borrow_mut().push(name.clone());
         let (created, made) = (self.created.clone(), name.clone());
+        let (seen, checked) = (self.created.clone(), name.clone());
         Ok(super::MadeFile {
             name: name.clone(),
+            check: Rc::new(move |_| {
+                if seen.borrow().contains(&checked) {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "“{checked}” changed or moved since Splat made it, so it stays."
+                    ))
+                }
+            }),
             unmake: Rc::new(move |_| {
                 let mut created = created.borrow_mut();
                 let at = created
@@ -10842,7 +10852,8 @@ fn the_link_picker() {
     shell.press("enter");
     assert_eq!(words(&pair), "[[Ash Tower]]");
     assert_eq!(links.created.borrow().as_slice(), ["Ash Tower"]);
-    // Its Undo, under the note: the note goes, and its link with it.
+    // Its Undo, under the note: the inverse of its one edit. The note goes, and the words the
+    // link replaced (the marks and the words typed) come back in its place.
     let says =
         |shell: &mut Shell, part: &str| shell.texts().iter().any(|(words, _)| words.contains(part));
     assert!(says(
@@ -10851,12 +10862,38 @@ fn the_link_picker() {
     ));
     shell.capture("note-editor-link-picker__02-made-note__1200x800");
     shell.click("Undo add “Ash Tower”");
-    assert_eq!(words(&pair), "", "Undo took the link out");
+    assert_eq!(words(&pair), "[[Ash Tower", "Undo put the typed words back");
     assert!(links.created.borrow().is_empty(), "Undo removed the note");
     assert!(
         shell.bounds("Undo add “Ash Tower”").is_none(),
         "its line went with its Undo"
     );
+    // Ctrl+K over selected words, then Create: Undo gives the selected words back whole.
+    pair.reset(&mut shell, Which::Note, "Met Ash Tower today", 4..13, false);
+    shell.press("ctrl-k");
+    assert_eq!(rows(&mut shell, &pair), Some(1), "only Create");
+    shell.press("enter");
+    assert_eq!(words(&pair), "Met [[Ash Tower]] today");
+    shell.click("Undo add “Ash Tower”");
+    assert_eq!(
+        words(&pair),
+        "Met Ash Tower today",
+        "a typed-over selection comes back whole"
+    );
+    // The same link typed again before it: Undo takes back its own edit, never the other link.
+    pair.reset(&mut shell, Which::Note, "", 0..0, false);
+    shell.type_text("[[Ash Tower");
+    shell.press("enter");
+    shell.press("home");
+    shell.insert_text("[[Ash Tower]] ");
+    assert_eq!(words(&pair), "[[Ash Tower]] [[Ash Tower]]");
+    shell.click("Undo add “Ash Tower”");
+    assert_eq!(
+        words(&pair),
+        "[[Ash Tower]] [[Ash Tower",
+        "Undo took back its own link, not the one typed later"
+    );
+    assert!(links.created.borrow().is_empty());
     // A, then an unrelated B: Undo of A leaves B's note, B's link and the words between.
     pair.reset(&mut shell, Which::Note, "", 0..0, false);
     shell.type_text("[[Ash Tower");
@@ -10866,19 +10903,23 @@ fn the_link_picker() {
     shell.press("enter");
     assert_eq!(words(&pair), "[[Ash Tower]] and [[Brook Mill]]");
     shell.click("Undo add “Ash Tower”");
-    assert_eq!(words(&pair), " and [[Brook Mill]]", "B's words stay");
+    assert_eq!(
+        words(&pair),
+        "[[Ash Tower and [[Brook Mill]]",
+        "B's words stay"
+    );
     assert_eq!(
         links.created.borrow().as_slice(),
         ["Brook Mill"],
         "B's note stays"
     );
-    // B's file changed since: its Undo refuses, says why, and the link stays.
+    // B's file changed since: its Undo refuses, says why, and changes nothing.
     links.created.borrow_mut().clear();
     shell.click("Undo add “Brook Mill”");
     assert_eq!(
         words(&pair),
-        " and [[Brook Mill]]",
-        "a refused Undo takes no link"
+        "[[Ash Tower and [[Brook Mill]]",
+        "a refused Undo changes no word"
     );
     assert!(says(
         &mut shell,
@@ -10888,34 +10929,24 @@ fn the_link_picker() {
         shell.bounds("Undo add “Brook Mill”").is_none(),
         "a refused Undo ends"
     );
-    // The link written twice since: the Undo does nothing and says why; with no link left, it
-    // removes the note.
+    // The words changed where the link was (an outside change): the Undo refuses, says why,
+    // and the note stays.
     pair.reset(&mut shell, Which::Note, "", 0..0, false);
     shell.type_text("[[Cold Ford");
     shell.press("enter");
-    pair.reset(
-        &mut shell,
-        Which::Note,
-        "[[Cold Ford]] [[Cold Ford]]",
-        0..0,
-        false,
-    );
-    shell.click("Undo add “Cold Ford”");
-    assert_eq!(
-        words(&pair),
-        "[[Cold Ford]] [[Cold Ford]]",
-        "a link written twice stops the Undo"
-    );
-    assert_eq!(links.created.borrow().as_slice(), ["Cold Ford"]);
-    assert!(says(
-        &mut shell,
-        "The note links “Cold Ford” more than once now"
-    ));
-    shell.capture("note-editor-link-picker__03-made-note-held__1200x800");
     pair.reset(&mut shell, Which::Note, "Cold", 0..0, false);
     shell.click("Undo add “Cold Ford”");
     assert_eq!(words(&pair), "Cold");
-    assert!(links.created.borrow().is_empty(), "the note went");
+    assert_eq!(
+        links.created.borrow().as_slice(),
+        ["Cold Ford"],
+        "a link that changed stops the Undo before it acts"
+    );
+    assert!(says(
+        &mut shell,
+        "The link to “Cold Ford” changed since Splat wrote it"
+    ));
+    shell.capture("note-editor-link-picker__03-made-note-ended__1200x800");
     // `NoteHandle::insert_link`: over the selected words, which it shows, as one step.
     pair.reset(&mut shell, Which::Note, "Met wolf today", 4..8, false);
     let (note, wolf) = (

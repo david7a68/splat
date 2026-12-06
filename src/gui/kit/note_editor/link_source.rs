@@ -54,13 +54,18 @@ pub struct NewNote {
     pub link: String,
 }
 
-/// A note that `LinkSource::make` made: its name, and its Undo, which removes the file only while
-/// it holds the bytes Splat wrote (else it refuses, and says why in the DM's words).
+/// A note that `LinkSource::make` made: its name, the check that its file still holds the bytes
+/// Splat wrote (it changes nothing), and its Undo, which removes the file only while it holds
+/// them. Each refuses with why, in the DM's words.
 #[derive(Clone)]
 pub struct MadeFile {
     pub name: String,
+    pub check: Check,
     pub unmake: Unmake,
 }
+
+/// A made note's check (`MadeFile::check`).
+pub type Check = Rc<dyn Fn(&App) -> Result<(), String>>;
 
 /// A made note's Undo (`MadeFile::unmake`): `Err` is why it refused, in the DM's words.
 pub type Unmake = Rc<dyn Fn(&mut App) -> Result<(), String>>;
@@ -68,6 +73,16 @@ pub type Unmake = Rc<dyn Fn(&mut App) -> Result<(), String>>;
 /// The campaign's notes and Timeline events as the link picker reads them. Each call reads the
 /// campaign as it is now.
 pub trait LinkSource: 'static {
+    /// Whether every index `find` reads is there. O(1). An open picker asks for the rest
+    /// (`prepare`), outside a draw; a closed one never does, so no index is made for it.
+    fn prepared(&self) -> bool {
+        true
+    }
+
+    /// Make the indexes `find` reads that are not there yet (the Timeline's names). Called only
+    /// while a picker lists notes, and never in a draw.
+    fn prepare(&self, _: &mut App) {}
+
     /// Changes whenever the rows can change (a new read of the campaign's notes). O(1).
     fn revision(&self) -> u64;
 
