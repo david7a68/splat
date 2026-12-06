@@ -394,6 +394,21 @@ impl Reader {
 
     /// What the read view draws between the title and the values. It reads the note's file
     /// only at a new load of the index (`refresh_group_fault`).
+    /// The place loop's warning of the entry on show, made once for the entry and the index.
+    fn loop_words(&mut self, item: &Item, index: &ContentIndex) -> Option<String> {
+        let id = item.entry.id;
+        match &self.loop_words {
+            Some((kept, load, words)) if *kept == id && *load == index.generation() => {
+                words.clone()
+            }
+            _ => {
+                let words = index.place_loop_words(id);
+                self.loop_words = Some((id, index.generation(), words.clone()));
+                words
+            }
+        }
+    }
+
     pub fn body_facts(
         &mut self,
         item: &Item,
@@ -462,11 +477,9 @@ impl Reader {
         let warnings = index
             .errors
             .iter()
-            .filter(|error| {
-                error.starts_with(&format!("{}:", item.entry.path))
-                    || error.starts_with(&format!("{} is in ", item.entry.name))
-            })
+            .filter(|error| error.starts_with(&format!("{}:", item.entry.path)))
             .cloned()
+            .chain(self.loop_words(item, index))
             .collect();
         let duplicate = index.duplicate_world.contains_key(&item.entry.path);
         let has_prose = self.has_prose(item, index);
@@ -669,6 +682,35 @@ impl Reader {
             self.choose_link(positions.clone(), target);
         }
         self.settle(followed)
+    }
+
+    /// A press on a note link, by where it goes (`Destination`), as the reader that showed the
+    /// link found it from its own note: the note, a choice of several, or a note that does not
+    /// exist.
+    pub fn follow_to(
+        &mut self,
+        index: &ContentIndex,
+        to: &crate::lookup::card::Destination,
+    ) -> Option<Nav> {
+        use crate::lookup::card::Destination;
+        let go = match to {
+            Destination::Object { id, path, heading } => {
+                Go::Item(index.place(*id, path)?, heading.clone())
+            }
+            Destination::Several { ids, words } => {
+                let positions: Vec<usize> =
+                    ids.iter().filter_map(|&id| index.position(id)).collect();
+                self.choose_link(positions.clone(), words);
+                Go::Many(positions)
+            }
+            Destination::Nothing { words } => {
+                // The note's name, as a missing note's link names it: no heading, no alias.
+                let name = words.split('|').next().unwrap_or(words);
+                Go::Missing(name.split('#').next().unwrap_or(name).trim().to_owned())
+            }
+            Destination::Timeline(id) => Go::Timeline(id.clone()),
+        };
+        self.settle(go)
     }
 
     /// A press on a link to the note at `at`.
