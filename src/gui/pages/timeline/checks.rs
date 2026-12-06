@@ -274,8 +274,7 @@ pub(crate) fn render_in(
         )
         .into_any_element();
         let align = (reveal == Some(*at)).then_some(kit::reveal::Align::Least);
-        let form = root.pages.timeline.form.clone();
-        column = column.child(kit::reveal::revealed(line, &form, align));
+        column = column.child(kit::reveal::revealed(line, align));
         if check.is_none()
             && let Some((Some(place), words)) = &problem
             && place == at

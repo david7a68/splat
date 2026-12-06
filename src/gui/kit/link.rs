@@ -156,7 +156,6 @@ impl RenderOnce for Link {
             .cursor_pointer()
             .hover(|s| s.text_color(c.focus))
             .role(gpui::Role::Link)
-            .focus_visible(|s| s.border(FOCUS_WIDTH).border_color(c.focus))
             .aria_label(name.clone());
         let mut ring = None;
         let mut card = None;
@@ -168,7 +167,8 @@ impl RenderOnce for Link {
                     let drawn = super::link_card::prepare(&self.id, &subject, keyboard, window, cx);
                     card = Some((subject, drawn));
                 }
-                link.track_focus(&focus).children(reveal)
+                super::focus::tab_stop(link, &focus, super::focus::Ring::Border, window, cx)
+                    .children(reveal)
             }
             None => match self.opens.take() {
                 // A card needs to know when the link has the keyboard: the link keeps its handle.
@@ -180,9 +180,13 @@ impl RenderOnce for Link {
                     let keyboard = super::link_card::keyboard_on(&focus, window);
                     let drawn = super::link_card::prepare(&self.id, &subject, keyboard, window, cx);
                     card = Some((subject, drawn));
-                    link.track_focus(&focus.tab_stop(true))
+                    let focus = focus.tab_stop(true);
+                    super::focus::tab_stop(link, &focus, super::focus::Ring::Border, window, cx)
                 }
-                None => link.focusable().tab_stop(true),
+                None => {
+                    let focus = super::focus::own_handle(&self.id, window, cx).tab_stop(true);
+                    super::focus::tab_stop(link, &focus, super::focus::Ring::Border, window, cx)
+                }
             },
         };
         link = match self.fit {

@@ -120,8 +120,9 @@ impl StatusLink {
 }
 
 impl RenderOnce for StatusLink {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = colors();
+        let keyboard = super::focus::own_handle(&self.id, window, cx).tab_stop(true);
         let mut link = div()
             .id(self.id.clone())
             .flex()
@@ -132,10 +133,7 @@ impl RenderOnce for StatusLink {
             .rounded(RADIUS_CONTROL)
             .cursor_pointer()
             .hover(|s| s.bg(c.hover))
-            .focusable()
-            .tab_stop(true)
             .role(gpui::Role::Link)
-            .focus_visible(|s| s.border(FOCUS_WIDTH).border_color(c.focus))
             .aria_label(
                 self.hint
                     .clone()
@@ -144,6 +142,7 @@ impl RenderOnce for StatusLink {
             // Its word is underlined, as every link's is, so the DM sees that it opens
             // something (`design::status_link`).
             .child(status_line(&self.status, true));
+        link = super::focus::tab_stop(link, &keyboard, super::focus::Ring::Border, window, cx);
         if let Some(hint) = self.hint {
             link = link.tooltip(tip(hint));
         }
