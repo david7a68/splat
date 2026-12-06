@@ -1063,6 +1063,24 @@ impl Splat {
         }
     }
 
+    /// `Make a house rule note`: the note is made and put in play (`Encounters`), and Rules
+    /// and runs shows it switched on, with the result's Undo and the note's file. Why it failed
+    /// shows there too, in the footer that holds the settings' errors.
+    fn make_house_rule_note(&mut self) {
+        let Some(campaign) = self.campaigns.active_campaign() else {
+            return;
+        };
+        match self.encounters.make_house_rule_note(&campaign) {
+            Ok(_) => {
+                self.lookup.refresh();
+                self.lookup.files_changed = true;
+            }
+            Err(error) => self.encounters.say_settings_error(error),
+        }
+        self.page = Page::Campaign;
+        self.set_campaign_tab(CampaignTab::RunSettings);
+    }
+
     /// A fight that nobody planned, from a reader's `Start fight`: it starts, or Encounters says
     /// why it cannot, as a planned fight's `Start fight` does.
     fn start_fight_with(&mut self, fight: &world::StartFight) {
@@ -1118,6 +1136,12 @@ impl Splat {
     fn toggle_lookup(&mut self) {
         self.notes_give_way();
         self.lookup.toggle();
+    }
+
+    /// Open the entry `id` in Lookup, beside the page (a row's Ctrl+click or middle click).
+    pub(crate) fn open_in_lookup(&mut self, id: uuid::Uuid) {
+        self.notes_give_way();
+        self.lookup.open_id(id);
     }
 
     fn notes_give_way(&mut self) {
@@ -1545,6 +1569,9 @@ impl Splat {
         if std::mem::take(&mut self.trackers.wants_rules) {
             self.page = Page::Campaign;
             self.set_campaign_tab(CampaignTab::RunSettings);
+        }
+        if std::mem::take(&mut self.trackers.wants_house_rule_note) {
+            self.make_house_rule_note();
         }
         if std::mem::take(&mut self.encounters.wants_run_folder) {
             self.page = Page::Campaign;

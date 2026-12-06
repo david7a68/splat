@@ -111,8 +111,10 @@ src/gui/pages/screen/tabs.rs page-focus 2
 # Session page: the plan column beside the note (the Notes panel is
 # never beside the Session page, which has the note itself).
 src/gui/pages/sessions/note.rs page-focus 1
-# Session plan: the Add strip's Fight button's handle, so a new session's keyboard starts there.
-src/gui/pages/sessions/plan.rs page-focus 1
+# Session plan: the Add strip's Fight button's handle, so a new session's keyboard starts there,
+# and each movable row's menu button handle, so a row that Alt+Up or Alt+Down moved keeps the
+# keyboard at its new place.
+src/gui/pages/sessions/plan.rs page-focus 2
 src/gui/pages/sessions/session.rs page-focus 2
 # World: the boxes of an entry's text, Status and Log fields, so Escape there leaves the field.
 src/gui/pages/world/panes.rs page-focus 1
@@ -165,3 +167,14 @@ src/gui/pages/settings/campaign_list.rs dropdown-from-data 1
 src/gui/pages/settings/recording.rs dropdown-from-data 3
 src/gui/pages/world/reader.rs dropdown-from-data 1
 src/gui/rail.rs dropdown-from-data 1
+# Page list rows built by hand, not on `kit::Keys` (`list-row-by-hand`). Each is a list that
+# has keys of its own or waits for its page's PR: Campaign → Packages' package rows, Library's
+# entry list (its own key list, #1079), its section rows and its About row,
+# Lookup's results and its recent notes (its own arrows), the run panel's list, a DM screen
+# tile's rows (Row::steady, arrows of the tile), and the Sessions templates list.
+src/gui/pages/campaigns/packages.rs list-row-by-hand 2
+src/gui/pages/library/list.rs list-row-by-hand 3
+src/gui/pages/lookup/panel.rs list-row-by-hand 2
+src/gui/pages/run/panel.rs list-row-by-hand 1
+src/gui/pages/screen/tile.rs list-row-by-hand 2
+src/gui/pages/sessions/templates.rs list-row-by-hand 1

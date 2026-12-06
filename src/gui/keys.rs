@@ -212,6 +212,18 @@ pub(crate) fn page_sections(page: Page) -> Vec<Section> {
 /// shows them without a scroll, then the app's.
 pub(crate) fn sections(page: Page) -> Vec<Section> {
     let mut all = page_sections(page);
+    // A page list's keys (`kit::Keys`: the arrows, Enter, the row's command keys and its
+    // menu), only while the list or its search has the keyboard.
+    if matches!(
+        page,
+        Page::Encounters | Page::Timeline | Page::World | Page::Party
+    ) {
+        all.push(Section::in_mode(
+            "In a list",
+            "the list has the keyboard",
+            kit::ROW_KEYS,
+        ));
+    }
     // Only while a tab has the keyboard: a place of its own, as a mode is.
     all.push(Section::in_mode(
         "On a row of tabs",
@@ -470,6 +482,11 @@ mod tests {
                 Page::Sessions,
                 "On the Session page",
                 "Show or hide the session list",
+            ),
+            (
+                Page::Sessions,
+                "On a row of the plan",
+                "Move the row up in the plan",
             ),
         ];
         for (page, heading, action) in REQUIRED {

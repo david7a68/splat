@@ -319,6 +319,31 @@ impl Reader {
         }
     }
 
+    /// A press on a roll table's control in this note's words (`roll_table::TableAct`): `Add
+    /// to Log` opens the note's Log field with the result's words; `Add to roll tables` writes
+    /// the table's marker into the note, with its Undo. Both only where the title line offers
+    /// `Add to Log` (the note is the campaign's to change).
+    pub fn press_table(
+        &mut self,
+        act: crate::roll_table::TableAct,
+        item: &Item,
+        index: &ContentIndex,
+        campaign: Option<&Campaign>,
+    ) -> Option<Nav> {
+        let facts = self.title_facts(item, index, campaign);
+        let campaign = campaign.filter(|_| facts.edit)?;
+        match act {
+            crate::roll_table::TableAct::Log(words) => {
+                self.open_log(campaign.id, item.entry.id, &item.entry.name, &words);
+                None
+            }
+            crate::roll_table::TableAct::Mark(table) => {
+                let go = self.table_marked(campaign, item, index, table)?;
+                self.settle(go)
+            }
+        }
+    }
+
     /// What the read view draws between the title and the values. It reads the note's file
     /// only at a new load of the index (`refresh_group_fault`).
     pub fn body_facts(
