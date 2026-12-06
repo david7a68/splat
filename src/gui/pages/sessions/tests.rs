@@ -6838,8 +6838,14 @@ fn find_in_the_note() {
         "the bar replaces in this note"
     );
     shell.update(move |root, _, _| root.app.sessions.gv_choose(earlier));
+    // In Write there too, where a replace could reach its words.
+    shell.update(|root, _, _| root.app.sessions.gv_write());
     let theirs = note_words(&mut shell);
     assert!(theirs.contains("The ferry waits"), "{theirs}");
+    assert!(
+        shell.bounds("Note text").is_some() && shell.bounds("Find").is_none(),
+        "the other note is in Write, with its own bar, closed"
+    );
     let theirs_find = shell.read(|root| root.pages.sessions.note.page_find());
     // Enter in the find field, then in Replace with.
     shell.in_window(move |window, cx| {
