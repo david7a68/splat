@@ -150,7 +150,7 @@ fn encounter_list() {
     shell.press("tab");
     let place = top(&mut shell);
     for key in ["tab", "shift-tab"] {
-        for _ in 0..12 {
+        for _ in 0..80 {
             shell.press(key);
             if let Some((bounds, _)) = crate::gui::kit::probe::focused() {
                 assert!(
