@@ -109,6 +109,13 @@ mod tests {
         let back: Vec<usize> = (0..out.len()).map(|at| splices.back(at)).collect();
         assert_eq!(back, [0, 1, 7, 8, 9, 10, 10, 11]);
         assert_eq!(Splices::of([(2..7, 0), (10..10, 1)]), splices);
+        // A part replaced by other words: its bytes go back to the part's first byte.
+        let mut linked = Splicer::new("ab[[c]]d");
+        linked.replace(2..7, "C");
+        let (made, links) = linked.finish();
+        assert_eq!(made, "abCd");
+        let back: Vec<usize> = (0..made.len()).map(|at| links.back(at)).collect();
+        assert_eq!(back, [0, 1, 2, 7]);
         // Through two steps.
         let second = Splices::of([(0..2, 0)]);
         assert_eq!(Splices::back_through(&[&splices, &second], 0), 7);

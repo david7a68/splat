@@ -6841,7 +6841,11 @@ fn find_in_the_note() {
     let theirs = note_words(&mut shell);
     assert!(theirs.contains("The ferry waits"), "{theirs}");
     let theirs_find = shell.read(|root| root.pages.sessions.note.page_find());
-    shell.in_window(move |window, cx| theirs_find.replace_one(window, cx));
+    // Enter in the find field, then in Replace with.
+    shell.in_window(move |window, cx| {
+        theirs_find.go(true, window);
+        theirs_find.replace_one(window, cx);
+    });
     assert_eq!(
         note_words(&mut shell),
         theirs,
