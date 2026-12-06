@@ -388,7 +388,15 @@ impl Sessions {
         let done = match &moved.wrote {
             Wrote::Note(undo) => match &mut self.draft {
                 None => Err(Refused::Nothing),
-                Some(draft) => match undo.undo(draft) {
+                // A move whose own save failed is written by a later save, by whichever path:
+                // its record is taken from that save here, at the press, so the Undo puts back
+                // the file's bytes at once (`NoteUndo::follow_save`); while the move still waits
+                // in the draft, it leaves the draft.
+                Some(draft) => match {
+                    let mut undo = undo.clone();
+                    undo.follow_save(draft);
+                    undo.undo(draft)
+                } {
                     // The words are back in the draft; only the save failed, which the note's
                     // own state says.
                     Ok(()) | Err(ActFault::NotSaved(..)) => Ok(()),
@@ -415,30 +423,6 @@ impl Sessions {
                 }
             }
             Err(why) => self.say_not_moved(&before, &name, why, true),
-        }
-    }
-
-    /// The open draft was just saved: a move whose own save failed is written now, and its Undo
-    /// is made from what this save's writer did (`NoteUndo::follow_save`). Call it at the save.
-    pub(super) fn moves_follow_save(&mut self) {
-        let (Some(draft), Some(session)) = (self.draft.as_ref(), self.selected) else {
-            return;
-        };
-        if draft.unsaved() {
-            return;
-        }
-        let key = (self.page().root, session);
-        if let Some(moves) = self.moved_rows.get_mut(&key) {
-            // The save the result rests on: each move keeps its result; one whose own save
-            // failed takes the record of this save.
-            moves.source_changed(|moved| {
-                if let Wrote::Note(undo) = &mut moved.wrote
-                    && !undo.written()
-                {
-                    undo.follow_save(draft);
-                }
-                true
-            });
         }
     }
 
