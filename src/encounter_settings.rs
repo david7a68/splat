@@ -94,15 +94,7 @@ impl Options {
     pub fn load(campaign: &Campaign, catalogue: &Catalogue) -> Result<Self, String> {
         let document = CampaignDocument::load(campaign)?;
         let mut entry = Entry::parse(&document.path, &document.text)?;
-        splat::content::list_formats::resolve(
-            &mut entry,
-            &catalogue
-                .entries
-                .values()
-                .map(|e| e.entry.clone())
-                .collect::<Vec<_>>(),
-            &document.text,
-        );
+        splat::content::list_formats::resolve(&mut entry, catalogue.links(), &document.text);
         Self::read(&entry, campaign, catalogue, &document)
     }
 
