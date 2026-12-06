@@ -4097,6 +4097,29 @@ fn section_tiles_are_views_of_the_notes_one_draft() {
         before,
         "Undo took the embed back"
     );
+    // The other way: held over A2, released over B. A2 sees the release first, and its hold
+    // from the last move does not make it take the files: only the note the release is inside
+    // does.
+    let a2_note = section_note(&mut shell, "a2");
+    let held = a2_note.clone();
+    shell.hold_files(a2_line, &[ford.as_str()]);
+    assert!(
+        shell.update(move |_, _, cx| held.holds_drop(cx)),
+        "A2 holds the files"
+    );
+    shell.release_files(b_tile);
+    let now = session_words(&mut shell);
+    let at = now.find(&embed).expect("a note took the files");
+    assert!(
+        at > now.find("## Open threads").unwrap(),
+        "B took the files, in its own section: {now:?}"
+    );
+    assert!(
+        !shell.update(move |_, _, cx| a2_note.holds_drop(cx)),
+        "A2's hold ended"
+    );
+    shell.click("Undo add “Ford.png”");
+    assert_eq!(session_words(&mut shell), before);
     shell.update(|root, _, _| root.app.sessions.save_pending());
     // The capture saved the note, as the autosave would.
     let file = fs::read_to_string(&path).unwrap();
