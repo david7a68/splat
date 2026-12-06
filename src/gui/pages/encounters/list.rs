@@ -6,7 +6,7 @@ use crate::gui::theme::{Density, ICON_SLOT, L, M, S, Type, TypeExt, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use gpui::{
     AnyElement, Context, Div, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
-    StatefulInteractiveElement, Styled, Window, div, px,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, px,
 };
 use splat_encounters_ui::encounters::model::{
     Body, GroupRow, History, Ledger, LedgerFound, PastRow, ReadRun, ReadyRow, RunRow,
@@ -486,6 +486,8 @@ enum Slot {
     InProgress(usize),
     InProgressReason,
     Run(usize),
+    /// A file of the run folder that does not read, beside In progress and outside its count.
+    UnreadFile(usize),
     InProgressEnd,
     /// Ready to run's heading, with the count of its rows shown.
     Ready(usize),
@@ -514,7 +516,8 @@ enum Slot {
         first: bool,
     },
     Past(usize, usize),
-    Unreadables,
+    /// History's Unreadable group, with the count of its files shown.
+    Unreadables(usize),
     Unreadable(usize),
 }
 
@@ -527,6 +530,7 @@ impl Slot {
             Self::InProgress(_) => Block::Named("in-progress"),
             Self::InProgressReason => Block::Named("in-progress-reason"),
             Self::Run(at) => Block::Run(&ledger.in_progress[at].path),
+            Self::UnreadFile(at) => Block::UnreadFile(&ledger.unread[at].path),
             Self::InProgressEnd => Block::Named("in-progress-end"),
             Self::Ready(_) => Block::Named("ready"),
             Self::ReadyBlocked => Block::Named("ready-blocked"),
@@ -540,8 +544,8 @@ impl Slot {
             Self::HistoryReason | Self::History { .. } => Block::Named("history"),
             Self::Session { at, .. } => Block::Session(&history.sessions[at].0),
             Self::Past(session, at) => Block::Past(&history.sessions[session].1[at].path),
-            Self::Unreadables => Block::Named("history-unreadable"),
-            Self::Unreadable(at) => Block::Unreadable(&history.unreadable[at]),
+            Self::Unreadables(_) => Block::Named("history-unreadable"),
+            Self::Unreadable(at) => Block::PastUnreadFile(&history.unreadable[at].path),
         }
     }
 }
@@ -565,6 +569,13 @@ fn slots(
         slots.push(Slot::InProgressReason);
     }
     slots.extend(runs.into_iter().map(Slot::Run));
+    // Beside the rows and outside their count: a file of the run folder that does not read,
+    // whose fight may be unfinished (#1165).
+    slots.extend(
+        (0..ledger.unread.len())
+            .filter(|&at| found.keeps_run(&ledger.unread[at].path))
+            .map(Slot::UnreadFile),
+    );
     slots.push(Slot::InProgressEnd);
     let ready: Vec<usize> = (0..ledger.ready.len())
         .filter(|&at| found.keeps_encounter(&ledger.ready[at].path))
@@ -662,9 +673,12 @@ fn history_slots(history: &History, found: &LedgerFound, open: bool, slots: &mut
         });
         slots.extend(runs.into_iter().map(|run| Slot::Past(at, run)));
     }
-    if !history.unreadable.is_empty() {
-        slots.push(Slot::Unreadables);
-        slots.extend((0..history.unreadable.len()).map(Slot::Unreadable));
+    let unread: Vec<usize> = (0..history.unreadable.len())
+        .filter(|&at| found.keeps_run(&history.unreadable[at].path))
+        .collect();
+    if !unread.is_empty() {
+        slots.push(Slot::Unreadables(unread.len()));
+        slots.extend(unread.into_iter().map(Slot::Unreadable));
     }
 }
 
@@ -695,6 +709,8 @@ fn block(
             |words| reason(words).into_any_element(),
         ),
         Slot::Run(at) => run_row(&ledger.in_progress[at], columns, cx).into_any_element(),
+        // Its words were made at the folder's read.
+        Slot::UnreadFile(at) => unread_file(&ledger.unread[at]).into_any_element(),
         Slot::InProgressEnd | Slot::ReadyEnd | Slot::GroupsEnd => kit::gap(L).into_any_element(),
         Slot::Ready(count) => div()
             .pb(XS)
@@ -776,11 +792,11 @@ fn block(
             }
             block.into_any_element()
         }
-        Slot::Unreadables => div()
+        Slot::Unreadables(count) => div()
             .pl(L)
             .child(kit::heading(
                 kit::Heading::Group {
-                    title: &format!("Unreadable {}", history.unreadable.len()),
+                    title: &format!("Unreadable {count}"),
                     count: 0,
                 },
                 false,
@@ -788,7 +804,9 @@ fn block(
             .into_any_element(),
         Slot::Unreadable(at) => div()
             .pl(L)
-            .child(reason(history.unreadable[at].clone()))
+            .child(reason(SharedString::from(
+                history.unreadable[at].words.clone(),
+            )))
             .into_any_element(),
     }
 }
@@ -804,7 +822,40 @@ enum Block<'a> {
     Group(&'a str),
     Session(&'a str),
     Past(&'a std::path::Path),
-    Unreadable(&'a str),
+    /// A file of the run folder that does not read, beside In progress.
+    UnreadFile(&'a std::path::Path),
+    /// The same file in History's Unreadable group.
+    PastUnreadFile(&'a std::path::Path),
+}
+
+/// A file of the run folder that does not read (#1165): its short words, the reader's whole
+/// diagnostic on hover, and Show file.
+fn unread_file(file: &crate::encounter_run::UnreadRunFile) -> kit::Message {
+    let mut message = kit::Message::new(kit::Tone::Warning, SharedString::from(file.words.clone()))
+        .small()
+        .whole(
+            unread_id(file, "words"),
+            SharedString::from(file.detail.clone()),
+        );
+    if let Some(url) = file.url.clone() {
+        message = message.action(
+            kit::Link::new(unread_id(file, "show"), "Show file")
+                .hint(SharedString::from(file.shown.clone()))
+                .on_click(move |_, _, cx| cx.open_url(&url)),
+        );
+    }
+    message
+}
+
+/// An id of a part of `file`'s row, from its path (`unread_file`).
+pub(super) fn unread_id(
+    file: &crate::encounter_run::UnreadRunFile,
+    part: &'static str,
+) -> ElementId {
+    ElementId::NamedChild(
+        std::sync::Arc::new(ElementId::Path(file.path.clone())),
+        part.into(),
+    )
 }
 
 /// A section heading that opens and closes (`design::section_opened`): a caret, then the words.

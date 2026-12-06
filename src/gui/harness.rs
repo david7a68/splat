@@ -1254,6 +1254,12 @@ const BACKGROUND_READS: &[BackgroundRead] = &[
             root.app.lookup.wait_for_load();
         },
     },
+    // The art index: a reader keeps a note's layout by its generation (`art::generation`), so
+    // an index that lands after `settle` lays every Markdown view on screen out again.
+    BackgroundRead {
+        busy: |root| root.app.art.busy(),
+        wait: |root| root.app.art.wait_for_load(),
+    },
     // The Encounters page's read of its campaign: its lists, the editor's Start fight (which
     // waits while the campaign is read) and the run's Add creature. A read a test holds on
     // purpose (`hold_reads`) stays in flight. A read asked for starts at the next frame, which
@@ -1282,6 +1288,27 @@ impl Shell {
             })
             .expect("window");
     }
+}
+
+/// `settle` waits for every background read (`BACKGROUND_READS`): here an art index that lands
+/// a while after the settle starts, as one does on a loaded machine. A quiet frame after it
+/// then lays out no note again.
+#[test]
+fn settle_waits_for_the_art_index() {
+    let mut shell = Shell::new("settle-art", Seed::Campaign);
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        let _ = tx.send(splat::content::art::ArtIndex::load(std::iter::empty()));
+    });
+    // `update` settles after it: the read is in flight from here.
+    let generation = shell.read(|root| crate::art::generation(&root.ctx));
+    shell.update(|root, _, _| root.app.art.load_from(rx));
+    assert!(
+        !shell.read(|root| root.app.art.busy())
+            && shell.read(|root| crate::art::generation(&root.ctx)) != generation,
+        "settle waited for the art index in flight, and it is in use"
+    );
 }
 
 /// Issue 1043: the cache folder of a test process that ended goes; the folder of a running one,

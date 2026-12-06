@@ -41,6 +41,90 @@ const UNDO_MEMORY_BYTES: usize = if cfg!(any(test, feature = "test-support")) {
     undo::MEMORY_BYTES
 };
 
+/// A `.json` file in the run folder, as one read finds it (#1165): a run of this campaign that
+/// reads, ended or not, or a file that does not read. A file that does not read may be a run or
+/// may not, so no count of runs and no run's standing holds it.
+pub enum RunFile {
+    Read(Box<Run>),
+    Unread(UnreadRunFile),
+}
+
+impl RunFile {
+    /// Read the file at `path` as a run of `campaign`, without its Undo steps.
+    pub fn read(path: &Path, campaign: Uuid) -> Self {
+        let read = read_saved_bytes(path)
+            .map_err(|detail| (UnreadCause::Open, detail))
+            .and_then(|bytes| {
+                Run::from_bytes(path, bytes, campaign)
+                    .map_err(|detail| (UnreadCause::NotARun, detail))
+            });
+        match read {
+            Ok((run, _)) => Self::Read(Box::new(run)),
+            Err((cause, detail)) => Self::Unread(UnreadRunFile::new(path, cause, &detail)),
+        }
+    }
+}
+
+/// Why a file in the run folder does not read, in the words the page shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnreadCause {
+    /// The system did not give its bytes (no permission, gone, too large).
+    Open,
+    /// Its bytes are not a run of this campaign that Splat reads.
+    NotARun,
+}
+
+/// A file in the run folder that does not read (#1165). Its words are made once, at the read:
+/// the file's base name and a short sentence; the reader's whole diagnostic is `detail`, for the
+/// hover. Whether it holds an unfinished fight is unknown, so it is never a run row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnreadRunFile {
+    pub path: Arc<Path>,
+    /// The file's base name, which the list's search finds it by.
+    pub name: Arc<str>,
+    pub cause: UnreadCause,
+    pub words: Arc<str>,
+    pub detail: Arc<str>,
+    /// Where Show file goes, and its hover (the whole path).
+    pub url: Option<Arc<str>>,
+    pub shown: Arc<str>,
+}
+
+impl UnreadRunFile {
+    pub fn new(path: &Path, cause: UnreadCause, detail: &str) -> Self {
+        let name: Arc<str> = path
+            .file_name()
+            .map_or_else(
+                || path.display().to_string(),
+                |name| name.to_string_lossy().into(),
+            )
+            .into();
+        let words = match cause {
+            UnreadCause::Open => format!("Splat cannot open {name} in the run folder."),
+            UnreadCause::NotARun => {
+                format!("Splat cannot read {name} in the run folder as a run of this campaign.")
+            }
+        };
+        Self {
+            path: path.into(),
+            name,
+            cause,
+            words: format!("{words} Whether it holds an unfinished fight is unknown.").into(),
+            detail: detail.into(),
+            url: crate::design::outcome::file_url(path).map(Into::into),
+            shown: path.display().to_string().into(),
+        }
+    }
+}
+
+/// One read of the run folder: the runs that read, and apart from them the files that do not.
+#[derive(Default)]
+pub struct RunFolder {
+    pub runs: Vec<SavedRunInfo>,
+    /// By path.
+    pub unread: Vec<UnreadRunFile>,
+}
+
 fn read_saved(path: &Path, campaign: Uuid) -> Result<SavedRun, String> {
     splat_campaign::encounter_run::read_saved(path, campaign)
 }
@@ -103,6 +187,160 @@ pub struct OfferedGroups {
     /// Groups for an encounter, when the run cannot say which encounter it is.
     pub other: Vec<Arc<RunGroup>>,
 }
+/// Arrivals' groups (`keep_arrival_offer`): every offered group in Find a group's list
+/// (`kit::Picker`), and the ones that show as rows, in one ordered list with their headings
+/// (`items`): this encounter's, tonight's plan's, then the ones the DM chose, each once. The
+/// panel draws only the items in view. Made once for each read of the groups or change of the
+/// plan, never at a frame: a campaign's groups can be thousands.
+#[derive(Default)]
+pub struct ArrivalOffer {
+    /// What the rows and the list were made from: the groups' read, the run's encounter and the
+    /// plan's names.
+    made: Option<(crate::design::memo::Revision, Option<Uuid>, Vec<String>)>,
+    /// The groups for this encounter.
+    own: Vec<Uuid>,
+    /// The groups for any encounter that tonight's plan names.
+    planned: Vec<Uuid>,
+    /// The groups the DM chose in Find a group that show for no other reason, newest first.
+    picks: Vec<Uuid>,
+    /// Every offered group, in the read's order, with its name index: Find a group's list.
+    pub choices: Arc<splat_content::matching::choices::ChoiceList<Uuid>>,
+    by_id: std::collections::HashMap<Uuid, Arc<RunGroup>>,
+    /// The rows in their order, with their headings: the one list the panel draws.
+    items: Vec<ArrivalItem>,
+    /// Moves on with each change of the list or of the rows: the picker's revision, and the
+    /// panel's cue to lay its rows out again.
+    pub serial: u64,
+    /// The group whose total takes the keyboard, and whose row comes into view, in the next
+    /// frame: the one just chosen.
+    pub focus: std::cell::Cell<Option<Uuid>>,
+}
+
+/// One item of Arrivals' rows: a heading with its count, or a group.
+#[derive(Clone)]
+pub enum ArrivalItem {
+    Heading(&'static str, usize),
+    Group(Arc<RunGroup>),
+}
+
+impl ArrivalOffer {
+    /// Make the rows and the list again when the groups, the encounter or the plan changed.
+    /// A chosen group that is no longer offered, or that now shows for another reason, goes
+    /// from the chosen ones.
+    pub fn keep(
+        &mut self,
+        groups: Option<&Arc<Vec<Arc<RunGroup>>>>,
+        revision: crate::design::memo::Revision,
+        source: Option<Uuid>,
+        planned: &[String],
+    ) {
+        if self
+            .made
+            .as_ref()
+            .is_some_and(|(at, from, plan)| *at == revision && *from == source && plan == planned)
+        {
+            return;
+        }
+        self.made = Some((revision, source, planned.to_vec()));
+        let offered = groups.map_or_else(OfferedGroups::default, |groups| {
+            OfferedGroups::of(groups, source)
+        });
+        let in_plan = |group: &Arc<RunGroup>| {
+            planned
+                .iter()
+                .any(|name| name.eq_ignore_ascii_case(&group.name))
+        };
+        self.planned = offered
+            .any
+            .iter()
+            .filter(|group| in_plan(group))
+            .map(|group| group.id)
+            .collect();
+        self.own = offered.own.iter().map(|group| group.id).collect();
+        let all: Vec<Arc<RunGroup>> = offered
+            .own
+            .iter()
+            .chain(&offered.any)
+            .chain(&offered.other)
+            .cloned()
+            .collect();
+        self.choices = Arc::new(splat_content::matching::choices::ChoiceList::new(
+            all.iter()
+                .map(|group| (group.id, group.name.clone(), Some(group.path.clone()))),
+        ));
+        self.by_id = all.into_iter().map(|group| (group.id, group)).collect();
+        self.order();
+    }
+
+    /// The rows again, from the three sets: each group once, under its heading.
+    fn order(&mut self) {
+        let (own, planned) = (&self.own, &self.planned);
+        let by_id = &self.by_id;
+        self.picks
+            .retain(|id| by_id.contains_key(id) && !own.contains(id) && !planned.contains(id));
+        let mut items = Vec::new();
+        for (heading, ids) in [
+            ("For this encounter", own),
+            ("In tonight’s plan", planned),
+            ("Chosen", &self.picks),
+        ] {
+            let groups: Vec<&Arc<RunGroup>> = ids.iter().filter_map(|id| by_id.get(id)).collect();
+            if groups.is_empty() {
+                continue;
+            }
+            items.push(ArrivalItem::Heading(heading, groups.len()));
+            items.extend(groups.into_iter().cloned().map(ArrivalItem::Group));
+        }
+        self.items = items;
+        self.serial += 1;
+    }
+
+    /// The rows in their order, with their headings.
+    pub fn items(&self) -> &[ArrivalItem] {
+        &self.items
+    }
+
+    /// The place of group `id`'s row in `items`, if it shows: one look over the rows, made
+    /// only for a pick.
+    pub fn item_of(&self, id: Uuid) -> Option<usize> {
+        self.items
+            .iter()
+            .position(|item| matches!(item, ArrivalItem::Group(group) if group.id == id))
+    }
+
+    /// The groups the DM chose that show for no other reason, newest first.
+    pub fn picks(&self) -> impl Iterator<Item = &Arc<RunGroup>> {
+        self.picks.iter().filter_map(|id| self.by_id.get(id))
+    }
+
+    /// Every offered group.
+    pub fn len(&self) -> usize {
+        self.by_id.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.by_id.is_empty()
+    }
+
+    /// Whether any group shows as a row.
+    pub fn has_rows(&self) -> bool {
+        !self.items.is_empty()
+    }
+
+    /// The DM chose `id` in Find a group: a group with no row yet comes first among the chosen;
+    /// either way its row comes into view with the keyboard in its total.
+    pub fn pick(&mut self, id: Uuid) {
+        if !self.by_id.contains_key(&id) {
+            return;
+        }
+        if !self.own.contains(&id) && !self.planned.contains(&id) && !self.picks.contains(&id) {
+            self.picks.insert(0, id);
+            self.order();
+        }
+        self.focus.set(Some(id));
+    }
+}
+
 impl OfferedGroups {
     pub fn of(groups: &[Arc<RunGroup>], encounter: Option<Uuid>) -> Self {
         let mut offered = Self::default();
@@ -390,6 +628,8 @@ pub struct Run {
         crate::difficulty::Kept<Uuid, Option<crate::difficulty::Fitted>, ArrivalLineKey>,
     /// The groups' revision that `arrival_lines` was last trimmed to.
     pub arrival_lines_seen: Option<crate::design::memo::Revision>,
+    /// Arrivals' rows and its Find a group list (`keep_arrival_offer`).
+    pub arrival_offer: ArrivalOffer,
     /// How often frames asked for the Arrivals words, and how often they were worked out.
     #[cfg(any(test, feature = "test-support"))]
     pub arrival_counts: (usize, usize),
@@ -1085,6 +1325,7 @@ impl Run {
             #[cfg(any(test, feature = "test-support"))]
             arrival_counts: (0, 0),
             arrival_summaries: None,
+            arrival_offer: ArrivalOffer::default(),
             totals_revision: 0,
             reads_from: None,
             groups_read: crate::design::memo::Revised::new(()),
@@ -5278,7 +5519,14 @@ impl Run {
         path: &Path,
         campaign: Uuid,
     ) -> Result<(Self, Option<Box<serde_json::value::RawValue>>), String> {
-        let bytes = read_saved_bytes(path)?;
+        Self::from_bytes(path, read_saved_bytes(path)?, campaign)
+    }
+    /// `load` of the bytes `bytes` read from `path`.
+    fn from_bytes(
+        path: &Path,
+        bytes: Vec<u8>,
+        campaign: Uuid,
+    ) -> Result<(Self, Option<Box<serde_json::value::RawValue>>), String> {
         let mut saved = splat_campaign::encounter_run::reopen_file(path, &bytes, campaign)?;
         let saved_undo = saved.undo.take();
         let panel = if saved.state.phase == Phase::Setup {
@@ -5355,6 +5603,7 @@ impl Run {
             #[cfg(any(test, feature = "test-support"))]
             arrival_counts: (0, 0),
             arrival_summaries: None,
+            arrival_offer: ArrivalOffer::default(),
             totals_revision: 0,
             reads_from: None,
             groups_read: crate::design::memo::Revised::new(()),
@@ -5450,11 +5699,14 @@ impl Run {
         Ok((run, saved_undo))
     }
     /// The campaign's saved runs, or why the folder cannot be listed (R41: a folder that is not
-    /// there against one that is there and cannot be read).
-    pub fn list(directory: &Path, campaign: Uuid) -> Result<Vec<SavedRunInfo>, RunFolderFault> {
+    /// there against one that is there and cannot be read). A file that does not read is kept
+    /// apart from the runs (`RunFolder::unread`), so no list can leave it out unnamed and no
+    /// count of runs holds it (#1165).
+    pub fn list(directory: &Path, campaign: Uuid) -> Result<RunFolder, RunFolderFault> {
         let unreadable = |error: std::io::Error| RunFolderFault::unreadable(directory, &error);
         let entries = RunFolderFault::read(directory)?;
         let mut runs = Vec::new();
+        let mut unread = Vec::new();
         let mut close_order = BTreeMap::new();
         let mut copy_numbers = BTreeMap::new();
         let mut changed_elsewhere = BTreeSet::new();
@@ -5463,8 +5715,8 @@ impl Run {
             if path.extension().is_some_and(|e| e == "json") {
                 let modified = crate::hermetic::file_time(&path);
                 // A row needs no Undo steps, so the list does not rebuild them.
-                match Self::load(&path, campaign) {
-                    Ok((run, _)) => {
+                match RunFile::read(&path, campaign) {
+                    RunFile::Read(run) => {
                         close_order.insert(path.clone(), run.recovery.closed_order);
                         copy_numbers.insert(path.clone(), run.recovery.number(&run.name));
                         if let Some(original) = run.recovery.copied_from {
@@ -5472,27 +5724,11 @@ impl Run {
                         }
                         runs.push(run.info(path, modified, true));
                     }
-                    Err(_) => {
-                        let name = path.file_name().unwrap_or_default().to_string_lossy();
-                        runs.push(SavedRunInfo {
-                            label: format!("Unreadable run: {name}"),
-                            id: None,
-                            source: None,
-                            encounter: String::new(),
-                            standing: Standing::Unreadable,
-                            setup: false,
-                            saved_at: modified,
-                            unsent: Vec::new(),
-                            // The bytes this read found, so a delete from this row checks them.
-                            seen: fs::read(&path)
-                                .ok()
-                                .map(|bytes| splat_campaign::file_batch::Print::of(&bytes)),
-                            path,
-                        });
-                    }
+                    RunFile::Unread(file) => unread.push(file),
                 }
             }
         }
+        unread.sort_by(|a: &UnreadRunFile, b| a.path.cmp(&b.path));
         let after_copy = |run: &SavedRunInfo| {
             copy_numbers
                 .get(&run.path)
@@ -5555,7 +5791,7 @@ impl Run {
                 }
             }
         }
-        Ok(runs)
+        Ok(RunFolder { runs, unread })
     }
     /// This run as a row on the Encounters page, as it is now and not as its file has it.
     pub fn live_info(&self) -> Option<SavedRunInfo> {
@@ -6117,7 +6353,7 @@ mod tests {
         fs::copy(&renamed, dir.path().join("conflict.json")).unwrap();
         let error = find_run(dir.path(), campaign, run.id).unwrap_err();
         assert!(error.contains("Bridge fight.json") && error.contains("conflict.json"));
-        let rows = Run::list(dir.path(), campaign).unwrap();
+        let rows = Run::list(dir.path(), campaign).unwrap().runs;
         assert_eq!(rows.len(), 2);
         assert!(
             rows.iter()
@@ -8418,7 +8654,7 @@ mod tests {
         run.save_as_new_run().unwrap();
         assert!(run.close_run());
         let latest = run.id;
-        let copies = Run::list(dir.path(), campaign).unwrap();
+        let copies = Run::list(dir.path(), campaign).unwrap().runs;
         assert_eq!(copies[0].id, Some(latest));
         assert_eq!(copies[0].encounter, "Ambush");
         assert!(copies[0].label.starts_with("Copy 1 · Round "));
@@ -8438,7 +8674,7 @@ mod tests {
         // row's label carries an order word.
         {
             let _opened = Run::open(&original, campaign).unwrap();
-            let rows = Run::list(dir.path(), campaign).unwrap();
+            let rows = Run::list(dir.path(), campaign).unwrap().runs;
             assert_eq!(rows[0].id, Some(latest), "iter-28-R-FM8: A first");
             assert!(
                 rows.iter()
@@ -8450,7 +8686,7 @@ mod tests {
         let mut old = Run::open(&original, campaign).unwrap();
         assert!(old.close_run());
         assert_eq!(
-            Run::list(dir.path(), campaign).unwrap()[0].id,
+            Run::list(dir.path(), campaign).unwrap().runs[0].id,
             Some(original_id)
         );
     }
@@ -8466,7 +8702,7 @@ mod tests {
         run.apply(Command::Damage(0, 1)).unwrap();
         assert!(run.save().is_err());
         run.save_as_new_run().unwrap();
-        let rows = Run::list(dir.path(), campaign).unwrap();
+        let rows = Run::list(dir.path(), campaign).unwrap().runs;
         let preserved = rows.iter().find(|row| row.id == Some(first)).unwrap();
         assert!(
             preserved.label.starts_with("Copy 1 · Changed on disk · "),
@@ -8863,7 +9099,7 @@ mod tests {
         run.came_from(encounter);
         run.dirty = true;
         run.save().unwrap();
-        let saved = Run::list(dir.path(), campaign).unwrap();
+        let saved = Run::list(dir.path(), campaign).unwrap().runs;
         assert_eq!(saved[0].source, Some(encounter));
         assert_eq!(saved[0].standing, Standing::Unfinished);
         assert_eq!(saved[0].id, Some(run.id));
@@ -8871,7 +9107,7 @@ mod tests {
 
         run.apply(Command::End("Party won".into())).unwrap();
         run.save().unwrap();
-        let saved = Run::list(dir.path(), campaign).unwrap();
+        let saved = Run::list(dir.path(), campaign).unwrap().runs;
         assert_eq!(saved[0].standing, Standing::Ended);
         assert!(saved[0].label.starts_with("Party won · Ended · Round 1"));
         assert_eq!(run.live_info().unwrap().standing, Standing::Ended);
@@ -8897,7 +9133,7 @@ mod tests {
         run.apply(Command::Damage(0, 1)).unwrap();
         run.apply(Command::Damage(1, 1)).unwrap();
         run.save().unwrap();
-        let saved = Run::list(dir.path(), campaign).unwrap();
+        let saved = Run::list(dir.path(), campaign).unwrap().runs;
         assert_eq!(saved[0].unsent, vec![name], "only the linked participant");
     }
 
@@ -8907,9 +9143,59 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let other = Uuid::new_v4();
         started_run_in(dir.path(), other);
-        let saved = Run::list(dir.path(), Uuid::new_v4()).unwrap();
-        assert_eq!(saved[0].standing, Standing::Unreadable);
-        assert_eq!(saved[0].id, None);
+        // #1165: beside it, a file that is no run at all, and one the system does not give.
+        fs::write(dir.path().join("initiative-backup.json"), "{}").unwrap();
+        fs::create_dir(dir.path().join("folder.json")).unwrap();
+        let folder = Run::list(dir.path(), Uuid::new_v4()).unwrap();
+        assert!(
+            folder.runs.is_empty(),
+            "a file that does not read is no run row"
+        );
+        let unread: Vec<_> = folder
+            .unread
+            .iter()
+            .map(|file| (&*file.name, &*file.words))
+            .collect();
+        let name =
+            |path: &std::path::Path| path.file_name().unwrap().to_string_lossy().into_owned();
+        let run = folder
+            .unread
+            .iter()
+            .find(|file| !["initiative-backup.json", "folder.json"].contains(&&*file.name))
+            .expect("the other campaign's run");
+        let run_name = name(&run.path);
+        let not_a_run = |name: &str| {
+            format!(
+                "Splat cannot read {name} in the run folder as a run of this campaign. Whether it \
+                 holds an unfinished fight is unknown."
+            )
+        };
+        let mut expected =
+            vec![
+            (
+                "folder.json".to_owned(),
+                "Splat cannot open folder.json in the run folder. Whether it holds an unfinished \
+                 fight is unknown."
+                    .to_owned(),
+            ),
+            ("initiative-backup.json".to_owned(), not_a_run("initiative-backup.json")),
+            (run_name.clone(), not_a_run(&run_name)),
+        ];
+        expected.sort();
+        let mut unread: Vec<_> = unread
+            .into_iter()
+            .map(|(name, words)| (name.to_owned(), words.to_owned()))
+            .collect();
+        unread.sort();
+        assert_eq!(
+            unread, expected,
+            "each file's base name and a short sentence, no more"
+        );
+        assert_eq!(
+            &*run.detail,
+            format!("{run_name}: Unsupported run version or wrong campaign."),
+            "the reader's whole reason is the detail"
+        );
     }
 
     #[test]
@@ -8920,10 +9206,10 @@ mod tests {
         let path = run.path().unwrap().to_path_buf();
         let before = fs::read(&path).unwrap();
         let time = fs::metadata(&path).unwrap().modified().unwrap();
-        let saved = Run::list(dir.path(), campaign).unwrap();
+        let saved = Run::list(dir.path(), campaign).unwrap().runs;
 
         let deleted = DeletedRun::delete(&saved[0]).unwrap();
-        assert!(Run::list(dir.path(), campaign).unwrap().is_empty());
+        assert!(Run::list(dir.path(), campaign).unwrap().runs.is_empty());
 
         deleted.restore().unwrap();
         assert_eq!(fs::read(&path).unwrap(), before);
@@ -8939,7 +9225,7 @@ mod tests {
 
         // R1: the delete checks the file against the row the list drew, not a read at the click.
         // A sync after the list's read stays, although its bytes are on disk at the click.
-        let listed = Run::list(dir.path(), campaign).unwrap();
+        let listed = Run::list(dir.path(), campaign).unwrap().runs;
         fs::write(&path, b"A synced line").unwrap();
         assert_eq!(
             DeletedRun::delete(&listed[0]).err().as_deref(),
@@ -8951,7 +9237,7 @@ mod tests {
         // R3: the file is gone but the system did not confirm the folder. That is a delete with
         // its Undo, and its message says the fault; it is never a refusal.
         fs::write(&path, &before).unwrap();
-        let listed = Run::list(dir.path(), campaign).unwrap();
+        let listed = Run::list(dir.path(), campaign).unwrap().runs;
         splat_campaign::file_batch::fail_folder_sync(true);
         let deleted = DeletedRun::delete(&listed[0]);
         splat_campaign::file_batch::fail_folder_sync(false);
@@ -9889,7 +10175,7 @@ mod tests {
         run.save().unwrap();
         let path = run.path().unwrap().to_path_buf();
         let bytes = fs::read(&path).unwrap();
-        let rows = Run::list(dir.path(), campaign).unwrap();
+        let rows = Run::list(dir.path(), campaign).unwrap().runs;
         assert_eq!(rows[0].encounter, "Ambush");
         assert!(rows[0].label.starts_with("Copy 2 · "));
         assert_eq!(fs::read(&path).unwrap(), bytes);
@@ -12775,6 +13061,43 @@ mod tests {
         );
         run.source = None;
         run.set_groups(Arc::new(vec![group.clone()]));
+        // Arrivals' rows show each group once: a second pick of a shown group only moves the
+        // keyboard to its row, and a chosen group that comes into the plan shows there only.
+        let rows = |run: &Run| {
+            run.arrival_offer
+                .items()
+                .iter()
+                .map(|item| match item {
+                    ArrivalItem::Heading(title, count) => format!("{title} {count}"),
+                    ArrivalItem::Group(group) => group.name.clone(),
+                })
+                .collect::<Vec<_>>()
+        };
+        run.keep_arrival_offer();
+        assert!(
+            rows(&run).is_empty(),
+            "a group for any encounter is found, not listed"
+        );
+        run.arrival_offer.pick(group.id);
+        run.arrival_offer.focus.set(None);
+        run.arrival_offer.pick(group.id);
+        let name = group.name.clone();
+        assert_eq!(rows(&run), ["Chosen 1".to_owned(), name.clone()]);
+        assert_eq!(
+            run.arrival_offer.focus.get(),
+            Some(group.id),
+            "a second pick moves the keyboard"
+        );
+        run.planned = vec![name.clone()];
+        run.keep_arrival_offer();
+        assert_eq!(rows(&run), ["In tonight’s plan 1".to_owned(), name.clone()]);
+        assert_eq!(run.arrival_offer.picks().count(), 0);
+        run.planned.clear();
+        run.keep_arrival_offer();
+        assert!(
+            rows(&run).is_empty(),
+            "a group out of the plan again is found, not listed"
+        );
         // Point 4 (round 29 review): one owner of a group's facts. The Encounters list and the
         // plan (`summary`) and Arrivals' heading with no form start with the same words.
         let facts = group.facts(true);

@@ -2746,6 +2746,9 @@ struct Snapshot {
     /// The saved runs as the last read of the run folder found them. Read only through
     /// `Encounters::runs_now`, which puts the open run over its own row.
     runs: runs::Rows,
+    /// The files of the run folder that did not read, by path, from the same read as `runs`
+    /// (#1165). None of them is a run row.
+    unread_files: Vec<crate::encounter_run::UnreadRunFile>,
     /// The run folder's change count when `runs` was read: when it moves (a run closed,
     /// deleted, put back, copied), the page reads the runs again (`follow_run_folder`).
     runs_seen: splat_campaign::changes::Seen,
@@ -3096,6 +3099,7 @@ impl Snapshot {
             saved_options: options,
             campaign_text: document.text,
             runs: runs::Rows::default(),
+            unread_files: Vec::new(),
             runs_seen,
             basis: None,
             runs_read: crate::design::memo::Revised::new(()),
@@ -3116,16 +3120,20 @@ impl Snapshot {
     /// said by the footer and the two lists, never again as a content issue.
     fn take_run_list(
         &mut self,
-        read: Result<Vec<crate::encounter_run::SavedRunInfo>, crate::encounter_run::RunFolderFault>,
+        read: Result<crate::encounter_run::RunFolder, crate::encounter_run::RunFolderFault>,
         missing: bool,
     ) {
         self.runs_missing = None;
         self.runs_unread = None;
         self.runs_read.revise(|_| crate::design::memo::Changed::Yes);
         match read {
-            Ok(runs) => self.runs = runs::Rows::new(runs),
+            Ok(folder) => {
+                self.runs = runs::Rows::new(folder.runs);
+                self.unread_files = folder.unread;
+            }
             Err(error) => {
                 self.runs = runs::Rows::default();
+                self.unread_files = Vec::new();
                 if missing {
                     self.runs_missing = Some(error);
                 } else {
@@ -4180,7 +4188,11 @@ impl Encounters {
         snapshot.templates = Templates::new(templates);
         snapshot.groups = groups::GroupList::new(groups);
         snapshot.revision = Uuid::new_v4();
-        snapshot.take_run_list(Ok(rows), false);
+        let unread = snapshot.unread_files.clone();
+        snapshot.take_run_list(
+            Ok(crate::encounter_run::RunFolder { runs: rows, unread }),
+            false,
+        );
         ids
     }
 
@@ -4215,7 +4227,11 @@ impl Encounters {
                 seen: None,
             });
         }
-        snapshot.take_run_list(Ok(rows), false);
+        let unread = snapshot.unread_files.clone();
+        snapshot.take_run_list(
+            Ok(crate::encounter_run::RunFolder { runs: rows, unread }),
+            false,
+        );
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -5889,7 +5905,10 @@ impl Encounters {
         {
             snapshot.runs_unread = Some(error);
         }
-        if !snapshot.runs.is_empty() || snapshot.runs_unread.is_some() {
+        if !snapshot.runs.is_empty()
+            || !snapshot.unread_files.is_empty()
+            || snapshot.runs_unread.is_some()
+        {
             self.runs_known = campaign;
         }
     }
@@ -7285,11 +7304,19 @@ impl Encounters {
             && !left.is_empty()
         {
             let run_files = left.len();
-            let runs: Vec<_> = left
-                .iter()
-                .filter_map(|path| crate::encounter_run::Run::open(path, active.id).ok())
-                .filter(|run| !run.state_words(true).starts_with("Ended"))
-                .collect();
+            // A file that does not read may hold an unfinished fight or not: its count is
+            // said apart (#1165).
+            let (mut runs, mut unread) = (Vec::new(), 0);
+            for path in left {
+                match crate::encounter_run::RunFile::read(path, active.id) {
+                    crate::encounter_run::RunFile::Read(run) => {
+                        if !run.state_words(true).starts_with("Ended") {
+                            runs.push(run);
+                        }
+                    }
+                    crate::encounter_run::RunFile::Unread(_) => unread += 1,
+                }
+            }
             let words = if run_files == 1
                 && let Some(run) = runs.first()
             {
@@ -7300,8 +7327,15 @@ impl Encounters {
                     snapshot.saved_options.folder
                 )
             } else {
+                let unknown = match unread {
+                    0 => String::new(),
+                    1 => " Splat cannot read 1, so whether it is unfinished is unknown.".to_owned(),
+                    n => format!(
+                        " Splat cannot read {n}, so whether they are unfinished is unknown."
+                    ),
+                };
                 format!(
-                    "{} {} in {}. {} are unfinished. From the new folder, Splat will not show these runs or resume them.",
+                    "{} {} in {}. {} are unfinished.{unknown} From the new folder, Splat will not show these runs or resume them.",
                     design::count(run_files, "saved run", "saved runs"),
                     if run_files == 1 { "stays" } else { "stay" },
                     snapshot.saved_options.folder,

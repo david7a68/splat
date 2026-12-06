@@ -89,6 +89,9 @@ pub struct Ledger {
     pub in_progress_order: Option<&'static str>,
     /// Why there is no row: the run folder's fault, or no unfinished run.
     pub in_progress_reason: Option<String>,
+    /// Beside the rows, never in their count: each file of the run folder that does not read
+    /// (#1165). Whether it holds an unfinished fight is unknown, so In progress names it apart.
+    pub unread: Vec<crate::encounter_run::UnreadRunFile>,
     pub ready: Vec<ReadyRow>,
     /// Why every Start waits (an unsaved draft).
     pub ready_blocked: Option<&'static str>,
@@ -258,6 +261,13 @@ impl LedgerSearch {
                     .iter()
                     .flat_map(|(_, rows)| rows)
                     .map(|row| (RowKey::Run(row.path.clone()), row.name.as_str())),
+            )
+            // A file that does not read, by its base name: one key for both places that name it.
+            .chain(
+                ledger
+                    .unread
+                    .iter()
+                    .map(|file| (RowKey::Run(file.path.to_path_buf()), &*file.name)),
             );
         let ready = ledger
             .ready
@@ -307,7 +317,8 @@ pub struct History {
     /// Why it is empty or cannot be read; then nothing else shows.
     pub reason: Option<String>,
     pub sessions: Vec<(String, Vec<PastRow>)>,
-    pub unreadable: Vec<String>,
+    /// The files of the run folder that do not read, as In progress names them (`Ledger::unread`).
+    pub unreadable: Vec<crate::encounter_run::UnreadRunFile>,
 }
 
 pub struct PastRow {
@@ -595,6 +606,7 @@ impl Encounters {
         let issues = snapshot.issues.clone();
         if snapshot.templates.is_empty()
             && runs.all().next().is_none()
+            && snapshot.unread_files.is_empty()
             && snapshot.groups.is_empty()
         {
             return (Body::Empty { issues }, None);
@@ -639,6 +651,7 @@ impl Encounters {
             start_blocked,
             live.as_ref(),
             read.as_ref(),
+            &snapshot.unread_files,
             (now, &mut until),
         );
         let body = Body::Ledger(Box::new(Ledger {
@@ -646,6 +659,7 @@ impl Encounters {
             in_progress_order: page.in_progress_order(),
             in_progress,
             in_progress_reason,
+            unread: snapshot.unread_files.clone(),
             ready_blocked: start_blocked,
             ready,
             group_count: snapshot.groups.len(),
@@ -845,6 +859,7 @@ fn history_view(
     blocked: Option<&'static str>,
     live: Option<&SavedRunInfo>,
     read: Option<&list::Reading<'_>>,
+    unread: &[crate::encounter_run::UnreadRunFile],
     (now, until): (u64, &mut Soonest),
 ) -> History {
     if let Some(fault) = page.runs_unread {
@@ -855,7 +870,7 @@ fn history_view(
             unreadable: Vec::new(),
         };
     }
-    if page.ended_count() == 0 && page.unreadable.is_empty() {
+    if page.ended_count() == 0 && unread.is_empty() {
         return History {
             count: 0,
             reason: Some("No ended fights yet.".to_owned()),
@@ -901,11 +916,7 @@ fn history_view(
         count: page.ended_count(),
         reason: None,
         sessions,
-        unreadable: page
-            .unreadable
-            .iter()
-            .map(|run| run.label.clone())
-            .collect(),
+        unreadable: unread.to_vec(),
     }
 }
 
