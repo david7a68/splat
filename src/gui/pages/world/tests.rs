@@ -828,6 +828,67 @@ fn world_held_npc_row_discard_and_undo() {
     );
     assert!(shell.bounds("Save NPC").is_some(), "the card stays");
     shell.capture("world-held-npc__05-name-clash__1200x800");
+    // Each part has its own Reroll (#1104): it rolls that part again, and the DM's name and the
+    // other parts stay. Tab from the name reaches each Reroll, and Space rolls it.
+    let held = |shell: &mut Shell| {
+        shell
+            .read(|root| {
+                let index = root.app.lookup.index()?;
+                root.app.world_page.card(&index).map(|card| card.npc)
+            })
+            .expect("the held NPC")
+    };
+    let rolled_until = |shell: &mut Shell, at: usize, press: &dyn Fn(&mut Shell)| {
+        let before = held(shell);
+        for _ in 0..16 {
+            press(shell);
+            if held(shell).attributes[at] != before.attributes[at] {
+                break;
+            }
+        }
+        (before, held(shell))
+    };
+    let (before, after) = rolled_until(&mut shell, 1, &|shell| shell.click("Reroll manner"));
+    assert_ne!(after.attributes[1], before.attributes[1], "Reroll manner");
+    assert_eq!(
+        (&after.name, &after.attributes[0], &after.attributes[2]),
+        (&before.name, &before.attributes[0], &before.attributes[2]),
+        "the name and the other parts stay"
+    );
+    shell.capture("world-held-npc__06-part-rerolled__1200x800");
+    shell.click("NPC name");
+    for _ in 0..4 {
+        shell.press("tab");
+    }
+    let (before, after) = rolled_until(&mut shell, 2, &|shell| shell.press("space"));
+    assert_ne!(
+        after.attributes[2], before.attributes[2],
+        "Space on Reroll want"
+    );
+    assert_eq!(
+        (&after.name, &after.attributes[..2]),
+        (&before.name, &before.attributes[..2]),
+        "the keyboard's reroll keeps the other parts"
+    );
+    // Reroll all replaces the whole NPC; `Undo reroll all` brings back the one from before,
+    // once, and the next change of the card takes the Undo away.
+    let undo = crate::gui::kit::npc_card::UNDO_REROLL;
+    let before = held(&mut shell);
+    shell.click("Reroll all");
+    assert!(shell.bounds(undo).is_some(), "Reroll all has its Undo");
+    shell.click(undo);
+    assert_eq!(
+        held(&mut shell),
+        before,
+        "Undo reroll all brings the NPC back"
+    );
+    assert!(shell.bounds(undo).is_none(), "the Undo is used up");
+    shell.click("Reroll all");
+    shell.click("Reroll manner");
+    assert!(
+        shell.bounds(undo).is_none(),
+        "a change of the card ends its Undo"
+    );
     shell.click("NPC name");
     shell.press("ctrl-a");
     shell.type_text("Wren Hallow");
@@ -2536,6 +2597,134 @@ fn world_card_table_links_open_the_note() {
     shell.click("Open Names.md");
     assert!(shell.read(|root| root.app.lookup.open), "Lookup opens");
     assert_eq!(showing(&mut shell).as_deref(), Some("Names"));
+}
+
+/// A table whose first column is a die range rolls with no marker (row 15); its result stays
+/// beside it with Copy and Add to Log (row 14); `Add to roll tables` writes its marker with a
+/// key no other table has, and its Undo puts back that note's bytes alone (A, an unrelated B,
+/// Undo of A).
+#[test]
+fn world_table_rolls_with_no_marker() {
+    let mut shell = world("world-roll-table", size(px(960.0), px(1080.0)));
+    let table = "\n## Gifts\n\n| d6 | Gift |\n| --- | --- |\n| 1-2 | A copper bell |\n| 3-4 | A dried flower |\n| 5-6 | A clay token |\n";
+    let notes = [
+        ("Factions/Bell Keepers.md", "Bell Keepers"),
+        ("Factions/Mill Guild.md", "Mill Guild"),
+    ]
+    .map(|(path, name)| {
+        let id = entry(&mut shell, path, name, "faction", "");
+        let file = root(&mut shell).join(path);
+        let mut words = std::fs::read_to_string(&file).unwrap();
+        words.push_str(table);
+        std::fs::write(&file, words).unwrap();
+        (id, file)
+    });
+    let [(keepers, keepers_path), (guild, guild_path)] = notes;
+    // A's file also holds the same table where no reader draws it, before the drawn one: in an
+    // Obsidian comment and in code. The marker must not go on either.
+    let hidden = "\n%%\n| d6 | Gift |\n| --- | --- |\n| 1-2 | A copper bell |\n| 3-4 | A dried flower |\n| 5-6 | A clay token |\n%%\n\n```\n| d6 | Gift |\n| --- | --- |\n| 1-2 | A copper bell |\n| 3-4 | A dried flower |\n| 5-6 | A clay token |\n```\n";
+    let words = std::fs::read_to_string(&keepers_path).unwrap();
+    std::fs::write(
+        &keepers_path,
+        words.replacen("\n## Gifts\n", &format!("{hidden}\n## Gifts\n"), 1),
+    )
+    .unwrap();
+    reload(&mut shell, Some(guild));
+    shell.update(move |root, _, _| root.app.world_page.press_note(keepers));
+    shell.settle();
+    let result = crate::gui::kit::markdown::ROLL_RESULT;
+    assert!(shell.bounds(result).is_none(), "no roll before the press");
+    shell.click("Roll 1d6");
+    assert!(
+        shell.bounds(result).is_some(),
+        "a table with no marker rolls"
+    );
+    shell.capture("world-roll-table__01-rolled-with-no-marker__960x1080");
+    // Frames where the table did not change make no roll rows: they were made when the table
+    // was read (`parse::Rolls::of`).
+    let made = || crate::gui::kit::markdown::ROLLS_MADE.with(std::cell::Cell::get);
+    shell.settle();
+    let before = made();
+    shell.settle();
+    shell.settle();
+    assert_eq!(
+        made(),
+        before,
+        "an unchanged table makes no roll rows on a redraw"
+    );
+    // Copy gives the result's words; Add to Log opens the note's Log line with them.
+    shell.click("Copy the roll on Gift");
+    let copied = shell
+        .update(|_, _, cx| cx.read_from_clipboard().and_then(|item| item.text()))
+        .unwrap_or_default();
+    assert!(
+        ["A copper bell", "A dried flower", "A clay token"]
+            .iter()
+            .any(|gift| copied.contains(gift)),
+        "Copy gives the roll's words: {copied:?}"
+    );
+    let unlogged = std::fs::read_to_string(&keepers_path).unwrap();
+    shell.click("Add the roll on Gift to the Log");
+    assert!(
+        shell.bounds(result).is_some(),
+        "the result stays while the Log line is open"
+    );
+    shell.press("enter");
+    let logged = std::fs::read_to_string(&keepers_path).unwrap();
+    assert!(
+        logged.contains(&format!("- {copied}")),
+        "Add to Log writes the roll's words: {logged}"
+    );
+    // The result is the table's: a change elsewhere in the note (its Log line) keeps it.
+    shell.settle();
+    assert!(
+        shell.bounds(result).is_some(),
+        "the result stays after a change elsewhere in the note"
+    );
+    shell.click("Undo add Log line");
+    assert_eq!(std::fs::read_to_string(&keepers_path).unwrap(), unlogged);
+    // A: the table's marker goes on the line above the drawn table, not on a hidden copy.
+    shell.click("Add Gift to roll tables");
+    drive_load(&mut shell);
+    let marked = std::fs::read_to_string(&keepers_path).unwrap();
+    assert!(
+        marked.contains("## Gifts\n\n<!-- splat:rolls key=gift dice=1d6 -->\n\n| d6 | Gift |"),
+        "the marker is written above the drawn table: {marked}"
+    );
+    assert!(
+        marked.contains(hidden),
+        "the hidden copies stay as they were: {marked}"
+    );
+    assert!(
+        shell.bounds("Add Gift to roll tables").is_none() && shell.bounds("Roll 1d6").is_some(),
+        "a marked table rolls by its marker and offers no second one"
+    );
+    shell.capture("world-roll-table__02-marked__960x1080");
+    // B, an unrelated note: a table with the same words takes the next free key.
+    shell.update(move |root, _, _| root.app.world_page.press_note(guild));
+    shell.settle();
+    shell.click("Add Gift to roll tables");
+    drive_load(&mut shell);
+    let guild_marked = std::fs::read_to_string(&guild_path).unwrap();
+    assert!(
+        guild_marked
+            .contains("## Gifts\n\n<!-- splat:rolls key=gift_2 dice=1d6 -->\n\n| d6 | Gift |"),
+        "a second table takes a key of its own: {guild_marked}"
+    );
+    // Undo of A, after B's change: A's bytes come back, and B keeps its marker.
+    shell.update(move |root, _, _| root.app.world_page.press_note(keepers));
+    shell.settle();
+    shell.click("Undo add roll table");
+    assert_eq!(
+        std::fs::read_to_string(&keepers_path).unwrap(),
+        unlogged,
+        "Undo puts back the note's exact bytes"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&guild_path).unwrap(),
+        guild_marked,
+        "the other note keeps its marker"
+    );
 }
 
 /// In Lookup, an open Log line keeps Escape while it has the keyboard; with the note's edit form

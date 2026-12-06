@@ -283,6 +283,8 @@ _Avoid_: Tracker panel, which would be a third panel beside Lookup and Notes.
 
 **Roll table**:
 An existing Markdown table that a marker makes rollable. The marker can say how often a journey rolls it (`per`).
+A table with no marker whose first column is a die's ranges rolls in the reader; `Add to roll tables` writes its
+marker, so loot, journeys and the NPC generator can roll it by its key.
 
 **Travel check**:
 One roll on a marked table for one day or watch of a Travel event, kept with that event by its offset from the
