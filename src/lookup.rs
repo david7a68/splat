@@ -5580,7 +5580,7 @@ mod tests {
             &crate::library::note_text("Runner Trail", "rule", None),
             &[(
                 "splat_requires",
-                Some(serde_yaml_ng::from_str("['[[écho RUNNER]]']").unwrap()),
+                Some(serde_yaml_ng::from_str("['[[ÉCHO runner]]']").unwrap()),
             )],
         )
         .unwrap();
