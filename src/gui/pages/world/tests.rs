@@ -2466,7 +2466,7 @@ fn world_table_rolls_with_no_marker() {
     ]
     .map(|(path, name)| {
         let id = entry(&mut shell, path, name, "faction", "");
-        let file = root(&mut shell).join(path);
+        let file = shell.campaign().path.join(path);
         let mut words = std::fs::read_to_string(&file).unwrap();
         words.push_str(table);
         std::fs::write(&file, words).unwrap();
