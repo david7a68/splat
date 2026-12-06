@@ -25,7 +25,7 @@
 //! The owner (the pane) also ends it when it navigates: another note, another view in the
 //! reader's place, another page or a closed panel (`shown` with something else), or a new `ask`.
 use gpui::{App, Pixels, ScrollHandle, Window, point, px};
-use splat_content_ui::note_draft::headings::HeadingKey;
+use splat_content_ui::note_draft::headings::LinkHeading;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -141,7 +141,7 @@ impl State {
 struct Jump {
     document: uuid::Uuid,
     heading: String,
-    key: HeadingKey,
+    key: LinkHeading,
     column: ScrollHandle,
     state: State,
 }
@@ -183,7 +183,7 @@ pub struct Landing(Rc<RefCell<Pending>>);
 
 impl Landing {
     /// The heading wanted in document `document`, when the jump is for it and not over.
-    pub(crate) fn wanted(&self, document: Option<uuid::Uuid>) -> Option<HeadingKey> {
+    pub(crate) fn wanted(&self, document: Option<uuid::Uuid>) -> Option<LinkHeading> {
         let pending = self.0.borrow();
         let jump = pending.jump.as_ref()?;
         (Some(jump.document) == document && !jump.state.over()).then(|| jump.key.clone())
@@ -192,7 +192,7 @@ impl Landing {
     /// Whether the jump is for heading `heading` (its words as drawn) of `document`.
     pub(crate) fn wants(&self, document: Option<uuid::Uuid>, heading: &str) -> bool {
         self.wanted(document)
-            .is_some_and(|key| key == HeadingKey::of(heading))
+            .is_some_and(|key| key == LinkHeading::heading(heading))
     }
 
     /// No reader painted so far in this frame had a size it did not know.
@@ -232,7 +232,7 @@ impl Landing {
     pub(crate) fn found(
         &self,
         document: Option<uuid::Uuid>,
-        heading: &HeadingKey,
+        heading: &LinkHeading,
         top: Pixels,
         settled_above: bool,
         window: &mut Window,
@@ -323,7 +323,7 @@ impl<S: PartialEq> PaneJump<S> {
         let mut pending = self.landing.0.borrow_mut();
         pending.jump = heading.map(|heading| Jump {
             document,
-            key: HeadingKey::of(&heading),
+            key: LinkHeading::of_link(&heading),
             heading,
             column: column.clone(),
             state: State::Asked,

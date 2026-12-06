@@ -86,6 +86,22 @@ fn encounter_list() {
         "the ledger lists the new encounters"
     );
     let (run_walks, other_walks) = (walked().0 - before.0, walked().1 - before.1);
+    // The long ledger is a kept column: each control that Tab gives the keyboard comes whole
+    // into the window.
+    let height = shell.size().height;
+    let mut ledger = 0;
+    for _ in 0..100 {
+        shell.press("tab");
+        let (bounds, _) = crate::gui::kit::probe::focused().expect("a control has the keyboard");
+        if bounds.top() > px(120.0) {
+            ledger += 1;
+        }
+        assert!(
+            bounds.top() >= px(0.0) && bounds.bottom() <= height,
+            "the control with the keyboard is in the window: {bounds:?}"
+        );
+    }
+    assert!(ledger > 60, "Tab walked the ledger: {ledger} stops");
     let rows = encounters + runs;
     assert!(
         run_walks <= 6 * rows,
@@ -289,6 +305,82 @@ fn history_opens_a_run_in_place() {
     assert!(shell.read(|root| root.app.encounters.history_open()));
     shell.click(&open);
     assert!(!shell.read(|root| root.app.encounters.history_open()));
+    // Issue #1165: a file of the run folder that does not read is named beside In progress,
+    // outside its count, and in History's Unreadable group: its base name and a short sentence,
+    // the reader's whole words on hover, and Show file for that path. The search keeps it by
+    // its name, in both places.
+    let folder = shell.read(|root| {
+        let campaign = root.app.campaigns.active_campaign().unwrap();
+        root.app.encounters.run_directory(&campaign).unwrap()
+    });
+    let broken = folder.join("Broken run.json");
+    std::fs::write(&broken, "{ not a run").unwrap();
+    reload(&mut shell);
+    let words = "Splat cannot read Broken run.json in the run folder as a run of this campaign. \
+                 Whether it holds an unfinished fight is unknown.";
+    // The words above History's heading (In progress, beside its rows) and under it (its
+    // Unreadable group), and in all.
+    let places = |shell: &mut Shell| {
+        shell.settle();
+        let history = shell.bounds("History section").expect("History").origin.y;
+        let found: Vec<_> = shell
+            .texts()
+            .into_iter()
+            .filter(|(shown, _)| shown == words)
+            .map(|(_, bounds)| bounds.origin.y)
+            .collect();
+        let above = found.iter().filter(|y| **y < history).count();
+        (above, found.len() - above, found.len())
+    };
+    assert_eq!(
+        places(&mut shell),
+        (1, 1, 2),
+        "the file's words, once under In progress and once in History's Unreadable group"
+    );
+    assert!(shell.bounds("Resume").is_some(), "the paused run stays");
+    let show = crate::gui::kit::button::element_name(&gpui::ElementId::NamedChild(
+        std::sync::Arc::new(gpui::ElementId::Path(broken.as_path().into())),
+        "show".into(),
+    ));
+    assert!(shell.bounds(&show).is_some(), "Show file for that path");
+    let detail = shell
+        .read(|_| crate::gui::kit::probe::names())
+        .into_iter()
+        .find(|name| name.starts_with("Broken run.json: Invalid saved run"));
+    assert!(
+        detail.is_some(),
+        "the reader's whole words are the words' hover"
+    );
+    shell.capture("encounter-history__03-unreadable-run__1200x800");
+    // The search keeps the file by its name, in both places, and leaves it out by another.
+    shell.click("Search encounters, groups and runs by name");
+    shell.type_text("broken");
+    assert_eq!(
+        places(&mut shell),
+        (1, 1, 2),
+        "a search of its name keeps it"
+    );
+    shell.press("escape");
+    shell.click("Search encounters, groups and runs by name");
+    shell.type_text("goblin");
+    assert_eq!(
+        places(&mut shell).2,
+        0,
+        "a search of another name leaves it out"
+    );
+    shell.press("escape");
+    // With no unfinished run, In progress says so, and the file is still named beside it.
+    let paused = shell.read(|root| root.app.encounters.paused_run().unwrap().path.clone());
+    std::fs::remove_file(paused).unwrap();
+    reload(&mut shell);
+    assert!(
+        shown(
+            &mut shell,
+            "No unfinished runs. Start a fight from Ready to run."
+        ),
+        "no unfinished run is known"
+    );
+    assert_eq!(places(&mut shell), (1, 1, 2), "the file is named beside it");
 }
 
 /// The first target whose name starts with `prefix`, after a frame.
@@ -1694,29 +1786,20 @@ fn a_rows_changes_are_edited_in_its_form() {
     // By keyboard: Tab from the encounter's name reaches the change words (their focus ring
     // shows), and Enter opens the form with the keyboard in the display name, its words
     // selected: the DM types at once, and the name is a change of its own.
-    let place = shell.bounds(&change).expect("the change words");
-    let ring = |shell: &mut Shell| {
-        let shot = shell.screenshot();
-        let scale = shot.width() as f32 / f32::from(shell.size().width);
-        let (x0, y0) = (
-            (f32::from(place.left()) * scale) as u32,
-            (f32::from(place.top()) * scale) as u32,
-        );
-        let (x1, y1) = (
-            (f32::from(place.right()) * scale) as u32,
-            (f32::from(place.bottom()) * scale) as u32,
-        );
-        (y0..y1)
-            .flat_map(|y| (x0..x1).map(move |x| (x, y)))
-            .map(|(x, y)| *shot.get_pixel(x, y))
-            .collect::<Vec<_>>()
+    // The page scrolls as Tab brings each control into view, so the change words are found
+    // where they are now, and the control with the keyboard by the kit's probe.
+    let on_change = |shell: &mut Shell| {
+        shell.settle();
+        let place = shell.bounds(&change);
+        crate::gui::kit::probe::focused()
+            .zip(place)
+            .is_some_and(|((focused, _), place)| focused.contains(&place.center()))
     };
     shell.click("Encounter name");
-    let at_rest = ring(&mut shell);
     let mut reached = false;
     for _ in 0..40 {
         shell.press("tab");
-        if ring(&mut shell) != at_rest {
+        if on_change(&mut shell) {
             reached = true;
             break;
         }

@@ -21,6 +21,7 @@ pub mod empty;
 pub mod fact;
 pub mod field;
 pub mod find;
+pub mod focus;
 pub mod fold;
 pub mod hp;
 pub mod key_list;
@@ -51,6 +52,7 @@ pub mod scroll;
 pub mod section;
 pub mod status;
 pub mod stepper;
+pub mod surface;
 pub mod tabs;
 pub mod text;
 pub mod title;
@@ -78,8 +80,8 @@ pub use markdown::{Markdown, markdown};
 pub use menu::{Dropdown, LayerMenu, MenuButton, MenuItem, Popover, StatusMenu, raised};
 pub use nav::{NavItem, NavToggle};
 pub use note_editor::{
-    EditAnswer, LinkSource, Made, NewNote, NoteEditor, NoteHandle, NoteKey, NoteLink, NoteLinks,
-    NoteRead,
+    EditAnswer, LinkSource, Made, MadeFile, NewNote, NoteEditor, NoteHandle, NoteKey, NoteLink,
+    NoteLinks, NoteRead,
 };
 pub use outcome::{Message, Tone};
 pub use panes::{Columns, Pane};
@@ -186,6 +188,61 @@ pub(crate) mod probe {
         static DRAWN: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
         /// The number of the next window on this thread.
         static NEXT_WINDOW: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+        /// The control with the keyboard in the last frame (`focus::tab_stop`): its bounds and
+        /// the part of the window it can be seen in.
+        static FOCUSED: std::cell::Cell<Option<(Bounds<Pixels>, Bounds<Pixels>)>> =
+            const { std::cell::Cell::new(None) };
+    }
+
+    thread_local! {
+        /// The reveals built in the last frame (`focus::tab_stop`): one in the frame a key moves
+        /// the keyboard, none in a frame where it stayed.
+        static REVEALS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        /// The reveals built on this thread since it began, over every frame.
+        static ALL_REVEALS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        /// The scroll moves made for asks in the last frame (`scroll::show`), and the most in
+        /// one frame since `most_scroll_moves` last read it.
+        static MOVES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        static MOST_MOVES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    /// Count a scroll's move for an ask (`scroll::show`).
+    pub(crate) fn note_scroll_move() {
+        let moves = MOVES.with(|moves| {
+            moves.set(moves.get() + 1);
+            moves.get()
+        });
+        MOST_MOVES.with(|most| most.set(most.get().max(moves)));
+    }
+
+    /// The most moves for asks in one frame since the last call: one resolve per frame.
+    pub(crate) fn most_scroll_moves() -> usize {
+        MOST_MOVES.with(|most| most.replace(0))
+    }
+
+    /// Count a reveal built in this frame (`focus::tab_stop`).
+    pub(crate) fn note_reveal() {
+        REVEALS.with(|count| count.set(count.get() + 1));
+        ALL_REVEALS.with(|count| count.set(count.get() + 1));
+    }
+
+    /// The reveals built in the last frame, and on this thread over every frame.
+    pub(crate) fn reveals() -> (usize, usize) {
+        (
+            REVEALS.with(std::cell::Cell::get),
+            ALL_REVEALS.with(std::cell::Cell::get),
+        )
+    }
+
+    /// Note the control with the keyboard (`focus::tab_stop`), as it is laid out.
+    pub(crate) fn note_focused(bounds: Bounds<Pixels>, view: Bounds<Pixels>) {
+        FOCUSED.with(|focused| focused.set(Some((bounds, view))));
+    }
+
+    /// The control with the keyboard in the last frame, and the part of the window it can be
+    /// seen in; `None` when no Tab stop of `focus::tab_stop` has it.
+    pub(crate) fn focused() -> Option<(Bounds<Pixels>, Bounds<Pixels>)> {
+        FOCUSED.with(std::cell::Cell::get)
     }
 
     /// A number for a new window's root, its own on this thread.
@@ -297,6 +354,9 @@ pub(crate) mod probe {
     pub(crate) fn clear(window: u64) {
         TARGETS.with(|targets| targets.borrow_mut().clear());
         PAINTED.with(|painted| painted.borrow_mut().clear());
+        FOCUSED.with(|focused| focused.set(None));
+        REVEALS.with(|count| count.set(0));
+        MOVES.with(|moves| moves.set(0));
         DRAWN.with(|drawn| drawn.set(Some(window)));
     }
 

@@ -703,6 +703,8 @@ fn shown_of(words: &str, free: Option<&Range<usize>>) -> Shown {
                 managed: None,
                 source: Source::Written,
                 sections: None,
+                folds: &crate::gui::kit::markdown::parse::as_written,
+                embeds: None,
             },
         )
     });
@@ -767,6 +769,7 @@ fn shown_of(words: &str, free: Option<&Range<usize>>) -> Shown {
             | Block::QuoteEnd => {}
             Block::Rule { .. } => shown.blocks.push("rule".into()),
             Block::Heading(words) => shown.blocks.push(format!("heading {words}")),
+            Block::Anchor(id) => shown.blocks.push(format!("block ^{id}")),
             Block::Section { title, .. } => shown.blocks.push(format!("section {title}")),
             Block::Managed(name) => shown.blocks.push(format!("managed {name}")),
             Block::Figures(figures, caption) => shown.blocks.push(format!(
@@ -778,6 +781,7 @@ fn shown_of(words: &str, free: Option<&Range<usize>>) -> Shown {
             )),
             Block::Table(table) => shown.blocks.push(format!("table {:?}", table.rows)),
             Block::Fields(rows) => shown.blocks.push(format!("fields {rows:?}")),
+            Block::Embed(embed) => shown.blocks.push(format!("embed {:?}", embed.shown)),
         }
     }
     shown
@@ -1181,6 +1185,8 @@ fn a_pasted_link_is_the_one_link_the_reader_draws() {
                 managed: None,
                 source: Source::Written,
                 sections: None,
+                folds: &crate::gui::kit::markdown::parse::as_written,
+                embeds: None,
             },
         );
         prepared

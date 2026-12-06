@@ -312,6 +312,13 @@ fn read_draws_obsidian_constructs() {
             "# Ferry Landing\n\nAn iron gate on the north road. ^iron\n\n## Guards\n\nTwo guards stand watch at night.\n",
         )
         .unwrap();
+        for name in ["A", "B"] {
+            std::fs::write(
+                folder.join(format!("Vault {name}.md")),
+                format!("# Vault {name}\n\n> [!secret]- The code\n> Words of {name}.\n"),
+            )
+            .unwrap();
+        }
         shell.update(|root, _, _| root.app.lookup.refresh());
         shell.update(|root, _, _| root.app.lookup.wait_for_load());
         shell.settle();
@@ -324,6 +331,7 @@ fn read_draws_obsidian_constructs() {
              The party paid the toll. %% The ferryman lies. %%\n\n\
              %%\nA plan the players must not see.\n%%\n\n\
              ![[Ferry Landing]]\n\n![[Ferry Landing#Guards]]\n\n![[Nowhere]]\n\n![[Gate]]\n\n\
+             ![[Vault A]]\n\n\
              See [the landing](<Ferry Landing.md>) and [[Ferry Landing#^iron|the iron line]].\n",
         );
         set_note(&mut shell, &words);
@@ -336,6 +344,39 @@ fn read_draws_obsidian_constructs() {
         capture(
             &mut shell,
             &format!("session-notes__obsidian-read__{width}x{height}"),
+        );
+        // The folded callout opens and closes by its fold control; the note's words stay.
+        let fold = "Callout: Tip \u{b7} What the ferryman knows";
+        let bribes = |shell: &mut Shell| {
+            shell
+                .texts()
+                .iter()
+                .any(|(words, _)| words.contains("He takes bribes."))
+        };
+        assert!(!bribes(&mut shell), "a folded callout shows its title only");
+        shell.click(fold);
+        assert!(bribes(&mut shell), "its fold control opens it");
+        capture(
+            &mut shell,
+            &format!("session-notes__obsidian-read-callout-open__{width}x{height}"),
+        );
+        shell.click(fold);
+        assert!(!bribes(&mut shell), "and closes it");
+        assert_eq!(note_words(&mut shell), words, "a fold writes nothing");
+        // A fold opened in an embedded note is that note's: another note embedded in its place
+        // starts as written.
+        let drawn = |shell: &mut Shell, words: &str| {
+            shell.texts().iter().any(|(text, _)| text.contains(words))
+        };
+        shell.click("Callout: Secret \u{b7} The code");
+        assert!(drawn(&mut shell, "Words of A."), "the embed's fold opens");
+        let words = words.replace("![[Vault A]]", "![[Vault B]]");
+        set_note(&mut shell, &words);
+        shell.settle();
+        assert!(
+            drawn(&mut shell, "Vault B") && !drawn(&mut shell, "Words of B."),
+            "another note embedded in its place starts closed: {:?}",
+            shell.texts()
         );
         // The campaign's own note shows, whole and by its heading, with its file's words;
         // `Gate` is a Library entry (a spell), so its embed stays a link to it. No comment's
@@ -364,8 +405,8 @@ fn read_draws_obsidian_constructs() {
             .collect();
         assert_eq!(
             embeds.iter().map(|(label, _)| *label).collect::<Vec<_>>(),
-            ["Ferry Landing", "Ferry Landing"],
-            "only the campaign's own note is embedded"
+            ["Ferry Landing", "Ferry Landing", "Vault B"],
+            "only the campaign's own notes are embedded"
         );
         let gate = format!("[Gate](<{}Gate>)", crate::markdown_view::NOTE_LINK);
         assert!(

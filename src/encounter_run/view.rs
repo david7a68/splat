@@ -56,7 +56,7 @@ thread_local! {
 fn found_condition(p: &Participant, name: &str) -> Option<usize> {
     p.conditions
         .iter()
-        .position(|c| c.same(name) || (name == "Exhaustion" && c.name().starts_with("Exhaustion")))
+        .position(|c| c.named(name) || (name == "Exhaustion" && c.name().starts_with("Exhaustion")))
 }
 
 /// An official condition's words on its toggle while it holds (`Bless 9` with a count), or
@@ -1457,6 +1457,14 @@ impl Run {
             .collect::<Vec<_>>()
             .join(", ");
         Some(format!("{who} joined at\u{a0}{totals}."))
+    }
+
+    /// Arrivals' rows and Find a group's list (`ArrivalOffer::keep`), made again only when the
+    /// groups, the encounter or the plan changed.
+    pub fn keep_arrival_offer(&mut self) {
+        let revision = self.groups_revision();
+        self.arrival_offer
+            .keep(self.groups.as_ref(), revision, self.source, &self.planned);
     }
 
     /// Point 1 of the fourth review: a group that is no longer offered here

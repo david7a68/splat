@@ -67,8 +67,12 @@ impl EntryLink {
     }
 }
 
-/// A pressed note link in the entry's words, with the note it names.
-pub type OnNote = Rc<dyn Fn(&str, &mut Window, &mut App)>;
+/// A pressed note link in the entry's words, with where it goes, as the reader of those words
+/// found it (`kit::markdown::OnNote`).
+pub use crate::gui::kit::markdown::OnNote;
+
+/// A pressed bold name in the entry's words, with its words.
+pub type OnNamed = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 
 /// Where a note link or a bold name in the entry's words goes, as its host finds it
 /// (`EntryView::destinations`).
@@ -155,7 +159,8 @@ pub struct EntryView {
     related: Option<AnyElement>,
     on_open: Option<OnOpen>,
     on_note: Option<OnNote>,
-    on_named: Option<OnNote>,
+    on_own_note: Option<OnNamed>,
+    on_named: Option<OnNamed>,
     destinations: Option<Written>,
     jump: Option<ScrollHandle>,
     landing: Option<kit::markdown::Landing>,
@@ -188,6 +193,7 @@ impl EntryView {
             related: None,
             on_open: None,
             on_note: None,
+            on_own_note: None,
             on_named: None,
             destinations: None,
             jump: None,
@@ -309,8 +315,19 @@ impl EntryView {
 
     /// A pressed note link in the entry's words goes to `handler`, not to Lookup. Web links, bold names and dice keep
     /// the reader's routing.
-    pub fn on_note(mut self, handler: impl Fn(&str, &mut Window, &mut App) + 'static) -> Self {
+    pub fn on_note(
+        mut self,
+        handler: impl Fn(&crate::lookup::card::Destination, &mut Window, &mut App) + 'static,
+    ) -> Self {
         self.on_note = Some(Rc::new(handler));
+        self
+    }
+
+    /// A pressed note link in the entry's own words goes to `handler` with the link's words, for
+    /// a host that resolves them by its own rule from this entry (the Library's). The reader of
+    /// an embed in the words never takes it (`kit::markdown::Markdown::on_own_note`).
+    pub fn on_own_note(mut self, handler: impl Fn(&str, &mut Window, &mut App) + 'static) -> Self {
+        self.on_own_note = Some(Rc::new(handler));
         self
     }
 
@@ -372,7 +389,8 @@ pub(super) struct Out<'w> {
     pub name: SharedString,
     pub on_open: Option<OnOpen>,
     pub on_note: Option<OnNote>,
-    pub on_named: Option<OnNote>,
+    pub on_own_note: Option<OnNamed>,
+    pub on_named: Option<OnNamed>,
     /// Where the words' note links and bold names go (`EntryView::destinations`).
     pub destinations: Option<Written>,
     pub jump: Option<ScrollHandle>,
@@ -408,18 +426,39 @@ pub struct Keyboard {
 }
 
 impl Keyboard {
-    /// Put it on `element`: the element tracks the focus handle, carries the reveal, and in
-    /// tests is named `Focus: <name>` while it shows the ring.
+    /// Put it on `element`: a Tab stop with the ring (`kit::focus`), carrying the reader's own
+    /// reveal, and in tests named `Focus: <name>` while it shows the ring.
     pub fn on<E>(self, element: E, name: &str) -> E
     where
-        E: InteractiveElement + ParentElement,
+        E: InteractiveElement + ParentElement + gpui::Styled,
     {
-        let element = element.track_focus(&self.focus).children(self.reveal);
+        let element =
+            kit::focus::tab_stop_due(element, &self.focus, kit::focus::Ring::Border, false)
+                .children(self.reveal);
         if self.ring {
             kit::target(element, format!("{}{name}", kit::markdown::FOCUSED))
         } else {
             element
         }
+    }
+
+    /// A quiet kit button with this keyboard, the one way an entry part makes a button (the
+    /// design lint's `reader-button`): the button keeps the focus handle, and the reveal and
+    /// the test name lie over it, so Tab to it scrolls it into view.
+    pub fn quiet(self, id: impl Into<gpui::ElementId>, name: &str) -> kit::Button {
+        let button = kit::Button::quiet(id, name.to_owned());
+        let over = div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .children(self.reveal);
+        let over = if self.ring {
+            kit::target(over, format!("{}{name}", kit::markdown::FOCUSED))
+        } else {
+            over
+        };
+        button.track(&self.focus).mark(over)
     }
 }
 
@@ -437,9 +476,7 @@ impl Out<'_> {
         let reveal = (ring && !was)
             .then_some(self.jump.as_ref())
             .flatten()
-            .map(|column| {
-                kit::reveal::reveal(column, kit::reveal::Align::Least).into_any_element()
-            });
+            .map(|_| kit::reveal::reveal(kit::reveal::Align::Least).into_any_element());
         Keyboard {
             focus,
             ring,
@@ -548,7 +585,11 @@ impl Out<'_> {
             None => markdown,
         };
         let markdown = match self.on_note.clone() {
-            Some(on_note) => markdown.on_note(move |note, window, cx| on_note(note, window, cx)),
+            Some(on_note) => markdown.on_note(move |to, window, cx| on_note(to, window, cx)),
+            None => markdown,
+        };
+        let markdown = match self.on_own_note.clone() {
+            Some(on_own) => markdown.on_own_note(move |note, window, cx| on_own(note, window, cx)),
             None => markdown,
         };
         match self.on_named.clone() {
@@ -672,6 +713,7 @@ impl EntryView {
             name: text.name.clone(),
             on_open: self.on_open.clone(),
             on_note: self.on_note.clone(),
+            on_own_note: self.on_own_note.clone(),
             on_named: self.on_named.clone(),
             destinations: self.destinations.clone(),
             jump: self.jump.clone(),

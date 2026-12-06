@@ -402,8 +402,19 @@ impl Page {
             Self::Settings => "Settings",
         }
     }
+    /// The page's line for a state it explains (its empty state, the no-campaign state): what
+    /// the page is for (`purpose`), then `then`. The one way such a line is made, so no page
+    /// leaves its purpose out (`gui::pages::page_empty`, the Library's no-campaign line in
+    /// `gui::pages::library::header`).
+    pub(crate) fn says(self, then: Option<&str>) -> String {
+        match then {
+            Some(then) => format!("{} {then}", self.purpose()),
+            None => self.purpose().to_owned(),
+        }
+    }
+
     /// What the page is for, in one line: the start of its empty state and of the no-campaign
-    /// state (`gui::pages::page_empty`). The DM's first step there is the state's action. A new
+    /// state (`says`). The DM's first step there is the state's action. A new
     /// page does not compile until it has its line.
     pub(crate) fn purpose(self) -> &'static str {
         match self {
@@ -931,7 +942,7 @@ impl Splat {
         // World texts: the timer's saves, a shown text's look at its file, and the index's
         // read of the notes the DM has left (`world::texts::Texts::poll`).
         let texts = self.world_page.reader.texts().clone();
-        refresh |= texts.poll(std::time::Instant::now());
+        refresh.add(texts.poll(std::time::Instant::now()));
         if texts.timer_busy() {
             ctx.request_repaint_after(std::time::Duration::from_millis(500));
         }
@@ -1014,12 +1025,12 @@ impl Splat {
             {
                 run.add_group(join.group, join.total);
                 self.page = Page::Run;
-                refresh |= join.saved;
+                if join.saved {
+                    refresh.add(lookup::Changed::Everything);
+                }
             }
         }
-        if refresh {
-            self.lookup.refresh();
-        }
+        self.lookup.files_written(refresh);
         if let Some(fight) = start_fight {
             self.start_fight_with(&fight);
         }
@@ -1300,6 +1311,12 @@ impl Splat {
     /// A press on a dice link. Beside the run, the run rolls it on its own dice and keeps it in
     /// the Log; anywhere else it is a preview roll that changes nothing.
     fn route_rolls(&mut self, ctx: &StateContext) {
+        // A Cast on a spell tile with no roll: the caster concentrates on it.
+        if let Some((caster, spell)) = rolls::take_cast(ctx)
+            && let Some(run) = self.encounters.run_mut().filter(|_| self.page == Page::Run)
+        {
+            run.concentrate_on(caster, &spell);
+        }
         let Some(ask) = rolls::take_ask(ctx) else {
             return;
         };
@@ -1653,6 +1670,10 @@ impl Splat {
             self.notes_give_way();
             self.lookup.open_id(id);
         }
+        if let Some(to) = self.sessions.wants_destination.take() {
+            self.notes_give_way();
+            self.lookup.open_destination(&to);
+        }
         if let Some(name) = self.sessions.wants_lookup.take() {
             self.notes_give_way();
             if !self.lookup.open_name(&name) {
@@ -1812,6 +1833,14 @@ impl Splat {
         self.screen
             .follow(root.as_deref(), self.page == Page::Screen, activated, ctx);
         self.lookup.poll(ctx, &self.campaigns);
+        // The portraits of the members made by hand, found through the index's images: only
+        // when the index or the members changed.
+        let index = self.lookup.index();
+        self.party
+            .by_hand
+            .find_portraits(index.as_ref().map(|index| index.generation()), |text| {
+                index.as_ref()?.portrait(text)
+            });
         if std::mem::take(&mut self.lookup.files_changed) {
             let roots: Vec<_> = self
                 .campaigns

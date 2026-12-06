@@ -5,7 +5,7 @@ use crate::gui::theme::{Density, ICON_SLOT, L, M, S, Type, TypeExt, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use gpui::{
     AnyElement, Context, Div, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
-    StatefulInteractiveElement, Styled, Window, div, px,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, px,
 };
 use splat_encounters_ui::encounters::model::{
     Body, GroupRow, GroupSet, History, Ledger, LedgerFound, PastRow, ReadRun, ReadyRow, RunRow,
@@ -358,6 +358,18 @@ fn ledger_body(
             run_row(row, &columns, cx).into_any_element(),
         );
     }
+    // Beside the rows and outside their count: a file of the run folder that does not read,
+    // whose fight may be unfinished (#1165). Its words were made at the folder's read.
+    for file in ledger
+        .unread
+        .iter()
+        .filter(|file| found.keeps_run(&file.path))
+    {
+        put(
+            Block::UnreadFile(&file.path),
+            unread_file(file).into_any_element(),
+        );
+    }
     put(
         Block::Named("in-progress-end"),
         kit::gap(L).into_any_element(),
@@ -499,7 +511,40 @@ enum Block<'a> {
     Group(&'a str),
     Session(&'a str),
     Past(&'a std::path::Path),
-    Unreadable(&'a str),
+    /// A file of the run folder that does not read, beside In progress.
+    UnreadFile(&'a std::path::Path),
+    /// The same file in History's Unreadable group.
+    PastUnreadFile(&'a std::path::Path),
+}
+
+/// A file of the run folder that does not read (#1165): its short words, the reader's whole
+/// diagnostic on hover, and Show file.
+fn unread_file(file: &crate::encounter_run::UnreadRunFile) -> kit::Message {
+    let mut message = kit::Message::new(kit::Tone::Warning, SharedString::from(file.words.clone()))
+        .small()
+        .whole(
+            unread_id(file, "words"),
+            SharedString::from(file.detail.clone()),
+        );
+    if let Some(url) = file.url.clone() {
+        message = message.action(
+            kit::Link::new(unread_id(file, "show"), "Show file")
+                .hint(SharedString::from(file.shown.clone()))
+                .on_click(move |_, _, cx| cx.open_url(&url)),
+        );
+    }
+    message
+}
+
+/// An id of a part of `file`'s row, from its path (`unread_file`).
+pub(super) fn unread_id(
+    file: &crate::encounter_run::UnreadRunFile,
+    part: &'static str,
+) -> ElementId {
+    ElementId::NamedChild(
+        std::sync::Arc::new(ElementId::Path(file.path.clone())),
+        part.into(),
+    )
 }
 
 /// A section heading that opens and closes (`design::section_opened`): a caret, then the words.
@@ -984,24 +1029,32 @@ fn history_blocks<'a>(
             put(Block::Past(&run.path), block.into_any_element());
         }
     }
-    if !history.unreadable.is_empty() {
+    let unread: Vec<_> = history
+        .unreadable
+        .iter()
+        .filter(|file| found.keeps_run(&file.path))
+        .collect();
+    if !unread.is_empty() {
         put(
             Block::Named("history-unreadable"),
             div()
                 .pl(L)
                 .child(kit::heading(
                     kit::Heading::Group {
-                        title: &format!("Unreadable {}", history.unreadable.len()),
+                        title: &format!("Unreadable {}", unread.len()),
                         count: 0,
                     },
                     false,
                 ))
                 .into_any_element(),
         );
-        for label in &history.unreadable {
+        for file in unread {
             put(
-                Block::Unreadable(label),
-                div().pl(L).child(reason(label.clone())).into_any_element(),
+                Block::PastUnreadFile(&file.path),
+                div()
+                    .pl(L)
+                    .child(reason(SharedString::from(file.words.clone())))
+                    .into_any_element(),
             );
         }
     }
