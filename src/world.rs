@@ -2108,7 +2108,7 @@ impl FileRename {
         let links = MovedLinks { sources, ..links };
         move_note(&campaign.path, from, to, seen, || {})?;
         // The note's text draft follows its file.
-        texts.moved(campaign, splat::content::note_id(seen), to);
+        texts.moved(campaign, splat::content::file_id(seen).whole(), to);
         linking.push(Linking {
             root: campaign.path.clone(),
             path: to.to_owned(),
@@ -2169,7 +2169,11 @@ impl FileRename {
             Err(words) => Some(words),
         };
         move_note(&campaign.path, &self.to, &self.from, &self.text, || {})?;
-        texts.moved(campaign, splat::content::note_id(&self.text), &self.from);
+        texts.moved(
+            campaign,
+            splat::content::file_id(&self.text).whole(),
+            &self.from,
+        );
         Ok(kept)
     }
 
@@ -5877,7 +5881,7 @@ mod tests {
         // W1: bytes whose id cannot be read give no write. Another note whose properties do not
         // parse, at a note's path before its first open, keeps its bytes.
         let malformed = stranger("Rope Mill").replacen("---\n", "---\nweather: [\n", 1);
-        assert!(splat::content::note_id(&malformed).is_none());
+        assert!(splat::content::file_id(&malformed).whole().is_none());
         fs::write(later_file(wick), &malformed).unwrap();
         assert!(
             texts.view(&campaign, later_item(wick), world).is_err(),

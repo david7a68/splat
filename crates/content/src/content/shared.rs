@@ -19,7 +19,7 @@ pub fn validate_with_builtin(entries: &[Entry]) -> Result<Report, String> {
     }
     let mut cursor = 0;
     while cursor < combined.len() {
-        for reference in required_references(&combined[cursor])? {
+        for reference in required_references(&combined[cursor]).or_stop()? {
             let dependency = match reference {
                 Reference::Id(id) => ids.get(&id),
                 Reference::Key(key) => keys.get(&key),

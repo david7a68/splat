@@ -806,6 +806,7 @@ fn roster_columns_key(rows: &[RosterRow]) -> u64 {
             .map(|(glyph, ..)| *glyph)
             .hash(&mut hash);
         row.changed.hash(&mut hash);
+        row.set_cr.is_some().hash(&mut hash);
         row.repair.as_ref().map(|(label, _)| *label).hash(&mut hash);
     }
     hash.finish()
@@ -836,7 +837,8 @@ fn measure_roster_columns(window: &Window, rows: &[RosterRow]) -> (Pixels, Pixel
 }
 
 /// A row's facts as drawn: its name line, or its second line (its parts with their dots, the
-/// fault's mark before its words, Bloodied's mark, the change's mark and words).
+/// fault's mark before its words, Bloodied's mark, `XP not known · Set CR` with its mark, the
+/// change's mark and words).
 pub(super) fn facts_width(window: &Window, row: &RosterRow) -> Pixels {
     // An icon glyph in the words (the side's mark) is drawn by the icon font: it is measured
     // in it, the words around it in the text font.
@@ -884,6 +886,9 @@ pub(super) fn facts_width(window: &Window, row: &RosterRow) -> Pixels {
     }
     if let Some((glyph, ..)) = &row.missing {
         line += icon(glyph);
+    }
+    if row.set_cr.is_some() {
+        line += small(" · ") + icon(icons::WARN) + small("XP not known · Set CR");
     }
     if let Some(word) = &row.changed {
         line += small(" · ") + icon(icons::CHANGED) + small(word);
@@ -941,6 +946,33 @@ fn roster_row(
             line = line.child(part.child(words.clone()));
         }
     }
+    if let Some(hint) = &row.set_cr {
+        // "XP not known" with the control that fixes it, in its place on the row: one part, so
+        // a wrap never parts the mark from its words.
+        let index = row.index;
+        line = line.child(div().child(" · ")).child(
+            div()
+                .flex()
+                .flex_row()
+                .items_baseline()
+                .whitespace_nowrap()
+                .child(small_icon(icons::WARN, c.result.warning).mr(XS))
+                .child(div().text_color(c.result.warning).child("XP not known"))
+                .child(div().child(" · "))
+                .child(
+                    kit::Link::new(
+                        ElementId::Name(format!("roster-set-cr:{key}").into()),
+                        "Set CR",
+                    )
+                    .small()
+                    .name(format!("Set the CR of {}", row.name))
+                    .hint(hint.clone())
+                    .on_click(on_page(cx, move |page, _, active, _| {
+                        page.set_cr(index, active)
+                    })),
+                ),
+        );
+    }
     if let Some(word) = &row.changed {
         let open = key.clone();
         line = line
@@ -991,8 +1023,8 @@ fn roster_row(
     ];
     if let Some(label) = row.make_yours {
         items.push(
-            kit::MenuItem::new(label).on_click(on_page(cx, move |page, _, active, campaigns| {
-                page.make_yours(index, active, campaigns.modules())
+            kit::MenuItem::new(label).on_click(on_page(cx, move |page, _, active, _| {
+                page.make_yours(index, active)
             })),
         );
     }
@@ -1277,6 +1309,20 @@ pub(super) fn add_head(
         "Find a creature or party member"
     };
     head = head.child(search(add, choices, focus, name, cx));
+    if !group {
+        // T8: a creature that is in no package, made up here without leaving the encounter.
+        head = head.child(
+            div().flex().child(
+                kit::Button::quiet("encounter-new-creature", "New creature")
+                    .line_start()
+                    .hint("Make up a creature for this campaign, then add it")
+                    .on_click(cx.listener(|root: &mut SplatRoot, _, _, cx| {
+                        root.app.encounters.new_creature();
+                        cx.notify();
+                    })),
+            ),
+        );
+    }
     if let Some(summary) = summary.filter(|summary| !summary.is_empty()) {
         head = head.child(kit::WithTooltip::with_tooltip(
             kit::text::one_line(Type::Small, c.muted, summary.to_owned())

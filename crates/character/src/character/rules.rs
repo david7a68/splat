@@ -279,7 +279,7 @@ impl<'a> Rules<'a> {
         self.identities.insert(key.into(), id);
         self.shared_engine_gaps.extend(meta.engine_gaps);
         // Keep the catalogue's identity and dependencies. Never publish an SRD copy.
-        for dependency in crate::content::required_references(original)? {
+        for dependency in crate::content::required_references(original).or_stop()? {
             let key = match dependency {
                 crate::content::Reference::Key(key) => Some(key),
                 crate::content::Reference::Id(id) => builtin()?
@@ -435,7 +435,7 @@ pub(super) fn complete(
         original.sources = sources;
     }
     let entry = Entry::parse(&creature.relative_path, &creature.markdown)?;
-    for reference in crate::content::required_references(&entry)? {
+    for reference in crate::content::required_references(&entry).or_stop()? {
         let key = match reference {
             crate::content::Reference::Id(id) => builtin()?
                 .iter()

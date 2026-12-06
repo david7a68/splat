@@ -97,6 +97,167 @@ fn encounter_list() {
         "a ledger build walks each encounter, group and event a bounded number of times: \
          {other_walks} for {rows} rows"
     );
+    // The list's search keeps the rows whose names hold its words, in Ready and in Groups,
+    // from one index of the rows' names: a key tests only the names its words can be in, never
+    // each of the 600 rows (200 encounters, 200 groups and 200 runs), and the frame after it,
+    // with nothing changed, searches nothing.
+    let tested = || splat_content::matching::NAMES_TESTED.with(|tested| tested.replace(0));
+    shell.click("Groups section");
+    shell.click("Search encounters, groups and runs by name");
+    shell.type_text("group 1");
+    tested();
+    shell.type_text("9");
+    let names = tested();
+    assert!(
+        (1..=150).contains(&names),
+        "a key of the search tests the names its words can be in, not a quarter of the rows: \
+         {names} of 600"
+    );
+    for name in ["Scale group 19", "Scale group 190", "Scale group 199"] {
+        assert!(
+            shell.bounds(&format!("Edit group {name}")).is_some(),
+            "the search keeps {name}"
+        );
+    }
+    for name in ["Scale group 1", "Scale group 20"] {
+        assert!(
+            shell.bounds(&format!("Edit group {name}")).is_none(),
+            "the search leaves out {name}"
+        );
+    }
+    shell.settle();
+    tested();
+    shell.frame_cost(1);
+    assert_eq!(
+        tested(),
+        0,
+        "a frame where nothing changed searches nothing"
+    );
+    // One changed note costs the index its own entry, at 600 rows and at 1,200: a renamed
+    // encounter is indexed once in the page's list and once in the list's search.
+    let indexed = || splat_content::matching::NAMES_INDEXED.with(|indexed| indexed.replace(0));
+    let rename = |shell: &mut Shell, from: &str, to: &str| {
+        shell.settle();
+        indexed();
+        shell.update(|root, _, _| root.app.encounters.simulate_encounter_rename(from, to));
+        shell.settle();
+        indexed()
+    };
+    let small_cost = rename(&mut shell, "Shrine of Cinders", "Shrine of Embers");
+    shell.update(|root, _, _| {
+        let _ = root.app.encounters.simulate_scale(200, 200);
+    });
+    let large_cost = rename(&mut shell, "Shrine of Embers", "Shrine of Cinders");
+    assert_eq!(
+        (small_cost, large_cost),
+        (2, 2),
+        "a rename indexes its one name, whatever the count of rows"
+    );
+    shell.press("escape");
+    shell.click("Search encounters, groups and runs by name");
+    shell.type_text("SHRINE");
+    assert!(
+        shell.bounds("Open Shrine of Cinders").is_some()
+            && shell.bounds("More actions for Bridge Ambush").is_none(),
+        "the search keeps the rows whose names hold its words, in any case"
+    );
+    shell.press("escape");
+    assert!(
+        shell.bounds("More actions for Bridge Ambush").is_some(),
+        "Escape clears the search and every row comes back"
+    );
+    // A Ready row says which sessions plan it, from the plans' index, which follows a change
+    // of one note. Only a fight line plans a fight, by the plan's own rule: a list's link (in
+    // any case), or a task line that starts with the fight's link; a scene line that names it
+    // does not. A name that two Ready encounters share names neither, as in the plan.
+    let campaign = shell.read(|root| root.app.campaigns.active_campaign().unwrap());
+    let folder = crate::sessions::folder(&campaign).unwrap();
+    let session = |shell: &mut Shell, number: u32, plan: &str| {
+        std::fs::write(
+            folder.join(format!("Session {number}.md")),
+            format!(
+                "---\nsession_id: {}\nsession_number: {number}\nsession_title: Plans\nsession_date: 2026-02-0{number}\n---\n\n## Plan for tonight\n\n{plan}\n",
+                uuid::Uuid::from_u128(u128::from(number) + 9000),
+            ),
+        )
+        .unwrap();
+        shell.update(|root, _, _| root.app.sessions.refresh());
+    };
+    session(
+        &mut shell,
+        2,
+        "- [[shrine of cinders]]\n- [ ] Talk to [[Hobb the Miller]]",
+    );
+    session(
+        &mut shell,
+        3,
+        "- [ ] [[Shrine of Cinders]] Bring silver.\n- [[Scale fight 7]]",
+    );
+    session(
+        &mut shell,
+        4,
+        "- [ ] Warn the scout about [[Shrine of Cinders]]",
+    );
+    let plans = |shell: &mut Shell| -> Vec<String> {
+        shell.settle();
+        shell
+            .texts()
+            .into_iter()
+            .map(|(text, _)| text)
+            .filter(|text| text.starts_with("Planned in "))
+            .collect()
+    };
+    assert_eq!(
+        plans(&mut shell),
+        ["Planned in Sessions 2 and 3"],
+        "a list's link and a task line that starts with the link plan the fight; a scene does not"
+    );
+    session(&mut shell, 3, "- [ ] Rest at the inn");
+    assert_eq!(
+        plans(&mut shell),
+        ["Planned in Session 2"],
+        "a plan that no longer links it leaves its row"
+    );
+    let encounters = campaign.path.join("Encounters");
+    let source = std::fs::read_to_string(encounters.join("Shrine of Cinders.md")).unwrap();
+    let id_line = source
+        .lines()
+        .find(|line| line.starts_with("splat_id:"))
+        .unwrap()
+        .to_owned();
+    std::fs::write(
+        encounters.join("Shrine of Cinders again.md"),
+        source.replace(
+            &id_line,
+            &format!("splat_id: {}", uuid::Uuid::from_u128(9_100)),
+        ),
+    )
+    .unwrap();
+    reload(&mut shell);
+    assert_eq!(
+        (
+            plans(&mut shell),
+            shell.bounds("Open Shrine of Cinders").is_some()
+        ),
+        (Vec::<String>::new(), true),
+        "a name that two encounters share plans neither"
+    );
+    std::fs::remove_file(encounters.join("Shrine of Cinders again.md")).unwrap();
+    reload(&mut shell);
+    assert_eq!(plans(&mut shell), ["Planned in Session 2"]);
+    // A link by the fight's path from the campaign's root (as the link picker writes one that
+    // its name cannot make sure of) plans it too.
+    session(
+        &mut shell,
+        5,
+        "- [ ] [[Encounters/Shrine of Cinders.md|the shrine]] Bring rope.",
+    );
+    assert_eq!(
+        plans(&mut shell),
+        ["Planned in Sessions 2 and 5"],
+        "a task line that starts with the fight's path link plans it"
+    );
+    shell.capture("encounter-build__01b-search-and-plans__1200x800");
     let mut shell = small("encounter-build", Seed::Campaign);
     ready(&mut shell);
     shell.capture("encounter-build__01-encounter-list__960x640");
@@ -442,6 +603,168 @@ fn a_new_encounter_is_built_saved_and_removed() {
     );
     shell.click("id:encounter-back");
     ready(&mut shell);
+    // Duplicate: a new note with its own id and the next free name, opened, with a result
+    // whose Undo removes it. Each copy owns its result: the Undo of the first keeps the
+    // second's, and a copy changed since refuses its Undo with the reason.
+    let encounters = shell.read(|root| {
+        let campaign = root.app.campaigns.active_campaign().unwrap();
+        campaign.path.join("Encounters")
+    });
+    let id_line = |text: &str| {
+        text.lines()
+            .find(|line| line.starts_with("splat_id:"))
+            .map(str::to_owned)
+    };
+    let duplicate = |shell: &mut Shell| {
+        let menu = first_target(shell, "id:menu:Encounters/Shrine of Cinders.md");
+        shell.click(&menu);
+        shell.click("Duplicate");
+        assert!(shell.read(|root| root.app.encounters.editor_open()));
+    };
+    // The source holds what a copy keeps (its roster, notes and loot) and what it does not: a
+    // key (a key names one entry), `Keep in Ready when played`, and `\r\n` line endings.
+    let shrine = encounters.join("Shrine of Cinders.md");
+    open_encounter(&mut shell, "Shrine of Cinders");
+    shell.click("Keep in Ready when played");
+    shell.click("Save encounter");
+    shell.click("id:encounter-back");
+    ready(&mut shell);
+    let plain = std::fs::read_to_string(&shrine).unwrap();
+    assert!(plain.contains("repeatable"), "{plain}");
+    let marked = plain
+        .replacen(
+            "\nsplat_name: Shrine of Cinders\n",
+            "\nsplat_key: visual:encounters/shrine\nsplat_name: Shrine of Cinders\n",
+            1,
+        )
+        .trim_end()
+        .to_owned()
+        + "\n\n## Loot\n\n- Iron key\n- 40 gp\n";
+    std::fs::write(&shrine, marked.replace('\n', "\r\n")).unwrap();
+    reload(&mut shell);
+    duplicate(&mut shell);
+    assert_eq!(
+        shell.read(|root| root.app.encounters.draft_name()),
+        Some("Shrine of Cinders copy".to_owned()),
+        "the copy opens"
+    );
+    assert!(
+        shown(
+            &mut shell,
+            "Made Shrine of Cinders copy from Shrine of Cinders."
+        ),
+        "the copy's editor shows its result"
+    );
+    let source = std::fs::read_to_string(&shrine)
+        .unwrap()
+        .replace("\r\n", "\n");
+    let copy = std::fs::read_to_string(encounters.join("Shrine of Cinders copy.md")).unwrap();
+    assert_ne!(id_line(&copy), id_line(&source), "the copy has its own id");
+    assert!(!copy.contains('\r'), "the copy has `\\n` line endings");
+    let parse = |path: &str, text: &str| splat_content::content::Entry::parse(path, text).unwrap();
+    let (from, made) = (
+        parse("Encounters/Shrine of Cinders.md", &source),
+        parse("Encounters/Shrine of Cinders copy.md", &copy),
+    );
+    let setup = |entry: &splat_content::content::Entry| {
+        let mut setup = entry.fields["splat_encounter"].clone();
+        let repeatable = setup.as_mapping_mut().unwrap().remove("repeatable");
+        (setup, repeatable)
+    };
+    let ((from_setup, from_repeat), (made_setup, made_repeat)) = (setup(&from), setup(&made));
+    assert_eq!(
+        (from.key.is_some(), from_repeat.is_some()),
+        (true, true),
+        "the source has a key and Keep in Ready when played"
+    );
+    assert_eq!(
+        (made.key.clone(), made_repeat),
+        (None, None),
+        "the copy has no key, and is not kept in Ready when played"
+    );
+    assert_eq!(
+        made_setup, from_setup,
+        "the copy has the same roster and sides"
+    );
+    let prose = splat_content::content::list_formats::prose;
+    assert_eq!(
+        prose(&made),
+        prose(&from),
+        "the copy has the same notes and loot"
+    );
+    assert!(prose(&made).contains("- Iron key"), "{}", prose(&made));
+    assert!(
+        copy.contains(&format!("\nsplat_origin: {}\n", from.id)),
+        "the copy names its source: {copy}"
+    );
+    // A saved run of the copy keeps its file: its Undo refuses, as Remove does.
+    shell.update(|root, _, _| {
+        root.app
+            .encounters
+            .simulate_ended_run("Shrine of Cinders copy", true);
+    });
+    shell.click("Undo copy encounter Shrine of Cinders copy");
+    assert!(
+        encounters.join("Shrine of Cinders copy.md").exists(),
+        "a copy a saved run needs stays"
+    );
+    assert!(shown(
+        &mut shell,
+        "Shrine of Cinders copy stays. Its saved runs keep it. Delete them first."
+    ));
+    shell.update(|root, _, _| {
+        root.app
+            .encounters
+            .simulate_ended_run("Shrine of Cinders copy", false);
+    });
+    shell.click("id:encounter-back");
+    ready(&mut shell);
+    duplicate(&mut shell);
+    assert_eq!(
+        shell.read(|root| root.app.encounters.draft_name()),
+        Some("Shrine of Cinders copy 2".to_owned()),
+        "a second copy takes the next free name"
+    );
+    shell.click("id:encounter-back");
+    ready(&mut shell);
+    shell.click("Undo copy encounter Shrine of Cinders copy");
+    let names = shell.read(|root| root.app.encounters.saved_names());
+    assert!(
+        !names.iter().any(|name| name == "Shrine of Cinders copy")
+            && names.iter().any(|name| name == "Shrine of Cinders copy 2"),
+        "Undo removes its own copy only: {names:?}"
+    );
+    assert!(shown(
+        &mut shell,
+        "Made Shrine of Cinders copy 2 from Shrine of Cinders."
+    ));
+    let second = encounters.join("Shrine of Cinders copy 2.md");
+    let changed = format!(
+        "{}Words typed in Obsidian.\n",
+        std::fs::read_to_string(&second).unwrap()
+    );
+    std::fs::write(&second, &changed).unwrap();
+    reload(&mut shell);
+    shell.click("Undo copy encounter Shrine of Cinders copy 2");
+    assert_eq!(
+        std::fs::read_to_string(&second).unwrap(),
+        changed,
+        "a copy changed since keeps its words"
+    );
+    assert!(shown(
+        &mut shell,
+        "Shrine of Cinders copy 2 changed since it was made. Nothing was removed."
+    ));
+    std::fs::remove_file(&second).unwrap();
+    reload(&mut shell);
+    assert!(
+        !shown(
+            &mut shell,
+            "Made Shrine of Cinders copy 2 from Shrine of Cinders."
+        ),
+        "a read that no longer finds the copy ends its result"
+    );
+    assert_eq!(shell.read(|root| root.app.encounters.saved_names()), saved);
     // The editor of the encounter whose run is open says what is true, and offers the next
     // step: Go to the run, not `Close the open run first.`.
     let edit = first_target(&mut shell, "id:edit:");
@@ -1362,19 +1685,62 @@ fn a_rows_changes_are_edited_in_its_form() {
     let ac = after.iter().find(|(label, ..)| *label == "AC").unwrap();
     assert_eq!(ac.2, 2, "+ adds one to the amount");
     assert!(shell.read(|root| root.app.encounters.encounter_dirty()));
-    // The display name is a change of its own.
-    shell.click("Display name");
-    shell.press("ctrl-a");
-    shell.type_text("Captain Rook");
-    let (title, name, _) = form(&mut shell).unwrap();
-    assert_eq!(name, "Captain Rook");
-    assert_eq!(title, "Changes for Captain Rook");
     shell.click("Done with changes");
     assert!(form(&mut shell).is_some(), "the block stays");
     assert!(
         shell.bounds("Done with changes").is_none(),
         "Done closes the form"
     );
+    // By keyboard: Tab from the encounter's name reaches the change words (their focus ring
+    // shows), and Enter opens the form with the keyboard in the display name, its words
+    // selected: the DM types at once, and the name is a change of its own.
+    let place = shell.bounds(&change).expect("the change words");
+    let ring = |shell: &mut Shell| {
+        let shot = shell.screenshot();
+        let scale = shot.width() as f32 / f32::from(shell.size().width);
+        let (x0, y0) = (
+            (f32::from(place.left()) * scale) as u32,
+            (f32::from(place.top()) * scale) as u32,
+        );
+        let (x1, y1) = (
+            (f32::from(place.right()) * scale) as u32,
+            (f32::from(place.bottom()) * scale) as u32,
+        );
+        (y0..y1)
+            .flat_map(|y| (x0..x1).map(move |x| (x, y)))
+            .map(|(x, y)| *shot.get_pixel(x, y))
+            .collect::<Vec<_>>()
+    };
+    shell.click("Encounter name");
+    let at_rest = ring(&mut shell);
+    let mut reached = false;
+    for _ in 0..40 {
+        shell.press("tab");
+        if ring(&mut shell) != at_rest {
+            reached = true;
+            break;
+        }
+    }
+    assert!(reached, "Tab reaches the change words");
+    shell.press("enter");
+    shell.type_text("Captain Rook");
+    let (title, name, _) = form(&mut shell).unwrap();
+    assert_eq!(name, "Captain Rook");
+    assert_eq!(title, "Changes for Captain Rook");
+    // Escape in each of its text fields closes the form, as Done does.
+    for field in ["Display name", "Note", "Other effect"] {
+        if shell.bounds("Done with changes").is_none() {
+            shell.click(&change);
+        }
+        if field != "Display name" {
+            shell.click(field);
+        }
+        shell.press("escape");
+        assert!(
+            shell.bounds("Done with changes").is_none(),
+            "Escape in {field} closes the form"
+        );
+    }
     let rows = roster_lines(&mut shell);
     assert!(
         rows.iter().any(|(name, _)| name == "Captain Rook"),
@@ -1879,6 +2245,27 @@ fn walk_md(folder: &std::path::Path) -> Vec<std::path::PathBuf> {
 #[test]
 fn a_creature_made_yours_is_edited_beside_the_roster() {
     let mut shell = Shell::new("encounter-build", Seed::Campaign);
+    let package = shell.read(|root| {
+        root.app
+            .campaigns
+            .modules()
+            .iter()
+            .find(|module| module.name == "Ashen Marches")
+            .map(|module| module.path.join("Creatures/Cinder Wolf.md"))
+            .expect("the package")
+    });
+    // The package creature's CR does not read, and its AC is a value the form does not show.
+    let wolf = std::fs::read_to_string(&package).unwrap();
+    for row in ["| Challenge | 1 (XP 200; PB +2) |", "| Armor Class | 13 |"] {
+        assert!(wolf.contains(row), "{wolf}");
+    }
+    let wolf = wolf
+        .replace(
+            "| Challenge | 1 (XP 200; PB +2) |",
+            "| Challenge | None (see the lair) |",
+        )
+        .replace("| Armor Class | 13 |", "| Armor Class | None |");
+    std::fs::write(&package, wolf).unwrap();
     ready(&mut shell);
     open_encounter(&mut shell, "");
     let menus: Vec<String> = {
@@ -1888,6 +2275,8 @@ fn a_creature_made_yours_is_edited_beside_the_roster() {
             .filter(|name| name.starts_with("id:roster-menu:") && name.ends_with("-button"))
             .collect()
     };
+    let campaign = shell.read(|root| root.app.campaigns.active_campaign().unwrap().path);
+    let notes = walk_md(&campaign).len();
     let mut opened = false;
     for menu in menus {
         shell.click(&menu);
@@ -1900,8 +2289,22 @@ fn a_creature_made_yours_is_edited_beside_the_roster() {
     }
     assert!(opened, "a creature row offers Make it yours");
     assert!(shell.read(|root| root.app.encounters.creature_open()));
+    assert_eq!(
+        walk_md(&campaign).len(),
+        notes,
+        "a package creature opens as a draft of its copy: nothing is written before Save"
+    );
     assert!(shell.bounds("Save creature").is_some());
     shell.capture("encounter-build__15-make-it-yours__1200x800");
+    assert_eq!(
+        shell.update(|root, _, _| root
+            .app
+            .encounters
+            .creature_view()
+            .map(|view| view.save_blocked)),
+        Some(None),
+        "an unchanged copy can be saved: Save makes the copy"
+    );
     // Hit points take the keyboard as the pane opens.
     shell.type_text("77");
     let dirty = shell.update(|root, _, _| {
@@ -1916,6 +2319,241 @@ fn a_creature_made_yours_is_edited_beside_the_roster() {
         !shell.read(|root| root.app.encounters.creature_open()),
         "Save creature writes it and closes the pane"
     );
+    assert_eq!(walk_md(&campaign).len(), notes + 1, "Save writes the copy");
+    // T8: a creature in no package, made up beside the roster. Its name takes the keyboard;
+    // its first Save writes it as this campaign's creature and adds it to the roster.
+    let before = roster_len(&mut shell);
+    shell.click("New creature");
+    assert!(shell.read(|root| root.app.encounters.creature_open()));
+    shell.type_text("Ash Wight");
+    for (field, words) in [
+        ("Hit points", "27"),
+        ("Armor class", "13"),
+        ("Initiative bonus", "+3"),
+    ] {
+        shell.click(field);
+        shell.type_text(words);
+    }
+    shell.capture("encounter-build__15b-new-creature__1200x800");
+    shell.click("Save creature");
+    let refused = shell.update(|root, _, _| {
+        root.app
+            .encounters
+            .creature_view()
+            .and_then(|view| view.error)
+    });
+    let names = shell.read(|root| root.app.encounters.roster_names().unwrap_or_default());
+    assert_eq!(names.len(), before + 1, "{names:?} {refused:?}");
+    assert_eq!(names.last().map(String::as_str), Some("Ash Wight"));
+    let file = shell.read(|root| {
+        let campaign = root.app.campaigns.active_campaign().unwrap();
+        campaign.path.join("Creatures/Ash Wight.md")
+    });
+    let stat = |name: &str| {
+        let words = std::fs::read_to_string(&file).expect("the made-up creature's note");
+        let entry = splat_content::content::Entry::parse("Creatures/Ash Wight.md", &words)
+            .expect("the made-up creature's note reads");
+        let stat = entry.fields["splat_stats"][name]["value"].as_i64();
+        let cr = entry.fields["splat_creature"]
+            .get("cr_text")
+            .and_then(|cr| cr.as_str().map(str::to_owned));
+        (stat, cr)
+    };
+    for (name, value) in [("max_hp", 27), ("armor_class", 13), ("initiative", 3)] {
+        assert_eq!(stat(name).0, Some(value), "its {name} is saved");
+    }
+    // R4: with no CR its XP is not known, and its row offers Set CR there; a creature with a
+    // CR has none. Set CR opens it at its CR, and its XP then counts.
+    assert!(
+        shell.bounds("Set the CR of Ash Wight").is_some(),
+        "a creature with no CR offers Set CR"
+    );
+    let unknown = crate::gui::kit::probe::names()
+        .into_iter()
+        .filter(|name| name.starts_with("Set the CR of "))
+        .count();
+    assert_eq!(
+        unknown, 1,
+        "only the row whose XP is not known offers Set CR"
+    );
+    let xp = |shell: &mut Shell| roster_difficulty(shell);
+    let without = xp(&mut shell);
+    assert!(without.contains("XP not known"), "{without}");
+    shell.capture("encounter-build__15c-set-cr__1200x800");
+    shell.click("Set the CR of Ash Wight");
+    assert!(shell.read(|root| root.app.encounters.creature_open()));
+    shell.type_text("1/2");
+    shell.click("Save creature");
+    let refused = shell.update(|root, _, _| {
+        root.app
+            .encounters
+            .creature_view()
+            .map(|view| (view.cr, view.error))
+    });
+    assert!(
+        shell.bounds("Set the CR of Ash Wight").is_none(),
+        "with its CR set, its XP is known: {refused:?} {}",
+        std::fs::read_to_string(&file).unwrap()
+    );
+    let with = xp(&mut shell);
+    assert!(!with.contains("XP not known"), "{with}");
+    assert_eq!(
+        stat("max_hp").1.as_deref(),
+        Some("1/2 (XP 100; PB +2)"),
+        "the CR is saved in its note, with its XP"
+    );
+    // Its result belongs to the creature: its Undo refuses once the note changed since it was
+    // made (Set CR wrote it again).
+    shell.click("Undo make creature Ash Wight");
+    assert!(file.exists(), "a creature changed since it was made stays");
+    assert!(shown(
+        &mut shell,
+        "Ash Wight changed since it was made. Nothing was removed."
+    ));
+    // A creature whose name another entry has says what that does to links, before Save, with
+    // the words and rule Copy to campaign uses.
+    shell.click("New creature");
+    shell.type_text("Cinder Wolf");
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text.starts_with("Another entry has the name “Cinder Wolf”.")),
+        "a taken name warns before Save"
+    );
+    // A refused open changes no form, no focus and no text: Set CR while this form has changes
+    // leaves the keyboard in its name.
+    let set_cr = |shell: &mut Shell| {
+        shell.settle();
+        crate::gui::kit::probe::names()
+            .into_iter()
+            .find(|name| name.starts_with("Set the CR of Cinder Wolf"))
+    };
+    shell.click("Discard creature changes");
+    shell.click("Discard");
+    shell.click("id:encounter-back");
+    ready(&mut shell);
+    open_encounter(&mut shell, "Bridge Ambush");
+    shell.click("New creature");
+    shell.type_text("Bone Rat");
+    let row = set_cr(&mut shell).unwrap_or_else(|| {
+        panic!(
+            "a package creature whose XP is not known offers Set CR: {:?}",
+            shell.texts()
+        )
+    });
+    shell.click(&row);
+    // Keys after it go to no field of the form: the refused open asked for no focus.
+    shell.type_text("2");
+    let form = shell.update(|root, _, _| {
+        root.app
+            .encounters
+            .creature_view()
+            .map(|view| (view.name, view.cr, view.copy_of))
+    });
+    assert_eq!(
+        form,
+        Some(("Bone Rat".to_owned(), String::new(), None)),
+        "the refused open left the form and its text as they were, and put the keyboard in none of its fields"
+    );
+    // Discard before the first Save keeps the form for Undo discard.
+    shell.click("Discard creature changes");
+    assert!(!shell.read(|root| root.app.encounters.creature_open()));
+    shell.click("Undo discard of Bone Rat");
+    assert_eq!(
+        shell.update(|root, _, _| root.app.encounters.creature_view().map(|view| view.name)),
+        Some("Bone Rat".to_owned()),
+        "Undo discard brings the form back"
+    );
+    // Hit points take the one check the run's Arrivals uses: 0 is refused with its reason.
+    for (field, words) in [("Hit points", "0"), ("Armor class", "12")] {
+        shell.click(field);
+        shell.type_text(words);
+    }
+    shell.click("Save creature");
+    assert_eq!(
+        shell.update(|root, _, _| root
+            .app
+            .encounters
+            .creature_view()
+            .and_then(|view| view.error)),
+        Some("HP must be from 1 to 1000000.".to_owned()),
+        "0 hit points are refused"
+    );
+    shell.click("Hit points");
+    shell.press("ctrl-a");
+    shell.type_text("4");
+    shell.click("Save creature");
+    let rat = campaign.join("Creatures/Bone Rat.md");
+    assert!(rat.exists(), "the made-up creature is written");
+    assert!(shown(&mut shell, "Made creature Bone Rat."));
+    // Set CR on a package creature opens a draft of its copy: nothing is written, and closing
+    // leaves no copy and the row as it was.
+    let notes = walk_md(&campaign).len();
+    let roster = shell.read(|root| root.app.encounters.roster_names().unwrap_or_default());
+    let row = set_cr(&mut shell).unwrap();
+    shell.click(&row);
+    assert_eq!(
+        shell.update(|root, _, _| root
+            .app
+            .encounters
+            .creature_view()
+            .and_then(|view| view.copy_of)),
+        Some("Cinder Wolf".to_owned())
+    );
+    assert!(shown(&mut shell, "Copy of Cinder Wolf"));
+    assert_eq!(walk_md(&campaign).len(), notes, "Set CR writes nothing");
+    // The copy is work no file has yet: Save makes it as it is, and Discard keeps its Undo.
+    assert!(shell.bounds("Done with this creature").is_none());
+    shell.click("Discard creature changes");
+    assert_eq!(walk_md(&campaign).len(), notes, "closing leaves no copy");
+    assert!(shell.bounds("Undo discard of Cinder Wolf copy").is_some());
+    assert_eq!(
+        shell.read(|root| root.app.encounters.roster_names().unwrap_or_default()),
+        roster,
+        "closing leaves the row as it was"
+    );
+    // Its CR takes the keyboard; Save makes the copy, keeps the words the field does not show
+    // and the values it does not check, and puts the copy in the row.
+    let row = set_cr(&mut shell).unwrap();
+    shell.click(&row);
+    shell.type_text("2");
+    shell.click("Save creature");
+    assert_eq!(walk_md(&campaign).len(), notes + 1, "Save makes the copy");
+    let copy = campaign.join("Cinder Wolf copy.md");
+    let words = std::fs::read_to_string(&copy).expect("the copy");
+    let entry = splat_content::content::Entry::parse("Cinder Wolf copy.md", &words).unwrap();
+    let challenge = entry.fields["splat_creature"]["cr_text"]
+        .as_str()
+        .map(str::to_owned);
+    assert_eq!(
+        challenge.as_deref(),
+        Some("2 (see the lair; XP 450; PB +2)"),
+        "the new CR keeps the DM's words"
+    );
+    assert_eq!(
+        challenge
+            .as_deref()
+            .and_then(splat_content::content::stat_blocks::challenge_xp),
+        Some(450)
+    );
+    assert!(
+        words.contains("| Armor Class | None |"),
+        "a value the DM did not change stays as it was, unchecked: {words}"
+    );
+    assert_eq!(
+        set_cr(&mut shell).map(|name| name.contains("Cinder Wolf copy")),
+        Some(false),
+        "the row now names the copy, whose XP is known; the other wolf still offers Set CR"
+    );
+    // The made creature's result outlives the encounter draft: its note is still there.
+    shell.click("Discard");
+    shell.click("id:encounter-back");
+    ready(&mut shell);
+    assert!(shown(&mut shell, "Made creature Bone Rat."));
+    shell.click("Undo make creature Bone Rat");
+    assert!(!rat.exists(), "Undo removes the note it made");
+    assert!(!shown(&mut shell, "Made creature Bone Rat."));
 }
 
 /// The encounter's file changed on disk under a draft: Save is refused and the conflict takes
