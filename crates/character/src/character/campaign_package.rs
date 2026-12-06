@@ -977,7 +977,7 @@ pub(super) fn former_paths(root: &Path, record: &EntitySnapshot) -> Vec<String> 
             .flatten()
         {
             let name = item.file_name().to_string_lossy().into_owned();
-            if name.ends_with(".md") {
+            if crate::content::is_note_file(Path::new(&name)) {
                 found.push(format!("{sub}/{name}"));
             }
         }
@@ -1850,7 +1850,7 @@ fn still_needed(campaign: &Path, changes: &[Change]) -> Option<Undone> {
         path.strip_prefix(campaign)
             .ok()
             .map(|relative| relative.to_string_lossy().into_owned())
-            .filter(|relative| relative.ends_with(".md"))
+            .filter(|relative| crate::content::is_note_file(Path::new(relative)))
     };
     let parsed = |path: &Path, bytes: Option<&[u8]>| {
         let text = std::str::from_utf8(bytes?).ok()?;
@@ -2737,8 +2737,8 @@ fn finish_holding(note: &PackagePath) -> Result<PathBuf, String> {
     let held = fs::read_to_string(&path).map_err(splat_content::file_fault::on_read(&path))?;
     let archive =
         super::campaign::archive_copy(note.as_path(), &held).map_err(|e| e.to_string())?;
-    drop_holding(&path, &held)?;
-    Ok(archive)
+    drop_holding(&path, &held, disk::Kept::Archive(&archive))?;
+    Ok(archive.into_path())
 }
 
 /// A save of `sheet` pays what it owes: the sheet leaves every record's `owed` list.
@@ -2780,8 +2780,8 @@ fn retire(note: &PackagePath, id: Uuid) -> Result<Retired, String> {
     // An interrupted retire can leave bytes here. They go to an archive first.
     match fs::read_to_string(&holding) {
         Ok(left) => {
-            super::campaign::archive_copy(path, &left).map_err(|e| e.to_string())?;
-            drop_holding(&holding, &left)?;
+            let archive = super::campaign::archive_copy(path, &left).map_err(|e| e.to_string())?;
+            drop_holding(&holding, &left, disk::Kept::Archive(&archive))?;
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(splat_content::file_fault::on_read(&holding)(e)),
@@ -2818,14 +2818,14 @@ fn retire(note: &PackagePath, id: Uuid) -> Result<Retired, String> {
     // editor's save in between stays at the path (`file_batch`). Until the holding name goes, a
     // kill leaves it, and the next review archives it (`finish_holding`).
     use splat_campaign::file_batch::Written;
-    let retired = match disk::write(path, Some(text.as_bytes()), None) {
+    let retired = match disk::remove(path, text.as_bytes(), disk::Kept::Archive(&archive)) {
         // A failed folder sync is not shown: the review's row has no notice for it (a gap the
         // PR names).
-        Written::Done(()) | Written::Unsynced((), _) => Retired::Archived(archive),
+        Written::Done(()) | Written::Unsynced((), _) => None,
         Written::Refused(refusal @ splat_campaign::file_batch::Refusal::Io(_)) => {
             return Err(refusal.words(path));
         }
-        Written::Refused(_) => Retired::Kept("It changed during the removal.".into()),
+        Written::Refused(_) => Some(Retired::Kept("It changed during the removal.".into())),
         outcome @ Written::NotRestored { .. } => {
             return Err(outcome.words(path).unwrap_or_default());
         }
@@ -2834,15 +2834,22 @@ fn retire(note: &PackagePath, id: Uuid) -> Result<Retired, String> {
     // the path. It goes only while it holds the bytes read now.
     let held =
         fs::read_to_string(&holding).map_err(splat_content::file_fault::on_read(&holding))?;
-    drop_holding(&holding, &held)?;
-    Ok(retired)
+    // The archive holds the words read; words that differ are an edit in place, which the
+    // note's path still holds.
+    let kept = if held == text {
+        disk::Kept::Archive(&archive)
+    } else {
+        disk::Kept::Own(splat_campaign::file_batch::OwnFile::SecondName)
+    };
+    drop_holding(&holding, &held, kept)?;
+    Ok(retired.unwrap_or_else(|| Retired::Archived(archive.into_path())))
 }
 
-/// Removes a holding file only while it holds `held`, the bytes its caller read (and archived,
-/// or left at the note's path).
-fn drop_holding(holding: &Path, held: &str) -> Result<(), String> {
+/// Removes a holding file only while it holds `held`, the bytes its caller read; `kept` says
+/// what keeps them (`disk::Kept`).
+fn drop_holding(holding: &Path, held: &str, kept: disk::Kept<'_>) -> Result<(), String> {
     use splat_campaign::file_batch::Written;
-    match disk::write(holding, Some(held.as_bytes()), None) {
+    match disk::remove(holding, held.as_bytes(), kept) {
         // A failed folder sync is not shown (a gap the PR names); the next review sees a
         // holding file that came back.
         Written::Done(()) | Written::Unsynced((), _) => Ok(()),
@@ -2858,7 +2865,7 @@ pub(super) fn replace(
     text: &str,
 ) -> Result<(), String> {
     use splat_campaign::file_batch::{Refusal, Written};
-    match disk::write(path, previous.map(str::as_bytes), Some(text.as_bytes())) {
+    match disk::write(path, previous.map(str::as_bytes), text.as_bytes()) {
         // A failed folder sync is not shown: the manifest save has no notice for a done write
         // (a gap the PR names).
         Written::Done(()) | Written::Unsynced((), _) => Ok(()),
@@ -3326,7 +3333,7 @@ mod proof {
         pub(super) fn new(campaign: &Path, relative: &str) -> Result<Self, Outside> {
             let path = Path::new(relative);
             let lexical = path.starts_with(FOLDER)
-                && path.extension().is_some_and(|extension| extension == "md")
+                && crate::content::is_note_file(path)
                 && path
                     .components()
                     .all(|part| matches!(part, std::path::Component::Normal(_)));

@@ -329,7 +329,8 @@ impl NoteEditor {
 
     /// The host's find (`kit::find`): the drawn blocks mark its matches while its bar is open,
     /// and its current match comes into the note's view. The open block shows its source as
-    /// typed, unmarked.
+    /// typed, unmarked. The find's replace (Ctrl+H, with `FindHandle::on_replace` on the host)
+    /// changes the note through its one edit path: each replace is one Undo step.
     pub fn find(mut self, find: &super::find::FindHandle) -> Self {
         self.find = Some(find.clone());
         self
@@ -382,6 +383,7 @@ impl RenderOnce for NoteEditor {
             focus,
             probe,
             reveal,
+            drawn,
         } = state.update(cx, |state, cx| state.frame(&snapshot, given, window, cx));
         let name = self.name.clone().unwrap_or_default();
         let at_rest = seat.is_none();
@@ -471,7 +473,7 @@ impl RenderOnce for NoteEditor {
                     &probe,
                     &scroll,
                     self.landing.as_ref(),
-                    self.find.as_ref(),
+                    self.find.as_ref().map(|find| (find, drawn)),
                 ),
             )
         };
@@ -686,6 +688,13 @@ fn page_frame(focused: bool) -> Div {
         })
 }
 
+/// The host's find, with the words this frame draws, stamped: the replace of the matches drawn
+/// on them carries the stamp (`NoteState::replace`).
+type DrawnFind<'a> = (
+    &'a super::find::FindHandle,
+    splat_content_ui::note_editor::Stamped<()>,
+);
+
 /// The note the words are: the one its links resolve from, and the one whose roll tables they
 /// are when that is another (`NoteEditor::rolls_of`).
 type Documents = (Option<uuid::Uuid>, Option<uuid::Uuid>);
@@ -712,7 +721,7 @@ fn document(
         &SourceProbe,
         &ScrollHandle,
         Option<&super::markdown::Landing>,
-        Option<&super::find::FindHandle>,
+        Option<DrawnFind<'_>>,
     ),
 ) -> AnyElement {
     let id = ElementId::NamedChild(std::sync::Arc::new(id.clone()), "document".into());
@@ -727,7 +736,17 @@ fn document(
         // Its links are Tab stops that come into the note's view.
         .jump_in(scroll)
         .when_some(landing, |reader, landing| reader.lands(landing))
-        .when_some(find, |reader, find| reader.find(find))
+        .when_some(find, |reader, (find, drawn)| {
+            let replacing = state.clone();
+            // The matches this frame reports are of these words: their replace carries them.
+            reader
+                .find(find)
+                .replace(Rc::new(move |query, ranges, with, window, cx| {
+                    replacing.update(cx, |state, cx| {
+                        state.replace(&drawn, query, ranges, with, window, cx)
+                    })
+                }))
+        })
         .source_probe(probe)
         // The Reader says only what the press is on; the byte comes from the editor's one
         // answer for a point (`moves::byte_at`), as for a press in the open block and a drag.

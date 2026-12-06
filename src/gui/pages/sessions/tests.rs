@@ -463,7 +463,7 @@ fn shown_words(parts: &[crate::sessions::page::gpui_facade::ReadPart]) -> String
     parts
         .iter()
         .map(|part| match part {
-            ReadPart::Words(words) | ReadPart::Gone(words) => words.as_str(),
+            ReadPart::Words { words, .. } | ReadPart::Gone(words) => words.as_str(),
             ReadPart::Embed { words, .. } => words.as_str(),
         })
         .collect()
@@ -5412,15 +5412,42 @@ fn plan_fight_picker_search() {
     shell.click("Session");
     new_session(&mut shell, TITLE);
     wait_for_fights(&mut shell);
-    shell.click("id:plan-add-fight-button");
-    assert!(shell.bounds("Plan Bridge Ambush").is_some());
+    // The picker's work, counted from before an open: an open searches once, and a settled
+    // redraw with the menu open searches nothing and asks only for the rows in view. Two
+    // fights, then eleven.
+    let work = || {
+        use splat_content::matching::choices::{ROWS_GIVEN, SEARCHES};
+        (
+            SEARCHES.with(std::cell::Cell::get),
+            ROWS_GIVEN.with(std::cell::Cell::get),
+        )
+    };
+    let open_and_redraw = |shell: &mut Shell| {
+        let start = work();
+        shell.click("id:plan-add-fight-button");
+        let opened = work();
+        shell.update(|_, _, cx| cx.notify());
+        let redrawn = work();
+        let (searches, rows) = (redrawn.0 - opened.0, redrawn.1 - opened.1);
+        assert_eq!(
+            (opened.0 - start.0, searches),
+            (1, 0),
+            "an open searches once, a redraw not at all (open, redraw)"
+        );
+        assert!(
+            rows <= 6 * (crate::gui::kit::picker::PAGE + 1),
+            "a redraw asks only for the rows in view: {rows}"
+        );
+    };
+    open_and_redraw(&mut shell);
+    assert!(shell.bounds("Bridge Ambush").is_some());
     assert!(
         shell.bounds("Find a fight").is_none(),
         "two fights need no search"
     );
     shell.press("escape");
     more_fights(&mut shell, 9);
-    shell.click("id:plan-add-fight-button");
+    open_and_redraw(&mut shell);
     assert!(
         shell.bounds("Find a fight").is_some(),
         "eleven fights get a search"
@@ -5428,7 +5455,7 @@ fn plan_fight_picker_search() {
     // #979: the list is one Tab stop with one active row. Down in the search makes the first
     // row active; Tab moves to the list (not to a row), End brings the last row into view, and
     // Enter chooses the active row.
-    let last = "Plan Shrine of Cinders";
+    let last = "Shrine of Cinders";
     assert!(
         shell.bounds(last).is_none(),
         "the last row is out of view at first: {:?}",
@@ -5438,7 +5465,7 @@ fn plan_fight_picker_search() {
     shell.press("tab");
     shell.press("end");
     let (list, shown) = (
-        shell.bounds("Fights").expect("the list"),
+        shell.bounds("Fights choices").expect("the list"),
         shell
             .bounds(last)
             .expect("End brings the last row into view"),
@@ -5458,21 +5485,21 @@ fn plan_fight_picker_search() {
     );
     shell.click("id:plan-add-fight-button");
     shell.type_text("fight 7");
-    assert!(shell.bounds("Plan Fight 7").is_some());
-    assert!(shell.bounds("Plan Fight 1").is_none());
-    assert!(shell.bounds("Plan Bridge Ambush").is_none());
+    assert!(shell.bounds("Fight 7").is_some());
+    assert!(shell.bounds("Fight 1").is_none());
+    assert!(shell.bounds("Bridge Ambush").is_none());
     capture(
         &mut shell,
         "session-plan__02-plan-fight-picker-search__1200x800",
     );
-    shell.click("Plan Fight 7");
+    shell.click("Fight 7");
     assert!(
         note_words(&mut shell).contains("Fight 7"),
         "the chosen fight joins the plan"
     );
     shell.click("id:plan-add-fight-button");
     assert!(
-        shell.bounds("Plan Bridge Ambush").is_some(),
+        shell.bounds("Bridge Ambush").is_some(),
         "the search emptied"
     );
     shell.press("escape");
@@ -5488,7 +5515,7 @@ fn plan_fight_picker_search() {
     shell.type_text("Birch ");
     let before = note_words(&mut shell);
     shell.click("id:plan-add-fight-button");
-    shell.click("Plan Bridge Ambush");
+    shell.click("Bridge Ambush");
     assert_ne!(note_words(&mut shell), before, "the picker wrote its line");
     shell.update(move |_, window, cx| note.focus(window, cx));
     shell.press("ctrl-z");
@@ -5505,11 +5532,11 @@ fn plan_fight_picker_search() {
     );
     shell.click("Read");
     shell.click("id:plan-add-fight-button");
-    shell.click("Plan Bridge Ambush");
+    shell.click("Bridge Ambush");
     let first = note_words(&mut shell);
     shell.click("id:plan-add-fight-button");
     shell.type_text("fight 8");
-    shell.click("Plan Fight 8");
+    shell.click("Fight 8");
     let second = note_words(&mut shell);
     assert_ne!(first, second);
     shell.click("Write");
@@ -5529,6 +5556,161 @@ fn plan_fight_picker_search() {
         first,
         "Undo of Fight 8 keeps the prior pick"
     );
+    // Two fights of one name are two rows, told apart by their folders. The plan links by name,
+    // so a pick of either is refused with its reason, and the note keeps its words. A sync copy
+    // that keeps the fight's id under a new name (Old Bridge) is refused too.
+    shell.update(|root, _, _| {
+        let active = root.app.campaigns.active_campaign().unwrap().clone();
+        let folder = active.path.join("Encounters");
+        let words = std::fs::read_to_string(folder.join("Bridge Ambush.md")).unwrap();
+        let copy: String = words
+            .lines()
+            .map(|line| {
+                if line.starts_with("splat_id:") {
+                    format!("splat_id: {}", uuid::Uuid::new_v4())
+                } else {
+                    line.to_owned()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        std::fs::create_dir_all(folder.join("North")).unwrap();
+        std::fs::write(folder.join("North/Bridge Ambush.md"), copy).unwrap();
+        std::fs::write(
+            folder.join("Old Bridge.md"),
+            words.replace("Bridge Ambush", "Old Bridge"),
+        )
+        .unwrap();
+        let modules = root.app.campaigns.modules().to_vec();
+        root.app.encounters.refresh_now(&active, &modules);
+    });
+    shell.settle();
+    shell.click("id:plan-add-fight-button");
+    shell.type_text("bridge ambush");
+    for name in [
+        "Bridge Ambush · Encounters",
+        "Bridge Ambush · Encounters/North",
+    ] {
+        assert!(
+            shell.bounds(name).is_some(),
+            "{name} is a row: {:?}",
+            crate::gui::kit::probe::names()
+        );
+    }
+    capture(
+        &mut shell,
+        "session-plan__03-two-fights-of-one-name__1200x800",
+    );
+    let before = note_words(&mut shell);
+    // The words laid out in view (`Shell::texts`): the menu's reason, or a message.
+    let says =
+        |shell: &mut Shell, why: &str| shell.texts().iter().any(|(words, _)| words.contains(why));
+    shell.press("down");
+    shell.press("enter");
+    assert_eq!(
+        note_words(&mut shell),
+        before,
+        "a shared name plans nothing"
+    );
+    // A refusal keeps the menu: its words, its rows and the keyboard, and it says why there.
+    assert!(
+        says(
+            &mut shell,
+            "More than one fight or group is named Bridge Ambush"
+        ),
+        "the pick says why: {:?}",
+        shell.texts()
+    );
+    assert!(
+        shell.bounds("Bridge Ambush · Encounters/North").is_some(),
+        "the menu stays open with its rows: {:?}",
+        crate::gui::kit::probe::names()
+    );
+    // The search kept its words and the keyboard: seven backspaces leave "bridge", which
+    // lists Old Bridge and not Fight 1; new words end the reason.
+    for _ in 0.." ambush".len() {
+        shell.press("backspace");
+    }
+    assert!(
+        shell.bounds("Old Bridge").is_some() && shell.bounds("Fight 1").is_none(),
+        "the search kept its words: {:?}",
+        crate::gui::kit::probe::names()
+    );
+    assert!(
+        !says(&mut shell, "More than one fight or group is named"),
+        "new words end the reason"
+    );
+    for _ in 0.."bridge".len() {
+        shell.press("backspace");
+    }
+    shell.type_text("old bridge");
+    shell.press("enter");
+    assert_eq!(
+        note_words(&mut shell),
+        before,
+        "a copy that keeps the fight's id plans nothing"
+    );
+    assert!(
+        says(
+            &mut shell,
+            "Another file has the id of Encounters/Old Bridge.md"
+        ),
+        "the pick says why: {:?}",
+        shell.texts()
+    );
+    // Escape gives the keyboard back to the menu's button: Enter opens it again.
+    shell.press("escape");
+    assert!(
+        shell.bounds("Find a fight").is_none(),
+        "Escape closed the menu"
+    );
+    shell.press("enter");
+    assert!(
+        shell.bounds("Find a fight").is_some(),
+        "Enter on the button opened it again"
+    );
+    // A pick is decided against the newest fights, not the rows the menu last drew: Fight 9
+    // leaves the campaign after the menu drew its row, and Enter lands before a frame.
+    shell.type_text("fight 9");
+    let before = note_words(&mut shell);
+    shell.update_then_press(
+        |root, _, _| {
+            let active = root.app.campaigns.active_campaign().unwrap().clone();
+            std::fs::remove_file(active.path.join("Encounters/Fight 9.md")).unwrap();
+            let modules = root.app.campaigns.modules().to_vec();
+            root.app.encounters.refresh_now(&active, &modules);
+        },
+        "enter",
+    );
+    assert_eq!(
+        note_words(&mut shell),
+        before,
+        "a fight that left plans nothing"
+    );
+    assert!(
+        says(
+            &mut shell,
+            "Encounters/Fight 9.md is no longer in the campaign"
+        ),
+        "the pick says why: {:?}",
+        shell.texts()
+    );
+    shell.press("escape");
+    // At the smallest window both menus open clear of the window's edge and the splitter.
+    let mut shell = Shell::with_size("session-plan", Seed::Groups, size(px(960.0), px(1080.0)));
+    shell.click("Session");
+    new_session(&mut shell, TITLE);
+    wait_for_fights(&mut shell);
+    shell.click("id:plan-add-fight-button");
+    capture(&mut shell, "session-plan__05-fight-menu__960x1080");
+    shell.press("escape");
+    shell.click("id:plan-add-group-button");
+    assert!(
+        shell.bounds("Groups choices").is_some(),
+        "the Group menu lists the groups: {:?}",
+        crate::gui::kit::probe::names()
+    );
+    capture(&mut shell, "session-plan__06-group-menu__960x1080");
 }
 
 /// A group assembled in the plan: New group opens the group editor
@@ -6865,6 +7047,51 @@ fn find_in_the_note() {
     }
     shell.click("Note text");
     let note = note_handle(&mut shell);
+    // The note's outline, beside its state: its word count, and its headings, a choice
+    // putting the caret on one.
+    let shown = note_words(&mut shell);
+    let count = splat_content_ui::note_draft::body::word_count(&shown);
+    assert!(count > 300, "{count}");
+    // A closed Outline makes none of its items, however often the page is drawn.
+    crate::gui::kit::menu::ITEMS_MADE.with(|made| made.set(0));
+    shell.update(|_, _, cx| cx.refresh_windows());
+    shell.settle();
+    assert_eq!(
+        crate::gui::kit::menu::ITEMS_MADE.with(std::cell::Cell::get),
+        0,
+        "a closed menu makes no items"
+    );
+    shell.click("Outline");
+    assert!(
+        crate::gui::kit::menu::ITEMS_MADE.with(std::cell::Cell::get) > 0,
+        "the open menu makes its items"
+    );
+    // The menu's heading is the count (`session-outline__01-open`), read once per revision.
+    let counted = splat_content_ui::note_draft::body::words_counted();
+    assert_eq!(
+        shell.read(|root| root.app.sessions.gv_note_outline().map(|(_, words)| words)),
+        Some(count)
+    );
+    shell.update(|_, _, cx| cx.refresh_windows());
+    shell.settle();
+    assert_eq!(
+        splat_content_ui::note_draft::body::words_counted(),
+        counted,
+        "frames that change nothing count no words"
+    );
+    assert!(
+        shell.bounds("Recap of last time").is_some(),
+        "the menu lists the headings"
+    );
+    capture(&mut shell, "session-outline__01-open__960x1080");
+    shell.click("What happened");
+    let heading = shown.find("What happened").expect("the heading");
+    let outlined = note.clone();
+    assert_eq!(
+        shell.update(move |_, _, cx| outlined.read(cx).caret()),
+        heading,
+        "the outline puts the caret on the heading"
+    );
     assert!(shell.bounds("Find").is_none(), "the bar is closed");
     shell.press("ctrl-f");
     assert!(
@@ -6907,7 +7134,10 @@ fn find_in_the_note() {
     shell.press("escape");
     assert!(shell.bounds("Find").is_none(), "Escape closes the bar");
     assert!(
-        shell.update(move |_, window, cx| note.focused(window, cx)),
+        {
+            let note = note.clone();
+            shell.update(move |_, window, cx| note.focused(window, cx))
+        },
         "the keyboard is back in the note"
     );
     assert!(
@@ -6916,8 +7146,186 @@ fn find_in_the_note() {
             .is_empty(),
         "no mark stays after the bar closes"
     );
+    // Ctrl+H in Write: the bar opens with its replace row. Enter in the row replaces the
+    // current match, Ctrl+Alt+Enter every match, each through the note's edit path: each is one
+    // Ctrl+Z in the note, which puts back the exact words.
+    let original = note_words(&mut shell);
+    shell.press("ctrl-h");
+    assert!(
+        shell.bounds("Replace with").is_some(),
+        "Ctrl+H shows the replace row"
+    );
+    shell.click("Replace with");
+    shell.type_text("Lamp");
+    shell.press("enter");
+    assert_eq!(
+        note_words(&mut shell).matches("Lamp line").count(),
+        1,
+        "Enter replaces the current match"
+    );
+    assert!(painted(&mut shell, "Replaced 1"), "{:?}", shell.texts());
+    capture(&mut shell, "session-find__03-replace__960x1080");
+    shell.press("ctrl-alt-enter");
+    let all = note_words(&mut shell);
+    assert!(
+        !all.to_lowercase().contains("lantern") && all.contains("Lamp line 7 "),
+        "Replace all replaces every match: {all}"
+    );
+    assert!(painted(&mut shell, "Replaced 39"), "{:?}", shell.texts());
+    shell.press("escape");
+    shell.press("ctrl-z");
+    assert_eq!(
+        note_words(&mut shell).matches("Lamp line").count(),
+        1,
+        "one Ctrl+Z takes back Replace all"
+    );
+    shell.press("ctrl-z");
+    assert_eq!(
+        note_words(&mut shell),
+        original,
+        "and one more the first replace"
+    );
+    // A replace is made from the matches drawn, on the words they were drawn on: a second
+    // Enter before the next frame is refused whole, as is Replace all after a typed letter.
+    let find = shell.read(|root| root.pages.sessions.note.page_find());
+    shell.press("ctrl-h");
+    shell.click("Replace with");
+    shell.press("ctrl-a");
+    shell.type_text("Lanterns");
+    let twice = find.clone();
+    shell.in_window(move |window, cx| {
+        twice.replace_one(window, cx);
+        twice.replace_one(window, cx);
+    });
+    let replaced = note_words(&mut shell);
+    assert!(
+        replaced.matches("Lanterns").count() == 1 && !replaced.contains("Lanternss"),
+        "the second Enter replaces nothing: {replaced}"
+    );
+    assert!(
+        painted(&mut shell, "Not replaced: the note changed"),
+        "{:?}",
+        shell.texts()
+    );
+    shell.press("escape");
+    shell.press("ctrl-z");
+    assert_eq!(note_words(&mut shell), original, "one Ctrl+Z takes it back");
+    let at = original.find("Lantern line 3 ").expect("line 3");
+    let placed = note.clone();
+    shell.update(move |_, window, cx| placed.set_caret(at, window, cx));
+    shell.press("ctrl-h");
+    shell.click("Replace with");
+    shell.press("ctrl-a");
+    shell.type_text("Lanterns");
+    let (typing, all) = (note.clone(), find.clone());
+    // The letter's effects end before the next key, as two events do; no frame comes between.
+    shell.in_window(move |window, cx| {
+        typing.commit("Q", window, cx);
+        window.defer(cx, move |window, cx| all.replace_all(window, cx));
+    });
+    let typed = note_words(&mut shell);
+    assert!(
+        typed.contains("QLantern line 3 ") && !typed.contains("Lanterns"),
+        "Replace all after a typed letter replaces nothing: {typed}"
+    );
+    assert!(
+        painted(&mut shell, "Not replaced: the note changed"),
+        "{:?}",
+        shell.texts()
+    );
+    shell.press("escape");
+    shell.press("ctrl-z");
+    assert_eq!(
+        note_words(&mut shell),
+        original,
+        "one Ctrl+Z takes the letter back"
+    );
+    // Ctrl+E switches Read and Write at the DM's place. Write to Read: the caret's line comes to
+    // Read's top. Read to Write: the caret goes to the line at Read's top.
+    let line_12 = "Lantern line 12 of the night watch.";
+    let at = note_words(&mut shell).find(line_12).expect("line 12");
+    let placed = note.clone();
+    shell.update(move |_, window, cx| placed.set_caret(at, window, cx));
+    shell.settle();
+    shell.press("ctrl-e");
+    shell.settle();
+    let tabs = shell.bounds("Write").expect("Read offers Write");
+    let top = |shell: &mut Shell, words: &str| {
+        shell
+            .texts()
+            .into_iter()
+            .find(|(text, _)| text == words)
+            .map(|(_, at)| at.top())
+    };
+    let shown = top(&mut shell, line_12).expect("line 12 is in Read's view");
+    assert!(
+        shown > tabs.bottom() && shown < tabs.bottom() + px(64.0),
+        "line 12 is at Read's top: {shown:?} below the tabs at {:?}",
+        tabs.bottom()
+    );
+    shell.press("ctrl-e");
+    shell.settle();
+    let back = note.clone();
+    assert_eq!(
+        shell.update(move |_, _, cx| back.read(cx).caret()),
+        at,
+        "Read showed the caret's line: Write keeps the caret"
+    );
+    assert!(
+        painted(&mut shell, "Lantern line 13 of the night watch."),
+        "and Write shows it"
+    );
+    // The DM scrolls Read on: Write's caret goes to the line at Read's top.
+    shell.press("ctrl-e");
+    shell.settle();
+    let in_read = top(&mut shell, line_12).expect("line 12 at Read's top");
+    shell.scroll(
+        gpui::point(tabs.center().x, in_read + px(100.0)),
+        gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-230.0))),
+        gpui::Modifiers::default(),
+    );
+    shell.settle();
+    let first = shell
+        .texts()
+        .into_iter()
+        .filter(|(text, at)| text.starts_with("Lantern line") && at.top() >= tabs.bottom())
+        .min_by(|a, b| f32::from(a.1.top()).total_cmp(&f32::from(b.1.top())))
+        .map(|(text, _)| text)
+        .expect("a line in Read's view");
+    assert_ne!(first, line_12, "Read scrolled on");
+    shell.press("ctrl-e");
+    shell.settle();
+    let back = note.clone();
+    let caret = shell.update(move |_, _, cx| back.read(cx).caret());
+    let written = note_words(&mut shell);
+    assert!(
+        written[caret..].starts_with("Lantern line") && written[..caret].ends_with('\n'),
+        "Write's caret is at a line's start: {caret}"
+    );
+    let line = written[caret..]
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .to_owned();
+    // The line at Read's top: the first whole line, or the one cut by the column's top.
+    let number = |line: &str| {
+        line.split(' ')
+            .nth(2)
+            .and_then(|n| n.parse::<i32>().ok())
+            .expect("a numbered line")
+    };
+    assert!(
+        caret > at && [0, 1].contains(&(number(&first) - number(&line))),
+        "Write's caret is on the line at Read's top: {line:?}, {first:?}"
+    );
     // Read: a press in the text, then Ctrl+F with the keyboard on the page. The bar opens with
-    // its words.
+    // its words. The button keeps the place too: Read opens at the caret's line.
+    let ferryman = note_words(&mut shell)
+        .find("The ferryman waits")
+        .expect("the line");
+    let placed = note.clone();
+    shell.update(move |_, window, cx| placed.set_caret(ferryman, window, cx));
+    shell.settle();
     shell.click("Read");
     let line = shell
         .texts()
@@ -7072,4 +7480,45 @@ fn find_in_the_note() {
         "twice the embeds is twice the find's work: {four}, then {eight}"
     );
     shell.press("escape");
+    // The bar is its note's (this session's, in this view): with it open here, another
+    // session's note drawn in the page has its own, and nothing found here replaces its words.
+    let earlier = shell
+        .read(|root| {
+            root.app
+                .sessions
+                .gv_notes()
+                .iter()
+                .find(|note| note.title == "The Ferry Road")
+                .map(|note| note.id)
+        })
+        .expect("the earlier session");
+    shell.press("ctrl-e");
+    shell.click("Note text");
+    shell.press("ctrl-h");
+    shell.press("ctrl-a");
+    shell.type_text("the");
+    assert!(
+        shell.bounds("Replace with").is_some(),
+        "the bar replaces in this note"
+    );
+    shell.update(move |root, _, _| root.app.sessions.gv_choose(earlier));
+    // In Write there too, where a replace could reach its words.
+    shell.update(|root, _, _| root.app.sessions.gv_write());
+    let theirs = note_words(&mut shell);
+    assert!(theirs.contains("The ferry waits"), "{theirs}");
+    assert!(
+        shell.bounds("Note text").is_some() && shell.bounds("Find").is_none(),
+        "the other note is in Write, with its own bar, closed"
+    );
+    let theirs_find = shell.read(|root| root.pages.sessions.note.page_find());
+    // Enter in the find field, then in Replace with.
+    shell.in_window(move |window, cx| {
+        theirs_find.go(true, window);
+        theirs_find.replace_one(window, cx);
+    });
+    assert_eq!(
+        note_words(&mut shell),
+        theirs,
+        "another session's words stay as they are"
+    );
 }

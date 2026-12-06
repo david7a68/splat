@@ -1589,6 +1589,14 @@ impl Folder {
 /// How a folder's reading takes a Markdown file: as a Splat note (its properties have a
 /// `splat_` line), or not, with the problems it names in the file. The one rule for a whole
 /// folder ([`read_folder`]) and for one changed file.
+/// Whether a file is a note: its extension is `md`, in any case (`Harbor.MD`). The one rule for
+/// every scan of a campaign or a package and for the stamp walk that follows their changes
+/// (`world::stamps`), so a file a scan reads is a file the walk stamps.
+pub fn is_note_file(path: &std::path::Path) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
+}
+
 pub fn file_reading(name: &str, text: &str) -> (bool, Vec<Diagnostic>) {
     let mut errors = Vec::new();
     let note = {
@@ -1689,7 +1697,7 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
             }
             if meta.is_dir() {
                 walk(root, &path, files, errors, (previous, &mut *links))?
-            } else if path.extension().is_some_and(|x| x == "md") {
+            } else if is_note_file(&path) {
                 let text = match unless_vanished(std::fs::read_to_string(&path)) {
                     Ok(Some(text)) => text,
                     Ok(None) => continue,

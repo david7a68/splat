@@ -622,7 +622,9 @@ pub(super) struct HoleRow {
 pub(super) struct Jump {
     pub row: usize,
     pub below: Pixels,
-    pub key: splat_content_ui::note_draft::headings::LinkHeading,
+    /// A line's source byte (`Want::Line`): its top is the drawn words' line, once built.
+    pub line: Option<usize>,
+    pub want: super::jump::Want,
     /// The note the document is (`Markdown::document`): a jump is landed only by its note.
     pub document: Option<uuid::Uuid>,
     pub landing: super::Landing,
@@ -879,13 +881,6 @@ impl Element for PlacedRows {
             let settled = self.heights.borrow().settled_above(None);
             landing.painted(*document, complete, settled, window, cx);
         }
-        if complete && let Some(jump) = &self.jump {
-            // Landed only from complete heights: until then it stays asked.
-            let top = bounds.top() + layout.top(Slot::Row(jump.row)) + jump.below;
-            let settled = settled_above && self.heights.borrow().settled_above(Some(jump.row));
-            jump.landing
-                .found(jump.document, &jump.key, top, settled, window, cx);
-        }
         let mut stops = self.tab_rows.reach(
             self.first..self.end,
             self.focused,
@@ -921,6 +916,24 @@ impl Element for PlacedRows {
         }
         #[cfg(test)]
         self.report(bounds, &visible, &layout, &placed, width, window, cx);
+        // A typed jump, once the heights are complete (until then it stays asked), after the
+        // rows' prepaint: a line's top is its drawn words' in this frame, else its row's from the
+        // heights, and then the jump waits for the row to be built (`Want::Line`).
+        if complete && let Some(jump) = &self.jump {
+            let row_top = bounds.top() + layout.top(Slot::Row(jump.row)) + jump.below;
+            let line = jump.line.map(|at| {
+                let presses = self.presses.as_ref()?;
+                presses
+                    .point_at_source(super::source::SourceByte(at))
+                    .map(|point| point.y)
+            });
+            let top = line.flatten().unwrap_or(row_top);
+            let settled = settled_above
+                && self.heights.borrow().settled_above(Some(jump.row))
+                && line.is_none_or(|line| line.is_some());
+            jump.landing
+                .found(jump.document, &jump.want, top, settled, window, cx);
+        }
         // The find's current match comes into view once the heights are complete.
         if complete
             && let Some(found) = &self.found

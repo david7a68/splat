@@ -20,6 +20,8 @@ pub mod model;
 pub mod properties;
 #[path = "world/related.rs"]
 pub mod related;
+#[path = "world/rename_file.rs"]
+mod rename_file;
 #[path = "world/repair.rs"]
 pub mod repair;
 #[path = "world/texts.rs"]
@@ -248,16 +250,12 @@ fn transcript_name(path: &Path) -> Option<String> {
 /// Splat file, a recording's other files). The one reading of a plain note, for the scan of the
 /// campaign and for one changed file (`ContentIndex::followed`).
 pub fn plain_note(root: &Path, sessions_folder: &Path, path: &Path) -> Option<PlainNote> {
-    let extension = path
-        .extension()
-        .map(|e| e.to_string_lossy().to_lowercase())
-        .unwrap_or_default();
     let file_name = path
         .file_name()
         .map(|n| n.to_string_lossy().to_lowercase())
         .unwrap_or_default();
     let recordings = sessions_folder.join(sessions::RECORDINGS);
-    if extension != "md"
+    if !splat::content::is_note_file(path)
         || (file_name.eq_ignore_ascii_case(timeline::FILE)
             && path.parent() == Some(sessions_folder))
     {
@@ -349,16 +347,29 @@ pub fn scan(root: &Path, sessions_folder: &Path) -> Scan {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Stamp {
     len: u64,
+    /// The modification time, at the precision the file system keeps.
     modified: Option<std::time::SystemTime>,
+    /// On Unix, the file's inode and its change time (seconds and nanoseconds): a write to a
+    /// new file and a rename over the old one (a sync tool's way) changes both, even when the
+    /// length and the modification time stay. No byte of the file is read for a stamp.
+    #[cfg(unix)]
+    node: (u64, i64, i64),
 }
 
 impl Stamp {
     /// The file's stamp now; `None` when it cannot be read.
     pub fn of(path: &Path) -> Option<Self> {
         let meta = fs::metadata(path).ok()?;
+        #[cfg(unix)]
+        let node = {
+            use std::os::unix::fs::MetadataExt;
+            (meta.ino(), meta.ctime(), meta.ctime_nsec())
+        };
         Some(Self {
             len: meta.len(),
             modified: meta.modified().ok(),
+            #[cfg(unix)]
+            node,
         })
     }
 }
@@ -371,11 +382,10 @@ pub fn stamps(root: &Path, into: &mut HashMap<PathBuf, Stamp>) {
     for path in files {
         // Images count too: an image that sync adds, moves or removes changes what a short
         // embed finds (`Images`).
-        let counted = path.extension().is_some_and(|e| {
-            e == "md"
-                || e == "json"
-                || FORMATS.contains(&e.to_string_lossy().to_lowercase().as_str())
-        });
+        let counted = splat::content::is_note_file(&path)
+            || path.extension().is_some_and(|e| {
+                e == "json" || FORMATS.contains(&e.to_string_lossy().to_lowercase().as_str())
+            });
         if counted && let Some(stamp) = Stamp::of(&path) {
             into.insert(path, stamp);
         }
@@ -609,6 +619,14 @@ pub fn rename_links_with(
 /// Obsidian's links, written as links the Markdown reader understands.
 pub fn with_links(body: &str, images: &Images) -> String {
     with_named_links(body, images, &HashMap::new())
+}
+
+/// `with_links`, with the parts of `body` it replaced and the length each became.
+pub fn with_links_recorded(
+    body: &str,
+    images: &Images,
+) -> (String, Vec<(std::ops::Range<usize>, usize)>) {
+    with_named_links_recorded(body, images, &HashMap::new(), |_| NOTE_LINK)
 }
 
 /// The words a link with no words of its own shows: a session note's name as the Sessions page
@@ -2230,8 +2248,33 @@ pub(crate) struct FileRename {
     links: crate::link_rename::LinkEdits,
 }
 
+/// A file rename decided before any write (`FileRename::plan`): the index it was decided on,
+/// the note's text as the check read it, and each note that may link to it with the bytes read.
+pub(crate) struct RenamePlan {
+    from: String,
+    to: String,
+    /// The note's file as the check read it: the move refuses unless the file still holds it.
+    seen: String,
+    /// Each file whose links change, with its exact bytes before and after (the moved note's
+    /// own at its new path), and the files kept as they are. Nothing is parsed after the plan.
+    edits: crate::link_rename::PlannedEdits,
+}
+
+impl RenamePlan {
+    /// The note's file as the check read it.
+    pub(crate) fn seen(&self) -> &str {
+        &self.seen
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    /// The notes a file rename looked at as ones that may link to it, on this thread.
+    pub(crate) static LINKING_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The links that a file's move from `from` to `to` changes, by the reader's rules on an index
-/// read just before the move (`ContentIndex::reloaded`): a `[[link]]` that names the file by its
+/// read just before the move (`ContentIndex::checked`): a `[[link]]` that names the file by its
 /// file name or path (`[[Old]]`, `[[Folder/Old.md#Part]]`) and leads to it, and a relative
 /// Markdown link that leads to it. A link by another name (an alias) still leads to it, and stays.
 struct MovedLinks<'a> {
@@ -2319,33 +2362,43 @@ impl MovedLinks<'_> {
 }
 
 impl FileRename {
-    /// `seen` is the file's text that produced the reader: the move refuses unless the file
-    /// still holds it. `index` is read just before (`ContentIndex::reloaded`): the notes that
-    /// may link to the file are those whose words name its file name, each read now; one that
-    /// cannot be read is named in the result. The moved file's own links change too, at its
-    /// new path, with its bytes from before for the Undo.
-    fn apply(
-        texts: &texts::Texts,
+    /// The rename of `from` to `to`, decided on `index`: the index the files check made after
+    /// the press (`ContentIndex::checked`). The notes that may link to the file are the ones
+    /// whose words or properties name its file name, found in the index's link words
+    /// (`ContentIndex::linking_candidates`), not by a read of every note. Each is read now: one
+    /// that changed since the check read it refuses the rename, and one that cannot be read is
+    /// named in the result. The note's own file must also hold what the check read. Nothing is
+    /// written here, so it runs away from the frame (`RenameFile`).
+    pub(crate) fn plan(
         campaign: &Campaign,
         (from, to): (&str, &str),
-        seen: &str,
         index: &crate::lookup::ContentIndex,
-    ) -> Result<Self, String> {
+    ) -> Result<RenamePlan, String> {
         use crate::link_rename::{Kept, LinkEdits, Linking, Renames};
+        let changed = |path: &str| {
+            format!("{path} changed while the files were checked. Nothing was renamed.")
+        };
         let at = index
-            .items
-            .iter()
-            .position(|item| item.entry.path == from && !item.is_heading())
+            .at_path(from)
+            .filter(|&at| index.items[at].entry.path == from && !index.items[at].is_heading())
             .ok_or_else(|| format!("{from} changed on disk. Nothing was renamed."))?;
+        let seen = index.read_as_seen(from)?.ok_or_else(|| changed(from))?;
         let (old_path, old_stem) = path_and_stem(from);
         let (new_path, new_stem) = path_and_stem(to);
         let id = index.items[at].entry.id;
         // A note whose words name the old file name, by link, path or escaped link, in any
-        // case: a cheap test of what the index holds, then a read of each one.
+        // case: the link words say which notes may, then a cheap test of what the index holds,
+        // then a read of each one.
         let needles = [
             old_stem.to_lowercase(),
             old_stem.to_lowercase().replace(' ', "%20"),
         ];
+        let mut candidates: Vec<usize> = needles
+            .iter()
+            .flat_map(|needle| index.linking_candidates(needle))
+            .collect();
+        candidates.sort_unstable();
+        candidates.dedup();
         let mut seen_paths = std::collections::HashSet::new();
         let mut sources = HashMap::from([(to.to_owned(), id)]);
         let mut linking = Vec::new();
@@ -2357,14 +2410,17 @@ impl FileRename {
             old_stem,
             new_path,
             new_stem,
-            bare: index.names_only(new_stem, at),
+            bare: false,
             sources: HashMap::new(),
         };
-        for (source, item) in index.items.iter().enumerate() {
+        for source in candidates {
+            let item = &index.items[source];
             let path = item.entry.path.as_str();
             if source == at || !item.is_campaign_file() || path == from {
                 continue;
             }
+            #[cfg(any(test, feature = "test-support"))]
+            LINKING_READ.with(|count| count.set(count.get() + 1));
             let words = item.entry.body.to_lowercase();
             let in_properties = links
                 .names_in_properties(&serde_yaml_ng::Value::Mapping((*item.entry.fields).clone()));
@@ -2391,26 +2447,30 @@ impl FileRename {
                 });
             }
             sources.insert(path.to_owned(), item.entry.id);
-            match file_fault::read_note(&campaign.path, path) {
-                Ok(text) => linking.push(Linking {
+            match index.read_as_seen(path) {
+                Ok(Some(text)) => linking.push(Linking {
                     root: campaign.path.clone(),
                     path: path.to_owned(),
                     text,
                 }),
+                Ok(None) => return Err(changed(path)),
                 Err(reason) => kept.push(Kept {
                     path: path.to_owned(),
                     reason,
                 }),
             }
         }
-        let links = MovedLinks { sources, ..links };
-        move_note(&campaign.path, from, to, seen, || {})?;
-        // The note's text draft follows its file.
-        texts.moved(campaign, splat::content::file_id(seen).whole(), to);
+        // The links decided on this index, and each file's bytes after them: the moved
+        // note's own links at its new path, with its bytes from before for the Undo.
+        let links = MovedLinks {
+            sources,
+            bare: index.names_only(new_stem, at),
+            ..links
+        };
         linking.push(Linking {
             root: campaign.path.clone(),
             path: to.to_owned(),
-            text: seen.to_owned(),
+            text: seen.clone(),
         });
         let link = |path: &str, name: &str| links.link(path, name);
         let markdown = |path: &str, destination: &str| links.markdown(path, destination);
@@ -2418,14 +2478,59 @@ impl FileRename {
             link: &link,
             markdown: Some((&markdown, new_stem)),
         };
-        let links = LinkEdits::write(linking, kept, renames, || Ok(()))?;
+        let edits = LinkEdits::plan(linking, kept, renames);
+        Ok(RenamePlan {
+            from: from.to_owned(),
+            to: to.to_owned(),
+            seen,
+            edits,
+        })
+    }
+
+    /// The writes of a rename that `plan` decided: the file moves while it holds the bytes the
+    /// check read, its text draft follows it, and each linking file is written while it holds
+    /// the bytes read (`LinkEdits::write`). The moved file's own links change too, at its new
+    /// path, with its bytes from before for the Undo. The work grows with the linking notes, not
+    /// with the campaign.
+    pub(crate) fn write(
+        texts: &texts::Texts,
+        campaign: &Campaign,
+        plan: RenamePlan,
+    ) -> Result<Self, String> {
+        let RenamePlan {
+            from,
+            to,
+            seen,
+            edits,
+        } = plan;
+        move_note(&campaign.path, &from, &to, &seen, || {})?;
+        // The note's text draft follows its file.
+        texts.moved(campaign, splat::content::file_id(&seen).whole(), &to);
+        let links = edits.write(|| Ok(()))?;
         Ok(Self {
             campaign: campaign.id,
-            from: from.into(),
-            to: to.into(),
-            text: seen.into(),
+            from,
+            to,
+            text: seen,
             links,
         })
+    }
+
+    /// `plan`, then `write` when the note still holds `seen`: the whole rename at once, for a
+    /// test of its rules.
+    #[cfg(test)]
+    fn apply(
+        texts: &texts::Texts,
+        campaign: &Campaign,
+        (from, to): (&str, &str),
+        seen: &str,
+        index: Arc<crate::lookup::ContentIndex>,
+    ) -> Result<Self, String> {
+        let plan = Self::plan(campaign, (from, to), &index)?;
+        if plan.seen != seen {
+            return Err(format!("{from} changed on disk. Nothing was renamed."));
+        }
+        Self::write(texts, campaign, plan)
     }
 
     /// Whether `text`, read at the new path, is still what the rename left there.
@@ -2515,13 +2620,14 @@ fn renamed_path(path: &str, name: &str) -> Option<String> {
 struct Moves {
     rename: fn(&Path, &Path) -> std::io::Result<()>,
     link: fn(&Path, &Path) -> std::io::Result<()>,
-    remove: fn(&Path, &batch::Print) -> batch::Written<Vec<u8>>,
+    /// The removed name's bytes stay at the other name of the same file (`OwnFile::Moved`).
+    remove: fn(&Path, &batch::Print) -> batch::Written,
 }
 
 const SYSTEM_MOVES: Moves = Moves {
     rename: |source, target| batch::move_new(source, target),
     link: |source, target| batch::link_new(source, target),
-    remove: |path, seen| batch::remove_seen(path, seen),
+    remove: |path, seen| batch::remove_seen(path, seen).forget_own(batch::OwnFile::Moved),
 };
 
 /// The words when this folder's file system has no move that is safe for an existing file.
@@ -3010,6 +3116,10 @@ pub struct Held {
     /// The world entries' text drafts, the same store in both readers (`Reader::use_texts_of`):
     /// the DM's typed words, and the one path of every World write (`texts::Texts::write`).
     texts: texts::Texts,
+    /// The app's file renames, the same owner in both readers (`Reader::use_texts_of`).
+    renames: rename_file::Renames,
+    /// This reader's number: the reader that pressed a file rename takes its answer.
+    number: u64,
 }
 
 impl Default for Held {
@@ -3020,6 +3130,11 @@ impl Default for Held {
             dismissed: design::Results::default(),
             results: kept::Kept::default(),
             texts: texts::Texts::new(),
+            renames: rename_file::Renames::default(),
+            number: {
+                static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+                NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            },
         }
     }
 }
@@ -3126,6 +3241,10 @@ pub struct Reader {
     /// The place loop's warning of the entry on show, for the entry and the index's load: made
     /// once, not in every frame (#1100).
     loop_words: Option<(Uuid, u64, Option<String>)>,
+    /// A test holds the file rename's check in flight: no frame takes its answer, and the
+    /// harness does not wait for it.
+    #[cfg(any(test, feature = "test-support"))]
+    pub hold_rename: bool,
 }
 
 /// A reader's `Add to fight`: what joins the open run, by the run's own add
@@ -3521,12 +3640,14 @@ impl Reader {
         self.error = Some(error);
     }
 
-    /// Use `other`'s text drafts, so the two readers hold one draft per note. The frame logic
-    /// calls it each frame; it changes nothing once they share.
+    /// Use `other`'s text drafts and file renames, so the two readers hold one draft per note
+    /// and one rename. The frame logic calls it each frame; it changes nothing once they share.
     pub fn use_texts_of(&mut self, other: &Reader) {
         if !self.held.texts.same(&other.held.texts) {
             self.held.texts = other.held.texts.clone();
         }
+        // A handle: the clone is the same owner.
+        self.held.renames = other.held.renames.clone();
     }
 
     /// The run refused `Add to fight` for `entry`: its reason waits in the footer, owned by the
@@ -3664,6 +3785,12 @@ impl Reader {
                     .trim()
                     .to_owned()
             });
+    }
+
+    /// The choice of a link to several notes ends: the reader shows something else.
+    pub fn drop_choice(&mut self) {
+        self.many.clear();
+        self.many_heading = None;
     }
 
     /// Show this heading the next time the item is drawn.
@@ -4433,7 +4560,7 @@ mod tests {
             &campaign,
             ("Notes/Broken.md", "Notes/Rook.md"),
             text,
-            &ContentIndex::load(&[], Some(&campaign)).unwrap(),
+            Arc::new(ContentIndex::load(&[], Some(&campaign)).unwrap()),
         );
         assert!(refused.is_err(), "fd5-target-exists");
         assert_eq!(std::fs::read_to_string(&to).unwrap(), "Another note.");
@@ -4462,7 +4589,7 @@ mod tests {
         let link_moves = Moves {
             rename: einval,
             link: |source, target| std::fs::hard_link(source, target),
-            remove: |path, seen| batch::remove_seen(path, seen),
+            remove: |path, seen| batch::remove_seen(path, seen).forget_own(batch::OwnFile::Moved),
         };
         move_note_with(
             &link_moves,
@@ -4514,7 +4641,7 @@ mod tests {
                 std::fs::write(&sync, "Synced during the move.")?;
                 std::fs::rename(&sync, source)
             },
-            remove: |path, seen| batch::remove_seen(path, seen),
+            remove: |path, seen| batch::remove_seen(path, seen).forget_own(batch::OwnFile::Moved),
         };
         assert_eq!(
             move_note_with(
@@ -4540,7 +4667,7 @@ mod tests {
         let no_moves = Moves {
             rename: einval,
             link: |_, _| Err(std::io::Error::from_raw_os_error(libc::EPERM)),
-            remove: |path, seen| batch::remove_seen(path, seen),
+            remove: |path, seen| batch::remove_seen(path, seen).forget_own(batch::OwnFile::Moved),
         };
         assert_eq!(
             move_note_with(
@@ -4573,7 +4700,7 @@ mod tests {
                         std::io::Error::from(std::io::ErrorKind::PermissionDenied),
                     )))
                 } else {
-                    batch::remove_seen(path, seen)
+                    batch::remove_seen(path, seen).forget_own(batch::OwnFile::Moved)
                 }
             },
         };
@@ -4639,7 +4766,7 @@ mod tests {
             &campaign,
             ("Notes/Broken.md", "Notes/Rook.md"),
             "Old text",
-            &ContentIndex::load(&[], Some(&campaign)).unwrap(),
+            Arc::new(ContentIndex::load(&[], Some(&campaign)).unwrap()),
         );
         assert!(refused.is_err() && !to.exists(), "fd5-changed");
         // The note moved away: nothing to rename.
@@ -4649,12 +4776,12 @@ mod tests {
                 &campaign,
                 ("Notes/Gone.md", "Notes/Rook.md"),
                 text,
-                &ContentIndex::load(&[], Some(&campaign)).unwrap(),
+                Arc::new(ContentIndex::load(&[], Some(&campaign)).unwrap()),
             )
             .is_err(),
             "fd5-gone"
         );
-        // Notes that link to it, through the index read just before (`ContentIndex::reloaded`):
+        // Notes that link to it, through the index the files check made (`ContentIndex::checked`):
         // by name, by path with words and with `.md`, by heading, in properties, by relative
         // Markdown links (escaped and in `<…>`), in a typed entry that is not a World note, in
         // a file with a byte order mark and CRLF line ends, and the moved note's own link to
@@ -4683,7 +4810,11 @@ mod tests {
         write("Creatures/Gull.md", &gull);
         write("Tower.md", "---\naliases: [Rookery]\n---\n# Tower\n");
         write("Locked.md", "Locked: [[Broken]].\n");
-        let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        // A link in the properties alone: the link words hold the properties too.
+        write("Props.md", "---\nrelated: '[[Broken]]'\n---\n# Props\n");
+        // A note whose extension is in capitals is a note too (`is_note_file`).
+        write("Upper.MD", "Up: [[Broken]].\n");
+        let index = Arc::new(ContentIndex::load(&[], Some(&campaign)).unwrap());
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(
             root.join("Locked.md"),
@@ -4695,7 +4826,7 @@ mod tests {
             &campaign,
             ("Notes/Broken.md", "Notes/Rook.md"),
             &own,
-            &index,
+            Arc::clone(&index),
         )
         .unwrap();
         std::fs::set_permissions(
@@ -4725,10 +4856,20 @@ mod tests {
             "fd5-typed-entry"
         );
         assert_eq!(on_disk("Locked.md"), "Locked: [[Broken]].\n");
+        assert_eq!(
+            on_disk("Props.md"),
+            "---\nrelated: '[[Rook]]'\n---\n# Props\n",
+            "fd5-properties-only"
+        );
+        assert_eq!(
+            on_disk("Upper.MD"),
+            "Up: [[Rook]].\n",
+            "fd5-capital-extension"
+        );
         let message = rename.message();
         assert!(
             message.starts_with(
-                "The file is now Rook.md. Links in 4 notes now name it. Kept Locked.md: "
+                "The file is now Rook.md. Links in 6 notes now name it. Kept Locked.md: "
             ),
             "unread-named: {message}"
         );
@@ -4805,13 +4946,13 @@ mod tests {
         // A note that answers to the old name by an alias makes a bare link mean two notes:
         // it stays, and only the path form changes.
         write("Other.md", "---\naliases: [Broken]\n---\n# Other\n");
-        let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let index = Arc::new(ContentIndex::load(&[], Some(&campaign)).unwrap());
         FileRename::apply(
             &crate::world::texts::Texts::new(),
             &campaign,
             ("Notes/Broken.md", "Notes/Rook.md"),
             &own,
-            &index,
+            Arc::clone(&index),
         )
         .unwrap();
         assert_eq!(
@@ -5944,7 +6085,7 @@ mod tests {
         fs::write(dir.path().join("Gate.md"), "Hob guards [[Hob]].\n").unwrap();
         let mut reader = Reader::default();
         let texts = reader.texts().clone();
-        let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let index = Arc::new(ContentIndex::load(&[], Some(&campaign)).unwrap());
         let item = &index.items[index.position(hob).unwrap()];
         let (hob_path, _) = path_and_stem(&item.entry.path);
         let folder = hob_path.rsplit_once('/').map_or("", |(folder, _)| folder);
@@ -5965,7 +6106,18 @@ mod tests {
             "---\naliases: [Hob]\n---\n# Other\n",
         )
         .unwrap();
-        assert!(reader.rename_file(&campaign, item, &index, &to).is_some());
+        reader.rename_file(
+            &campaign,
+            item,
+            Arc::clone(&index),
+            &to,
+            crate::state_context::Waker::default(),
+        );
+        assert!(reader.renaming_file(&campaign, item) && reader.wait_for_rename());
+        assert!(
+            reader.follow_rename(Some(&campaign), false) == Some(model::RenameEnd::Written)
+                && !reader.renaming_file(&campaign, item)
+        );
         let arena_text = fs::read_to_string(dir.path().join(&arena_item.entry.path)).unwrap();
         assert!(
             arena_text.contains(&format!("Fights at [[{folder}/Rook|the pit]].")),
@@ -5975,6 +6127,26 @@ mod tests {
             fs::read_to_string(dir.path().join("Gate.md")).unwrap(),
             "Hob guards [[Hob]].\n",
             "a bare link that means two notes now stays"
+        );
+        // Review of PR 1192, P1 (a): a sync that puts other bytes of the same length over a note,
+        // with the same modified time, changes its stamp (the file's node on Unix).
+        let gate = dir.path().join("Gate.md");
+        let before = Stamp::of(&gate).unwrap();
+        let synced = dir.path().join("Gate.sync");
+        #[allow(clippy::disallowed_methods, reason = "an outside edit")]
+        fs::write(&synced, "Hob guards [[Hix]].\n").unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&synced)
+            .unwrap()
+            .set_modified(fs::metadata(&gate).unwrap().modified().unwrap())
+            .unwrap();
+        fs::rename(&synced, &gate).unwrap();
+        assert_eq!(fs::metadata(&gate).unwrap().len(), 20);
+        assert_ne!(
+            Stamp::of(&gate),
+            Some(before),
+            "stamp-sees-same-length-sync"
         );
         // Review finding 3: a sync puts another note (another id) at the new path. The next load
         // reads the file again, and the rename's result ends: no other note inherits it.
@@ -6025,6 +6197,404 @@ mod tests {
             ),
             _ => panic!("no Name result"),
         }
+    }
+
+    /// #1150: `Rename the file` costs the frame the same at any size of campaign, and decides
+    /// its links on the files as they are after the press. On this (the frame's) thread, the
+    /// press and the frame that writes make no item, check no page and look at no note: the
+    /// files check, its follow and the plan run on their own thread. The plan looks only at the
+    /// notes whose words name the file (the link words): as many at 20 notes as at 200. A link
+    /// that an outside edit added before the press is renamed. A linking note, or the note
+    /// itself, that changes during the check refuses the rename with its reason, and nothing
+    /// moves; so does a note that changes after the check, before the writes.
+    #[test]
+    fn a_file_rename_costs_the_frame_the_same_at_any_size() {
+        use std::cell::Cell;
+        let made = |crates: usize| {
+            let dir = tempfile::tempdir().unwrap();
+            let campaign = sample_campaign(dir.path());
+            let note = |name: &str, body: &str| {
+                format!(
+                    "---\nsplat_schema: 2\nsplat_id: {}\nsplat_kind: world\nsplat_name: {name}\n---\n{body}",
+                    Uuid::new_v4()
+                )
+            };
+            #[allow(clippy::disallowed_methods, reason = "a test's fixture")]
+            let write = |path: &str, text: &str| fs::write(dir.path().join(path), text).unwrap();
+            write("Broken.md", &note("Rook", "A rook.\n"));
+            for at in 0..3 {
+                write(
+                    &format!("Link {at}.md"),
+                    &note(&format!("Link {at}"), "See [[Broken]].\n"),
+                );
+            }
+            // Every tenth crate names the file in prose, with no link: a candidate that the
+            // plan looks at and leaves.
+            for at in 0..crates {
+                let body = if at % 10 == 5 {
+                    "A broken crate.\n"
+                } else {
+                    "A crate.\n"
+                };
+                write(
+                    &format!("Crate {at}.md"),
+                    &note(&format!("Crate {at}"), body),
+                );
+            }
+            let index = Arc::new(ContentIndex::load(&[], Some(&campaign)).unwrap());
+            (dir, campaign, index)
+        };
+        #[allow(clippy::disallowed_methods, reason = "an outside edit")]
+        let append = |file: &Path, words: &str| {
+            let text = fs::read_to_string(file).unwrap();
+            fs::write(file, format!("{text}{words}")).unwrap();
+        };
+        let counts = || {
+            (
+                crate::lookup::ITEMS_MADE.with(Cell::get),
+                checks::PAGES_CHECKED.with(Cell::get),
+                LINKING_READ.with(Cell::get),
+                crate::link_rename::PARSED.with(Cell::get),
+                crate::note_draft::WRITES.with(Cell::get),
+            )
+        };
+        let costs = |crates: usize| {
+            let (dir, campaign, index) = made(crates);
+            // An outside edit after the load, before the press, adds a link.
+            append(&dir.path().join("Crate 0.md"), "Kept at [[Broken]].\n");
+            // The plan, here: only the notes that name the file are looked at.
+            let before = LINKING_READ.with(Cell::get);
+            FileRename::plan(
+                &campaign,
+                ("Broken.md", "Rook.md"),
+                &index.checked().unwrap(),
+            )
+            .unwrap();
+            let looked = LINKING_READ.with(Cell::get) - before;
+            // The press and the frame that writes.
+            let mut reader = Reader::default();
+            let item = &index.items[index.at_path("Broken.md").unwrap()];
+            let start = counts();
+            reader.rename_file(
+                &campaign,
+                item,
+                Arc::clone(&index),
+                "Rook.md",
+                crate::state_context::Waker::default(),
+            );
+            assert!(reader.renaming_file(&campaign, item) && reader.wait_for_rename());
+            assert_eq!(
+                reader.follow_rename(Some(&campaign), false),
+                Some(model::RenameEnd::Written),
+                "{:?}",
+                reader.rename_refused(&campaign, item)
+            );
+            let end = counts();
+            let frame = (
+                end.0 - start.0,
+                end.1 - start.1,
+                end.2 - start.2,
+                end.3 - start.3,
+                end.4 - start.4,
+            );
+            let read = |path: &str| fs::read_to_string(dir.path().join(path)).unwrap();
+            assert!(
+                read("Crate 0.md").ends_with("Kept at [[Rook]].\n"),
+                "the link an outside edit added was renamed: {}",
+                read("Crate 0.md")
+            );
+            assert!(read("Link 2.md").ends_with("See [[Rook]].\n"));
+            assert!(!dir.path().join("Broken.md").exists());
+            assert_eq!(read("Crate 5.md").lines().last(), Some("A broken crate."));
+            (looked, frame)
+        };
+        // At 20 notes: the 4 linking notes and 2 prose mentions are looked at. On the frame, no
+        // item, no page check, no note looked at and nothing parsed; 4 files written.
+        let small = costs(20);
+        assert_eq!(
+            small,
+            (6, (0, 0, 0, 0, 4)),
+            "the plan and the frame at 20 notes"
+        );
+        let large = costs(200);
+        assert_eq!(
+            large.0,
+            4 + 20,
+            "the plan looks at the candidates only at 200 notes"
+        );
+        assert_eq!(large.1, small.1, "the frame at 200 notes");
+        // A linking note, then the note itself, changes during the check: the rename refuses.
+        let (dir, campaign, index) = made(2);
+        for (changed, path) in [("Link 1.md", "Link 1.md"), ("Broken.md", "Broken.md")] {
+            let checked = index.checked().unwrap();
+            append(&dir.path().join(changed), "An edit during the check.\n");
+            let refused = FileRename::plan(&campaign, ("Broken.md", "Rook.md"), &checked);
+            assert_eq!(
+                refused.err().as_deref(),
+                Some(
+                    format!("{path} changed while the files were checked. Nothing was renamed.")
+                        .as_str()
+                ),
+                "refused-during-check"
+            );
+            assert!(dir.path().join("Broken.md").exists() && !dir.path().join("Rook.md").exists());
+        }
+        // The note changes after the check, before the writes: the frame refuses, the row says
+        // why, and the next press ends the refusal.
+        let index = index.checked().unwrap();
+        let item = &index.items[index.at_path("Broken.md").unwrap()];
+        let mut reader = Reader::default();
+        reader.rename_file(
+            &campaign,
+            item,
+            Arc::clone(&index),
+            "Rook.md",
+            crate::state_context::Waker::default(),
+        );
+        assert!(reader.wait_for_rename());
+        append(
+            &dir.path().join("Broken.md"),
+            "An edit before the writes.\n",
+        );
+        assert_eq!(
+            reader.follow_rename(Some(&campaign), false),
+            Some(model::RenameEnd::Refused)
+        );
+        assert!(
+            reader.rename_refused(&campaign, item).is_some()
+                && dir.path().join("Broken.md").exists()
+                && !dir.path().join("Rook.md").exists(),
+            "refused-before-writes: {:?}",
+            reader.rename_refused(&campaign, item)
+        );
+        reader.rename_file(
+            &campaign,
+            item,
+            Arc::clone(&index),
+            "Rook.md",
+            crate::state_context::Waker::default(),
+        );
+        assert!(
+            reader.rename_refused(&campaign, item).is_none()
+                && reader.renaming_file(&campaign, item)
+        );
+        // That press saw the note before the outside edit: the check reads the edit, and the
+        // frame refuses.
+        assert!(reader.wait_for_rename());
+        assert_eq!(
+            reader.follow_rename(Some(&campaign), false),
+            Some(model::RenameEnd::Refused),
+            "refused-at-press"
+        );
+        assert_eq!(
+            reader.rename_refused(&campaign, item),
+            Some("Broken.md changed on disk. Nothing was renamed.".to_owned()),
+            "refused-at-press"
+        );
+        // Another campaign opened during the check: nothing is written there.
+        let index = index.checked().unwrap();
+        let item = &index.items[index.at_path("Broken.md").unwrap()];
+        reader.rename_file(
+            &campaign,
+            item,
+            Arc::clone(&index),
+            "Rook.md",
+            crate::state_context::Waker::default(),
+        );
+        assert!(reader.wait_for_rename());
+        let other = Campaign {
+            id: Uuid::new_v4(),
+            ..campaign.clone()
+        };
+        assert_eq!(
+            reader.follow_rename(Some(&other), false),
+            Some(model::RenameEnd::Refused),
+            "refused-other-campaign"
+        );
+        assert_eq!(
+            reader.rename_refused(&campaign, item),
+            Some("Another campaign is open now. Nothing was renamed.".to_owned()),
+            "refused-other-campaign"
+        );
+        assert!(dir.path().join("Broken.md").exists() && !dir.path().join("Rook.md").exists());
+
+        // Review of PR 1192, P1: a link added while the check runs is not left dead. An outside
+        // edit gives a second note a link during the check: the files are checked once more,
+        // and that link is renamed.
+        let link = |dir: &Path, path: &str| {
+            append(&dir.join(path), "Also [[Broken]].\n");
+        };
+        let ends_renamed = |dir: &Path, path: &str| {
+            fs::read_to_string(dir.join(path))
+                .unwrap()
+                .ends_with("[[Rook]].\n")
+        };
+        let (dir, campaign, index) = made(2);
+        let item = &index.items[index.at_path("Broken.md").unwrap()];
+        let mut reader = Reader::default();
+        let (made_plan, go) = reader.hold_next_rename_check();
+        let press =
+            |reader: &mut Reader, campaign: &Campaign, index: &Arc<ContentIndex>, item: &Item| {
+                reader.rename_file(
+                    campaign,
+                    item,
+                    Arc::clone(index),
+                    "Rook.md",
+                    crate::state_context::Waker::default(),
+                );
+            };
+        press(&mut reader, &campaign, &index, item);
+        made_plan.recv().unwrap();
+        link(dir.path(), "Crate 1.md");
+        drop(go);
+        assert!(reader.wait_for_rename());
+        assert_eq!(
+            reader.follow_rename(Some(&campaign), false),
+            None,
+            "moved-retries"
+        );
+        assert!(reader.wait_for_rename());
+        assert_eq!(
+            reader.follow_rename(Some(&campaign), false),
+            Some(model::RenameEnd::Written),
+            "{:?}",
+            reader.rename_refused(&campaign, item)
+        );
+        assert!(
+            ends_renamed(dir.path(), "Crate 1.md"),
+            "moved-link-renamed: {}",
+            fs::read_to_string(dir.path().join("Crate 1.md")).unwrap()
+        );
+        // An outside edit during both checks: the rename refuses, and nothing moves.
+        let (dir, campaign, index) = made(2);
+        let item = &index.items[index.at_path("Broken.md").unwrap()];
+        let mut reader = Reader::default();
+        let (made_plan, go) = reader.hold_next_rename_check();
+        press(&mut reader, &campaign, &index, item);
+        made_plan.recv().unwrap();
+        link(dir.path(), "Crate 1.md");
+        drop(go);
+        assert!(reader.wait_for_rename());
+        let (made_plan, go) = reader.hold_next_rename_check();
+        assert_eq!(reader.follow_rename(Some(&campaign), false), None);
+        made_plan.recv().unwrap();
+        link(dir.path(), "Crate 0.md");
+        drop(go);
+        assert!(reader.wait_for_rename());
+        assert_eq!(
+            reader.follow_rename(Some(&campaign), false),
+            Some(model::RenameEnd::Refused)
+        );
+        assert_eq!(
+            reader.rename_refused(&campaign, item).as_deref(),
+            Some(rename_file::MOVED),
+            "moved-twice-refuses"
+        );
+        assert!(dir.path().join("Broken.md").exists() && !dir.path().join("Rook.md").exists());
+        // A draft typed in a second note during the check: it is saved, the files are checked
+        // once more, and its link is renamed. So too when the timer saves the draft after the
+        // check's last look, before the writes (Splat's own write: `Texts::writes`).
+        for saved in [false, true] {
+            let (dir, campaign, index) = made(2);
+            let item = &index.items[index.at_path("Broken.md").unwrap()];
+            let other = &index.items[index.at_path("Crate 1.md").unwrap()];
+            let mut reader = Reader::default();
+            let texts = reader.texts().clone();
+            texts.view(&campaign, other, texts::Place::World).unwrap();
+            let (made_plan, go) = reader.hold_next_rename_check();
+            press(&mut reader, &campaign, &index, item);
+            made_plan.recv().unwrap();
+            texts.edited(
+                campaign.id,
+                other.entry.id,
+                texts::Place::World,
+                "A crate.\nAlso [[Broken]].\n",
+            );
+            drop(go);
+            assert!(reader.wait_for_rename());
+            if saved {
+                texts.save_pending();
+            }
+            assert_eq!(
+                reader.follow_rename(Some(&campaign), false),
+                None,
+                "draft-retries, saved: {saved}"
+            );
+            assert!(reader.wait_for_rename());
+            assert_eq!(
+                reader.follow_rename(Some(&campaign), false),
+                Some(model::RenameEnd::Written),
+                "{:?}",
+                reader.rename_refused(&campaign, item)
+            );
+            assert!(
+                ends_renamed(dir.path(), "Crate 1.md"),
+                "draft-link-renamed: {}",
+                fs::read_to_string(dir.path().join("Crate 1.md")).unwrap()
+            );
+        }
+
+        // Review of PR 1192, P2: one owner for the app's renames, shared by both readers. While
+        // A's check runs, B's press does nothing and B's rename button says why; A's rename
+        // outlives `clear`; and A's refusal stays with its note when B renames another note.
+        let (dir, campaign, index) = made(2);
+        let item = &index.items[index.at_path("Broken.md").unwrap()];
+        let other = &index.items[index.at_path("Link 0.md").unwrap()];
+        let mut a = Reader::default();
+        let mut b = Reader::default();
+        b.use_texts_of(&a);
+        // A sync edits A's note after the index on screen read it, before the press.
+        append(&dir.path().join("Broken.md"), "An edit before the press.\n");
+        let (made_plan, go) = a.hold_next_rename_check();
+        press(&mut a, &campaign, &index, item);
+        made_plan.recv().unwrap();
+        b.rename_file(
+            &campaign,
+            other,
+            Arc::clone(&index),
+            "Gate.md",
+            crate::state_context::Waker::default(),
+        );
+        assert!(
+            !b.renaming_file(&campaign, other) && b.renaming_file(&campaign, item),
+            "one-at-a-time"
+        );
+        assert_eq!(
+            b.body_facts(other, &index, Some(&campaign)).rename_blocked,
+            Some(rename_file::BUSY),
+            "busy-blocks-others"
+        );
+        a.clear();
+        assert!(a.renaming_file(&campaign, item), "clear-keeps-rename");
+        drop(go);
+        assert!(a.wait_for_rename());
+        // Only the reader that pressed takes the answer.
+        assert_eq!(
+            b.follow_rename(Some(&campaign), false),
+            None,
+            "only-the-presser"
+        );
+        assert_eq!(
+            a.follow_rename(Some(&campaign), false),
+            Some(model::RenameEnd::Refused)
+        );
+        b.rename_file(
+            &campaign,
+            other,
+            Arc::clone(&index),
+            "Gate.md",
+            crate::state_context::Waker::default(),
+        );
+        assert!(b.wait_for_rename());
+        assert_eq!(
+            b.follow_rename(Some(&campaign), false),
+            Some(model::RenameEnd::Written)
+        );
+        assert_eq!(
+            b.rename_refused(&campaign, item).as_deref(),
+            Some("Broken.md changed on disk. Nothing was renamed."),
+            "refusal-stays-with-its-note"
+        );
     }
 
     /// The heart of the one-writer rule (`texts::Texts::write`): with words the DM typed in a

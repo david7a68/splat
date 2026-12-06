@@ -1846,6 +1846,62 @@ impl NoteModel {
         self.apply_replace(proposal.edit)
     }
 
+    /// The find's replace (Ctrl+H): each of `ranges` (bytes of the whole note, in order) that
+    /// is still a match of the find's words there (`still`) becomes `with`, all as one edit that
+    /// comes back for the draft as `Exact::Replace` (one Undo step; on newer words the draft
+    /// makes no change), the caret after the last. A range that is out of order, not on
+    /// character boundaries, in a block the caller manages or no longer a match is left as it
+    /// is. `None`, and nothing changes, when none is left; else the edit and how many it
+    /// replaced.
+    pub fn replace_matches(
+        &mut self,
+        ranges: &[Range<usize>],
+        with: &str,
+        still: impl Fn(&str, &Range<usize>) -> bool,
+    ) -> Option<(Edit, usize)> {
+        let managed =
+            |at: usize| self.segments[owner(&self.segments, at)].kind == BlockKind::Managed;
+        let with = normalise_line_endings(with);
+        let mut kept: Vec<&Range<usize>> = Vec::new();
+        for range in ranges {
+            let fits = range.start < range.end
+                && self.source.get(range.clone()).is_some()
+                && kept.last().is_none_or(|last| last.end <= range.start)
+                && !managed(range.start)
+                && !managed(range.end)
+                && still(&self.source, range);
+            if fits {
+                kept.push(range);
+            }
+        }
+        let span = kept.first()?.start..kept.last()?.end;
+        let mut text = String::with_capacity(span.len() + kept.len() * with.len());
+        let mut at = span.start;
+        for range in &kept {
+            text.push_str(&self.source[at..range.start]);
+            text.push_str(&with);
+            at = range.end;
+        }
+        let caret = span.start + text.len();
+        let before = self
+            .selection()
+            .unwrap_or_else(|| Selection::of(span.start..span.start, false));
+        let count = kept.len();
+        self.apply_replace(Edit::Replace {
+            range: span.clone(),
+            text: text.clone(),
+            before,
+            after: Selection::of(caret..caret, false),
+            joining: Joining::Alone,
+        })?;
+        let edit = Edit::Exact(Exact::Replace {
+            range: span,
+            text,
+            before,
+        });
+        Some((edit, count))
+    }
+
     /// The bytes `range` become `text`, as one step of its own with the caret after it: the link
     /// the DM picked in the note editor's link picker, from a list drawn for these words. Its one
     /// edit is made here and comes back for the draft as `Exact::Pick`: on newer words the draft
@@ -1880,7 +1936,7 @@ impl NoteModel {
         }))
     }
 
-    /// Make one rule's replace (a Markdown key, a pasted link, a pick) and leave its
+    /// Make one rule's replace (a Markdown key, a pasted link, a pick, a find's replace) and leave its
     /// selection: the one path by which a rule's edit changes the words.
     fn apply_replace(&mut self, edit: Edit) -> Option<Edit> {
         let Edit::Replace {

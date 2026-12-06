@@ -978,7 +978,7 @@ pub fn read(root: &Path) -> Read {
     };
     let mut paths: Vec<PathBuf> = listing
         .filter_map(|item| item.ok().map(|item| item.path()))
-        .filter(|path| path.extension().is_some_and(|ext| ext == "md") && path.is_file())
+        .filter(|path| splat::content::is_note_file(path) && path.is_file())
         .collect();
     paths.sort();
     for path in paths {
@@ -1453,7 +1453,7 @@ impl ByHand {
                 id,
                 name: member.facts.name.clone(),
                 path,
-                bytes,
+                bytes: bytes.into_undo(),
             });
             self.dropped.owner_changed(&FormOf::Member(id));
             // The form and the selection have their own owners: the form closes only when it
@@ -1507,7 +1507,7 @@ impl ByHand {
                 let name = Name::new(&deleted.name).unwrap_or_else(fallback);
                 return Err(refused(Cause::CharacterElsewhere(name), Step::MoveAside));
             }
-            match write(&deleted.path, None, Some(&deleted.bytes)) {
+            match write(&deleted.path, None, &deleted.bytes) {
                 Written::Done(()) | Written::Unsynced(..) => Ok(()),
                 Written::Refused(Refused::Exists | Refused::Changed) => Err(refused(
                     Cause::Occupied(File::CharacterNote),

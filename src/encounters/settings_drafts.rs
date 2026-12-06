@@ -1,0 +1,226 @@
+//! The run settings drafts (issue #1130): the run folder on Link and folder, and the rules on
+//! Rules and runs. A draft is only the fields the DM edited, each with the value the file held
+//! when the edit began, over the file's values. So a read of the campaign brings in what the DM
+//! did not touch, and a field that changed both in the file and in the draft is a conflict that
+//! Save waits on. Both drafts and their commit answers live in one campaign-owned place
+//! (`SettingsDrafts`) for their whole life: a read of the campaign hands nothing over.
+use crate::encounter_settings::{Grouping, Rules};
+use std::collections::BTreeMap;
+use uuid::Uuid;
+
+/// One field the DM edited: what the file held when the edit began, and the DM's value.
+#[derive(Clone, Debug, PartialEq)]
+struct Edit<T> {
+    original: T,
+    value: T,
+}
+
+/// One field's draft: the DM's edit, if any, over the file's value.
+#[derive(Clone, Debug, PartialEq)]
+struct Field<T>(Option<Edit<T>>);
+
+impl<T> Default for Field<T> {
+    fn default() -> Self {
+        Self(None)
+    }
+}
+
+impl<T: Clone + PartialEq> Field<T> {
+    /// The DM's value, over the file's value `file`. A value the file holds is no edit.
+    fn set(&mut self, file: &T, value: T) {
+        if value == *file {
+            self.0 = None;
+            return;
+        }
+        match &mut self.0 {
+            Some(edit) => edit.value = value,
+            None => {
+                self.0 = Some(Edit {
+                    original: file.clone(),
+                    value,
+                });
+            }
+        }
+    }
+    fn shown<'a>(&'a self, file: &'a T) -> &'a T {
+        self.0.as_ref().map_or(file, |edit| &edit.value)
+    }
+    /// The file changed the field since the edit began, to another value than the DM's.
+    fn conflict(&self, file: &T) -> bool {
+        self.0
+            .as_ref()
+            .is_some_and(|edit| edit.original != *file && edit.value != *file)
+    }
+    /// A read landed: an edit the file now holds is done. A conflict stays for the DM.
+    fn read(&mut self, file: &T) {
+        if self.0.as_ref().is_some_and(|edit| edit.value == *file) {
+            self.0 = None;
+        }
+    }
+    /// The DM keeps their value over the file's: the edit begins again from it.
+    fn keep_mine(&mut self, file: &T) {
+        if let Some(edit) = &mut self.0 {
+            edit.original = file.clone();
+        }
+    }
+    fn is_empty(&self) -> bool {
+        self.0.is_none()
+    }
+}
+
+/// The run folder draft: the DM's words over the folder the file names.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct FolderDraft(Field<String>);
+
+impl FolderDraft {
+    pub(super) fn shown<'a>(&'a self, file: &'a String) -> &'a str {
+        self.0.shown(file)
+    }
+    pub(super) fn set(&mut self, file: &String, words: &str) {
+        self.0.set(file, words.to_owned());
+    }
+    pub(super) fn conflict(&self, file: &String) -> bool {
+        self.0.conflict(file)
+    }
+    pub(super) fn keep_mine(&mut self, file: &String) {
+        self.0.keep_mine(file);
+    }
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+/// The rules draft: each rule the DM edited, and each house rule note switched, over the
+/// file's rules. The lists of rules and notes are the file's.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct RulesDraft {
+    grouping: Field<Grouping>,
+    roster_ties: Field<bool>,
+    inspiration: Field<Option<Uuid>>,
+    in_play: BTreeMap<Uuid, Field<bool>>,
+}
+
+impl RulesDraft {
+    /// The rules as the form shows them and its Save writes them: the file's, with the edits.
+    pub(super) fn over(&self, file: &Rules) -> Rules {
+        let mut rules = file.clone();
+        rules.initiative.grouping = *self.grouping.shown(&file.initiative.grouping);
+        rules.initiative.roster_ties = *self.roster_ties.shown(&file.initiative.roster_ties);
+        rules.inspiration_choice = *self.inspiration.shown(&file.inspiration_choice);
+        for (id, field) in &self.in_play {
+            let on = *field.shown(&file.in_play.contains(id));
+            if on && !rules.in_play.contains(id) {
+                rules.in_play.push(*id);
+            } else if !on {
+                rules.in_play.retain(|other| other != id);
+            }
+        }
+        rules
+    }
+    pub(super) fn set_grouping(&mut self, file: &Rules, grouping: Grouping) {
+        self.grouping.set(&file.initiative.grouping, grouping);
+    }
+    pub(super) fn set_roster_ties(&mut self, file: &Rules, on: bool) {
+        self.roster_ties.set(&file.initiative.roster_ties, on);
+    }
+    pub(super) fn set_inspiration(&mut self, file: &Rules, choice: Option<Uuid>) {
+        self.inspiration.set(&file.inspiration_choice, choice);
+    }
+    pub(super) fn set_in_play(&mut self, file: &Rules, id: Uuid, on: bool) {
+        let field = self.in_play.entry(id).or_default();
+        field.set(&file.in_play.contains(&id), on);
+        if field.is_empty() {
+            self.in_play.remove(&id);
+        }
+    }
+    /// A rule changed both in the file and in the draft.
+    pub(super) fn conflict(&self, file: &Rules) -> bool {
+        self.grouping.conflict(&file.initiative.grouping)
+            || self.roster_ties.conflict(&file.initiative.roster_ties)
+            || self.inspiration.conflict(&file.inspiration_choice)
+            || self
+                .in_play
+                .iter()
+                .any(|(id, field)| field.conflict(&file.in_play.contains(id)))
+    }
+    fn read(&mut self, file: &Rules) {
+        self.grouping.read(&file.initiative.grouping);
+        self.roster_ties.read(&file.initiative.roster_ties);
+        self.inspiration.read(&file.inspiration_choice);
+        self.in_play.retain(|id, field| {
+            field.read(&file.in_play.contains(id));
+            !field.is_empty()
+        });
+    }
+    pub(super) fn keep_mine(&mut self, file: &Rules) {
+        self.grouping.keep_mine(&file.initiative.grouping);
+        self.roster_ties.keep_mine(&file.initiative.roster_ties);
+        self.inspiration.keep_mine(&file.inspiration_choice);
+        for (id, field) in &mut self.in_play {
+            field.keep_mine(&file.in_play.contains(id));
+        }
+    }
+    pub(super) fn is_empty(&self) -> bool {
+        self.grouping.is_empty()
+            && self.roster_ties.is_empty()
+            && self.inspiration.is_empty()
+            && self.in_play.is_empty()
+    }
+}
+
+/// The open campaign's run settings drafts and each one's last commit answer: the one place
+/// each lives, from the first edit to its Save or Discard, reads of the campaign included. A
+/// commit of one draft does not touch the other or its answer. Another campaign starts empty.
+#[derive(Clone, Debug, Default)]
+pub(super) struct SettingsDrafts {
+    pub(super) folder: FolderDraft,
+    pub(super) rules: RulesDraft,
+    /// The run folder commit's answer: its failure, or the warning of a move that wrote. It
+    /// ends at the next folder commit, edit or discard.
+    pub(super) folder_error: Option<String>,
+    /// The rules commit's answer, by the same rule.
+    pub(super) rules_error: Option<String>,
+}
+
+impl SettingsDrafts {
+    /// A read of the campaign landed with these settings: each draft drops the edits the file
+    /// now holds; everything the DM did not edit is the file's.
+    pub(super) fn read(&mut self, file: &crate::encounter_settings::Options) {
+        self.folder.0.read(&file.folder);
+        self.rules.read(&file.rules);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A field changed on one side follows that side; on both sides to other values, it is a
+    /// conflict until the DM keeps their value or takes the file's.
+    #[test]
+    fn a_draft_is_the_edited_fields_over_the_file() {
+        let file = Rules::default();
+        let mut draft = RulesDraft::default();
+        draft.set_roster_ties(&file, !file.initiative.roster_ties);
+        let note = Uuid::from_u128(7);
+        // Outside Splat, the note goes in play: the draft keeps it, with the DM's edit.
+        let mut changed = file.clone();
+        changed.in_play.push(note);
+        draft.read(&changed);
+        let shown = draft.over(&changed);
+        assert_eq!(shown.in_play, vec![note], "the file's change stays");
+        assert_eq!(shown.initiative.roster_ties, !file.initiative.roster_ties);
+        assert!(!draft.conflict(&changed));
+        // The same rule changed outside to another value: a conflict.
+        draft.set_grouping(&changed, Grouping::BySide);
+        let mut both = changed.clone();
+        both.initiative.grouping = Grouping::Individual;
+        assert!(draft.conflict(&both), "changed on both sides");
+        draft.keep_mine(&both);
+        assert!(!draft.conflict(&both), "the DM kept their value");
+        assert_eq!(draft.over(&both).initiative.grouping, Grouping::BySide);
+        // The file comes to hold the DM's values: the draft is empty.
+        draft.read(&draft.over(&both));
+        assert!(draft.is_empty());
+    }
+}

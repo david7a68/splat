@@ -288,6 +288,8 @@ pub(crate) enum SettingsForm {
     RunSettings,
     /// Campaign → Link and folder: the Session folder.
     SessionFolder,
+    /// Campaign → Link and folder: the run folder.
+    RunFolder,
     /// The campaign details form (name and folder), on Settings → Account and Link and folder.
     CampaignDetails,
     /// Settings → Recording and processing.
@@ -295,10 +297,11 @@ pub(crate) enum SettingsForm {
 }
 
 impl SettingsForm {
-    pub(crate) const ALL: [Self; 5] = [
+    pub(crate) const ALL: [Self; 6] = [
         Self::Packages,
         Self::RunSettings,
         Self::SessionFolder,
+        Self::RunFolder,
         Self::CampaignDetails,
         Self::Recording,
     ];
@@ -309,6 +312,7 @@ impl SettingsForm {
             Self::Packages => "content",
             Self::RunSettings => "run-settings",
             Self::SessionFolder => "session-folder",
+            Self::RunFolder => "run-folder",
             Self::CampaignDetails => "campaign-details",
             Self::Recording => "recording-settings",
         }
@@ -320,6 +324,7 @@ impl SettingsForm {
             Self::Packages => CAMPAIGN_DRAFT,
             Self::RunSettings => encounters::RUN_SETTINGS_DRAFT,
             Self::SessionFolder => "Session folder draft",
+            Self::RunFolder => "Run folder draft",
             Self::CampaignDetails => "Campaign details draft",
             Self::Recording => "Recording settings draft",
         }
@@ -330,7 +335,9 @@ impl SettingsForm {
         match self {
             Self::Packages => (Page::Campaign, DraftTab::Campaign(CampaignTab::Packages)),
             Self::RunSettings => (Page::Campaign, DraftTab::Campaign(CampaignTab::RunSettings)),
-            Self::SessionFolder => (Page::Campaign, DraftTab::Campaign(CampaignTab::Link)),
+            Self::SessionFolder | Self::RunFolder => {
+                (Page::Campaign, DraftTab::Campaign(CampaignTab::Link))
+            }
             Self::CampaignDetails => (Page::Settings, DraftTab::Settings(SettingsTab::Account)),
             Self::Recording => (Page::Settings, DraftTab::Settings(SettingsTab::Recording)),
         }
@@ -342,6 +349,7 @@ impl SettingsForm {
             Self::Packages => app.campaign_content.dirty(),
             Self::RunSettings => app.encounters.settings_unsaved(),
             Self::SessionFolder => app.sessions.folder_unsaved(),
+            Self::RunFolder => app.encounters.folder_unsaved(),
             Self::CampaignDetails => {
                 app.campaigns.editing().is_some() && !app.campaigns.form_unchanged()
             }
@@ -357,6 +365,7 @@ impl SettingsForm {
             Self::SessionFolder => {
                 format!("The session folder for {campaign} has unsaved changes.")
             }
+            Self::RunFolder => format!("The run folder for {campaign} has unsaved changes."),
             Self::CampaignDetails => "Campaign details have unsaved changes.".to_owned(),
             Self::Recording => "Recording and processing settings have unsaved changes.".to_owned(),
         }
@@ -1145,19 +1154,39 @@ impl Splat {
             if let Some(added) = self.timeline.event_mut(&event) {
                 added.title = title.clone();
             }
-            self.trackers.added = Some(trackers::Added {
-                entry,
-                event,
-                title,
-                at: std::time::Instant::now(),
-                not_saved: None,
-            });
+            // One Undo, owned by the event: the Timeline keeps it, and Trackers holds its ticket.
+            self.trackers.added =
+                self.timeline
+                    .record_added(&event)
+                    .map(|ticket| trackers::Added {
+                        entry,
+                        event,
+                        title,
+                        not_saved: None,
+                        ticket,
+                        refused: None,
+                        seen: None,
+                    });
+        }
+        if let Some(event) = self.trackers.wants_undo_add.take()
+            && let Some(added) = &self.trackers.added
+            && added.event == event
+        {
+            self.timeline.undo_added(&added.ticket);
+        }
+        // Read the Timeline's result again only when its events' acts changed.
+        let revision = self.timeline.acts_revision();
+        if let Some(added) = &mut self.trackers.added
+            && added.seen != Some(revision)
+        {
+            added.seen = Some(revision);
+            match self.timeline.added_by(&added.ticket) {
+                Some(refused) => added.refused = refused,
+                None => self.trackers.added = None,
+            }
         }
         if let Some(added) = &mut self.trackers.added {
             added.not_saved = self.timeline.event_not_saved(&added.event);
-        }
-        if let Some(event) = self.trackers.wants_undo_add.take() {
-            self.timeline.undo_add(&event);
         }
     }
 
@@ -1604,7 +1633,8 @@ impl Splat {
         }
         if std::mem::take(&mut self.encounters.wants_run_folder) {
             self.page = Page::Campaign;
-            self.set_campaign_tab(CampaignTab::RunSettings);
+            self.set_campaign_tab(CampaignTab::Link);
+            self.encounters.want_run_folder_focus();
         }
         let asker = self.plan_asker.take();
         if let Some(campaign) = &active {
@@ -1850,6 +1880,21 @@ impl Splat {
             .map(|campaign| campaign.path);
         self.screen
             .follow(root.as_deref(), self.page == Page::Screen, activated, ctx);
+        // A file rename whose check is done writes its files, and the next index takes them in;
+        // one that an outside change refused has the files checked, so the next press reads it.
+        let open = self.campaigns.active_campaign();
+        let others_unsaved = self.sessions.has_unsaved_words();
+        let ends = [&mut self.world_page.reader, &mut self.lookup.reader]
+            .map(|reader| reader.follow_rename(open.as_ref(), others_unsaved));
+        for end in ends {
+            match end {
+                Some(world::model::RenameEnd::Written) => {
+                    self.lookup.files_written(lookup::Changed::Everything);
+                }
+                Some(world::model::RenameEnd::Refused) => self.lookup.check_files(),
+                None => {}
+            }
+        }
         self.lookup.poll(ctx, &self.campaigns);
         // The portraits of the members made by hand, found through the index's images: only
         // when the index or the members changed.
