@@ -976,6 +976,8 @@ pub struct Sessions {
     pub wants_lookup: Option<String>,
     /// An entry to open in Lookup by its id: a planned fight's encounter.
     pub wants_lookup_id: Option<Uuid>,
+    /// Where a note link in Read goes, as the reader of its words found it: opens in Lookup.
+    pub wants_destination: Option<crate::lookup::card::Destination>,
     /// A scene's NPC or creature, by its ID, to start a fight that nobody planned with.
     pub wants_start_fight: Option<crate::world::StartFight>,
     /// A done scene's entry to open in Lookup with its Log field.
@@ -1200,7 +1202,9 @@ fn updated_event_links(body: &str, book: &Book) -> (String, usize) {
                 .is_some_and(|old| old.iter().any(|old| old == label))
             && label != timeline::reference_label(event, days[at])
         {
-            out.push_str(&timeline::reference(event, days[at]));
+            // A link in a table keeps its `\|` (`links::Inside`).
+            let bar = splat::content::links::Inside::of(&body[start + 2..end - 2]).bar();
+            out.push_str(&timeline::reference(event, days[at]).replacen('|', bar, 1));
             count += 1;
         } else {
             out.push_str(&body[start..end]);
@@ -6023,6 +6027,11 @@ mod tests {
             .collect();
         book.events_mut()[0].title = "Rest at the mill".into();
         book.touch();
+        assert_eq!(
+            updated_event_links(&format!("| [[Timeline#^{id}\\|Long rest]] |\n"), &book).0,
+            format!("| [[Timeline#^{id}\\|Rest at the mill]] |\n"),
+            "a link in a table keeps its escaped bar"
+        );
         // Merely renaming never writes a note.
         for (note, before) in notes.iter().zip(&original) {
             assert_eq!(fs::read(&note.path).unwrap(), *before);

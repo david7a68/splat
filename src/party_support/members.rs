@@ -929,6 +929,9 @@ pub struct Member {
     pub text: String,
     pub facts: Facts,
     pub guest: bool,
+    /// The file of its portrait: the first image its note embeds, found as Obsidian finds it
+    /// (`ByHand::find_portraits`). `None` while none is found: the initials show.
+    pub portrait: Option<PathBuf>,
 }
 
 /// A note in the by-hand folder that is not a member Splat can read. It stops only itself.
@@ -946,6 +949,23 @@ pub struct Fault {
 pub struct Read {
     pub members: Vec<Member>,
     pub faults: Vec<Fault>,
+}
+
+impl Read {
+    /// The files that hold member `id` in this read: its note, or each copy of it.
+    pub fn files_of(&self, id: Uuid) -> Vec<&str> {
+        self.members
+            .iter()
+            .filter(|member| member.id == id)
+            .map(|member| member.path.as_str())
+            .chain(
+                self.faults
+                    .iter()
+                    .filter(|fault| fault.copy_of == Some(id))
+                    .map(|fault| fault.path.as_str()),
+            )
+            .collect()
+    }
 }
 
 /// Read the by-hand folder of the campaign at `root`. It reads only that folder's notes, so it
@@ -991,6 +1011,7 @@ pub fn read(root: &Path) -> Read {
                     facts: Facts::from(&values),
                     text,
                     guest,
+                    portrait: None,
                 }),
                 // A value the form would refuse: named, as the form names it.
                 (_, Err(reason)) if entry.fields.contains_key("splat_character") => {
@@ -1053,6 +1074,47 @@ pub struct ByHand {
     pub form: Option<Draft>,
     /// The values each Discard dropped, by whose form they were, with `Undo discard`.
     dropped: crate::design::Results<FormOf, Dropped>,
+    /// Each member Delete removed, by member, with its Undo.
+    deleted: crate::design::Results<Removed, Deleted>,
+    /// The image index and the members the portraits were found for (`find_portraits`).
+    portraits_for: Option<(Option<u64>, crate::design::memo::Revision)>,
+    /// Why the last Delete removed nothing, with the member it was for. It ends at the next
+    /// Delete, an Undo of one, and a change of campaign.
+    pub delete_error: Option<(Uuid, String)>,
+}
+
+/// The member a Delete removed: its result's owner.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Removed(pub Uuid);
+
+impl crate::design::results::Owner for Removed {
+    type Scope = ();
+    fn scope(&self) -> &() {
+        &()
+    }
+}
+
+/// A member Delete removed: the exact bytes its note held, for Undo. Undo writes them back
+/// only where no file stands now; else it refuses with its reason and the other file stays. It
+/// ends at its Undo and at a change of campaign: a deleted member has no other action.
+pub struct Deleted {
+    pub id: Uuid,
+    pub name: String,
+    /// Where the note was, in the campaign folder.
+    path: PathBuf,
+    bytes: Vec<u8>,
+}
+
+impl crate::design::results::Kept for Deleted {
+    type Owner = Removed;
+    const ENDS: crate::design::results::Ends = crate::design::results::Ends {
+        owner_changed: crate::design::results::OwnerChanged::Ends,
+        disk_changed: crate::design::results::DiskChanged::Stays,
+        press: crate::design::results::Press::Undo,
+    };
+    fn owner(&self) -> Removed {
+        Removed(self.id)
+    }
 }
 
 /// Whose form a result belongs to: a member's, or the new character's.
@@ -1127,6 +1189,8 @@ impl ByHand {
             self.selected = None;
             self.form = None;
             self.dropped = crate::design::Results::new();
+            self.deleted = crate::design::Results::new();
+            self.delete_error = None;
             self.reload();
         }
     }
@@ -1134,10 +1198,20 @@ impl ByHand {
     /// Read the folder again: at a campaign change, after a save, and when the app looks at its
     /// files again (an edit in another app, a sync).
     pub fn reload(&mut self) {
-        let read = self
+        let mut read = self
             .root
             .as_ref()
             .map_or_else(Read::default, |(_, root)| read(root));
+        // A note that holds the same bytes keeps the portrait found for it, so a read that
+        // changes nothing leaves the revision. A party is small: the pairs cost O(party²).
+        for member in &mut read.members {
+            member.portrait = self
+                .read
+                .members
+                .iter()
+                .find(|old| old.id == member.id && old.text == member.text)
+                .and_then(|old| old.portrait.clone());
+        }
         self.read.set(read);
         // A discarded form's Undo stays only while its note holds what it held then.
         let members = &self.read.members;
@@ -1313,6 +1387,143 @@ impl ByHand {
         }
     }
 
+    /// Find each member's portrait with `find`, which takes a note's bytes and gives the file
+    /// of its first embedded image. Only when the image index (`index`, its load) or the
+    /// members changed since the last time: a frame where neither did costs O(1).
+    pub fn find_portraits(&mut self, index: Option<u64>, find: impl Fn(&str) -> Option<PathBuf>) {
+        if self.portraits_for == Some((index, self.read.revision())) {
+            return;
+        }
+        self.read.revise(|read| {
+            let mut changed = crate::design::memo::Changed::No;
+            for member in &mut read.members {
+                let portrait = find(&member.text);
+                if portrait != member.portrait {
+                    member.portrait = portrait;
+                    changed = crate::design::memo::Changed::Yes;
+                }
+            }
+            changed
+        });
+        self.portraits_for = Some((index, self.read.revision()));
+    }
+
+    /// The files that hold member `id`, as the last read of the folder found them: its note,
+    /// or each copy of it (a sync conflict leaves two). The one answer Save, Delete and the
+    /// Undo of a Delete ask, each after it reads the folder again.
+    pub fn files_of(&self, id: Uuid) -> Vec<&str> {
+        self.read.files_of(id)
+    }
+
+    /// Delete the member `id`: its note goes while it still holds the bytes Splat read
+    /// (`file_batch::remove_seen`), and its result keeps those exact bytes for Undo. Not while
+    /// its form has unsaved values (the row's Delete waits with [`SAVE_OR_DISCARD`]). A note
+    /// that changed since Splat read it stays, and the reason shows.
+    pub fn delete(&mut self, id: Uuid) {
+        use splat_campaign::file_batch::{Print, Written, remove_seen};
+        let Some((_, root)) = self.root.clone() else {
+            return;
+        };
+        if self.unsaved() == Some(FormOf::Member(id)) {
+            return;
+        }
+        self.delete_error = None;
+        let name = self.member(id).map(|member| member.facts.name.clone());
+        // Read the folder first: a copy that came since (a sync conflict) means two notes hold
+        // the member, and Delete waits until the DM keeps one.
+        self.reload();
+        if self.files_of(id).len() > 1 {
+            self.delete_error = Some((
+                id,
+                format!(
+                    "Two notes hold {}. Keep one and delete the other.",
+                    name.as_deref().unwrap_or("this character")
+                ),
+            ));
+            return;
+        }
+        let Some(member) = self.member(id).cloned() else {
+            return;
+        };
+        let path = root.join(&member.path);
+        let outcome = remove_seen(&path, &Print::of(member.text.as_bytes()));
+        let words = outcome.words(&path);
+        if let Written::Done(bytes) | Written::Unsynced(bytes, _) = outcome {
+            self.deleted.record(Deleted {
+                id,
+                name: member.facts.name.clone(),
+                path,
+                bytes: bytes.into_undo(),
+            });
+            self.dropped.owner_changed(&FormOf::Member(id));
+            // The form and the selection have their own owners: the form closes only when it
+            // is this member's (a new character's form stays, with its typed values).
+            if self.form.as_ref().map(Draft::of) == Some(FormOf::Member(id)) {
+                self.form = None;
+            }
+            if self.selected == Some(id) {
+                self.selected = None;
+            }
+        }
+        if let Some(words) = words {
+            self.delete_error = Some((id, words));
+        }
+        self.reload();
+    }
+
+    /// The members Delete removed, newest first, each with its Undo.
+    pub fn deleted(&self) -> impl Iterator<Item = crate::design::results::Shown<'_, Deleted>> {
+        self.deleted.newest_first(&())
+    }
+
+    /// Undo of the Delete the line `ticket` names: the note's exact bytes go back to its path,
+    /// while no file stands there. A file there now stays, and the line says why; so does a
+    /// folder that refuses the write, and the bytes stay for another try.
+    pub fn undo_delete(&mut self, ticket: crate::design::results::Ticket) {
+        use crate::design::results::{
+            Cause, FailedAct, Fallback, File, Folder, Kind, Name, Recovery, Refusal, Step, Thing,
+        };
+        use splat_campaign::file_batch::{Refusal as Refused, Written, write};
+        self.delete_error = None;
+        // Read the folder first: a note that holds the member's id again (a sync brought a
+        // copy back) refuses the Undo, so no two notes hold one character.
+        self.reload();
+        let read = &self.read;
+        let undone = self.deleted.undo_or_refuse(ticket, |deleted| {
+            let refused = |cause, step| {
+                let fallback = || Name::fallback(Fallback::ThisCharacter);
+                let what = Name::new(&deleted.name).unwrap_or_else(fallback);
+                Refusal::new(
+                    FailedAct::NotPutBack {
+                        what: Thing::new(Kind::Character, what),
+                        into: Name::new(FOLDER).unwrap_or_else(fallback),
+                    },
+                    cause,
+                    Recovery::First(step),
+                )
+            };
+            if !read.files_of(deleted.id).is_empty() {
+                let fallback = || Name::fallback(Fallback::ThisCharacter);
+                let name = Name::new(&deleted.name).unwrap_or_else(fallback);
+                return Err(refused(Cause::CharacterElsewhere(name), Step::MoveAside));
+            }
+            match write(&deleted.path, None, &deleted.bytes) {
+                Written::Done(()) | Written::Unsynced(..) => Ok(()),
+                Written::Refused(Refused::Exists | Refused::Changed) => Err(refused(
+                    Cause::Occupied(File::CharacterNote),
+                    Step::MoveAside,
+                )),
+                Written::Refused(_) | Written::NotRestored { .. } => Err(refused(
+                    Cause::FolderNotWritable(Folder::Characters),
+                    Step::FixOutside(Folder::Characters),
+                )),
+            }
+        });
+        if undone.is_ok() {
+            self.reload();
+        }
+    }
+
     /// Write the open form to its note. A new member's note is made; a member's note is
     /// replaced only while it still holds the bytes the form was opened from, so words that
     /// another program wrote stay. A failed save keeps the form and says why.
@@ -1325,16 +1536,12 @@ impl ByHand {
         self.reload();
         let disputed = self.form.as_ref().and_then(|draft| {
             let (id, ..) = draft.of.as_ref()?;
-            self.read
-                .faults
-                .iter()
-                .any(|f| f.copy_of == Some(*id))
-                .then(|| {
-                    format!(
-                        "Two notes hold {}. Keep one and delete the other, then save.",
-                        draft.saved.name
-                    )
-                })
+            (self.files_of(*id).len() > 1).then(|| {
+                format!(
+                    "Two notes hold {}. Keep one and delete the other, then save.",
+                    draft.saved.name
+                )
+            })
         });
         let Some(draft) = &mut self.form else {
             return;

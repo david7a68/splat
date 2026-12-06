@@ -14,7 +14,7 @@ use gpui::{
 };
 use splat_content_ui::note_editor::history::Snapshot;
 use std::collections::HashMap;
-use theme::{HAIRLINE_WIDTH, READER_MEASURE, S, Type, XS, colors};
+use theme::{HAIRLINE_WIDTH, READER_MEASURE, S, Type, colors};
 use uuid::Uuid;
 
 /// The note editors' GPUI state, by session and view: the page's and the Notes panel's (a
@@ -564,6 +564,17 @@ fn follow_link(cx: &mut Context<SplatRoot>) -> impl Fn(&str, &mut Window, &mut A
     })
 }
 
+/// A note link pressed in Read, by where it goes, as the reader of its words found it
+/// (`kit::markdown::OnNote`): an embedded note's own links go where that note says.
+fn follow_destination(
+    cx: &mut Context<SplatRoot>,
+) -> impl Fn(&crate::lookup::card::Destination, &mut Window, &mut App) + 'static {
+    cx.listener(|root, to: &crate::lookup::card::Destination, _, cx| {
+        root.app.sessions.gv_open_destination(to);
+        cx.notify();
+    })
+}
+
 /// The note's Read view: its words as prose, `Nothing written yet.` with `Write` when empty.
 fn read(root: &mut SplatRoot, beside: bool, cx: &mut Context<SplatRoot>) -> AnyElement {
     let c = colors();
@@ -631,12 +642,19 @@ fn read(root: &mut SplatRoot, beside: bool, cx: &mut Context<SplatRoot>) -> AnyE
 /// (`ContentIndex::note_link`, as World and Lookup), a bold name by the link index's.
 fn session_destination(
     target: &crate::markdown_view::LinkTarget,
-    _: Option<uuid::Uuid>,
+    from: Option<uuid::Uuid>,
     cx: &gpui::App,
 ) -> Option<crate::lookup::card::Destination> {
     let index = kit::markdown::link_index_of(cx)?;
     match target {
-        crate::markdown_view::LinkTarget::Note(note) => Some(index.note_link(note, None)),
+        // A link to a heading of the note its words are (an embedded note's own `[[#Heading]]`)
+        // goes to that note's heading.
+        crate::markdown_view::LinkTarget::Note(note) if note.starts_with('#') && from.is_some() => {
+            Some(index.note_link(note, from))
+        }
+        crate::markdown_view::LinkTarget::Note(note) => {
+            Some(index.note_link(note, None))
+        }
         crate::markdown_view::LinkTarget::Lookup(words) => Some(index.bold_name(words)),
         _ => None,
     }
@@ -649,13 +667,12 @@ fn parts(
     cx: &mut Context<SplatRoot>,
 ) -> Vec<AnyElement> {
     use crate::sessions::page::gpui_facade::{EmbedFrom, ReadPart};
-    let c = colors();
     parts
         .into_iter()
         .enumerate()
         .map(|(at, part)| {
             let id = format!("session-read-{place}-{at}");
-            let link = follow_link(cx);
+            let link = follow_destination(cx);
             match part {
                 // The frame sets the measure (`frame_width`): the words fill it.
                 ReadPart::Words(words) => {
@@ -667,58 +684,48 @@ fn parts(
                         .destinations(session_destination)
                         .into_any_element()
                 }
-                ReadPart::Embed { from, label, words } => div()
-                    .flex()
-                    .flex_col()
-                    .gap(XS)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(S)
-                            .child(kit::text(Type::Small, c.muted, "From"))
-                            .child(
-                                {
-                                    let link_id = ElementId::Name(format!("{id}-from").into());
-                                    let object = match &from {
-                                        EmbedFrom::Session(object) | EmbedFrom::Note(object) => {
-                                            *object
-                                        }
-                                    };
-                                    kit::Link::object(
-                                        link_id,
-                                        label,
-                                        kit::markdown::link_index_of(cx)
-                                            .and_then(|index| index.destination_of(object)),
-                                    )
+                ReadPart::Embed { from, label, words } => {
+                    let object = match &from {
+                        EmbedFrom::Session(object) | EmbedFrom::Note(object) => *object,
+                    };
+                    kit::markdown::embedded(
+                        {
+                            let link_id = ElementId::Name(format!("{id}-from").into());
+                            kit::Link::object(
+                                link_id,
+                                label,
+                                kit::markdown::link_index_of(cx)
+                                    .and_then(|index| index.destination_of(object)),
+                            )
+                        }
+                        .small()
+                        .wrap()
+                        .on_click(cx.listener(move |root, _, _, cx| {
+                            match &from {
+                                EmbedFrom::Session(session) => {
+                                    root.app.sessions.gv_open_session(*session);
                                 }
-                                .small()
-                                .wrap()
-                                .on_click(cx.listener(
-                                    move |root, _, _, cx| {
-                                        match &from {
-                                            EmbedFrom::Session(session) => {
-                                                root.app.sessions.gv_open_session(*session);
-                                            }
-                                            EmbedFrom::Note(note) => {
-                                                root.app.sessions.gv_open_entry(*note);
-                                            }
-                                        }
-                                        cx.notify();
-                                    },
-                                )),
-                            ),
+                                EmbedFrom::Note(note) => {
+                                    root.app.sessions.gv_open_entry(*note);
+                                }
+                            }
+                            cx.notify();
+                        })),
+                        // The reader's state is the embedded note's: its key holds the note's
+                        // id, so another note embedded at this place starts as written.
+                        kit::markdown::Markdown::new(
+                            ElementId::Name(format!("{id}-{object}").into()),
+                            words,
+                        )
+                        // Its links resolve from the embedded note.
+                        .document(object)
+                        .full_width()
+                        .jump_in(scroll)
+                        .find(find)
+                        .on_note(link)
+                        .destinations(session_destination),
                     )
-                    .child(
-                        kit::markdown::Markdown::new(ElementId::Name(id.into()), words)
-                            .full_width()
-                            .jump_in(scroll)
-                            .find(find)
-                            .on_note(link)
-                            .destinations(session_destination),
-                    )
-                    .into_any_element(),
+                }
                 ReadPart::Gone(words) => kit::Message::new(kit::Tone::Warning, words)
                     .small()
                     .into_any_element(),

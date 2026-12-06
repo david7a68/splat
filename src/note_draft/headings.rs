@@ -47,10 +47,9 @@ pub struct Heading {
 }
 
 /// The name a section is found by: words with each run of blanks (a no-break space too) one
-/// space, in lower case, as Obsidian resolves a heading link. Made only from words that are
-/// already words (`HeadingKey::of`): a heading's shown words (`Heading::words`), a fixed
-/// section name, or a name the DM typed or chose. Nothing reads a name as Markdown, so `*Traps*`
-/// is never `Traps`.
+/// space, in lower case. Made only from words that are already words (`HeadingKey::of`): a
+/// heading's shown words (`Heading::words`), a fixed section name, or a name the DM typed or
+/// chose. Nothing reads a name as Markdown, so `*Traps*` is never `Traps`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct HeadingKey(String);
 
@@ -65,6 +64,56 @@ impl HeadingKey {
                 .to_lowercase(),
         )
     }
+}
+
+/// Where a LINK's heading part lands (the Reader's jump, `kit::markdown::jump`): a heading, by
+/// its words as a link names them (`link_heading_words`), in lower case, as Obsidian resolves a
+/// heading link; or a block, by its id (`^id`). The jump keys every heading and block it draws
+/// and every link's heading part by it, and the link writer writes `link_heading_words`, so a
+/// written link finds the heading it was written for. The heading rule is applied to headings
+/// only: `[[Note#^ford]]` never lands on `## Ford`. A section found by its name is a
+/// `HeadingKey`: `What happened ##` is not the section `What happened`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum LinkHeading {
+    Heading(String),
+    Block(String),
+}
+
+impl LinkHeading {
+    /// A drawn heading's key, from its shown words.
+    pub fn heading(words: &str) -> Self {
+        Self::Heading(link_heading_words(words).to_lowercase())
+    }
+
+    /// A drawn block's key, from its id (no `^`).
+    pub fn block(id: &str) -> Self {
+        Self::Block(id.trim().to_owned())
+    }
+
+    /// A link's heading part (after the `#`): `^id` is a block, else a heading.
+    pub fn of_link(part: &str) -> Self {
+        match part.trim().strip_prefix('^') {
+            Some(id) => Self::block(id),
+            None => Self::heading(part),
+        }
+    }
+}
+
+/// The characters a wiki link cannot hold in its heading part: `#` starts a deeper heading, `|`
+/// starts the shown words, `[` and `]` end the link, `^` starts a block id.
+const LINK_BREAKS: [char; 5] = ['#', '|', '[', ']', '^'];
+
+/// A heading's words as a link names them: each character a link cannot hold (`LINK_BREAKS`) is
+/// a blank, and each run of blanks (a no-break space too) is one space (`Room #3` is `Room 3`).
+/// The one rule for both directions: the link writer writes these words, and `LinkHeading`
+/// reads every heading and every link's heading through them, so a written link finds the
+/// heading it was written for.
+pub fn link_heading_words(words: &str) -> String {
+    words
+        .split(|c: char| c.is_whitespace() || LINK_BREAKS.contains(&c))
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// One block of a note's words, as the Reader's parse reads them (`Headings::blocks`): the one
@@ -123,6 +172,16 @@ pub fn blocks_walked() -> usize {
 #[cfg(any(test, feature = "test-support"))]
 pub fn headings_read() -> usize {
     READS.with(std::cell::Cell::get)
+}
+
+/// The words under the heading `heading` of `body` (whose headings `found` read), line by line
+/// and trimmed: none when there are none. A session's recap and an embed of a note's heading
+/// (`lookup::embed::part`) read a section by it.
+pub fn section_text(body: &str, found: &Headings, heading: &str) -> Option<String> {
+    let words = found.section(body, heading)?.words;
+    let words = body[words].lines().collect::<Vec<_>>().join("\n");
+    let words = words.trim();
+    (!words.is_empty()).then(|| words.to_owned())
 }
 
 /// The headings of `body` (`Heading`). The one reading of a note's headings: every section,

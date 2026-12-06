@@ -287,7 +287,7 @@ impl Party {
                 crate::party_bar::Glance {
                     id: member.id.to_string(),
                     name: facts.name.clone(),
-                    portrait: None,
+                    portrait: member.portrait.clone(),
                     hp,
                     max_hp: in_run.and_then(|row| row.max_hp).or(facts.max_hp),
                     temp,

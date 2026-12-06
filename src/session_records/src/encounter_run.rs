@@ -57,9 +57,6 @@ pub fn find_run_typed(directory: &Path, campaign: Uuid, id: Uuid) -> Result<Path
 pub enum Standing {
     Unfinished,
     Ended,
-    /// The file is not a run this campaign can open. It can belong to another campaign that
-    /// shares the folder, so the page offers nothing that would change it.
-    Unreadable,
 }
 
 /// R41: why the campaign's run folder cannot be listed. This one value gives the footer

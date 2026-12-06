@@ -1261,7 +1261,7 @@ the note (typing elsewhere, a Log line, a save); a table with no marker also off
 tables`, which writes its marker through `roll_table::mark_table`, and the host's guarded note write), inventory and `Field`/`Value` tables,
 figures (local art in place; a press, or Enter with the keyboard on it, opens one full size over a
 rail-coloured backdrop, at its own size or shrunk to fit, with `Close` (`Esc`) and its name; a press on the
-image, `Close` or Escape closes it) and links. A callout (`> [!kind] Title`, as `note_editor::callout` reads it; the one function that decides one) is its quote's bar with a title line in place of its marker: the kind in muted words, then the title in the strong prose face (`Warning · Bridge out`; the kind alone when it has no title). A folded one (`[!kind]-`) shows only its title, after a caret, in Read. Write draws all its words, the marker as written and faint, as markup is. An Obsidian comment (`%% … %%`, in a line or over many blocks; one with no closing `%%` runs to the note's end), as `note_editor::comments` finds it, draws nothing in Read: no word of it, no block inside it and no part of a callout's title. Write keeps its lines and shows it as one muted mark, as an HTML comment. Each step that reads a note's words for reading (a callout's title, a session note's embeds and chunks, the plan's lines that Carry over reads) asks that one answer, found for the whole note before any split. A note link (`[[Name]]`, resolved in the link index) goes to Lookup. A relative Markdown link to a note (`[Gate](Gate.md)`, `[door](../Places/Gate%20House.md#Door)`) is a note link too: its path is read from the folder of the note it is in. A path that starts with `./` or `../` names only that place, and one that leaves the campaign's folder is a missing link; any other path that names no note there is read from the campaign's root, then as a name. A link to a block (`[[Note#^id]]`) opens the note at that block: a block id (` ^id` at the end of a paragraph or a list item, in its own plain words after its last link, code or mark) is a landing for a typed jump, as a heading is, and Read leaves the id out.
+image, `Close` or Escape closes it) and links. A callout (`> [!kind] Title`, as `note_editor::callout` reads it; the one function that decides one) is its quote's bar with a title line in place of its marker: the kind in muted words, then the title in the strong prose face (`Warning · Bridge out`; the kind alone when it has no title). A foldable one (`[!kind]-` starts closed, `[!kind]+` open) has a fold control before its title in Read, in every reader: a caret that points right while closed (only the title shows) and down while open, a Tab stop that a click, Enter or Space opens or closes. The open state is that reader's, kept by the callout's control (its marker's bytes, `controls::Controls`): it ends when the callout is gone, its marker changes, the reader shows other words, or the reader closes, and nothing is written to the note. The rows below are placed again. While a find's words match inside a closed callout, the callout opens and its matches are counted; it closes again with the bar, or at the DM's press until the bar closes. Write draws all its words, the marker as written and faint, as markup is. In a note's reader (World, Lookup, an entry's), a paragraph that is only an embed of a note (`![[Note]]`, `![[Note#Heading]]`), outside lists and quotes, draws as Sessions' Read draws one (`kit::markdown::embedded`): the words under `From` and a link to the note (`kit::Link::object`, with its card), read-only and in a reader of their own. `lookup::embed` is the one rule for every reader: the index's link resolver finds the note, and the words are the index's (a new index after a change draws them again). A note that embeds itself, one already shown around the embed, a name no note has, a name two notes share and a heading the note lacks each show a compact warning that says why. The embedded words show their own embeds down to three levels (`embed::DEPTH`); one level deeper, an embed is a link. The index keeps a note's embeds as written; any embed the reader does not show is a link. An Obsidian comment (`%% … %%`, in a line or over many blocks; one with no closing `%%` runs to the note's end), as `note_editor::comments` finds it, draws nothing in Read: no word of it, no block inside it and no part of a callout's title. Write keeps its lines and shows it as one muted mark, as an HTML comment. Each step that reads a note's words for reading (a callout's title, a session note's embeds and chunks, the plan's lines that Carry over reads) asks that one answer, found for the whole note before any split. A note link (`[[Name]]`, resolved in the link index) goes to Lookup. A relative Markdown link to a note (`[Gate](Gate.md)`, `[door](../Places/Gate%20House.md#Door)`) is a note link too: its path is read from the folder of the note it is in. A path that starts with `./` or `../` names only that place, and one that leaves the campaign's folder is a missing link; any other path that names no note there is read from the campaign's root, then as a name. A link to a block (`[[Note#^id]]`) opens the note at that block: a block id (` ^id` at the end of a paragraph or a list item, in its own plain words after its last link, code or mark) is a landing for a typed jump, as a heading is, and Read leaves the id out.
 A bold name that resolves to one entry goes to Lookup. A missing link shows its warning and goes nowhere. A
 web link opens the browser. A dice link asks for its roll (Shift for advantage, Ctrl for disadvantage).
 Reader words cannot be selected or copied yet (Known gaps). A reader link, number, tile or figure acts as a
@@ -3756,7 +3756,7 @@ gets the focus back, and that prepares Read again. A session note's target that 
 Obsidian, is a compact warning `BodyMessage` (`EmbedGone`), `The recap’s source is gone: <target> › <heading>. Link the session
 again in Write.`, and the line stays in the note. A session note at the target's whole path (as Obsidian reads
 `Archive/Same`) that has the heading keeps it a link: the index has not read that note yet, or the target names
-part of its path. A note with only the same last name in another folder does not; Splat never rewrites an embed, and the DM links again by hand. Read's words are prepared
+part of its path. Which note an embed shows, and each warning (`lookup::embed::Fault`), come from the one rule that the note readers use too. A note with only the same last name in another folder does not; Splat never rewrites an embed, and the DM links again by hand. Read's words are prepared
 when the note's words, the content, the plan or the folder change, not on a quiet frame. An older session warns once and links the session being played, which the list marks
 Playing. The action says Return to the session being played. When the two session numbers match, the warning
 names both note files. Reading old notes changes neither the destination for new events nor runs: use the newest session
@@ -3795,23 +3795,43 @@ list alone, in the list's footer), never under the list. A campaign change or an
 
 Every note editor (`NoteEditor`: the session note, World's and Lookup's notes, a DM screen tile) has one
 link picker, owned by the editor part (`moves::links`). It reads the campaign's notes from the content
-index (`LinkSource`), never every note: `find` ranks only the best rows (`ContentIndex::search_best`, 8)
-and gives the count, and a key asks for the rows in view only. The source holds the index weakly, so an
-old index is freed when the campaign is read again.
+index and its Timeline events from the Timeline's name index (`LinkSource`), never every note or event:
+`find` ranks only the best rows (`ContentIndex::search_best`, 8; `EventNames::find`) and gives the count,
+and a key asks for the rows in view only. The source holds both indexes weakly, so an old one is freed
+when the campaign or the events are read again. A draw never makes the events' index: only an open
+picker asks for it (`LinkSource::prepare`), so typing in a note with the picker closed costs no
+Timeline work.
 
 - `[[` opens it under the marks, where a link can go: not in code, inline code, HTML, a `%%` comment or
   the front matter. The words typed after them find notes, World notes, creatures, sessions, encounters
-  and book entries by name, heading or words in the note, best first. While the campaign is read, the list
+  and Library entries by name, heading or words in the note, best first; then Timeline events by name
+  (the row says `Timeline · Day N`; a Day has no block in the Timeline file, so its row says
+`Splat only`). While the campaign is read, the list
   says so. Up and Down choose, Enter writes the link in place of the marks and the words. The footer says
   how many it found when it shows only the best.
 - A row is a FILE (`NoteKey`: id and path): two copies of one note, or two notes of one name, are two rows,
   each with its path. The link is checked before the pick: it must lead back to that file by the rule
   every link host uses (`ContentIndex::note_link`, the card's `Destination`). A link the vault reads too
   is plain; one only Splat reads (a book's entry, a file no name or path can name alone) says
-  `Splat only` on its row before the pick. In a table the link's bar is `\|`.
+  `Splat only` on its row before the pick. In a table the link's bar is `\|`. An event's link is the
+  Timeline's own form, `[[Timeline#^<id>|<name>]]`, and reads back through the same rule
+  (`Destination::Timeline`). Every reader of links (the resolver, mentions, the use index, the rename
+  writers, the Timeline's own scan) reads a link's target, label and table bar by one parser
+  (`links::Inside`) and knows an event's link by one rule (`LinkText::event`), so a World note named
+  `Timeline` is never renamed through an event's link.
+- A heading's part of a link is its words with the marks a link cannot hold (`#`, `|`, `[`, `]`, `^`)
+  taken out (`link_heading_words`); the Reader's jump finds a heading by the same rule (`LinkHeading`), so
+  every heading that has a word is linked as a heading. A block id (`#^id`) is a jump target of its
+  own (`LinkHeading::Block`), never a heading of the same words.
 - `Create “words”` plans a World note of the words first (the World's create path; it never writes over a
   file), writes the link, then makes the file. When the file cannot be made, the picker says why and the
-  link is taken back.
+  link is taken back. A made note leaves a line under the editor, `Added “X” to the World and linked it.`,
+  with `Undo add “X”`. The line keeps the edit itself: the words the link replaced and the range it
+  wrote, carried through later edits. Undo is the inverse of that one edit. It acts only while that range
+  holds exactly the link and the file holds the bytes Splat wrote; else it changes nothing and says why.
+  Then it removes the file and puts the replaced words back. It never searches the note for the link.
+  Each made note has its own line until its Undo; a line whose Undo ended goes with its Dismiss or at the
+  next make.
 - `/` where a line or a word starts lists the commands: `Link a note` (the `/` becomes `[[`) and
   `Generate NPC` (a card with `Save to World`, `Roll again` and `Discard`; Enter saves it and links it).
   The letters typed after the `/` narrow the list (`/generate n` too); with only the `/`, Enter ends the
@@ -3828,6 +3848,9 @@ old index is freed when the campaign is read again.
   Ctrl+K are the composition's.
 - The written link is one step of its own: one Ctrl+Z takes it back, and leaves the marks and the
   words as typed.
+- `NoteHandle::insert_link(key)` is the one way to put a note's link in a note from elsewhere: at the
+  caret, over the words selected on one line (they are the words shown), or at the end of a note at
+  rest, by the same write as a pick.
 
 ### The session's plan
 
@@ -4302,7 +4325,8 @@ caret change, it is read again from them:
   `HeadingKey`s, made only by `HeadingKey::of`). Marks and blanks around the text do not count, inline marks are no
   words, a run of blanks (a no-break space too) is one space, and case does not count, as Obsidian resolves a
   heading link: `## What happened `, `### what happened`, `## **What happened**` and `## WHAT HAPPENED` match
-  and `## What happened later` does not. A Reader jump to a heading names it by the same rule. With no such heading, the part is the whole note. A heading is one as the Reader parses it: a block of
+  and `## What happened later` does not. A Reader jump to a heading names it by this rule, with the marks a link
+  cannot hold also taken out (`LinkHeading`). With no such heading, the part is the whole note. A heading is one as the Reader parses it: a block of
   the note itself, so a `#` line in a code block, a quote, a list item or an HTML block is not one, and a
   setext heading (`What happened` over `---`) is. Its section ends at the next such heading of its level or
   higher. One function (`sessions::section`, on `sessions::headings`) gives a section's heading and its words
@@ -4905,7 +4929,10 @@ sheet read does not come, check the connection in Settings.`), so the state has 
 The Party header states the connection and the sheet's age: `Connected · Fetched 3 h ago`, never `Cached`.
 The sheet's `D&D Beyond ↗` link follows its kind line (`Dwarf · Fighter · Level 6`), `L` after the words, so it
 stays with the sheet at any width. In the list, temporary HP keeps `S` before the HP it adds to, so the two numbers
-read apart. The sync panel's help for the maximum HP modifier sits directly under its stepper, before the death
+read apart. The compare headings `PER`, `INS` and `DC` are keyboard stops: each shows its whole name
+on hover and, the same box, while Tab has it (`kit::tooltip::on_focus`), and its name is its whole name; a member's row gives the values with the whole names
+(`Passive Perception 13 · Passive Insight 12 · Spell save DC 14`), so the keys that reach the row reach the words.
+Where the list is too narrow for the columns, a row's own line says `Perception 13 · Insight 12 · DC 14`. The sync panel's help for the maximum HP modifier sits directly under its stepper, before the death
 saves.
 
 The Party page's notices and results that come and go sit in the page's one footer, below the list and the
@@ -4935,7 +4962,15 @@ of that form or a change of its note; a Discard of another member leaves it. A n
 form, and Cancel closes it. Where less than 320 px would stay for the form beside the list (Lookup open in a
 small window), the open form, or the sheet of a member chosen in the list or the party bar, takes the list's place,
 with the quiet `Back to the party` above it, its arrow inside the pane's text edge, which waits like
-`Add a character` for unsaved values; with no pane open, the list then takes the page's width. Its row in the list has no portrait and says `Guest` for a guest. A note in
+`Add a character` for unsaved values; with no pane open, the list then takes the page's width. A member made by hand
+has Delete by its row's Delete key and its row menu (a linked member has none); it waits with `Save or discard
+this character first.` while that member's form has unsaved values. Delete removes the note only while it holds
+the bytes Splat read, and leaves `Deleted <name>.` with `Undo delete <name>` in the page's footer, one per member,
+until its Undo or a change of campaign. Undo writes the exact bytes back where no file stands; a file there stays,
+and the line says `The character <name> was not put back into Characters. Another file now stands where the
+character note was. Move the other file away first.` Its portrait, in its row and the party bar, is the
+first image its note embeds outside code (`![[ana.png]]`), found as Obsidian finds it; a missing image, two
+images with that name or a file that is not an image shows the initial. Its row says `Guest` for a guest. A note in
 `Characters` that Splat cannot read is named under the page, with its file, and stops only itself. An offline Party now line offers Connect
 to sync; first-sheet-read help keeps Settings inside its Small sentence. Spell levels have counts without an
 extra Spells heading; cantrips omit Prepared and use one-line rows. Coins sit below Equipment & coins. Party

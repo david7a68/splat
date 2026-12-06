@@ -5,8 +5,47 @@
 use super::{Entry, Reference};
 use uuid::Uuid;
 
-/// A link's words as every reader reads them: the part before `|` (the shown words), split at
-/// the first `#` into the note's name and the heading part, each trimmed.
+/// A link's inside (the words between `[[` and `]]`) as its target and its shown words: split at
+/// the first `|`. In a Markdown table the bar is written `\|` (`escaped`), so the target's last
+/// `\` is the escape, not a letter of it. The one split of every reader and writer of links.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Inside<'a> {
+    pub target: &'a str,
+    pub label: Option<&'a str>,
+    pub escaped: bool,
+}
+
+impl<'a> Inside<'a> {
+    pub fn of(inside: &'a str) -> Self {
+        match inside.split_once('|') {
+            Some((target, label)) => match target.strip_suffix('\\') {
+                Some(target) => Self {
+                    target,
+                    label: Some(label),
+                    escaped: true,
+                },
+                None => Self {
+                    target,
+                    label: Some(label),
+                    escaped: false,
+                },
+            },
+            None => Self {
+                target: inside,
+                label: None,
+                escaped: false,
+            },
+        }
+    }
+
+    /// The bar between the target and the shown words, as this link writes it.
+    pub fn bar(&self) -> &'static str {
+        if self.escaped { "\\|" } else { "|" }
+    }
+}
+
+/// A link's words as every reader reads them: the target (`Inside`), split at the first `#`
+/// into the note's name and the heading part, each trimmed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LinkText<'a> {
     pub name: &'a str,
@@ -15,7 +54,7 @@ pub struct LinkText<'a> {
 
 impl<'a> LinkText<'a> {
     pub fn of(target: &'a str) -> Self {
-        let target = target.split('|').next().unwrap_or(target);
+        let target = Inside::of(target).target;
         match target.split_once('#') {
             Some((name, heading)) => Self {
                 name: name.trim(),
@@ -25,6 +64,15 @@ impl<'a> LinkText<'a> {
                 name: target.trim(),
                 heading: None,
             },
+        }
+    }
+
+    /// The whole target (`Inside`) as one note's name, `#` and all (`Room #3`): what the
+    /// resolve step tries first (`leads_to`).
+    pub fn whole(target: &'a str) -> Self {
+        Self {
+            name: Inside::of(target).target.trim(),
+            heading: None,
         }
     }
 
@@ -38,6 +86,16 @@ impl<'a> LinkText<'a> {
             Uuid::parse_str(self.name)
                 .map_or_else(|_| Reference::Key(self.name.into()), Reference::Id),
         )
+    }
+
+    /// The Timeline event this link names (`[[Timeline#^<id>|…]]`, the form `timeline::reference`
+    /// writes), else `None`. Such a link names no note, even when a note is named `Timeline`: the
+    /// resolver opens the event, and the use index and the rename writers leave it alone.
+    pub fn event(&self) -> Option<&'a str> {
+        if !self.name.eq_ignore_ascii_case("timeline") {
+            return None;
+        }
+        self.heading?.strip_prefix('^').filter(|id| !id.is_empty())
     }
 
     /// The name, file name or path the link compares with [`names_of`]: folded ([`fold`]),
@@ -208,10 +266,7 @@ pub enum Leads<At> {
 pub fn leads_to<'a, I: LinkIndex>(index: &I, target: &'a str) -> (Leads<I::At>, LinkText<'a>) {
     let link = LinkText::of(target);
     if link.heading.is_some() {
-        let whole = LinkText {
-            name: target.split('|').next().unwrap_or(target).trim(),
-            heading: None,
-        };
+        let whole = LinkText::whole(target);
         if whole
             .lower()
             .is_some_and(|lower| !index.named(&lower).is_empty())

@@ -122,6 +122,8 @@ pub(crate) fn accepts_link(
             managed,
             source: Source::Written,
             sections: None,
+            folds: &crate::gui::kit::markdown::parse::as_written,
+            embeds: None,
         },
     );
     let label = &proposal.label;
@@ -253,6 +255,8 @@ pub(crate) fn accepts_by(
                 managed,
                 source: Source::Written,
                 sections: None,
+                folds: &crate::gui::kit::markdown::parse::as_written,
+                embeds: None,
             },
         )
     };
@@ -861,6 +865,7 @@ fn stream(
             Block::Hidden { comment: true } => Other::Drawn("comment".into()),
             Block::Managed(name) => Other::Drawn(format!("managed {name}")),
             Block::Heading(words) => Other::Drawn(format!("heading {words}")),
+            Block::Anchor(id) => Other::Drawn(format!("block ^{id}")),
             Block::Section { title, .. } => Other::Drawn(format!("section {title}")),
             Block::Figures(figures, caption) => Other::Drawn(format!(
                 "figures {:?} {caption}",
@@ -874,6 +879,7 @@ fn stream(
                 table.rows, table.columns, table.compact, table.rolls
             )),
             Block::Fields(rows) => Other::Drawn(format!("fields {rows:?}")),
+            Block::Embed(embed) => Other::Drawn(format!("embed {:?}", embed.shown)),
         };
         tokens.push((Token::Other(other), start));
     }
