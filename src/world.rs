@@ -1849,6 +1849,8 @@ pub(crate) enum ChangeKind {
     Edit,
     /// One line that `Add to Log` added, in the DM's words.
     Log,
+    /// The marker `Add to roll tables` wrote above a table.
+    RollTable,
 }
 
 impl ChangeKind {
@@ -1877,6 +1879,7 @@ impl ChangeKind {
             Self::Identity(_) => UndoStep::of(Verb::Separate, file),
             Self::Edit => UndoStep::of(Verb::Change, note),
             Self::Log => UndoStep::of(Verb::Add, "Log line"),
+            Self::RollTable => UndoStep::of(Verb::Add, "roll table"),
         }
     }
 }
@@ -2997,6 +3000,8 @@ enum Slot {
     /// A recovery of a world entry's text (`recovery`): one per kind, campaign and note, so
     /// each note keeps its own Undo.
     Recovery(Recovery, Uuid, Uuid),
+    /// A change with its own Undo per campaign and note (`ReaderResult::NoteChange`).
+    NoteChange(Uuid, Uuid),
 }
 
 /// What a recovery of a world entry's text did (`Slot::Recovery`).
@@ -3040,6 +3045,9 @@ enum ReaderResult {
     TextDiscarded(texts::Discarded),
     /// `Overwrite with my draft` of a world entry's text (its campaign and note), with its Undo.
     TextOverwritten(Uuid, Uuid, Change),
+    /// A change of one note (its campaign and note) whose Undo is that note's own: a change of
+    /// another note, or another note opening, leaves it (`Add to roll tables`).
+    NoteChange(Uuid, Uuid, Change),
 }
 
 impl design::results::Kept for ReaderResult {
@@ -3064,6 +3072,7 @@ impl design::results::Kept for ReaderResult {
                 recovery(Recovery::Discard, discarded.campaign(), discarded.id())
             }
             Self::TextOverwritten(campaign, id, _) => recovery(Recovery::Overwrite, *campaign, *id),
+            Self::NoteChange(campaign, id, _) => Slot::NoteChange(*campaign, *id),
         }
     }
 }
@@ -3588,6 +3597,59 @@ impl Reader {
         go
     }
 
+    /// `Add to roll tables`: the marker the table reads as, written on the line above it, so
+    /// loot, journeys and the generator can roll it by its key. The key is made unique among
+    /// the campaign's tables. It reads the file now and writes only when the file still holds
+    /// what it read (`roll_table::mark_table` finds the table there by its first column).
+    fn table_marked(
+        &mut self,
+        campaign: &Campaign,
+        item: &Item,
+        index: &ContentIndex,
+        table: crate::roll_table::MarkTable,
+    ) -> Option<Go> {
+        let mut choice = table;
+        let sources = index.loot_sources();
+        let taken = |key: &str| sources.tables.iter().any(|table| table.key == key);
+        if taken(&choice.marker.key) {
+            let stem = std::mem::take(&mut choice.marker.key);
+            choice.marker.key = (2..)
+                .map(|n| format!("{stem}_{n}"))
+                .find(|key| !taken(key))
+                .unwrap_or(stem);
+        }
+        let result = (|| {
+            let written = self.held.texts.write(
+                campaign,
+                &item.entry.path,
+                Some(item.entry.id),
+                |before| {
+                    // The choice's bytes are in the words the text editor showed: the file
+                    // without its head.
+                    let (head, words) = texts::split_world(before, &item.entry.name)
+                        .ok_or_else(|| crate::roll_table::MARK_STALE.to_owned())?;
+                    Ok(format!(
+                        "{head}{}",
+                        crate::roll_table::mark_table(words, &choice)?
+                    ))
+                },
+            )?;
+            written.change(
+                campaign.id,
+                &item.entry.path,
+                format!("Added a roll table with the key {}.", choice.marker.key),
+                ChangeKind::RollTable,
+            )
+        })();
+        // Its Undo is this note's own (`NoteChange`): a change of another note leaves it.
+        let change = result.map_err(|error| self.error = Some(error)).ok()?;
+        self.error = None;
+        self.held
+            .results
+            .record(ReaderResult::NoteChange(campaign.id, item.entry.id, change));
+        Some(Go::Reload(item.entry.id))
+    }
+
     /// A change to one World note, written or not: its result and Undo, or its error, in the
     /// reader's one place for each.
     fn written(&mut self, result: Result<Change, String>, id: Uuid) -> Option<Go> {
@@ -3742,7 +3804,8 @@ impl Reader {
                 // Drawn below, one per note.
                 ReaderResult::TextDiscarded(_)
                 | ReaderResult::TextReloaded(..)
-                | ReaderResult::TextOverwritten(..) => false,
+                | ReaderResult::TextOverwritten(..)
+                | ReaderResult::NoteChange(..) => false,
                 // Its own entry's open form, while the draft still holds what Undo restores.
                 ReaderResult::Reloaded(at) => {
                     *at == id
@@ -3789,7 +3852,8 @@ impl Reader {
                     ),
                     ReaderResult::TextDiscarded(_)
                     | ReaderResult::TextReloaded(..)
-                    | ReaderResult::TextOverwritten(..) => unreachable!("drawn below, per note"),
+                    | ReaderResult::TextOverwritten(..)
+                    | ReaderResult::NoteChange(..) => unreachable!("drawn below, per note"),
                 }
             }));
         }
@@ -3801,7 +3865,8 @@ impl Reader {
                 ReaderResult::TextReloaded(owner, at) => {
                     *owner == campaign.id && *at == id && self.held.texts.reloaded(*owner, *at)
                 }
-                ReaderResult::TextOverwritten(owner, at, _) => *owner == campaign.id && *at == id,
+                ReaderResult::TextOverwritten(owner, at, _)
+                | ReaderResult::NoteChange(owner, at, _) => *owner == campaign.id && *at == id,
                 _ => false,
             };
             if !shows {
@@ -3817,10 +3882,11 @@ impl Reader {
                     )),
                     UndoStep::of(Verb::Reload, &item.entry.name).pressed_as(FooterAct::Undo),
                 ),
-                ReaderResult::TextOverwritten(_, _, change) => Said::new(said(&change.word))
+                ReaderResult::TextOverwritten(_, _, change)
+                | ReaderResult::NoteChange(_, _, change) => Said::new(said(&change.word))
                     .undo(change.undo_step(&item.entry.name).pressed_as(FooterAct::Undo))
                     .into(),
-                _ => unreachable!("a text recovery"),
+                _ => unreachable!("a text recovery or a change of one note"),
             }));
         }
         // The form closed because the note already held every change. Nothing to undo.
@@ -3860,7 +3926,8 @@ impl Reader {
             ReaderResult::Discarded(..)
             | ReaderResult::Reloaded(_)
             | ReaderResult::TextReloaded(..) => Ok(()),
-            ReaderResult::TextOverwritten(_, _, change) => change.undo(&texts, campaign),
+            ReaderResult::TextOverwritten(_, _, change)
+            | ReaderResult::NoteChange(_, _, change) => change.undo(&texts, campaign),
             // Consumed only when it can be made: the words never drop.
             ReaderResult::TextDiscarded(discarded) => texts.can_restore(discarded),
         }) {

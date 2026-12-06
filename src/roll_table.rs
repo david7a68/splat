@@ -11,6 +11,8 @@ struct RollState {
     key: String,
     result: Option<String>,
     value: Option<i64>,
+    /// The row the result matched, as the table is written (0 is the header).
+    row: Option<usize>,
 }
 
 /// The words a reader shows.
@@ -90,7 +92,12 @@ const REQUEST: Slot<TableRoll> = Slot::new("roll_table_request");
 
 /// The table that asked for the pending roll, and its marker key, so its result goes back to
 /// that reader only.
-const REQUESTER: Slot<(TableKey, String)> = Slot::new("roll_table_requester");
+/// The table that asked for the roll, its key, and its rows' results with their rows as written
+/// (`Rolls::rows`), which find the row the result matched.
+const REQUESTER: Slot<Requester> = Slot::new("roll_table_requester");
+
+/// The table that asked for a roll, its key, and each row's results with its row as written.
+type Requester = (TableKey, String, Vec<(i64, i64, usize)>);
 
 pub fn take_roll(ctx: &StateContext) -> Option<TableRoll> {
     ctx.take(REQUEST)
@@ -98,7 +105,7 @@ pub fn take_roll(ctx: &StateContext) -> Option<TableRoll> {
 
 /// Show a roll's result under its table, in the reader that asked for it.
 pub fn settle_roll(ctx: &StateContext, result: String) {
-    let Some((table, key)) = ctx.take(REQUESTER) else {
+    let Some((table, key, ranges)) = ctx.take(REQUESTER) else {
         return;
     };
     let mut state = state_or_new(ctx, table, &key);
@@ -106,6 +113,12 @@ pub fn settle_roll(ctx: &StateContext, result: String) {
         .split_whitespace()
         .nth(1)
         .and_then(|word| word.parse().ok());
+    state.row = state.value.and_then(|value| {
+        ranges
+            .iter()
+            .find(|(min, max, _)| (*min..=*max).contains(&value))
+            .map(|(_, _, row)| *row)
+    });
     state.result = Some(result);
     ctx.set(roll_state(table), state);
 }
@@ -128,11 +141,11 @@ pub fn carry_in(ctx: &StateContext, moves: impl IntoIterator<Item = (TableKey, O
             ctx.put(roll_state(to), state);
             ctx.put(typed_slot(to), typed);
         }
-        if let Some((asked, key)) = &requester
+        if let Some((asked, key, ranges)) = &requester
             && *asked == from
         {
             match to {
-                Some(to) => ctx.set(REQUESTER, (to, key.clone())),
+                Some(to) => ctx.set(REQUESTER, (to, key.clone(), ranges.clone())),
                 None => {
                     ctx.take(REQUESTER);
                     ctx.take(REQUEST);
@@ -142,21 +155,10 @@ pub fn carry_in(ctx: &StateContext, moves: impl IntoIterator<Item = (TableKey, O
     }
 }
 
-/// The rolled row of a table in one reader (its header is row 0), for any view: the state is
-/// kept in `ctx` under the reader's key.
-pub fn matched_in(
-    ctx: &StateContext,
-    reader: TableKey,
-    marker: &Result<Marker, String>,
-    table: &[Vec<String>],
-) -> Option<usize> {
-    let Marker { key, dice, .. } = marker.as_ref().ok()?;
-    let value = state_of(ctx, reader, key)?.value?;
-    table_rows(dice, table)
-        .ok()?
-        .iter()
-        .position(|row| (row.min..=row.max).contains(&value))
-        .map(|row| row + 1)
+/// The row of the table, as written, that its last result in one reader matched (0 is the
+/// header): kept with the result (`settle_roll`), so no draw works it out again.
+pub fn matched_in(ctx: &StateContext, reader: TableKey, key: &str) -> Option<usize> {
+    state_of(ctx, reader, key)?.row
 }
 
 /// The last result line of a table in one reader.
@@ -164,27 +166,28 @@ pub fn result_in(ctx: &StateContext, reader: TableKey, key: &str) -> Option<Stri
     state_of(ctx, reader, key)?.result
 }
 
-/// Ask for a roll of a marked table in one reader: `typed` is a roll the DM
-/// typed, `None` to roll the dice. Its result comes back to this reader (`settle_roll`). The
-/// error is the warning a bad table shows under itself.
+/// Ask for a roll of a marked table in one reader: `typed` is a roll the DM typed, `None` to
+/// roll the dice. Its result comes back to this reader (`settle_roll`). `rows` are the table's
+/// checked rows with their rows as written (`table_rows_at`), made once when it was read.
 pub fn ask_in(
     ctx: &StateContext,
     reader: TableKey,
-    marker: &Result<Marker, String>,
-    table: &[Vec<String>],
+    marker: &Marker,
+    rows: &[(usize, RollRow)],
     typed: Option<i64>,
-) -> Result<(), String> {
-    let marker = marker.as_ref().map_err(String::clone)?;
-    let rows = table_rows(&marker.dice, table)?;
+) {
     let roll = TableRoll {
         key: marker.key.clone(),
         dice: marker.dice.clone(),
         typed,
-        rows,
+        rows: rows.iter().map(|(_, row)| row.clone()).collect(),
     };
+    let ranges = rows
+        .iter()
+        .map(|(at, row)| (row.min, row.max, *at))
+        .collect();
     ctx.set(REQUEST, roll);
-    ctx.set(REQUESTER, (reader, marker.key.clone()));
-    Ok(())
+    ctx.set(REQUESTER, (reader, marker.key.clone(), ranges));
 }
 
 /// A typed roll that is not a whole number, in one reader: its result line says so.
@@ -196,6 +199,124 @@ pub fn typed_not_a_number_in(ctx: &StateContext, reader: TableKey, key: &str) {
 
 /// The result line of a typed roll that is not a whole number.
 const TYPED_NOT_A_NUMBER: &str = "Type a whole number.";
+
+/// A press under a table that its reader's host acts on (`Markdown::on_table`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum TableAct {
+    /// `Add to roll tables` under a table that rolls with no marker: write its marker.
+    Mark(MarkTable),
+    /// `Add to Log` beside a roll's result: these words, for the note's Log.
+    Log(String),
+}
+
+/// A table to mark, as the reader drew it: its bytes in the words drawn, the revision of those
+/// words (`words_revision`), and the marker it reads as (`implied_marker`). The write takes the
+/// table at those bytes only while the note still holds the same words (`mark_table`), so a
+/// choice made on other words is refused, never moved to another table.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MarkTable {
+    pub range: std::ops::Range<usize>,
+    pub revision: u64,
+    pub marker: Marker,
+}
+
+/// The revision of a note's words, which a choice made on them carries.
+pub fn words_revision(words: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    words.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// A table in a note's words (`note_tables`): its bytes, and whether a roll marker stands right
+/// above it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NoteTable {
+    pub range: std::ops::Range<usize>,
+    pub marked: bool,
+}
+
+/// The tables of a note's words, in order, as its reader draws them: a table in an Obsidian
+/// comment (`%% … %%`, as `note_editor::comments` finds it) is none, and code holds none.
+pub fn note_tables(words: &str) -> Vec<NoteTable> {
+    use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+    let hidden = crate::note_editor::comments::comments(words);
+    let mut tables = Vec::new();
+    let mut marked = false;
+    let mut start = None;
+    for (event, range) in Parser::new_ext(words, Options::ENABLE_TABLES).into_offset_iter() {
+        match event {
+            Event::Html(ref text) if start.is_none() => marked = rolls_marker(text).is_some(),
+            Event::Start(Tag::Table(_)) => start = Some(range.start),
+            Event::End(TagEnd::Table) => {
+                if let Some(start) = start.take()
+                    && !hidden.iter().any(|comment| comment.contains(&start))
+                {
+                    tables.push(NoteTable {
+                        range: start..range.end,
+                        marked,
+                    });
+                }
+                marked = false;
+            }
+            Event::Start(_) if start.is_none() => marked = false,
+            _ => {}
+        }
+    }
+    tables
+}
+
+/// The choice to mark the table that starts at byte `start` of `words`. A start that no table
+/// of the words has gives a choice that no write takes.
+pub fn mark_choice(words: &str, start: usize, marker: Marker) -> MarkTable {
+    let range = note_tables(words)
+        .into_iter()
+        .find(|table| table.range.start == start)
+        .map_or(start..start, |table| table.range);
+    MarkTable {
+        range,
+        revision: words_revision(words),
+        marker,
+    }
+}
+
+/// What a refused mark says when the note's words changed after the table was drawn.
+pub const MARK_STALE: &str = "The note changed after its table was drawn. Nothing was written. Press Add to roll tables again.";
+
+/// `words` with the choice's marker on the line above its table. The one writer of a marker.
+/// It refuses when the words are not the ones the choice was made on, when no unmarked table
+/// stands at its bytes, and when the table does not start its own line (in a quote or a list),
+/// where a marker line would change what is around it.
+pub fn mark_table(words: &str, choice: &MarkTable) -> Result<String, String> {
+    if words_revision(words) != choice.revision {
+        return Err(MARK_STALE.to_owned());
+    }
+    if !note_tables(words)
+        .iter()
+        .any(|table| table.range == choice.range && !table.marked)
+    {
+        return Err("The table is not in the note as Splat read it. Nothing was written.".into());
+    }
+    let start = choice.range.start;
+    let line_start = words[..start].rfind('\n').map_or(0, |at| at + 1);
+    if line_start != start {
+        return Err(format!(
+            "Splat cannot mark a table inside a quote or a list. Put {} on the line above it.",
+            marker_line(&choice.marker)
+        ));
+    }
+    let gap = if start == 0 || words[..start].ends_with("\n\n") {
+        ""
+    } else {
+        "\n"
+    };
+    Ok(format!(
+        "{}{gap}{}\n\n{}",
+        &words[..start],
+        marker_line(&choice.marker),
+        &words[start..]
+    ))
+}
 
 /// With no run open, a result only shows. It uses dice of its own.
 pub fn roll_alone(roll: &TableRoll) -> Result<String, String> {
@@ -220,8 +341,40 @@ mod tests {
         assert!(table_rows("1d6", &gap).unwrap_err().contains("gap"));
         let short = [head.clone(), row("1-5", "a")];
         assert!(table_rows("1d6", &short).unwrap_err().contains("up to 6"));
-        let words = [head, row("2 to 5", "a")];
+        let words = [head.clone(), row("2 to 5", "a")];
         assert!(table_rows("1d6", &words).unwrap_err().contains("2 to 5"));
+        // With no marker, a table rolls when it reads safely as a die table: its header names
+        // the dice, or its first column covers 1 to a die's size. Anything else is plain.
+        let implied = |rows: &[Vec<String>]| implied_marker(rows).map(|m| (m.key, m.dice));
+        assert_eq!(
+            implied(&good),
+            Some(("result".to_owned(), "1d6".to_owned())),
+            "a d6 header"
+        );
+        let roll = |rows: &[(&str, &str)]| {
+            std::iter::once(row("Roll", "Gift on the road"))
+                .chain(rows.iter().map(|(a, b)| row(a, b)))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            implied(&roll(&[("1–2", "a"), ("3", "b"), ("4–6", "c")])),
+            Some(("gift_on_the_road".to_owned(), "1d6".to_owned())),
+            "ranges that cover 1 to 6"
+        );
+        let two = [row("2d4", "Sum"), row("2-5", "a"), row("6-8", "b")];
+        assert_eq!(implied(&two).map(|(_, dice)| dice).as_deref(), Some("2d4"));
+        for (plain, why) in [
+            (roll(&[("1-2", "a"), ("4-6", "b")]), "a gap"),
+            (roll(&[("1-3", "a"), ("4-7", "b")]), "7 is no die"),
+            (roll(&[("1-6", "a")]), "one row"),
+            (roll(&[("1", "a"), ("Two", "b")]), "words"),
+            (
+                vec![head.clone(), row("1-3", "a"), row("4-5", "b")],
+                "short of the header's d6",
+            ),
+        ] {
+            assert_eq!(implied(&plain), None, "{why} is a plain table");
+        }
     }
 
     #[test]
@@ -253,7 +406,9 @@ mod tests {
             reader.table(40, 1),
         );
         // A roll asked for, then the words move the table: the result lands at its new place.
-        ask_in(&ctx, at, &marker, &table, Some(2)).unwrap();
+        let rows = table_rows_at("1d2", &table).unwrap();
+        let marker = marker.unwrap();
+        ask_in(&ctx, at, &marker, &rows, Some(2));
         carry_in(&ctx, [(at, Some(moved))]);
         let roll = take_roll(&ctx).expect("the pending roll stays");
         settle_roll(&ctx, roll_alone(&roll).unwrap());
@@ -285,7 +440,7 @@ mod tests {
             "a replaced table finds none of the old one's state"
         );
         // A rewritten table: its result and its pending roll go.
-        ask_in(&ctx, other, &marker, &table, Some(1)).unwrap();
+        ask_in(&ctx, other, &marker, &rows, Some(1));
         carry_in(&ctx, [(other, None)]);
         assert_eq!(result_in(&ctx, other, "toll"), None);
         assert!(
@@ -359,6 +514,54 @@ mod tests {
         );
         let plain = &tables_in([("World/Other.md", note)])[0];
         assert_eq!((plain.heading.as_deref(), plain.name()), (None, "Other"));
+        // The one writer of a marker takes the table at the bytes the reader chose, on the
+        // words it chose them on: of two equal tables, the one pressed.
+        let same = "| d2 | A |\n|---|---|\n| 1 | a |\n| 2 | b |";
+        let two = format!("Intro.\n{same}\n\n{same}\n");
+        let marker = Marker {
+            key: "bees".into(),
+            dice: "1d2".into(),
+            per: Per::Day,
+        };
+        let second = mark_choice(&two, two.rfind(same).unwrap(), marker.clone());
+        let marked = mark_table(&two, &second).unwrap();
+        assert_eq!(
+            marked,
+            format!("Intro.\n{same}\n\n<!-- splat:rolls key=bees dice=1d2 -->\n\n{same}\n")
+        );
+        assert_eq!(marked_tables(&marked).len(), 1);
+        // The first table follows a line of words: a blank line keeps the words a paragraph.
+        let first = mark_choice(&two, two.find(same).unwrap(), marker.clone());
+        assert!(
+            mark_table(&two, &first)
+                .unwrap()
+                .starts_with("Intro.\n\n<!-- splat:rolls")
+        );
+        // A choice made on other words is refused, not moved: the marked note, or a note whose
+        // hidden copy of the table (in a comment) came before the drawn one.
+        assert_eq!(mark_table(&marked, &second).unwrap_err(), MARK_STALE);
+        let hidden = format!("%%\n{same}\n%%\n\n{two}");
+        assert_eq!(mark_table(&hidden, &first).unwrap_err(), MARK_STALE);
+        // A table no reader draws is no table to choose: copies in a comment and in code.
+        let body = format!("%%\n{same}\n%%\n\n```\n{same}\n```\n\n## Gifts\n\n{same}\n");
+        assert_eq!(
+            note_tables(&body).len(),
+            1,
+            "the hidden copies are no tables"
+        );
+        let in_comment = mark_choice(&body, body.find(same).unwrap(), marker.clone());
+        assert!(mark_table(&body, &in_comment).is_err());
+        let drawn = mark_choice(&body, body.rfind(same).unwrap(), marker.clone());
+        assert!(mark_table(&body, &drawn).unwrap().contains(&format!(
+            "## Gifts\n\n<!-- splat:rolls key=bees dice=1d2 -->\n\n{same}"
+        )));
+        let quoted = "> | d2 | A |\n> |---|---|\n> | 1 | a |\n> | 2 | b |\n";
+        let choice = mark_choice(quoted, 2, marker.clone());
+        assert!(
+            mark_table(quoted, &choice)
+                .unwrap_err()
+                .contains("inside a quote")
+        );
     }
 
     /// Two notes with one table (two notes from one template) in one reader keep their own
@@ -375,12 +578,14 @@ mod tests {
         let reader = Key::new("reader");
         let first = Reader::new(reader, Document::Note(uuid::Uuid::from_u128(1))).table(0, 1);
         let second = Reader::new(reader, Document::Note(uuid::Uuid::from_u128(2))).table(0, 1);
-        ask_in(&ctx, first, &marker, &table, Some(2)).unwrap();
+        let marker = marker.unwrap();
+        let rows = table_rows_at(&marker.dice, &table).unwrap();
+        ask_in(&ctx, first, &marker, &rows, Some(2));
         take_roll(&ctx).expect("the roll");
         settle_roll(&ctx, "1d2 2 A net".to_owned());
         assert_eq!(
             (
-                matched_in(&ctx, first, &marker, &table),
+                matched_in(&ctx, first, "gifts"),
                 result_in(&ctx, first, "gifts")
             ),
             (Some(2), Some("1d2 2 A net".to_owned())),
@@ -388,11 +593,23 @@ mod tests {
         );
         assert_eq!(
             (
-                matched_in(&ctx, second, &marker, &table),
+                matched_in(&ctx, second, "gifts"),
                 result_in(&ctx, second, "gifts")
             ),
             (None, None),
             "the other note's table has no result"
+        );
+        // A table written with its later results first: the result's row is the row as
+        // written, not its place by result.
+        let swapped = vec![table[0].clone(), table[2].clone(), table[1].clone()];
+        let rows = table_rows_at(&marker.dice, &swapped).unwrap();
+        ask_in(&ctx, second, &marker, &rows, Some(2));
+        take_roll(&ctx).expect("the roll");
+        settle_roll(&ctx, "1d2 2 A net".to_owned());
+        assert_eq!(
+            matched_in(&ctx, second, "gifts"),
+            Some(1),
+            "the matched row is the one written for 2"
         );
     }
 

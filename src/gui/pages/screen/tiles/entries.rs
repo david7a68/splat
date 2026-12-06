@@ -373,13 +373,12 @@ fn results(
                 .map(|why| super::super::settings::refusal(why, "tab")),
         );
     if rows.is_empty() {
-        return layer
-            .child(kit::text(
-                Type::Body,
-                c.muted,
-                "Nothing found. Check the spelling, or try fewer words.",
-            ))
-            .into_any_element();
+        return kit::surface::raised(layer.child(kit::text(
+            Type::Body,
+            c.muted,
+            "Nothing found. Check the spelling, or try fewer words.",
+        )))
+        .into_any_element();
     }
     // What a press on each row does: pin it, show its tab, or nothing (the reason at its end).
     let states: Vec<Row> = rows
@@ -440,9 +439,8 @@ fn results(
         },
         cx,
     );
-    layer
-        .child(div().h(height * count as f32).child(list))
-        .into_any_element()
+    // Its rows lie on the raised surface (`kit::surface`).
+    kit::surface::raised(layer.child(div().h(height * count as f32).child(list))).into_any_element()
 }
 
 /// A result row's state: what a press on it does.
@@ -718,6 +716,8 @@ fn reader(
             crate::gui::pages::world::reader::Links {
                 on_note: follow,
                 on_named: Some(bold),
+                // A tile keeps the note's words as they are: no table control writes or logs.
+                on_table: None,
                 // A tile does not navigate by heading: no jump lands in it.
                 landing: None,
                 find: None,

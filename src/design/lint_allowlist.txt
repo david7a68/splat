@@ -88,18 +88,26 @@ src/gui/pages/library/list.rs page-focus 2
 # Lookup: its frame in the side panel or its tile, so a press in Lookup gives it its keys.
 src/gui/pages/lookup/mod.rs page-focus 2
 # Party bar: the `N more` count, a Tab stop that shows the hidden members.
-src/gui/pages/party/bar.rs page-focus 3
+src/gui/pages/party/bar.rs page-focus 2
 # Reader: each control in an entry (a link, a dice number) is a Tab stop with its own handle.
-src/gui/pages/reader/entry/mod.rs page-focus 3
+src/gui/pages/reader/entry/mod.rs page-focus 2
+# Reader: the armed action's buttons under a tile row (Roll, Stop), made by the tile row
+# with no `Out`; Tab reaches them, and they stand right under the tile that armed them.
+src/gui/pages/reader/entry/tiles.rs reader-button 2
+# Run: a participant's plain name, staged (`plain-name`): the accessible names of a row's
+# controls (`Heal Guard 2`, `Initiative for Guard 2`), which tests find the row's controls by,
+# the roster plan's hash, and Setup's rows. What the DM reads shows the tag (`shown_name`).
+src/gui/pages/run/panel.rs plain-name 8
+src/gui/pages/run/roster.rs plain-name 12
+src/gui/pages/run/setup.rs plain-name 5
 # Run: Begin combat's button (Enter after the last initiative goes there) and the first
 # Conditions toggle (C moves the keyboard there).
 src/gui/pages/run/mod.rs page-focus 2
 # DM screen: the band's grid dots (Tab stops), each tile's box and its rows' parts (the tile
 # contract's focus rule), and the shared strip's unselected tabs (Tab stops).
-src/gui/pages/screen/band.rs page-focus 3
+src/gui/pages/screen/band.rs page-focus 2
 src/gui/pages/screen/mod.rs page-focus 1
 src/gui/pages/screen/tile.rs page-focus 10
-src/gui/pages/screen/tabs.rs page-focus 2
 # Session page: the plan column beside the note (the Notes panel is
 # never beside the Session page, which has the note itself).
 src/gui/pages/sessions/note.rs page-focus 1

@@ -243,6 +243,16 @@ impl NoteEditor {
         self
     }
 
+    /// A press under a roll table in the drawn words (`Markdown::on_table`): with one, a table
+    /// that rolls with no marker offers `Add to roll tables`, and a result offers `Add to Log`.
+    pub fn on_table(
+        mut self,
+        handler: impl Fn(crate::roll_table::TableAct, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.links.on_table = Some(Rc::new(handler));
+        self
+    }
+
     /// The DM's edit goes to the draft here, in bytes of the whole note, with the revision the
     /// editor's words are a copy of; the draft answers in the same call. The handler must not
     /// call the editor's handle (the editor is in the middle of its own update).
@@ -733,6 +743,7 @@ fn document(
     if let Some(on_note) = links.on_note.clone() {
         reader = reader.on_note(move |note, window, cx| on_note(note, window, cx));
     }
+    let reader = reader.on_table_rc(links.on_table.clone());
     // During a hold, the selection's part outside the open block, on the drawn rows (the text
     // area shows the part in it). Tests may show another range there (`SHOWN_SELECTION`).
     #[cfg(test)]

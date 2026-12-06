@@ -323,6 +323,59 @@ impl crate::design::results::Kept for NewestAct {
     }
 }
 
+/// The line a typed value set: its campaign, session, tracker and line. Each line keeps its own
+/// typed value's Undo, so an act on another line leaves it (`Trackers::set_results`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SetLine {
+    root: PathBuf,
+    session: Option<Uuid>,
+    tracker: String,
+    instance: Option<String>,
+}
+
+impl crate::design::results::Owner for SetLine {
+    type Scope = std::path::Path;
+    fn scope(&self) -> &std::path::Path {
+        &self.root
+    }
+}
+
+/// A typed value's result: its line, and the entries its Undo takes out (the `set` and what it
+/// raised). It ends at its Undo, at the next entry on its line, and when the ledger no longer
+/// holds its entries (`set_holds`).
+pub(crate) struct SetKept(SetLine, Vec<Entry>);
+
+impl crate::design::results::Kept for SetKept {
+    type Owner = SetLine;
+    const ENDS: crate::design::results::Ends = crate::design::results::Ends {
+        // A later entry on its line, or its entries gone (`Trackers::end_moved_sets`).
+        owner_changed: crate::design::results::OwnerChanged::Ends,
+        // A read of the ledger checks it again (`end_moved_sets`).
+        disk_changed: crate::design::results::DiskChanged::Stays,
+        press: crate::design::results::Press::Undo,
+    };
+    fn owner(&self) -> SetLine {
+        self.0.clone()
+    }
+}
+
+/// Does the ledger still hold a typed value's entries as written, with no later entry on its
+/// line? Then its Undo takes back only that value.
+fn set_holds(ledger: &Ledger, line: &SetLine, entries: &[Entry]) -> bool {
+    let Some(at) = entries
+        .first()
+        .and_then(|first| ledger.changes.iter().position(|entry| entry.id == first.id))
+    else {
+        return false;
+    };
+    entries.iter().all(|entry| ledger.changes.contains(entry))
+        && !ledger.changes[at..].iter().any(|entry| {
+            entry.tracker.as_deref() == Some(line.tracker.as_str())
+                && entry.instance == line.instance
+                && !entries.iter().any(|kept| kept.id == entry.id)
+        })
+}
+
 /// A fault of the trackers' files or of a write, by kind. The kind decides its severity in one
 /// `match` (`Fault::severity`), and its words in one place, so every view that draws it (the
 /// Trackers view, a house rule note's reader, the footer) gives it one tone and one wording.
@@ -549,6 +602,8 @@ pub struct Trackers {
     /// The newest act as a kept result, for the footer's order: recorded when `newest` changes,
     /// so the store issues its order then and never at a draw.
     pub(crate) results: crate::design::Results<Played, NewestAct>,
+    /// Each line's typed value, with its own Undo (`SetKept`).
+    pub(crate) set_results: crate::design::Results<SetLine, SetKept>,
     last_check: Option<Instant>,
     /// Why the last act wrote nothing, with the view that asked for that act: only that view
     /// shows it (`view::reason`). The next act replaces it, a change of `Trackers.md` read from
@@ -572,6 +627,9 @@ pub struct Trackers {
     pub(crate) revision: crate::design::memo::Revised<u64>,
     /// `Campaign → Rules and runs` in the empty state: the shell shows that page.
     pub wants_rules: bool,
+    /// `Make a house rule note`, from the empty state or from Rules and runs: the shell makes
+    /// it, puts it in play and opens it.
+    pub wants_house_rule_note: bool,
     /// Each tracker's history, by key: worked out when the ledger or the definitions change.
     history: HashMap<String, Vec<history::Row>>,
     /// The problems list, each with the house rule note it belongs to: worked out with the
@@ -744,6 +802,7 @@ impl Trackers {
                 result_words(&self.rules, &self.ledger, &self.state, &self.newest),
             )
         });
+        self.end_moved_sets();
         let Some(owner) = self.played_owner() else {
             return;
         };
@@ -762,6 +821,63 @@ impl Trackers {
             .is_none_or(|shown| shown.value().1 != act)
         {
             self.results.record(NewestAct(owner, act));
+        }
+    }
+
+    /// A typed value's result ends when the ledger as read no longer holds it as written, or
+    /// holds a later entry on its line. Before the first read nothing ends.
+    fn end_moved_sets(&mut self) {
+        let (Some(campaign), Some(_)) = (&self.campaign, &self.baseline) else {
+            return;
+        };
+        let ended: Vec<SetLine> = self
+            .set_results
+            .newest_first(campaign.path.as_path())
+            .filter(|shown| !set_holds(&self.ledger, &shown.value().0, &shown.value().1))
+            .map(|shown| shown.value().0.clone())
+            .collect();
+        for line in ended {
+            self.set_results.owner_changed(&line);
+        }
+    }
+
+    /// The typed value just written on `tracker`'s `instance`: the newest act, kept as that
+    /// line's own result.
+    fn record_set(&mut self, tracker: &str, instance: Option<&str>) {
+        let Some(campaign) = &self.campaign else {
+            return;
+        };
+        let line = SetLine {
+            root: campaign.path.clone(),
+            session: self.played,
+            tracker: tracker.to_owned(),
+            instance: instance.map(str::to_owned),
+        };
+        self.set_results.record(SetKept(line, self.newest.clone()));
+    }
+
+    /// `Undo` of a line's typed value: only while the ledger holds that value as written and
+    /// nothing later on its line; else it writes nothing and says why.
+    pub(crate) fn undo_set(&mut self, line: &SetLine, from: &view::Asker) {
+        let Some(shown) = self.set_results.get(line) else {
+            return;
+        };
+        let (line, expected) = (shown.value().0.clone(), shown.value().1.clone());
+        let today = self.today.clone();
+        let failed = crate::design::results::FailedAct::NotUndone {
+            act: named(&label(&self.rules, &self.ledger, &expected)),
+        };
+        if let Err(Some(reason)) = self.commit(failed, |rules, ledger| {
+            if !set_holds(ledger, &line, &expected) {
+                return Err(Refused::LedgerChanged);
+            }
+            let op = Op::Remove(expected.clone());
+            if let Some(name) = orphaned(rules, &today, ledger, &ledger.apply(&op)?) {
+                return Err(Refused::DependsOn(name));
+            }
+            Ok(op)
+        }) {
+            self.reason = Some((from.from.clone(), reason));
         }
     }
 
@@ -811,6 +927,13 @@ impl Trackers {
                     act: named(&drawn.name(&self.rules)),
                 }
             }
+            Act::Set { key, instance, .. } => crate::design::results::FailedAct::NotRecorded {
+                // The act's label once recorded (`label`): `<tracker> change`.
+                act: named(&format!(
+                    "{} change",
+                    place_name(&self.rules, key, *instance)
+                )),
+            },
         };
         let session = match self.session_of(from, &failed) {
             Ok(session) => session,
@@ -922,7 +1045,8 @@ impl Trackers {
                 .and_then(|def| def.quick.iter().find(|quick| quick.label == label))
         {
             let action = ActionRef::of(key, instance, quick);
-            self.view.ask_again(action, amount, from);
+            self.view
+                .ask_again(view::Asked::Amount(action), amount, from);
         }
     }
 
@@ -943,6 +1067,18 @@ impl Trackers {
                 instance,
                 action,
                 asked,
+            },
+            from,
+        );
+    }
+
+    /// The DM typed the value of a tracker's line: one `set` entry, with the Undo of any act.
+    pub fn set_value(&mut self, key: &str, instance: Option<&str>, value: i64, from: &view::Asker) {
+        self.act(
+            Act::Set {
+                key,
+                instance,
+                value,
             },
             from,
         );

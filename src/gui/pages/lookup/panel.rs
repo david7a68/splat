@@ -697,23 +697,21 @@ fn card(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
             },
             false,
         ))
-        .child(kit::field(
-            "Name",
+        .children(crate::gui::kit::npc_card::npc_parts(
+            ("lookup-npc-name".into(), "lookup-npc-reroll".into()),
+            npc,
+            cx.listener(|root, words: &str, _, cx| {
+                root.app.lookup.set_generated_name(words);
+                cx.notify();
+            }),
             None,
-            None,
-            TextField::new("lookup-npc-name", npc.name.clone())
-                .name("NPC name")
-                .on_change(cx.listener(|root, words: &str, _, cx| {
-                    root.app.lookup.set_generated_name(words);
+            |part| {
+                Box::new(cx.listener(move |root, _: &gpui::ClickEvent, _, cx| {
+                    root.app.lookup.reroll_generated(part);
                     cx.notify();
-                })),
+                }))
+            },
         ));
-    for (label, words) in splat_content_ui::npc_generator::ATTRIBUTES
-        .iter()
-        .zip(&npc.attributes)
-    {
-        column = column.child(kit::text(Type::Body, c.text, format!("{label}: {words}")));
-    }
     if sources.is_empty() && problems.is_empty() {
         column = column.child(
             div()
@@ -794,26 +792,44 @@ fn card(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     // One line that wraps: `Discard` on a line of its own keeps its words at the text edge
     // (`kit::button::line`).
     column
-        .child(kit::button::line([
-            save.density(Density::Read)
-                .on_click(cx.listener(|root, _, _, cx| {
-                    root.app.lookup.save_generated();
-                    cx.notify();
-                })),
-            Button::secondary("lookup-reroll", "Reroll")
-                .icon(icons::DICE)
-                .density(Density::Read)
-                .on_click(cx.listener(|root, _, _, cx| {
-                    root.app.lookup.generate();
-                    cx.notify();
-                })),
-            Button::quiet("lookup-discard-npc", "Discard")
-                .density(Density::Read)
-                .on_click(cx.listener(|root, _, _, cx| {
-                    root.app.lookup.discard_generated();
-                    cx.notify();
-                })),
-        ]))
+        .child(kit::button::line(
+            [
+                Some(
+                    save.density(Density::Read)
+                        .on_click(cx.listener(|root, _, _, cx| {
+                            root.app.lookup.save_generated();
+                            cx.notify();
+                        })),
+                ),
+                Some(
+                    Button::secondary("lookup-reroll", "Reroll all")
+                        .icon(icons::DICE)
+                        .density(Density::Read)
+                        .on_click(cx.listener(|root, _, _, cx| {
+                            root.app.lookup.generate();
+                            cx.notify();
+                        })),
+                ),
+                lookup.can_undo_reroll().then(|| {
+                    crate::gui::kit::npc_card::undo_reroll_button("lookup-undo-reroll").on_click(
+                        cx.listener(|root, _, _, cx| {
+                            root.app.lookup.undo_reroll_generated();
+                            cx.notify();
+                        }),
+                    )
+                }),
+                Some(
+                    Button::quiet("lookup-discard-npc", "Discard")
+                        .density(Density::Read)
+                        .on_click(cx.listener(|root, _, _, cx| {
+                            root.app.lookup.discard_generated();
+                            cx.notify();
+                        })),
+                ),
+            ]
+            .into_iter()
+            .flatten(),
+        ))
         .into_any_element()
 }
 

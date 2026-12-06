@@ -27,7 +27,7 @@ use crate::gui::kit::picker::{Detail, Hosted, Pick, PickerRow, PickerSource};
 use crate::gui::theme::{self, S, Type, XS, colors};
 use gpui::{
     AnyElement, App, AppContext as _, Context, ElementId, Entity, InteractiveElement as _,
-    IntoElement, ParentElement as _, Styled as _, Window, div, px,
+    IntoElement, ParentElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use splat_content_ui::note_editor::markdown_keys::MarkdownKey;
 use splat_content_ui::note_editor::{LinkContext, NoteByte, Stamped, Toward, slice};
@@ -248,6 +248,8 @@ struct Open {
     error: Option<String>,
     /// The search field takes the keyboard on its first draw (Ctrl+K).
     focus_field: bool,
+    /// The NPC card's `Undo reroll all`; the picker's close drops it.
+    rerolled: splat_content_ui::npc_generator::RerollUndo,
 }
 
 /// The note editor's link picker (`NoteState::links`).
@@ -372,6 +374,7 @@ impl NoteState {
             list,
             error: None,
             focus_field,
+            rerolled: Default::default(),
         });
         self.links_check(cx);
         cx.notify();
@@ -641,7 +644,7 @@ impl NoteState {
         self.links_make(Made::Npc(npc), window, cx);
     }
 
-    /// `Roll again`.
+    /// `Reroll all`: a new NPC, and `Undo reroll all` for the one it replaced.
     fn links_reroll(&mut self, cx: &mut Context<Self>) {
         let Some(links) = self.links_source(cx) else {
             return;
@@ -649,8 +652,62 @@ impl NoteState {
         if let Some(open) = &mut self.links_state.open
             && let Stage::Npc(npc) = &mut open.stage
         {
-            *npc = links.roll_npc();
+            match std::mem::replace(npc, links.roll_npc()) {
+                Ok(before) if npc.is_ok() => open.rerolled.rerolled(before),
+                Ok(before) => {
+                    // No new NPC: the card keeps the one it had, and says why.
+                    open.error = npc.as_ref().err().cloned();
+                    *npc = Ok(before);
+                    cx.notify();
+                    return;
+                }
+                Err(_) => open.rerolled.end(),
+            }
             open.error = None;
+            cx.notify();
+        }
+    }
+
+    /// One part of the card's NPC rolled again; the others stay.
+    fn links_reroll_part(
+        &mut self,
+        part: splat_content_ui::npc_generator::Part,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(links) = self.links_source(cx) else {
+            return;
+        };
+        if let Some(open) = &mut self.links_state.open
+            && let Stage::Npc(Ok(npc)) = &mut open.stage
+        {
+            open.rerolled.end();
+            open.error = links.reroll_npc_part(npc, part).err();
+            cx.notify();
+        }
+    }
+
+    /// The DM's own name for the card's NPC.
+    fn links_rename(&mut self, words: &str, cx: &mut Context<Self>) {
+        if let Some(open) = &mut self.links_state.open
+            && let Stage::Npc(Ok(npc)) = &mut open.stage
+        {
+            npc.rename(words);
+            open.rerolled.end();
+            cx.notify();
+        }
+    }
+
+    /// `Undo reroll all`: the NPC from before the last `Reroll all`. The button goes with its
+    /// Undo, so the note takes the keyboard back first: a focused control that goes takes the
+    /// keyboard out of the note, and that closes the card. Enter there then saves.
+    fn links_undo_reroll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(open) = &mut self.links_state.open
+            && let Stage::Npc(npc) = &mut open.stage
+            && let Some(before) = open.rerolled.take()
+        {
+            *npc = Ok(before);
+            open.error = None;
+            self.keyboard_to_note(window, cx);
             cx.notify();
         }
     }
@@ -729,6 +786,8 @@ struct Shown {
     list: Option<Hosted<LinkView, Rows>>,
     error: Option<String>,
     npc: Option<Result<Generated, String>>,
+    /// The NPC card offers `Undo reroll all`.
+    can_undo_reroll: bool,
     /// The search field (Ctrl+K), and whether it takes the keyboard now.
     field: Option<bool>,
     loading: bool,
@@ -771,6 +830,7 @@ pub(super) fn layer(
                 Stage::Npc(npc) => Some(npc.clone()),
                 _ => None,
             },
+            can_undo_reroll: open.rerolled.can_undo(),
             field: matches!(open.stage, Stage::Selection { .. }).then_some(open.focus_field),
             loading,
             empty: false,
@@ -820,18 +880,33 @@ pub(super) fn layer(
         }
         (None, Some(npc)) => match npc {
             Ok(npc) => {
-                let (saves, again, discards) = (state.clone(), state.clone(), state.clone());
+                let (saves, again, undo, discards) =
+                    (state.clone(), state.clone(), state.clone(), state.clone());
+                let (names, enters, parts) = (state.clone(), state.clone(), state.clone());
                 column = column
-                    .child(crate::gui::kit::text(
-                        Type::Section,
-                        c.text,
-                        npc.name.clone(),
+                    .children(crate::gui::kit::npc_card::npc_parts(
+                        (child("npc-name"), child("npc-reroll")),
+                        npc,
+                        move |words: &str, _: &mut Window, cx: &mut App| {
+                            names.update(cx, |state, cx| state.links_rename(words, cx));
+                        },
+                        // Enter in the name field saves, as Enter in the note does.
+                        Some(Box::new(move |window: &mut Window, cx: &mut App| {
+                            enters.update(cx, |state, cx| state.links_save_npc(window, cx));
+                        })),
+                        |part| {
+                            let parts = parts.clone();
+                            Box::new(move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
+                                parts.update(cx, |state, cx| state.links_reroll_part(part, cx));
+                            })
+                        },
                     ))
-                    .child(crate::gui::kit::markdown(child("npc-details"), npc.details()).compact())
                     .child(
                         div()
                             .flex()
                             .flex_row()
+                            // Four buttons are wider than the card: they wrap.
+                            .flex_wrap()
                             .gap(S)
                             .child(
                                 crate::gui::kit::Button::primary(
@@ -848,13 +923,27 @@ pub(super) fn layer(
                             .child(
                                 crate::gui::kit::Button::secondary(
                                     child("npc-again"),
-                                    "Roll again",
+                                    "Reroll all",
                                 )
                                 .density(theme::Density::Read)
                                 .on_click(move |_, _, cx| {
                                     again.update(cx, |state, cx| state.links_reroll(cx));
                                 }),
                             )
+                            .when(shown.can_undo_reroll, |row| {
+                                row.child(
+                                    crate::gui::kit::npc_card::undo_reroll_button(child(
+                                        "npc-undo-reroll",
+                                    ))
+                                    .on_click(
+                                        move |_, window, cx| {
+                                            undo.update(cx, |state, cx| {
+                                                state.links_undo_reroll(window, cx)
+                                            });
+                                        },
+                                    ),
+                                )
+                            })
                             .child(
                                 crate::gui::kit::Button::quiet(child("npc-discard"), "Discard")
                                     .density(theme::Density::Read)
@@ -914,6 +1003,8 @@ pub(super) fn layer(
             closes.update(cx, |state, cx| state.links_close(cx));
         }));
     let layer = crate::gui::kit::target(layer, "Link picker");
+    // Its rows lie on the raised surface (`kit::surface`).
+    let layer = crate::gui::kit::surface::raised(layer);
     Some(match anchor {
         Some(place) => gpui::deferred(
             gpui::anchored()
@@ -926,10 +1017,11 @@ pub(super) fn layer(
         )
         .with_priority(1)
         .into_any_element(),
-        None => layer
+        None => div()
             .absolute()
             .top(Type::Prose.line())
             .left(px(0.0))
+            .child(layer)
             .into_any_element(),
     })
 }
