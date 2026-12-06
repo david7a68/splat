@@ -6187,11 +6187,15 @@ mod tests {
                     &note(&format!("Link {at}"), "See [[Broken]].\n"),
                 );
             }
+            // Every tenth crate names the file in prose, with no link: a candidate that the
+            // plan looks at and leaves.
             for at in 0..crates {
-                write(
-                    &format!("Crate {at}.md"),
-                    &note(&format!("Crate {at}"), "A crate.\n"),
-                );
+                let body = if at % 10 == 5 {
+                    "A broken crate.\n"
+                } else {
+                    "A crate.\n"
+                };
+                write(&format!("Crate {at}.md"), &note(&format!("Crate {at}"), body));
             }
             let index = Arc::new(ContentIndex::load(&[], Some(&campaign)).unwrap());
             (dir, campaign, index)
@@ -6206,6 +6210,8 @@ mod tests {
                 crate::lookup::ITEMS_MADE.with(Cell::get),
                 checks::PAGES_CHECKED.with(Cell::get),
                 LINKING_READ.with(Cell::get),
+                crate::link_rename::PARSED.with(Cell::get),
+                crate::note_draft::WRITES.with(Cell::get),
             )
         };
         let costs = |crates: usize| {
@@ -6240,7 +6246,13 @@ mod tests {
                 reader.rename_refused(&campaign, item)
             );
             let end = counts();
-            let frame = (end.0 - start.0, end.1 - start.1, end.2 - start.2);
+            let frame = (
+                end.0 - start.0,
+                end.1 - start.1,
+                end.2 - start.2,
+                end.3 - start.3,
+                end.4 - start.4,
+            );
             let read = |path: &str| fs::read_to_string(dir.path().join(path)).unwrap();
             assert!(
                 read("Crate 0.md").ends_with("Kept at [[Rook]].\n"),
@@ -6249,11 +6261,16 @@ mod tests {
             );
             assert!(read("Link 2.md").ends_with("See [[Rook]].\n"));
             assert!(!dir.path().join("Broken.md").exists());
+            assert_eq!(read("Crate 5.md").lines().last(), Some("A broken crate."));
             (looked, frame)
         };
+        // At 20 notes: the 4 linking notes and 2 prose mentions are looked at. On the frame, no
+        // item, no page check, no note looked at and nothing parsed; 4 files written.
         let small = costs(20);
-        assert_eq!(small, (4, (0, 0, 0)), "the plan and the frame at 20 notes");
-        assert_eq!(costs(200), small, "the plan and the frame at 200 notes");
+        assert_eq!(small, (6, (0, 0, 0, 0, 4)), "the plan and the frame at 20 notes");
+        let large = costs(200);
+        assert_eq!(large.0, 4 + 20, "the plan looks at the candidates only at 200 notes");
+        assert_eq!(large.1, small.1, "the frame at 200 notes");
         // A linking note, then the note itself, changes during the check: the rename refuses.
         let (dir, campaign, index) = made(2);
         for (changed, path) in [("Link 1.md", "Link 1.md"), ("Broken.md", "Broken.md")] {
@@ -6348,6 +6365,166 @@ mod tests {
             "refused-other-campaign"
         );
         assert!(dir.path().join("Broken.md").exists() && !dir.path().join("Rook.md").exists());
+
+        // Review of PR 1192, P1: a link added while the check runs is not left dead. An outside
+        // edit gives a second note a link during the check: the files are checked once more,
+        // and that link is renamed.
+        let link = |dir: &Path, path: &str| {
+            append(&dir.join(path), "Also [[Broken]].\n");
+        };
+        let ends_renamed = |dir: &Path, path: &str| {
+            fs::read_to_string(dir.join(path))
+                .unwrap()
+                .ends_with("[[Rook]].\n")
+        };
+        let (dir, campaign, index) = made(2);
+        let item = &index.items[index.at_path("Broken.md").unwrap()];
+        let mut reader = Reader::default();
+        let (made_plan, go) = reader.hold_next_rename_check();
+        let press = |reader: &mut Reader, campaign: &Campaign, index: &Arc<ContentIndex>, item| {
+            reader.rename_file(
+                campaign,
+                item,
+                Arc::clone(index),
+                "Rook.md",
+                crate::state_context::Waker::default(),
+            );
+        };
+        press(&mut reader, &campaign, &index, item);
+        made_plan.recv().unwrap();
+        link(dir.path(), "Crate 1.md");
+        drop(go);
+        assert!(reader.wait_for_rename());
+        assert_eq!(reader.follow_rename(Some(&campaign), false), None, "moved-retries");
+        assert!(reader.wait_for_rename());
+        assert_eq!(
+            reader.follow_rename(Some(&campaign), false),
+            Some(model::RenameEnd::Written),
+            "{:?}",
+            reader.rename_refused(&campaign, item)
+        );
+        assert!(
+            ends_renamed(dir.path(), "Crate 1.md"),
+            "moved-link-renamed: {}",
+            fs::read_to_string(dir.path().join("Crate 1.md")).unwrap()
+        );
+        // An outside edit during both checks: the rename refuses, and nothing moves.
+        let (dir, campaign, index) = made(2);
+        let item = &index.items[index.at_path("Broken.md").unwrap()];
+        let mut reader = Reader::default();
+        let (made_plan, go) = reader.hold_next_rename_check();
+        press(&mut reader, &campaign, &index, item);
+        made_plan.recv().unwrap();
+        link(dir.path(), "Crate 1.md");
+        drop(go);
+        assert!(reader.wait_for_rename());
+        let (made_plan, go) = reader.hold_next_rename_check();
+        assert_eq!(reader.follow_rename(Some(&campaign), false), None);
+        made_plan.recv().unwrap();
+        link(dir.path(), "Crate 0.md");
+        drop(go);
+        assert!(reader.wait_for_rename());
+        assert_eq!(
+            reader.follow_rename(Some(&campaign), false),
+            Some(model::RenameEnd::Refused)
+        );
+        assert_eq!(
+            reader.rename_refused(&campaign, item).as_deref(),
+            Some(rename_file::MOVED),
+            "moved-twice-refuses"
+        );
+        assert!(dir.path().join("Broken.md").exists() && !dir.path().join("Rook.md").exists());
+        // A draft typed in a second note during the check: it is saved, the files are checked
+        // once more, and its link is renamed.
+        let (dir, campaign, index) = made(2);
+        let item = &index.items[index.at_path("Broken.md").unwrap()];
+        let other = &index.items[index.at_path("Crate 1.md").unwrap()];
+        let mut reader = Reader::default();
+        let texts = reader.texts().clone();
+        texts.view(&campaign, other, texts::Place::World).unwrap();
+        let (made_plan, go) = reader.hold_next_rename_check();
+        press(&mut reader, &campaign, &index, item);
+        made_plan.recv().unwrap();
+        texts.edited(
+            campaign.id,
+            other.entry.id,
+            texts::Place::World,
+            "A crate.\nAlso [[Broken]].\n",
+        );
+        drop(go);
+        assert!(reader.wait_for_rename());
+        assert_eq!(reader.follow_rename(Some(&campaign), false), None, "draft-retries");
+        assert!(reader.wait_for_rename());
+        assert_eq!(
+            reader.follow_rename(Some(&campaign), false),
+            Some(model::RenameEnd::Written),
+            "{:?}",
+            reader.rename_refused(&campaign, item)
+        );
+        assert!(
+            ends_renamed(dir.path(), "Crate 1.md"),
+            "draft-link-renamed: {}",
+            fs::read_to_string(dir.path().join("Crate 1.md")).unwrap()
+        );
+
+        // Review of PR 1192, P2: one owner for the app's renames, shared by both readers. While
+        // A's check runs, B's press does nothing and B's rename button says why; A's rename
+        // outlives `clear`; and A's refusal stays with its note when B renames another note.
+        let (dir, campaign, index) = made(2);
+        let item = &index.items[index.at_path("Broken.md").unwrap()];
+        let other = &index.items[index.at_path("Link 0.md").unwrap()];
+        let mut a = Reader::default();
+        let mut b = Reader::default();
+        b.use_texts_of(&a);
+        let (made_plan, go) = a.hold_next_rename_check();
+        press(&mut a, &campaign, &index, item);
+        made_plan.recv().unwrap();
+        b.rename_file(
+            &campaign,
+            other,
+            Arc::clone(&index),
+            "Gate.md",
+            crate::state_context::Waker::default(),
+        );
+        assert!(
+            !b.renaming_file(&campaign, other) && b.renaming_file(&campaign, item),
+            "one-at-a-time"
+        );
+        assert_eq!(
+            b.body_facts(other, &index, Some(&campaign)).rename_blocked,
+            Some(rename_file::BUSY),
+            "busy-blocks-others"
+        );
+        a.clear();
+        assert!(a.renaming_file(&campaign, item), "clear-keeps-rename");
+        append(&dir.path().join("Broken.md"), "An edit before the writes.\n");
+        drop(go);
+        assert!(a.wait_for_rename());
+        assert_eq!(b.follow_rename(Some(&campaign), false), None, "only-the-presser");
+        // The note moved during the check: it is checked once more, and then refused.
+        assert_eq!(a.follow_rename(Some(&campaign), false), None);
+        assert!(a.wait_for_rename());
+        assert_eq!(
+            a.follow_rename(Some(&campaign), false),
+            Some(model::RenameEnd::Refused)
+        );
+        b.rename_file(
+            &campaign,
+            other,
+            Arc::clone(&index),
+            "Gate.md",
+            crate::state_context::Waker::default(),
+        );
+        assert!(b.wait_for_rename());
+        assert_eq!(
+            b.follow_rename(Some(&campaign), false),
+            Some(model::RenameEnd::Written)
+        );
+        assert_eq!(
+            b.rename_refused(&campaign, item).as_deref(),
+            Some("Broken.md changed on disk. Nothing was renamed."),
+            "refusal-stays-with-its-note"
+        );
     }
 
     /// The heart of the one-writer rule (`texts::Texts::write`): with words the DM typed in a

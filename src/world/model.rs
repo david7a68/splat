@@ -686,6 +686,15 @@ impl Reader {
         self.held.renames.wait_for_check()
     }
 
+    /// Hold the next file rename check after its plan (`Renames::hold_next_check`): a test's
+    /// hold, to change a file during the check.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn hold_next_rename_check(
+        &self,
+    ) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
+        self.held.renames.hold_next_check()
+    }
+
     /// Whether a file rename is checking the files and not held by a test (`hold_rename`), for
     /// a test's wait.
     #[cfg(any(test, feature = "test-support"))]

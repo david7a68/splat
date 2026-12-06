@@ -46,6 +46,10 @@ pub(crate) struct Renames(Rc<RefCell<Owner>>);
 #[derive(Default)]
 struct Owner {
     state: RenameFile,
+    /// A test's hold of the next check: the thread says when its plan is made, then waits to
+    /// be let go before its last look (`Renames::hold_next_check`).
+    #[cfg(any(test, feature = "test-support"))]
+    hold: Option<Hold>,
     /// Each note's last refusal, until that note's next press.
     refused: HashMap<NoteOwner, String>,
 }
@@ -118,18 +122,31 @@ pub(crate) enum Ended {
     Refused,
 }
 
+/// A test's hold of a check: the plan is made (`made`), and the last look waits for `go`.
+#[cfg(any(test, feature = "test-support"))]
+type Hold = (mpsc::Sender<()>, mpsc::Receiver<()>);
+#[cfg(not(any(test, feature = "test-support")))]
+type Hold = ();
+
 /// The check on its own thread: the files check, the plan, and a last look at the stamps. The
 /// thread lets go of its indexes before it answers.
 fn start(
     campaign: Campaign,
     (from, to): (String, String),
     index: Arc<ContentIndex>,
-    waker: Waker,
+    (waker, hold): (Waker, Option<Hold>),
 ) -> mpsc::Receiver<Result<Checked, String>> {
     let (tx, answer) = mpsc::channel();
     std::thread::spawn(move || {
         let checked = index.checked().and_then(|fresh| {
             let plan = FileRename::plan(&campaign, (&from, &to), &fresh)?;
+            #[cfg(any(test, feature = "test-support"))]
+            if let Some((made, go)) = hold {
+                let _ = made.send(());
+                let _ = go.recv();
+            }
+            #[cfg(not(any(test, feature = "test-support")))]
+            let () = hold.unwrap_or(());
             Ok(if fresh.notes_moved() {
                 Checked::Moved
             } else {
@@ -169,6 +186,16 @@ impl Renames {
         self.0.borrow().refused.get(key).cloned()
     }
 
+    /// Hold the next check: the first receiver hears when its plan is made; the check's last
+    /// look waits until the sender sends (or drops). A test's hold.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn hold_next_check(&self) -> (mpsc::Receiver<()>, mpsc::Sender<()>) {
+        let (made, made_heard) = mpsc::channel();
+        let (go, go_heard) = mpsc::channel();
+        self.0.borrow_mut().hold = Some((made, go_heard));
+        (made_heard, go)
+    }
+
     /// Block until the check in flight has its answer (its completion signal, never a clock),
     /// and hand it to the next frame. A test's wait. `false` when none was in flight.
     #[cfg(any(test, feature = "test-support"))]
@@ -187,6 +214,14 @@ impl Renames {
 }
 
 impl Owner {
+    /// The test's hold for the check that starts now.
+    fn take_hold(&mut self) -> Option<Hold> {
+        #[cfg(any(test, feature = "test-support"))]
+        return self.hold.take();
+        #[cfg(not(any(test, feature = "test-support")))]
+        None
+    }
+
     fn step(&mut self, by: RenameMove<'_>) -> Option<Ended> {
         match (std::mem::take(&mut self.state), by) {
             // One rename at a time: every other rename's press is blocked while one runs.
@@ -220,7 +255,7 @@ impl Owner {
                     campaign.clone(),
                     (item.entry.path.clone(), to.clone()),
                     Arc::clone(&index),
-                    waker.clone(),
+                    (waker.clone(), self.take_hold()),
                 );
                 self.state = RenameFile::Checking(Box::new(Checking {
                     key,
@@ -276,7 +311,7 @@ impl Owner {
                             checking.campaign.clone(),
                             (checking.key.path.clone(), checking.to.clone()),
                             Arc::clone(&checking.index),
-                            checking.waker.clone(),
+                            (checking.waker.clone(), self.take_hold()),
                         );
                         self.state = RenameFile::Checking(Box::new(Checking {
                             attempt: 2,
