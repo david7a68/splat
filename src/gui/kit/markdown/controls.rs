@@ -326,6 +326,11 @@ fn controls_of(
                             let act = Act::of("link", format!("{:?}", link.target));
                             (at, link.control, act, None, false)
                         })
+                        .chain(paragraph.fold.as_ref().map(|fold| {
+                            // Its own bytes are its marker, sign and all: a control kept is the
+                            // same callout, folded the same way as written.
+                            (at, fold.control, Act::of("fold", ()), None, false)
+                        }))
                         .chain(paragraph.task_source.map(|control| {
                             let words = &paragraph.words.text;
                             let done = paragraph.task.unwrap_or_default();
@@ -339,6 +344,15 @@ fn controls_of(
                             )
                         })),
                 ),
+                Block::Embed(embed) => {
+                    // The same embed while it shows the same note, or the same warning.
+                    let shows = match &embed.shown {
+                        super::parse::Embedded::Note { id, .. } => id.to_string(),
+                        super::parse::Embedded::Fault(words) => words.clone(),
+                    };
+                    let act = Act::of("embed", shows);
+                    Box::new(std::iter::once((at, embed.control, act, None, false)))
+                }
                 Block::Figures(figures, _) => Box::new(figures.iter().map(move |figure| {
                     let act = Act::of("figure", &figure.path);
                     (at, figure.control, act, None, false)
@@ -483,6 +497,8 @@ mod tests {
                 art,
                 managed: None,
                 sections: None,
+                folds: &crate::gui::kit::markdown::parse::as_written,
+                embeds: None,
                 source: parse::Source::Tracked,
             },
         )
