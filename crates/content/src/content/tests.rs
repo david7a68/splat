@@ -642,3 +642,45 @@ fn iter8_e_campaign_plain_root_manifest_names_are_ignored() {
     assert_eq!(folder.entries.len(), 1);
     assert_eq!(folder.entries[0].kind, "campaign");
 }
+
+#[test]
+fn a_load_resolves_each_link_by_one_lookup() {
+    // #1087: a load indexes its notes once, and each `[[link]]` is one lookup in that index.
+    // Beyond the one index, the entries visited grow with the links, never with the notes.
+    let visited_beyond_the_index = |notes: usize| {
+        let temp = tempfile::tempdir().unwrap();
+        for n in 0..notes {
+            let wolf = note(&format!("wolf{n}"), "creature", "splat_creature: {}", "");
+            std::fs::write(temp.path().join(format!("Wolf {n}.md")), wolf).unwrap();
+        }
+        let links: String = (0..5)
+            .map(|n| format!("- link: '[[Wolf {n}]]'\n"))
+            .collect();
+        let campaign = note(
+            "campaign",
+            "campaign",
+            &format!("splat_namespace: camp\nsplat_extra:\n{links}"),
+            "",
+        );
+        std::fs::write(temp.path().join("Campaign.md"), campaign).unwrap();
+        crate::content::formats::READABLE_VISITS.with(|count| count.set(0));
+        let folder = read_folder(temp.path()).unwrap();
+        let visits = crate::content::formats::READABLE_VISITS.with(std::cell::Cell::get);
+        let campaign = folder
+            .entries
+            .iter()
+            .find(|entry| entry.kind == "campaign")
+            .unwrap();
+        // Each link was followed to its note.
+        for n in 0..5 {
+            assert_eq!(
+                campaign.fields["splat_extra"][n]["key"],
+                Value::from(format!("test:wolf{n}")),
+                "{:?}",
+                campaign.fields["splat_extra"]
+            );
+        }
+        visits - folder.entries.len()
+    };
+    assert_eq!(visited_beyond_the_index(20), visited_beyond_the_index(200));
+}

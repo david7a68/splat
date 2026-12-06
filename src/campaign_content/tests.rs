@@ -407,6 +407,7 @@ fn a_broken_note_blocks_only_what_it_requires() {
         .find(|id| {
             catalogue.selectable(*id)
                 && splat::content::required_references(&catalogue.entries[id].entry)
+                    .or_stop()
                     .is_ok_and(|references| references.is_empty())
         })
         .expect("a built-in entry");
@@ -477,6 +478,45 @@ fn a_broken_note_blocks_only_what_it_requires() {
         before,
         "no write of the choices drops one while a file of unknown content stands"
     );
+
+    // #1085: a note that parses, whose requirements Splat cannot read, may need any package.
+    // It changes outside Splat after the page loaded: Save and Remove ask the files at the
+    // write, and neither drops a choice.
+    fs::remove_file(temp.path().join("Notes/Broken.md")).unwrap();
+    let mut content = page();
+    assert!(content.save_bar().unwrap().repair.is_none(), "Save is open");
+    content.snapshot.as_mut().unwrap().document.selections.push(
+        crate::content_workspace::PackageSelection {
+            name: Some("Gone".into()),
+            package: crate::content_workspace::EntryRef::id(Uuid::new_v4()),
+            selection: crate::content_workspace::Selection::All,
+        },
+    );
+    // A note that parses: only its `splat_requires` is unread (`Requirements::Unknown`).
+    fs::write(
+        temp.path().join("Notes/Ledger.md"),
+        note("Ledger", "splat_requires: [srd:items/rope, 12]\n").replace("splat_stats: 3\n", ""),
+    )
+    .unwrap();
+    let ledger = splat::content::read_folder(temp.path()).unwrap();
+    assert!(
+        ledger.unknown().next().is_none()
+            && matches!(
+                splat::content::required_references(ledger.note("Notes/Ledger.md").unwrap()),
+                splat::content::Requirements::Unknown(_)
+            ),
+        "Ledger parses, and its requirements are unknown"
+    );
+    content.save_now();
+    content.package_press(&StateContext::new(), &campaigns, ContentPress::Remove(0));
+    assert!(content.answer.is_some(), "the removal says why it waits");
+    assert_eq!(
+        fs::read(&manifest).unwrap(),
+        before,
+        "no write of the choices drops one while a note's requirements are unknown"
+    );
+    let (_, bar, _) = load();
+    assert_eq!(bar.repair.as_deref(), Some("Fix Notes/Ledger.md first."));
 }
 
 #[test]
@@ -1627,5 +1667,19 @@ fn removal_of_a_moved_package_names_its_users() {
     assert_eq!(
         words.as_deref(),
         Some("Splat cannot tell which notes now use entries it cannot find.")
+    );
+    // #1085: a note whose requirements Splat cannot read may use the entries: the words name
+    // its file, beside the notes that use them.
+    let unknown = super::PackageUsers {
+        notes: vec![(None, "Den".into())],
+        partial: false,
+        unknown: vec!["Notes/Ledger.md".into()],
+    };
+    assert_eq!(
+        super::users_words(&unknown, false).map(|w| w.as_str().to_owned()),
+        Some(
+            "Den uses its entries. Splat cannot read what Ledger.md needs, so it may use them."
+                .into()
+        )
     );
 }

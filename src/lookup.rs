@@ -207,13 +207,29 @@ enum Source {
     Heading(Uuid, String),
 }
 
-/// A link's target as its note name and its heading part (after `#`), each trimmed.
+/// A link's target as its note name and its heading part (after `#`), each trimmed: the one
+/// reading of a link's words (`links::LinkText`).
 fn link_parts(target: &str) -> (&str, Option<&str>) {
-    target
-        .split_once('#')
-        .map_or((target.trim(), None), |(name, heading)| {
-            (name.trim(), Some(heading.trim()))
-        })
+    let link = splat::content::links::LinkText::of(target);
+    (link.name, link.heading)
+}
+
+/// The campaign's notes and usable entries, as the one link rule reads them (`links::leads`).
+impl splat::content::links::LinkIndex for ContentIndex {
+    type At = usize;
+    fn exact(&self, reference: &Reference) -> Option<usize> {
+        self.position_of(reference)
+    }
+    fn named(&self, lower: &str) -> Vec<usize> {
+        ContentIndex::named(self, lower)
+    }
+    fn origin(&self, at: usize) -> Option<usize> {
+        let origin = splat::content::links::copy_origin(&self.items[at].entry)?;
+        self.position_of(&origin)
+    }
+    fn campaign_own(&self, at: usize) -> bool {
+        self.items[at].private
+    }
 }
 
 /// A link to a heading of the note it is in (`[[#Ford]]`): the heading, as `resolve_link`
@@ -738,47 +754,6 @@ pub enum RelativeLink {
     Name(String, String),
 }
 
-/// `path` read from `folder` (both from the campaign's root), each `.` and `..` taken away:
-/// none when it leaves the campaign's folder.
-fn in_folder(folder: &str, path: &str) -> Option<String> {
-    let mut parts: Vec<&str> = folder.split('/').filter(|part| !part.is_empty()).collect();
-    for part in path.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                parts.pop()?;
-            }
-            part => parts.push(part),
-        }
-    }
-    Some(parts.join("/"))
-}
-
-/// `text` with each `%XX` escape read as its byte; none when the bytes are not UTF-8.
-pub fn percent_decoded(text: &str) -> Option<String> {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut at = 0;
-    while at < bytes.len() {
-        let byte = bytes[at];
-        let escaped = (byte == b'%')
-            .then(|| text.get(at + 1..at + 3))
-            .flatten()
-            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
-        match escaped {
-            Some(value) => {
-                out.push(value);
-                at += 3;
-            }
-            None => {
-                out.push(byte);
-                at += 1;
-            }
-        }
-    }
-    String::from_utf8(out).ok()
-}
-
 impl ContentIndex {
     /// The same campaign and packages read again from disk, as they are now: for an action
     /// that must decide on the files, not on what the last load saw.
@@ -795,49 +770,24 @@ impl ContentIndex {
     /// a note (`map.png`). The reader draws it (`relative_note`) and a file rename changes it
     /// (`world::FileRename`) by this one rule.
     pub fn relative_link(&self, destination: &str, from: Option<Uuid>) -> Option<RelativeLink> {
-        let destination = destination.trim();
-        if destination.is_empty() || destination.starts_with(['#', '/']) {
-            return None;
-        }
-        if let Some(colon) = destination.find(':')
-            && !destination[..colon].contains(['/', '#'])
-        {
-            return None;
-        }
-        let decoded = percent_decoded(destination)?;
-        let (path, heading) = match decoded.split_once('#') {
-            Some((path, heading)) => (path, Some(heading)),
-            None => (decoded.as_str(), None),
-        };
-        let file = path.rsplit('/').next().unwrap_or(path);
-        let path = match file.rsplit_once('.') {
-            Some((_, extension)) if extension.eq_ignore_ascii_case("md") => {
-                &path[..path.len() - extension.len() - 1]
-            }
-            Some(_) => return None,
-            None => path,
-        };
-        if file.is_empty() || path.is_empty() {
-            return None;
-        }
-        let section = heading.map_or_else(String::new, |heading| format!("#{heading}"));
+        let link = splat::content::links::RelativePath::of(destination)?;
         // The folder of the note the link is in, from the campaign's root.
         let folder = from
             .and_then(|id| self.position(id))
             .map(|at| self.items[at].entry.path.as_str())
             .and_then(|path| path.rsplit_once('/'))
             .map_or("", |(folder, _)| folder);
-        let placed = in_folder(folder, path);
+        let placed = link.placed(folder);
         if let Some(at) = placed.as_deref().and_then(|placed| self.at_path(placed)) {
-            return Some(RelativeLink::Note(at, section));
+            return Some(RelativeLink::Note(at, link.section));
         }
-        if path.starts_with("./") || path.starts_with("../") {
-            let shown = placed.unwrap_or_else(|| path.to_owned());
-            return Some(RelativeLink::Missing(shown, section));
+        if link.only_placed() {
+            let shown = placed.unwrap_or_else(|| link.path.clone());
+            return Some(RelativeLink::Missing(shown, link.section));
         }
-        Some(match self.at_path(path) {
-            Some(at) => RelativeLink::Note(at, section),
-            None => RelativeLink::Name(path.to_owned(), section),
+        Some(match self.at_path(&link.path) {
+            Some(at) => RelativeLink::Note(at, link.section),
+            None => RelativeLink::Name(link.path, link.section),
         })
     }
 
@@ -1092,12 +1042,8 @@ impl ContentIndex {
             }
             let heading = matches!(item.source, Source::Heading(..));
             if !heading {
-                let [stem, path] = item.file_keys();
-                // `resolve_link` compares aliases without regard to ASCII case only.
-                let aliases = world::aliases(&item.entry)
-                    .into_iter()
-                    .map(str::to_ascii_lowercase);
-                for name in [item.lower.clone(), stem, path].into_iter().chain(aliases) {
+                // The names a link opens it by: the one rule (`links::names_of`).
+                for name in splat::content::links::names_of(&item.entry) {
                     push_once(index.link_names.entry(name).or_default(), position);
                 }
             }
@@ -1749,31 +1695,28 @@ impl ContentIndex {
 
     /// Shared Obsidian link rule for every reader. Only World notes and entries
     /// this campaign can use are name targets. Explicit reference keys still work.
+    /// The note is chosen by the one link rule (`links::leads`), which the use index also
+    /// follows: a campaign copy stands for the entry it was copied from.
     pub fn resolve_link(&self, target: &str, from: Option<Uuid>) -> Go {
+        use splat::content::links::{Leads, LinkText, leads};
         let target = target.split('|').next().unwrap_or(target);
-        let (name, heading) = link_parts(target);
-        if name.eq_ignore_ascii_case("timeline")
-            && let Some(id) = heading.and_then(|h| h.strip_prefix('^'))
+        let link = LinkText::of(target);
+        if link.name.eq_ignore_ascii_case("timeline")
+            && let Some(id) = link.heading.and_then(|h| h.strip_prefix('^'))
         {
             return Go::Timeline(id.into());
         }
         // A block id (`^id`) is kept: the Reader lands on its block as on a heading.
-        let heading = heading.map(|h| h.rsplit('#').next().unwrap_or(h).to_owned());
-        if name.is_empty() {
-            return from
+        let heading = link
+            .heading
+            .map(|h| h.rsplit('#').next().unwrap_or(h).to_owned());
+        match leads(self, &link) {
+            Leads::Own => from
                 .and_then(|id| self.position(id))
-                .map_or_else(|| Go::Missing(target.into()), |at| Go::Item(at, heading));
-        }
-        let reference =
-            Uuid::parse_str(name).map_or_else(|_| Reference::Key(name.into()), Reference::Id);
-        if let Some(at) = self.position_of(&reference) {
-            return Go::Item(at, heading);
-        }
-        let found = self.named(&name.trim_end_matches(".md").to_lowercase());
-        match found.as_slice() {
-            &[at] => Go::Item(at, heading),
-            [] => Go::Missing(name.into()),
-            _ => Go::Many(found),
+                .map_or_else(|| Go::Missing(target.into()), |at| Go::Item(at, heading)),
+            Leads::One(at) => Go::Item(at, heading),
+            Leads::Many(found) => Go::Many(found),
+            Leads::Missing => Go::Missing(link.name.into()),
         }
     }
 
@@ -2024,7 +1967,10 @@ impl ContentIndex {
 
     pub fn campaign_dependencies(&self, entry: &Entry) -> Vec<usize> {
         let mut found = Vec::new();
-        if let Ok(references) = splat::content::required_references(entry) {
+        // Related entries to show: a note whose requirements are unknown shows its links only.
+        if let splat::content::Requirements::Known(references) =
+            splat::content::required_references(entry)
+        {
             found.extend(
                 references
                     .iter()
@@ -5718,6 +5664,134 @@ mod tests {
             index.reader_destination("splat-note:Place", None),
             "splat-note:Place"
         );
+    }
+
+    /// #1095, #1148: one rule says which note a link's words lead to. One table of link forms
+    /// goes through Lookup (and the rename writer, which asks it) and through the use index,
+    /// and each gives the same note. A name that a campaign copy and its original share
+    /// opens the copy.
+    #[test]
+    fn one_link_rule_for_lookup_and_the_use_index() {
+        use crate::content_workspace::{EntryRef, PackageSelection, Selection};
+        let (dir, campaign) = campaign_with(&[]);
+        let plain = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let original = plain
+            .items
+            .iter()
+            .find(|item| item.entry.name == "Wolf" && item.entry.kind == "creature")
+            .map(|item| item.entry.clone())
+            .unwrap();
+        let key = original.key.clone().unwrap();
+        let copy = splat::content::formats::patch_model(
+            &crate::library::note_text("Wolf", "creature", None),
+            &[
+                (
+                    "splat_origin",
+                    Some(serde_yaml_ng::from_str(&format!("{{key: '{key}'}}")).unwrap()),
+                ),
+                (
+                    "aliases",
+                    Some(serde_yaml_ng::from_str("[Pack Hunter]").unwrap()),
+                ),
+            ],
+        )
+        .unwrap();
+        std::fs::create_dir_all(dir.path().join("Beasts")).unwrap();
+        std::fs::write(dir.path().join("Beasts/Grey Wolf.md"), &copy).unwrap();
+        let copy = Entry::parse("Beasts/Grey Wolf.md", &copy).unwrap();
+        let forms = [
+            ("By id", format!("[[{}]]", original.id), original.id),
+            ("By key", format!("[[{key}|the wolf]]"), original.id),
+            ("By name", "[[Wolf]]".to_owned(), copy.id),
+            ("By heading", "[[wolf#Actions]]".to_owned(), copy.id),
+            ("By embed", "![[Wolf]]".to_owned(), copy.id),
+            ("By file name", "[[Grey Wolf]]".to_owned(), copy.id),
+            ("By path", "[[Beasts/Grey Wolf.md]]".to_owned(), copy.id),
+            ("By alias", "[[pack hunter]]".to_owned(), copy.id),
+            ("Copy by id", format!("[[{}]]", copy.id), copy.id),
+        ];
+        for (name, link, _) in &forms {
+            std::fs::write(
+                dir.path().join(format!("{name}.md")),
+                format!("# {name}\n\nSee {link}.\n"),
+            )
+            .unwrap();
+        }
+        let mut index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        // The campaign can use the original too, so its name is a link target.
+        index.usable.as_mut().unwrap().insert(original.id);
+        for (name, link, expected) in &forms {
+            let target = link.trim_start_matches('!');
+            let target = &target[2..target.len() - 2];
+            assert!(
+                matches!(index.resolve_link(target, None), Go::Item(at, _) if index.items[at].entry.id == *expected),
+                "{name}: {target} leads to another note, or to none or several"
+            );
+        }
+        // The reverse: the DM shares a campaign entry into a package under the same name, and
+        // the package's copy names it as its origin. Only the campaign's own copy wins, so
+        // the name is a choice of both.
+        let watch = crate::library::note_text("Watch House", "creature", None);
+        let watch_id = Entry::parse("Watch House.md", &watch).unwrap().id;
+        std::fs::write(dir.path().join("Watch House.md"), &watch).unwrap();
+        let shelf = tempfile::tempdir().unwrap();
+        let book = Uuid::new_v4();
+        std::fs::write(
+            shelf.path().join("Module.md"),
+            splat::content::formats::fixture(
+                "Module.md",
+                &format!(
+                    "splat_id: {book}\nsplat_kind: package\nsplat_name: Harbor Book\nsplat_namespace: harbor_book\n"
+                ),
+                "\n# Harbor Book\n",
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let shared = splat::content::formats::patch_model(
+            &crate::library::note_text("Watch House", "creature", None),
+            &[(
+                "splat_origin",
+                Some(serde_yaml_ng::from_str(&format!("{{id: '{watch_id}'}}")).unwrap()),
+            )],
+        )
+        .unwrap();
+        let shared_id = Entry::parse("Watch House.md", &shared).unwrap().id;
+        std::fs::write(shelf.path().join("Watch House.md"), shared).unwrap();
+        let modules = [Module {
+            id: book,
+            name: "Harbor Book".into(),
+            path: shelf.path().to_owned(),
+        }];
+        let mut shelved = ContentIndex::load(&modules, Some(&campaign)).unwrap();
+        shelved.usable.as_mut().unwrap().insert(shared_id);
+        let Go::Many(found) = shelved.resolve_link("Watch House", None) else {
+            panic!("a package's copy and the campaign's entry are a choice");
+        };
+        let mut found: Vec<Uuid> = found.iter().map(|&at| shelved.items[at].entry.id).collect();
+        found.sort();
+        let mut both = vec![watch_id, shared_id];
+        both.sort();
+        assert_eq!(found, both);
+        std::fs::remove_file(dir.path().join("Watch House.md")).unwrap();
+
+        // The use index: the notes that use the original are those whose link leads to it.
+        let catalogue = Catalogue::load(&[], Some(&campaign)).unwrap();
+        let selection = PackageSelection {
+            name: None,
+            package: EntryRef::id(catalogue.entries[&original.id].owner),
+            selection: Selection::Selected {
+                entries: vec![EntryRef::id(original.id)],
+            },
+        };
+        let users = selection.campaign_users(&catalogue, catalogue.campaign_files.as_deref(), None);
+        let users: Vec<&str> = users.notes.iter().map(|(_, name)| name.as_str()).collect();
+        let expected: Vec<&str> = forms
+            .iter()
+            .filter(|(_, _, leads)| *leads == original.id)
+            .map(|(name, _, _)| *name)
+            .collect();
+        assert_eq!(users, expected);
     }
 
     /// Link names come from a map built with the index. They must find exactly what a search

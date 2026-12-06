@@ -11,9 +11,9 @@ pub use blocks::ENTRIES_VISITED;
 #[cfg(any(test, feature = "test-support"))]
 pub use index::DOCUMENTS_TOKENISED;
 pub use index::WordIndex;
+pub use names::{KeyedNames, NameList, Shown};
 #[cfg(any(test, feature = "test-support"))]
-pub use names::NAMES_TESTED;
-pub use names::{NameList, Shown};
+pub use names::{NAMES_INDEXED, NAMES_TESTED};
 #[cfg(any(test, feature = "test-support"))]
 pub use postings::POSTINGS_READ;
 pub use postings::Postings;

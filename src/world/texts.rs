@@ -86,7 +86,7 @@ impl NoteFile for WorldFile {
     }
 
     fn note_id(&self, _: &Path, text: &str) -> Option<Uuid> {
-        splat::content::note_id(text)
+        splat::content::file_id(text).whole()
     }
 }
 
@@ -807,12 +807,12 @@ impl Texts {
             Some(note) => Some(note),
             None => super::file_fault::read_note(&campaign.path, relative)
                 .ok()
-                .and_then(|bytes| splat::content::note_id(&bytes)),
+                .and_then(|bytes| splat::content::file_id(&bytes).whole()),
         };
         self.save_first(campaign, note)?;
         let before = super::file_fault::read_note(&campaign.path, relative)?;
         if let Some(note) = note
-            && splat::content::note_id(&before) != Some(note)
+            && splat::content::file_id(&before).whole() != Some(note)
         {
             return Err(other());
         }
@@ -854,7 +854,7 @@ impl Texts {
         let mut store = self.store.borrow_mut();
         // The draft of the note the write wrote (its id in the written bytes), never one found by
         // the path: a draft whose note left the path is not this file's.
-        let note = splat::content::note_id(undo.written());
+        let note = splat::content::file_id(undo.written()).whole();
         if let Some(text) = note.and_then(|note| store.find(campaign.id, note)) {
             if text.draft.state == DraftState::Conflict {
                 return Err(CHOOSE_FIRST.to_owned());

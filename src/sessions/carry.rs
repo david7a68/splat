@@ -258,7 +258,7 @@ fn to_come(
             },
         };
         let names: Vec<String> = entry.links.iter().map(|link| link.name.clone()).collect();
-        let keep = if super::plan::is_fight_line(&entry.line, fights, groups) {
+        let keep = if super::plan::is_fight_line(&entry, fights, groups) {
             let mut waiting = false;
             for name in &names {
                 if let Some(fight) = fights
