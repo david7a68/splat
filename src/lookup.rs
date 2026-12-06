@@ -5118,8 +5118,9 @@ mod tests {
             )
         };
         let path = |at: usize| format!("Places/Place {at}.md");
-        let notes: Vec<(String, String)> =
-            (0..3).map(|at| (path(at), file(at, "A quiet place."))).collect();
+        let notes: Vec<(String, String)> = (0..3)
+            .map(|at| (path(at), file(at, "A quiet place.")))
+            .collect();
         let notes: Vec<(&str, &str)> = notes
             .iter()
             .map(|(path, text)| (path.as_str(), text.as_str()))
@@ -5152,7 +5153,10 @@ mod tests {
         let finds = |lookup: &Lookup, word: &str, at: usize| {
             let index = lookup.index().unwrap();
             let world = index.world.binary_search(&index.position(ids[at]).unwrap());
-            index.world_words.holding_phrase(word).contains(&world.unwrap())
+            index
+                .world_words
+                .holding_phrase(word)
+                .contains(&world.unwrap())
         };
         // Two fast saves of two notes: the second arrives while the first is followed.
         save(&mut lookup, 0, "A loud place.");
