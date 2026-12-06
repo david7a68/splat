@@ -5686,7 +5686,8 @@ mod tests {
                         || item.file_keys().contains(&key.to_owned())
                         || world::aliases(&item.entry)
                             .iter()
-                            .any(|alias| alias.eq_ignore_ascii_case(key))
+                            // #1172: the one case fold (`ÉLAN` is `élan`).
+                            .any(|alias| splat::content::links::fold(alias) == *key)
                 })
                 .map(|(at, _)| at)
                 .collect()
