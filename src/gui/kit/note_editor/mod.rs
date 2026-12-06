@@ -731,7 +731,7 @@ fn document(
     // A note link goes to the caller by the note it names (the Reader's typed routing); every
     // other link keeps the Reader's own.
     if let Some(on_note) = links.on_note.clone() {
-        reader = reader.on_note(move |note, window, cx| on_note(note, window, cx));
+        reader = reader.on_own_note(move |note, window, cx| on_note(note, window, cx));
     }
     // During a hold, the selection's part outside the open block, on the drawn rows (the text
     // area shows the part in it). Tests may show another range there (`SHOWN_SELECTION`).

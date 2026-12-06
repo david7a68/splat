@@ -11,10 +11,20 @@ use uuid::Uuid;
 pub const DEPTH: usize = 3;
 
 /// The target (a note's name or path) and the heading, if any, of words that are only an embed
-/// of a note or of a note's heading. An embed of a file that is not a note (an image), or of a
-/// block (`#^id`), is not one.
+/// of a note or of a note's heading: one link (`world::each_link`), an embed, whose bytes are
+/// the whole trimmed words. An embed of a file that is not a note (an image), or of a block
+/// (`#^id`), is not one; nor are words with more than the embed (an alias's paragraph that goes
+/// on after it, a second embed).
 pub fn target(line: &str) -> Option<(&str, Option<&str>)> {
-    let inner = line.trim().strip_prefix("![[")?.strip_suffix("]]")?;
+    let line = line.trim();
+    let links = crate::world::each_link(line);
+    let [(range, true, _, _)] = links.as_slice() else {
+        return None;
+    };
+    if *range != (0..line.len()) {
+        return None;
+    }
+    let inner = line.strip_prefix("![[")?.strip_suffix("]]")?;
     let inner = inner.split('|').next()?;
     let (name, heading) = match inner.split_once('#') {
         Some((name, heading)) => (name.trim(), Some(heading.trim())),
@@ -29,13 +39,16 @@ pub fn target(line: &str) -> Option<(&str, Option<&str>)> {
     .then_some((name, heading))
 }
 
-/// The words of a note's `body` that an embed shows: the words under `heading`, or the whole
-/// body; none when there are none.
+/// The words of a note's `body` that a reader shows (`note_editor::comments::without_comments`),
+/// all of them or the part under `heading`; none when there are none. The comments come out of
+/// the whole body first, so a heading inside a comment is no heading, and no comment shows
+/// through a cut. Every embed's words come from here: the index's and the disk's.
 pub fn part(body: &str, heading: Option<&str>) -> Option<String> {
+    let body = crate::note_editor::comments::without_comments(body);
     match heading {
         Some(heading) => {
-            let found = crate::note_draft::headings::headings(body);
-            crate::note_draft::headings::section_text(body, &found, heading)
+            let found = crate::note_draft::headings::headings(&body);
+            crate::note_draft::headings::section_text(&body, &found, heading)
         }
         None => Some(body.trim().to_owned()).filter(|words| !words.is_empty()),
     }
@@ -178,8 +191,23 @@ mod tests {
             "[[Ferry]]",
             "![[]]",
             "![[Ferry]] ![[Ford]]",
+            "![[Ferry|the ferry]] remains closed beside ![[Ford]]",
         ] {
             assert_eq!(target(not), None, "{not}");
         }
+    }
+
+    /// A section's words come from the note without its comments: a heading inside a comment
+    /// is none, and the words around a cut comment stay hidden.
+    #[test]
+    fn an_embeds_words_leave_out_the_notes_comments() {
+        let body = "Riddle.\n\n%%\n## Answer\n\nThe answer is fog.\n%%\n\n## Clue\n\nGrey %%fog%% at dawn.\n";
+        assert_eq!(super::part(body, Some("Answer")), None);
+        assert_eq!(
+            super::part(body, Some("Clue")).as_deref(),
+            Some("Grey  at dawn.")
+        );
+        let whole = super::part(body, None).unwrap();
+        assert!(!whole.contains("fog"), "{whole}");
     }
 }

@@ -262,11 +262,12 @@ pub(crate) struct Paragraph {
 }
 
 /// A foldable callout's fold control, as one preparation drew it: the control (its marker's
-/// bytes), whether the callout is open, and the source bytes of its body (after its title line,
-/// to the quote's end), which a find searches while the callout is closed.
+/// bytes), the callout's identity in its document (`FoldKey`), whether the callout is open, and
+/// the source bytes of its body (after its title line, to the quote's end).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct FoldMark {
     pub control: Control,
+    pub key: FoldKey,
     pub open: bool,
     /// Open only because a find's words match in its body: the DM's own state is closed.
     pub found: bool,
@@ -280,8 +281,19 @@ impl FoldMark {
     }
 }
 
-/// How the reader holds one foldable callout, by its marker's first source byte: the one input
-/// a preparation reads for it (`Inputs::folds`). The DM's state is the written one (`-` closed,
+/// One foldable callout of a document's words: its place among every foldable callout of the
+/// source, in order (also one inside a closed callout, which draws nothing), and its title
+/// line's words. A reader holds a callout another way than written by this key, so the state
+/// stays with its callout while the callouts around it open and close; a callout the key does
+/// not find again (another callout before it, its title changed) is as written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct FoldKey {
+    pub at: usize,
+    pub title: u64,
+}
+
+/// How the reader holds one foldable callout, by its key: the one input a preparation reads
+/// for it (`Inputs::folds`). The DM's state is the written one (`-` closed,
 /// `+` open) unless `flipped`; `found` opens one the DM keeps closed while a find matches in it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct FoldState {
@@ -290,7 +302,7 @@ pub(crate) struct FoldState {
 }
 
 /// No callout held another way: each as its marker says.
-pub(crate) fn as_written(_: usize) -> FoldState {
+pub(crate) fn as_written(_: FoldKey) -> FoldState {
     FoldState::default()
 }
 
@@ -559,9 +571,9 @@ pub(crate) struct Inputs<'a> {
     /// The document holds a note's or an entry's sections, each under its H2 heading: each
     /// such heading is a [`Block::Section`] in the reader's look (`Markdown::sections`).
     pub sections: Option<Sections>,
-    /// How the reader holds each foldable callout, by its marker's first source byte (`as_written`
-    /// for none held another way). Write draws every callout whole.
-    pub folds: &'a dyn Fn(usize) -> FoldState,
+    /// How the reader holds each foldable callout, by its key (`as_written` for none held
+    /// another way). Write draws every callout whole.
+    pub folds: &'a dyn Fn(FoldKey) -> FoldState,
     /// The notes shown around this document's embeds, the outermost first and this document
     /// last (`lookup::embed::shown`): a paragraph that is only an embed of a note draws the
     /// note's words. None: every embed is a link.
@@ -1199,6 +1211,8 @@ pub(super) struct PreparedBlocks {
     pub rows: Vec<Row>,
     /// Where the controls' own words are in the source.
     pub spans: Spans,
+    /// Every foldable callout of the source, in order: the ones a closed callout hides too.
+    pub folds: Vec<FoldKey>,
 }
 
 /// The blocks as the parse makes them, before they are put in rows.
@@ -1217,6 +1231,7 @@ impl Parsed {
             source: self.source,
             rows,
             spans: Spans::default(),
+            folds: Vec::new(),
         }
     }
 }
@@ -1421,7 +1436,24 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
         &comments,
         inputs.source.written(),
     );
+    // Every foldable callout of the source, counted also where the parse draws nothing.
+    let mut folds: Vec<FoldKey> = Vec::new();
     for (event, range) in events {
+        let fold_key = matches!(event, Event::Start(Tag::BlockQuote(_)))
+            .then(|| callout::callout(&parsed[range.clone()]))
+            .flatten()
+            .filter(|found| found.fold != callout::Fold::None)
+            .map(|found| {
+                use std::hash::{Hash as _, Hasher as _};
+                let mut title = std::collections::hash_map::DefaultHasher::new();
+                parsed[range.start..(range.start + found.line_end).min(range.end)].hash(&mut title);
+                let key = FoldKey {
+                    at: folds.len(),
+                    title: title.finish(),
+                };
+                folds.push(key);
+                key
+            });
         if range.start < skip_to {
             continue;
         }
@@ -1921,16 +1953,18 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                     let foldable =
                         found.fold != callout::Fold::None && !inputs.source.written() && drawn;
                     let marker = range.start + found.marker.start..range.start + found.marker.end;
-                    let state = if foldable {
-                        (inputs.folds)(marker.start)
-                    } else {
-                        FoldState::default()
+                    let state = match fold_key.filter(|_| foldable) {
+                        Some(key) => (inputs.folds)(key),
+                        None => FoldState::default(),
                     };
                     let by_dm = (found.fold != callout::Fold::Folded) != state.flipped;
                     let folded = foldable && !by_dm && !state.found;
-                    if foldable && let Some(control) = blocks.control(marker) {
+                    if let Some(key) = fold_key.filter(|_| foldable)
+                        && let Some(control) = blocks.control(marker)
+                    {
                         target.fold = Some(FoldMark {
                             control,
+                            key,
                             open: !folded,
                             found: !by_dm && state.found,
                             body: (line_end + 1).min(range.end)..range.end,
@@ -2147,6 +2181,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
         blocks.prepared.rows()
     };
     prepared.spans = spans;
+    prepared.folds = folds;
     prepared
 }
 
@@ -2323,7 +2358,7 @@ mod tests {
     fn tracked_held(
         source: &str,
         written: bool,
-        folds: &dyn Fn(usize) -> FoldState,
+        folds: &dyn Fn(FoldKey) -> FoldState,
     ) -> PreparedBlocks {
         prepare(
             source,
@@ -2525,6 +2560,8 @@ mod tests {
         let tip = callouts.find("[!tip]-").unwrap();
         let [fold] = folds(&read.blocks).try_into().unwrap();
         assert_eq!((fold.control.source().0, fold.open), (tip, false));
+        assert_eq!((read.folds.as_slice(), fold.key.at), (&[fold.key][..], 0));
+        let tip = fold.key;
         assert_eq!(&callouts[fold.body.clone()], "> Hidden words.\n");
         // Held open by the DM (or by a find), the callout draws its body under its title.
         for held in [
@@ -2537,8 +2574,8 @@ mod tests {
                 found: true,
             },
         ] {
-            let open = tracked_held(callouts, false, &|at| {
-                if at == tip {
+            let open = tracked_held(callouts, false, &|key| {
+                if key == tip {
                     held
                 } else {
                     FoldState::default()
@@ -2558,11 +2595,27 @@ mod tests {
             kinds(&tracked(open, false).blocks)[1],
             "Faq \u{b7} The toll\nTwo silver."
         );
-        let closed = tracked_held(open, false, &|at| FoldState {
-            flipped: at == 2,
+        let closed = tracked_held(open, false, &|key| FoldState {
+            flipped: key.at == 0,
             found: false,
         });
         assert_eq!(kinds(&closed.blocks)[1], "Faq \u{b7} The toll");
+        // A callout inside a closed one draws nothing and still has its place: the callout
+        // after them is the third whether the outer one is open or closed.
+        let nested = "> [!note]- Outer\n> Outer words.\n> > [!tip]+ Inner\n> > Inner words.\n\n> [!faq]- Last\n> Last words.\n";
+        for outer in [false, true] {
+            let read = tracked_held(nested, false, &|key| FoldState {
+                flipped: outer && key.at == 0,
+                found: false,
+            });
+            assert_eq!(read.folds.len(), 3, "outer open: {outer}");
+            let shown: Vec<usize> = folds(&read.blocks).iter().map(|fold| fold.key.at).collect();
+            assert_eq!(
+                shown,
+                if outer { vec![0, 1, 2] } else { vec![0, 2] },
+                "outer open: {outer}"
+            );
+        }
         let written = tracked(callouts, true);
         assert!(
             kinds(&written.blocks).contains(&"[!tip]-\nHidden words.".to_owned()),
@@ -3046,6 +3099,10 @@ mod tests {
         for (source, chain) in [
             ("![[Ferry]]", Some(&deep[..])),
             ("See ![[Ferry]] at dawn.", Some(&top[..])),
+            (
+                "![[Ferry|the ferry]] remains closed beside ![[Ford]]",
+                Some(&top[..]),
+            ),
             ("- ![[Ferry]]", Some(&top[..])),
             ("![[Ferry]]", None),
         ] {

@@ -1391,7 +1391,7 @@ impl Sessions {
                     (&[note], Some(heading))
                         if fs::read_to_string(&self.notes[note].path)
                             .ok()
-                            .and_then(|text| section_text(body_of(&text), heading))
+                            .and_then(|text| part(body_of(&text)))
                             .is_none() =>
                     {
                         gone(heading)

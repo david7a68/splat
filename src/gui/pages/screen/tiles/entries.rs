@@ -587,8 +587,8 @@ fn pin(
 enum Named {
     /// A related, feature or spell link: its entry by id.
     Entry(EntryLink),
-    /// A note link's words (`[[…]]`).
-    Note(String),
+    /// Where a note link goes, as the reader that showed it found it (`kit::markdown::OnNote`).
+    Note(crate::lookup::card::Destination),
     /// A bold name's words.
     Bold(String),
 }
@@ -613,16 +613,18 @@ fn follow_named(
     if pin_it {
         let found = match &named {
             Named::Entry(link) => link.place_in(&index),
-            Named::Note(words) | Named::Bold(words) => {
-                match index.resolve_link(words, Some(from)) {
-                    crate::world::Go::Item(at, _) => Some(at),
-                    crate::world::Go::Many(_)
-                    | crate::world::Go::Missing(_)
-                    | crate::world::Go::Timeline(_)
-                    | crate::world::Go::Reload(_)
-                    | crate::world::Go::Join(_) => None,
-                }
-            }
+            Named::Note(to) => match to {
+                crate::lookup::card::Destination::Object { id, path, .. } => index.place(*id, path),
+                _ => None,
+            },
+            Named::Bold(words) => match index.resolve_link(words, Some(from)) {
+                crate::world::Go::Item(at, _) => Some(at),
+                crate::world::Go::Many(_)
+                | crate::world::Go::Missing(_)
+                | crate::world::Go::Timeline(_)
+                | crate::world::Go::Reload(_)
+                | crate::world::Go::Join(_) => None,
+            },
         };
         if let Some(at) = found
             && let resolved @ Resolved::One(_) = crate::screen::resolve_at(&index, at)
@@ -641,9 +643,9 @@ fn follow_named(
                     .open_id(index.items[index.entry_of(at)].entry.id);
             }
         }
-        Named::Note(note) => {
-            let SplatRoot { app, ctx, .. } = root;
-            app.lookup.open_note_link(&note, Some(from), ctx);
+        Named::Note(to) => {
+            root.app.lookup.open_destination(&to);
+            root.ctx.request_repaint();
         }
         Named::Bold(words) => root.app.lookup.open_words(&words),
     }
@@ -661,32 +663,50 @@ fn reader(
 ) -> AnyElement {
     let item = &index.items[at];
     let id = item.entry.id;
-    let named = |make: fn(&str) -> Named| {
+    // A note link by where it goes, as the reader of its words found it; a bold name by its
+    // words. Ctrl with the press pins the entry here.
+    let follow: crate::gui::pages::reader::entry::OnNote = {
         let followed = tile.clone();
-        let take = tile::on(
+        Rc::new(tile::on(
             root,
             tile,
             cx,
-            move |root: &mut SplatRoot, words: &str, window, cx| {
+            move |root: &mut SplatRoot, to: &crate::lookup::card::Destination, window, cx| {
+                let pin_it = window.modifiers().control;
                 follow_named(
                     root,
                     &followed,
                     id,
-                    make(words),
-                    window.modifiers().control,
+                    Named::Note(to.clone()),
+                    pin_it,
                     window,
                     cx,
                 );
                 cx.notify();
             },
-        );
-        let take: crate::gui::pages::reader::entry::OnNote = Rc::new(take);
-        take
+        ))
     };
-    let (follow, bold) = (
-        named(|words| Named::Note(words.to_owned())),
-        named(|words| Named::Bold(words.to_owned())),
-    );
+    let bold: crate::gui::pages::reader::entry::OnNamed = {
+        let followed = tile.clone();
+        Rc::new(tile::on(
+            root,
+            tile,
+            cx,
+            move |root: &mut SplatRoot, words: &str, window, cx| {
+                let pin_it = window.modifiers().control;
+                follow_named(
+                    root,
+                    &followed,
+                    id,
+                    Named::Bold(words.to_owned()),
+                    pin_it,
+                    window,
+                    cx,
+                );
+                cx.notify();
+            },
+        ))
+    };
     let on_open = tile.clone();
     let open = tile::on(
         root,

@@ -1989,11 +1989,14 @@ fn plain_note_properties(shell: &mut Shell) {
 
 /// A plain note read in World and in Lookup, as Obsidian shows it (invented words). A folded
 /// callout opens and closes by its fold control: by the mouse, and by Tab to it and Enter or
-/// Space. A find opens it while its words match there, and closes it again with the bar. The
-/// note's embeds draw the embedded words under `From` and a link to the note; an embed of the
-/// note itself, of no note and of a name two notes share each says why it shows nothing. The
-/// state is that reader's: Lookup's reader of the note starts as written. Nothing is written to
-/// the note. Captures at 960 × 1080.
+/// Space. A find opens it while the words it shows match (not a comment's, and across a bold
+/// mark), and closes it again with the bar. A callout inside a closed one keeps the DM's state.
+/// The note's embeds draw the embedded words under `From` and a link to the note; an embed of
+/// the note itself, of no note, of a name two notes share and of a heading inside a comment
+/// each says why it shows nothing. A link in an embed goes where the embedded note says. The
+/// state is that reader's: Lookup's reader of the note starts as written. In a long note, the
+/// find counts and visits an embed's match in its place, drawn or not, and Tab brings a far
+/// fold control into view. Nothing is written to the note. Captures at 960 × 1080.
 #[test]
 fn plain_note_folds_and_embeds() {
     let mut shell = world("world-entry-links", size(px(960.0), px(1080.0)));
@@ -2001,14 +2004,38 @@ fn plain_note_folds_and_embeds() {
     for (path, words) in [
         (
             "Ferry Landing.md",
-            "# Ferry Landing\n\nAn iron gate on the north road.\n\n## Guards\n\nTwo guards stand watch at night.\n",
+            "# Ferry Landing\n\nAn iron gate on the north road.\n",
+        ),
+        (
+            "Gatehouse.md",
+            "# Gatehouse\n\nThe gatehouse is shut.\n\n## Gate\n\nThe gatehouse gate.\n\n\
+             ## Guards\n\nTwo guards stand watch at night. See [[#Gate|the gate]].\n",
+        ),
+        (
+            "Riddle.md",
+            "# Riddle\n\n%%\n## Answer\n\nThe answer is fog.\n%%\n",
         ),
         ("Places/Twin.md", "# Twin\n\nThe near twin.\n"),
         ("NPCs/Twin.md", "# Twin\n\nThe far twin.\n"),
         (
             "Vault.md",
-            "# Vault\n\n> [!secret]- The vault code\n> Seven, four, nine.\n\n![[Ferry Landing]]\n\n\
-             ![[Ferry Landing#Guards]]\n\n![[Vault]]\n\n![[Nowhere]]\n\n![[Twin]]\n",
+            "# Vault\n\n> [!secret]- The vault code\n> Seven, four, nine.\n> The culprit is Ada. \
+             %%needle%%\n\n> [!note]- Outer\n> A **brass** lamp.\n>\n> > [!tip]+ Inner\n> > Inner words.\n\n\
+             ![[Ferry Landing]]\n\n![[Gatehouse#Guards]]\n\n![[Riddle#Answer]]\n\n![[Vault]]\n\n\
+             ![[Nowhere]]\n\n![[Twin]]\n\n## Gate\n\nThe vault gate.\n",
+        ),
+        (
+            "Long Vault.md",
+            &format!(
+                "# Long Vault\n\n{}![[Gatehouse#Guards]]\n\n{}The vault watch.\n\n\
+                 > [!secret]- Far code\n> Far words.\n",
+                (1..=100)
+                    .map(|n| format!("Quiet line {n}.\n\n"))
+                    .collect::<String>(),
+                (101..=200)
+                    .map(|n| format!("Quiet line {n}.\n\n"))
+                    .collect::<String>(),
+            ),
         ),
     ] {
         let file = root(shell).join(path);
@@ -2041,12 +2068,19 @@ fn plain_note_folds_and_embeds() {
             ("This note embeds itself (Vault)", "the note itself"),
             ("No note is named Nowhere", "no note"),
             ("2 notes are named Twin", "two notes"),
+            ("Riddle has no heading", "a heading inside a comment"),
         ] {
             assert!(
                 drawn(shell, words),
                 "{host}: the embed of {why}: {words}: {:?}",
                 shell.texts()
             );
+        }
+        for (words, why) in [
+            ("The gatehouse is shut.", "words above the heading"),
+            ("The answer is fog.", "a comment's words"),
+        ] {
+            assert!(!drawn(shell, words), "{host}: an embed leaves out {why}");
         }
         loud.extend(crate::gui::pages::reader::entry::quiet_frame(shell, host).err());
         shell.click(fold);
@@ -2094,10 +2128,55 @@ fn plain_note_folds_and_embeds() {
             !drawn(shell, code),
             "{host}: the callout closes with the bar"
         );
+        // A find matches the words a reader shows: a comment's words open nothing, and words
+        // across a bold mark open the callout they are in.
+        let lamp = "A brass lamp.";
+        shell.press("ctrl-f");
+        shell.type_text("needle");
+        assert!(
+            drawn(shell, "No matches") && !drawn(shell, code),
+            "{host}: a comment's words open no callout: {:?}",
+            shell.texts()
+        );
+        shell.press("ctrl-f");
+        shell.type_text("brass lamp");
+        assert!(
+            drawn(shell, lamp) && drawn(shell, "1 of 1"),
+            "{host}: the find opens the callout its shown words match in: {:?}",
+            shell.texts()
+        );
+        shell.press("escape");
+        assert!(!drawn(shell, lamp), "{host}: and it closes with the bar");
+        // The DM closes a callout inside a closed one: it stays closed while its outer one
+        // closes and opens again.
+        let (outer, inner) = ("Callout: Note \u{b7} Outer", "Callout: Tip \u{b7} Inner");
+        shell.click(outer);
+        assert!(
+            drawn(shell, "Inner words."),
+            "{host}: the inner callout is open as written"
+        );
+        shell.click(inner);
+        assert!(!drawn(shell, "Inner words."), "{host}: the DM closes it");
+        shell.click(outer);
+        shell.click(outer);
+        assert!(
+            drawn(shell, lamp) && !drawn(shell, "Inner words."),
+            "{host}: the inner callout stays closed"
+        );
+        shell.click(outer);
         // World's reader leaves it open: Lookup's reader of the note starts as written.
         if host == "World" {
             shell.click(fold);
             assert!(drawn(shell, code), "World: open again");
+            // A link in an embed goes where the embedded note says: Gatehouse's own gate, not
+            // the Vault's.
+            shell.click("the gate");
+            shell.settle();
+            assert_eq!(
+                shell.read(|root| root.app.world_page.selected()),
+                Some(crate::world::note_id("Gatehouse.md")),
+                "World: the embed's link opens the embedded note's heading"
+            );
         }
     }
     // The embed's `From` link opens the embedded note.
@@ -2108,11 +2187,67 @@ fn plain_note_folds_and_embeds() {
         Some("Ferry Landing"),
         "the From link opens the embedded note"
     );
+    shell.update(|root, _, _| {
+        root.app.lookup.clear_search();
+        root.app.lookup.open = false;
+    });
+    look_up(shell, "Vault");
+    shell.click("the gate");
+    shell.settle();
+    assert_eq!(
+        lookup_shows(shell).as_deref(),
+        Some("Gatehouse"),
+        "Lookup: the embed's link opens the embedded note's heading"
+    );
+    // Lookup shows a note with none of the long note's words.
+    shell.update(|root, _, _| {
+        root.app.lookup.clear_search();
+        root.app.lookup.open = false;
+    });
+    look_up(shell, "Ferry Landing");
     assert_eq!(
         std::fs::read_to_string(&file).unwrap(),
         written,
         "a fold and a find write nothing"
     );
+    // A long note in World: Tab brings a fold control far down into view; the find counts
+    // and visits the match in an embed in its place, while the embed is not drawn.
+    shell.click("World");
+    let long = crate::world::note_id("Long Vault.md");
+    shell.update(move |root, _, _| root.app.world_page.press_note(long));
+    shell.settle();
+    let far = format!(
+        "{}Callout: Secret \u{b7} Far code",
+        crate::gui::kit::markdown::FOCUSED
+    );
+    let mut reached = None;
+    for _ in 0..40 {
+        shell.press("tab");
+        if let Some(bounds) = shell.bounds(&far) {
+            reached = Some(bounds);
+            break;
+        }
+    }
+    let reached = reached.expect("Tab reaches the far fold control");
+    assert!(
+        reached.top() >= px(0.0) && reached.bottom() <= px(1080.0),
+        "Tab brings the far fold control into view: {reached:?}"
+    );
+    let (guards, watch) = ("Two guards stand watch at night.", "The vault watch.");
+    shell.press("ctrl-f");
+    shell.type_text("watch");
+    assert!(
+        drawn(shell, "1 of 2") && drawn(shell, guards) && !drawn(shell, watch),
+        "the first match is the embed's, counted while it was not drawn: {:?}",
+        shell.texts()
+    );
+    shell.press("enter");
+    assert!(
+        drawn(shell, "2 of 2") && drawn(shell, watch) && !drawn(shell, guards),
+        "Next goes on to the words below the embed: {:?}",
+        shell.texts()
+    );
+    shell.press("escape");
     assert_eq!(loud, Vec::<String>::new(), "each host's quiet frame");
 }
 

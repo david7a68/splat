@@ -291,6 +291,9 @@ pub(super) struct Marks {
     pub found: Found,
     pub current: Option<usize>,
     pub reveal: bool,
+    /// The current match is in an embed's words, which start at this source byte: the embed
+    /// comes into view, and its own reader brings the match into view (`markdown::FindPart`).
+    pub inner: Option<usize>,
 }
 
 impl FindHandle {
@@ -441,6 +444,7 @@ impl FindHandle {
             found,
             current,
             reveal,
+            inner: None,
         }
     }
 
