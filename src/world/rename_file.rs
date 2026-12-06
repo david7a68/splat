@@ -1,6 +1,6 @@
 //! `Rename the file to <name>.md`, from the press to its end (#1150): one owner for the app
 //! (`Renames`, shared by both readers), one state (`RenameFile`) and one function that moves it
-//! (`Owner::step`). One rename runs at a time; each refusal stays with its note (`RenameKey`).
+//! (`Owner::step`). One rename runs at a time; each refusal stays with its note (`NoteOwner`).
 //!
 //! 1. **Checking.** The press saves the typed words. Then, on another thread, the files are
 //!    checked (`ContentIndex::checked`: each file whose stamp differs from the index's is read
@@ -38,26 +38,6 @@ pub(crate) const BUSY: &str = "Another file rename is checking the files. Try ag
 pub(crate) const CHECKING: &str =
     "Splat checks the files before it renames. You can go on working.";
 
-/// Which note a file rename is of: its campaign, its identity and its file. The one key of a
-/// rename and of its refusal (`RenameKey::of`).
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct RenameKey {
-    campaign: Uuid,
-    note: Uuid,
-    path: String,
-}
-
-impl RenameKey {
-    /// The key of `item`'s rename in `campaign`.
-    pub(crate) fn of(campaign: Uuid, item: &Item) -> Self {
-        Self {
-            campaign,
-            note: item.entry.id,
-            path: item.entry.path.clone(),
-        }
-    }
-}
-
 /// The app's file renames, shared by both readers (`Reader::use_texts_of`): a handle, whose
 /// clones are the same owner.
 #[derive(Clone, Default)]
@@ -67,7 +47,7 @@ pub(crate) struct Renames(Rc<RefCell<Owner>>);
 struct Owner {
     state: RenameFile,
     /// Each note's last refusal, until that note's next press.
-    refused: HashMap<RenameKey, String>,
+    refused: HashMap<NoteOwner, String>,
 }
 
 /// Where the one rename is.
@@ -80,7 +60,7 @@ enum RenameFile {
 }
 
 struct Checking {
-    key: RenameKey,
+    key: NoteOwner,
     /// The reader that pressed (`Held`'s number): its frame takes the answer and the result.
     reader: u64,
     campaign: Campaign,
@@ -131,8 +111,9 @@ pub(crate) enum RenameMove<'a> {
 
 /// How a rename ended at a frame.
 pub(crate) enum Ended {
-    /// The files are written: the rename, for its result and its Undo.
-    Written(FileRename),
+    /// The files are written: the rename, for its result and its Undo, and the note's owner
+    /// where its file is now.
+    Written(FileRename, NoteOwner),
     /// It did not happen; its note's row says why (`Renames::refused`).
     Refused,
 }
@@ -174,7 +155,7 @@ impl Renames {
     }
 
     /// Whether the rename of `key` is checking the files.
-    pub(crate) fn checking(&self, key: &RenameKey) -> bool {
+    pub(crate) fn checking(&self, key: &NoteOwner) -> bool {
         matches!(&self.0.borrow().state, RenameFile::Checking(checking) if checking.key == *key)
     }
 
@@ -184,7 +165,7 @@ impl Renames {
     }
 
     /// Why the last rename of `key` did not happen.
-    pub(crate) fn refused(&self, key: &RenameKey) -> Option<String> {
+    pub(crate) fn refused(&self, key: &NoteOwner) -> Option<String> {
         self.0.borrow().refused.get(key).cloned()
     }
 
@@ -225,7 +206,10 @@ impl Owner {
                     waker,
                 },
             ) => {
-                let key = RenameKey::of(campaign.id, item);
+                // World renames only a campaign's own note.
+                let Some(key) = NoteOwner::of(item, campaign) else {
+                    return None;
+                };
                 self.refused.remove(&key);
                 // Typed words go with the file: they are saved first, and then the file is the
                 // bytes the note's text draft holds. So are the other notes' words, as their
@@ -311,7 +295,7 @@ impl Owner {
                                 "Another campaign is open now. Nothing was renamed.".to_owned()
                             })?;
                         if checking.pressed != Some(crate::lookup::text_hash(plan.seen()))
-                            && !texts.holds(open, checking.key.note, plan.seen())
+                            && !texts.holds(open, checking.key.id, plan.seen())
                         {
                             return Err(format!(
                                 "{} changed on disk. Nothing was renamed.",
@@ -322,7 +306,7 @@ impl Owner {
                     })(),
                 };
                 Some(match written {
-                    Ok(rename) => Ended::Written(rename),
+                    Ok(rename) => Ended::Written(rename, checking.key.moved_to(&checking.to)),
                     Err(reason) => {
                         self.refused.insert(checking.key, reason);
                         Ended::Refused

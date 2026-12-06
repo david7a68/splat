@@ -125,7 +125,7 @@ pub(crate) fn render(
     };
     let index = root.app.lookup.index();
     root.app.world_page.follow_campaign(campaign.id);
-    let header = header(root, index.as_deref(), cx);
+    let header = header(root, index.as_deref(), window, cx);
     let page = div()
         .key_context("World")
         .on_action(cx.listener(escape))
@@ -221,6 +221,7 @@ pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
 fn header(
     _root: &mut SplatRoot,
     index: Option<&ContentIndex>,
+    window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = theme::colors();
@@ -253,7 +254,7 @@ fn header(
         );
         // The rows are built only while the menu is open: a closed menu costs nothing however
         // many notes need fixing.
-        let open = kit::menu::is_open(&gpui::ElementId::from("world-fixing"), cx);
+        let open = kit::menu::is_open(&gpui::ElementId::from("world-fixing"), window, cx);
         for &at in index.note_faults().listed().iter().filter(|_| open) {
             let id = index.items[at].entry.id;
             menu = menu.item(

@@ -129,11 +129,11 @@ fn list_and_sheet() {
     );
     shell.press("shift-f10");
     assert!(
-        !shell.update(|_, _, cx| crate::gui::kit::menu::any_open(cx)),
+        !shell.update(|_, window, cx| crate::gui::kit::menu::any_open(window, cx)),
         "no row menu"
     );
     shell.right_click(&format!("id:party-member-{}", members[1]));
-    assert!(!shell.update(|_, _, cx| crate::gui::kit::menu::any_open(cx)));
+    assert!(!shell.update(|_, window, cx| crate::gui::kit::menu::any_open(window, cx)));
     shell.click(&format!("id:party-member-{}", members[1]));
     for (tab, page, step) in [
         ("Actions", 1, "04-page-actions"),

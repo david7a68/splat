@@ -1054,31 +1054,30 @@ fn faults(
         if let Some(to) = file {
             let name = to.rsplit('/').next().unwrap_or(to).to_owned();
             let to = to.clone();
-            message =
-                message.action(
-                    kit::Button::secondary(
-                        host.id("world-rename-file"),
-                        if facts.renaming {
-                            "Checking the files…".to_owned()
-                        } else {
-                            format!("Rename the file to {name}")
-                        },
-                    )
-                    .density(theme::Density::Read)
-                    .blocked(facts.rename_blocked)
-                    .on_click(act(cx, move |root, campaign, _, _, _| {
-                        let Some(index) = root.app.lookup.index() else {
-                            return;
-                        };
-                        let Some(at) = index.position(id) else {
-                            return;
-                        };
-                        let item = std::sync::Arc::clone(&index.items[at]);
-                        let waker = root.ctx.waker();
-                        host.reader(root)
-                            .rename_file(campaign, &item, index, &to, waker);
-                    })),
-                );
+            message = message.action(
+                kit::Button::secondary(
+                    host.id("world-rename-file"),
+                    if facts.renaming {
+                        "Checking the files…".to_owned()
+                    } else {
+                        format!("Rename the file to {name}")
+                    },
+                )
+                .density(theme::Density::Read)
+                .blocked(facts.rename_blocked)
+                .on_click(act(cx, move |root, campaign, _, _, _| {
+                    let Some(index) = root.app.lookup.index() else {
+                        return;
+                    };
+                    let Some(at) = index.position(id) else {
+                        return;
+                    };
+                    let item = std::sync::Arc::clone(&index.items[at]);
+                    let waker = root.ctx.waker();
+                    host.reader(root)
+                        .rename_file(campaign, &item, index, &to, waker);
+                })),
+            );
         }
         column = column.child(message);
         if let Some(reason) = &facts.rename_refused {
@@ -1422,7 +1421,7 @@ pub(super) fn picker(
     if view.focus {
         reader.picker_focused();
         kit::picker::open(picker_id.clone(), window, cx);
-    } else if key != "part_of" && !kit::menu::is_open(&picker_id, cx) {
+    } else if key != "part_of" && !kit::menu::is_open(&picker_id, window, cx) {
         // Its search closed with no choice (Escape, a press outside): so does the picker, and
         // its trigger with it. The picker gives the keyboard back to the row's Change (or
         // Choose), which opened it.

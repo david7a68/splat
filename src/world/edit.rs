@@ -607,8 +607,9 @@ impl Reader {
         match EditDraft::open(campaign, &item.entry) {
             Ok(draft) => {
                 self.edits.insert(item.entry.id, draft);
-                self.end(super::Slot::Discarded);
-                self.end(super::Slot::Change);
+                // Only this note's draft let go ends: another note's keeps its Undo.
+                self.end(super::Slot::Discarded(campaign.id, item.entry.id));
+                self.end_change_of(item, campaign);
                 self.kept = None;
                 self.picker = None;
                 self.error = None;
@@ -1007,21 +1008,29 @@ impl Reader {
     /// Whether the Undo of a Discard that dropped changes shows: while the DM reads that entry
     /// again, or whatever entry is open when the draft's note is gone, in its own campaign. Its
     /// draft's name, when it shows.
+    #[cfg(test)]
     pub(super) fn discarded_shows(
         &self,
         campaign: &Campaign,
         id: Uuid,
         index: &ContentIndex,
     ) -> Option<&str> {
-        match self.held.results.get(&super::Slot::Discarded)?.value() {
-            super::ReaderResult::Discarded(at, draft)
-                if (*at == id || index.position(*at).is_none())
-                    && draft.campaign == campaign.id =>
-            {
-                Some(draft.name.as_str())
-            }
-            _ => None,
-        }
+        // Its own note's draft by its owner; one whose note is gone from the campaign's index of
+        // drafts and texts let go (`kept::Kept::anywhere_in`).
+        let own = self
+            .held
+            .results
+            .get(&super::Slot::Discarded(campaign.id, id));
+        own.into_iter()
+            .chain(self.held.results.anywhere_in(campaign.id))
+            .find_map(|shown| match shown.value() {
+                super::ReaderResult::Discarded(at, draft)
+                    if *at == id || index.position(*at).is_none() =>
+                {
+                    Some(draft.name.as_str())
+                }
+                _ => None,
+            })
     }
 
     /// The draft follows its file: a rename in Obsidian keeps the identity, and a draft with no
@@ -1089,16 +1098,19 @@ impl Reader {
             Ok(Saved::Written(change)) => {
                 self.picker = None;
                 self.form_focused = false;
-                self.held
-                    .results
-                    .record(super::ReaderResult::Change(change));
+                let owner = index
+                    .position(id)
+                    .and_then(|at| super::NoteOwner::of(&index.items[at], campaign));
+                self.keep(owner, |owner| super::ReaderResult::Change(owner, change));
                 self.kept = None;
                 return Some(Go::Reload(id));
             }
             Ok(Saved::Unchanged(disk)) => {
                 self.picker = None;
                 self.form_focused = false;
-                self.end(super::Slot::Change);
+                if let Some(at) = index.position(id) {
+                    self.end_change_of(&index.items[at], campaign);
+                }
                 // A refused group change is not in the note. The note's own warning says why.
                 self.kept = (!draft.groups_refused).then(|| (draft.path.clone(), disk));
                 return Some(Go::Reload(id));
@@ -2040,6 +2052,19 @@ mod tests {
             .held
             .results
             .record(super::super::ReaderResult::Discarded(id, Box::new(draft)));
+        // Review finding 6: the edit form of another note (Vell) leaves Rook's draft let go.
+        let vell =
+            super::super::create_entry(&home, "Vell", &super::super::WorldType::NPC).unwrap();
+        let index = ContentIndex::load(&[], Some(&home)).unwrap();
+        reader.begin_edit(&home, &index.items[index.position(vell).unwrap()]);
+        assert!(
+            reader
+                .held
+                .results
+                .get(&super::super::Slot::Discarded(home.id, id))
+                .is_some(),
+            "finding-6-other-form-keeps-it"
+        );
         // The note goes in its own campaign: the Undo is offered there.
         fs::remove_file(home_dir.path().join(&entry.path)).unwrap();
         let home_index = ContentIndex::load(&[], Some(&home)).unwrap();
@@ -2059,7 +2084,7 @@ mod tests {
             reader.discarded_shows(&other, open, &other_index).is_none(),
             "owner-other"
         );
-        reader.end(super::super::Slot::Discarded);
+        reader.end(super::super::Slot::Discarded(home.id, id));
     }
 
     #[test]

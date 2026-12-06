@@ -1065,14 +1065,14 @@ fn the_roster_menu_ctrl_s_and_discard_with_undo() {
     assert!(shell.read(|root| root.app.encounters.encounter_dirty()));
     let menu = first_target(&mut shell, "id:roster-menu:");
     shell.click(&menu);
-    assert!(shell.update(|_, _, cx| crate::gui::kit::menu::any_open(cx)));
+    assert!(shell.update(|_, window, cx| crate::gui::kit::menu::any_open(window, cx)));
     shell.press("ctrl-s");
     assert!(
         shell.read(|root| root.app.encounters.encounter_dirty()),
         "Ctrl+S under an open menu saves nothing"
     );
     shell.press("escape");
-    assert!(!shell.update(|_, _, cx| crate::gui::kit::menu::any_open(cx)));
+    assert!(!shell.update(|_, window, cx| crate::gui::kit::menu::any_open(window, cx)));
     // So does the close prompt, the window's own modal.
     shell.update(|root, _, _| root.app.confirm_close = true);
     shell.press("ctrl-s");
@@ -2209,6 +2209,8 @@ fn the_encounters_loot_list() {
         rolled.len() - 1,
         "Remove takes the line"
     );
+    // The removal's Undo stands `L` after its words (`kit::Message::action`, #1178).
+    shell.capture("run-loot__06-loot-removed__1200x1400");
     shell.click("Undo remove loot");
     assert_eq!(loot(&mut shell), rolled, "Undo puts it back");
     // The arrow keys choose a suggestion: Down from the field takes the first, Down the next, Up
