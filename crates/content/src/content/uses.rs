@@ -208,7 +208,10 @@ mod tests {
         assert!(targets.contains(&UseTarget::Name("wolf den".into())));
         assert!(!targets.contains(&UseTarget::Name("hidden wolf".into())));
         // A Timeline event's link names no note, not even one named Timeline.
-        assert!(!targets.contains(&UseTarget::Name("timeline".into())));
+        assert!(
+            !targets.contains(&UseTarget::Name("timeline".into())),
+            "an event's link is no use of a note named Timeline"
+        );
         assert_eq!(targets.len(), 7, "{targets:?}");
     }
 }
