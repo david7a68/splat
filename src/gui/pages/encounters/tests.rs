@@ -379,6 +379,24 @@ fn a_new_encounter_is_built_saved_and_removed() {
         Some("Ashfall Crossing".to_owned())
     );
     shell.capture("encounter-build__02-new-encounter__1200x800");
+    // Issue #1149: the creature filter's choices are made once for the campaign read, and a
+    // frame where nothing changed shares them while the menu is open.
+    shell.click("Filter creatures");
+    let made = || splat_encounters_ui::encounters::FILTER_CHOICES_MADE.with(std::cell::Cell::get);
+    let before = made();
+    shell.update(|_, _, cx| cx.notify());
+    shell.settle();
+    shell.frame_cost(3);
+    assert_eq!(
+        made(),
+        before,
+        "an unchanged frame shares the filter menu's choices"
+    );
+    assert!(
+        made() > 0,
+        "the open menu's choices were made: the count above saw the menu"
+    );
+    shell.click("Filter creatures");
     shell.click("Find a creature or party member");
     shell.type_text("wolf");
     // Each result's facts are whole: Add starts `L` after the widest of them, here Cinder

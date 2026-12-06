@@ -2084,22 +2084,30 @@ fn roster_row(
 
 impl Encounters {
     /// The creature filter's choices: each fact's values among the creatures the open search
-    /// offers, with how many have each. Worked out only while the filter's menu is open.
-    pub fn filter_choices(
-        &self,
-    ) -> BTreeMap<splat::content::creature_filter::Facet, Vec<(String, usize)>> {
+    /// offers, with how many have each. Asked only while the filter's menu is open, and made
+    /// once for each read of the campaign and each search (all creatures, or a group's): a
+    /// frame where neither changed shares the kept ones.
+    pub fn filter_choices(&mut self) -> Arc<splat::content::creature_filter::Choices> {
         let Some(snapshot) = self.snapshot.as_ref() else {
-            return BTreeMap::new();
+            return Arc::default();
         };
         let unlinked = self
             .draft
             .as_ref()
             .is_none_or(|draft| draft.add_to.is_some());
-        splat::content::creature_filter::choices(
-            snapshot
-                .search_list(unlinked)
-                .creatures()
-                .filter_map(|c| c.facets.as_ref()),
-        )
+        let list = snapshot.search_list(unlinked);
+        let key = (list.revision, unlinked);
+        match &self.filter_choices {
+            Some((kept, choices)) if *kept == key => choices.clone(),
+            _ => {
+                #[cfg(any(test, feature = "test-support"))]
+                FILTER_CHOICES_MADE.with(|made| made.set(made.get() + 1));
+                let choices = Arc::new(splat::content::creature_filter::choices(
+                    list.creatures().filter_map(|c| c.facets.as_ref()),
+                ));
+                self.filter_choices = Some((key, choices.clone()));
+                choices
+            }
+        }
     }
 }

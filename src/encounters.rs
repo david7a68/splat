@@ -2688,6 +2688,8 @@ thread_local! {
     static SEARCH_RANKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many times a search copied the roster's creatures for its ranking (issue #518).
     static ROSTER_COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many times the creature filter's choices were made (issue #1149).
+    pub static FILTER_CHOICES_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 struct Snapshot {
@@ -3591,6 +3593,9 @@ pub struct Encounters {
     ledger_clock: crate::encounter_run::WordsClock,
     /// The list's search: its index of the rows' names and its last result (`LedgerSearch`).
     ledger_search: model::LedgerSearch,
+    /// The creature filter's choices, by the campaign read and the search they were made for
+    /// (`filter_choices`).
+    filter_choices: Option<((Uuid, bool), Arc<splat::content::creature_filter::Choices>)>,
     /// G118: the Ready rows' difficulty lines, by template id, each under its `Roster::key`,
     /// room, font and scale. The page owns them; a new key replaces an entry, and a template
     /// that leaves the snapshot loses its entry at the next snapshot revision.
