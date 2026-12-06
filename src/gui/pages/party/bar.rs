@@ -186,9 +186,8 @@ pub(super) fn render(
             .rounded(theme::RADIUS_CONTROL)
             .border(theme::FOCUS_WIDTH)
             .border_color(gpui::transparent_black())
-            .track_focus(&focus)
-            .focus_visible(|s| s.border_color(c.focus))
             .aria_label(format!("{count}: {words}"))
+            .map(|more| kit::focus::tab_stop(more, &focus, kit::focus::Ring::Edge, window, cx))
             .child(kit::text(Type::Small, c.muted, count.clone()))
             .with_tooltip(lines.join("\n"))
             .when(focus.is_focused(window), |more| {

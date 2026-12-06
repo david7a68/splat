@@ -1003,6 +1003,8 @@ pub(super) fn layer(
             closes.update(cx, |state, cx| state.links_close(cx));
         }));
     let layer = crate::gui::kit::target(layer, "Link picker");
+    // Its rows lie on the raised surface (`kit::surface`).
+    let layer = crate::gui::kit::surface::raised(layer);
     Some(match anchor {
         Some(place) => gpui::deferred(
             gpui::anchored()
@@ -1015,10 +1017,11 @@ pub(super) fn layer(
         )
         .with_priority(1)
         .into_any_element(),
-        None => layer
+        None => div()
             .absolute()
             .top(Type::Prose.line())
             .left(px(0.0))
+            .child(layer)
             .into_any_element(),
     })
 }
