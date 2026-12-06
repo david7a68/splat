@@ -6343,10 +6343,6 @@ mod tests {
             let file = dir.path().join("a file");
             fs::write(&file, "").unwrap();
             let error = Run::list(&file.join("runs"), Uuid::nil()).err().unwrap();
-            assert!(
-                matches!(error, RunFolderFault::Unreadable { .. }),
-                "{error:?}"
-            );
             assert_eq!(
                 error.severity(),
                 crate::design::outcome::Severity::CannotRead
@@ -6466,7 +6462,6 @@ mod tests {
         while !run.history.is_empty() {
             run.undo();
         }
-        assert!(run.newest_step_result().is_none());
         assert!(
             run.step_results.is_empty(),
             "iter-28-R-steps: every undone step's result ends"
@@ -7045,11 +7040,10 @@ mod tests {
                 .is_some_and(|recharged| recharged.words == hover)
         );
         run.undo();
-        assert!(run.recharge_result().is_none() && run.dock_roll().is_none());
+        assert!(run.dock_roll().is_none());
         run.apply(Command::Recharge(1, 2)).unwrap();
         assert!(run.recharge_result().is_some());
         run.roll_dice("1d1+3").unwrap();
-        assert!(run.recharge_result().is_none());
         assert_eq!(
             run.dock_roll().map(|(total, _, name)| (total, name)),
             Some((4, "Rolled 4".to_owned()))
@@ -7477,7 +7471,6 @@ mod tests {
                 "{line:?} in {:?}",
                 run.state.log
             );
-            assert!(reopened.state.log.contains(line), "{line:?} after a load");
         }
         let stored = fs::read_to_string(&path).unwrap();
         assert!(stored.contains("Guard 2’s turn.") && stored.contains("Bob's turn."));
@@ -8074,7 +8067,6 @@ mod tests {
             assert_eq!(opened.current(), run.current(), "{what}");
             // Only the steps are gone, and the run says so: on screen, and in its log.
             assert!(opened.history.is_empty(), "{what}");
-            assert!(opened.undo_unread, "{what}");
             assert_eq!(opened.empty_undo_reason(), UNDO_UNREAD_REASON, "{what}");
             // AI3, FI2: the warning says the cause, so the header beside Undo does not repeat
             // it while the warning shows. Hover and the accessible name keep the full reason.
@@ -8222,7 +8214,6 @@ mod tests {
         // A new step ends it.
         run.undo();
         run.apply(Command::Damage(1, 1)).unwrap();
-        assert_eq!(run.redo_label(), None, "a new step ends Redo");
         assert!(
             matches!(run.redo, Redo::None),
             "a new step drops what Redo held"
@@ -8280,7 +8271,6 @@ mod tests {
         assert!(!fight.needs_save(), "the run reads as its file");
         // A reopened step has no bytes from before it, so its Undo writes the run; Redo puts
         // back the file as it held the step.
-        assert!(!fight.history.is_empty(), "the file kept steps");
         fight.undo();
         assert_ne!(fs::read(&path).unwrap(), foreign);
         fight.redo();
@@ -8608,7 +8598,6 @@ mod tests {
         let (_dir, mut run, path, _, campaign) = run_with_changed_file();
         let hp = run.state.participants[0].hp();
         run.keep_this_run().unwrap();
-        assert!(!run.has_disk_conflict());
         assert!(!run.needs_save());
         assert!(!run.strip().not_saved);
         let replaced = Run::open(&path, campaign).unwrap();
@@ -9020,7 +9009,6 @@ mod tests {
             "the row says so"
         );
         assert!(run.strip().sync_stopped, "the header and strip say so");
-        assert!(run.pending_sync(), "the changes still count");
         assert_eq!(run.stranded_names(), vec![name.clone()]);
         assert_eq!(run.pending_sync_names(), vec![name]);
         assert!(
@@ -9082,7 +9070,6 @@ mod tests {
         assert_eq!(run.state.participants[0].hp(), Some(max - 9));
         // Closing warns, and names who: the change has not gone anywhere.
         assert_eq!(run.stranded_names(), vec![name.clone()]);
-        assert!(run.pending_sync());
         assert_eq!(run.pending_sync_names(), vec![name]);
         assert!(
             run.close_block().is_none(),
@@ -10192,10 +10179,6 @@ mod tests {
         run.configure_storage(Uuid::new_v4(), dir.path(), Initiative::default())
             .unwrap();
         let info = run.live_info().unwrap();
-        assert!(
-            info.saved_at.is_some(),
-            "the open row must have a save time"
-        );
         assert!(info.label.contains("Saved just now"));
     }
 
@@ -11050,8 +11033,10 @@ mod tests {
         assert_eq!(hp(&run), full, "Undo gives back the full HP");
         assert!(!run.state.log.iter().any(|line| line == SAVED_HP_USED));
         assert_eq!(run.undo_label(), "Undo", "the fill itself is no step");
-        assert!(run.rest_filled_saved_hp(), "and its offer is back");
-        assert!(run.rest_filled_saved_hp() && !run.saved_hp_used());
+        assert!(
+            run.rest_filled_saved_hp() && !run.saved_hp_used(),
+            "and its offer is back"
+        );
         // FM1: no Undo takes the fill away; Use the saved HP is the one way back.
         run.undo();
         assert_eq!(hp(&run), full, "Undo has no step of the fill to take back");

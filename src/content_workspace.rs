@@ -3301,7 +3301,6 @@ mod tests {
                 fs::remove_file(&manifest).unwrap();
             }
             let catalogue = Catalogue::load(std::slice::from_ref(&module), None).unwrap();
-            assert!(catalogue.entries.contains_key(&id));
             assert_eq!(catalogue.entries[&id].owner, module.id);
             assert!(
                 catalogue.manifest_problems[&module.id].contains(if deleted {
@@ -3662,7 +3661,6 @@ mod tests {
         let original = splat::content::formats::fixture("Fixture.md", &format!("splat_id: {}\nsplat_kind: rule\nsplat_name: Ash Exposure\nsplat_rule: {{}}\nsplat_reading:\n  title: Ash Exposure\n  summary: Keep these words.\n  related:\n    {}: Read Captain Varra\n", Uuid::new_v4(), old.id), "\nCaptain Varra keeps her name here.\n").expect("schema-2 fixture");
         // A property that a person typed keeps its quotes; the writer would drop them.
         let original = original.replacen("---\n\n", "custom: 'keep the quotes'\n---\n\n", 1);
-        assert!(original.contains("custom: 'keep the quotes'\n---\n"));
         let new_id = Uuid::new_v4();
         let changed = redirect_reference(&original, &old, new_id).unwrap();
         assert!(changed.contains(&new_id.to_string()));

@@ -340,7 +340,6 @@ fn a_check_reaches_the_sidebar_and_the_review_list_and_changes_nothing() {
             ]),
         },
     );
-    assert!(content.reconcile.pending.is_none());
     assert!(!content.refresh_pending);
     // Reading the page starts nothing. Only the DM's click applies a change.
     let _ = content.issues(&active);
@@ -1503,7 +1502,6 @@ pub fn applied_changes_reload_the_catalogue_and_failures_are_shown(
         Some(first.id),
     );
     let has_report = |content: &CampaignContent| applied_of(&content.results, first.id).is_some();
-    assert!(has_report(&content));
     content.forget_discards_of_other_campaigns(Some(&first));
     assert!(has_report(&content), "A keeps its report while A is open");
     for _ in 0..3 {

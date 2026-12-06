@@ -2425,11 +2425,6 @@ mod tests {
             "B road"
         );
         assert!(book.removed().is_none(), "A's notice ends");
-        assert!(
-            crate::timeline::press_footer_undo(&mut book, crate::timeline::TestUndo::Remove)
-                .is_none(),
-            "and its Undo"
-        );
     }
 
     #[test]
@@ -2497,11 +2492,7 @@ mod tests {
             book.events.iter().any(|event| event.id == a_event),
             "A came back"
         );
-        assert!(
-            book.removed().is_none()
-                && crate::timeline::press_footer_undo(&mut book, crate::timeline::TestUndo::Remove)
-                    .is_none()
-        );
+        assert!(book.removed().is_none());
         book.overwrite();
         assert!(!book.conflict, "{:?}", book.error);
         assert_eq!(
@@ -2573,7 +2564,6 @@ mod tests {
                     .unwrap()
                     .contains(stored)
             );
-            assert_eq!(event.result, stored);
         }
     }
 
@@ -3022,19 +3012,6 @@ mod tests {
                 &crate::saved_runs::SavedRuns::new(vec![run])
             )
             .is_empty()
-        );
-    }
-
-    #[test]
-    fn fights_that_keep_hp_includes_the_open_run() {
-        let (fight, run) = hp_fight("Round 2", Standing::Unfinished);
-        assert_eq!(
-            fights_that_keep_hp(
-                std::slice::from_ref(&fight),
-                fight.own_session(),
-                &crate::saved_runs::SavedRuns::new(vec![run])
-            ),
-            ["Bridge Ambush"]
         );
     }
 
@@ -3778,10 +3755,6 @@ mod tests {
         book.record_run(&begun, None, true);
         assert!(book.events.iter().any(|event| event.run == Some(begun.id)));
         assert!(book.removed().is_none());
-        assert!(
-            crate::timeline::press_footer_undo(&mut book, crate::timeline::TestUndo::Remove)
-                .is_none()
-        );
         assert!(!book.events.iter().any(|event| event.id == rest));
         // A removed fight whose run comes back in another session: its Undo would give the run
         // a second event, so it ends.

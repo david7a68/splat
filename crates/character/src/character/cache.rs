@@ -294,7 +294,6 @@ mod tests {
         let replaced = cache
             .save_portrait(campaign, REMOTE, CHARACTER, second, &png(64, 64))
             .unwrap();
-        assert_ne!(saved, replaced);
         assert_eq!(
             cache.find_portrait(campaign, REMOTE, CHARACTER).as_ref(),
             Some(&replaced)

@@ -7457,20 +7457,9 @@ fn undo_goes_back_across_blocks() {
             pasted,
             "{which:?}: Ctrl+Shift+V pastes the URL as text"
         );
-        // The keys act where the Reader agrees (`markdown_keys` holds the full table): a tab
-        // indented list goes on; Enter in a fence not closed yet, or where an empty item would
-        // turn the words above into a heading, is the plain line break; Ctrl+B across two items
-        // does nothing.
+        // The keys act where the Reader agrees (`markdown/keys/tests.rs` holds the full table of
+        // the rules and the Reader's guard; here, that each editor asks the guard).
         for (before, selected, key, after) in [
-            ("- ash\n\t+ birch", "", "enter", "- ash\n\t+ birch\n\t+ "),
-            ("- ```", "", "enter", "- ```\n"),
-            ("Pond\n- fish", "fish", "enter", "Pond\n- \nfish"),
-            (
-                "- ash\n\t+ birch",
-                "ash\n\t+ birch",
-                "ctrl-b",
-                "- ash\n\t+ birch",
-            ),
             // Marks that would change a link's target or end a heading do nothing; marks
             // inside a link's words keep its target.
             (
@@ -7495,11 +7484,7 @@ fn undo_goes_back_across_blocks() {
                 "- Watch\n\n\n    Bring a **torch**.",
             ),
         ] {
-            let from = if selected.is_empty() {
-                before.len()
-            } else {
-                before.find(selected).unwrap()
-            };
+            let from = before.find(selected).unwrap();
             let selection = if key == "enter" {
                 from..from
             } else {

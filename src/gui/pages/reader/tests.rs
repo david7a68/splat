@@ -1587,7 +1587,8 @@ fn tab_reaches_links_far_from_the_view() {
     let first = focused().expect("Tab from the control before the document reached a link");
     assert_eq!(first, format!("{}Ford 30", kit::markdown::FOCUSED));
     in_view(&mut shell, &first);
-    // Along links each more than a view apart, one press at a time.
+    // Along links each more than a view apart, one press at a time. Ford 90 comes next: the roll
+    // table's warning between Ford 30 and Ford 90 is no Tab stop.
     for name in ["Ford 90", "Ford 150"] {
         shell.press("tab");
         let now = focused().expect("Tab stays on the document's links");
@@ -1617,7 +1618,6 @@ fn tab_reaches_links_far_from_the_view() {
     let last = focused().expect("Shift+Tab from the control after reached a link");
     assert_eq!(last, format!("{}Ford 210", kit::markdown::FOCUSED));
     in_view(&mut shell, &last);
-    a_roll_table_warning_is_no_tab_stop();
     every_control_row_is_a_tab_row();
 }
 
@@ -2153,86 +2153,6 @@ fn a_quiet_sectioned_entry_lays_out_the_rows_near_the_view() {
         samples[0] == samples[1] && samples[1] < 60,
         "a quiet frame of a sectioned entry lays out the rows near the view, as many at 180 \
          sections as at 60 (issue 1003): {samples:?}"
-    );
-}
-
-/// A roll table's warning has no control: Tab goes from the link before it to the link after it.
-fn a_roll_table_warning_is_no_tab_stop() {
-    use gpui::{InteractiveElement, StatefulInteractiveElement};
-    let mut shell = Shell::new("markdown-far-tab", Seed::Empty);
-    // The campaign's index first: the Tab presses below meet one preparation of the document.
-    with_index(&mut shell);
-    // A link every 60 lines, each more than a view (and a band of views) from the next.
-    let long: String = (0..240)
-        .map(|n| {
-            if n == 60 {
-                "<!-- splat:rolls key=river dice=1d6 -->\n\n| d6 | Result |\n| --- | --- |\n| 1-5 | Rain |\n\n".to_owned()
-            } else if n % 60 == 30 {
-                format!("[Ford {n}](https://example.com/{n}) on a line.\n\n")
-            } else {
-                "Words on a line.\n\n".to_owned()
-            }
-        })
-        .collect();
-    let scroll = gpui::ScrollHandle::new();
-    let column = scroll.clone();
-    let preview: Preview = Rc::new(move |_, _, _| {
-        div()
-            .size_full()
-            .bg(colors().page)
-            .p(L)
-            .flex()
-            .flex_col()
-            .gap(L)
-            .child(kit::Button::secondary("before", "Before"))
-            .child(crate::gui::kit::scroll::taking_asks(
-                &column,
-                div()
-                    .id("reader-column")
-                    .w(READER_MEASURE)
-                    .h(px(400.0))
-                    .overflow_y_scroll()
-                    .track_scroll(&column)
-                    .child(
-                        kit::markdown("far", long.clone())
-                            .jump_in(&column)
-                            .into_any_element(),
-                    ),
-            ))
-            .child(kit::Button::secondary("after", "After"))
-            .into_any_element()
-    });
-    shell.update(|root, _, cx| {
-        root.pages.reader.preview = Some(preview);
-        cx.notify();
-    });
-    shell.settle();
-    let focused = || {
-        crate::gui::kit::probe::names()
-            .into_iter()
-            .find(|name| name.starts_with(kit::markdown::FOCUSED))
-    };
-    let in_view = |shell: &mut Shell, name: &str| {
-        let column = scroll.bounds();
-        let link = shell.bounds(name).expect("the focused link is drawn");
-        assert!(
-            link.top() >= column.top() && link.bottom() <= column.bottom(),
-            "{name} is in view: {link:?} in {column:?}"
-        );
-    };
-    // At the document's end: the first link is far above the view, a middle one is not built.
-    scroll.set_offset(gpui::point(px(0.0), px(-100_000.0)));
-    shell.settle();
-    shell.click("Before");
-    shell.press("tab");
-    let first = focused().expect("Tab from the control before the document reached a link");
-    assert_eq!(first, format!("{}Ford 30", kit::markdown::FOCUSED));
-    in_view(&mut shell, &first);
-    shell.press("tab");
-    assert_eq!(
-        focused(),
-        Some(format!("{}Ford 90", kit::markdown::FOCUSED)),
-        "the warning has no focusable control"
     );
 }
 

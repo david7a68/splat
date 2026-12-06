@@ -890,7 +890,6 @@ mod tests {
         let path = write(dir.path(), "long.wav", &wav_bytes(&samples));
         let layout = Layout::read(&path).unwrap();
         let parts = layout.parts(&path, 2, 1_000_000).unwrap();
-        assert!(parts.len() >= 3);
         let mut joined = Vec::new();
         for part in &parts {
             assert!(part.length <= 2 * BYTES_PER_SECOND);

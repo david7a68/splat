@@ -489,7 +489,6 @@ pub fn iter14_e_changed_files_end_every_undo_result(
     // source change stays on disk and with A.
     let c_folder = copy_folder("copied-c");
     let c = register(&mut library, campaigns, &c_folder, true);
-    assert_ne!(a, c);
     assert_eq!(count(&library), 2);
     library.undo_registration_of(&c, campaigns).unwrap();
     reload(&mut library, campaigns);

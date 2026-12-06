@@ -490,7 +490,6 @@ mod tests {
         let (id, action) = commands.try_recv().expect("a refresh is due");
         assert!(matches!(action, Action::Refresh(_)));
         assert!(!settings.connecting(), "a refresh is not a new connection");
-        assert_ne!(settings.account(), Account::Busy);
         results
             .send(Reply {
                 id,
@@ -498,10 +497,7 @@ mod tests {
             })
             .unwrap();
         settings.poll(&ctx);
-        assert!(
-            settings.session.is_some(),
-            "the session outlives one failure"
-        );
+        // RefreshFailing has a session: the session outlives one failure.
         assert_eq!(settings.account(), Account::RefreshFailing);
         assert!(settings.error.is_none());
         assert!(commands.try_recv().is_err(), "it waits before trying again");

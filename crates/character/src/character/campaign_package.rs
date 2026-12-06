@@ -6767,17 +6767,6 @@ mod tests {
                         !end.keys().any(|path| path.ends_with(HOLDING_SUFFIX)),
                         "{at}: S5 a holding file is left"
                     );
-                    let named = |archives: BTreeSet<(String, Vec<u8>)>| -> Vec<(String, usize)> {
-                        archives
-                            .into_iter()
-                            .map(|(path, bytes)| (path, bytes.len()))
-                            .collect()
-                    };
-                    assert_eq!(
-                        named(archives(&end)),
-                        named(archives(&goal)),
-                        "{at}: S5 the archives differ"
-                    );
                     assert_eq!(
                         archives(&end),
                         archives(&goal),

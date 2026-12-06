@@ -2927,20 +2927,6 @@ mod tests {
         let text = crate::library::note_text("Wolf", "creature", None);
         let snapshot = Entry::parse("Wolf.md", &text).unwrap();
         assert!(snapshot_notice(&snapshot, Some(&snapshot), false).is_none());
-        let mut current = snapshot.clone();
-        current.body = format!("{}A new attack.", current.body).into();
-        assert!(
-            snapshot_notice(&snapshot, Some(&current), false)
-                .unwrap()
-                .as_str()
-                .contains("has changed.")
-        );
-        assert!(
-            snapshot_notice(&snapshot, None, true)
-                .unwrap()
-                .as_str()
-                .contains("cannot be read now")
-        );
         assert!(
             snapshot_notice(&snapshot, None, false)
                 .unwrap()

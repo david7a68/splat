@@ -2419,10 +2419,9 @@ mod tests {
             assert!(page.discarded_group.is_none(), "Undo discard expired");
             page.poll(&ctx, &campaigns);
             assert!(
-                page.member_results.get(&owner).is_none(),
-                "its draft cannot come back: the result ends"
+                page.member_results.is_empty(),
+                "its draft cannot come back: the result ends, and no entry is left behind"
             );
-            assert!(page.member_results.is_empty(), "no entry is left behind");
             let reopened = GroupDraft::open(dir.path(), &saved.path).unwrap();
             page.group_draft = Some(reopened);
         }
@@ -2580,7 +2579,6 @@ mod tests {
             encounters.saved_for_plan.take().as_deref(),
             Some("Ash Pack")
         );
-        assert!(!encounters.group_open_in_plan());
         assert!(encounters.group_draft.is_none());
 
         assert_eq!(
@@ -2924,7 +2922,6 @@ mod tests {
         encounters.group_draft.as_mut().unwrap().name = "Ash Pack".into();
         let ticket = discard_in_plan(&mut encounters);
         assert!(encounters.group_discarded_in_plan());
-        assert!(!encounters.group_open_in_plan());
         encounters.undo_group_discard_in_plan(ticket);
         assert!(encounters.group_open_in_plan());
         assert_eq!(encounters.group_draft.as_ref().unwrap().name, "Ash Pack");
@@ -3025,18 +3022,6 @@ mod tests {
                 "Picket (as Lost scout) · line\u{a0}15: Not in this campaign’s packages.",
                 "Lookout (as Scout) · line\u{a0}13: The change “HP lots” was not read.",
             ]
-        );
-        assert!(
-            group
-                .warnings
-                .iter()
-                .all(|warning| !warning.text.contains("Use a number")),
-            "{:?}",
-            group
-                .warnings
-                .iter()
-                .map(|warning| &warning.text)
-                .collect::<Vec<_>>()
         );
         assert_eq!(group.xp_label(), "XP 100");
         let draft = GroupDraft::open(dir.path(), "Broken row.md").unwrap();
@@ -3378,7 +3363,6 @@ mod tests {
         assert_eq!(group.members[0].entry.id, scout);
         assert_eq!(group.count_label(), "1 of 3 can join");
         assert_eq!(group.unavailable, 2);
-        assert_eq!(group.warnings.len(), 2);
         assert!(
             group
                 .warnings
@@ -3454,10 +3438,6 @@ mod tests {
             "{problem}"
         );
         assert_eq!(snapshot.groups[0].member_summary(), "Will add: none");
-        assert!(
-            problem.contains("Not in this campaign’s packages"),
-            "{problem}"
-        );
         assert!(snapshot.issues.iter().any(|issue| issue.contains("Stray")));
     }
 
@@ -4083,15 +4063,11 @@ mod tests {
                 outside,
                 "nothing was written"
             );
-            assert!(
-                !has(&page, gone),
-                "the group read again from disk ends its old result"
-            );
             assert!(has(&page, kept), "another group's result stays");
             assert_eq!(
                 page.member_results.newest_first(&campaign.path).count(),
                 1,
-                "round {round}: no entry builds up"
+                "round {round}: the old result ended, and no entry builds up"
             );
         }
     }

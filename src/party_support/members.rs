@@ -1821,15 +1821,10 @@ mod tests {
             &Entry::parse("a.md", &good).unwrap().id.to_string(),
             &Uuid::new_v4().to_string(),
         );
-        assert_ne!(broken, good, "the fixture breaks the level");
         std::fs::write(folder.join("Cal.md"), broken).unwrap();
         // Readable, with hit points the form refuses: the reader keeps to the form's check.
         let (_, huge) = new_note(&form("Dee", "2")).unwrap();
         let huge = huge.replace("value: 21", "value: 1000000000000");
-        assert!(
-            huge.contains("1000000000000"),
-            "the fixture sets the hit points"
-        );
         std::fs::write(folder.join("Dee.md"), huge).unwrap();
         std::fs::write(folder.join("Notes.md"), "Not a character.\n").unwrap();
         let read = read(root.path());

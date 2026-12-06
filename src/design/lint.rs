@@ -1817,13 +1817,7 @@ fn the_message_rules_find_what_they_should() {
         ["phrase-owner"]
     );
     // K4b: a control whose label is only an arrow; a word with an arrow, or an icon, passes.
-    for label in [
-        "←",
-        " ← ",
-        "‹",
-        "\u{2190}",
-        super::icons::phosphor::ARROW_LEFT,
-    ] {
+    for label in ["←", " ← ", "‹", super::icons::phosphor::ARROW_LEFT] {
         assert_eq!(
             rules(
                 "src/a.rs",

@@ -2287,7 +2287,6 @@ mod tests {
              ## What happened\n\n## Open threads\n\n- [ ] Who burned the ropes?\nThe ferry is gone.\n"
         )));
         assert!(after.contains(&format!("carried_from: {}\n", last.id)));
-        assert!(after.contains("carried_parts:"));
         assert_eq!(
             carried(&after).carried_parts,
             [Part::Recap, Part::Plan, Part::Threads]

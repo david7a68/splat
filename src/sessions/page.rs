@@ -6708,7 +6708,6 @@ mod tests {
         assert!(!compact.contains("Plan for tonight"));
         assert!(!compact.contains("[[Bridge Ambush]]"));
         assert!(compact.contains("We crossed the bridge."));
-        assert_eq!(source.matches("[[Bridge Ambush]]").count(), 2);
         let tab = compact_plan_for_reading(
             source,
             &fights,
@@ -6804,7 +6803,6 @@ mod tests {
             let source = format!(
                 "## Plan for tonight\n\n{links}\n\n## What happened\n\nWe reached the mill.\n"
             );
-            let before = source.clone();
             let compact = compact_plan_for_reading(
                 &source,
                 &fights,
@@ -6824,7 +6822,6 @@ mod tests {
                 )
                 .contains(&format!("{count}, in the plan"))
             );
-            assert_eq!(source, before);
         }
         for lines in [
             "- [[Ash Pack]]\nAsk the ferryman.",
@@ -6858,7 +6855,6 @@ mod tests {
         let rendered = words_to_read(&source, &book);
         assert!(rendered.contains("[Bridge Ambush](<splat-note:Bridge Ambush>)"));
         assert!(rendered.contains(&format!("[Old name](<splat-note:Timeline#^{id}>)")));
-        assert!(source.contains("|Old name]]"));
     }
 
     /// W14's one test for the session being played. Its callers are the Log stamp

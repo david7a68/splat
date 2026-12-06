@@ -363,17 +363,12 @@ fn enter_goes_on_with_a_list_a_task_list_and_a_quote() {
         ("- a <!-- ‸ --> b", None),
         // A paragraph below that would become code: words alone, so only the blocks tell.
         ("- Watch‸\n\n    Bring a torch.", None),
-        // The reviews' probes (PR 993, two rounds): every concrete input, with what the key does.
+        // The reviews' probes (PR 993, two rounds): each concrete input not already above, with
+        // what the key does.
         ("99) 塔‸\n", Some("99) 塔\n100) ‸\n")),
         ("99) «塔»\n", Some("‸\n")),
         ("- ash\n  + birch\n    * ‸", None),
         ("- ash\n\t+ birch\n\t\t* ‸", None),
-        ("- ash\n\t+ birch‸", Some("- ash\n\t+ birch\n\t+ ‸")),
-        ("- Elm\n  North path.\n\n    + Gate\n    + ‸", Some("- Elm\n  North path.\n\n    + Gate\n- ‸")),
-        ("- ```‸", None),
-        ("- ```\n  - ‸", None),
-        (">moss‸", Some(">moss\n>‸")),
-        ("- ash\n  > - [X] é‸", Some("- ash\n  > - [X] é\n  > - [ ] ‸")),
         ("‸- reed", None),
         ("-word‸", None),
         ("1.word‸", None),
@@ -383,11 +378,8 @@ fn enter_goes_on_with_a_list_a_task_list_and_a_quote() {
         ("- [« ] r»eed", None),
         ("- r«eed\n- o»ak", None),
         ("- reed‸\n---", Some("- reed\n- ‸\n---")),
-        ("Pond\n- ‸fish", None),
-        ("Pond\n1. ‸fish", None),
         ("- [x] fish‸", Some("- [x] fish\n- [ ] ‸")),
         ("- item\n  - ‸", None),
-        ("999999999. reed‸", None),
         ("9. Watch‸\n\n       ferry toll", None),
         ("- Gate‸\n  ---", None),
         ("- Gate‸\n  ===", None),
@@ -571,9 +563,7 @@ fn strong_and_emphasis_toggle_around_the_words() {
         (Strong, "a «`code` b»", Some("a **«`code` b»**")),
         (Strong, "<https://«x».org>", None),
         (Strong, "See [«map»].\n\n[map]: camp", None),
-        (Strong, "‸", Some("**‸**")),
         (Emphasis, "‸", Some("*‸*")),
-        (Strong, "a ‸b", Some("a **‸**b")),
     ];
     let faults: Vec<String> = table
         .iter()

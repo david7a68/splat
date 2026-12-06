@@ -486,7 +486,6 @@ mod tests {
         assert_eq!(stat(&entry, "max_hp"), None);
         assert!(vital_rows(&entry).contains(&("HIT POINTS", "about twenty".into())));
         assert!(!without_vitals(&entry, &entry.body).contains("| Hit Points |"));
-        assert!(text.contains("| Hit Points | about twenty |"));
         let repaired = use_vital(&text, &entry, "max_hp", 22).unwrap();
         let repaired = Entry::parse("Bad HP.md", &repaired).unwrap();
         assert_eq!(stat(&repaired, "max_hp"), Some(22));

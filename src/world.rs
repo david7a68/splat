@@ -8044,7 +8044,6 @@ mod tests {
         lookup.clear();
         let notices = |lookup: &mut Reader| lookup.gone_logs(campaign.id).count();
         assert_eq!(notices(&mut lookup), 1);
-        assert_eq!(notices(&mut lookup), 1);
         // The entry comes back with its ID, the DM types again, and it goes again: both lost
         // drafts keep their notice (Astra's review of PR 287).
         fs::write(&path, &hob_text).unwrap();

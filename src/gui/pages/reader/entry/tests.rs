@@ -262,12 +262,8 @@ fn creature_stat_block_and_its_dice() {
         cx.notify();
     });
     shell.settle();
+    // The armed action's follow-up shows under its tiles: `scroll_to` fails the test otherwise.
     scroll_to(&mut shell, &scroll, "Stop");
-    assert!(
-        shell.bounds("Stop").is_some(),
-        "the armed action's follow-up shows under its tiles: {:?}",
-        crate::gui::kit::probe::names()
-    );
     shell.capture("reader-armed-tile__01-armed-action-in-a-run__1200x800");
     shell.click("Stop");
     assert_eq!(

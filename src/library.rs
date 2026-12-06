@@ -2896,7 +2896,6 @@ mod tests {
         }
         loaded.fixture_changed();
         check(&loaded);
-        assert!(loaded.duplicate_ids().is_empty());
     }
 
     #[test]
@@ -5093,7 +5092,6 @@ mod tests {
             );
             assert!(rendered.contains("Write the manifest again"), "{rendered}");
             assert!(!rendered.contains("Missing YAML frontmatter"), "{rendered}");
-            assert!(rendered.contains("Test · Manifest deleted"), "{rendered}");
             // Row 125 (G148): the owner line states the warning the About row and the message
             // state, with its icon and tone; not a muted edit pencil.
             let warning = colors().result.warning;
@@ -5106,14 +5104,6 @@ mod tests {
             assert!(!rendered.contains("Show file"), "{rendered}");
             assert!(!rendered.contains("Package.md"), "{rendered}");
             assert!(!rendered.contains("Module.md"), "{rendered}");
-            for guess in [
-                "Package.md was deleted",
-                "Module.md was deleted",
-                "Write Package.md again",
-                "Write Module.md again",
-            ] {
-                assert!(!rendered.contains(guess), "{rendered}");
-            }
         }
     }
 

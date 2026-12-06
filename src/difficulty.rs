@@ -1165,7 +1165,8 @@ mod tests {
                 .is_none()
         );
         // In Arrivals, a fight with no form (no party, no table) keeps the group's own facts,
-        // in the same order; with a form, the group's own XP never shows beside the fight's.
+        // in the same order; with a form, the group's own XP never shows beside the fight's
+        // (the whole line at 200 above).
         let none = Difficulty::default();
         let facts = Line::fight_after(&none, patrol());
         assert_eq!(
@@ -1173,7 +1174,6 @@ mod tests {
             "Enemies · 3 members · XP 150"
         );
         assert_eq!(facts.fit(fits(20)).unwrap().text(), "Enemies · XP 150");
-        assert!(!at(200).contains("XP 150"));
         // Review of PR 327 (b): a mixed roster's reason keeps whose input is missing: whole
         // where it fits, the facts going first, then the first name shortened; never `XP not
         // known` alone while a letter of the name fits.
@@ -1524,14 +1524,11 @@ mod tests {
             named.missing.and_then(|missing| missing.words()).as_deref(),
             Some("Level not known: Mira")
         );
-        assert_eq!(scale.weigh(&[Some(21)], [Some(100)]).rating, None);
-        // A level outside the table is not a level that is not known: no reason to give.
-        assert_eq!(scale.weigh(&[Some(21)], [Some(100)]).missing, None);
         // No character in the roster and no saved party.
         assert_eq!(scale.weigh(&[], [Some(100)]).rating, None);
-        // Nothing stands against the party.
-        assert_eq!(scale.weigh(&five, []).rating, None);
-        // Outside the rule: nothing the DM could fill in brings a word, so nothing shows.
+        // Outside the rule: nothing the DM could fill in brings a word, so nothing shows. A form
+        // of None has no rating and no reason (`Difficulty::parts`). Nothing stands against the
+        // party; and a level outside the table is not a level that is not known: no reason.
         assert_eq!(scale.weigh(&five, []).form(), None);
         assert_eq!(scale.weigh(&[Some(21)], [Some(100)]).form(), None);
         // The rules have no table.

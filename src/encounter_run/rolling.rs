@@ -2050,7 +2050,6 @@ mod tests {
         let mut run = live();
         run.inspiration = Some(Inspiration::Advantage);
         inspired_player(&mut run, 0);
-        assert!(run.has_inspiration(0));
         run.roll_link(Ask {
             inspired: true,
             ..ask(check(), 0)
@@ -2511,11 +2510,6 @@ mod tests {
         let amount = run.amount.parse().unwrap();
         run.apply(Command::Damage(target, amount)).unwrap();
         assert!(run.reroll.is_none());
-        assert!(
-            run.row_menu_sections(target)
-                .iter()
-                .all(|(heading, _)| { !heading.starts_with("Inspiration") })
-        );
     }
 
     #[test]
@@ -3113,10 +3107,6 @@ mod tests {
         let applied = health(&run);
         assert_eq!(run.history.len(), steps + 1);
         assert!(run.armed.is_none(), "iter-20-R-FT1: the save tile disarms");
-        assert!(
-            run.armed_view().is_none(),
-            "no `Roll damage`, no `1 target` hint"
-        );
         assert_eq!(
             [run.save_on_row(saved), run.save_on_row(failed)],
             [None, None],

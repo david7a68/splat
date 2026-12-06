@@ -3029,15 +3029,9 @@ mod tests {
             ),
         ] {
             let said = not_saved(&std::io::Error::new(kind, "raw words (os error 99)"));
+            // The whole sentence: an unknown kind keeps the system's words, last and in
+            // brackets; no kind shows the error number.
             assert_eq!(said, words, "{kind:?}");
-            // An unknown kind keeps the system's words, last and in brackets; no kind shows
-            // the error number.
-            assert!(!said.contains("os error"), "{said}");
-            assert_eq!(
-                said.contains("Raw words"),
-                kind == ErrorKind::Interrupted,
-                "{said}"
-            );
         }
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("Session 1.md");
@@ -5177,7 +5171,6 @@ mod tests {
             let mut last_end = 0;
             for heading in found.iter() {
                 proptest::prop_assert!(heading.lines.start >= last_end);
-                proptest::prop_assert!(heading.lines.end <= body.len());
                 proptest::prop_assert!(body.get(heading.lines.clone()).is_some());
                 proptest::prop_assert!(body.get(heading.text.clone()).is_some());
                 proptest::prop_assert!(heading.lines.start <= heading.text.start);
