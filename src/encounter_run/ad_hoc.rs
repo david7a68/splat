@@ -46,12 +46,19 @@ pub struct AdHoc {
     pub(crate) kept: std::cell::RefCell<Option<KeptMatches>>,
 }
 
-/// The creature search's matches, by what they were found from: the words, the catalogue (its
-/// `Arc`, made again when the catalogue changes) and Show all. A draw with the same of each
-/// reads them, with no scan of the catalogue and no sort.
+thread_local! {
+    /// How many times this thread searched the creatures for the form's words
+    /// (`Run::creature_matches`): frames with the same words and catalogue search none. Tests
+    /// read it; this crate is a dependency of the app's tests, so it is not `cfg(test)`.
+    pub static MATCHES_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The creature search's matches, by what they were found from: the words, the catalogue's
+/// revision and Show all. A draw with the same of each reads them, with no scan of the
+/// catalogue and no sort.
 pub(crate) struct KeptMatches {
     typed: String,
-    catalogue: Option<Arc<Vec<Arc<RunCreature>>>>,
+    catalogue: Option<crate::design::memo::Revision>,
     all: bool,
     matches: Arc<Vec<Arc<RunCreature>>>,
 }
@@ -371,7 +378,7 @@ pub struct CreatureAdd {
 impl Run {
     /// The Arrivals form's Add, as the form stands (`add_creature_form`).
     pub fn creature_add(&self) -> CreatureAdd {
-        let known = self.creatures.clone().unwrap_or_default();
+        let known = self.creatures.as_deref().cloned().unwrap_or_default();
         let creature = self.ad_hoc.creature(&known).cloned();
         let base = creature
             .as_ref()
@@ -429,7 +436,7 @@ impl Run {
         if self.creature_add().blocked.is_some() {
             return;
         }
-        let known = self.creatures.clone().unwrap_or_default();
+        let known = self.creatures.as_deref().cloned().unwrap_or_default();
         let total = self.ad_hoc.total();
         let Ok(checked) = self.ad_hoc.check(&known) else {
             return;
@@ -453,11 +460,7 @@ impl Run {
         let same = |kept: &KeptMatches| {
             kept.typed == typed
                 && kept.all == all
-                && match (&kept.catalogue, &self.creatures) {
-                    (Some(kept), Some(now)) => Arc::ptr_eq(kept, now),
-                    (None, None) => true,
-                    _ => false,
-                }
+                && kept.catalogue == self.creatures.as_ref().map(|now| now.revision())
         };
         let kept = self
             .ad_hoc
@@ -467,12 +470,13 @@ impl Run {
             .filter(|kept| same(kept))
             .map(|kept| Arc::clone(&kept.matches));
         let matches = kept.unwrap_or_else(|| {
-            let known = self.creatures.clone().unwrap_or_default();
+            let known = self.creatures.as_deref().cloned().unwrap_or_default();
             let matches: Arc<Vec<Arc<RunCreature>>> =
                 Arc::new(matches_for(&known, &typed).into_iter().cloned().collect());
+            MATCHES_MADE.with(|made| made.set(made.get() + 1));
             *self.ad_hoc.kept.borrow_mut() = Some(KeptMatches {
                 typed: typed.clone(),
-                catalogue: self.creatures.clone(),
+                catalogue: self.creatures.as_ref().map(|now| now.revision()),
                 all,
                 matches: Arc::clone(&matches),
             });

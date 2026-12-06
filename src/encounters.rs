@@ -2733,7 +2733,8 @@ struct Snapshot {
     /// plan lists them, so a line names the files; nothing can add or edit one.
     /// What a Session plan can name of the groups (`groups::plan_offer`): resolved by id first.
     plan_groups: Vec<Arc<crate::encounter_run::RunGroup>>,
-    run_creatures: OnceLock<Arc<Vec<Arc<crate::encounter_run::RunCreature>>>>,
+    run_creatures:
+        OnceLock<crate::design::memo::Revised<Arc<Vec<Arc<crate::encounter_run::RunCreature>>>>>,
     /// The party members (`members::source`) a run can let join late, from Arrivals.
     run_party: OnceLock<Arc<Vec<Arc<crate::encounter_run::RunCreature>>>>,
     /// The campaign's XP budget table and its party's levels, for each fight's difficulty.
@@ -2827,9 +2828,11 @@ impl Snapshot {
             })
     }
     /// The live run's creature menu. It shares each entry's fields until a creature joins.
-    fn run_creatures(&self) -> &Arc<Vec<Arc<crate::encounter_run::RunCreature>>> {
+    fn run_creatures(
+        &self,
+    ) -> &crate::design::memo::Revised<Arc<Vec<Arc<crate::encounter_run::RunCreature>>>> {
         self.run_creatures.get_or_init(|| {
-            Arc::new(
+            crate::design::memo::Revised::new(Arc::new(
                 self.creatures
                     .iter()
                     .filter(|creature| !creature.linked && creature.unavailable.is_none())
@@ -2846,7 +2849,7 @@ impl Snapshot {
                         })
                     })
                     .collect(),
-            )
+            ))
         })
     }
 
@@ -5823,7 +5826,7 @@ impl Encounters {
         if let Some(snapshot) = &self.snapshot {
             run.set_roster_names(snapshot.revision, &snapshot.known_creature_names);
             run.set_reads(snapshot.revision, snapshot.groups.shared(), &snapshot.scale);
-            run.creatures = Some(Arc::clone(snapshot.run_creatures()));
+            run.creatures = Some(snapshot.run_creatures().clone());
             run.party = Some(Arc::clone(snapshot.run_party()));
         }
         run.planned.clone_from(&self.planned_groups);

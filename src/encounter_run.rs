@@ -798,7 +798,7 @@ pub struct Run {
     /// The campaign's XP budget table and party, once they have been read (`set_reads`).
     pub scale: Option<Arc<crate::difficulty::Scale>>,
     /// The campaign's creatures that can join a fight, once they have been read.
-    pub creatures: Option<Arc<Vec<Arc<RunCreature>>>>,
+    pub creatures: Option<crate::design::memo::Revised<Arc<Vec<Arc<RunCreature>>>>>,
     /// The names linked in tonight's plan. Those groups come first in the panel.
     pub planned: Vec<String>,
     pub ad_hoc: ad_hoc::AdHoc,

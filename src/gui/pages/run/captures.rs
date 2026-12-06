@@ -782,10 +782,12 @@ fn run_add_creature() {
     );
     // The matches are kept by the search words and the catalogue: frames with neither changed
     // search no creature again.
-    shell.settle();
-    let (again, _) = with_run(&mut shell, |run| run.creature_matches());
-    assert!(
-        std::sync::Arc::ptr_eq(&twins, &again),
+    let made = || crate::encounter_run::ad_hoc::MATCHES_MADE.with(std::cell::Cell::get);
+    let before = made();
+    shell.frame_cost(3);
+    assert_eq!(
+        made(),
+        before,
         "frames with the same words and catalogue keep the matches"
     );
     shell.press("down");
