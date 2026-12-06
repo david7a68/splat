@@ -192,7 +192,7 @@ fn narrow_body(
         });
         cx.notify();
     }));
-    div()
+    kit::tabs::scope(div(), "group-narrow-tabs")
         .flex()
         .flex_col()
         .size_full()

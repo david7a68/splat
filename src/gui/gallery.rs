@@ -308,17 +308,19 @@ pub(crate) fn render(
     let fields = fields.child(fights).child(rematch);
     let choices = row()
         .child(
-            kit::Segmented::new(
-                "g-tabs",
-                ["Packages", "Rules and runs", "Link and folder"],
-                gallery.tab,
-            )
-            .on_select(cx.listener(|root, index: &usize, _, cx| {
-                if let Some(gallery) = &mut root.gallery {
-                    gallery.tab = *index;
-                }
-                cx.notify();
-            })),
+            kit::tabs::scope(div(), "g-tabs").child(
+                kit::Segmented::new(
+                    "g-tabs",
+                    ["Packages", "Rules and runs", "Link and folder"],
+                    gallery.tab,
+                )
+                .on_select(cx.listener(|root, index: &usize, _, cx| {
+                    if let Some(gallery) = &mut root.gallery {
+                        gallery.tab = *index;
+                    }
+                    cx.notify();
+                })),
+            ),
         )
         .child(
             kit::Checkbox::new("g-remember", "Remember my sign-in", gallery.remember).on_click(

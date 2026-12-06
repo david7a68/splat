@@ -973,7 +973,7 @@ impl SplatRoot {
             SettingsTab::Recording => pages::settings::render_recording(self, window, cx),
             SettingsTab::Account => pages::settings::render_account(self, window, cx),
         };
-        div()
+        kit::tabs::scope(div(), "settings-tabs")
             .flex()
             .flex_col()
             .size_full()
@@ -992,7 +992,6 @@ impl SplatRoot {
             .position(|(speed, _)| *speed == self.app.touchpad_speed)
             .unwrap_or(0);
         let choice = kit::Segmented::new("touchpad-speed", speeds.map(|(_, words)| words), chosen)
-            .choice()
             .on_select(cx.listener(|root, index: &usize, _, cx| {
                 if let Some((speed, _)) = crate::touchpad::TouchpadSpeed::ALL.get(*index) {
                     root.app.touchpad_speed = *speed;
@@ -1060,7 +1059,7 @@ impl SplatRoot {
             CampaignTab::RunSettings => pages::campaigns::render_run_settings(self, window, cx),
             CampaignTab::Link => pages::campaigns::render_link(self, window, cx),
         };
-        div()
+        kit::tabs::scope(div(), "campaign-tabs")
             .flex()
             .flex_col()
             .size_full()

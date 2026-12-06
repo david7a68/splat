@@ -522,7 +522,14 @@ fn entry(
     for line in footer {
         pane = pane.footer(line);
     }
-    pane.into_any_element()
+    // The mode row heads the whole entry: Ctrl+Tab from the editor or the prose steps it.
+    kit::tabs::scope(div(), "library-mode")
+        .flex()
+        .flex_col()
+        .size_full()
+        .min_h_0()
+        .child(pane)
+        .into_any_element()
 }
 
 /// Read: the title with the entry's picture, the body's notices, then the entry as the reader

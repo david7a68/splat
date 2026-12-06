@@ -8,10 +8,11 @@
 //! Left and Right: the keys belong to the row of segments.
 //!
 //! **Ctrl+Tab and Ctrl+Shift+Tab** (the app's keys, [`step`]) choose the next or the previous tab
-//! of the row with the keyboard, or of the row that heads the control with the keyboard (an editor,
-//! a list in the tab's page): the nearest row before it in Tab order, in its pane or a pane around
-//! it. A small exclusive choice ([`Segmented::choice`]) heads nothing. Each window's rows are the
-//! ones its last frame drew ([`begin_frame`]).
+//! of a row of tabs from anywhere in its scope ([`scope`]): the element that holds the row and the
+//! page under it. The innermost scope on the keyboard's path is the one stepped; outside every
+//! scope the keys do nothing here. A small exclusive choice (Touchpad speed) has no scope, so it
+//! heads nothing. A step starts where Left and Right start ([`start`]). Each window's rows are
+//! the ones its last frame drew ([`begin_frame`]).
 use super::{button::element_name, target};
 use crate::gui::theme::{
     Density, FOCUS_WIDTH, RADIUS_CONTROL, S, Type, TypeExt, UNDERLINE_WIDTH, colors,
@@ -56,13 +57,13 @@ pub struct Segmented {
     options: Vec<(SharedString, SharedString)>,
     chosen: usize,
     small: bool,
-    /// A small exclusive choice, not tabs: it heads no page, so Ctrl+Tab from below it passes it.
-    choice: bool,
     on_select: Option<OnSelect>,
 }
 
-/// One row of tabs a window's frame drew: its segments' focus, its chosen one, and its choice.
+/// One row of segments a window's frame drew: its id (what a [`scope`] names), its segments'
+/// focus, its chosen one, and its choice.
 struct Row {
+    id: SharedString,
     focus: Vec<FocusHandle>,
     chosen: usize,
     on_select: Option<OnSelect>,
@@ -99,42 +100,79 @@ pub(super) fn keeps(id: gpui::WindowId, cx: &App) -> bool {
         .is_some_and(|map| map.0.keys().any(|handle| handle.window_id() == id))
 }
 
-/// Ctrl+Tab (`forward`) or Ctrl+Shift+Tab: the next or the previous tab of the row with the
-/// keyboard, or of the row that heads the control with it; the keyboard goes to the chosen tab.
-/// False when no row has it or heads it (a DM screen tile's own tabs take the key then).
+/// The key context of a scope, and its key that names the row it holds.
+const SCOPE: &str = "TabScope";
+const SCOPE_ROW: &str = "tabs";
+
+/// `element` as the scope of the row of tabs `row` (the `Segmented`'s id): it holds the row and
+/// the page under it, so Ctrl+Tab from any control in it steps that row. Give it the narrowest
+/// element that holds both, so a pane beside the page (Lookup, the notes) is outside it.
+pub fn scope<E: InteractiveElement>(element: E, row: impl Into<ElementId>) -> E {
+    element.key_context(context(gpui::KeyContext::default(), row.into()))
+}
+
+/// `scope`, for an element with a key context of its own (`own`, such as `"Timeline"`): one
+/// element has one key context, so both go in it.
+pub fn scope_with<E: InteractiveElement>(element: E, own: &str, row: impl Into<ElementId>) -> E {
+    let own = gpui::KeyContext::parse(own).unwrap_or_default();
+    element.key_context(context(own, row.into()))
+}
+
+fn context(mut context: gpui::KeyContext, row: ElementId) -> gpui::KeyContext {
+    context.add(SCOPE);
+    context.set(SCOPE_ROW, row.to_string());
+    context
+}
+
+/// Where a step of a row starts: the segment with the keyboard, else (the keyboard is in the
+/// page under the row) the chosen one. Ctrl+Tab and Left and Right both start here.
+fn start(focus: &[FocusHandle], chosen: usize, window: &Window) -> usize {
+    focus
+        .iter()
+        .position(|handle| handle.is_focused(window))
+        .unwrap_or(chosen)
+}
+
+/// The segment after (`forward`) or before `from`, of `count`, wrapping at the ends. From no
+/// segment (a row with none chosen, as a sheet's while its page is in More), the first or the last.
+fn next(from: usize, count: usize, forward: bool) -> usize {
+    if from >= count {
+        return if forward { 0 } else { count - 1 };
+    }
+    if forward {
+        (from + 1) % count
+    } else {
+        (from + count - 1) % count
+    }
+}
+
+/// Ctrl+Tab (`forward`) or Ctrl+Shift+Tab: the next or the previous tab of the row whose scope
+/// is the innermost on the keyboard's path; the keyboard goes to the chosen tab. False when the
+/// keyboard is in no scope (a DM screen tile's own tabs take the key then).
 pub fn step(forward: bool, window: &mut Window, cx: &mut App) -> bool {
-    let Some(focused) = window.focused(cx) else {
+    let Some(row) = window
+        .context_stack()
+        .iter()
+        .rev()
+        .find_map(|context| {
+            context
+                .contains(SCOPE)
+                .then(|| context.get(SCOPE_ROW).cloned())
+        })
+        .flatten()
+    else {
         return false;
     };
-    let rows: Vec<(Vec<FocusHandle>, usize, Option<OnSelect>)> = cx
+    let Some((focus, chosen, on_select)) = cx
         .try_global::<Windows>()
         .and_then(|windows| windows.0.get(&window.window_handle()))
-        .map(|rows| {
-            rows.iter()
-                .map(|row| (row.focus.clone(), row.chosen, row.on_select.clone()))
-                .collect()
-        })
-        .unwrap_or_default();
-    let on_row = |stop: &FocusHandle| rows.iter().position(|(focus, ..)| focus.contains(stop));
-    let at = on_row(&focused).or_else(|| {
-        // The nearest row before the keyboard in Tab order, in its pane or a pane around it.
-        let around = super::pane_step::panes_on_path(window);
-        let stops = super::pane_step::tab_map(window, cx);
-        let here = stops.iter().position(|(stop, _)| *stop == focused)?;
-        stops[..here].iter().rev().find_map(|(stop, pane)| {
-            let mine = pane.as_ref().is_none_or(|pane| around.contains(pane));
-            on_row(stop).filter(|_| mine)
-        })
-    });
-    let Some((focus, chosen, on_select)) = at.map(|at| rows[at].clone()) else {
+        .and_then(|rows| rows.iter().find(|drawn| drawn.id == row))
+        .map(|row| (row.focus.clone(), row.chosen, row.on_select.clone()))
+        .filter(|(focus, ..)| !focus.is_empty())
+    else {
         return false;
     };
-    let count = focus.len();
-    let to = if forward {
-        (chosen + 1) % count
-    } else {
-        (chosen + count - 1) % count
-    };
+    let to = next(start(&focus, chosen, window), focus.len(), forward);
     window.focus(&focus[to], cx);
     if to != chosen
         && let Some(on_select) = on_select
@@ -163,7 +201,6 @@ impl Segmented {
                 .collect(),
             chosen,
             small: false,
-            choice: false,
             on_select: None,
         }
     }
@@ -182,16 +219,8 @@ impl Segmented {
                 .collect(),
             chosen,
             small: false,
-            choice: false,
             on_select: None,
         }
-    }
-
-    /// A small exclusive choice (Touchpad speed), not a row of tabs over a page: Ctrl+Tab from a
-    /// control below it does not change it.
-    pub fn choice(mut self) -> Self {
-        self.choice = true;
-        self
     }
 
     /// `Small` words, for sub-tabs in a narrow pane (a sheet's pages beside the run), so they
@@ -230,17 +259,16 @@ impl RenderOnce for Segmented {
                     .clone()
             })
             .collect();
-        if !self.choice {
-            cx.default_global::<Windows>()
-                .0
-                .entry(window.window_handle())
-                .or_default()
-                .push(Row {
-                    focus: focus.clone(),
-                    chosen: self.chosen,
-                    on_select: self.on_select.clone(),
-                });
-        }
+        cx.default_global::<Windows>()
+            .0
+            .entry(window.window_handle())
+            .or_default()
+            .push(Row {
+                id: self.id.to_string().into(),
+                focus: focus.clone(),
+                chosen: self.chosen,
+                on_select: self.on_select.clone(),
+            });
         let keys = {
             let (focus, on_select, chosen) = (focus.clone(), self.on_select.clone(), self.chosen);
             move |event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut App| {
@@ -250,14 +278,11 @@ impl RenderOnce for Segmented {
                 else {
                     return;
                 };
-                let count = focus.len();
-                let Some(at) = focus.iter().position(|handle| handle.is_focused(window)) else {
-                    return;
-                };
-                let to = match step {
-                    TabKey::Next => (at + 1) % count,
-                    TabKey::Previous => (at + count - 1) % count,
-                };
+                let to = next(
+                    start(&focus, chosen, window),
+                    focus.len(),
+                    step == TabKey::Next,
+                );
                 cx.stop_propagation();
                 window.focus(&focus[to], cx);
                 if to != chosen

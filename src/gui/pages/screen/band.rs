@@ -35,7 +35,8 @@ pub(super) fn render(
         .border_color(c.hairline);
     if root.pages.screen.mode.last().arranging() {
         let (left, right) = super::arrange::band(root, shown, window, cx);
-        return band
+        // The grid tabs' scope is the band only: a tile's own tabs keep Ctrl+Tab.
+        return kit::tabs::scope(band, "screen-grid-tabs")
             .child(div().flex_1().min_w_0().child(left))
             .child(right)
             .into_any_element();

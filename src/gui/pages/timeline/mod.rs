@@ -183,8 +183,8 @@ pub(crate) fn render(
         (!context.is_empty()).then(|| context.into()),
         Vec::new(),
     );
-    let mut page = div()
-        .key_context("Timeline")
+    // The kinds' tabs head the page (`kit::tabs::scope`).
+    let mut page = kit::tabs::scope_with(div(), "Timeline", "timeline-filter")
         .flex()
         .flex_col()
         .size_full()

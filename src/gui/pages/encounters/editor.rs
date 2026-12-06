@@ -260,7 +260,7 @@ fn narrow_body(
                 .child(words.clone()),
         );
     }
-    div()
+    kit::tabs::scope(div(), "encounter-narrow-tabs")
         .flex()
         .flex_col()
         .size_full()

@@ -463,7 +463,7 @@ fn reading(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
                     })),
             )
     });
-    div()
+    kit::tabs::scope(div(), "reading-views")
         .flex()
         .flex_col()
         .size_full()

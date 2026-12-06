@@ -123,7 +123,13 @@ pub(super) fn render(
     } else {
         footer
     };
-    div()
+    // Ctrl+Tab in the panel steps the row that holds its panel (`kit::tabs::scope`).
+    let row = if [Panel::Reference, Panel::Conditions, Panel::Record].contains(&run.panel) {
+        "run-panel-tabs"
+    } else {
+        "run-panel-fight-tabs"
+    };
+    kit::tabs::scope(div(), row)
         .flex()
         .flex_col()
         .h_full()
@@ -594,7 +600,12 @@ fn sheet(
         },
         death_saves_shown: p.shows_death_saves(),
     };
-    let mut column = div().flex().flex_col().gap(theme::XS).w_full();
+    // The sheet's page tabs head the sheet, inside the panel's own scope (`kit::tabs::scope`).
+    let mut column = kit::tabs::scope(div(), "run-sheet-pages")
+        .flex()
+        .flex_col()
+        .gap(theme::XS)
+        .w_full();
     // The death saves are above, below the tabs; the status follows.
     if p.shows_death_saves() {
         column = column.child(kit::gap(theme::L));

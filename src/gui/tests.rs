@@ -162,9 +162,9 @@ fn the_rail_switches_pages() {
         shell.read(|root| root.app.touchpad_speed),
         crate::touchpad::TouchpadSpeed::Eight
     );
-    // From inside a tab's page (the speed, a choice and no row of tabs), Ctrl+Shift+Tab chooses
-    // the tab before of the Settings tabs over it; the speed stays. A click leaves the keyboard on
-    // the Touchpad tab: Tab takes it into the page.
+    // From inside a tab's page (the speed, a choice with no scope of its own), Ctrl+Shift+Tab
+    // chooses the tab before of the Settings tabs over it; the speed stays. A click leaves the
+    // keyboard on the Touchpad tab: Tab takes it into the page.
     shell.press("tab");
     shell.press("ctrl-shift-tab");
     assert!(
@@ -176,6 +176,23 @@ fn the_rail_switches_pages() {
         crate::touchpad::TouchpadSpeed::Eight,
         "a choice in the page heads no tabs"
     );
+    // A step starts where Left and Right start: from the tab with the keyboard, chosen or not.
+    shell.click("Account and campaigns");
+    shell.press("tab");
+    shell.press("ctrl-tab");
+    assert!(
+        shell.read(|root| root.app.settings_tab == SettingsTab::Touchpad),
+        "Ctrl+Tab on Recording and processing (not chosen) steps to the tab after it"
+    );
+    // Lookup is beside the page, outside the Settings tabs' scope: Ctrl+Tab in it changes no tab.
+    shell.press("ctrl-k");
+    assert!(shell.read(|root| root.app.lookup.open));
+    shell.press("ctrl-tab");
+    assert!(
+        shell.read(|root| root.app.settings_tab == SettingsTab::Touchpad),
+        "Ctrl+Tab in Lookup leaves the Settings tabs behind it"
+    );
+    shell.press("escape");
     shell.click("Touchpad");
     shell.capture("gpui-rail__01-settings-touchpad__1200x800");
     // The chosen speed moves every scroll area: a touchpad's scroll goes 8× as far; a mouse
