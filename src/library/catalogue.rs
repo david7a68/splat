@@ -129,11 +129,20 @@ impl Owner {
             .to_string_lossy()
             .into_owned()
     }
-    pub fn id(&self) -> Option<Uuid> {
+    /// The package's id, and `None` for a campaign or the built-in package. An owner has no
+    /// UUID accessor that ignores its kind: a campaign may share a package's UUID (issue #505),
+    /// so a check by UUID alone is not written. Compare [`Owner::key`] or use
+    /// [`Owner::is_package`].
+    ///
+    /// ```compile_fail
+    /// # use splat_content_ui::library::Owner;
+    /// # let (owner, uuid) = (Owner::Builtin, uuid::Uuid::nil());
+    /// let _ = owner.id() == Some(uuid);
+    /// ```
+    pub fn package_id(&self) -> Option<Uuid> {
         match self {
-            Self::Builtin => None,
             Self::Package(module) => Some(module.id),
-            Self::Campaign(campaign) => Some(campaign.id),
+            Self::Builtin | Self::Campaign(_) => None,
         }
     }
     /// Whether this is the package `id`. A campaign may have the same UUID as a package
