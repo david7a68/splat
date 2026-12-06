@@ -153,6 +153,6 @@ src/gui/pages/run/setup.rs dropdown-from-data 1
 src/gui/pages/sessions/form.rs dropdown-from-data 1
 src/gui/pages/sessions/recordings.rs dropdown-from-data 1
 src/gui/pages/settings/campaign_list.rs dropdown-from-data 1
-src/gui/pages/settings/recording.rs dropdown-from-data 3
+src/gui/pages/settings/recording.rs dropdown-from-data 2
 src/gui/pages/world/reader.rs dropdown-from-data 1
 src/gui/rail.rs dropdown-from-data 1
