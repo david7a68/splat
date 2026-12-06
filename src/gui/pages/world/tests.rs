@@ -401,6 +401,46 @@ fn list_tools(mut shell: Shell, size: &str) {
         row_shown(&mut shell, "Old Mill"),
         "the chip's press ends it"
     );
+    // The same with keys only (#1167): Tab from the search reaches the filter button and Enter
+    // opens its menu, whose first fact takes the keyboard. Enter opens Type, Down reaches its first
+    // value and Space chooses it; Escape closes the fact, then the menu, and the keyboard is back on
+    // the button: Enter opens the menu again.
+    let menu = crate::gui::kit::FilterBar::menu_id(&"world-filter".into());
+    let menu_open = |shell: &mut Shell| {
+        shell.update(|_, window, cx| crate::gui::kit::menu::is_open(&menu, window, cx))
+    };
+    let types = |shell: &mut Shell| {
+        shell.read(|root| {
+            root.app
+                .world_page
+                .filter()
+                .chosen
+                .get(&splat::content::creature_filter::Facet::WorldType)
+                .map_or(0, std::collections::BTreeSet::len)
+        })
+    };
+    shell.click("Search the world");
+    shell.press("tab");
+    shell.press("enter");
+    assert!(menu_open(&mut shell), "Tab and Enter open the filter menu");
+    shell.press("enter");
+    shell.press("down");
+    shell.press("space");
+    assert_eq!(types(&mut shell), 1, "Enter, Down and Space choose a type");
+    shell.press("escape");
+    assert!(menu_open(&mut shell), "Escape closes the open fact first");
+    shell.press("escape");
+    assert!(!menu_open(&mut shell), "then the menu");
+    shell.press("enter");
+    assert!(
+        menu_open(&mut shell),
+        "the keyboard went back to the filter button: Enter opens the menu again"
+    );
+    shell.press("escape");
+    shell.update(|root, _, cx| {
+        root.app.world_page.set_filter(Default::default());
+        cx.notify();
+    });
     // A search: each row's second line holds the words around the match in its text, read for
     // the rows drawn only, and once.
     let read = || crate::lookup::MATCH_LINES.with(std::cell::Cell::get);

@@ -13,6 +13,12 @@
 //! `on_inner_escape`). A close by a key gives the keyboard back to what had it when the layer
 //! opened.
 //!
+//! A popover's keys (`popover_key`): as it opens, its first Tab stop takes the keyboard (its
+//! content's own focus, such as a search field, first). Down and Up move to the next and the
+//! previous Tab stop inside it and wrap, except in a text field or a key list, whose arrows are
+//! their own; Enter or Space acts on the control with the keyboard (its own click); Tab stays
+//! inside; Escape closes it and gives the keyboard back to its opener.
+//!
 //! A menu's keys (`watch_keys`): as it opens, its chosen item, else its first enabled one, takes
 //! the keyboard. Down and Up move over the enabled items and wrap at the ends, Home and End go to
 //! the first and the last, a typed letter or digit goes to the next item whose words start with
@@ -70,6 +76,9 @@ pub(super) struct OpenPopup {
     drawn: bool,
     /// The open layer opened since the last frame began, so it has not been drawn yet.
     fresh: bool,
+    /// Its frame took the keyboard as it opened: as the next frame begins, the layer's first Tab
+    /// stop takes it (`begin_frame`).
+    first_stop: bool,
     /// Where the open layer opens while its own trigger is out of view: the trigger and room of
     /// the menu whose item opened it (`stand_in`). Only a menu item's act sets it.
     stand_in: Option<(gpui::Bounds<Pixels>, gpui::Bounds<Pixels>)>,
@@ -104,10 +113,22 @@ pub fn begin_frame(window: &mut Window, cx: &mut App) {
     }
     popup.drawn = false;
     popup.fresh = false;
+    // The layer was drawn with its frame holding the keyboard: its first Tab stop takes it now,
+    // unless its content took it as it drew.
+    let first = std::mem::take(&mut popup.first_stop)
+        .then(|| popup.frame_focus.clone())
+        .flatten();
     // The open layers give their inner Escape and their places again as they draw. The rows
     // stay until the menu draws again, which compares them with its new ones (`items`).
     popup.inner_escape = None;
     popup.outside.clear();
+    let open = popup.open.is_some();
+    if open
+        && let Some(frame) = first
+        && frame.is_focused(window)
+    {
+        step_in(&frame, true, window, cx);
+    }
 }
 
 /// An open layer's mark of the place it covers (its last child, in a `relative` layer): while
@@ -293,12 +314,12 @@ pub fn watch_keys(cx: &mut App) -> gpui::Subscription {
     })
 }
 
-/// The open menu's answer to `keystroke`; true when it took the key.
+/// The open menu's answer to `keystroke`, or the open popover's; true when it took the key.
 fn menu_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
     let Some(rows) =
         state_ref(window, cx).and_then(|popup| popup.rows.as_ref().map(|(_, rows)| rows.clone()))
     else {
-        return false;
+        return popover_key(keystroke, window, cx);
     };
     let Some(at) = rows.iter().position(|row| row.focus.is_focused(window)) else {
         return false;
@@ -353,6 +374,62 @@ fn menu_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
     state(window, cx).reveal = true;
     window.refresh();
     true
+}
+
+/// The most Tab stops a popover's arrow walks over before it gives up.
+const WALK: usize = 4096;
+
+/// The open popover's arrows (a layer with no menu items: `Popover`, a status's list): while the
+/// keyboard is in it and not in a text field or a key list, Down and Up move it to the next and the
+/// previous Tab stop inside the layer, wrapping. True when it took the key.
+fn popover_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
+    let Some(frame) = state_ref(window, cx)
+        .filter(|popup| popup.open.is_some())
+        .and_then(|popup| popup.frame_focus.clone())
+    else {
+        return false;
+    };
+    if keystroke.modifiers.modified()
+        || !(frame.is_focused(window) || frame.contains_focused(window, cx))
+        || super::field::typing(window)
+        || super::key_list::walking(window)
+    {
+        return false;
+    }
+    match keystroke.key.as_str() {
+        "down" => step_in(&frame, true, window, cx),
+        "up" => step_in(&frame, false, window, cx),
+        _ => false,
+    }
+}
+
+/// Give the keyboard to the next (`forward`) or the previous Tab stop inside `frame`, wrapping;
+/// true when one took it. The walk goes over the window's Tab stops and leaves the keyboard where it
+/// was when none is inside.
+fn step_in(frame: &FocusHandle, forward: bool, window: &mut Window, cx: &mut App) -> bool {
+    let start = window.focused(cx);
+    for _ in 0..WALK {
+        if forward {
+            window.focus_next(cx);
+        } else {
+            window.focus_prev(cx);
+        }
+        let Some(now) = window.focused(cx) else {
+            break;
+        };
+        if now != *frame && frame.contains(&now, window) {
+            window.refresh();
+            return true;
+        }
+        if Some(&now) == start.as_ref() {
+            break;
+        }
+    }
+    match start {
+        Some(start) => window.focus(&start, cx),
+        None => window.blur(cx),
+    }
+    false
 }
 
 /// The row with the keyboard was placed at `row`: when it is to be revealed, the layer scrolls
@@ -487,7 +564,12 @@ pub(super) fn open_from(
         if focused == popup.opener
             && let Some(focus) = &focus
         {
+            // Once the layer is drawn, its first Tab stop takes the keyboard from the frame
+            // (`begin_frame`), unless its content took it in the meantime (a field that takes it
+            // as it draws).
+            popup.first_stop = true;
             window.focus(focus, cx);
+            window.on_next_frame(|window, _| window.refresh());
         }
     }
     super::layer::attach(container, id, match_width, move |widest, tallest| {

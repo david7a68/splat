@@ -18,6 +18,18 @@ use gpui::{
 use std::ops::Range;
 use std::rc::Rc;
 
+/// The key context of a key list: it takes its own arrows ([`walking`]).
+const WALKS: &str = "KeyList";
+
+/// Whether a key list has the keyboard: Up and Down are its own, so a layer around it (a popover)
+/// leaves them to it.
+pub(super) fn walking(window: &Window) -> bool {
+    window
+        .context_stack()
+        .iter()
+        .any(|context| context.contains(WALKS))
+}
+
 /// A key list's state: its scroll and its active row. The one owner of both.
 #[derive(Default)]
 pub struct KeyList {
@@ -125,6 +137,7 @@ impl KeyList {
                 std::sync::Arc::new(id.clone()),
                 "keys".into(),
             ))
+            .key_context(WALKS)
             .focusable()
             .tab_stop(true)
             .when_some(self.focus.as_ref(), |list, focus| list.track_focus(focus))
@@ -159,6 +172,7 @@ impl KeyList {
                 std::sync::Arc::new(id.clone()),
                 "keys".into(),
             ))
+            .key_context(WALKS)
             .focusable()
             .tab_stop(true)
             .when_some(self.focus.as_ref(), |list, focus| list.track_focus(focus))

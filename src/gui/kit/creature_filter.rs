@@ -276,6 +276,7 @@ fn menu(
                 .hover(|row| row.bg(c.hover))
                 .cursor_pointer()
                 .focusable()
+                .tab_stop(true)
                 .focus_visible(|s| s.border(FOCUS_WIDTH).border_color(c.focus))
                 .aria_label(word.clone())
                 .aria_expanded(here)
