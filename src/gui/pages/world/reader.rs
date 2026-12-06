@@ -1409,7 +1409,7 @@ pub(super) fn picker(
     if view.focus {
         reader.picker_focused();
         kit::picker::open(picker_id.clone(), window, cx);
-    } else if key != "part_of" && !kit::menu::is_open(&picker_id, cx) {
+    } else if key != "part_of" && !kit::menu::is_open(&picker_id, window, cx) {
         // Its search closed with no choice (Escape, a press outside): so does the picker, and
         // its trigger with it. The picker gives the keyboard back to the row's Change (or
         // Choose), which opened it.

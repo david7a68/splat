@@ -68,7 +68,7 @@ pub fn render(
                 .child(
                     kit::IconButton::new("nav-keys", icons::KEYS, "Keys")
                         .hint("Keys of this page and of every page (F1)")
-                        .toggled(super::keys::open(cx))
+                        .toggled(super::keys::open(window, cx))
                         .on_click(cx.listener(|root, _, window, cx| {
                             super::keys::toggle(root, window, cx);
                         })),
@@ -549,7 +549,7 @@ fn lower_group(
                 app.sessions.notes_open && app.page != Page::Sessions,
             )
             .hint("This session’s notes, beside this page (Ctrl+J)")
-            .on_click(cx.listener(|root, _, _, cx| root.notes_key(cx))),
+            .on_click(cx.listener(|root, _, window, cx| root.notes_key(window, cx))),
         )
         .child(
             kit::NavItem::new("nav-settings", icons::SETTINGS, Page::Settings.name())

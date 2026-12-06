@@ -13,7 +13,7 @@ use splat::content::Entry;
 
 pub(super) fn render(
     root: &mut SplatRoot,
-    _window: &mut Window,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
@@ -31,7 +31,7 @@ pub(super) fn render(
     };
     // The Folder combo keeps its suggestions in the page's state, so it is built before the
     // dialog is borrowed for the rest.
-    let folder = folder_combo(root, &destinations, cx);
+    let folder = folder_combo(root, &destinations, window, cx);
     let campaigns = &root.app.campaigns;
     let Some(dialog) = root.app.copy_dialog.as_mut() else {
         return div().into_any_element();
@@ -344,6 +344,7 @@ fn follow(root: &mut SplatRoot) {
 fn folder_combo(
     root: &mut SplatRoot,
     destinations: &[crate::copy_dialog::Destination],
+    window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let Some(dialog) = &root.app.copy_dialog else {
@@ -376,6 +377,7 @@ fn folder_combo(
                 dialog.set_folder(words);
             }
         },
+        window,
         cx,
     )
 }

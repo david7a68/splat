@@ -158,6 +158,22 @@ struct Windows(HashMap<AnyWindowHandle, Drawn>);
 
 impl gpui::Global for Windows {}
 
+/// The window closed (`kit::window_closed`): its entry goes.
+pub(super) fn forget(id: gpui::WindowId, cx: &mut App) {
+    if cx.has_global::<Windows>() {
+        cx.global_mut::<Windows>()
+            .0
+            .retain(|handle, _| handle.window_id() != id);
+    }
+}
+
+/// Whether the app keeps an entry for the window `id`: for tests.
+#[cfg(test)]
+pub(super) fn keeps(id: gpui::WindowId, cx: &App) -> bool {
+    cx.try_global::<Windows>()
+        .is_some_and(|map| map.0.keys().any(|handle| handle.window_id() == id))
+}
+
 fn drawn<R>(window: &Window, cx: &mut App, act: impl FnOnce(&mut Drawn) -> R) -> R {
     let handle = window.window_handle();
     act(cx.default_global::<Windows>().0.entry(handle).or_default())
@@ -180,7 +196,9 @@ enum Keyboard {
 
 /// A menu, a dialog or another raised layer is open.
 pub(super) fn layer_open(window: &Window, cx: &mut App) -> bool {
-    super::menu::any_open(cx) || super::dialog::any_open(cx) || super::find::layer_drawn(window, cx)
+    super::menu::any_open(window, cx)
+        || super::dialog::any_open(window, cx)
+        || super::find::layer_drawn(window, cx)
 }
 
 fn keyboard(page: &FocusHandle, window: &Window, cx: &mut App) -> Keyboard {
@@ -242,7 +260,6 @@ pub fn begin_frame(view: u64, window: &Window, cx: &mut App) {
         drawn.regions.clear();
     });
     super::pane_step::begin_frame(window, cx);
-    super::layer::begin_frame(window, cx);
 }
 
 /// The window's last paint (its root's last child), when every Undo, surface, layer and open
