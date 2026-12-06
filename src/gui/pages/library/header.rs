@@ -174,7 +174,12 @@ pub(super) fn render(
                 .flex_wrap()
                 .items_center()
                 .gap(S)
-                .child(kit::text(Type::Small, c.muted, words))
+                // What the Library is for first, as every page's no-campaign state says.
+                .child(kit::text(
+                    Type::Small,
+                    c.muted,
+                    crate::Page::Library.says(Some(&words)),
+                ))
                 .child(
                     kit::Button::primary("library-no-campaign", action)
                         .density(Density::Read)

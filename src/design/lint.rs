@@ -908,6 +908,21 @@ fn page_focus(path: &str, line: &str) -> usize {
         .sum()
 }
 
+/// A focus ring, or an element that makes its own focus, on one line of GPUI code outside the
+/// one Tab-stop place (`ring-by-hand`): `kit::focus::tab_stop` tracks the handle, draws the ring
+/// and brings the control into view when a key gives it the keyboard. A Tab stop made by hand
+/// gets the ring at most, and the scroll column around it never shows it.
+fn ring_by_hand(path: &str, line: &str) -> usize {
+    if !path.starts_with("src/gui/") || path == "src/gui/kit/focus.rs" {
+        return 0;
+    }
+    let code = line.split("//").next().unwrap_or("");
+    [".focus_visible(", ".focusable()"]
+        .iter()
+        .map(|maker| code.matches(maker).count())
+        .sum()
+}
+
 /// The Undo icon on one line of code outside the one Undo control (`undo-by-hand`): an Undo
 /// button built by hand is not in any scope, so Ctrl+Z never presses it and its label never
 /// shows (`gui::kit::undo_key`). Every Undo is a `kit::Undo`, or a kept result's line drawn by
@@ -931,6 +946,54 @@ fn hand_link(path: &str, line: &str) -> usize {
     }
     let code = line.split("//").next().unwrap_or("");
     code.matches(".underline()").count()
+}
+
+/// A kit button made by hand in a Reader entry part (`reader-button`): Tab to a button in a
+/// long stat block must scroll it into view, so each one is made with its keyboard
+/// (`Keyboard::quiet` in `gui::pages::reader::entry`, the rule's one owner). The armed
+/// action's buttons under a tile row are in the allowlist.
+fn reader_button(path: &str, line: &str) -> usize {
+    if !path.starts_with("src/gui/pages/reader/entry/")
+        || path == "src/gui/pages/reader/entry/mod.rs"
+    {
+        return 0;
+    }
+    let code = line.split("//").next().unwrap_or("");
+    code.matches("Button::").count()
+}
+
+/// A participant's plain name read on one line of the run's display code (`plain-name`):
+/// the run shows a participant by `Participant::shown_name`, its name with its tag, so a
+/// row matched to a miniature reads the same in the heading, the Log, the panel and the
+/// reminders. The rule finds `p.name`, `participant.name`, `other.name` and
+/// `participants[…].name`. Its counts are staged: each file's left uses (accessible names
+/// that tests find a row's controls by, a hash, the arrivals' members) only shrink.
+fn plain_name(path: &str, line: &str) -> usize {
+    let run_display = (path.starts_with("src/gui/pages/run/") && !path.ends_with("captures.rs"))
+        || path == "src/encounter_run/notice.rs"
+        || path == "src/gui/pages/screen/tiles/run.rs";
+    if !run_display {
+        return 0;
+    }
+    let code = line.split("//").next().unwrap_or("");
+    code.match_indices(".name")
+        .filter(|(at, _)| {
+            let after = code[at + ".name".len()..].chars().next();
+            if after.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '(') {
+                return false;
+            }
+            let before = &code[..*at];
+            if before.ends_with(']') {
+                return before.contains("participants[");
+            }
+            let word = before
+                .rsplit(|c: char| !(c.is_alphanumeric() || c == '_'))
+                .next()
+                .unwrap_or("");
+            matches!(word, "p" | "participant" | "other")
+                && !before[..before.len() - word.len()].ends_with('.')
+        })
+        .count()
 }
 
 /// The selected fill written by hand on one line of code (`selected-fill`). A selected list row
@@ -1505,6 +1568,18 @@ fn scan(folder: &Path, counts: &mut BTreeMap<String, usize>) {
             if focus > 0 {
                 *counts.entry(format!("{key} page-focus")).or_default() += focus;
             }
+            let plain: usize = code.lines().map(|line| plain_name(key, line)).sum();
+            if plain > 0 {
+                *counts.entry(format!("{key} plain-name")).or_default() += plain;
+            }
+            let buttons: usize = code.lines().map(|line| reader_button(key, line)).sum();
+            if buttons > 0 {
+                *counts.entry(format!("{key} reader-button")).or_default() += buttons;
+            }
+            let rings: usize = code.lines().map(|line| ring_by_hand(key, line)).sum();
+            if rings > 0 {
+                *counts.entry(format!("{key} ring-by-hand")).or_default() += rings;
+            }
             let links: usize = code.lines().map(|line| hand_link(key, line)).sum();
             if links > 0 {
                 *counts.entry(format!("{key} hand-link")).or_default() += links;
@@ -1589,6 +1664,9 @@ fn raw_colours_and_sizes_stay_inside_the_design_system() {
                 }
                 "page-focus" => {
                     "A page draws only its content: the shell's page area holds the keyboard while no control has it, and a page's keys go in `pages::keys`. A field, a list or a menu takes its focus from its kit part. A new focus place inside a page is a decision: raise the file's count with the reason in the PR"
+                }
+                "ring-by-hand" => {
+                    "Make a Tab stop with `kit::focus::tab_stop` (or `focus::stop` where no window is at hand): it draws the ring and brings the control into view when a key gives it the keyboard"
                 }
                 "hand-link" => {
                     "Draw underlined words a press follows with `kit::Link` (`Link::object` for a link to an object: it has its card). Underlined words that are no link are a decision: raise the file's count with the reason in the PR"
@@ -1851,6 +1929,28 @@ fn the_lint_finds_what_it_should() {
         page_focus("src/gui/mod.rs", "div().track_focus(&self.focus)"),
         0
     );
+    // A ring or an element's own focus, anywhere in the GPUI code but the one Tab-stop place.
+    for (path, line, count) in [
+        (
+            "src/gui/kit/button.rs",
+            ".focus_visible(|s| s.border_color(c.focus))",
+            1,
+        ),
+        (
+            "src/gui/pages/screen/band.rs",
+            "div().id(id).focusable()",
+            1,
+        ),
+        (
+            "src/gui/kit/focus.rs",
+            ".focus_visible(|s| s.border_color(c.focus))",
+            0,
+        ),
+        ("src/gui/kit/button.rs", "// no .focus_visible( here", 0),
+        ("src/campaign.rs", ".focusable()", 0),
+    ] {
+        assert_eq!(ring_by_hand(path, line), count, "{path}: {line}");
+    }
     // An Undo icon by hand, anywhere in the GPUI code but the one Undo control.
     for (path, line, count) in [
         ("src/gui/pages/encounters/loot.rs", ".icon(icons::UNDO)", 1),

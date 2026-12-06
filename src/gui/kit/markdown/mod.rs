@@ -2772,13 +2772,17 @@ impl Draw {
             .size(MIN_TARGET)
             .rounded(RADIUS_CONTROL)
             .cursor_pointer()
-            .track_focus(&focus)
-            .focusable()
             .role(gpui::Role::CheckBox)
             .aria_label(name.clone())
             .aria_toggled(gpui::accesskit::Toggled::from(done))
-            .focus_visible(|style| style.border(FOCUS_WIDTH).border_color(colors().focus))
             .map(|control| source::control(control, self.presses.as_ref()));
+        let control = crate::gui::kit::focus::tab_stop(
+            control,
+            &focus,
+            crate::gui::kit::focus::Ring::Border,
+            window,
+            cx,
+        );
         // At the release, as a link acts: a press that becomes a drag over the note selects, and
         // the box does not change. The press is the box as painted (its identity and state);
         // the next draw acts on it only if both still hold (`Controls::task`).
@@ -2858,8 +2862,8 @@ impl Draw {
         self.report_stop_row(at);
         let name = fold_name(&paragraph.words.text);
         let caret = if fold.open { icons::DOWN } else { icons::NEXT };
-        let reveal = self.reveal_on_tab(id, &focus, window, cx).map(|column| {
-            super::reveal::reveal(&column, super::reveal::Align::Least).into_any_element()
+        let reveal = self.reveal_on_tab(id, &focus, window, cx).map(|_| {
+            super::reveal::reveal(super::reveal::Align::Least).into_any_element()
         });
         let control = div()
             .id(self.part(Part::Fold(id)))
@@ -3264,9 +3268,9 @@ impl Draw {
                         element = element.tooltip(super::tooltip::tip(tip.clone()));
                     }
                     if line == 0 {
-                        if let Some(column) = &reveal {
-                            element = element
-                                .child(super::reveal::reveal(column, super::reveal::Align::Least));
+                        if reveal.is_some() {
+                            element =
+                                element.child(super::reveal::reveal(super::reveal::Align::Least));
                         }
                         if stop {
                             // The row holds a Tab stop where the stop is made.
@@ -3328,8 +3332,8 @@ impl Draw {
                 let id = self.id_of(control);
                 let focus = self.focus_of(id, window, cx);
                 let ring = focus.is_focused(window) && window.last_input_was_keyboard();
-                let reveal = self.reveal_on_tab(id, &focus, window, cx).map(|column| {
-                    super::reveal::reveal(&column, super::reveal::Align::Least).into_any_element()
+                let reveal = self.reveal_on_tab(id, &focus, window, cx).map(|_| {
+                    super::reveal::reveal(super::reveal::Align::Least).into_any_element()
                 });
                 let open = {
                     let kept = self.kept.clone();

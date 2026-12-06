@@ -11,6 +11,7 @@
 //!   of a one-line text field.
 //! - Words that may not fit (a name the DM typed, in `line`) are the button's: `fit()` cuts them
 //!   with `…` in the room its parent gives, and the whole words are its hover and its name.
+use super::focus::Ring;
 use super::{OnClick, target, tooltip::tip};
 use crate::gui::theme::{
     CONTROL_HEIGHT, Density, FOCUS_WIDTH, HAIRLINE_WIDTH, ICON_SLOT, M, RADIUS_CONTROL, S, Type,
@@ -102,7 +103,7 @@ impl Button {
 
     /// A part that takes no room, laid over the button: an absolute element that tells the
     /// window where the button was painted (`kit::undo_key::Undo`).
-    pub(super) fn mark(mut self, mark: impl IntoElement) -> Self {
+    pub(crate) fn mark(mut self, mark: impl IntoElement) -> Self {
         self.mark = Some(mark.into_any_element());
         self
     }
@@ -367,7 +368,13 @@ impl RenderOnce for Button {
         let hover_words = self.blocked.clone().or(self.hint.clone());
         // A `line_start` action hangs its padding, and its icon, left of the text edge.
         let hang = self.hang();
-        let mut button = div()
+        // The caller's handle, or the button's own, kept under its id (`focus::tab_stop`).
+        let keyboard = match self.focus.clone() {
+            Some(handle) => handle,
+            None => super::focus::own_handle(&self.id, window, cx),
+        }
+        .tab_stop(enabled);
+        let button = div()
             .id(self.id.clone())
             .flex()
             .flex_row()
@@ -385,21 +392,15 @@ impl RenderOnce for Button {
             .text_color(look.words)
             .whitespace_nowrap()
             .overflow_hidden()
-            .focusable()
-            .tab_stop(enabled)
-            .when_some(self.focus.clone(), |button, handle| {
-                button
-                    .track_focus(&handle.tab_stop(enabled))
-                    .when(self.ring_always, |button| {
-                        button.focus(|s| s.border(FOCUS_WIDTH).border_color(c.focus))
-                    })
+            .when(self.focus.is_some() && self.ring_always, |button| {
+                button.focus(|s| s.border(FOCUS_WIDTH).border_color(c.focus))
             })
             .role(gpui::Role::Button)
-            .focus_visible(|s| s.border(FOCUS_WIDTH).border_color(c.focus))
             .aria_label(name.clone())
             .when_some(hover_words.clone(), |button, words| {
                 button.aria_description(words)
             });
+        let mut button = super::focus::tab_stop(button, &keyboard, Ring::Border, window, cx);
         if self.full_width {
             button = button.w_full().ml(px(0.0));
         }
@@ -623,12 +624,13 @@ impl IconButton {
 }
 
 impl RenderOnce for IconButton {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = colors();
         let size = Density::Read.control();
         let on = self.on == Some(true);
         let hint = self.hint.clone().unwrap_or_else(|| self.name.clone());
-        let mut button = div()
+        let keyboard = super::focus::own_handle(&self.id, window, cx).tab_stop(true);
+        let button = div()
             .id(self.id.clone())
             .flex()
             .flex_none()
@@ -639,13 +641,11 @@ impl RenderOnce for IconButton {
             .icon_font(Type::Heading)
             .text_color(if on { c.text } else { c.muted })
             .when(on, |s| s.bg(c.selected))
-            .focusable()
-            .tab_stop(true)
             .role(gpui::Role::Button)
-            .focus_visible(|s| s.border(FOCUS_WIDTH).border_color(c.focus))
             .aria_label(self.name.clone())
             .tooltip(tip(hint))
             .child(SharedString::new_static(self.icon));
+        let mut button = super::focus::tab_stop(button, &keyboard, Ring::Border, window, cx);
         if self.disabled {
             button = button.opacity(DISABLED_OPACITY);
         } else {
