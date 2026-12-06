@@ -1832,7 +1832,7 @@ impl ContentIndex {
         }
         // A date orders the rows of events: in a history, and in the menu of notes with faults.
         if world::when(&old.entry) != world::when(&item.entry) {
-            return FullLoad("an event's date changed, which moves rows in date order");
+            return FullLoad("the date of an event changed, which moves rows in date order");
         }
         if identity(old) != identity(&item) {
             return FullLoad("its identity, names, place, groups, type or headings changed");
