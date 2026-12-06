@@ -469,7 +469,11 @@ fn recording_tab() {
     let whole = |shell: &mut Shell| {
         shell.settle();
         let (bounds, view) = crate::gui::kit::probe::focused().expect("a control has the keyboard");
-        view.contains(&bounds.origin) && view.contains(&bounds.bottom_right())
+        // In its clip, and in the window (a button's clip is its own box).
+        let window = gpui::Bounds::new(gpui::Point::default(), shell.size());
+        [view, window]
+            .iter()
+            .all(|room| room.contains(&bounds.origin) && room.contains(&bounds.bottom_right()))
     };
     shell.click("Speech model");
     shell.scroll(beside, wheel(-2000.0), gpui::Modifiers::default());
