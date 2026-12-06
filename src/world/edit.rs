@@ -277,9 +277,7 @@ impl EditDraft {
         log_as: Option<&str>,
     ) -> Result<Saved, String> {
         // A draft writes only into its own campaign's note.
-        if campaign.id != self.campaign {
-            return Err("This draft belongs to another campaign. Nothing was saved.".into());
-        }
+        let campaign = super::owned(&*self, campaign)?.campaign();
         // The text Splat holds for the note: the file, with any unsaved words of its text.
         let disk = texts.whole(campaign, &self.path, self.id)?;
         let changed = self.now.changed(&self.start);

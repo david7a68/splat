@@ -227,6 +227,13 @@ impl design::results::Kept for Tick {
     }
 }
 
+impl crate::world::OfCampaign for Tick {
+    const REFUSED: &'static str = "This tick belongs to another campaign. Nothing was changed.";
+    fn campaign(&self) -> Uuid {
+        self.campaign
+    }
+}
+
 /// A question that the DM ticked in Open questions, kept for its `Undo tick` by the note's ID
 /// and the line that holds its box.
 struct Tick {
@@ -666,11 +673,7 @@ impl WorldPage {
     ) {
         let reader = &self.reader;
         let result = self.ticks.undo_by(ticket, |tick| {
-            if tick.campaign != campaign.id {
-                return Err(
-                    "This tick belongs to another campaign. Nothing was changed.".to_owned(),
-                );
-            }
+            let campaign = crate::world::owned(tick, campaign)?.campaign();
             match index.position(tick.note) {
                 Some(position) => Self::write_tick(
                     reader,
