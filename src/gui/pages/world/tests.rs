@@ -600,8 +600,12 @@ fn world_places_change_and_undo() {
         shell.bounds("Guard").is_some(),
         "Rook's stat block shows before the Undo"
     );
+    // The app's own path brings the note back after the Undo: no reload by the test.
+    let before = shell.read(|root| root.app.lookup.index().map(|index| index.generation()));
     shell.click("Undo change to Stat block");
-    reload(&mut shell, None);
+    until(&mut shell, "the Undo's note loads again", |root| {
+        root.app.lookup.index().map(|index| index.generation()) != before
+    });
     assert_eq!(
         std::fs::read(&path).unwrap(),
         original,

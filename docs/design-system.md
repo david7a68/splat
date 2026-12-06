@@ -2128,7 +2128,8 @@ the DM can change, and each attribute) has its own quiet `Reroll` (`Reroll name`
 which rolls that part again from its table and keeps the others (`npc_generator::Move`, the one change of a generated
 NPC). World's card, Lookup's and the note editor's `/` card draw the parts with one function (`kit::npc_card::npc_parts`). Discard says `<name> draft discarded.` with
 `Undo discard of <name>`, which brings back the same NPC until another view opens. Lookup's Discard says the same at the
-top of the panel, and its Undo brings back the NPC whole, with its card, until the next roll or another view. Closing the app or changing the campaign
+top of the panel, and its Undo brings back the NPC whole, with its card, until the next roll, another view (Trackers
+too) or another campaign. Closing the app or changing the campaign
 asks about the NPC as it does for other drafts. The rail shows `Unsaved NPC` with the draft icon while the NPC is held;
 it is a link that opens the NPC's card on World from any page. An NPC that Lookup holds (generated there, not saved) is
 named in the rail the same way, also while Lookup is closed; its link opens Lookup, which shows the NPC's card or its
@@ -2137,7 +2138,14 @@ named in the rail the same way, also while Lookup is closed; its link opens Look
 Every World result with an Undo (a value, name, edit, identity or file change, and a discarded edit draft) and every
 edit form with its `Undo reload` belong to the campaign that made them: Lookup keeps its reader across a campaign change, and the result shows, and its Undo acts,
 only in that campaign. A note's result is that note's own (one per note): an action on another note, opening another note or
-another page leaves it, and the next action on the note, a change of its file or the end of the session ends it. The footer shows the
+another page leaves it, and the next action on the note, a change of its file or the end of the session ends it. Its owner is
+`world::NoteOwner` (the campaign, the note's id and its path), made by one function from the item on screen
+(`NoteOwner::of`); a package entry has none, and a note with the same path but another id is another owner. The results
+are kept by owner (`world::kept::Kept`): the footer asks for the open note's owner, and a draft or text let go is found
+through its campaign's index, so a draw reads no other result. A new load of a campaign's notes reads the files of that
+campaign's results only; another campaign's results wait, unchanged, until their campaign is read again. A file rename's
+result ends when its file no longer holds the note and the bytes the rename left. A discarded edit draft is its note's:
+another note's edit form leaves it. The footer shows the
 open note's result only, so it holds at most one per note, besides an identity repair's and a draft let go. Every World and Lookup result, and the error of the last action, sits in one place: the pane's message footer (Widgets,
 Message footer), pinned below the reader, so the title, the file line, the value rows, `Add to fight` and the prose
 never move when a result comes or goes (round 26). That holds for `<file> is now a separate note.`, `Note repaired.`,

@@ -1369,7 +1369,9 @@ impl WorldPage {
         // nothing left to undo, and would hide `Note repaired.`. Another note's rename keeps its
         // Undo.
         self.reader.clear_notice();
-        self.reader.end_name_change_on(campaign, &repair.path);
+        if let Some(id) = repair.entry_id() {
+            self.reader.end_name_change_of(campaign, id);
+        }
         self.reload = true;
     }
 
