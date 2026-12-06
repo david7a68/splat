@@ -1002,6 +1002,22 @@ struct Targets(HashMap<AnyWindowHandle, Drawn>);
 
 impl gpui::Global for Targets {}
 
+/// The window closed (`kit::window_closed`): its entry goes.
+pub(super) fn forget(id: gpui::WindowId, cx: &mut App) {
+    if cx.has_global::<Targets>() {
+        cx.global_mut::<Targets>()
+            .0
+            .retain(|handle, _| handle.window_id() != id);
+    }
+}
+
+/// Whether the app keeps an entry for the window `id`: for tests.
+#[cfg(test)]
+pub(super) fn keeps(id: gpui::WindowId, cx: &App) -> bool {
+    cx.try_global::<Targets>()
+        .is_some_and(|map| map.0.keys().any(|handle| handle.window_id() == id))
+}
+
 fn drawn<R>(window: &Window, cx: &mut App, act: impl FnOnce(&mut Drawn) -> R) -> R {
     let handle = window.window_handle();
     act(cx.default_global::<Targets>().0.entry(handle).or_default())

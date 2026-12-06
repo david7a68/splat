@@ -303,7 +303,7 @@ pub(super) fn keys(
     let on_nothing = window
         .focused(cx)
         .is_none_or(|focused| focused == root.focus);
-    if !on_nothing || root.modal_open(cx) {
+    if !on_nothing || root.modal_open(window, cx) {
         return;
     }
     let modifiers = keystroke.modifiers;

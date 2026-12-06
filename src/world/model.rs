@@ -235,21 +235,32 @@ impl Reader {
         };
         #[cfg(not(any(test, feature = "test-support")))]
         let read = fs::read_to_string::<std::path::PathBuf>;
-        if let Some(ReaderResult::Change(change)) = self.result(Slot::Change)
-            && campaign.is_none_or(|campaign| {
-                read(campaign.path.join(&change.path)).ok().as_deref() != Some(change.after())
-            })
-        {
-            self.end(Slot::Change);
+        // Only the owners of the campaign just read (`kept::Kept::disk_changed_in`): another
+        // campaign's results stay while their files were not read. A change of a note's file
+        // ends that note's change result (one read per note the DM changed this session, at a
+        // new load only). A file rename's result ends when its file no longer holds its note
+        // and the bytes the rename left (moved away, changed, or another note in its place);
+        // a linking file that holds other bytes leaves its Undo for good. Every other result
+        // stays as it was.
+        if let Some(campaign) = campaign {
+            self.held
+                .results
+                .disk_changed_in(campaign.id, |result| match result {
+                    ReaderResult::Change(owner, change) => {
+                        read(campaign.path.join(&owner.path)).ok().as_deref()
+                            == Some(change.after())
+                    }
+                    ReaderResult::FileRename(owner, rename) => {
+                        let holds = read(campaign.path.join(&owner.path)).is_ok_and(|text| {
+                            splat::content::file_id(&text).whole() == Some(owner.id)
+                                && rename.holds(&text)
+                        });
+                        rename.links_read_again();
+                        holds
+                    }
+                    _ => true,
+                });
         }
-        // A linking file that holds other bytes leaves the file rename's Undo for good.
-        // Every other result stays as it was.
-        self.held.results.disk_changed(|result| {
-            if let ReaderResult::FileRename(rename) = result {
-                rename.links_read_again();
-            }
-            true
-        });
         if self.kept.as_ref().is_some_and(|(path, text)| {
             campaign
                 .is_none_or(|campaign| read(campaign.path.join(path)).ok().as_deref() != Some(text))
@@ -568,7 +579,9 @@ impl Reader {
         })();
         match result {
             Ok(change) => {
-                self.held.results.record(ReaderResult::Name(change));
+                self.keep(NoteOwner::of(item, campaign), |owner| {
+                    ReaderResult::Name(owner, change)
+                });
                 Some(Go::Reload(item.entry.id))
             }
             Err(error) => {
@@ -627,7 +640,9 @@ impl Reader {
         });
         match result {
             Ok(rename) => {
-                self.held.results.record(ReaderResult::FileRename(rename));
+                // The note's owner where its file is now.
+                let owner = NoteOwner::of(item, campaign).map(|owner| owner.moved_to(to));
+                self.keep(owner, |owner| ReaderResult::FileRename(owner, rename));
                 Some(Go::Reload(item.entry.id))
             }
             Err(error) => {
@@ -1241,7 +1256,9 @@ impl Reader {
                     ) {
                         Ok(mut change) => {
                             change.word = change_words("Stat block", None, Some(&stat_block.name));
-                            self.held.results.record(ReaderResult::Change(change));
+                            self.keep(NoteOwner::of(item, campaign), |owner| {
+                                ReaderResult::Change(owner, change)
+                            });
                             self.kept = None;
                         }
                         Err(error) => self.error = Some(error),

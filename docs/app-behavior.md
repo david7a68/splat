@@ -12,7 +12,8 @@ This reference describes how Splat behaves across pages. The
   a tile, and Ctrl+PageUp, Ctrl+PageDown and Ctrl+1 to Ctrl+9 change its grid; **Keys** (F1) lists them. With no session played it says when one plays and offers **Resume fight**, **New session** and **Arrange**.
   The Run slot shows the open run or the unfinished runs. Each page keeps its state when you leave it.
   Splat reopens on the last page or the open run, with the window at the size
-  and place you left it (on a screen that is still there). The window's title
+  and place you left it (on a screen that is still there), and maximized or full
+  screen if it was. The window's title
   names the open campaign and the page. `splat --version` prints the version,
   and Settings shows it under About, with **Keys** and **Report a problem**
   (it opens the project's issue page and copies the version and system to
@@ -23,8 +24,10 @@ This reference describes how Splat behaves across pages. The
   Ctrl+, opens Settings and F11 switches full screen. F6 and Shift+F6 move
   the keyboard to the next and the previous pane (a column, a side panel, a
   tile, the run strip, the rail), and back to the control it had there; they
-  wait while a menu, a list of results or a dialog is open. In a row of tabs,
-  Ctrl+Tab and Ctrl+Shift+Tab choose the next and the previous tab. On a first launch it opens
+  wait while a menu, a list of results or a dialog is open. Ctrl+Tab and
+  Ctrl+Shift+Tab choose the next and the previous tab, in a row of tabs or in
+  the page under it (a field, a list); a small choice such as the touchpad
+  speed is no row of tabs. On a first launch it opens
   on Encounters. With no campaign, each page that needs one says what it is
   for and offers **Add campaign** (or **Choose a campaign**) and **Open the
   Library**.
