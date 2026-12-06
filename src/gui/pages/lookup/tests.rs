@@ -328,6 +328,55 @@ fn search_open_and_back() {
     shell.click("Retry");
     wait_for_index(&mut shell);
     assert!(shell.read(|root| root.app.lookup.error().is_none()));
+    // A Discard's Undo ends at Lookup's one transition (`Lookup::transition`): another view
+    // (Trackers) ...
+    let discard = |shell: &mut Shell| {
+        shell.update(|root, _, _| root.app.lookup.show_card());
+        shell.click("id:lookup-discard-npc");
+        let name = shell.read(|root| root.app.lookup.discarded_name().map(str::to_owned));
+        let undo = crate::design::outcome::UndoStep::of(
+            crate::design::outcome::Verb::Discard,
+            name.expect("Discard keeps the NPC for its Undo"),
+        )
+        .label();
+        assert!(shell.bounds(&undo).is_some(), "Discard offers its Undo");
+        undo
+    };
+    let undo_discard = discard(&mut shell);
+    shell.update(|root, _, _| root.app.lookup.toggle_trackers());
+    shell.update(|root, _, _| root.app.lookup.toggle_trackers());
+    shell.settle();
+    assert!(
+        shell.bounds(&undo_discard).is_none(),
+        "another view ends the Discard's Undo"
+    );
+    // ... and another campaign: the NPC never comes back into a campaign it was not let go in.
+    shell.update(|root, _, _| root.app.lookup.generate());
+    let undo_discard = discard(&mut shell);
+    let (home, other) = shell.read(|root| {
+        let home = root.app.campaigns.active_campaign().unwrap().id;
+        let other = root
+            .app
+            .campaigns
+            .all()
+            .iter()
+            .map(|campaign| campaign.id)
+            .find(|id| *id != home)
+            .expect("a second campaign");
+        (home, other)
+    });
+    for campaign in [other, home] {
+        shell.update(|root, _, cx| {
+            root.app.campaigns.choose(Some(campaign));
+            cx.notify();
+        });
+        shell.settle();
+    }
+    assert!(
+        shell.read(|root| root.app.lookup.discarded_name().is_none())
+            && shell.bounds(&undo_discard).is_none(),
+        "a campaign change ends the Discard's Undo"
+    );
 }
 
 /// Escape in the search field closes Lookup.
@@ -798,6 +847,47 @@ fn npc_in_lookup() {
         crate::gui::kit::probe::names()
     );
     shell.capture("npc-in-lookup__05-npc-edit-saved-in-lookup__1200x800");
+    // A package's entry at the same relative path is another note: Rook's Undo is not its, and
+    // shows again on Rook (the result's owner is the item on screen: `world::NoteOwner`).
+    let twin = shell.read(|root| {
+        root.app.campaigns.modules()[0]
+            .path
+            .join("NPCs/Rook Ambry.md")
+    });
+    std::fs::create_dir_all(twin.parent().unwrap()).unwrap();
+    std::fs::write(&twin, crate::library::note_text("Pack Rook", "rule", None)).unwrap();
+    shell.update(|root, _, _| root.app.lookup.refresh());
+    for _ in 0..1500 {
+        shell.wait(std::time::Duration::from_millis(50));
+        if shell.read(|root| {
+            root.app.lookup.index().is_some_and(|index| {
+                index
+                    .items
+                    .iter()
+                    .any(|item| item.entry.name == "Pack Rook")
+            })
+        }) {
+            break;
+        }
+    }
+    shell.click(crate::lookup::SEARCH_NAME);
+    shell.press("ctrl-a");
+    shell.type_text("Pack Rook");
+    assert_eq!(shell.read(entry_name).as_deref(), Some("Pack Rook"));
+    assert!(
+        crate::gui::kit::probe::names()
+            .iter()
+            .all(|name| !name.starts_with("Undo change to")),
+        "a package's entry at Rook's path shows no Undo of Rook's: {:?}",
+        crate::gui::kit::probe::names()
+    );
+    shell.press("ctrl-a");
+    shell.type_text("Rook Ambry");
+    assert_eq!(shell.read(entry_name).as_deref(), Some("Rook Ambry"));
+    assert!(
+        shell.bounds("Undo change to Rook Ambry").is_some(),
+        "Rook's Undo shows on Rook again"
+    );
     shell.click("Undo change to Rook Ambry");
     let undone = std::fs::read_to_string(&path).unwrap();
     assert!(

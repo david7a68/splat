@@ -500,7 +500,8 @@ impl Lookup {
 
     /// `Discard` on the card. Its Undo brings the NPC back (`undo_discard_generated`).
     pub fn discard_generated(&mut self) {
-        self.held.end(super::HeldEnd::Discarded);
+        self.held
+            .discard(self.campaign.as_ref().map(|campaign| campaign.id));
         self.create_error = None;
     }
 
