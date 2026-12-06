@@ -191,11 +191,10 @@ pub(super) fn render(
         // opens toward them and stays in the window.
         let more = kit::tooltip::on_focus(
             more,
-            &focus,
+            ("party-bar-more".into(), Some(&focus)),
             kit::focus::Ring::Edge,
             lines.join("\n"),
-            "party-bar-more-list",
-            gpui::Anchor::TopRight,
+            ("party-bar-more-list", gpui::Anchor::TopRight),
             window,
             cx,
         )

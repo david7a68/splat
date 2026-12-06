@@ -42,7 +42,8 @@ pub fn tip(words: SharedString) -> impl Fn(&mut Window, &mut App) -> AnyView + '
 }
 
 /// A keyboard stop whose words show on hover and, the same box, while it holds keyboard focus
-/// (GPUI's tooltip shows on hover only): `element` takes `focus` as a Tab stop with `ring`
+/// (GPUI's tooltip shows on hover only): `element` takes `focus` (else a handle the kit keeps
+/// under `id`) as a Tab stop with `ring`
 /// (`kit::focus::tab_stop`), `words` as its accessible name and hover, and while focused draws
 /// the box (named `box_name`) under it, opening from its `anchor` corner so it stays in the
 /// window. The one way to give hover words a key path.
@@ -52,15 +53,19 @@ pub fn tip(words: SharedString) -> impl Fn(&mut Window, &mut App) -> AnyView + '
 )]
 pub fn on_focus(
     element: gpui::Stateful<gpui::Div>,
-    focus: &gpui::FocusHandle,
+    (id, focus): (gpui::ElementId, Option<&gpui::FocusHandle>),
     ring: super::focus::Ring,
     words: impl Into<SharedString>,
-    box_name: impl Into<SharedString>,
-    anchor: gpui::Anchor,
-    window: &Window,
-    cx: &App,
+    (box_name, anchor): (impl Into<SharedString>, gpui::Anchor),
+    window: &mut Window,
+    cx: &mut App,
 ) -> gpui::Stateful<gpui::Div> {
     use gpui::{InteractiveElement as _, prelude::FluentBuilder as _};
+    // A caller with no handle of its own gets the kit's, kept under `id`.
+    let focus = focus
+        .cloned()
+        .unwrap_or_else(|| super::focus::own_handle(&id, window, cx).tab_stop(true));
+    let focus = &focus;
     let words: SharedString = words.into();
     let focused = focus.is_focused(window);
     let shown = words.clone();

@@ -47,13 +47,12 @@ pub(super) fn list(
     let label = |words: &'static str| kit::text(Type::Label, c.muted, words).into_any_element();
     let mut header_cells: Vec<(Pixels, AnyElement)> = Vec::new();
     if wide {
-        for (at, (word, whole)) in COMPARE.into_iter().enumerate() {
-            // A keyboard stop: Tab reaches it, and focus shows its whole name as hover does.
-            let focus = root.pages.party.compare_focus[at]
-                .get_or_insert_with(|| cx.focus_handle().tab_stop(true))
-                .clone();
+        for (word, whole) in COMPARE {
+            // A keyboard stop: Tab reaches it, and focus shows its whole name as hover does. The
+            // kit keeps its focus handle.
+            let id = ElementId::Name(SharedString::from(format!("party-compare-{word}")));
             let heading = div()
-                .id(SharedString::from(format!("party-compare-{word}")))
+                .id(id.clone())
                 .flex()
                 .items_center()
                 .h(px(24.0))
@@ -64,11 +63,13 @@ pub(super) fn list(
                 .child(label(word));
             let heading = kit::tooltip::on_focus(
                 heading,
-                &focus,
+                (id, None),
                 kit::focus::Ring::Edge,
                 whole,
-                format!("party-compare-{word}-words"),
-                gpui::Anchor::TopRight,
+                (
+                    format!("party-compare-{word}-words"),
+                    gpui::Anchor::TopRight,
+                ),
                 window,
                 cx,
             );

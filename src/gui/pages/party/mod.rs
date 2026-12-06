@@ -33,9 +33,6 @@ pub struct State {
     pub(crate) bar_hold: Option<splat_party::party_bar::Hold>,
     /// The party bar's `N more`, a keyboard stop.
     pub(crate) more_focus: Option<gpui::FocusHandle>,
-    /// The member list's compare headings (`PER`, `INS`, `DC`), keyboard stops that show their
-    /// whole names on focus.
-    pub(crate) compare_focus: [Option<gpui::FocusHandle>; 3],
     /// A member was chosen: on a page too narrow for the sheet beside the list, the chosen
     /// sheet takes the list's place until `Back to the party`.
     pub(crate) sheet_open: bool,

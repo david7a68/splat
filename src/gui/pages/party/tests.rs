@@ -91,30 +91,19 @@ fn list_and_sheet() {
             "the heading {whole}"
         );
     }
-    // Tab reaches each heading, and focus shows its whole name, as hover does.
-    for (at, (word, whole)) in [("PER", "Passive Perception"), ("DC", "Spell save DC")]
-        .into_iter()
-        .enumerate()
-    {
+    // Tab reaches each heading, and focus shows its whole name, as hover does: the keys press
+    // Tab until the box with the words shows.
+    for (word, whole) in [("PER", "Passive Perception"), ("DC", "Spell save DC")] {
         let box_name = format!("party-compare-{word}-words");
         assert!(
             shell.bounds(&box_name).is_none(),
             "{whole}: no box before focus"
         );
-        let at = if at == 0 { 0 } else { 2 };
-        let focused = |shell: &mut Shell| {
-            shell.update(|root, window, _| {
-                root.pages.party.compare_focus[at]
-                    .as_ref()
-                    .is_some_and(|focus| focus.is_focused(window))
-            })
-        };
         let mut presses = 0;
-        while !focused(&mut shell) && presses < 80 {
+        while shell.bounds(&box_name).is_none() && presses < 80 {
             shell.press("tab");
             presses += 1;
         }
-        assert!(focused(&mut shell), "Tab reaches {word}");
         let shown = shell.bounds(&box_name).expect("focus shows the whole name");
         let heading = shell.bounds(&format!("party-compare-{word}")).unwrap();
         assert!(shown.top() >= heading.bottom(), "{whole} under its heading");
