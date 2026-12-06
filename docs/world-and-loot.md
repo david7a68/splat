@@ -36,8 +36,11 @@ stay out of World. Unreadable notes appear under **Cannot be read**.
 - To start each new note of a type with your own headings, put a template
   named for the type, such as `NPC.md`, in the session folder's `Templates`.
   See [Templates](obsidian-file-layouts.md#templates).
-- Select **Generate NPC** to roll a name, look, manner and want. Use **Reroll**
-  to try again. Check the path and select **Save NPC** to write the note.
+- Select **Generate NPC** to roll a name, look, manner and want. Select
+  **Reroll** beside one part to roll only that part, or **Reroll all** to try
+  again. **Undo reroll all** brings back the NPC from before. Type your own name in **Name** if you like. Check the path and select
+  **Save NPC** to write the note. If another note has the name, the card stays:
+  change the name and save again.
 - Use **Change** beside **Stat block** to give an NPC combat stats. An NPC
   with a stat block can join the open fight through **Add to fight**. Splat
   uses the NPC's name and leaves the encounter template in place.
@@ -48,8 +51,12 @@ order wins. Missing or invalid tables fall back to the built-in lists.
 
 ## Make a table rollable
 
-Put a roll marker above the table. Use numbers or ranges in the first column
-and cover every result the dice can roll.
+A table rolls in World and Lookup when its first column holds a die's ranges
+(`1-2`, `3`, `4-6`) that cover every result, or when its header names the dice
+(`d6`). Loot, journeys and the NPC generator need the table's key: select
+**Add to roll tables** under the table, and Splat writes a roll marker above
+it. You can also write the marker yourself. Use numbers or ranges in the first
+column and cover every result the dice can roll.
 
 ```markdown
 <!-- splat:rolls key=gifts dice=1d6 -->
@@ -60,21 +67,27 @@ and cover every result the dice can roll.
 | 4-6 | A potion |
 ```
 
-Select **Roll** or type a result from your own dice. During a fight, the result
-goes in the run log and can be undone. In Timeline, **Roll for encounters** on
+Select **Roll** or type a result from your own dice. The result stays under
+the table, with **Copy** and **Add to Log**, until the next roll or a change to
+the note. During a fight, the result goes in the run log and can be undone. In Timeline, **Roll for encounters** on
 a Travel row uses the campaign's marked encounter tables. Results stay with
 that journey. If a result links an encounter, you can add it to the plan.
 
 ## Set up a house rule and its trackers
 
-1. Create a `rule` note with `implementation: splat:house_rules`. Define the
-   trackers in a `splat:yaml path=splat_members` block.
-2. In **Campaign → Rules and runs**, enable the note under **House rules in
-   play** and save.
+1. Open **Trackers** (Ctrl+T). With no house rule note, select **Make a house
+   rule note**. Splat writes `House rules.md` with an example tracker and puts
+   it in play. Rules and runs shows the result, with **Undo** and the note's
+   file. Open the note and change the example to your own trackers.
+2. Or write the note yourself: a `rule` note with
+   `implementation: splat:house_rules`, its trackers in a
+   `splat:yaml path=splat_members` block. In **Campaign → Rules and runs**,
+   enable the note under **House rules in play** and save.
 3. Press Ctrl+T to open **Trackers** beside any page. Press it again to return
    to Lookup.
 
-Use the quick actions to change a tracker. A tracker with `per` has one line
+Use the quick actions to change a tracker. To set a value directly, select the
+value, type the number and press Enter. A tracker with `per` has one line
 per name. A value that crosses a mark raises a **Due** notice. Review the
 suggested rolls and changes. Select **Done** to apply the checked changes or
 **Dismiss** from the menu. [Example house-rule note](design/world-examples/heralds-tournament.md)
