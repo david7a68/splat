@@ -402,8 +402,19 @@ impl Page {
             Self::Settings => "Settings",
         }
     }
+    /// The page's line for a state it explains (its empty state, the no-campaign state): what
+    /// the page is for (`purpose`), then `then`. The one way such a line is made, so no page
+    /// leaves its purpose out (`gui::pages::page_empty`, the Library's no-campaign line in
+    /// `gui::pages::library::header`).
+    pub(crate) fn says(self, then: Option<&str>) -> String {
+        match then {
+            Some(then) => format!("{} {then}", self.purpose()),
+            None => self.purpose().to_owned(),
+        }
+    }
+
     /// What the page is for, in one line: the start of its empty state and of the no-campaign
-    /// state (`gui::pages::page_empty`). The DM's first step there is the state's action. A new
+    /// state (`says`). The DM's first step there is the state's action. A new
     /// page does not compile until it has its line.
     pub(crate) fn purpose(self) -> &'static str {
         match self {
@@ -1063,6 +1074,24 @@ impl Splat {
         }
     }
 
+    /// `Make a house rule note`: the note is made and put in play (`Encounters`), and Rules
+    /// and runs shows it switched on, with the result's Undo and the note's file. Why it failed
+    /// shows there too, in the footer that holds the settings' errors.
+    fn make_house_rule_note(&mut self) {
+        let Some(campaign) = self.campaigns.active_campaign() else {
+            return;
+        };
+        match self.encounters.make_house_rule_note(&campaign) {
+            Ok(_) => {
+                self.lookup.refresh();
+                self.lookup.files_changed = true;
+            }
+            Err(error) => self.encounters.say_settings_error(error),
+        }
+        self.page = Page::Campaign;
+        self.set_campaign_tab(CampaignTab::RunSettings);
+    }
+
     /// A fight that nobody planned, from a reader's `Start fight`: it starts, or Encounters says
     /// why it cannot, as a planned fight's `Start fight` does.
     fn start_fight_with(&mut self, fight: &world::StartFight) {
@@ -1282,6 +1311,12 @@ impl Splat {
     /// A press on a dice link. Beside the run, the run rolls it on its own dice and keeps it in
     /// the Log; anywhere else it is a preview roll that changes nothing.
     fn route_rolls(&mut self, ctx: &StateContext) {
+        // A Cast on a spell tile with no roll: the caster concentrates on it.
+        if let Some((caster, spell)) = rolls::take_cast(ctx)
+            && let Some(run) = self.encounters.run_mut().filter(|_| self.page == Page::Run)
+        {
+            run.concentrate_on(caster, &spell);
+        }
         let Some(ask) = rolls::take_ask(ctx) else {
             return;
         };
@@ -1545,6 +1580,9 @@ impl Splat {
         if std::mem::take(&mut self.trackers.wants_rules) {
             self.page = Page::Campaign;
             self.set_campaign_tab(CampaignTab::RunSettings);
+        }
+        if std::mem::take(&mut self.trackers.wants_house_rule_note) {
+            self.make_house_rule_note();
         }
         if std::mem::take(&mut self.encounters.wants_run_folder) {
             self.page = Page::Campaign;

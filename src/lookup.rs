@@ -13,6 +13,7 @@ use crate::{
     world::{self, Go, Nav, Reader, Role, lines::Line},
 };
 use splat::content::{Entry, Reference, creature_filter};
+use splat_content::matching::choices::ChoiceList;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     path::PathBuf,
@@ -599,6 +600,9 @@ pub struct ContentIndex {
     /// Each World note's fault, the one record its list row, the header's count and the count's
     /// menu read. Found the first time a page asks; a file change makes a new index (FI2).
     note_faults: std::sync::OnceLock<world::NoteFaults>,
+    /// The lists World's value pickers offer (Stat block, Place, Part of), made with the index on
+    /// the load's thread from the last load's (`WorldLists::follow`).
+    world_lists: Arc<WorldLists>,
     pub broken_world: Vec<(String, String)>,
     pub duplicate_world: BTreeMap<String, Vec<String>>,
     /// World notes whose name another World note also has, found once when the index loads, so
@@ -1222,6 +1226,16 @@ impl ContentIndex {
     }
 
     pub fn load(modules: &[Module], campaign: Option<&Campaign>) -> Result<Self, String> {
+        Self::load_after(modules, campaign, None)
+    }
+
+    /// `load`, after the index `before` was loaded: World's picker lists follow its lists, so
+    /// only the rows whose words or file changed are indexed again (`WorldLists::follow`).
+    pub fn load_after(
+        modules: &[Module],
+        campaign: Option<&Campaign>,
+        before: Option<Arc<WorldLists>>,
+    ) -> Result<Self, String> {
         // Each file's stamp before and after every read of this load: a file that moved
         // between them has no stamp, so the next files check follows it again (`FilesSeen`).
         let stamps_before = walk_stamps(modules, campaign);
@@ -1478,6 +1492,7 @@ impl ContentIndex {
             }
         }
         index.find_place_loops(&parents);
+        index.world_lists = Arc::new(WorldLists::follow(before.as_deref(), &index));
         index.world_checks = Arc::new(world::checks::run(&index));
         index.files_seen = FilesSeen::around(stamps_before, &walk_stamps(modules, campaign));
         Ok(index)
@@ -1580,7 +1595,11 @@ impl ContentIndex {
                     next.files_seen.read(file, stamp);
                 }
                 FollowStep::FullLoad(_) => {
-                    return Self::load(&self.modules, self.campaign.as_ref());
+                    return Self::load_after(
+                        &self.modules,
+                        self.campaign.as_ref(),
+                        Some(self.world_lists_kept()),
+                    );
                 }
             }
         }
@@ -1616,6 +1635,7 @@ impl ContentIndex {
             generation: _,
             change: _,
             world_checks: _,
+            world_lists,
             spell_cache: _,
             images,
             world,
@@ -1664,6 +1684,9 @@ impl ContentIndex {
             // `followed` says what changed and makes the checks again once its notes are in.
             change: IndexChange::Everything,
             world_checks: Arc::default(),
+            // Made from the notes' names, paths and types and the creatures' owners, which a
+            // patch keeps (`identity`).
+            world_lists: Arc::clone(world_lists),
             // Resolved through the creatures, which a World note's change does not touch; a
             // new cache is the simple, safe start.
             spell_cache: crate::library::spells::SpellCache::default(),
@@ -2283,6 +2306,17 @@ impl ContentIndex {
     /// A World note's name as a result or a chooser shows it: with its folder when another World
     /// note has the same name (`Watch House (Locations)`), so the two can be told apart. The
     /// shared names are found when the index loads.
+    /// The lists World's value pickers offer, each with its name index, made once for this
+    /// index (the first time a picker opens): never at a frame or a key.
+    pub fn world_lists(&self) -> &WorldLists {
+        &self.world_lists
+    }
+
+    /// The kept lists, for the next load to follow (`load_after`).
+    pub fn world_lists_kept(&self) -> Arc<WorldLists> {
+        Arc::clone(&self.world_lists)
+    }
+
     pub(crate) fn shown_name(&self, at: usize) -> String {
         #[cfg(any(test, feature = "test-support"))]
         SHOWN_NAMES.with(|count| count.set(count.get() + 1));
@@ -2788,8 +2822,10 @@ impl ContentIndex {
         self.mentions.get(&id).map_or(&[], Vec::as_slice)
     }
 
-    /// Creatures by name, best first in the one creature order (M3, `Typed::creature`), then
-    /// by origin, as Lookup and the encounter editor list them.
+    /// Creatures by name, best first in the one creature order (M3, `Typed::creature`: the exact
+    /// name, then a prefix, then anywhere, then a typo), then by origin, as Lookup and the
+    /// encounter editor list them. It ranks only the items the search's words can match
+    /// (`matching::WordIndex::candidates`), never every creature.
     pub fn creatures_matching(&self, query: &str, limit: usize) -> Vec<usize> {
         let query = query.trim().to_lowercase();
         if query.is_empty() {
@@ -2797,10 +2833,16 @@ impl ContentIndex {
         }
         let typed = Typed::new(&query);
         let mut found: Vec<(Rank, Origin, usize)> = self
-            .creatures
-            .iter()
-            .filter_map(|&at| {
+            .words
+            .candidates(&typed)
+            .into_iter()
+            .filter_map(|at| {
                 let item = &self.items[at];
+                if item.entry.kind != "creature" {
+                    return None;
+                }
+                #[cfg(any(test, feature = "test-support"))]
+                RANKED.with(|ranked| ranked.set(ranked.get() + 1));
                 Some((item.name_rank(&typed)?, item.origin(), at))
             })
             .collect();
@@ -3587,6 +3629,7 @@ impl Lookup {
                             if let Some(id) = self.waiting_for.take() {
                                 self.current = index.position(id);
                                 self.generated_shown = false;
+                                self.held.card_closed();
                             }
                             self.index = Some(Arc::new(index));
                             self.matches = None;
@@ -3653,8 +3696,20 @@ impl Lookup {
         let (tx, rx) = mpsc::channel();
         self.pending = Some(rx);
         let ctx = ctx.waker();
+        // The lists of the index on screen, which the new one's World picker lists follow.
+        let before = self
+            .index
+            .as_ref()
+            .filter(|index| {
+                index.campaign.as_ref().map(|c| c.id) == campaign.as_ref().map(|c| c.id)
+            })
+            .map(|index| index.world_lists_kept());
         std::thread::spawn(move || {
-            let _ = tx.send(ContentIndex::load(&modules, campaign.as_ref()));
+            let _ = tx.send(ContentIndex::load_after(
+                &modules,
+                campaign.as_ref(),
+                before,
+            ));
             ctx.request_repaint();
         });
     }
@@ -4111,10 +4166,12 @@ impl Lookup {
                 self.current = Some(position);
                 self.reading_written = None;
                 self.generated_shown = false;
+                self.held.card_closed();
             }
             Landing::Written(at) => {
                 self.reading_written = Some(at);
                 self.generated_shown = false;
+                self.held.card_closed();
             }
             Landing::Card => self.generated_shown = true,
         }
@@ -4276,6 +4333,67 @@ pub mod card;
 #[path = "lookup/held.rs"]
 mod held;
 pub use held::{HeldEnd, HeldNpc};
+
+/// What World's value pickers offer (`ContentIndex::world_lists`): the campaign's World notes
+/// in index order (Part of), the same with locations first (Place), and the creatures (Stat
+/// block). Each row's key is its note's id; two of one name show their file, or a creature's
+/// owner.
+#[derive(Default)]
+pub struct WorldLists {
+    pub notes: Arc<ChoiceList<Uuid>>,
+    pub places: Arc<ChoiceList<Uuid>>,
+    pub creatures: Arc<ChoiceList<Uuid>>,
+}
+
+impl WorldLists {
+    /// The lists of `index`, made from `before` (the last load's): a list whose keys are the
+    /// same sets only its changed rows (`ChoiceList::follow`), and only a list whose notes came,
+    /// went or moved is made anew.
+    fn follow(before: Option<&Self>, index: &ContentIndex) -> Self {
+        let row = |at: usize| {
+            let entry = &index.items[at].entry;
+            (entry.id, entry.name.clone(), Some(entry.path.clone()))
+        };
+        let notes: Vec<usize> = index
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| item.is_private() && item.entry.kind == "world")
+            .map(|(at, _)| at)
+            .collect();
+        let location =
+            |at: &usize| world::world_type(&index.items[*at].entry) == world::WorldType::LOCATION;
+        let places: Vec<usize> = notes
+            .iter()
+            .filter(|at| location(at))
+            .chain(notes.iter().filter(|at| !location(at)))
+            .copied()
+            .collect();
+        let creatures = index.creatures.iter().map(|&at| {
+            let item = &index.items[at];
+            (
+                item.entry.id,
+                item.entry.name.clone(),
+                Some(item.owner.clone()),
+            )
+        });
+        let kept = |before: Option<&Arc<ChoiceList<Uuid>>>, rows: Vec<_>| match before {
+            Some(before) => Arc::new(ChoiceList::follow(before, rows)),
+            None => Arc::new(ChoiceList::new(rows)),
+        };
+        Self {
+            notes: kept(
+                before.map(|b| &b.notes),
+                notes.iter().map(|&at| row(at)).collect(),
+            ),
+            places: kept(
+                before.map(|b| &b.places),
+                places.iter().map(|&at| row(at)).collect(),
+            ),
+            creatures: kept(before.map(|b| &b.creatures), creatures.collect()),
+        }
+    }
+}
 #[path = "lookup/panel_view.rs"]
 pub mod panel_view;
 
@@ -4905,6 +5023,9 @@ mod tests {
             files_seen: _,
             // Made from the notes' names, places and groups, which a patch keeps (`identity`).
             mention_matcher: _,
+            // Made from the notes' names, paths and types, which a patch keeps; a patch shares
+            // it (`copy_for_change`).
+            world_lists: _,
             images,
             world,
             mentions,
@@ -6945,6 +7066,71 @@ mod tests {
                 Hit::Written(2)
             ]
         );
+    }
+
+    /// World's picker lists are made with the index, from the last load's: a body edit indexes
+    /// no name of them, and a rename sets only its rows and is found by its
+    /// new name, at two sizes.
+    #[test]
+    fn world_picker_lists_follow_the_last_load() {
+        use splat_content::matching::NAMES_TESTED;
+        let note = |n: usize, name: &str, body: &str| {
+            format!(
+                "---\nsplat_schema: 2\nsplat_id: {}\nsplat_kind: world\nsplat_name: {name}\nsplat_type: npc\n---\n\n# {name}\n\n{body}\n",
+                Uuid::from_u128(n as u128 + 1)
+            )
+        };
+        let indexed = || NAMES_TESTED.with(std::cell::Cell::get);
+        for size in [40, 400] {
+            let texts: Vec<(String, String)> = (0..size)
+                .map(|n| {
+                    (
+                        format!("NPCs/Npc {n}.md"),
+                        note(n, &format!("Npc {n}"), "Keeps the yard."),
+                    )
+                })
+                .collect();
+            let refs: Vec<(&str, &str)> = texts
+                .iter()
+                .map(|(p, t)| (p.as_str(), t.as_str()))
+                .collect();
+            let (_dir, campaign) = campaign_with(&refs);
+            let at = indexed();
+            let first = ContentIndex::load(&[], Some(&campaign)).unwrap();
+            let fresh = indexed() - at;
+            let lists = |index: &ContentIndex| {
+                let choices = index.world_lists();
+                choices.notes.len() + choices.places.len() + choices.creatures.len()
+            };
+            assert_eq!(first.world_lists().notes.len(), size);
+            let write = |name: &str, body: &str| {
+                std::fs::write(campaign.path.join("NPCs/Npc 3.md"), note(3, name, body)).unwrap();
+            };
+            write("Npc 3", "Keeps the gate now.");
+            let at = indexed();
+            let second =
+                ContentIndex::load_after(&[], Some(&campaign), Some(first.world_lists_kept()))
+                    .unwrap();
+            assert_eq!(
+                fresh - (indexed() - at),
+                lists(&second),
+                "{size}: a body edit indexes no name of the picker lists"
+            );
+            // A name that keeps the note's place in the name order (`Npc 3 Renamed` still sorts
+            // before `Npc 30`); one that moves it makes the list again, once, on this thread.
+            write("Npc 3 Renamed", "Keeps the gate now.");
+            let at = indexed();
+            let third =
+                ContentIndex::load_after(&[], Some(&campaign), Some(second.world_lists_kept()))
+                    .unwrap();
+            assert_eq!(
+                fresh - (indexed() - at),
+                lists(&third),
+                "{size}: a rename sets its rows and indexes no other name"
+            );
+            let found = third.world_lists().notes.find("renamed", &[]);
+            assert_eq!(found.len(), 1, "{size}: the new name is found");
+        }
     }
 
     #[test]

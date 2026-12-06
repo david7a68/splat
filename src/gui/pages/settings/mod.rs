@@ -68,11 +68,7 @@ pub(crate) fn revealed(root: &mut SplatRoot, which: Reveal, element: AnyElement)
         return element;
     }
     root.pages.settings.reveal = None;
-    kit::reveal::revealed(
-        element,
-        &root.pages.settings.scroll,
-        Some(kit::reveal::Align::Least),
-    )
+    kit::reveal::revealed(element, Some(kit::reveal::Align::Least))
 }
 
 /// Ctrl+S on Settings (`pages::save_key`): the shown tab's Save, exactly when its button can.

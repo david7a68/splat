@@ -24,8 +24,10 @@ use splat_campaign::encounter_run::Changes;
 pub use splat_campaign::encounter_run::{
     AddedFrom, Carry, FightRow, MAX_PARTICIPANTS, NOBODY_PRESENT, Participant, Phase,
 };
+use splat_campaign::encounter_run::{
+    ConcMove, Recovery, SheetShadow, read_saved_bytes, roll_initiative,
+};
 pub use splat_campaign::encounter_run::{FightSummary, fight_summary, party_at_end};
-use splat_campaign::encounter_run::{Recovery, SheetShadow, read_saved_bytes, roll_initiative};
 pub use splat_campaign::encounter_run::{is_player, party_member};
 
 const UNDO_FILE_BYTES: usize = if cfg!(any(test, feature = "test-support")) {
@@ -101,6 +103,160 @@ pub struct OfferedGroups {
     /// Groups for an encounter, when the run cannot say which encounter it is.
     pub other: Vec<Arc<RunGroup>>,
 }
+/// Arrivals' groups (`keep_arrival_offer`): every offered group in Find a group's list
+/// (`kit::Picker`), and the ones that show as rows, in one ordered list with their headings
+/// (`items`): this encounter's, tonight's plan's, then the ones the DM chose, each once. The
+/// panel draws only the items in view. Made once for each read of the groups or change of the
+/// plan, never at a frame: a campaign's groups can be thousands.
+#[derive(Default)]
+pub struct ArrivalOffer {
+    /// What the rows and the list were made from: the groups' read, the run's encounter and the
+    /// plan's names.
+    made: Option<(crate::design::memo::Revision, Option<Uuid>, Vec<String>)>,
+    /// The groups for this encounter.
+    own: Vec<Uuid>,
+    /// The groups for any encounter that tonight's plan names.
+    planned: Vec<Uuid>,
+    /// The groups the DM chose in Find a group that show for no other reason, newest first.
+    picks: Vec<Uuid>,
+    /// Every offered group, in the read's order, with its name index: Find a group's list.
+    pub choices: Arc<splat_content::matching::choices::ChoiceList<Uuid>>,
+    by_id: std::collections::HashMap<Uuid, Arc<RunGroup>>,
+    /// The rows in their order, with their headings: the one list the panel draws.
+    items: Vec<ArrivalItem>,
+    /// Moves on with each change of the list or of the rows: the picker's revision, and the
+    /// panel's cue to lay its rows out again.
+    pub serial: u64,
+    /// The group whose total takes the keyboard, and whose row comes into view, in the next
+    /// frame: the one just chosen.
+    pub focus: std::cell::Cell<Option<Uuid>>,
+}
+
+/// One item of Arrivals' rows: a heading with its count, or a group.
+#[derive(Clone)]
+pub enum ArrivalItem {
+    Heading(&'static str, usize),
+    Group(Arc<RunGroup>),
+}
+
+impl ArrivalOffer {
+    /// Make the rows and the list again when the groups, the encounter or the plan changed.
+    /// A chosen group that is no longer offered, or that now shows for another reason, goes
+    /// from the chosen ones.
+    pub fn keep(
+        &mut self,
+        groups: Option<&Arc<Vec<Arc<RunGroup>>>>,
+        revision: crate::design::memo::Revision,
+        source: Option<Uuid>,
+        planned: &[String],
+    ) {
+        if self
+            .made
+            .as_ref()
+            .is_some_and(|(at, from, plan)| *at == revision && *from == source && plan == planned)
+        {
+            return;
+        }
+        self.made = Some((revision, source, planned.to_vec()));
+        let offered = groups.map_or_else(OfferedGroups::default, |groups| {
+            OfferedGroups::of(groups, source)
+        });
+        let in_plan = |group: &Arc<RunGroup>| {
+            planned
+                .iter()
+                .any(|name| name.eq_ignore_ascii_case(&group.name))
+        };
+        self.planned = offered
+            .any
+            .iter()
+            .filter(|group| in_plan(group))
+            .map(|group| group.id)
+            .collect();
+        self.own = offered.own.iter().map(|group| group.id).collect();
+        let all: Vec<Arc<RunGroup>> = offered
+            .own
+            .iter()
+            .chain(&offered.any)
+            .chain(&offered.other)
+            .cloned()
+            .collect();
+        self.choices = Arc::new(splat_content::matching::choices::ChoiceList::new(
+            all.iter()
+                .map(|group| (group.id, group.name.clone(), Some(group.path.clone()))),
+        ));
+        self.by_id = all.into_iter().map(|group| (group.id, group)).collect();
+        self.order();
+    }
+
+    /// The rows again, from the three sets: each group once, under its heading.
+    fn order(&mut self) {
+        let (own, planned) = (&self.own, &self.planned);
+        let by_id = &self.by_id;
+        self.picks
+            .retain(|id| by_id.contains_key(id) && !own.contains(id) && !planned.contains(id));
+        let mut items = Vec::new();
+        for (heading, ids) in [
+            ("For this encounter", own),
+            ("In tonight’s plan", planned),
+            ("Chosen", &self.picks),
+        ] {
+            let groups: Vec<&Arc<RunGroup>> = ids.iter().filter_map(|id| by_id.get(id)).collect();
+            if groups.is_empty() {
+                continue;
+            }
+            items.push(ArrivalItem::Heading(heading, groups.len()));
+            items.extend(groups.into_iter().cloned().map(ArrivalItem::Group));
+        }
+        self.items = items;
+        self.serial += 1;
+    }
+
+    /// The rows in their order, with their headings.
+    pub fn items(&self) -> &[ArrivalItem] {
+        &self.items
+    }
+
+    /// The place of group `id`'s row in `items`, if it shows: one look over the rows, made
+    /// only for a pick.
+    pub fn item_of(&self, id: Uuid) -> Option<usize> {
+        self.items
+            .iter()
+            .position(|item| matches!(item, ArrivalItem::Group(group) if group.id == id))
+    }
+
+    /// The groups the DM chose that show for no other reason, newest first.
+    pub fn picks(&self) -> impl Iterator<Item = &Arc<RunGroup>> {
+        self.picks.iter().filter_map(|id| self.by_id.get(id))
+    }
+
+    /// Every offered group.
+    pub fn len(&self) -> usize {
+        self.by_id.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.by_id.is_empty()
+    }
+
+    /// Whether any group shows as a row.
+    pub fn has_rows(&self) -> bool {
+        !self.items.is_empty()
+    }
+
+    /// The DM chose `id` in Find a group: a group with no row yet comes first among the chosen;
+    /// either way its row comes into view with the keyboard in its total.
+    pub fn pick(&mut self, id: Uuid) {
+        if !self.by_id.contains_key(&id) {
+            return;
+        }
+        if !self.own.contains(&id) && !self.planned.contains(&id) && !self.picks.contains(&id) {
+            self.picks.insert(0, id);
+            self.order();
+        }
+        self.focus.set(Some(id));
+    }
+}
+
 impl OfferedGroups {
     pub fn of(groups: &[Arc<RunGroup>], encounter: Option<Uuid>) -> Self {
         let mut offered = Self::default();
@@ -388,6 +544,8 @@ pub struct Run {
         crate::difficulty::Kept<Uuid, Option<crate::difficulty::Fitted>, ArrivalLineKey>,
     /// The groups' revision that `arrival_lines` was last trimmed to.
     pub arrival_lines_seen: Option<crate::design::memo::Revision>,
+    /// Arrivals' rows and its Find a group list (`keep_arrival_offer`).
+    pub arrival_offer: ArrivalOffer,
     /// How often frames asked for the Arrivals words, and how often they were worked out.
     #[cfg(any(test, feature = "test-support"))]
     pub arrival_counts: (usize, usize),
@@ -783,6 +941,9 @@ pub enum Command {
     /// Give every use of the effect at this place back, or make its recharge ready.
     Refill(usize, usize),
     Concentration(usize, bool),
+    /// The participant concentrates on this spell (`Run::concentrate_on`): a spell it
+    /// concentrated on before ends, with the saves owed for it.
+    Concentrate(usize, String),
     DeathSaves(usize, u8, u8),
     Note(usize, String),
     /// Add every member of an encounter group, on this total, or by rolling.
@@ -1066,6 +1227,7 @@ impl Run {
             #[cfg(any(test, feature = "test-support"))]
             arrival_counts: (0, 0),
             arrival_summaries: None,
+            arrival_offer: ArrivalOffer::default(),
             totals_revision: 0,
             reads_from: None,
             groups_read: crate::design::memo::Revised::new(()),
@@ -1666,7 +1828,7 @@ impl Run {
         acted: bool,
         roster_ties: bool,
     ) -> String {
-        let name = &state.participants[index].name;
+        let name = &state.participants[index].shown_name();
         let at = state.order.iter().position(|i| *i == index);
         if at == Some(state.cursor) {
             if State::moves_after_turn(state).is_none() {
@@ -2246,7 +2408,10 @@ impl Run {
         // A save's damage names each target's own result once it is applied.
         let roll_results = self.save_results(&command);
         let damage: BTreeMap<usize, i64> = rolling::damage_shares(&command).into_iter().collect();
-        let cast = self.finished_cast(&roll_results);
+        // The armed action the step finishes or retires, kept with it so Undo arms it again.
+        let cast = self
+            .finished_cast(&roll_results)
+            .or_else(|| self.retired_cast(&command));
         // Work on a copy so failed commands cannot partly change the run or dice stream.
         let began = matches!(command, Command::Begin);
         let arrival = match &command {
@@ -2318,7 +2483,7 @@ impl Run {
                         roll_initiative(&mut next.random, bonus, leader.initiative_mode)?;
                     let names: Vec<_> = members
                         .iter()
-                        .map(|i| next.participants[*i].name.clone())
+                        .map(|i| next.participants[*i].shown_name())
                         .collect();
                     results.push(format!(
                         "{}: {die} {} = {total}",
@@ -2413,7 +2578,7 @@ impl Run {
                 format!(
                     "{} moved before {} at\u{a0}{}.{}",
                     Self::arrival_name(&next, first, &target),
-                    next.participants[before].name,
+                    next.participants[before].shown_name(),
                     display(next.participants[before].initiative),
                     if waits { " It acts next round." } else { "" }
                 )
@@ -2678,6 +2843,7 @@ impl Run {
             | Command::RemoveCondition(i, ..)
             | Command::Spend(i, ..)
             | Command::Concentration(i, ..)
+            | Command::Concentrate(i, ..)
             | Command::DeathSaves(i, ..)
             | Command::Note(i, ..)
             | Command::Tag(i, ..) => *i,
@@ -2686,7 +2852,10 @@ impl Run {
         // A use spent, through the effect's one move function (`effect::Move::Spend`).
         if let Command::Spend(_, at) = command {
             let line = effect::press(state, index, at, effect::Move::Spend)?.line;
-            return Ok(format!("{}: {line}", state.participants[index].name));
+            return Ok(format!(
+                "{}: {line}",
+                state.participants[index].shown_name()
+            ));
         }
         // Typed words name a participant by name; the effect keeps that participant's key.
         let typed = match &command {
@@ -2760,7 +2929,7 @@ impl Run {
                 p.shared_roll = None;
                 let change = format!("Initiative set to {}.", display(total));
                 if state.phase == Phase::Running {
-                    let label = format!("{}: {change}", p.name);
+                    let label = format!("{}: {change}", p.shown_name());
                     let at = state.order.iter().position(|i| *i == index);
                     // The current row keeps its place until its turn ends. Another row moves
                     // only when its total puts it somewhere else, so a tie keeps its order.
@@ -2810,7 +2979,9 @@ impl Run {
                 if condition.name().is_empty() {
                     return Err("Enter a condition name.".into());
                 }
-                match p.conditions.iter().position(|c| c.same(condition.name())) {
+                // Only an entry that is its name is found by name: a counter the stat block
+                // made stays beside a timer the DM types with its name (`Identity`).
+                match p.conditions.iter().position(|c| c.named(condition.name())) {
                     // Words already on the row change their time and add nothing. Exhaustion
                     // at another level is the same entry: its level changes, and its time
                     // stays unless the words give one.
@@ -2850,12 +3021,17 @@ impl Run {
                 format!("{} removed: {}.", kind(&removed), removed.words())
             }
             Command::Concentration(_, value) => {
-                p.concentration = value;
+                p.concentrate(if value { ConcMove::Mark } else { ConcMove::End });
                 format!(
                     "Concentration {}.",
                     if value { "marked" } else { "cleared" }
                 )
             }
+            // A new spell ends the one before, and the saves owed for it.
+            Command::Concentrate(_, spell) => match p.concentrate(ConcMove::Cast(&spell)) {
+                Some(old) => format!("Concentration on {old} ends. Concentrating on {spell}."),
+                None => format!("Concentrating on {spell}."),
+            },
             Command::DeathSaves(_, successes, failures) => {
                 if successes > 3 || failures > 3 {
                     return Err("Death save counts must be from zero to three.".into());
@@ -2889,7 +3065,7 @@ impl Run {
             }
             _ => return Err("Invalid participant command.".into()),
         };
-        let label = format!("{}: {change}", p.name);
+        let label = format!("{}: {change}", p.shown_name());
         if state.phase == Phase::Setup {
             State::sort_initiative(state);
         }
@@ -3410,7 +3586,7 @@ impl Run {
                     .state
                     .participants
                     .get(*i)
-                    .and_then(|p| p.conditions.iter().find(|c| c.same(read.name())));
+                    .and_then(|p| p.conditions.iter().find(|c| c.named(read.name())));
                 match (read, old) {
                     (Condition::Label(words), Some(old))
                         if old.name() != words && words.starts_with("Exhaustion") =>
@@ -3472,6 +3648,7 @@ impl Run {
                 if *value { "start" } else { "stop" },
                 name(i)
             ),
+            Command::Concentrate(i, spell) => format!("concentration on {spell} for {}", name(i)),
             Command::ConcSave(i, made) => format!(
                 "concentration save {} for {}",
                 if *made { "made" } else { "failed" },
@@ -3615,7 +3792,8 @@ impl Run {
     }
     pub fn strip(&self) -> Strip {
         use crate::combat_sync::SyncState;
-        let name = |index: usize| self.state.participants[index].name.clone();
+        // The shown name, with its tag: the header and the DM screen's run tile read it.
+        let name = |index: usize| self.state.participants[index].shown_name();
         Strip {
             round: self.state.round,
             current: self.current().map(name),
@@ -4218,7 +4396,8 @@ impl Run {
                     !shadow_differences(&before, &after).is_empty() || maximum_before != p.max_hp;
                 if changed {
                     changed_participants.push((*index, participant_before));
-                    let line = change_line(&p.name, &before, &after, (maximum_before, p.max_hp));
+                    let line =
+                        change_line(&p.shown_name(), &before, &after, (maximum_before, p.max_hp));
                     if !sync.chose_remote && (sync.updated || first_read) {
                         sheet_indices.push(*index);
                         from_sheet.push(line);
@@ -5321,6 +5500,7 @@ impl Run {
             #[cfg(any(test, feature = "test-support"))]
             arrival_counts: (0, 0),
             arrival_summaries: None,
+            arrival_offer: ArrivalOffer::default(),
             totals_revision: 0,
             reads_from: None,
             groups_read: crate::design::memo::Revised::new(()),
@@ -5887,7 +6067,7 @@ impl Run {
         p.conditions.push(Condition::Label(words.to_owned()));
         let undo_label = format!("{words} on {}", p.name);
         let target = Some(p.name.clone());
-        let line = format!("{}: Condition added: {words}.", p.name);
+        let line = format!("{}: Condition added: {words}.", p.shown_name());
         next.log.push(line);
         next.cast = None;
         next.last_change = Some(Self::change_with_result(
@@ -6592,7 +6772,7 @@ mod tests {
         run.apply(Command::Note(0, "Used a spell slot".into()))
             .unwrap();
         run.apply(Command::DeathSaves(0, 2, 1)).unwrap();
-        assert!(run.state.participants[0].concentration);
+        assert!(run.state.participants[0].concentrates());
         assert!(run.state.participants[0].notes.contains("spell slot"));
         run.apply(Command::RemoveCondition(0, 1)).unwrap();
         assert_eq!(run.state.participants[0].conditions, vec!["Poisoned"]);
@@ -6782,13 +6962,13 @@ mod tests {
         for (damage, dc) in [(5, 10), (30, 15), (80, 30)] {
             run.apply(Command::Damage(2, damage)).unwrap();
             assert_eq!(
-                run.state.participants[2].conc_saves.last(),
+                run.state.participants[2].conc_saves().last(),
                 Some(&dc),
                 "{damage}"
             );
             assert_eq!(run.conc_save_dc(1), None, "only the row that took it");
         }
-        assert_eq!(run.state.participants[2].conc_saves, [10, 15, 30]);
+        assert_eq!(run.state.participants[2].conc_saves(), [10, 15, 30]);
         assert_eq!(run.conc_save_dc(2), Some(10), "the oldest save first");
         assert_eq!(run.state.conc_saves_after(2), 2);
         assert!(
@@ -6799,7 +6979,7 @@ mod tests {
         );
         run.undo();
         assert_eq!(
-            run.state.participants[2].conc_saves,
+            run.state.participants[2].conc_saves(),
             [10, 15],
             "Undo of a hit"
         );
@@ -6858,7 +7038,7 @@ mod tests {
         run.state.random = Random::controlled([16]);
         run.row_choice(1, rolling::RowChoice::ConcRoll);
         assert!(
-            !run.state.participants[1].concentration,
+            !run.state.participants[1].concentrates(),
             "19 is short of DC 20, so concentration ends: {:?}",
             &run.state.log[log..]
         );
@@ -6894,16 +7074,16 @@ mod tests {
             "new damage, a new save after the one owed"
         );
         run.apply(Command::ConcSave(2, false)).unwrap();
-        assert!(!run.state.participants[2].concentration);
+        assert!(!run.state.participants[2].concentrates());
         assert!(
-            run.state.participants[2].conc_saves.is_empty(),
+            run.state.participants[2].conc_saves().is_empty(),
             "a failed save ends the saves owed"
         );
         assert_eq!((run.conc_save_dc(1), run.conc_save_dc(2)), (Some(20), None));
         run.apply(Command::Concentration(1, false)).unwrap();
         assert_eq!(run.conc_save_dc(1), None);
         assert!(
-            run.state.participants[1].conc_saves.is_empty(),
+            run.state.participants[1].conc_saves().is_empty(),
             "the end of concentration ends the saves owed"
         );
         run.state.participants[0].name = "Guard damage bearer".into();
@@ -6920,7 +7100,10 @@ mod tests {
     fn a_turn_moves_each_effect_by_its_clock() {
         let mut drake = creature();
         drake.body = "## Actions\n\n**Fire Breath (Recharge 6).** Dexterity Saving Throw: DC 13.\n\n## Legendary Actions\n\nLegendary Action Uses: 2. After another creature’s turn, the drake can expend a use.\n".into();
-        let participants = [drake, creature(), creature()]
+        // Row 1 casts Fly from two list lines: two allowances, two counters.
+        let mut mage = creature();
+        mage.body = "## Actions\n\nSpellcasting. The mage casts one of the following spells:\n\n2/Day Each: Fly (self only)\\\n1/Day Each: Fly, Shield\n".into();
+        let participants = [drake, mage, creature()]
             .into_iter()
             .enumerate()
             .map(|(i, entry)| {
@@ -7054,6 +7237,34 @@ mod tests {
             "a roll of 1 keeps it spent: {}",
             last(&run)
         );
+        // A counter is its place in the stat block, not its name: `Fly 10 rounds` typed on
+        // the row is a timer beside the spent counter, the file keeps both as they are, and
+        // Undo of the timer leaves the spent use (then Undo of the spend gives it back).
+        let fly = |run: &Run| run.state.participants[1].conditions[1..].to_vec();
+        assert_eq!(
+            fly(&run),
+            vec!["Fly 2 of 2", "Fly 1 of 1", "Shield 1 of 1"],
+            "one spell on two lines"
+        );
+        run.apply(Command::Spend(1, 1)).unwrap();
+        run.apply(Command::Condition(1, "Fly 10 rounds".into()))
+            .unwrap();
+        assert_eq!(
+            run.undo_label(),
+            format!("Undo: add effect Fly on {}", names[1])
+        );
+        assert_eq!(
+            fly(&run),
+            vec!["Fly 1 of 2", "Fly 1 of 1", "Shield 1 of 1", "Fly 10"],
+            "the timer stands beside the counter"
+        );
+        let file = serde_json::to_string(&run.state.participants[1]).unwrap();
+        let reopened: Participant = serde_json::from_str(&file).unwrap();
+        assert_eq!(reopened.conditions, run.state.participants[1].conditions);
+        run.undo();
+        assert_eq!(fly(&run), vec!["Fly 1 of 2", "Fly 1 of 1", "Shield 1 of 1"]);
+        run.undo();
+        assert_eq!(fly(&run)[0], "Fly 2 of 2");
     }
 
     #[test]
@@ -7071,9 +7282,9 @@ mod tests {
             format!("Undo: stop concentration for {name}")
         );
         run.undo();
-        assert!(run.state.participants[0].concentration);
+        assert!(run.state.participants[0].concentrates());
         run.undo();
-        assert!(!run.state.participants[0].concentration);
+        assert!(!run.state.participants[0].concentrates());
     }
     #[test]
     fn saved_run_roundtrip_keeps_combat_state_and_rejects_external_edits() {
@@ -7839,7 +8050,7 @@ mod tests {
         run.apply(Command::Damage(1, 4)).unwrap();
         run.save().unwrap();
         let reopened = Run::open(&path, campaign).unwrap();
-        assert_eq!(reopened.state.participants[1].conc_saves, [20, 10]);
+        assert_eq!(reopened.state.participants[1].conc_saves(), [20, 10]);
         assert_eq!(
             reopened.conc_save_dc(1),
             Some(20),
@@ -7975,6 +8186,18 @@ mod tests {
         fight.undo();
         assert_eq!(fs::read(&path).unwrap(), foreign, "and Undo again");
         fight.redo();
+        // A concentration step (`Command::Concentrate`): Undo puts back the bytes from before
+        // it, and Redo the bytes it wrote.
+        let before_cast = fs::read(&path).unwrap();
+        fight.concentrate_on(0, "Moonbeam");
+        fight.save().unwrap();
+        let cast = fs::read(&path).unwrap();
+        assert_ne!(cast, before_cast, "the step is saved");
+        fight.undo();
+        assert_eq!(fs::read(&path).unwrap(), before_cast, "Undo of Concentrate");
+        fight.redo();
+        assert_eq!(fs::read(&path).unwrap(), cast, "Redo of Concentrate");
+        fight.undo();
         // B: an unrelated change with no step of its own, saved. Undo of A keeps it: the bytes
         // from before A do not hold it, so the run as it stands is written.
         assert!(fight.follow_prep(encounter, "The bridge is out."));
@@ -12697,6 +12920,43 @@ mod tests {
         );
         run.source = None;
         run.set_groups(Arc::new(vec![group.clone()]));
+        // Arrivals' rows show each group once: a second pick of a shown group only moves the
+        // keyboard to its row, and a chosen group that comes into the plan shows there only.
+        let rows = |run: &Run| {
+            run.arrival_offer
+                .items()
+                .iter()
+                .map(|item| match item {
+                    ArrivalItem::Heading(title, count) => format!("{title} {count}"),
+                    ArrivalItem::Group(group) => group.name.clone(),
+                })
+                .collect::<Vec<_>>()
+        };
+        run.keep_arrival_offer();
+        assert!(
+            rows(&run).is_empty(),
+            "a group for any encounter is found, not listed"
+        );
+        run.arrival_offer.pick(group.id);
+        run.arrival_offer.focus.set(None);
+        run.arrival_offer.pick(group.id);
+        let name = group.name.clone();
+        assert_eq!(rows(&run), ["Chosen 1".to_owned(), name.clone()]);
+        assert_eq!(
+            run.arrival_offer.focus.get(),
+            Some(group.id),
+            "a second pick moves the keyboard"
+        );
+        run.planned = vec![name.clone()];
+        run.keep_arrival_offer();
+        assert_eq!(rows(&run), ["In tonight’s plan 1".to_owned(), name.clone()]);
+        assert_eq!(run.arrival_offer.picks().count(), 0);
+        run.planned.clear();
+        run.keep_arrival_offer();
+        assert!(
+            rows(&run).is_empty(),
+            "a group out of the plan again is found, not listed"
+        );
         // Point 4 (round 29 review): one owner of a group's facts. The Encounters list and the
         // plan (`summary`) and Arrivals' heading with no form start with the same words.
         let facts = group.facts(true);

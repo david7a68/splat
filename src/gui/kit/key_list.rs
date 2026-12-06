@@ -154,29 +154,26 @@ impl KeyList {
         rows: impl Fn(Range<usize>, &mut Window, &mut App) -> Vec<R> + 'static,
         handler: impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static,
     ) -> AnyElement {
-        let c = colors();
         let id = id.into();
         let name = name.into();
+        let keys = ElementId::NamedChild(std::sync::Arc::new(id.clone()), "keys".into());
         let list = div()
-            .id(ElementId::NamedChild(
-                std::sync::Arc::new(id.clone()),
-                "keys".into(),
-            ))
-            .focusable()
-            .tab_stop(true)
-            .when_some(self.focus.as_ref(), |list, focus| list.track_focus(focus))
+            .id(keys.clone())
             .role(gpui::Role::ListBox)
             .aria_label(name.clone())
             .rounded(RADIUS_CONTROL)
             .border(FOCUS_WIDTH)
             .border_color(gpui::transparent_black())
-            .when(self.active(count).is_none(), |list| {
-                list.focus_visible(|style| style.border_color(c.focus))
-            })
             .capture_key_down(handler)
             .h(row_height * count.min(page) as f32 + FOCUS_WIDTH * 2.0)
             .child(uniform_column(id, &self.scroll, count, rows));
-        super::target(list, name).into_any_element()
+        // The list's ring shows while no row is active; then the active row shows it.
+        let ring = match self.active(count) {
+            None => super::focus::Ring::Edge,
+            Some(_) => super::focus::Ring::None,
+        };
+        let list = super::target(list, name);
+        super::focus::stop(list, keys, self.focus.clone(), ring).into_any_element()
     }
 
     /// `draw`, for a list that fills its parent's height (a page's list column) in place of a
@@ -190,29 +187,26 @@ impl KeyList {
         rows: impl Fn(Range<usize>, &mut Window, &mut App) -> Vec<R> + 'static,
         handler: impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static,
     ) -> AnyElement {
-        let c = colors();
         let id = id.into();
         let name = name.into();
+        let keys = ElementId::NamedChild(std::sync::Arc::new(id.clone()), "keys".into());
         let list = div()
-            .id(ElementId::NamedChild(
-                std::sync::Arc::new(id.clone()),
-                "keys".into(),
-            ))
-            .focusable()
-            .tab_stop(true)
-            .when_some(self.focus.as_ref(), |list, focus| list.track_focus(focus))
+            .id(keys.clone())
             .role(gpui::Role::ListBox)
             .aria_label(name.clone())
             .rounded(RADIUS_CONTROL)
             .border(FOCUS_WIDTH)
             .border_color(gpui::transparent_black())
-            .when(self.active(count).is_none(), |list| {
-                list.focus_visible(|style| style.border_color(c.focus))
-            })
             .capture_key_down(handler)
             .size_full()
             .child(uniform_column(id, &self.scroll, count, rows));
-        super::target(list, name).into_any_element()
+        // The list's ring shows while no row is active; then the active row shows it.
+        let ring = match self.active(count) {
+            None => super::focus::Ring::Edge,
+            Some(_) => super::focus::Ring::None,
+        };
+        let list = super::target(list, name);
+        super::focus::stop(list, keys, self.focus.clone(), ring).into_any_element()
     }
 
     /// Whether the list holds the keyboard now.

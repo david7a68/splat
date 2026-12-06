@@ -842,6 +842,67 @@ fn world_held_npc_row_discard_and_undo() {
     );
     assert!(shell.bounds("Save NPC").is_some(), "the card stays");
     shell.capture("world-held-npc__05-name-clash__1200x800");
+    // Each part has its own Reroll (#1104): it rolls that part again, and the DM's name and the
+    // other parts stay. Tab from the name reaches each Reroll, and Space rolls it.
+    let held = |shell: &mut Shell| {
+        shell
+            .read(|root| {
+                let index = root.app.lookup.index()?;
+                root.app.world_page.card(&index).map(|card| card.npc)
+            })
+            .expect("the held NPC")
+    };
+    let rolled_until = |shell: &mut Shell, at: usize, press: &dyn Fn(&mut Shell)| {
+        let before = held(shell);
+        for _ in 0..16 {
+            press(shell);
+            if held(shell).attributes[at] != before.attributes[at] {
+                break;
+            }
+        }
+        (before, held(shell))
+    };
+    let (before, after) = rolled_until(&mut shell, 1, &|shell| shell.click("Reroll manner"));
+    assert_ne!(after.attributes[1], before.attributes[1], "Reroll manner");
+    assert_eq!(
+        (&after.name, &after.attributes[0], &after.attributes[2]),
+        (&before.name, &before.attributes[0], &before.attributes[2]),
+        "the name and the other parts stay"
+    );
+    shell.capture("world-held-npc__06-part-rerolled__1200x800");
+    shell.click("NPC name");
+    for _ in 0..4 {
+        shell.press("tab");
+    }
+    let (before, after) = rolled_until(&mut shell, 2, &|shell| shell.press("space"));
+    assert_ne!(
+        after.attributes[2], before.attributes[2],
+        "Space on Reroll want"
+    );
+    assert_eq!(
+        (&after.name, &after.attributes[..2]),
+        (&before.name, &before.attributes[..2]),
+        "the keyboard's reroll keeps the other parts"
+    );
+    // Reroll all replaces the whole NPC; `Undo reroll all` brings back the one from before,
+    // once, and the next change of the card takes the Undo away.
+    let undo = crate::gui::kit::npc_card::UNDO_REROLL;
+    let before = held(&mut shell);
+    shell.click("Reroll all");
+    assert!(shell.bounds(undo).is_some(), "Reroll all has its Undo");
+    shell.click(undo);
+    assert_eq!(
+        held(&mut shell),
+        before,
+        "Undo reroll all brings the NPC back"
+    );
+    assert!(shell.bounds(undo).is_none(), "the Undo is used up");
+    shell.click("Reroll all");
+    shell.click("Reroll manner");
+    assert!(
+        shell.bounds(undo).is_none(),
+        "a change of the card ends its Undo"
+    );
     shell.click("NPC name");
     shell.press("ctrl-a");
     shell.type_text("Wren Hallow");
@@ -1562,39 +1623,140 @@ fn world_broken_note_repair() {
     shell.capture("world-broken-note__10-broken-note-repaired__1200x800");
 }
 
-/// Escape closes an open picker, and the page keeps the note.
+/// A value's picker is a search (`kit::Picker`): Change opens it with the keyboard in its
+/// search; `Clear value` is its first row and `Create location “words”` its second; two notes of
+/// one name are two rows, told apart by their folders, and Down, Enter picks the second by its
+/// id. Escape closes the picker, gives the keyboard to the row's Change, and the page keeps
+/// the note.
 #[test]
 fn world_escape_closes_a_picker() {
     let mut shell = world("world-escape", default_size());
-    let rook = entry(&mut shell, "NPCs/Rook.md", "Rook", "npc", "");
+    entry(
+        &mut shell,
+        "Locations/Old Yard.md",
+        "Old Yard",
+        "location",
+        "",
+    );
+    let rook = flat_entry(
+        &mut shell,
+        "NPCs/Rook.md",
+        "Rook",
+        "splat_type: npc\nsplat_in: '[[Old Yard]]'",
+        "Keeps the yard.\n",
+    );
+    let north = entry(
+        &mut shell,
+        "Locations/North/Gate House.md",
+        "Gate House",
+        "location",
+        "",
+    );
+    let south = entry(
+        &mut shell,
+        "Locations/South/Gate House.md",
+        "Gate House",
+        "location",
+        "",
+    );
     reload(&mut shell, Some(rook));
     shell.update(|root, _, _| root.app.world_page.press_note(rook));
-    shell.click("Change Stat block");
+    shell.click("Change Place");
     assert!(shell.read(|root| root.app.world_page.reader.picker_view().is_some()));
-    // #1013 item 9: the picker's own actions are one line of quiet actions.
-    one_line_of_actions(&mut shell, "Clear value", "Cancel");
+    shell.type_text("gate house");
+    let rows = [
+        ("Gate House · Locations/North", north),
+        ("Gate House · Locations/South", south),
+    ]
+    .map(|(name, id)| (shell.bounds(name).map(|at| at.origin.y), id));
+    assert!(
+        rows.iter().all(|(at, _)| at.is_some())
+            && shell.bounds("Clear value").is_some()
+            && shell.bounds("Create location “gate house”").is_some(),
+        "two places of one name are two rows, after Clear value and Create: {rows:?}"
+    );
     shell.capture("world-escape__01-picker-open__1200x800");
+    let second = rows
+        .iter()
+        .max_by(|a, b| a.0.partial_cmp(&b.0).unwrap())
+        .map(|(_, id)| *id)
+        .unwrap();
+    shell.press("down");
+    shell.press("enter");
+    let path = root(&mut shell).join("NPCs/Rook.md");
+    let saved = std::fs::read_to_string(&path).unwrap();
+    let file = if second == south { "South" } else { "North" };
+    assert!(
+        saved.contains(&format!("[[Locations/{file}/Gate House|Gate House]]")),
+        "Rook's place is the second Gate House, by its file: {saved}"
+    );
+    reload(&mut shell, None);
+    shell.click("Change Stat block");
+    assert!(
+        shell.bounds("Find a stat block").is_some(),
+        "its search is open"
+    );
     shell.press("escape");
     assert!(shell.read(|root| root.app.world_page.reader.picker_view().is_none()));
+    assert!(
+        shell.bounds("Find a stat block").is_none(),
+        "and its search"
+    );
     assert_eq!(
         shell.read(|root| root.app.world_page.selected()),
         Some(rook)
     );
-}
-
-/// `first` and `second` are one line of quiet actions (`kit::button::line`, #1013 item 9): the
-/// second stands `S` after the first's frame, or starts its line where the first does.
-fn one_line_of_actions(shell: &mut Shell, first: &str, second: &str) {
-    let one = shell.bounds(first).expect(first);
-    let two = shell.bounds(second).expect(second);
+    // The keyboard is on the row's Change, which opened it: Enter opens it again.
+    shell.press("enter");
     assert!(
-        if two.top() > one.bottom() {
-            two.left() == one.left()
-        } else {
-            two.left() == one.right() + crate::gui::theme::S
-        },
-        "{first} and {second} are one line of actions: {one:?} {two:?}"
+        shell.bounds("Find a stat block").is_some(),
+        "Escape gave the keyboard to Change Stat block"
     );
+    shell.press("escape");
+    // Stat block ranks as Lookup does (`Typed::creature`): the exact name first, so `wolf` and
+    // Enter choose Wolf, not Dire Wolf, and a typo still finds a wolf.
+    let rook_path = root(&mut shell).join("NPCs/Rook.md");
+    for typed in ["wolf", "wolff"] {
+        shell.click("Change Stat block");
+        shell.type_text(typed);
+        shell.press("enter");
+        let saved = std::fs::read_to_string(&rook_path).unwrap();
+        let line = saved
+            .lines()
+            .find(|line| line.contains("creature"))
+            .unwrap_or_default()
+            .to_owned();
+        // As typed, the exact name; with a typo, a wolf (`the_creature_picker_puts_a_typo_last`).
+        let chosen = if typed == "wolf" {
+            line.to_lowercase().ends_with("/wolf") || line.contains("|Wolf]]")
+        } else {
+            line.to_lowercase().contains("wolf")
+        };
+        assert!(chosen, "{typed} + Enter chooses a Wolf: {line}");
+        reload(&mut shell, Some(rook));
+    }
+    // The picker at the smallest window: its layer stays clear of the window's edge.
+    let mut shell = world("world-escape", size(px(960.0), px(1080.0)));
+    entry(
+        &mut shell,
+        "Locations/Old Yard.md",
+        "Old Yard",
+        "location",
+        "",
+    );
+    let rook = flat_entry(
+        &mut shell,
+        "NPCs/Rook.md",
+        "Rook",
+        "splat_type: npc\nsplat_in: '[[Old Yard]]'",
+        "Keeps the yard.\n",
+    );
+    reload(&mut shell, Some(rook));
+    shell.update(|root, _, _| root.app.world_page.press_note(rook));
+    shell.click("Change Place");
+    shell.type_text("old");
+    assert!(shell.bounds("Create location “old”").is_some());
+    shell.capture("world-escape__02-picker-open__960x1080");
 }
 
 /// A file renamed outside Splat: the note offers both renames; `Rename the note` writes the
@@ -2550,6 +2712,134 @@ fn world_card_table_links_open_the_note() {
     shell.click("Open Names.md");
     assert!(shell.read(|root| root.app.lookup.open), "Lookup opens");
     assert_eq!(showing(&mut shell).as_deref(), Some("Names"));
+}
+
+/// A table whose first column is a die range rolls with no marker (row 15); its result stays
+/// beside it with Copy and Add to Log (row 14); `Add to roll tables` writes its marker with a
+/// key no other table has, and its Undo puts back that note's bytes alone (A, an unrelated B,
+/// Undo of A).
+#[test]
+fn world_table_rolls_with_no_marker() {
+    let mut shell = world("world-roll-table", size(px(960.0), px(1080.0)));
+    let table = "\n## Gifts\n\n| d6 | Gift |\n| --- | --- |\n| 1-2 | A copper bell |\n| 3-4 | A dried flower |\n| 5-6 | A clay token |\n";
+    let notes = [
+        ("Factions/Bell Keepers.md", "Bell Keepers"),
+        ("Factions/Mill Guild.md", "Mill Guild"),
+    ]
+    .map(|(path, name)| {
+        let id = entry(&mut shell, path, name, "faction", "");
+        let file = root(&mut shell).join(path);
+        let mut words = std::fs::read_to_string(&file).unwrap();
+        words.push_str(table);
+        std::fs::write(&file, words).unwrap();
+        (id, file)
+    });
+    let [(keepers, keepers_path), (guild, guild_path)] = notes;
+    // A's file also holds the same table where no reader draws it, before the drawn one: in an
+    // Obsidian comment and in code. The marker must not go on either.
+    let hidden = "\n%%\n| d6 | Gift |\n| --- | --- |\n| 1-2 | A copper bell |\n| 3-4 | A dried flower |\n| 5-6 | A clay token |\n%%\n\n```\n| d6 | Gift |\n| --- | --- |\n| 1-2 | A copper bell |\n| 3-4 | A dried flower |\n| 5-6 | A clay token |\n```\n";
+    let words = std::fs::read_to_string(&keepers_path).unwrap();
+    std::fs::write(
+        &keepers_path,
+        words.replacen("\n## Gifts\n", &format!("{hidden}\n## Gifts\n"), 1),
+    )
+    .unwrap();
+    reload(&mut shell, Some(guild));
+    shell.update(move |root, _, _| root.app.world_page.press_note(keepers));
+    shell.settle();
+    let result = crate::gui::kit::markdown::ROLL_RESULT;
+    assert!(shell.bounds(result).is_none(), "no roll before the press");
+    shell.click("Roll 1d6");
+    assert!(
+        shell.bounds(result).is_some(),
+        "a table with no marker rolls"
+    );
+    shell.capture("world-roll-table__01-rolled-with-no-marker__960x1080");
+    // Frames where the table did not change make no roll rows: they were made when the table
+    // was read (`parse::Rolls::of`).
+    let made = || crate::gui::kit::markdown::ROLLS_MADE.with(std::cell::Cell::get);
+    shell.settle();
+    let before = made();
+    shell.settle();
+    shell.settle();
+    assert_eq!(
+        made(),
+        before,
+        "an unchanged table makes no roll rows on a redraw"
+    );
+    // Copy gives the result's words; Add to Log opens the note's Log line with them.
+    shell.click("Copy the roll on Gift");
+    let copied = shell
+        .update(|_, _, cx| cx.read_from_clipboard().and_then(|item| item.text()))
+        .unwrap_or_default();
+    assert!(
+        ["A copper bell", "A dried flower", "A clay token"]
+            .iter()
+            .any(|gift| copied.contains(gift)),
+        "Copy gives the roll's words: {copied:?}"
+    );
+    let unlogged = std::fs::read_to_string(&keepers_path).unwrap();
+    shell.click("Add the roll on Gift to the Log");
+    assert!(
+        shell.bounds(result).is_some(),
+        "the result stays while the Log line is open"
+    );
+    shell.press("enter");
+    let logged = std::fs::read_to_string(&keepers_path).unwrap();
+    assert!(
+        logged.contains(&format!("- {copied}")),
+        "Add to Log writes the roll's words: {logged}"
+    );
+    // The result is the table's: a change elsewhere in the note (its Log line) keeps it.
+    shell.settle();
+    assert!(
+        shell.bounds(result).is_some(),
+        "the result stays after a change elsewhere in the note"
+    );
+    shell.click("Undo add Log line");
+    assert_eq!(std::fs::read_to_string(&keepers_path).unwrap(), unlogged);
+    // A: the table's marker goes on the line above the drawn table, not on a hidden copy.
+    shell.click("Add Gift to roll tables");
+    drive_load(&mut shell);
+    let marked = std::fs::read_to_string(&keepers_path).unwrap();
+    assert!(
+        marked.contains("## Gifts\n\n<!-- splat:rolls key=gift dice=1d6 -->\n\n| d6 | Gift |"),
+        "the marker is written above the drawn table: {marked}"
+    );
+    assert!(
+        marked.contains(hidden),
+        "the hidden copies stay as they were: {marked}"
+    );
+    assert!(
+        shell.bounds("Add Gift to roll tables").is_none() && shell.bounds("Roll 1d6").is_some(),
+        "a marked table rolls by its marker and offers no second one"
+    );
+    shell.capture("world-roll-table__02-marked__960x1080");
+    // B, an unrelated note: a table with the same words takes the next free key.
+    shell.update(move |root, _, _| root.app.world_page.press_note(guild));
+    shell.settle();
+    shell.click("Add Gift to roll tables");
+    drive_load(&mut shell);
+    let guild_marked = std::fs::read_to_string(&guild_path).unwrap();
+    assert!(
+        guild_marked
+            .contains("## Gifts\n\n<!-- splat:rolls key=gift_2 dice=1d6 -->\n\n| d6 | Gift |"),
+        "a second table takes a key of its own: {guild_marked}"
+    );
+    // Undo of A, after B's change: A's bytes come back, and B keeps its marker.
+    shell.update(move |root, _, _| root.app.world_page.press_note(keepers));
+    shell.settle();
+    shell.click("Undo add roll table");
+    assert_eq!(
+        std::fs::read_to_string(&keepers_path).unwrap(),
+        unlogged,
+        "Undo puts back the note's exact bytes"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&guild_path).unwrap(),
+        guild_marked,
+        "the other note keeps its marker"
+    );
 }
 
 /// In Lookup, an open Log line keeps Escape while it has the keyboard; with the note's edit form
@@ -3609,6 +3899,106 @@ fn world_part_of_safety() {
     assert!(shell.bounds("Edit in Obsidian").is_some());
     shell.capture("world-part-of-safety__07-unread-groups-edit-repair-link__1200x800");
     shell.click("Cancel");
+
+    // Create faction makes the note, then sets Part of to it by its link, worked out before the
+    // file is made: a folder whose name a link cannot hold (`#`) is refused and nothing is made,
+    // so Rook never joins `District` by a cut link. The bare name links when no other note has it.
+    let mut shell = world("world-part-of-safety", default_size());
+    flat_entry(&mut shell, "District.md", "District", "", "A note.\n");
+    flat_entry(
+        &mut shell,
+        "District #2/Old Guard.md",
+        "Old Guard",
+        "splat_type: faction",
+        "A faction.\n",
+    );
+    let rook = flat_entry(
+        &mut shell,
+        "NPCs/Rook.md",
+        "Rook",
+        "splat_type: npc\nsplat_part_of:\n- '[[Old Guard]]'",
+        "Keeps the yard.\n",
+    );
+    reload(&mut shell, Some(rook));
+    let base = root(&mut shell);
+    let rook_path = base.join("NPCs/Rook.md");
+    let rook_before = std::fs::read_to_string(&rook_path).unwrap();
+    let made = |name: &str| base.join(format!("District #2/{name}.md"));
+    shell.update(move |root, _, _| root.app.world_page.press_note(rook));
+    shell.click("Change Part of");
+    shell.type_text("District");
+    shell.click("Create faction “District”");
+    assert!(
+        !made("District").exists(),
+        "a cut link is refused before the file"
+    );
+    assert_eq!(std::fs::read_to_string(&rook_path).unwrap(), rook_before);
+    assert!(
+        crate::gui::kit::probe::names()
+            .iter()
+            .any(|name| name.contains("A link cannot name District #2/District.md")),
+        "the refusal says why: {:?}",
+        crate::gui::kit::probe::names()
+    );
+    shell.click("Change Part of");
+    shell.type_text("Watch");
+    shell.click("Create faction “Watch”");
+    let saved = std::fs::read_to_string(&rook_path).unwrap();
+    assert!(made("Watch").exists(), "the faction note is made");
+    assert!(
+        saved.contains("[[Watch]]"),
+        "Rook joins Watch by its name: {saved}"
+    );
+    // One Undo takes back the value and the note it made.
+    shell.click("Undo change to Part of");
+    assert_eq!(std::fs::read_to_string(&rook_path).unwrap(), rook_before);
+    assert!(!made("Watch").exists(), "Undo removes the note it made");
+    // In the edit form nothing is made until Save: Discard leaves no file.
+    reload(&mut shell, Some(rook));
+    shell.click("Edit Rook");
+    shell.click("Choose Part of");
+    shell.type_text("Ward");
+    shell.click("Create faction “Ward”");
+    assert!(!made("Ward").exists(), "a form makes nothing before Save");
+    shell.click("Discard");
+    assert!(!made("Ward").exists(), "a discarded form made nothing");
+    shell.click("Edit Rook");
+    shell.click("Choose Part of");
+    shell.type_text("Ward");
+    shell.click("Create faction “Ward”");
+    shell.click("Save changes");
+    let saved = std::fs::read_to_string(&rook_path).unwrap();
+    assert!(
+        made("Ward").exists() && saved.contains("[[Ward]]"),
+        "Save makes Ward and Rook joins it: {saved}"
+    );
+    shell.click("Undo change to Rook");
+    assert_eq!(std::fs::read_to_string(&rook_path).unwrap(), rook_before);
+    assert!(
+        !made("Ward").exists(),
+        "the save's Undo removes the note it made"
+    );
+    // Clear value takes every shown group away, in Read and in the form.
+    reload(&mut shell, Some(rook));
+    shell.click("Change Part of");
+    shell.click("Clear value");
+    let saved = std::fs::read_to_string(&rook_path).unwrap();
+    assert!(
+        !saved.contains("Old Guard"),
+        "Clear takes Old Guard away: {saved}"
+    );
+    shell.click("Undo change to Part of");
+    assert_eq!(std::fs::read_to_string(&rook_path).unwrap(), rook_before);
+    reload(&mut shell, Some(rook));
+    shell.click("Edit Rook");
+    shell.click("Choose Part of");
+    shell.click("Clear value");
+    shell.click("Save changes");
+    let saved = std::fs::read_to_string(&rook_path).unwrap();
+    assert!(
+        !saved.contains("Old Guard"),
+        "the form's Clear too: {saved}"
+    );
 }
 
 /// Of two headings with one name, one under the open block, the link reaches the drawn one.
