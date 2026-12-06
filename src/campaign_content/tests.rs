@@ -492,11 +492,21 @@ fn a_broken_note_blocks_only_what_it_requires() {
             selection: crate::content_workspace::Selection::All,
         },
     );
+    // A note that parses: only its `splat_requires` is unread (`Requirements::Unknown`).
     fs::write(
         temp.path().join("Notes/Ledger.md"),
-        note("Ledger", "splat_requires: [srd:items/rope, 12]\n"),
+        note("Ledger", "splat_requires: [srd:items/rope, 12]\n").replace("splat_stats: 3\n", ""),
     )
     .unwrap();
+    let ledger = splat::content::read_folder(temp.path()).unwrap();
+    assert!(
+        ledger.unknown().next().is_none()
+            && matches!(
+                splat::content::required_references(ledger.note("Notes/Ledger.md").unwrap()),
+                splat::content::Requirements::Unknown(_)
+            ),
+        "Ledger parses, and its requirements are unknown"
+    );
     content.save_now();
     content.package_press(&StateContext::new(), &campaigns, ContentPress::Remove(0));
     assert!(content.answer.is_some(), "the removal says why it waits");
