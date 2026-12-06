@@ -269,7 +269,7 @@ pub(super) fn render(
             count,
             cx.processor(
                 move |root: &mut SplatRoot, range: std::ops::Range<usize>, window, cx| {
-                    let keyboard = root.pages.sessions.list_keys.is_focused(window);
+                    let keyboard = root.pages.sessions.list_keys.focused(window);
                     range
                         .filter_map(|at| {
                             let shown = root.app.sessions.gv_list_row(&rows_model, at, playing)?;
