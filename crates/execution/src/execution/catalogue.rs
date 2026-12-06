@@ -16,13 +16,73 @@ pub struct CatalogueReport {
     pub adjudications: Vec<serde_json::Value>,
     pub executable_full_definitions: usize,
     pub executable_profiles: usize,
-    /// Contracts the catalogue requires, whether or not they are implemented.
-    pub required_engine_contracts: usize,
-    /// Required contracts on the engine's implemented list.
-    pub implemented_engine_contracts: Vec<String>,
-    /// Required contracts with no implementation yet.
-    pub engine_gaps: BTreeMap<String, Vec<String>>,
+    /// Each contract a definition requires, in catalogue order. The count, the implemented
+    /// contracts and the gaps are views of it, so a contract is never in both.
+    #[serde(flatten)]
+    required: Required,
     pub conversion_gaps: BTreeMap<String, Vec<String>>,
+}
+
+/// Each contract a definition requires, with that definition's key, in catalogue order.
+/// [`adapters::is_implemented`] splits it into the implemented contracts and the gaps.
+#[derive(Default)]
+struct Required(Vec<(String, String)>);
+
+impl Required {
+    fn implemented(&self) -> impl Iterator<Item = &str> {
+        self.0
+            .iter()
+            .map(|(contract, _)| contract.as_str())
+            .filter(|contract| adapters::is_implemented(contract))
+    }
+
+    fn gaps(&self) -> BTreeMap<&str, Vec<&str>> {
+        let mut gaps: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for (contract, key) in &self.0 {
+            if !adapters::is_implemented(contract) {
+                gaps.entry(contract).or_default().push(key);
+            }
+        }
+        gaps
+    }
+}
+
+/// The three fields the report had before it kept one list: the same names, values and order.
+impl Serialize for Required {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut map = serializer.serialize_map(Some(3))?;
+        map.serialize_entry("required_engine_contracts", &self.0.len())?;
+        map.serialize_entry(
+            "implemented_engine_contracts",
+            &self.implemented().collect::<Vec<_>>(),
+        )?;
+        map.serialize_entry("engine_gaps", &self.gaps())?;
+        map.end()
+    }
+}
+
+impl CatalogueReport {
+    /// Contracts the catalogue requires, whether or not they are implemented.
+    pub fn required_engine_contracts(&self) -> usize {
+        self.required.0.len()
+    }
+
+    /// Required contracts on the engine's implemented list, in catalogue order.
+    pub fn implemented_engine_contracts(&self) -> Vec<&str> {
+        self.required.implemented().collect()
+    }
+
+    /// Required contracts with no implementation yet, each with the definitions that need it.
+    /// A view of the one list, so no caller can add a gap to it:
+    ///
+    /// ```compile_fail
+    /// let mut report = splat_execution::execution::catalogue::verify();
+    /// report.engine_gaps.insert(String::new(), Vec::new()); // <- a gap no definition requires
+    /// ```
+    pub fn engine_gaps(&self) -> BTreeMap<&str, Vec<&str>> {
+        self.required.gaps()
+    }
 }
 
 pub fn verify() -> CatalogueReport {
@@ -37,9 +97,7 @@ pub fn verify() -> CatalogueReport {
         adjudications: Vec::new(),
         executable_full_definitions: 0,
         executable_profiles: 0,
-        required_engine_contracts: 0,
-        implemented_engine_contracts: Vec::new(),
-        engine_gaps: BTreeMap::new(),
+        required: Required::default(),
         conversion_gaps: BTreeMap::new(),
     };
     let result = (|| -> Result<(), String> {
@@ -158,12 +216,7 @@ pub fn verify() -> CatalogueReport {
                 Status::Informational => report.informational_definitions += 1,
             }
             for gap in meta.engine_gaps {
-                report.required_engine_contracts += 1;
-                if adapters::is_implemented(&gap) {
-                    report.implemented_engine_contracts.push(gap);
-                } else {
-                    report.engine_gaps.entry(gap).or_default().push(key.into());
-                }
+                report.required.0.push((gap, key.into()));
             }
             if !meta.conversion_gaps.is_empty() {
                 report
@@ -252,13 +305,11 @@ mod tests {
         assert_eq!(report.informational_definitions, 95);
         assert_eq!(report.executable_full_definitions, 0);
         assert_eq!(report.executable_profiles, 32);
-        assert!(report.engine_gaps.contains_key("dnd2024:spell_polymorph"));
-        assert_eq!(report.required_engine_contracts, 1970);
-        assert_eq!(report.implemented_engine_contracts.len(), 35);
-        assert_eq!(report.engine_gaps.len(), 1970 - 35);
-        for implemented in &report.implemented_engine_contracts {
-            assert!(!report.engine_gaps.contains_key(implemented));
-        }
+        let gaps = report.engine_gaps();
+        assert!(gaps.contains_key("dnd2024:spell_polymorph"));
+        assert_eq!(report.required_engine_contracts(), 1970);
+        assert_eq!(report.implemented_engine_contracts().len(), 35);
+        assert_eq!(gaps.len(), 1970 - 35);
         // These need more than character building, so they stay open.
         for open in [
             "dnd2024:class_features_wizard_level_3_wizard_subclass",
@@ -266,7 +317,7 @@ mod tests {
             "dnd2024:class_features_barbarian_level_4_ability_score_improvement",
             "dnd2024:class_features_barbarian_level_19_epic_boon",
         ] {
-            assert!(report.engine_gaps.contains_key(open), "{open}");
+            assert!(gaps.contains_key(open), "{open}");
         }
         assert!(report.conversion_gaps.is_empty());
         assert!(report.engine_capabilities.contains_key("spellcasting"));
