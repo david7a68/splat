@@ -169,6 +169,8 @@ pub struct Markdown {
     on_press_source: Option<OnPressSource>,
     on_task_press: Option<OnTaskPress>,
     on_table: Option<OnTable>,
+    /// The headings that fold, and where a press on a fold control goes (`heading_folds`).
+    heading_folds: Option<HeadingFolds>,
     hole: Option<Hole>,
     /// The source bytes shown selected on the drawn rows (`selection`), none empty.
     selection: Vec<Range<usize>>,
@@ -405,6 +407,7 @@ impl Markdown {
             destinations: None,
             on_press_source: None,
             on_task_press: None,
+            heading_folds: None,
             on_table: None,
             hole: None,
             selection: Vec::new(),
@@ -654,6 +657,15 @@ impl Markdown {
         self
     }
 
+    /// The headings that fold in Write (`HeadingFolds`): each heading of the note's own words
+    /// with words under it draws a fold control at its row's right, and the rows of a section
+    /// the caller hides take no room. The blocks, the controls, the find and the jumps keep the
+    /// whole note: a fold only hides rows. The hidden sections are compared by their revision.
+    pub(crate) fn heading_folds(mut self, folds: HeadingFolds) -> Self {
+        self.heading_folds = Some(folds);
+        self
+    }
+
     /// A press and release on a list item's task box (or Enter or Space on it) reports what it
     /// does (`TaskAct`), and does nothing else. It is reported at the next draw, against the
     /// words the document shows then: a box that is gone or changed reports nothing.
@@ -745,6 +757,8 @@ struct WordsKey {
     managed: Option<usize>,
     entries: bool,
     sections: Option<parse::Sections>,
+    /// Headings draw fold controls (`Markdown::heading_folds`).
+    fold_headings: bool,
     document: Option<uuid::Uuid>,
     /// The notes shown around the document's embeds (`parse::Inputs::embeds`).
     embeds: Option<Rc<[uuid::Uuid]>>,
@@ -957,6 +971,30 @@ struct KeptLink {
     to: Option<Destination>,
 }
 
+/// The headings that fold in a note's Write view (`Markdown::heading_folds`): the sections this
+/// view hides, a press of a fold control, and the bytes whose folds must open.
+#[derive(Clone)]
+pub(crate) struct HeadingFolds {
+    /// The sections this view hides, in order, by their heading line's start and their words
+    /// (bytes of the source; outermost only, apart).
+    pub hidden: HiddenSections,
+    pub on_press: OnHeadingFold,
+    /// The find's matches or a jump's target in hidden rows: the folds that hold these bytes
+    /// open (asked after the frame, once for each set of matches and folds).
+    pub on_open: OnOpenFolds,
+}
+
+/// The sections a Write view hides (`HeadingFolds::hidden`): each by its heading line's start
+/// and its words, in order and apart.
+pub(crate) type HiddenSections = Rc<crate::design::memo::Revised<Vec<(usize, Range<usize>)>>>;
+
+/// A press on a heading's fold control: the start of the heading's line, and whether its
+/// section was drawn open.
+pub(crate) type OnHeadingFold = Rc<dyn Fn(usize, bool, &mut Window, &mut App)>;
+
+/// Bytes of the words whose folds open (`HeadingFolds::on_open`).
+pub(crate) type OnOpenFolds = Rc<dyn Fn(Vec<usize>, &mut Window, &mut App)>;
+
 /// What a document keeps between frames.
 #[derive(Default)]
 struct Prepared {
@@ -1015,6 +1053,17 @@ struct Prepared {
     found: Option<KeptFound>,
     /// The foldable callouts held another way than written (`Folds`).
     folds: Folds,
+    /// The rows the hidden sections take (`Markdown::heading_folds`), for the blocks and the
+    /// hidden sections they were found for.
+    hidden_rows: Option<(
+        (
+            Option<crate::design::memo::Revision>,
+            crate::design::memo::Revision,
+        ),
+        placed::Hidden,
+    )>,
+    /// The matches and the hidden sections whose matches in hidden rows were last asked open.
+    found_hidden: Option<(crate::design::memo::Revision, crate::design::memo::Revision)>,
     /// The state of each embed's reader, by its element id (`Part::Embed`): owned here, so the
     /// embed's matches are found while it is not drawn, and dropped with the embed.
     embedded: HashMap<ElementId, Entity<Prepared>>,
@@ -1133,7 +1182,10 @@ impl Folds {
             // Open here only because every callout is: the DM keeps it closed.
             .filter(|fold| fold.found)
             .filter(|fold| anchors.iter().any(|at| fold.body.contains(at)))
-            .map(|fold| fold.key)
+            .filter_map(|fold| match fold.key {
+                parse::FoldOf::Callout(key) => Some(key),
+                parse::FoldOf::Heading(_) => None,
+            })
             .filter(|key| !self.shut.contains(key))
             .collect();
         if found == self.found {
@@ -1240,6 +1292,7 @@ impl Markdown {
             managed: self.managed.map(|managed| managed as *const () as usize),
             entries: self.entries,
             sections: self.sections,
+            fold_headings: self.heading_folds.is_some(),
             document: self.document,
             embeds: embeds.clone(),
         };
@@ -1280,6 +1333,7 @@ impl Markdown {
                     sections: self.sections,
                     source: parsed_source,
                     folds,
+                    fold_headings: self.heading_folds.is_some(),
                     embeds: embeds.as_deref(),
                 },
             )
@@ -1439,6 +1493,74 @@ enum FindPart {
 }
 
 impl Markdown {
+    /// The rows the sections this view hides take (`HeadingFolds::hidden`), given to the
+    /// heights: found again only for other blocks or other hidden sections, by two searches
+    /// per section. The find's matches in them (`own`) open their folds: asked once for each
+    /// set of matches and hidden sections, after the frame.
+    fn hidden_rows(
+        &self,
+        kept: &Entity<Prepared>,
+        rows: &Rc<Vec<Row>>,
+        own: Option<&super::find::Found>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> placed::Hidden {
+        let Some(folds) = &self.heading_folds else {
+            kept.read(cx)
+                .heights
+                .borrow_mut()
+                .hide(placed::Hidden::default());
+            return placed::Hidden::default();
+        };
+        let hidden = kept.update(cx, |kept, _| {
+            let made = (kept.blocks_made, folds.hidden.revision());
+            match &kept.hidden_rows {
+                Some((key, hidden)) if *key == made => hidden.clone(),
+                _ => {
+                    // The first row whose source starts at or after `at`.
+                    let row_of = |at: usize| {
+                        rows.partition_point(|row| {
+                            row.source.as_ref().is_some_and(|source| source.start < at)
+                        })
+                    };
+                    let hidden = placed::Hidden(Rc::new(
+                        folds
+                            .hidden
+                            .iter()
+                            .map(|(_, body)| row_of(body.start)..row_of(body.end))
+                            .filter(|rows| !rows.is_empty())
+                            .collect(),
+                    ));
+                    kept.hidden_rows = Some((made, hidden.clone()));
+                    hidden
+                }
+            }
+        });
+        kept.read(cx).heights.borrow_mut().hide(hidden.clone());
+        if let Some(found) = own {
+            let now = (found.revision(), folds.hidden.revision());
+            if kept.read(cx).found_hidden != Some(now) {
+                kept.update(cx, |kept, _| kept.found_hidden = Some(now));
+                let sections = &folds.hidden;
+                let inside: Vec<usize> = found
+                    .iter()
+                    .map(|found| found.anchor)
+                    .filter(|at| {
+                        let after = sections.partition_point(|(_, body)| body.start <= *at);
+                        sections[..after]
+                            .last()
+                            .is_some_and(|(_, body)| *at < body.end)
+                    })
+                    .collect();
+                if !inside.is_empty() {
+                    let on_open = folds.on_open.clone();
+                    window.defer(cx, move |window, cx| on_open(inside, window, cx));
+                }
+            }
+        }
+        hidden
+    }
+
     /// The document's own matches while the find's bar is open, made again only when its
     /// blocks, the find's words or the part drawn change (`KeptFound`).
     fn own_found(&self, ready: &Ready, cx: &mut App) -> Option<OwnFound> {
@@ -1664,6 +1786,7 @@ impl RenderOnce for Markdown {
         }
         let blocks = kept.read(cx).blocks.clone();
         let rows = kept.read(cx).rows.clone();
+        let hidden = self.hidden_rows(&kept, &rows, own.as_ref().map(|own| &own.0), window, cx);
         // The find's marks: each part reported in document order (the parent reported an
         // embed's reader's parts, `given`), the document's own merged, and where its current
         // match is when that is in an embed (`Marks::inner`).
@@ -1767,6 +1890,10 @@ impl RenderOnce for Markdown {
                 ctx: ctx.clone(),
             },
             on_task_press: self.on_task_press.clone(),
+            on_heading_fold: self
+                .heading_folds
+                .as_ref()
+                .map(|folds| (folds.hidden.clone(), folds.on_press.clone())),
             on_table: self.on_table.clone(),
             words: self.source.clone(),
             destinations: self.destinations.clone(),
@@ -1872,6 +1999,7 @@ impl RenderOnce for Markdown {
                         want: want.clone(),
                         document: self.document,
                         landing: landing.clone(),
+                        opening: false,
                     });
                 }
             };
@@ -1893,7 +2021,28 @@ impl RenderOnce for Markdown {
                 want: want.clone(),
                 document: self.document,
                 landing: landing.clone(),
+                opening: false,
             })
+        });
+        // A jump to a row a fold hides: the folds around its target open, and it lands once
+        // they did (until then it is not settled, so it stays asked).
+        let jump = jump.map(|mut jump| {
+            if hidden.holds(jump.row)
+                && let Some(folds) = &self.heading_folds
+            {
+                let at = jump.line.or_else(|| {
+                    rows.get(jump.row)?
+                        .source
+                        .as_ref()
+                        .map(|source| source.start)
+                });
+                let on_open = folds.on_open.clone();
+                window.defer(cx, move |window, cx| {
+                    on_open(at.into_iter().collect(), window, cx)
+                });
+                jump.opening = true;
+            }
+            jump
         });
         // The drawn rows that hold a Tab stop, made once for the rows and the stops this
         // document has; and the row whose stop had the keyboard in the last frame.
@@ -2077,6 +2226,7 @@ pub(crate) fn written_starts(
             managed,
             sections: None,
             folds: &parse::as_written,
+            fold_headings: false,
             embeds: None,
         },
     );
@@ -2448,6 +2598,9 @@ struct Draw {
     /// Where a press on a link goes (`follow`).
     follow: Follow,
     on_task_press: Option<OnTaskPress>,
+    /// The sections this view hides, and a press on a heading's fold control
+    /// (`Markdown::heading_folds`).
+    on_heading_fold: Option<(HiddenSections, OnHeadingFold)>,
     /// The words drawn, as given: the press of `Add to roll tables` names its table by its
     /// bytes in them and their revision (`roll_table::mark_choice`).
     words: SharedString,
@@ -2918,8 +3071,20 @@ impl Draw {
         let id = self.id_of(fold.control);
         let focus = self.focus_of(id, window, cx);
         self.report_stop_row(at);
-        let name = fold_name(&paragraph.words.text);
-        let caret = if fold.open { icons::DOWN } else { icons::NEXT };
+        let heading = matches!(fold.key, parse::FoldOf::Heading(_));
+        let name = if heading {
+            section_fold_name(&paragraph.words.text)
+        } else {
+            fold_name(&paragraph.words.text)
+        };
+        // A heading's section is open unless this view hides it (`HeadingFolds::hidden`).
+        let open = match (fold.key, &self.on_heading_fold) {
+            (parse::FoldOf::Heading(line), Some((hidden, _))) => hidden
+                .binary_search_by_key(&line, |(start, _)| *start)
+                .is_err(),
+            _ => fold.open,
+        };
+        let caret = if open { icons::DOWN } else { icons::NEXT };
         let control = div()
             .id(self.part(Part::Fold(id)))
             .relative()
@@ -2949,10 +3114,23 @@ impl Draw {
             window,
             cx,
         );
-        let control = super::expanded(control, &name, fold.open);
-        let (kept, open, key) = (self.kept.clone(), fold.open, fold.key);
+        let control = super::expanded(control, &name, open);
+        let (kept, key) = (self.kept.clone(), fold.key);
+        let on_heading = self
+            .on_heading_fold
+            .as_ref()
+            .map(|(_, on_press)| on_press.clone());
         let control = acts_at_release(control, &self.kept, fold.control, move |window, cx| {
-            kept.update(cx, |kept, _| kept.folds.press(key, open));
+            match key {
+                parse::FoldOf::Callout(key) => {
+                    kept.update(cx, |kept, _| kept.folds.press(key, open));
+                }
+                parse::FoldOf::Heading(line) => {
+                    if let Some(on_heading) = &on_heading {
+                        on_heading(line, open, window, cx);
+                    }
+                }
+            }
             window.refresh();
         });
         // The harness sees which fold control has the keyboard (`Focus: <name>`).
@@ -2961,11 +3139,24 @@ impl Draw {
         } else {
             control
         };
+        let control = super::target(control, name);
+        if heading {
+            // A heading's control is at its row's right, clear of its words, so they start
+            // where the open block's source does; it takes no height, so the row is as tall as
+            // its words, open or drawn.
+            let lift = ((paragraph.words.line - MIN_TARGET) / 2.0).min(px(0.0));
+            return div()
+                .relative()
+                .pr(MIN_TARGET)
+                .child(words)
+                .child(div().absolute().right_0().top(lift).child(control))
+                .into_any_element();
+        }
         div()
             .flex()
             .flex_row()
             .items_start()
-            .child(super::target(control, name))
+            .child(control)
             .child(div().flex_1().min_w_0().child(words))
             .into_any_element()
     }
@@ -3768,6 +3959,12 @@ pub(crate) fn task_name(done: bool, words: &str) -> String {
 /// A callout's fold control's name: `Callout: ` and its title line, cut as a task's name is.
 pub(crate) fn fold_name(words: &str) -> String {
     short_name("Callout", words.lines().next().unwrap_or_default())
+}
+
+/// A heading's fold control's name: `Section: ` and the heading's words, without its marks.
+pub(crate) fn section_fold_name(words: &str) -> String {
+    let line = words.lines().next().unwrap_or_default();
+    short_name("Section", line.trim_start_matches('#').trim_start())
 }
 
 /// `state: words`, the words cut after a whole word to at most `LONGEST` characters.

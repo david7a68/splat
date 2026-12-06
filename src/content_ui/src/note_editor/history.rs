@@ -271,9 +271,23 @@ pub struct Snapshot {
     pub log: Arc<[Logged]>,
     /// The load these words come from (`Versions::loaded`).
     pub load: LoadId,
+    /// The note's one owner of its heading folds (`folds::FoldOwner`): the draft's, so every
+    /// view of the note asks the same one, and it goes with the draft.
+    pub folds: super::folds::FoldOwner,
+    /// The headings of these words, read once when a feature or a view asks (`headings`).
+    headings: Arc<std::sync::OnceLock<Arc<crate::note_draft::headings::Headings>>>,
 }
 
 impl Snapshot {
+    /// The headings of these words (`note_draft::headings::headings`): read once for this
+    /// revision, the first time a feature or a view asks, and shared by every holder of it.
+    pub fn headings(&self) -> Arc<crate::note_draft::headings::Headings> {
+        Arc::clone(
+            self.headings
+                .get_or_init(|| Arc::new(crate::note_draft::headings::headings(&self.words))),
+        )
+    }
+
     /// The writes from `revision` to these words, in order: none at this revision; `None` when
     /// `revision` is older than the log, of other words, or of another load (the view then takes
     /// the words whole). A load is not an edit: no selection is moved through one, whatever the
@@ -536,6 +550,8 @@ pub struct Versions {
     history: History,
     log: VecDeque<Logged>,
     load: LoadId,
+    /// The note's heading folds (`folds::FoldOwner`), given to each view in its snapshot.
+    folds: super::folds::FoldOwner,
 }
 
 impl Default for Versions {
@@ -552,6 +568,16 @@ impl Versions {
             history: History::default(),
             log: VecDeque::new(),
             load: LoadId::fresh(),
+            folds: super::folds::FoldOwner::default(),
+        }
+    }
+
+    /// The same revision and history with no fold: a copy is another document
+    /// (`NoteBody`'s copy), whose folds are its own.
+    pub fn copy_as_new(&self) -> Self {
+        Self {
+            folds: super::folds::FoldOwner::default(),
+            ..self.clone()
         }
     }
 
@@ -563,6 +589,8 @@ impl Versions {
             revision: self.revision,
             log: self.log(),
             load: self.load,
+            folds: self.folds.clone(),
+            headings: Arc::default(),
         }
     }
 

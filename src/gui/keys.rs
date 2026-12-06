@@ -218,6 +218,7 @@ pub(crate) fn bind(cx: &mut App) {
     let mut all = key_table::bindings(APP_KEYS, bound, cx);
     all.extend(pages::library::bindings(cx));
     all.extend(pages::sessions::bindings(cx));
+    all.extend(kit::note_editor::bindings(cx));
     cx.bind_keys(all);
 }
 
@@ -277,6 +278,14 @@ pub(crate) fn sections(page: Page) -> Vec<Section> {
         "In Replace with",
         "the find bar’s Replace with field has the keyboard",
         kit::find::REPLACE_KEYS,
+    ));
+    // A note's own keys, while its words have the keyboard (Write): on every page, as the
+    // keys are bound in the editor's own key context (`kit::note_editor::bindings`), and a note
+    // editor can be on any page (Lookup, the Notes panel beside Run, a page's own note).
+    all.push(Section::in_field(
+        "In a note",
+        "a note’s words have the keyboard",
+        kit::note_editor::KEYS,
     ));
     all.push(Section::new("On every page", APP_KEYS).orders(ORDERED));
     all

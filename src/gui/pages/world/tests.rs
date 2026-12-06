@@ -3300,6 +3300,22 @@ fn world_table_rolls_with_no_marker() {
         shell.bounds(result).is_some(),
         "the result stays after a change elsewhere in the note"
     );
+    // A fold of its section hides the table's rows and keeps the table, its controls and its
+    // result: opened again, the result is there.
+    let gifts = crate::gui::kit::probe::find_all("Section: Gifts");
+    let [gifts] = gifts[..] else {
+        panic!("one control on Gifts: {gifts:?}");
+    };
+    shell.click_at(gifts.center());
+    assert!(
+        shell.bounds(result).is_none() && shell.bounds("Roll 1d6").is_none(),
+        "the folded section's table is hidden"
+    );
+    shell.click_at(gifts.center());
+    assert!(
+        shell.bounds(result).is_some(),
+        "the result stays through a fold"
+    );
     shell.click("Undo add Log line");
     assert_eq!(std::fs::read_to_string(&keepers_path).unwrap(), unlogged);
     // A: the table's marker goes on the line above the drawn table, not on a hidden copy.
@@ -4553,7 +4569,7 @@ fn a_first_open_of_an_editable_note_reaches_its_heading() {
         "Fern",
         "splat_type: npc",
         &format!(
-            "{}### Ford\n\n{}",
+            "[[Fern#Ford|Ford again]]\n\n## Road\n\n{}### Ford\n\n{}",
             "On the road.\n\n".repeat(65),
             "More words.\n\n".repeat(50)
         ),
@@ -4572,6 +4588,41 @@ fn a_first_open_of_an_editable_note_reaches_its_heading() {
     assert!(
         offset < px(-500.),
         "first visit to a typed NPC linked at its H3: {offset:?}"
+    );
+    // A jump to a heading inside a folded section: `Road` folded, its words hidden, the link at
+    // the note's top lands on `Ford` inside it. The jump finds the heading in the whole note,
+    // opens the fold around it, and then scrolls.
+    shell.update(move |root, _, _| {
+        root.pages
+            .world
+            .jump
+            .scroll(to)
+            .set_offset(gpui::point(px(0.), px(0.)))
+    });
+    shell.settle();
+    let road = crate::gui::kit::probe::find_all("Section: Road");
+    let [road] = road[..] else {
+        panic!("one control on Road: {road:?}");
+    };
+    shell.click_at(road.center());
+    let shown =
+        |shell: &mut Shell, words: &str| shell.texts().iter().any(|(text, _)| text == words);
+    assert!(
+        !shown(&mut shell, "On the road."),
+        "Road is folded: {:?}",
+        shell.texts()
+    );
+    let link = shell
+        .texts()
+        .into_iter()
+        .find(|(words, _)| words.contains("Ford again"))
+        .expect("the link at the top")
+        .1;
+    shell.click_at(gpui::point(link.left() + px(5.), link.center().y));
+    let offset = shell.update(|root, _, _| root.pages.world.jump.scroll(to).offset().y);
+    assert!(
+        offset < px(-500.) && shown(&mut shell, "More words."),
+        "the jump opens Road and lands on Ford: {offset:?}"
     );
 }
 

@@ -46,8 +46,6 @@ pub struct NoteBody {
     versions: Versions,
     /// The snapshot of this revision, made once when a view asks (`snapshot`).
     snapshot: OnceLock<Snapshot>,
-    /// The headings of this revision's words, read once when a feature asks (`headings`).
-    headings: OnceLock<std::sync::Arc<crate::note_draft::headings::Headings>>,
     /// The Timeline event ids this revision's words link to, read once when a feature asks
     /// (`mentions`).
     mentions: OnceLock<Vec<String>>,
@@ -62,7 +60,6 @@ impl NoteBody {
             text: TextDraft::new(String::new()),
             versions: Versions::new(),
             snapshot: OnceLock::new(),
-            headings: OnceLock::new(),
             mentions: OnceLock::new(),
             counted: OnceLock::new(),
         };
@@ -113,17 +110,15 @@ impl NoteBody {
     /// After every write: the snapshot is of the old words.
     fn wrote(&mut self) {
         self.snapshot = OnceLock::new();
-        self.headings = OnceLock::new();
         self.mentions = OnceLock::new();
         self.counted = OnceLock::new();
     }
 
-    /// The headings of the words now (`crate::sessions::headings`): read once per revision, so
-    /// every feature that finds a section in the draft's words shares one parse.
+    /// The headings of the words now (`crate::sessions::headings`): read once per revision, in
+    /// the revision's snapshot (`Snapshot::headings`), so every feature that finds a section in
+    /// the draft's words and every view of the note (its heading folds) share one parse.
     pub fn headings(&self) -> std::sync::Arc<crate::note_draft::headings::Headings> {
-        std::sync::Arc::clone(self.headings.get_or_init(|| {
-            std::sync::Arc::new(crate::note_draft::headings::headings(self.as_str()))
-        }))
+        self.snapshot().headings()
     }
 
     /// How many words the note shows now (`word_count`), counted once per revision: a frame
@@ -283,9 +278,8 @@ impl Clone for NoteBody {
     fn clone(&self) -> Self {
         Self {
             text: self.text.copy_as_new(),
-            versions: self.versions.clone(),
-            snapshot: self.snapshot.clone(),
-            headings: self.headings.clone(),
+            versions: self.versions.copy_as_new(),
+            snapshot: OnceLock::new(),
             mentions: self.mentions.clone(),
             counted: self.counted.clone(),
         }
