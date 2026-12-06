@@ -146,6 +146,25 @@
 //! let undone = offers.undo(&a, |_| Ok::<(), String>(())); // <- an offer has no Undo
 //! ```
 //!
+//! Only a plain notice ends by time: a result with an Undo stays until the next action on its
+//! object, a change of its files, or the end of the session (#1093):
+//!
+//! ```compile_fail
+//! # use splat_design::ownership::{DiskChanged, Ends, Kept, Owner, OwnerChanged, Press, Results};
+//! # #[derive(Clone, PartialEq, Eq)] struct Entry { id: u32, root: String }
+//! # impl Owner for Entry { type Scope = str; fn scope(&self) -> &str { &self.root } }
+//! struct Added { entry: Entry }
+//! impl Kept for Added {
+//!     type Owner = Entry;
+//!     const ENDS: Ends = Ends { owner_changed: OwnerChanged::Ends, disk_changed: DiskChanged::Checked, press: Press::Undo };
+//!     const LIFE: Option<std::time::Duration> = Some(std::time::Duration::from_secs(30)); // <- an Undo with a timer
+//!     fn owner(&self) -> Entry { self.entry.clone() }
+//! }
+//! let mut added: Results<Entry, Added> = Results::new();
+//! let entry = Entry { id: 1, root: "campaign".into() };
+//! added.record_timed(Added { entry }, &splat_design::state_context::StateContext::new());
+//! ```
+//!
 //! Each kind says what every end event does to it; a kind that leaves one out does not compile,
 //! so a new end event makes every kind decide:
 //!
@@ -208,10 +227,13 @@ pub trait Kept {
     /// The object this result belongs to. The store reads it once, when the result is recorded.
     fn owner(&self) -> Self::Owner;
     /// How long the result lives on the frame clock (`crate::frame_clock`) after its act, for a
-    /// result that ends by itself (an Add's Undo). Such a kind is recorded with
-    /// [`Results::record_timed`], which arms its end, and its owner ends it with
-    /// [`Results::expire`] in its update, before any projection of it is made or shown. `None`:
-    /// it has no timer, and it is recorded with [`Results::record`].
+    /// plain notice that ends by itself: a kind with no action (`Press::Nothing`). A result
+    /// with an Undo or an offer never ends by time (AGENTS.md, Undo: the next action on its
+    /// object, a change of its files, or the end of the session), and
+    /// [`Results::record_timed`] does not compile for one. Such a kind is recorded with
+    /// `record_timed`, which arms its end, and its owner ends it with [`Results::expire`] in its
+    /// update, before any projection of it is made or shown. `None`: it has no timer, and it is
+    /// recorded with [`Results::record`].
     const LIFE: Option<Duration> = None;
 }
 
@@ -525,7 +547,11 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
             assert!(
                 T::LIFE.is_some(),
                 "this kind has no life: record it with `record`"
-            )
+            );
+            assert!(
+                matches!(T::ENDS.press, Press::Nothing),
+                "only a plain notice ends by time: a result with an Undo or an offer stays"
+            );
         };
         self.keep(value);
         self.expire(ctx);
@@ -1761,14 +1787,15 @@ mod tests {
     /// entry once, ends them, and advances the revision.
     #[test]
     fn a_timed_store_does_no_entry_work_before_its_end() {
-        use super::super::outcome::{Said, UndoStep, Verb};
+        use super::super::outcome::Said;
         struct Timed(Note, String);
         impl Kept for Timed {
             type Owner = Note;
             const ENDS: Ends = Ends {
                 owner_changed: OwnerChanged::Ends,
                 disk_changed: DiskChanged::Stays,
-                press: Press::Undo,
+                // A plain notice: only a kind with no action ends by time.
+                press: Press::Nothing,
             };
             const LIFE: Option<Duration> = Some(Duration::from_secs(30));
             fn owner(&self) -> Note {
@@ -1780,7 +1807,6 @@ mod tests {
                 "{}.",
                 shown.value().1.trim_end_matches('.')
             ))
-            .undo(UndoStep::verb(Verb::Add).pressed_as(1_u8))
             .into()
         }
         let ctx = StateContext::new();

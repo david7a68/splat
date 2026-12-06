@@ -24,8 +24,6 @@ use uuid::Uuid;
 
 /// The ledger is read again this often, so an edit in Obsidian shows.
 const CHECK_DISK_EVERY: Duration = Duration::from_secs(1);
-/// Today's `Undo add` of an event keeps its 30 seconds.
-pub const UNDO_ADD_FOR: Duration = Duration::from_secs(30);
 
 /// The part of the Timeline that determines when day marks are due.
 pub struct Clock<'a> {
@@ -513,14 +511,16 @@ pub fn refusal(
     Refusal::new(act, cause, recovery)
 }
 
-/// `Add to Timeline` made this event for this entry. Its `Undo add` keeps today's 30 seconds.
+/// `Add to Timeline` made this event for this entry. Its `Undo add` is the Timeline's own result
+/// for that event (`timeline::Added`): it shows while that result stands
+/// (`Timeline::add_stands`), so it ends at the next act on the event, a change of the event in
+/// the file, or the end of the session, never by time.
 #[derive(Clone, Debug)]
 pub struct Added {
     pub entry: String,
     pub event: String,
     /// The event's title: what its `Undo add` names.
     pub title: String,
-    pub at: Instant,
     /// The Timeline's words while this event is not saved in `Timeline.md`.
     pub not_saved: Option<String>,
 }
@@ -638,13 +638,6 @@ impl Trackers {
         {
             self.last_check = Some(Instant::now());
             self.read_disk();
-        }
-        if self
-            .added
-            .as_ref()
-            .is_some_and(|added| added.at.elapsed() >= UNDO_ADD_FOR)
-        {
-            self.added = None;
         }
     }
 

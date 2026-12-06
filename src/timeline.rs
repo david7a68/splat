@@ -172,6 +172,38 @@ impl crate::design::results::Kept for Added {
     }
 }
 
+/// An add's event is as the add left it, in the book and in the file (an edit there that Splat
+/// has not read yet): its Undo may take it away. Else why not.
+fn as_added(
+    added: &Added,
+    events: &[Event],
+    on_disk: Option<&[Event]>,
+) -> Result<String, crate::design::results::Refusal> {
+    use crate::design::results::{
+        Cause, FailedAct, Fallback, File, Kind, Name, Part, Recovery, Refusal, Step, Thing,
+    };
+    let here = events.contains(&added.event);
+    let saved = on_disk.is_none_or(|disk| {
+        disk.iter()
+            .find(|event| event.id == added.event.id)
+            .is_none_or(|event| *event == added.event)
+    });
+    if here && saved {
+        return Ok(added.event.id.clone());
+    }
+    Err(Refusal::new(
+        FailedAct::NotRemoved {
+            what: Thing::new(
+                Kind::Event,
+                Name::new(added.label.as_str()).unwrap_or(Name::fallback(Fallback::ThisEvent)),
+            ),
+            from: Name::new(FILE).expect("a file name"),
+        },
+        Cause::PartChanged(Part::Event),
+        Recovery::First(Step::Check(File::Timeline)),
+    ))
+}
+
 /// The Timeline's kept results, each kind in its own store, owned by the book's file.
 #[derive(Default)]
 pub struct BookResults {
@@ -759,38 +791,49 @@ impl Book {
     /// left it, in the book and in the file (an edit there that Splat has not read yet). Else
     /// the result stays and opens with why. The event's id, when it went.
     pub fn undo_added(&mut self, ticket: crate::design::results::Ticket) -> Option<String> {
-        use crate::design::results::{
-            Cause, FailedAct, Fallback, File, Kind, Name, Part, Recovery, Refusal, Step, Thing,
-        };
         let on_disk = self.on_disk();
         let events = &self.events;
         let (_, id) = self
             .results
             .added
-            .undo_or_refuse(ticket, |added| {
-                let here = events.contains(&added.event);
-                let saved = on_disk.as_ref().is_none_or(|disk| {
-                    disk.iter()
-                        .find(|event| event.id == added.event.id)
-                        .is_none_or(|event| *event == added.event)
-                });
-                if here && saved {
-                    return Ok(added.event.id.clone());
-                }
-                Err(Refusal::new(
-                    FailedAct::NotRemoved {
-                        what: Thing::new(
-                            Kind::Event,
-                            Name::new(added.label.as_str())
-                                .unwrap_or(Name::fallback(Fallback::ThisEvent)),
-                        ),
-                        from: Name::new(FILE).expect("a file name"),
-                    },
-                    Cause::PartChanged(Part::Event),
-                    Recovery::First(Step::Check(File::Timeline)),
-                ))
-            })
+            .undo_or_refuse(ticket, |added| as_added(added, events, on_disk.as_deref()))
             .ok()?;
+        self.remove(&id);
+        Some(id)
+    }
+
+    /// The add of the event `id` still stands: no act on that event and no change of it in the
+    /// file since (`Added`). Another page that offers that add's Undo (Trackers) shows it only
+    /// while this holds, so the Undo has one owner and one end.
+    pub fn add_stands(&self, id: &str) -> bool {
+        self.results
+            .added
+            .get(&AddedEvent {
+                file: self.file(),
+                id: id.to_owned(),
+            })
+            .is_some()
+    }
+
+    /// `Undo add` of the event `id`, pressed on another page that shows its add (Trackers): the
+    /// same check as [`Self::undo_added`]. The event's id, when it went; else the result stays
+    /// with why, on the Timeline.
+    pub fn undo_added_event(&mut self, id: &str) -> Option<String> {
+        let owner = AddedEvent {
+            file: self.file(),
+            id: id.to_owned(),
+        };
+        let on_disk = self.on_disk();
+        let events = &self.events;
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "an event is added once (a new add is a new event), so its owner names one result, never a newer one"
+        )]
+        let undone = self
+            .results
+            .added
+            .undo(&owner, |added| as_added(added, events, on_disk.as_deref()));
+        let (_, id) = undone?.ok()?;
         self.remove(&id);
         Some(id)
     }

@@ -1798,6 +1798,29 @@ fn each_write_path_of_the_ledger_holds() {
             .map(|added| added.not_saved.clone()),
         Some(None)
     );
+    // #1093: `Undo add` has no timer. On a frame an hour on it still stands: it is the
+    // Timeline's own result for the event, which ends at the next act on that event, a change
+    // of the event in the file, or the end of the session.
+    splat_design::frame_clock::set(1.0e6);
+    app.add_tracker_act_to_timeline();
+    let event = app
+        .trackers
+        .added
+        .as_ref()
+        .map(|added| added.event.clone())
+        .expect("Undo add stays after an hour");
+    assert!(app.timeline.add_stands(&event));
+    // An outside change of that event in the Timeline's file ends it on both pages.
+    let timeline = app.timeline.path().unwrap().to_owned();
+    let text = fs::read_to_string(&timeline).unwrap();
+    assert!(text.contains("Crowd loves it"), "{text}");
+    fs::write(&timeline, text.replace("Crowd loves it", "Crowd roars")).unwrap();
+    app.timeline.reload();
+    app.add_tracker_act_to_timeline();
+    assert!(
+        app.trackers.added.is_none() && !app.timeline.add_stands(&event),
+        "an outside change of its event ends the Undo"
+    );
     race.trackers = std::mem::take(&mut app.trackers);
 
     // A restart: the values, the result line and its Undo come from the file.

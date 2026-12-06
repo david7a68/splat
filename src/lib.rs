@@ -1098,19 +1098,28 @@ impl Splat {
             if let Some(added) = self.timeline.event_mut(&event) {
                 added.title = title.clone();
             }
+            // One Undo, owned by the event: the Timeline keeps it, and Trackers shows it.
+            self.timeline.record_added(&event);
             self.trackers.added = Some(trackers::Added {
                 entry,
                 event,
                 title,
-                at: std::time::Instant::now(),
                 not_saved: None,
             });
+        }
+        if self
+            .trackers
+            .added
+            .as_ref()
+            .is_some_and(|added| !self.timeline.add_stands(&added.event))
+        {
+            self.trackers.added = None;
         }
         if let Some(added) = &mut self.trackers.added {
             added.not_saved = self.timeline.event_not_saved(&added.event);
         }
         if let Some(event) = self.trackers.wants_undo_add.take() {
-            self.timeline.undo_add(&event);
+            self.timeline.undo_added_event(&event);
         }
     }
 
