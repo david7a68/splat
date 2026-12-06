@@ -718,6 +718,8 @@ fn reader(
             crate::gui::pages::world::reader::Links {
                 on_note: follow,
                 on_named: Some(bold),
+                // A tile keeps the note's words as they are: no table control writes or logs.
+                on_table: None,
                 // A tile does not navigate by heading: no jump lands in it.
                 landing: None,
                 find: None,

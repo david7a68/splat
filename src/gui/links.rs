@@ -272,6 +272,20 @@ impl kit::LinkSource for CampaignLinks {
             .ok_or_else(|| "The campaign’s notes are still loading.".to_owned())?;
         splat_content_ui::npc_generator::roll(&index.npc_tables())
     }
+
+    fn reroll_npc_part(
+        &self,
+        npc: &mut splat_content_ui::npc_generator::Generated,
+        part: splat_content_ui::npc_generator::Part,
+    ) -> Result<(), String> {
+        let index = self
+            .index()
+            .ok_or_else(|| "The campaign’s notes are still loading.".to_owned())?;
+        npc.apply_fresh(
+            splat_content_ui::npc_generator::Move::Reroll(part),
+            &index.npc_tables(),
+        )
+    }
 }
 
 /// The campaign's notes for a `kit::Picker` (the plan's Scene field): the same search, rows and
