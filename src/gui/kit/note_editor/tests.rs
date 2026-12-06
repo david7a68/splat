@@ -10849,6 +10849,7 @@ fn the_link_picker() {
         &mut shell,
         "Added “Ash Tower” to the World and linked it."
     ));
+    shell.capture("note-editor-link-picker__02-made-note__1200x800");
     shell.click("Undo add “Ash Tower”");
     assert_eq!(words(&pair), "", "Undo took the link out");
     assert!(links.created.borrow().is_empty(), "Undo removed the note");
@@ -10906,6 +10907,7 @@ fn the_link_picker() {
         &mut shell,
         "The note links “Cold Ford” more than once now"
     ));
+    shell.capture("note-editor-link-picker__03-made-note-held__1200x800");
     pair.reset(&mut shell, Which::Note, "Cold", 0..0, false);
     shell.click("Undo add “Cold Ford”");
     assert_eq!(words(&pair), "Cold");
