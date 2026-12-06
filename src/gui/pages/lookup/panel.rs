@@ -85,7 +85,9 @@ pub(crate) fn view(
     // (`design::focus_and_select`). Emptying the field from the keyboard keeps what the reader
     // shows and the held NPC; only Clear empties the reader too.
     let has_words = !lookup.query().is_empty();
-    let field = TextField::new("lookup_search", lookup.query().to_owned())
+    let query_words = lookup.query().to_owned();
+    let keys = result_keys(root);
+    let field = TextField::new("lookup_search", query_words)
         .search()
         .placeholder(search_hint(f32::from(width)))
         .name(crate::lookup::SEARCH_NAME)
@@ -99,23 +101,14 @@ pub(crate) fn view(
             root.app.lookup.close_results();
             cx.notify();
         }));
-    // Up and Down move the highlight from the field.
+    // Up and Down move over the results from the field, and each match opens as they reach
+    // it (`result_keys`).
+    let field = if root.app.lookup.results_shown() {
+        keys.field(field, cx)
+    } else {
+        div().child(field)
+    };
     let search = div()
-        .capture_key_down(cx.listener(|root, event: &gpui::KeyDownEvent, _, cx| {
-            let key = event.keystroke.key.as_str();
-            if event.keystroke.modifiers.modified() || !matches!(key, "up" | "down") {
-                return;
-            }
-            if root.app.lookup.results_shown() {
-                root.app.lookup.move_highlight(key == "down");
-                keep_row_in_view(
-                    &root.pages.lookup.results_scroll,
-                    root.app.lookup.highlighted(),
-                );
-                cx.stop_propagation();
-                cx.notify();
-            }
-        }))
         .flex()
         .flex_row()
         .items_center()
@@ -235,9 +228,9 @@ pub(crate) fn view(
         );
     }
     if lookup.results_shown() {
-        column = column.child(results(root, width, cx));
+        column = column.child(results(root, width, &keys, cx));
     } else if !has_words {
-        column = column.children(recent(&root.app.lookup, cx));
+        column = column.children(recent(root, window, cx));
     }
     column = column.children(creation(root, cx));
     let lookup = &root.app.lookup;
@@ -478,7 +471,12 @@ fn detail_line(fitted: &str) -> gpui::Div {
 }
 
 /// The result rows, `Nothing found`, and `Show all N`. `width` is the panel's content width.
-fn results(root: &mut SplatRoot, width: gpui::Pixels, cx: &mut Context<SplatRoot>) -> AnyElement {
+fn results(
+    root: &mut SplatRoot,
+    width: gpui::Pixels,
+    keys: &kit::Keys<SplatRoot>,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let c = colors();
     let lookup = &root.app.lookup;
     let count = lookup.result_count();
@@ -497,22 +495,25 @@ fn results(root: &mut SplatRoot, width: gpui::Pixels, cx: &mut Context<SplatRoot
         root.pages.lookup.fitted = (room_px, std::collections::HashMap::new());
     }
     // Only the rows in view are built, so a list after `Show all` costs what five rows do.
-    let column = kit::virtual_list::uniform_column(
-        "lookup_results",
-        &root.pages.lookup.results_scroll,
-        count,
-        cx.processor(
-            move |root: &mut SplatRoot, range: std::ops::Range<usize>, window, cx| {
-                range
-                    .filter_map(|at| result_row(root, at, room, window, cx))
-                    .collect::<Vec<_>>()
-            },
-        ),
-    );
-    let listed = count.min(crate::lookup::Lookup::rows_listed());
     if count > 0 {
-        list = list.child(div().h(RESULT_ROW * listed as f32).child(column));
+        let row_keys = keys.clone();
+        let column = keys.list(
+            "lookup_results",
+            "Results",
+            root,
+            RESULT_ROW,
+            cx.processor(
+                move |root: &mut SplatRoot, range: std::ops::Range<usize>, window, cx| {
+                    range
+                        .filter_map(|at| result_row(root, (at, &row_keys), room, window, cx))
+                        .collect::<Vec<_>>()
+                },
+            ),
+            cx,
+        );
+        list = list.child(column);
     }
+    let lookup = &root.app.lookup;
     if lookup.more_results() {
         list = list.child(
             Button::quiet(
@@ -535,7 +536,7 @@ fn results(root: &mut SplatRoot, width: gpui::Pixels, cx: &mut Context<SplatRoot
 /// (measured once per row's words and room, `State::fitted`).
 fn result_row(
     root: &mut SplatRoot,
-    at: usize,
+    (at, keys): (usize, &kit::Keys<SplatRoot>),
     room: gpui::Pixels,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
@@ -569,13 +570,18 @@ fn result_row(
     };
     Some(
         Row::new(("lookup-result", at), full.clone())
+            .listed(keys.listed())
             .height(RESULT_ROW)
             .selected(row.selected)
             .object(row.to, row.active)
-            .on_click(cx.listener(move |root, _, _, cx| {
-                root.app.lookup.choose_result(at, false);
-                cx.notify();
-            }))
+            // A press is the key list's act, as Enter is: the list's active row is the one
+            // owner of which result is chosen (`result_keys`), and Lookup's highlight follows.
+            .on_click({
+                let press = keys.clone();
+                cx.listener(move |root, _, window, cx| {
+                    press.act(root, at, window, cx);
+                })
+            })
             .child(
                 div()
                     .flex()
@@ -606,18 +612,40 @@ fn result_row(
 }
 
 /// With no words in the field: the entries this window opened last (`Lookup::recent`, read from
-/// Back's trail), under a `Recent` label. A press opens one. None when there is none.
-fn recent(lookup: &crate::lookup::Lookup, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
+/// Back's trail), under a `Recent` label, as a key list (`kit::Keys`): Up and Down move, Enter or
+/// a press opens one. None when there is none.
+fn recent(
+    root: &mut SplatRoot,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> Option<AnyElement> {
     let c = colors();
-    let recent = lookup.recent();
+    let recent = root.app.lookup.recent();
     if recent.is_empty() {
         return None;
     }
-    let mut list = div()
-        .flex()
-        .flex_col()
-        .pt(S)
-        .child(kit::text(Type::Label, c.muted, "Recent").pb(XS));
+    // A few rows (exempt from the scale rules): the index is built with them. A row is known by
+    // its place on Back's trail (`Recent`), one per row; two rows can read the same.
+    let index = std::rc::Rc::new(kit::RowIndex::new(
+        recent
+            .iter()
+            .map(|row| Some(SharedString::from(format!("{:?}", row.recent)))),
+    ));
+    let places: std::rc::Rc<Vec<_>> =
+        std::rc::Rc::new(recent.iter().map(|row| row.recent.clone()).collect());
+    let keys = kit::Keys::new(
+        recent.len(),
+        recent.len(),
+        |root: &mut SplatRoot| &mut root.pages.lookup.recent_keys,
+        move |root: &mut SplatRoot, row, _, cx| {
+            if let Some(place) = places.get(row) {
+                root.app.lookup.open_recent(place);
+                cx.notify();
+            }
+        },
+    )
+    .rows(move |_| std::rc::Rc::clone(&index), |_, _| Vec::new());
+    let mut rows = Vec::new();
     for (at, row) in recent.into_iter().enumerate() {
         // Two rows of one title each say what tells them apart.
         let detail = row.shared.then_some(row.detail);
@@ -625,13 +653,13 @@ fn recent(lookup: &crate::lookup::Lookup, cx: &mut Context<SplatRoot>) -> Option
             Some(detail) => format!("{} · {detail}", row.title),
             None => row.title.clone(),
         };
-        let place = row.recent;
-        list = list.child(
+        let press = keys.clone();
+        rows.push(
             Row::new(("lookup-recent", at), name)
+                .listed(press.listed())
                 .height(Density::Read.row())
-                .on_click(cx.listener(move |root, _, _, cx| {
-                    root.app.lookup.open_recent(&place);
-                    cx.notify();
+                .on_click(cx.listener(move |root, _, window, cx| {
+                    press.act(root, at, window, cx);
                 }))
                 .child(
                     div()
@@ -644,15 +672,75 @@ fn recent(lookup: &crate::lookup::Lookup, cx: &mut Context<SplatRoot>) -> Option
                         .when_some(detail, |line, detail| {
                             line.child(kit::text(Type::Small, c.muted, detail).truncate())
                         }),
-                ),
+                )
+                .into_any_element(),
         );
     }
-    Some(list.into_any_element())
+    let list = keys.column("lookup-recent-keys", "Recent", root, rows, window, cx);
+    Some(
+        div()
+            .flex()
+            .flex_col()
+            .pt(S)
+            .child(kit::text(Type::Label, c.muted, "Recent").pb(XS))
+            .child(list)
+            .into_any_element(),
+    )
 }
 
-/// Scroll the result list just enough that `row` is in view (after an arrow key chose it).
-fn keep_row_in_view(scroll: &gpui::UniformListScrollHandle, row: usize) {
-    scroll.scroll_to_item(row, gpui::ScrollStrategy::Nearest);
+/// The result list's keys (`kit::Keys`): Up and Down in the field move over the rows the list
+/// shows, and each match opens as they reach it, the list staying open; Enter on the active row
+/// reads it and closes the list, as a press does. An entry's row copies its `[[link]]` on Ctrl+C,
+/// and its menu (Shift+F10, right-click) lists it.
+fn result_keys(root: &mut SplatRoot) -> kit::Keys<SplatRoot> {
+    let lookup = &root.app.lookup;
+    let made = lookup.results_made();
+    let count = made.1;
+    let (index, new) = root.pages.lookup.result_index.made(made, || {
+        (0..count)
+            .map(|row| lookup.result_id(row).map(SharedString::from))
+            .collect()
+    });
+    let keys = kit::Keys::new(
+        count,
+        crate::lookup::Lookup::rows_listed(),
+        |root: &mut SplatRoot| &mut root.pages.lookup.result_keys,
+        |root: &mut SplatRoot, row, _, cx| {
+            root.app.lookup.choose_result(row, false);
+            cx.notify();
+        },
+    )
+    .opens_as_it_moves(|root: &mut SplatRoot, row, _, cx| {
+        root.app.lookup.arrow_to(row);
+        cx.notify();
+    })
+    .rows(move |_| std::rc::Rc::clone(&index), result_commands);
+    if new {
+        // New matches: the keys start on the match they opened, so Down goes on to the next.
+        root.pages.lookup.result_keys.reset();
+        let open = root.app.lookup.highlighted();
+        if open < count {
+            keys.set_active(root, open);
+        }
+    }
+    keys
+}
+
+/// What a result's row does from its keys and its menu: the one list of its commands.
+fn result_commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
+    // The row's id names its match, its item in the index (`Lookup::result_id`): no row is
+    // read to find it, and two files of one id are two items. The link is made now, from the
+    // index the row was drawn from.
+    let Some(link) = root.app.lookup.result_link_of(id) else {
+        return Vec::new();
+    };
+    vec![kit::RowCommand::keyed(
+        kit::RowAction::CopyLink,
+        "Copy link",
+        move |_: &mut SplatRoot, _, cx| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(link.clone()));
+        },
+    )]
 }
 
 /// `New NPC “…”` and `New location “…”` for a name nothing has, or `Generate NPC`.

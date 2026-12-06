@@ -93,6 +93,25 @@ fn search_open_and_back() {
         chosen + 1 == shown,
         "Down stops at the last row shown: row {chosen} of {shown}"
     );
+    // The active result's menu (Shift+F10 from the field): Copy link copies its `[[link]]`.
+    let link = shell.read(move |root| {
+        let lookup = &root.app.lookup;
+        let id = lookup.result_id(chosen).expect("the active row");
+        let position: usize = id
+            .strip_prefix("Entry(")
+            .and_then(|id| id.strip_suffix(')'))
+            .and_then(|position| position.parse().ok())
+            .expect("an entry");
+        lookup.index().expect("the index").link_to(position)
+    });
+    shell.press("shift-f10");
+    assert!(
+        shell.bounds("Copy link").is_some(),
+        "the result's menu is open"
+    );
+    shell.press("enter");
+    let clipboard = shell.update(|_, _, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(clipboard, Some(link), "Copy link copied the result's link");
     // A press on a row reads it and closes the list.
     shell.click("id:lookup-result-0");
     assert_eq!(shell.read(entry_name), first);
@@ -109,6 +128,19 @@ fn search_open_and_back() {
     assert!(
         in_field(&mut shell),
         "Ctrl+K puts the keyboard in the field"
+    );
+    // The results again: the press chose row 0 for the key list too, so Enter reads it, not
+    // the row the arrows left.
+    shell.update(|root, _, cx| {
+        root.app.lookup.open_results();
+        cx.notify();
+    });
+    shell.settle();
+    shell.press("enter");
+    assert_eq!(
+        shell.read(entry_name),
+        first,
+        "Enter reads the row the press chose"
     );
     shell.press("escape");
     assert!(

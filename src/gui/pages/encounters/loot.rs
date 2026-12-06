@@ -737,7 +737,7 @@ fn suggestion(
     kit::Row::new(ElementId::Name(id.into()), title.clone())
         .height(Density::Read.control())
         .grows()
-        .listed()
+        .listed(kit::Listed::by_hand())
         .selected(chosen)
         .child(kit::text(Type::Body, c.text, title))
         .child(kit::text(Type::Small, c.muted, detail))

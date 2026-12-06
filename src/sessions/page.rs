@@ -5158,11 +5158,19 @@ impl Sessions {
     /// else the list's read), and its Undo puts back exactly those bytes. Words the draft has
     /// not saved are saved first; a draft that cannot save stops the delete.
     fn delete_template(&mut self, index: usize) {
+        self.delete_template_read(index, None);
+    }
+
+    /// `delete_template`, for the shown template (`row_read` none: its draft's baseline), or
+    /// for a list row's template that the editor does not show: `row_read` is the bytes the
+    /// row's own read had when the DM acted, and the shown template's draft is not touched.
+    fn delete_template_read(&mut self, index: usize, row_read: Option<String>) {
         let Some(path) = self.templates[index].path.clone() else {
             return;
         };
         let name = self.templates[index].name.clone();
-        if let Some(draft) = &mut self.template_draft {
+        let owns_draft = row_read.is_none();
+        if owns_draft && let Some(draft) = &mut self.template_draft {
             draft.save();
             if draft.unsaved() {
                 self.template_error = Some(format!(
@@ -5171,10 +5179,13 @@ impl Sessions {
                 return;
             }
         }
-        let read = self.template_draft.as_ref().map_or_else(
-            || Some(self.templates[index].body.as_str().to_owned()),
-            |draft| draft.file_text().map(str::to_owned),
-        );
+        let read = match row_read {
+            Some(read) => Some(read),
+            None => self.template_draft.as_ref().map_or_else(
+                || Some(self.templates[index].body.as_str().to_owned()),
+                |draft| draft.file_text().map(str::to_owned),
+            ),
+        };
         let Some(read) = read else {
             return;
         };
@@ -5185,7 +5196,9 @@ impl Sessions {
         use splat_campaign::file_batch::{Refusal, Written};
         match splat_campaign::file_batch::remove_read(&path, read.as_bytes()) {
             Written::Done(removed) | Written::Unsynced(removed, _) => {
-                self.template_draft = None;
+                if owns_draft {
+                    self.template_draft = None;
+                }
                 // Its Undo keeps the exact bytes the removal took.
                 let body = String::from_utf8(removed.into_undo()).unwrap_or(read);
                 self.deleted_templates.record(kept::DeletedTemplate {
@@ -5196,7 +5209,9 @@ impl Sessions {
                     name,
                     body,
                 });
-                self.template = None;
+                if owns_draft {
+                    self.template = None;
+                }
                 self.refresh();
             }
             Written::Refused(Refusal::Changed | Refusal::Exists) => {

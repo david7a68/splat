@@ -1440,3 +1440,34 @@ fn narrow_back_keeps_the_list_and_a_short_form_reaches_its_kind() {
         );
     }
 }
+
+/// An open fight's result on its Timeline row is a link back to its run. The link keeps its own
+/// keys inside the key list: Tab from the row reaches it, and its Enter goes back to the run in
+/// place of the row's Enter.
+#[test]
+fn an_open_fights_result_links_back_to_its_run() {
+    let mut shell = Shell::new("timeline-open-fight", Seed::Campaign);
+    crate::gui::pages::run::tests::open_saved(&mut shell, crate::fixtures::RUN);
+    shell.update(|root, _, cx| root.show_page(crate::Page::Timeline, cx));
+    shell.settle();
+    let event = shell.read(|root| {
+        let run = root.app.timeline_page.open_run.expect("the open run");
+        root.app
+            .timeline
+            .events()
+            .iter()
+            .find(|event| event.run == Some(run))
+            .map(|event| event.id.clone())
+            .expect("the open fight's event")
+    });
+    let link = format!("id:timeline-run-{event}");
+    assert!(shell.bounds(&link).is_some(), "the result is a link");
+    shell.click(&format!("id:timeline-row-{event}"));
+    shell.press("tab");
+    shell.press("enter");
+    assert_eq!(
+        shell.read(|root| root.app.page),
+        crate::Page::Run,
+        "the link's Enter went back to the run"
+    );
+}

@@ -859,7 +859,7 @@ impl Library {
                 words: query.clone(),
                 filter,
             };
-            self.matches = Some((kept, found));
+            self.matches = Some((kept, Arc::new(found)));
         }
         let mut groups = Vec::new();
         for &(group, sections) in Section::GROUPS {
@@ -1026,6 +1026,28 @@ impl Library {
             filter_bar,
             list_hidden,
         })
+    }
+
+    /// The list's rows by their notes, as the entry list's keys read them (`ListRows`): one
+    /// clone of the matches' handle.
+    pub fn list_rows(&self) -> Option<ListRows> {
+        Some(ListRows {
+            found: Arc::clone(&self.matches.as_ref()?.1),
+            layout: self.loaded.as_ref()?.note_at(0).layout(),
+        })
+    }
+
+    /// The note and entry of a list row's id (`ListRows::id`), while its layout lasts.
+    pub fn listed_note(&self, id: &str) -> Option<(NoteAt, Option<(uuid::Uuid, String)>)> {
+        let loaded = self.loaded.as_ref()?;
+        let at = ListRows::note_of(id, loaded.note_at(0).layout())?;
+        let note = loaded.notes.get(at)?;
+        Some((
+            loaded.note_at(at),
+            note.entry
+                .as_ref()
+                .map(|entry| (entry.id, entry.path.clone())),
+        ))
     }
 
     /// Row `row` of the list's matches.
@@ -3497,4 +3519,31 @@ fn unregister_users(module: &Module, campaigns: &Campaigns) -> Option<String> {
         used,
         name_list(&users)
     ))
+}
+
+/// The entry list's rows by their notes (`Library::list_rows`): a row's id is its note's number
+/// in the notes' layout, so a load or a Remove (a new layout) ends it. Finding a note's row reads
+/// the matches' own index (`Found::row_of`), never the rows one by one.
+pub struct ListRows {
+    found: Arc<index::Found>,
+    layout: Layout,
+}
+
+impl ListRows {
+    /// The id of row `row`'s note.
+    pub fn id(&self, row: usize) -> Option<String> {
+        Some(format!("{:?}#{}", self.layout, self.found.note(row)?))
+    }
+
+    /// The row of the note whose id is `id`, if the list has it.
+    pub fn row_of(&self, id: &str) -> Option<usize> {
+        self.found.row_of(Self::note_of(id, self.layout)?)
+    }
+
+    /// The note number in `id`, when `id` is of `layout`.
+    fn note_of(id: &str, layout: Layout) -> Option<usize> {
+        let (of, at) = id.rsplit_once('#')?;
+        (of == format!("{layout:?}")).then_some(())?;
+        at.parse().ok()
+    }
 }
