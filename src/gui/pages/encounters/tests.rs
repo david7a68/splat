@@ -1637,29 +1637,20 @@ fn a_rows_changes_are_edited_in_its_form() {
     // By keyboard: Tab from the encounter's name reaches the change words (their focus ring
     // shows), and Enter opens the form with the keyboard in the display name, its words
     // selected: the DM types at once, and the name is a change of its own.
-    let place = shell.bounds(&change).expect("the change words");
-    let ring = |shell: &mut Shell| {
-        let shot = shell.screenshot();
-        let scale = shot.width() as f32 / f32::from(shell.size().width);
-        let (x0, y0) = (
-            (f32::from(place.left()) * scale) as u32,
-            (f32::from(place.top()) * scale) as u32,
-        );
-        let (x1, y1) = (
-            (f32::from(place.right()) * scale) as u32,
-            (f32::from(place.bottom()) * scale) as u32,
-        );
-        (y0..y1)
-            .flat_map(|y| (x0..x1).map(move |x| (x, y)))
-            .map(|(x, y)| *shot.get_pixel(x, y))
-            .collect::<Vec<_>>()
+    // The page scrolls as Tab brings each control into view, so the change words are found
+    // where they are now, and the control with the keyboard by the kit's probe.
+    let on_change = |shell: &mut Shell| {
+        shell.settle();
+        let place = shell.bounds(&change);
+        crate::gui::kit::probe::focused()
+            .zip(place)
+            .is_some_and(|((focused, _), place)| focused.contains(&place.center()))
     };
     shell.click("Encounter name");
-    let at_rest = ring(&mut shell);
     let mut reached = false;
     for _ in 0..40 {
         shell.press("tab");
-        if ring(&mut shell) != at_rest {
+        if on_change(&mut shell) {
             reached = true;
             break;
         }
