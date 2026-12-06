@@ -1171,13 +1171,6 @@ fn a_long_timeline_opens_at_its_end_and_a_form_at_its_top() {
             typed, opened, redraw, key, search, searching, quiet, broad, journey, fight,
         ]);
     }
-    assert_eq!(
-        costs[0], costs[1],
-        "a typed letter, an open, a redraw, a key, a search, a letter under the list's search, \
-         a quiet frame, a letter under a broad search, in a journey's title and in a recorded \
-         fight's notes cost as much at 10,000 events as at 5,000 ([labels made, names tested, \
-         rows given, searches, events walked, rows copied, rows indexed]): {costs:?}"
-    );
     let [
         typed,
         opened,
@@ -1231,6 +1224,13 @@ fn a_long_timeline_opens_at_its_end_and_a_form_at_its_top() {
     assert_eq!(
         fight[4], 0,
         "a letter in a recorded fight's notes reads no carry again: {costs:?}"
+    );
+    assert_eq!(
+        costs[0], costs[1],
+        "a typed letter, an open, a redraw, a key, a search, a letter under the list's search, \
+         a quiet frame, a letter under a broad search, in a journey's title and in a recorded \
+         fight's notes cost as much at 10,000 events as at 5,000 ([labels made, names tested, \
+         rows given, searches, events walked, rows copied, rows indexed]): {costs:?}"
     );
     // Each picker open, at the smallest window: its layer stays clear of the window's edge.
     let (mut shell, ids) = long_timeline("timeline-pickers", size(px(960.0), px(1080.0)));
