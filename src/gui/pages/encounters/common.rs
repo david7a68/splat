@@ -352,7 +352,7 @@ pub(super) fn revealed_form(
 ) -> gpui::AnyElement {
     let align =
         (root.pages.encounters.reveal.as_ref() == Some(form)).then_some(kit::reveal::Align::Least);
-    kit::reveal::revealed(element, &root.pages.encounters.roster_scroll, align)
+    kit::reveal::revealed(element, align)
 }
 
 /// After the editor's rows are built: the reveal a press asked for has acted.

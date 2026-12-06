@@ -105,13 +105,12 @@ fn probe(
 /// The details' height comes from this frame's probe, which the row wrote before this box, its
 /// later sibling, is laid out.
 fn reveal_head(
-    handle: &ScrollHandle,
     probes: &Rc<RefCell<Probes>>,
     at: usize,
     align: kit::reveal::Align,
 ) -> impl IntoElement {
-    let (handle, probes) = (handle.clone(), probes.clone());
-    kit::on_prepaint(move |bounds, window: &mut Window, _| {
+    let probes = probes.clone();
+    kit::on_prepaint(move |bounds, window, cx| {
         let details = probes
             .borrow()
             .now
@@ -126,12 +125,7 @@ fn reveal_head(
                 (bounds.size.height - details).max(px(0.0)),
             ),
         );
-        let now = handle.offset();
-        let y = kit::reveal::offset_for(head, handle.bounds(), now.y, handle.max_offset().y, align);
-        if y != now.y {
-            handle.set_offset(gpui::point(now.x, y));
-            window.refresh();
-        }
+        kit::reveal::ask(head, align, window, cx);
     })
 }
 
@@ -439,7 +433,7 @@ fn body(
                 .relative()
                 .w_full()
                 .child(element)
-                .child(reveal_head(measures.scroll, probes, at, align))
+                .child(reveal_head(probes, at, align))
                 .into_any_element(),
             None => element,
         });

@@ -11,7 +11,7 @@
 //! last child of the page or the root while it is open; it covers the window wherever it is drawn.
 use crate::gui::kit::{flex_row, h_flex};
 use crate::gui::theme::{
-    DIALOG_INSET, FORM_WIDTH, HAIRLINE_WIDTH, L, RADIUS_LAYER, S, Type, XS, colors,
+    DIALOG_INSET, FORM_WIDTH, L, S, Type, XS, colors,
 };
 use gpui::{
     AnyElement, App, ElementId, FocusHandle, InteractiveElement, IntoElement, ParentElement,
@@ -235,7 +235,7 @@ impl RenderOnce for Dialog {
                     .flex_col()
                     .items_center()
                     .pt(DIALOG_INSET)
-                    .child(frame),
+                    .child(super::surface::raised(frame)),
             ),
         )
         .with_priority(2)

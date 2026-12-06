@@ -12,7 +12,7 @@ use super::{button::element_name, target};
 use crate::gui::icons;
 use crate::gui::kit::v_flex;
 use crate::gui::theme::{
-    Density, FOCUS_WIDTH, ICON_SLOT, RADIUS_CONTROL, S, Type, TypeExt, XS, colors,
+    Density, ICON_SLOT, RADIUS_CONTROL, S, Type, TypeExt, XS, colors,
 };
 use gpui::{
     AnyElement, App, ElementId, IntoElement, ParentElement, RenderOnce, SharedString, Styled,
@@ -89,7 +89,8 @@ impl RenderOnce for Section {
         } else {
             (Type::Strong, c.text)
         };
-        let mut header = div()
+        let keyboard = super::focus::own_handle(&self.id, window, cx).tab_stop(enabled);
+        let header = div()
             .id(self.id.clone())
             .flex()
             .flex_row()
@@ -98,10 +99,7 @@ impl RenderOnce for Section {
             .pr(S)
             .rounded(RADIUS_CONTROL)
             .text_color(color)
-            .focusable()
-            .tab_stop(enabled)
             .role(gpui::Role::Button)
-            .focus_visible(|s| s.border(FOCUS_WIDTH).border_color(c.focus))
             .aria_label(self.title.clone())
             .aria_expanded(open)
             .child(div().icon_font(Type::Small).w(ICON_SLOT).flex_none().child(
@@ -117,6 +115,8 @@ impl RenderOnce for Section {
                 )
             })
             .child(div().ty(ty).child(self.title.clone()));
+        let mut header =
+            super::focus::tab_stop(header, &keyboard, super::focus::Ring::Border, window, cx);
         if let Some(reason) = self.blocked.clone() {
             header = header
                 .opacity(super::button::DISABLED_OPACITY)

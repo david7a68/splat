@@ -7,7 +7,7 @@
 use super::{button::element_name, target};
 use crate::gui::icons;
 use crate::gui::kit::v_flex;
-use crate::gui::theme::{FOCUS_WIDTH, MIN_TARGET, RADIUS_CONTROL, S, Type, TypeExt, XS, colors};
+use crate::gui::theme::{MIN_TARGET, RADIUS_CONTROL, S, Type, TypeExt, XS, colors};
 use gpui::{
     AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
     SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*,
@@ -86,10 +86,7 @@ impl RenderOnce for QuietSection {
             .rounded(RADIUS_CONTROL)
             .cursor_pointer()
             .hover(|s| s.bg(c.hover))
-            .focusable()
-            .tab_stop(true)
             .role(gpui::Role::Button)
-            .focus_visible(|s| s.border(FOCUS_WIDTH).border_color(c.focus))
             .aria_label(self.title.clone())
             .on_click(move |_, window, cx| {
                 match (&kept, &on_toggle) {
@@ -107,6 +104,9 @@ impl RenderOnce for QuietSection {
                 }),
             ))
             .child(super::text::secondary_text(self.title.clone()));
+        let keyboard = super::focus::own_handle(&self.id, window, cx).tab_stop(true);
+        let header =
+            super::focus::tab_stop(header, &keyboard, super::focus::Ring::Border, window, cx);
         let header = target(header, self.title.clone());
         let header = target(header, element_name(&self.id));
         v_flex().child(header).when(is_open, |section| {

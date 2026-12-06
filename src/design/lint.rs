@@ -899,6 +899,21 @@ fn page_focus(path: &str, line: &str) -> usize {
         .sum()
 }
 
+/// A focus ring, or an element that makes its own focus, on one line of GPUI code outside the
+/// one Tab-stop place (`ring-by-hand`): `kit::focus::tab_stop` tracks the handle, draws the ring
+/// and brings the control into view when a key gives it the keyboard. A Tab stop made by hand
+/// gets the ring at most, and the scroll column around it never shows it.
+fn ring_by_hand(path: &str, line: &str) -> usize {
+    if !path.starts_with("src/gui/") || path == "src/gui/kit/focus.rs" {
+        return 0;
+    }
+    let code = line.split("//").next().unwrap_or("");
+    [".focus_visible(", ".focusable()"]
+        .iter()
+        .map(|maker| code.matches(maker).count())
+        .sum()
+}
+
 /// The Undo icon on one line of code outside the one Undo control (`undo-by-hand`): an Undo
 /// button built by hand is not in any scope, so Ctrl+Z never presses it and its label never
 /// shows (`gui::kit::undo_key`). Every Undo is a `kit::Undo`, or a kept result's line drawn by
@@ -1480,6 +1495,7 @@ fn scan(key: &str, text: &str, counts: &mut BTreeMap<String, usize>) {
             usize::from(!owner.contains(&at) && font_by_hand(line)),
         );
         count("page-focus", page_focus(key, line));
+        count("ring-by-hand", ring_by_hand(key, line));
         count("hand-link", hand_link(key, line));
         count("undo-by-hand", undo_by_hand(key, line));
     }
@@ -1542,6 +1558,9 @@ fn raw_colours_and_sizes_stay_inside_the_design_system() {
                 }
                 "page-focus" => {
                     "A page draws only its content: the shell's page area holds the keyboard while no control has it, and a page's keys go in `pages::keys`. A field, a list or a menu takes its focus from its kit part. A new focus place inside a page is a decision: raise the file's count with the reason in the PR"
+                }
+                "ring-by-hand" => {
+                    "Make a Tab stop with `kit::focus::tab_stop` (or `focus::stop` where no window is at hand): it draws the ring and brings the control into view when a key gives it the keyboard"
                 }
                 "hand-link" => {
                     "Draw underlined words a press follows with `kit::Link` (`Link::object` for a link to an object: it has its card). Underlined words that are no link are a decision: raise the file's count with the reason in the PR"
@@ -1809,6 +1828,28 @@ fn the_lint_finds_what_it_should() {
         page_focus("src/gui/mod.rs", "div().track_focus(&self.focus)"),
         0
     );
+    // A ring or an element's own focus, anywhere in the GPUI code but the one Tab-stop place.
+    for (path, line, count) in [
+        (
+            "src/gui/kit/button.rs",
+            ".focus_visible(|s| s.border_color(c.focus))",
+            1,
+        ),
+        (
+            "src/gui/pages/screen/band.rs",
+            "div().id(id).focusable()",
+            1,
+        ),
+        (
+            "src/gui/kit/focus.rs",
+            ".focus_visible(|s| s.border_color(c.focus))",
+            0,
+        ),
+        ("src/gui/kit/button.rs", "// no .focus_visible( here", 0),
+        ("src/campaign.rs", ".focusable()", 0),
+    ] {
+        assert_eq!(ring_by_hand(path, line), count, "{path}: {line}");
+    }
     // An Undo icon by hand, anywhere in the GPUI code but the one Undo control.
     for (path, line, count) in [
         ("src/gui/pages/encounters/loot.rs", ".icon(icons::UNDO)", 1),

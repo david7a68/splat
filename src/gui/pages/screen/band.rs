@@ -127,8 +127,6 @@ fn dot(
         .rounded(theme::RADIUS_CONTROL)
         .border(theme::FOCUS_WIDTH)
         .border_color(gpui::transparent_black())
-        .focus_visible(|dot| dot.border_color(c.focus))
-        .track_focus(&focus)
         .cursor_pointer()
         .role(gpui::Role::Button)
         .aria_label(name.clone())
@@ -150,6 +148,7 @@ fn dot(
         .on_click(kit::clicked(cx, move |root| {
             super::show_grid(root, campaign, &grid_id);
         }));
+    let button = kit::focus::tab_stop(button, &focus, kit::focus::Ring::Edge, window, cx);
     // The 24 px target is the dot's whole box, its focus ring inside it.
     let button = kit::target(
         div()

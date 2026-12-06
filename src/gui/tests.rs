@@ -72,6 +72,47 @@ fn each_page_says_what_it_is_for() {
         shell.click("Add campaign");
         assert_eq!(shell.read_app(|app| app.page), Page::Settings);
         assert!(shell.read_app(|app| app.settings_tab == SettingsTab::Account));
+        // Campaigns exist, but none is open (the DM closed it, or its folder went): each page
+        // that needs one says what it is for and offers a choice of campaign; the Library says
+        // what it is for and works on.
+        let mut shell = Shell::with_size("gpui-none-open", Seed::Campaign, size(px(w), px(h)));
+        shell.update(|root, _, _| root.app.campaigns.choose(None));
+        shell.settle();
+        assert!(
+            shell.read(|root| root.app.campaigns.active_campaign().is_none()
+                && !root.app.campaigns.all().is_empty()),
+            "a campaign exists and none is open"
+        );
+        for page in [
+            Page::Encounters,
+            Page::Screen,
+            Page::Sessions,
+            Page::Timeline,
+            Page::World,
+            Page::Party,
+            Page::Campaign,
+            Page::Library,
+        ] {
+            shell.update(|root, _, cx| root.show_page(page, cx));
+            assert!(
+                shows(&mut shell, page.purpose()),
+                "{page:?} says what it is for: {:?}",
+                shell.texts()
+            );
+            let choose = if page == Page::Library {
+                "id:library-no-campaign"
+            } else {
+                "id:no-campaign-action"
+            };
+            assert!(
+                shell.bounds(choose).is_some(),
+                "{page:?} offers a choice of campaign"
+            );
+            shell.capture(&format!(
+                "gpui-none-open__01-{}-none-open__{w}x{h}",
+                slug(page)
+            ));
+        }
         // A campaign with no sessions, events or World notes: each page's empty state starts
         // with the same line, and its first step is a control.
         let mut shell = Shell::with_size("gpui-empty-pages", Seed::Campaign, size(px(w), px(h)));
@@ -402,6 +443,27 @@ fn the_switcher_changes_the_campaign() {
     let splitter = shell.expect_bounds("Resize navigation column", "the rail's splitter");
     shell.click("id:active-campaign");
     shell.capture("gpui-switcher__01-menu__960x1080");
+    // A hovered row on the raised layer takes `raised_hover`, which stands apart from it.
+    let hovered = shell.bounds("Campaign 03").expect("a campaign row");
+    shell.mouse(
+        crate::gui::harness::MouseInput::Move,
+        hovered.center(),
+        gpui::Modifiers::default(),
+    );
+    let path = shell.capture("gpui-switcher__01b-hovered-row__960x1080");
+    // The row's fill, beside its words, is `raised_hover` (the layer sets the surface).
+    let picture = image::open(&path).expect("the capture").to_rgba8();
+    let scale = picture.width() as f32 / f32::from(shell.size().width);
+    let fill = picture.get_pixel(
+        ((f32::from(hovered.right()) - 6.0) * scale) as u32,
+        (f32::from(hovered.center().y) * scale) as u32,
+    );
+    let want = gpui::Rgba::from(super::theme::colors().raised_hover);
+    let want = [want.r, want.g, want.b].map(|channel| (channel * 255.0).round() as i32);
+    assert!(
+        (0..3).all(|at| (i32::from(fill[at]) - want[at]).abs() <= 3),
+        "the hovered row on the raised layer is raised_hover: {fill:?}, not {want:?}"
+    );
     let row = |shell: &mut Shell, name: &str| {
         shell
             .bounds(name)
@@ -1489,6 +1551,43 @@ fn ctrl_s_saves_only_the_page_shown() {
         "the switcher is locked: {:?}",
         crate::gui::kit::probe::names()
     );
+    // It still opens, by a press and by a key, and says why at the top of its list; its
+    // choices are blocked: a press on one changes nothing.
+    let reason = "Save or discard your changes to change campaigns.";
+    let says = |shell: &mut Shell| shell.texts().iter().any(|(text, _)| text == reason);
+    assert!(!says(&mut shell), "no reason before it opens");
+    let active = |shell: &mut Shell| shell.read(|root| root.app.campaigns.active_id());
+    let was = active(&mut shell);
+    shell.click("Active campaign: The Emberfall Marches");
+    assert!(says(&mut shell), "the reason heads the list");
+    shell.capture("gpui-switcher-locked__01-reason__1200x800");
+    shell.click("No campaign");
+    assert_eq!(active(&mut shell), was, "a blocked choice changes nothing");
+    assert!(says(&mut shell), "and the list stays open");
+    shell.press("escape");
+    assert!(!says(&mut shell), "Escape closed it");
+    // The keyboard is back on the switcher: Enter opens it with its reason, and the keyboard
+    // goes into the list, though no choice can take it, and stays there through Tab.
+    shell.press("enter");
+    assert!(says(&mut shell), "a key opens it with its reason");
+    let inside = |shell: &mut Shell| {
+        shell.update(|_, window, cx| crate::gui::kit::menu::keyboard_inside(window, cx))
+    };
+    assert!(inside(&mut shell), "the keyboard is in the open list");
+    for key in ["tab", "shift-tab"] {
+        shell.press(key);
+        assert!(inside(&mut shell), "{key} keeps the keyboard in the list");
+        assert!(says(&mut shell), "{key} leaves the list open");
+    }
+    shell.press("escape");
+    assert!(!says(&mut shell), "Escape closed it");
+    // The keyboard is back on the switcher: Enter opens it again.
+    shell.press("enter");
+    assert!(
+        says(&mut shell),
+        "Escape gave the keyboard back to the switcher"
+    );
+    shell.press("escape");
     // A menu over the page: Ctrl+S waits.
     shell.click(&first("id:roster-menu:"));
     shell.press("ctrl-s");

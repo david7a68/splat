@@ -75,7 +75,8 @@ fn show_entries(
             .size_full()
             .bg(colors().page)
             .p(L)
-            .child(
+            .child(crate::gui::kit::scroll::taking_asks(
+                &column,
                 div()
                     .id("entry-column")
                     .w(px(width))
@@ -109,7 +110,7 @@ fn show_entries(
                             Rc::new(NoLinks),
                         )
                     })),
-            )
+            ))
             .into_any_element()
     });
     shell.show_preview(preview);

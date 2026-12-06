@@ -158,7 +158,7 @@ pub(super) fn render(
         column = column.child(
             kit::wrapping_row()
                 .gap(S)
-                .child(kit::secondary_text(words))
+                .child(kit::secondary_text(crate::Page::Library.says(Some(&words))))
                 .child(
                     kit::Button::primary("library-no-campaign", action)
                         .density(Density::Read)

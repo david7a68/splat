@@ -496,6 +496,7 @@ mod tests {
             ("raised", g.raised, e.raised),
             ("well", g.well, e.well),
             ("hover", g.hover, e.hover),
+            ("raised_hover", g.raised_hover, e.raised_hover),
             ("selected", g.selected, e.selected),
             ("selected_mark", g.selected_mark, e.selected_mark),
             ("current_row", g.current_row, e.current_row),

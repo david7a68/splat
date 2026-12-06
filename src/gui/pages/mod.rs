@@ -123,11 +123,7 @@ pub(crate) fn page_empty(
     then: Option<&str>,
     action: Option<impl IntoElement>,
 ) -> Div {
-    let body = match then {
-        Some(then) => format!("{} {then}", page.purpose()),
-        None => page.purpose().to_owned(),
-    };
-    super::kit::empty_state(icon, title, body, action)
+    super::kit::empty_state(icon, title, page.says(then), action)
 }
 
 /// The keys of the page shown, on the shell's page area (`SplatRoot::page_area`): its key

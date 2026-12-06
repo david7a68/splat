@@ -75,7 +75,7 @@ macro_rules! palette {
 
 palette! {
     roles {
-        page, rail, raised, well, hover, selected, selected_mark, current_row,
+        page, rail, raised, well, hover, raised_hover, selected, selected_mark, current_row,
         hairline, rule, field_border, text, muted, faint, disabled, accent,
         accent_fill, accent_hover, on_accent, focus, destructive, recording
     }
@@ -105,6 +105,7 @@ pub const DARK: Colors = Colors {
     raised: rgb(0x25211C),
     well: rgb(0x120F0D),
     hover: rgb(0x29241F),
+    raised_hover: rgb(0x302A25),
     selected: rgb(0x322C27),
     selected_mark: MUTED,
     current_row: rgb(0x343D55),
@@ -445,6 +446,7 @@ mod tests {
             ("raised", c.raised),
             ("well", c.well),
             ("hover", c.hover),
+            ("raised hover", c.raised_hover),
             ("selected", c.selected),
         ];
         let mut failures = Vec::new();
@@ -490,6 +492,12 @@ mod tests {
         let c = colors();
         for (name, a, b, floor) in [
             ("hover on the page", c.hover, c.page, 1.1),
+            (
+                "raised hover on the raised surface",
+                c.raised_hover,
+                c.raised,
+                1.1,
+            ),
             ("selected on hover", c.selected, c.hover, 1.1),
             ("current row on selected", c.current_row, c.selected, 1.2),
             (

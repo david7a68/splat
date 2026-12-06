@@ -108,7 +108,8 @@ fn show_scrolled(
             .size_full()
             .bg(colors().page)
             .p(L)
-            .child(
+            .child(crate::gui::kit::scroll::taking_asks(
+                &column,
                 div()
                     .id("reader-column")
                     .w(px(width))
@@ -116,7 +117,7 @@ fn show_scrolled(
                     .overflow_y_scroll()
                     .track_scroll(&column)
                     .child(part(&column)),
-            )
+            ))
             .into_any_element()
     });
     shell.show_preview(preview);
@@ -1475,7 +1476,8 @@ fn far_tab_document() -> (Shell, gpui::ScrollHandle) {
             .flex_col()
             .gap(L)
             .child(kit::Button::secondary("before", "Before"))
-            .child(
+            .child(crate::gui::kit::scroll::taking_asks(
+                &column,
                 div()
                     .id("reader-column")
                     .w(READER_MEASURE)
@@ -1487,7 +1489,7 @@ fn far_tab_document() -> (Shell, gpui::ScrollHandle) {
                             .jump_in(&column)
                             .into_any_element(),
                     ),
-            )
+            ))
             .child(kit::Button::secondary("after", "After"))
             .into_any_element()
     });
@@ -1913,7 +1915,8 @@ fn a_roll_table_keeps_the_keyboard_and_its_words_far_from_the_view() {
             .flex_col()
             .gap(L)
             .child(kit::Button::secondary("before", "Before"))
-            .child(
+            .child(crate::gui::kit::scroll::taking_asks(
+                &column,
                 div()
                     .id("reader-column")
                     .w(READER_MEASURE)
@@ -1925,7 +1928,7 @@ fn a_roll_table_keeps_the_keyboard_and_its_words_far_from_the_view() {
                             .jump_in(&column)
                             .into_any_element(),
                     ),
-            )
+            ))
             .into_any_element()
     });
     shell.show_preview(preview);
@@ -2554,7 +2557,8 @@ fn a_request_lives_through_incomplete_frames() {
             .size_full()
             .bg(colors().page)
             .p(L)
-            .child(
+            .child(crate::gui::kit::scroll::taking_asks(
+                &column,
                 div()
                     .id("reader-column")
                     .w(px(width))
@@ -2568,7 +2572,7 @@ fn a_request_lives_through_incomplete_frames() {
                             .jump_in(&column)
                             .into_any_element(),
                     ),
-            )
+            ))
             .into_any_element()
     });
     kit::markdown::INCOMPLETE_PAINTS.set(0);

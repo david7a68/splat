@@ -143,30 +143,16 @@ impl KeyList {
         rows: impl Fn(Range<usize>, &mut Window, &mut App) -> Vec<R> + 'static,
         handler: impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static,
     ) -> AnyElement {
-        self.draw_with(id, name, row_height, (count, page, true), rows, handler)
+        self.draw_list(
+            id,
+            name,
+            (count, Some((row_height, page)), true),
+            rows,
+            handler,
+        )
     }
 
-    fn draw_with<R: IntoElement + 'static>(
-        &self,
-        id: impl Into<ElementId>,
-        name: impl Into<SharedString>,
-        row_height: Pixels,
-        (count, page, ring): (usize, usize, bool),
-        rows: impl Fn(Range<usize>, &mut Window, &mut App) -> Vec<R> + 'static,
-        handler: impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static,
-    ) -> AnyElement {
-        let id = id.into();
-        let name = name.into();
-        let list = self
-            .list_box(&id, &name, ring, handler)
-            .h(row_height * count.min(page) as f32 + FOCUS_WIDTH * 2.0)
-            .child(uniform_column(id, &self.scroll, count, rows));
-        super::target(list, name).into_any_element()
-    }
-
-    /// `draw`, for a list that fills its parent's height (a page's list column) in place of a
-    /// height of its own rows. The list's ring shows while no row is active; then the page draws
-    /// the active row's ring.
+    /// A page list fills its column and draws its own ring on the active row.
     pub fn fill<R: IntoElement + 'static>(
         &self,
         id: impl Into<ElementId>,
@@ -175,40 +161,46 @@ impl KeyList {
         rows: impl Fn(Range<usize>, &mut Window, &mut App) -> Vec<R> + 'static,
         handler: impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static,
     ) -> AnyElement {
-        let id = id.into();
-        let name = name.into();
-        let list = self
-            .list_box(&id, &name, self.active(count).is_none(), handler)
-            .size_full()
-            .child(uniform_column(id, &self.scroll, count, rows));
-        super::target(list, name).into_any_element()
+        self.draw_list(
+            id,
+            name,
+            (count, None, self.active(count).is_none()),
+            rows,
+            handler,
+        )
     }
 
-    fn list_box(
+    fn draw_list<R: IntoElement + 'static>(
         &self,
-        id: &ElementId,
-        name: &SharedString,
-        ring: bool,
+        id: impl Into<ElementId>,
+        name: impl Into<SharedString>,
+        (count, page, show_ring): (usize, Option<(Pixels, usize)>, bool),
+        rows: impl Fn(Range<usize>, &mut Window, &mut App) -> Vec<R> + 'static,
         handler: impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static,
-    ) -> gpui::Stateful<Div> {
-        let c = colors();
-        div()
-            .id(ElementId::NamedChild(
-                std::sync::Arc::new(id.clone()),
-                "keys".into(),
-            ))
-            .focusable()
-            .tab_stop(true)
-            .when_some(self.focus.as_ref(), |list, focus| list.track_focus(focus))
+    ) -> AnyElement {
+        let id = id.into();
+        let name = name.into();
+        let keys = ElementId::NamedChild(std::sync::Arc::new(id.clone()), "keys".into());
+        let list = div()
+            .id(keys.clone())
             .role(gpui::Role::ListBox)
             .aria_label(name.clone())
             .rounded(RADIUS_CONTROL)
             .border(FOCUS_WIDTH)
             .border_color(gpui::transparent_black())
-            .when(ring, |list| {
-                list.focus_visible(|style| style.border_color(c.focus))
-            })
             .capture_key_down(handler)
+            .child(uniform_column(id, &self.scroll, count, rows));
+        let list = match page {
+            Some((height, rows)) => list.h(height * count.min(rows) as f32 + FOCUS_WIDTH * 2.0),
+            None => list.size_full(),
+        };
+        let ring = if show_ring {
+            super::focus::Ring::Edge
+        } else {
+            super::focus::Ring::None
+        };
+        let list = super::target(list, name);
+        super::focus::stop(list, keys, self.focus.clone(), ring).into_any_element()
     }
 
     /// Whether the list holds the keyboard now.
@@ -920,11 +912,10 @@ impl<V: 'static> Keys<V> {
         let handler = self.handler(false, cx);
         let list = (self.owner)(view);
         let ring = list.active(self.count).is_none();
-        list.draw_with(
+        list.draw_list(
             id,
             name,
-            row_height,
-            (self.count, self.page, ring),
+            (self.count, Some((row_height, self.page)), ring),
             rows,
             handler,
         )

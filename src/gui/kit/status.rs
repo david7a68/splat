@@ -2,7 +2,7 @@
 //! alone. `status` shows it; `status_link` is one that opens where the DM can act on it.
 use super::{OnClick, button::element_name, target, tooltip::tip};
 use crate::gui::kit::flex_row;
-use crate::gui::theme::{FOCUS_WIDTH, MIN_TARGET, RADIUS_CONTROL, Type, TypeExt, XS, colors};
+use crate::gui::theme::{MIN_TARGET, RADIUS_CONTROL, Type, TypeExt, XS, colors};
 use gpui::{
     App, Div, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, RenderOnce,
     SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*,
@@ -112,8 +112,9 @@ impl StatusLink {
 }
 
 impl RenderOnce for StatusLink {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = colors();
+        let keyboard = super::focus::own_handle(&self.id, window, cx).tab_stop(true);
         let mut link = div()
             .id(self.id.clone())
             .flex()
@@ -124,10 +125,7 @@ impl RenderOnce for StatusLink {
             .rounded(RADIUS_CONTROL)
             .cursor_pointer()
             .hover(|s| s.bg(c.hover))
-            .focusable()
-            .tab_stop(true)
             .role(gpui::Role::Link)
-            .focus_visible(|s| s.border(FOCUS_WIDTH).border_color(c.focus))
             .aria_label(
                 self.hint
                     .clone()
@@ -136,6 +134,7 @@ impl RenderOnce for StatusLink {
             // Its word is underlined, as every link's is, so the DM sees that it opens
             // something (`design::status_link`).
             .child(status_line(&self.status, true));
+        link = super::focus::tab_stop(link, &keyboard, super::focus::Ring::Border, window, cx);
         if let Some(hint) = self.hint {
             link = link.tooltip(tip(hint));
         }

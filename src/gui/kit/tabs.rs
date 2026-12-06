@@ -8,7 +8,7 @@
 //! inside the chosen page keeps its own Left and Right: the keys belong to the row of segments.
 use super::{button::element_name, target};
 use crate::gui::theme::{
-    Density, FOCUS_WIDTH, RADIUS_CONTROL, S, Type, TypeExt, UNDERLINE_WIDTH, colors,
+    Density, RADIUS_CONTROL, S, Type, TypeExt, UNDERLINE_WIDTH, colors,
 };
 use gpui::{
     App, ElementId, FocusHandle, InteractiveElement, IntoElement, ParentElement, RenderOnce,
@@ -175,7 +175,7 @@ impl RenderOnce for Segmented {
                     .h(px(0.0))
                     .overflow_hidden()
                     .child(words.clone());
-                let mut segment = div()
+                let segment = div()
                     .id(id.clone())
                     .relative()
                     .flex()
@@ -189,9 +189,7 @@ impl RenderOnce for Segmented {
                     .when(!chosen, |segment| {
                         segment.cursor_pointer().hover(|s| s.bg(c.hover))
                     })
-                    .track_focus(&focus[index])
                     .role(gpui::Role::Tab)
-                    .focus_visible(|s| s.border(FOCUS_WIDTH).border_color(c.focus))
                     .aria_label(words.clone())
                     .aria_selected(chosen)
                     .child(
@@ -213,6 +211,13 @@ impl RenderOnce for Segmented {
                                 .bg(c.accent),
                         )
                     });
+                let mut segment = super::focus::tab_stop(
+                    segment,
+                    &focus[index],
+                    super::focus::Ring::Border,
+                    window,
+                    cx,
+                );
                 if let Some(on_select) = self.on_select.clone().filter(|_| !chosen) {
                     segment = segment.on_click(move |_, window, cx| on_select(index, window, cx));
                 }

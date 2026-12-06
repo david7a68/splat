@@ -4,7 +4,7 @@
 use super::{OnClick, button::element_name, target, tooltip::tip};
 use crate::gui::icons::phosphor;
 use crate::gui::theme::{
-    FOCUS_WIDTH, HAIRLINE_WIDTH, MIN_TARGET, RADIUS_CONTROL, S, Type, TypeExt, XS, colors,
+    HAIRLINE_WIDTH, MIN_TARGET, RADIUS_CONTROL, S, Type, TypeExt, XS, colors,
 };
 use gpui::{
     App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
@@ -60,7 +60,7 @@ impl Checkbox {
 }
 
 impl RenderOnce for Checkbox {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = colors();
         let size = px(16.0);
         let enabled = self.blocked.is_none();
@@ -83,13 +83,13 @@ impl RenderOnce for Checkbox {
                 mark.child(SharedString::new_static(phosphor::MINUS))
             });
         line(
+            (window, cx),
             self.id,
             self.label,
             self.name,
-            mark,
+            (mark, gpui::accesskit::Toggled::from(self.checked)),
             self.blocked,
             enabled.then_some(self.on_click).flatten(),
-            gpui::accesskit::Toggled::from(self.checked),
         )
     }
 }
@@ -124,7 +124,7 @@ impl Switch {
 }
 
 impl RenderOnce for Switch {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = colors();
         let enabled = self.blocked.is_none();
         let track = div()
@@ -147,29 +147,30 @@ impl RenderOnce for Switch {
                 c.text
             }));
         line(
+            (window, cx),
             self.id,
             self.label,
             None,
-            track,
+            (track, gpui::accesskit::Toggled::from(self.on)),
             self.blocked,
             enabled.then_some(self.on_click).flatten(),
-            gpui::accesskit::Toggled::from(self.on),
         )
     }
 }
 
 fn line(
+    (window, cx): (&mut Window, &mut App),
     id: ElementId,
     label: SharedString,
     name: Option<SharedString>,
-    mark: gpui::Div,
+    (mark, toggled): (gpui::Div, gpui::accesskit::Toggled),
     blocked: Option<SharedString>,
     on_click: Option<OnClick>,
-    toggled: gpui::accesskit::Toggled,
 ) -> impl IntoElement {
     let c = colors();
     let enabled = blocked.is_none();
-    let mut line = div()
+    let keyboard = super::focus::own_handle(&id, window, cx).tab_stop(enabled);
+    let line = div()
         .id(id.clone())
         .flex()
         .flex_row()
@@ -178,14 +179,12 @@ fn line(
         .min_h(MIN_TARGET)
         .pr(XS)
         .rounded(RADIUS_CONTROL)
-        .focusable()
-        .tab_stop(enabled)
         .role(gpui::Role::CheckBox)
-        .focus_visible(|s| s.border(FOCUS_WIDTH).border_color(c.focus))
         .aria_label(name.clone().unwrap_or_else(|| label.clone()))
         .aria_toggled(toggled)
         .child(mark)
         .child(div().ty(Type::Body).text_color(c.text).child(label.clone()));
+    let mut line = super::focus::tab_stop(line, &keyboard, super::focus::Ring::Border, window, cx);
     if let Some(reason) = blocked {
         line = line
             .opacity(super::button::DISABLED_OPACITY)
