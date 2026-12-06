@@ -95,9 +95,7 @@ pub struct PickerView {
     pub key: &'static str,
     /// The search field's name and placeholder (`Find a location`).
     pub label: &'static str,
-    pub search: String,
-    pub new_location: String,
-    /// The field asks for the keyboard once.
+    /// The search is to open, once, as the picker opens.
     pub focus: bool,
 }
 
@@ -111,8 +109,47 @@ pub enum PickAct {
     /// `Clear value`.
     Clear,
     Cancel,
-    /// `Create location here`.
-    CreateLocation,
+    /// `Create location “words”` (Place): a new location note, which becomes the place.
+    CreateLocation(String),
+    /// `Create faction “words”` (Part of): a new note of type `faction`, which joins the groups.
+    CreateFaction(String),
+}
+
+/// What a picker press hands the writer: a value, or a note to make that then becomes the value
+/// (Place) or joins the list (Part of).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Chosen {
+    Value(FieldValue),
+    New(NewNote),
+}
+
+/// A value field's new value, in the field's shape: one note (Stat block, Place), the list of
+/// notes (Part of), or no note. Clear makes the shape of its field (`cleared`), so Part of's is
+/// an empty list, which the merge with the file's list reads as every shown group removed.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum FieldValue {
+    Note(Value),
+    Notes(Vec<Value>),
+    NoNote,
+}
+
+impl FieldValue {
+    /// No value, in the shape of field `key`: Part of's is an empty list.
+    pub(crate) fn cleared(key: &str) -> Self {
+        if key == "part_of" {
+            Self::Notes(Vec::new())
+        } else {
+            Self::NoNote
+        }
+    }
+
+    pub(crate) fn into_value(self) -> Value {
+        match self {
+            Self::Note(value) => value,
+            Self::Notes(values) => Value::Sequence(values),
+            Self::NoNote => Value::Null,
+        }
+    }
 }
 
 /// An open `Add to Log` field.
@@ -755,11 +792,7 @@ impl Reader {
             self.status_editing = true;
             self.status_select = true;
         } else {
-            self.picker = Some(Picker {
-                key,
-                focus: true,
-                ..Default::default()
-            });
+            self.picker = Some(Picker { key, focus: true });
         }
     }
 
@@ -801,8 +834,6 @@ impl Reader {
                 "part_of" => "Find a group",
                 _ => "Find a stat block",
             },
-            search: picker.search.clone(),
-            new_location: picker.new_location.clone(),
             focus: picker.focus,
         })
     }
@@ -814,18 +845,6 @@ impl Reader {
         }
     }
 
-    pub fn set_picker_search(&mut self, words: &str) {
-        if let Some(picker) = &mut self.picker {
-            words.clone_into(&mut picker.search);
-        }
-    }
-
-    pub fn set_new_location(&mut self, words: &str) {
-        if let Some(picker) = &mut self.picker {
-            words.clone_into(&mut picker.new_location);
-        }
-    }
-
     /// The groups the picker starts from: the draft's, or the note's.
     fn picker_groups(item: &Item, draft_groups: Option<&[Value]>) -> Vec<Value> {
         draft_groups.map_or_else(
@@ -834,113 +853,87 @@ impl Reader {
         )
     }
 
-    /// The picker's matches (at most five), by place and the name they show, and Part of's
-    /// `Remove <group>` names.
-    pub fn picker_matches(
+    /// The notes the open picker leaves out: the note itself, and for Part of the groups it is
+    /// already part of (a few).
+    pub fn picker_leave_out(
         &self,
         item: &Item,
         index: &ContentIndex,
         draft_groups: Option<&[Value]>,
-    ) -> (Vec<(usize, String)>, Vec<String>) {
-        let Some(picker) = &self.picker else {
-            return (Vec::new(), Vec::new());
-        };
-        let key = picker.key;
-        let groups = Self::picker_groups(item, draft_groups);
-        let joined: Vec<usize> = groups
-            .iter()
-            .filter_map(|value| index.world_value_target(value))
-            .collect();
-        let matches = if key == "creature" {
-            index.creatures_matching(&picker.search, 5)
-        } else {
-            let wanted = picker.search.to_lowercase();
-            let mut found: Vec<(bool, usize)> = index
-                .items
-                .iter()
-                .enumerate()
-                .filter(|(at, i)| {
-                    i.is_private()
-                        && i.entry.kind == "world"
-                        && i.entry.id != item.entry.id
-                        && !(key == "part_of" && joined.contains(at))
-                        && i.entry.name.to_lowercase().contains(&wanted)
-                })
-                .map(|(at, i)| {
-                    (
-                        key == "in" && world_type(&i.entry) != crate::world::WorldType::LOCATION,
-                        at,
-                    )
-                })
-                .collect();
-            found.sort_by_key(|&(later, _)| later);
-            found.into_iter().map(|(_, at)| at).take(5).collect()
-        };
-        let removes = if key == "part_of" {
-            groups
-                .iter()
-                .map(|group| format!("Remove {}", link_name(group, "group")))
-                .collect()
-        } else {
-            Vec::new()
-        };
-        (
-            matches
-                .into_iter()
-                .map(|at| (at, index.shown_name(at)))
-                .collect(),
-            removes,
-        )
+    ) -> Vec<Uuid> {
+        let mut out = vec![item.entry.id];
+        if self
+            .picker
+            .as_ref()
+            .is_some_and(|picker| picker.key == "part_of")
+        {
+            out.extend(
+                Self::picker_groups(item, draft_groups)
+                    .iter()
+                    .filter_map(|value| index.world_value_target(value))
+                    .map(|at| index.items[at].entry.id),
+            );
+        }
+        out
     }
 
-    /// The value a picker press chooses (`Value::Null` clears it), or none; the picker closes
-    /// on a choice or Cancel.
-    pub fn pick_value(
+    /// Part of's `Remove <group>` names, one for each group, while its picker is open.
+    pub fn picker_removes(&self, item: &Item, draft_groups: Option<&[Value]>) -> Vec<String> {
+        if self
+            .picker
+            .as_ref()
+            .is_none_or(|picker| picker.key != "part_of")
+        {
+            return Vec::new();
+        }
+        Self::picker_groups(item, draft_groups)
+            .iter()
+            .map(|group| format!("Remove {}", link_name(group, "group")))
+            .collect()
+    }
+
+    /// What a picker press chooses, or none; the picker closes on a choice or Cancel. A create
+    /// row makes nothing here: the act that sets the field makes the note (`Chosen::New`).
+    pub(crate) fn pick_value(
         &mut self,
         act: PickAct,
         item: &Item,
         index: &ContentIndex,
-        campaign: &Campaign,
         draft_groups: Option<&[Value]>,
-    ) -> Option<Value> {
+    ) -> Option<Chosen> {
         let picker = self.picker.as_ref()?;
         let key = picker.key;
         let groups = Self::picker_groups(item, draft_groups);
+        let new = |name: &str, kind: WorldType| {
+            let name = name.trim();
+            (!name.is_empty()).then(|| {
+                Chosen::New(NewNote {
+                    name: name.to_owned(),
+                    kind,
+                })
+            })
+        };
         let chosen = match act {
-            PickAct::Match(at) => {
-                if key == "part_of" {
-                    let mut groups = groups;
-                    groups.push(index.link_to(at).into());
-                    Some(Value::Sequence(groups))
-                } else {
-                    serde_yaml_ng::to_value(EntryRef::id(index.items[at].entry.id)).ok()
-                }
-            }
+            PickAct::Match(at) => Some(Chosen::Value(if key == "part_of" {
+                let mut groups = groups;
+                groups.push(index.link_to(at).into());
+                FieldValue::Notes(groups)
+            } else {
+                FieldValue::Note(stored_link(&index.items[at].entry))
+            })),
             PickAct::Remove(at) if at < groups.len() => {
                 let mut groups = groups;
                 groups.remove(at);
-                Some(Value::Sequence(groups))
+                Some(Chosen::Value(FieldValue::Notes(groups)))
             }
             PickAct::Remove(_) => None,
-            PickAct::Clear => Some(Value::Null),
+            PickAct::Clear => Some(Chosen::Value(FieldValue::cleared(key))),
             PickAct::Cancel => None,
-            PickAct::CreateLocation => {
-                let name = picker.new_location.trim().to_owned();
-                if name.is_empty() {
-                    return None;
-                }
-                match create_entry(campaign, &name, &crate::world::WorldType::LOCATION) {
-                    Ok(id) => {
-                        let mut target = EntryRef::id(id);
-                        target.link = Some(name);
-                        serde_yaml_ng::to_value(target).ok()
-                    }
-                    Err(error) => {
-                        self.error = Some(error);
-                        None
-                    }
-                }
+            PickAct::CreateLocation(ref name) if key == "in" => new(name, WorldType::LOCATION),
+            PickAct::CreateFaction(ref name) if key == "part_of" => {
+                new(name, WorldType::from_words("faction"))
             }
+            PickAct::CreateLocation(_) | PickAct::CreateFaction(_) => None,
         };
         if chosen.is_some() || act == PickAct::Cancel {
             self.picker = None;
@@ -949,7 +942,8 @@ impl Reader {
     }
 
     /// A picker press in the read view: the value it chooses is written at once, with its Log
-    /// line and one Undo.
+    /// line and one Undo. A create row makes its note, then sets the field to it by the same
+    /// write; the one Undo takes back both, and a write that fails names the note it made.
     pub fn pick_and_change(
         &mut self,
         act: PickAct,
@@ -958,8 +952,26 @@ impl Reader {
         campaign: &Campaign,
     ) -> Option<Nav> {
         let key = self.picker.as_ref()?.key;
-        let value = self.pick_value(act, item, index, campaign, None)?;
-        let go = self.change(campaign, item, index, key, value)?;
+        let go = match self.pick_value(act, item, index, None)? {
+            Chosen::Value(value) => self.change(campaign, item, index, key, value.into_value()),
+            Chosen::New(note) => {
+                let (value, made) = match note.make(campaign, index) {
+                    Ok(made) => made,
+                    Err(error) => {
+                        self.error = Some(error);
+                        return None;
+                    }
+                };
+                let value = if key == "part_of" {
+                    let mut groups = Self::picker_groups(item, None);
+                    groups.push(value);
+                    Value::Sequence(groups)
+                } else {
+                    value
+                };
+                self.change_making(campaign, item, index, key, value, Some(made))
+            }
+        }?;
         self.settle(go)
     }
 
@@ -1183,7 +1195,7 @@ impl Reader {
                         campaign,
                         &item.entry,
                         "creature",
-                        stored_link(stat_block).into(),
+                        stored_link(stat_block),
                     ) {
                         Ok(mut change) => {
                             change.word = change_words("Stat block", None, Some(&stat_block.name));

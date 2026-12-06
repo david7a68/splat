@@ -6,7 +6,7 @@ rust-version = "1.95"
 publish = false
 
 [features]
-test-support = ["splat-session-records/test-support", "splat-content-ui/test-support"]
+test-support = ["splat-session-records/test-support", "splat-content-ui/test-support", "splat-content/test-support"]
 
 [dependencies]
 splat-campaign = { path = "../../crates/campaign" }
@@ -31,6 +31,7 @@ libc = "0.2"
 pulldown-cmark = "0.13"
 
 [dev-dependencies]
+splat-content = { path = "../../crates/content", features = ["test-support"] }
 splat-session-records = { path = "../session_records", features = ["test-support"] }
 splat-content-ui = { path = "../content_ui", features = ["test-support"] }
 splat-encounters-ui = { path = "../encounters_ui", features = ["test-support"] }
