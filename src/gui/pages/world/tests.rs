@@ -236,8 +236,8 @@ fn a_saved_note_costs_the_page_the_same_at_any_size() {
 }
 
 /// The notes list is a key list (`kit::key_list`): the arrows walk its rows, and Tab leaves it.
-/// Its column makes only the rows in view, but it does not carry Tab on to them
-/// (`virtual_list::measured_rows`), so Tab and Shift+Tab through its one stop and its fold
+/// Its column makes only the rows in view, and Tab does not move it on to the rows out of
+/// view (`Keys::measured`), so Tab and Shift+Tab through its one stop and its fold
 /// heading leave the list where it is. A control with the keyboard is whole in the window; the
 /// list's own stop draws its active row, not a ring, so it shows as no control.
 fn tab_leaves_the_long_list(shell: &mut Shell) {

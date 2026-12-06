@@ -1089,9 +1089,6 @@ pub(crate) const STAGED: &[Staged] = &[
             ("src/gui/kit/markdown_source.rs", 4),
             ("src/gui/pages/sessions/form.rs", 1),
             ("src/gui/pages/world/mod.rs", 1),
-            // Tab and Shift+Tab in a measured column's own context: the window's next and last
-            // control, carried on to the rows out of view (`virtual_list::carry`). No new key.
-            ("src/gui/kit/virtual_list.rs", 2),
         ],
     ),
     // Ctrl+S has one owner, the app table's `Save` row, which binds the root's `Save`. A second

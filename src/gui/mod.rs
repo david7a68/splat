@@ -163,7 +163,6 @@ pub fn init(cx: &mut App) {
     keys::bind(cx);
     cx.bind_keys(kit::markdown_source::bindings());
     cx.bind_keys(kit::find::bindings(cx));
-    cx.bind_keys(kit::virtual_list::bindings());
     // Every close of a window passes here, whatever closed it (the title bar, Ctrl+Q, a close
     // after an Apply): what the kit kept for it goes.
     cx.on_window_closed(|cx, window| kit::window_closed(window, cx))
