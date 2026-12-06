@@ -81,14 +81,20 @@ impl NoteFile for WorldFile {
     /// (`splat_name`), never a name from the index or an older read: a rename made elsewhere
     /// splits by its own name.
     fn split<'a>(&self, text: &'a str) -> Option<(&'a str, &'a str)> {
-        let name = splat::content::Entry::parse("note.md", text)
-            .map_or_else(|_| self.name.clone(), |entry| entry.name.clone());
-        super::edit::split_text(text, &name)
+        split_world(text, &self.name)
     }
 
     fn note_id(&self, _: &Path, text: &str) -> Option<Uuid> {
         splat::content::file_id(text).whole()
     }
+}
+
+/// A world file's head and the words its text editor shows. The title line is the one that
+/// names the note in these bytes' front matter (`splat_name`), else `name`.
+pub(super) fn split_world<'a>(text: &'a str, name: &str) -> Option<(&'a str, &'a str)> {
+    let name = splat::content::Entry::parse("note.md", text)
+        .map_or_else(|_| name.to_owned(), |entry| entry.name.clone());
+    super::edit::split_text(text, &name)
 }
 
 /// Which reader an editor of the text is in. Each keeps its own text history: a write from the

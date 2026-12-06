@@ -624,22 +624,19 @@ fn card(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
         .gap(XS)
         .child(kit::rule())
         .child(kit::group_heading("Generated NPC", 0, false))
-        .child(kit::field(
-            "Name",
+        .children(crate::gui::kit::npc_card::npc_parts(
+            ("lookup-npc-name".into(), "lookup-npc-reroll".into()),
+            npc,
+            kit::on_edit(cx, |root, words: &str| {
+                root.app.lookup.set_generated_name(words);
+            }),
             None,
-            None,
-            TextField::new("lookup-npc-name", npc.name.clone())
-                .name("NPC name")
-                .on_change(crate::gui::kit::on_edit(cx, |root, words: &str| {
-                    root.app.lookup.set_generated_name(words);
-                })),
+            |part| {
+                Box::new(kit::clicked(cx, move |root| {
+                    root.app.lookup.reroll_generated(part);
+                }))
+            },
         ));
-    for (label, words) in splat_content_ui::npc_generator::ATTRIBUTES
-        .iter()
-        .zip(&npc.attributes)
-    {
-        column = column.child(kit::body_text(format!("{label}: {words}")));
-    }
     if sources.is_empty() && problems.is_empty() {
         column = column.child(
             kit::wrapping_row()
@@ -705,23 +702,40 @@ fn card(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     // One line that wraps: `Discard` on a line of its own keeps its words at the text edge
     // (`kit::button::line`).
     column
-        .child(kit::button::line([
-            save.density(Density::Read)
-                .on_click(kit::clicked(cx, |root| {
-                    root.app.lookup.save_generated();
-                })),
-            Button::secondary("lookup-reroll", "Reroll")
-                .icon(icons::DICE)
-                .density(Density::Read)
-                .on_click(kit::clicked(cx, |root| {
-                    root.app.lookup.generate();
-                })),
-            Button::quiet("lookup-discard-npc", "Discard")
-                .density(Density::Read)
-                .on_click(kit::clicked(cx, |root| {
-                    root.app.lookup.discard_generated();
-                })),
-        ]))
+        .child(kit::button::line(
+            [
+                Some(
+                    save.density(Density::Read)
+                        .on_click(kit::clicked(cx, |root| {
+                            root.app.lookup.save_generated();
+                        })),
+                ),
+                Some(
+                    Button::secondary("lookup-reroll", "Reroll all")
+                        .icon(icons::DICE)
+                        .density(Density::Read)
+                        .on_click(kit::clicked(cx, |root| {
+                            root.app.lookup.generate();
+                        })),
+                ),
+                lookup.can_undo_reroll().then(|| {
+                    crate::gui::kit::npc_card::undo_reroll_button("lookup-undo-reroll").on_click(
+                        kit::clicked(cx, |root| {
+                            root.app.lookup.undo_reroll_generated();
+                        }),
+                    )
+                }),
+                Some(
+                    Button::quiet("lookup-discard-npc", "Discard")
+                        .density(Density::Read)
+                        .on_click(kit::clicked(cx, |root| {
+                            root.app.lookup.discard_generated();
+                        })),
+                ),
+            ]
+            .into_iter()
+            .flatten(),
+        ))
         .into_any_element()
 }
 

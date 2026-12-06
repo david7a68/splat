@@ -268,24 +268,15 @@ fn card_view(
         .gap(theme::XS)
         .max_w(theme::READER_MEASURE)
         .child(kit::group_heading("Generated NPC", 0, true))
-        .child(kit::field(
-            "Name",
+        .children(kit::npc_card::npc_parts(
+            ("world-npc-name".into(), "world-npc-reroll".into()),
+            &card.npc,
+            on_words(cx, |root, words| {
+                root.app.world_page.set_generated_name(words)
+            }),
             None,
-            None,
-            div().max_w(theme::FORM_WIDTH).child(
-                kit::TextField::new("world-npc-name", card.npc.name.clone())
-                    .name("NPC name")
-                    .on_change(on_words(cx, |root, words| {
-                        root.app.world_page.set_generated_name(words)
-                    })),
-            ),
+            |part| act_on(cx, CardAct::Reroll(part)),
         ));
-    for (label, words) in splat_content_ui::npc_generator::ATTRIBUTES
-        .iter()
-        .zip(&card.npc.attributes)
-    {
-        column = column.child(kit::body_text(format!("{label}: {words}")));
-    }
     if card.sources.is_empty() && card.problems.is_empty() {
         column = column
             .child(kit::help(crate::lookup::OWN_NAMES_HELP))
@@ -343,17 +334,31 @@ fn card_view(
         .child(kit::secondary_text(format!("Will save {}", card.save_path)))
         // One line that wraps: `Discard` on a line of its own keeps its words at the text edge
         // (`kit::button::line`).
-        .child(kit::button::line([
-            save.density(theme::Density::Read)
-                .on_click(act_on(cx, CardAct::Save)),
-            kit::Button::secondary("world-card-again", "Reroll")
-                .icon(icons::DICE)
-                .density(theme::Density::Read)
-                .on_click(act_on(cx, CardAct::Again)),
-            kit::Button::quiet("world-card-discard", "Discard")
-                .density(theme::Density::Read)
-                .on_click(act_on(cx, CardAct::Discard)),
-        ]))
+        .child(kit::button::line(
+            [
+                Some(
+                    save.density(theme::Density::Read)
+                        .on_click(act_on(cx, CardAct::Save)),
+                ),
+                Some(
+                    kit::Button::secondary("world-card-again", "Reroll all")
+                        .icon(icons::DICE)
+                        .density(theme::Density::Read)
+                        .on_click(act_on(cx, CardAct::Again)),
+                ),
+                card.can_undo_reroll.then(|| {
+                    kit::npc_card::undo_reroll_button("world-card-undo-reroll")
+                        .on_click(act_on(cx, CardAct::UndoReroll))
+                }),
+                Some(
+                    kit::Button::quiet("world-card-discard", "Discard")
+                        .density(theme::Density::Read)
+                        .on_click(act_on(cx, CardAct::Discard)),
+                ),
+            ]
+            .into_iter()
+            .flatten(),
+        ))
         .into_any_element()
 }
 

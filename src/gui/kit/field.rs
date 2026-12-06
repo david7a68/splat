@@ -513,6 +513,8 @@ pub(super) struct Links {
     pub(super) from: Option<uuid::Uuid>,
     /// The caller's own way to open a note link; else the Reader's (Lookup opens it).
     pub(super) on_note: Option<OnChange>,
+    /// The caller's acts under a roll table, in a note's drawn words (`Markdown::on_table`).
+    pub(super) on_table: Option<super::markdown::OnTable>,
 }
 
 /// A link that Ctrl+press found under the pointer in a Markdown source field, followed if the
@@ -698,7 +700,11 @@ impl TextEditor {
     /// the note being edited.
     pub fn follow_links(mut self, from: Option<uuid::Uuid>) -> Self {
         let on_note = self.links.take().and_then(|links| links.on_note);
-        self.links = Some(Links { from, on_note });
+        self.links = Some(Links {
+            from,
+            on_note,
+            on_table: None,
+        });
         self
     }
 
@@ -709,6 +715,7 @@ impl TextEditor {
         self.links = Some(Links {
             from,
             on_note: Some(Rc::new(handler)),
+            on_table: None,
         });
         self
     }

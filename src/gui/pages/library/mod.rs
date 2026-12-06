@@ -14,7 +14,7 @@ mod list;
 mod reader;
 #[cfg(test)]
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use crate::Page;
 use crate::gui::{SplatRoot, kit, theme};

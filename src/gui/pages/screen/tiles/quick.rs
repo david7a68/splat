@@ -251,7 +251,7 @@ pub(super) fn view(
         .app
         .trackers
         .asking(&from)
-        .map(|asking| (asking.action.clone(), asking.typed.to_owned()));
+        .and_then(|asking| Some((asking.asked.amount()?.clone(), asking.typed.to_owned())));
     let mut buttons: Vec<AnyElement> = Vec::with_capacity(chosen.slots.len());
     // The chosen actions that name no one action: wrong references, under the title line's
     // warning mark (`View::warning`) and in their place, unpressable.

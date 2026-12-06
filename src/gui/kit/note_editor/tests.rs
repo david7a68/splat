@@ -211,6 +211,14 @@ impl super::LinkSource for TestLinks {
     fn roll_npc(&self) -> Result<splat_content_ui::npc_generator::Generated, String> {
         Err("No tables in a test.".to_owned())
     }
+
+    fn reroll_npc_part(
+        &self,
+        _: &mut splat_content_ui::npc_generator::Generated,
+        _: splat_content_ui::npc_generator::Part,
+    ) -> Result<(), String> {
+        Err("No tables in a test.".to_owned())
+    }
 }
 
 /// The managed blocks of the checks: a Splat data call-out and a Splat comment.

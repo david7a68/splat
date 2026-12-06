@@ -18,7 +18,10 @@ use crate::gui::theme::{
     Density, HAIRLINE_WIDTH, L, M, PANEL_MIN_WIDTH, S, SCROLL_BAR_WIDTH, Type, TypeExt, XS, colors,
 };
 use crate::gui::{SplatRoot, icons, kit};
-use crate::trackers::view::{Act, AskedIn, Asker, DueRow, LineWords, RULES_ROUTE};
+use crate::trackers::view::{
+    Act, Asked, AskedIn, Asker, DueRow, HouseRuleStep, LineWords, MAKE_HOUSE_RULE, RULES_ROUTE,
+    TrackerLine, house_rule_step,
+};
 use crate::trackers::{TrackerFault, Trackers};
 use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
@@ -30,6 +33,14 @@ use std::rc::Rc;
 
 /// The placeholder of an amount field (`amount_in_place`).
 pub(crate) const AMOUNT: &str = "Amount";
+
+/// The placeholder of a line's value field, and the start of its value button's name.
+pub(crate) const SET_VALUE: &str = "Set value";
+
+/// What a value button takes around its number: a quiet button's padding and its frame.
+fn value_chrome() -> Pixels {
+    S * 2.0 + HAIRLINE_WIDTH * 2.0
+}
 
 /// An action's amount field in its button's place, in every view that offers it (Trackers, a DM
 /// screen tile): the action's name, then the field, at a button's height. The name stays while
@@ -222,7 +233,10 @@ fn lay(state: &mut State, trackers: &Trackers, room: Pixels, window: &Window) {
                 values.value(rules, &tracker.key, instance),
                 def.goal,
             );
-            value = value.max(measure::width(window, Type::Numeral, &slot));
+            // The value is a quiet button's words (`Set value`), in the body type.
+            value = value
+                .max(measure::width(window, Type::Numeral, &slot))
+                .max(measure::width(window, Type::Body, &slot));
         }
         words.push((tracker, def, indent));
     }
@@ -255,7 +269,7 @@ fn lay(state: &mut State, trackers: &Trackers, room: Pixels, window: &Window) {
         due,
         trackers: trackers_laid,
         name,
-        value,
+        value: value + value_chrome(),
     });
 }
 
@@ -343,21 +357,27 @@ pub(crate) fn render_body(
     let footer = footer(root, window, cx);
     let trackers = &root.app.trackers;
     let body = if !trackers.in_play() {
+        // The one next step, as Rules and runs says it (`house_rule_step`).
+        let step = house_rule_step(root.app.encounters.house_rule_notes());
+        let (title, words) = step.words();
+        let button = match step {
+            HouseRuleStep::MakeNote => {
+                kit::Button::secondary("trackers-make-rule", MAKE_HOUSE_RULE)
+                    .blocked(root.app.encounters.make_house_rule_blocked())
+                    .on_click(cx.listener(|root, _, _, cx| {
+                        root.app.trackers.wants_house_rule_note = true;
+                        cx.notify();
+                    }))
+            }
+            HouseRuleStep::TurnOn => kit::Button::secondary("trackers-rules", RULES_ROUTE)
+                .on_click(cx.listener(|root, _, _, cx| {
+                    root.app.trackers.wants_rules = true;
+                    cx.notify();
+                })),
+        };
         div()
             .pt(S)
-            .child(kit::empty_state(
-                icons::BELL,
-                "No house rules in play",
-                "Turn one on to see its trackers here.",
-                Some(
-                    kit::Button::secondary("trackers-rules", RULES_ROUTE).on_click(kit::clicked(
-                        cx,
-                        |root| {
-                            root.app.trackers.wants_rules = true;
-                        },
-                    )),
-                ),
-            ))
+            .child(kit::empty_state(icons::BELL, title, words, Some(button)))
             .into_any_element()
     } else {
         if root.app.lookup.take_trackers_from_top() {
@@ -491,7 +511,7 @@ fn body(
     // Only a field opened on Trackers is drawn here; one open in a tile stays the tile's.
     let asking = trackers
         .asking(&AskedIn::Trackers)
-        .map(|asking| (asking.action.clone(), asking.typed.to_owned()));
+        .map(|asking| (asking.asked.clone(), asking.typed.to_owned()));
     // Each action's press carries the owner the lines were drawn for (`trackers::view::Asker`).
     let asker = trackers.asker(AskedIn::Trackers);
     let pinned: Vec<&TrackerView> = laid.trackers.iter().filter(|t| t.pin).collect();
@@ -708,7 +728,7 @@ fn due_row(trackers: &Trackers, row: &DueRow, cx: &mut Context<SplatRoot>) -> im
 fn tracker_lines(
     laid: &Laid,
     tracker: &TrackerView,
-    asking: &Option<(crate::trackers::ActionRef, String)>,
+    asking: &Option<(Asked, String)>,
     focus: bool,
     held: (&Rc<Hold>, &ScrollHandle, &Asker),
     window: &Window,
@@ -743,21 +763,77 @@ fn tracker_lines(
             .when(*fitted != words.name, |name| {
                 name.tooltip(kit::tooltip::tip(words.name.clone().into()))
             });
-        let value = div()
-            .w(laid.value)
-            .flex_none()
-            .ty(Type::Numeral)
-            .text_color(c.text)
-            .whitespace_nowrap()
-            .flex()
-            .justify_end()
-            .child(words.value.clone());
+        // The value is a button: a press opens its field in its place, with the value in it.
+        // A line that `per` names twice draws the field once, on its first line.
+        let this_line = TrackerLine {
+            tracker: tracker.key.clone(),
+            line: words.instance.clone(),
+        };
+        let value_id = ElementId::Name(
+            format!(
+                "trackers-value-{key}-{}-{}",
+                words.instance.as_deref().unwrap_or(""),
+                words.twin
+            )
+            .into(),
+        );
+        let setting = words.twin == 0
+            && asking
+                .as_ref()
+                .is_some_and(|(asked, _)| *asked == Asked::Value(this_line.clone()));
+        let value_name = format!("{SET_VALUE}: {}", words.name);
+        let value: AnyElement = if setting {
+            let typed = asking.as_ref().map_or(String::new(), |(_, t)| t.clone());
+            kit::TextField::new(value_id, typed)
+                .placeholder(SET_VALUE)
+                .name(value_name)
+                .tight()
+                .width(measure::amount_width(window))
+                .focus_selected(focus)
+                .on_change(cx.listener(|root, words: &str, _, cx| {
+                    root.app.trackers.set_typed(&AskedIn::Trackers, words);
+                    cx.notify();
+                }))
+                .on_enter(act(cx, |root| {
+                    root.app.trackers.end_asking(&AskedIn::Trackers, true)
+                }))
+                .on_escape(act(cx, |root| {
+                    root.app.trackers.end_asking(&AskedIn::Trackers, false)
+                }))
+                .on_blur(act(cx, |root| {
+                    root.app.trackers.end_asking(&AskedIn::Trackers, false)
+                }))
+                .into_any_element()
+        } else {
+            let (number, by) = (words.number, asker.clone());
+            div()
+                .w(laid.value)
+                .flex_none()
+                .flex()
+                .justify_end()
+                .child(
+                    kit::Button::quiet(value_id, words.value.clone())
+                        .plain()
+                        .name(value_name)
+                        .hint(SET_VALUE)
+                        .density(Density::Read)
+                        .on_click(cx.listener(move |root, _, _, cx| {
+                            root.app
+                                .trackers
+                                .ask_value(this_line.clone(), number, by.clone());
+                            cx.notify();
+                        })),
+                )
+                .into_any_element()
+        };
         let actions = words.actions.iter().map(|(at, named, action)| {
             let label = tracker.labels.get(*at).cloned().unwrap_or_default();
             let action = action.clone();
             // A line that `per` names twice draws the field once, on its first line.
-            let here =
-                words.twin == 0 && asking.as_ref().is_some_and(|(asked, _)| *asked == action);
+            let here = words.twin == 0
+                && asking
+                    .as_ref()
+                    .is_some_and(|(asked, _)| asked.amount() == Some(&action));
             let id = ElementId::Name(
                 format!(
                     "trackers-action-{key}-{}-{}-{at}",

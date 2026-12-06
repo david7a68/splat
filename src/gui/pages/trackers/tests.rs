@@ -181,16 +181,124 @@ fn no_note_in_play_routes_to_the_rules() {
         "Ctrl+K inside Trackers closes the panel"
     );
     shell.press("ctrl-t");
-    assert!(shell.read_app(|app| app.lookup.on_trackers()));
+    assert!(shell.read(|root| root.app.lookup.on_trackers()));
+    // A campaign with no house rule note: the next step is to make one (#1102), and Rules and
+    // runs says the same (`house_rule_step`).
+    use crate::trackers::view::{MAKE_HOUSE_RULE, RULES_ROUTE};
     assert!(
-        shell.has_target(crate::trackers::view::RULES_ROUTE),
-        "the empty state shows its route"
+        shell.bounds(MAKE_HOUSE_RULE).is_some() && shell.bounds(RULES_ROUTE).is_none(),
+        "with no house rule note, the empty state offers to make one"
     );
     shell.capture("trackers__00-no-house-rules__1200x800");
-    shell.click(crate::trackers::view::RULES_ROUTE);
+    shell.update(|root, _, cx| root.show_page(crate::Page::Campaign, cx));
+    shell.update(|root, _, _| root.app.set_campaign_tab(crate::CampaignTab::RunSettings));
+    shell.settle();
+    let make_in_rules = format!("id:run-make-rule-{}", campaign_id(&mut shell));
+    assert!(
+        shell.bounds(&make_in_rules).is_some(),
+        "Rules and runs offers the same step"
+    );
+    // The press makes the note with its example tracker and puts it in play, and writes
+    // nothing else: the initiative choice and its rule file keep their bytes. Rules and runs
+    // shows the result with its Undo.
+    let root = shell.read(|root| root.app.campaigns.active_campaign().unwrap().path);
+    let initiative = root.join("Rules/Encounter Initiative.md");
+    let read = |path: &std::path::Path| fs::read(path).ok();
+    let (initiative_before, manifest_before) = (read(&initiative), read(&root.join("Campaign.md")));
+    let grouping = |shell: &mut Shell| {
+        shell.read(|root| root.app.encounters.run_form().map(|form| form.grouping))
+    };
+    let grouping_before = grouping(&mut shell);
+    shell.click(MAKE_HOUSE_RULE);
+    shell.settle();
+    shell.settle();
+    assert!(
+        shell.read(|root| root.app.trackers.in_play()),
+        "the new note is in play"
+    );
+    assert_eq!(shell.read(|root| root.app.page), crate::Page::Campaign);
+    assert!(shell.read(|root| root.app.campaign_tab() == crate::CampaignTab::RunSettings));
+    assert_eq!(
+        read(&initiative),
+        initiative_before,
+        "the initiative rule file keeps its bytes"
+    );
+    assert_eq!(
+        grouping(&mut shell),
+        grouping_before,
+        "the initiative choice stays"
+    );
+    assert!(
+        shell
+            .bounds("Made House rules and put it in play.")
+            .is_some()
+            && shell.bounds("Undo add house rule note").is_some(),
+        "Rules and runs shows the result with its Undo"
+    );
+    let note = fs::read_to_string(root.join("House rules.md")).unwrap();
+    assert!(note.contains("implementation: splat:house_rules") && note.contains("Renown"));
+    let entry = splat::content::Entry::parse("House rules.md", &note).unwrap();
+    let checked = splat::content::validate(std::slice::from_ref(&entry));
+    assert!(
+        checked.warnings.is_empty() && checked.errors.is_empty(),
+        "the new note has no warning: {:?} {:?}",
+        checked.warnings,
+        checked.errors
+    );
+    if !shell.read(|root| root.app.lookup.open && root.app.lookup.on_trackers()) {
+        shell.press("ctrl-t");
+    }
+    shell.settle();
+    assert!(
+        shell.bounds("Good deed").is_some(),
+        "Trackers shows the example tracker"
+    );
+    shell.capture("trackers__00b-made-a-house-rule__1200x800");
+    // Its Undo takes back both writes, to the bytes: the note goes, and `Campaign.md` is as it
+    // was.
+    shell.click("Undo add house rule note");
+    shell.settle();
+    assert!(
+        !root.join("House rules.md").exists(),
+        "Undo removes the note"
+    );
+    assert_eq!(
+        read(&root.join("Campaign.md")),
+        manifest_before,
+        "Undo puts back the campaign's bytes"
+    );
+    assert_eq!(read(&initiative), initiative_before);
+    assert!(!shell.read(|root| root.app.trackers.in_play()));
+    // Made again, for the route below.
+    shell.click(&make_in_rules);
+    shell.settle();
+    shell.settle();
+    assert!(shell.read(|root| root.app.trackers.in_play()));
+    // Switched off, the note is there to turn on: the next step is the route.
+    shell.update(|root, _, cx| root.show_page(crate::Page::Campaign, cx));
+    shell.update(|root, _, _| root.app.set_campaign_tab(crate::CampaignTab::RunSettings));
+    shell.settle();
+    shell.click("House rules");
+    shell.click("Save run settings");
+    shell.settle();
+    assert!(!shell.read(|root| root.app.trackers.in_play()));
+    shell.update(|root, _, cx| root.show_page(crate::Page::Sessions, cx));
+    if !shell.read(|root| root.app.lookup.open && root.app.lookup.on_trackers()) {
+        shell.press("ctrl-t");
+    }
+    shell.settle();
+    assert!(
+        shell.bounds(RULES_ROUTE).is_some() && shell.bounds(MAKE_HOUSE_RULE).is_none(),
+        "with a note to turn on, the empty state shows its route"
+    );
+    shell.click(RULES_ROUTE);
     shell.settle();
     assert_eq!(shell.read_app(|app| app.page), crate::Page::Campaign);
     assert!(shell.read_app(|app| app.campaign_tab() == crate::CampaignTab::RunSettings));
+}
+
+fn campaign_id(shell: &mut Shell) -> uuid::Uuid {
+    shell.read(|root| root.app.campaigns.active_campaign().unwrap().id)
 }
 
 /// T19.2: a quick action is one press and its result has `Undo: <label>`; a press that passes a
@@ -301,6 +409,54 @@ fn quick_actions_notices_and_amounts() {
     shell.settle();
     assert_eq!(value(&mut shell, "race_clock", None), race);
     assert_eq!(shell.read_app(|app| app.trackers.due()), 0);
+
+    // The DM types a value (#1103): a press on the value opens its field with the value in it,
+    // selected; Enter sets the number typed, and its Undo puts the old value back. Another
+    // tracker keeps its value.
+    let favor = value(&mut shell, "favor", None);
+    let souls = value(&mut shell, "souls", None);
+    press_in_view(&mut shell, "Set value: Crowd Favor");
+    shell.settle();
+    shell.type_text("7");
+    shell.press("enter");
+    shell.settle();
+    assert_eq!(
+        value(&mut shell, "favor", None),
+        7,
+        "Enter sets the typed value"
+    );
+    assert_eq!(value(&mut shell, "souls", None), souls);
+    assert!(
+        shell.bounds("Undo: Crowd Favor change").is_some(),
+        "the typed value has its Undo"
+    );
+    // B, an act on another tracker: the typed value keeps its own Undo, by its line.
+    press_in_view(&mut shell, "Enter room");
+    shell.settle();
+    assert_eq!(value(&mut shell, "race_clock", None), race + 10);
+    assert!(
+        shell.bounds("Undo: Crowd Favor change").is_some()
+            && shell.bounds("Undo: Enter room").is_some(),
+        "the typed value keeps its Undo beside the newest act's"
+    );
+    shell.capture("trackers__02b-a-typed-value__1200x800");
+    // Undo of A, after B: the old value comes back, and B's change stays.
+    shell.click("Undo: Crowd Favor change");
+    shell.settle();
+    assert_eq!(
+        value(&mut shell, "favor", None),
+        favor,
+        "Undo puts the old value back"
+    );
+    assert_eq!(
+        value(&mut shell, "race_clock", None),
+        race + 10,
+        "the other tracker keeps B's change"
+    );
+    assert!(shell.bounds("Undo: Crowd Favor change").is_none());
+    shell.click("Undo: Enter room");
+    shell.settle();
+    assert_eq!(value(&mut shell, "race_clock", None), race);
 
     // The race reaches 40, the second bell rolls each rival and the wandering table, and two seals
     // are taken: three notices are due.

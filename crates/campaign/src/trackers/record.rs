@@ -101,6 +101,13 @@ pub enum Act<'a> {
     DismissAll {
         drawn: &'a Notice,
     },
+    /// The DM typed the tracker's value on one line: one `set` entry, with the value it
+    /// replaced (`was`), so a replay gives this value and its Undo puts the old one back.
+    Set {
+        key: &'a str,
+        instance: Option<&'a str>,
+        value: i64,
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -133,6 +140,27 @@ impl Act<'_> {
                 action,
                 asked,
             } => press_entries(record, key, instance, action, asked)?,
+            Act::Set {
+                key,
+                instance,
+                value,
+            } => {
+                let def = rules
+                    .def(key)
+                    .ok_or_else(|| Refused::UnknownTracker(key.to_owned()))?;
+                if instance.is_some_and(|name| !def.per.iter().any(|word| word == name)) {
+                    return Err(Refused::Changed(Part::Name));
+                }
+                let change = Change {
+                    tracker: None,
+                    instance: None,
+                    add: None,
+                    set: Some(value),
+                };
+                let entry =
+                    change_entry(record, &mut HashMap::new(), key, instance, &change, None)?;
+                vec![entry]
+            }
             Act::Roll { drawn, table } => {
                 let open = open_as_drawn(state, drawn)?;
                 let mark = mark_of(rules, open).ok_or(Refused::Changed(Part::Mark))?;

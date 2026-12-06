@@ -16,7 +16,7 @@ use std::collections::HashSet;
 /// quick action the newest act was pressed on.
 #[derive(Default)]
 pub(crate) struct ViewState {
-    /// The one amount field open in any view.
+    /// The one number field open in any view: an action's amount or a line's value.
     asking: Option<Asking>,
     focus_asking: bool,
     /// The quick action of the newest act, by the ids of the entries that act made: it reads as
@@ -84,28 +84,54 @@ impl Asker {
     }
 }
 
-/// The amount field open: its action by its reference (`ActionRef`, never its place), the words
-/// typed so far, and its view and owner from its opening ([`Asker`]). Enter presses that
-/// reference, so the write finds the action again (`find_quick`) and refuses one that changed
-/// since, or one for a session no longer played.
+/// The number field open: what it asks for ([`Asked`]), the words typed so far, and its view
+/// and owner from its opening ([`Asker`]). Enter presses that act, so the write finds the action
+/// or the line again and refuses one that changed since, or one for a session no longer played.
 struct Asking {
-    action: super::ActionRef,
+    asked: Asked,
     typed: String,
     asker: Asker,
 }
 
-/// The amount field as its own view draws it (`Trackers::asking`).
+/// What the one number field asks for: an action's amount, by the action's reference
+/// (`ActionRef`, never its place), or a tracker line's new value (`Set value`). One field, so
+/// two can never be open at once.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Asked {
+    Amount(super::ActionRef),
+    Value(TrackerLine),
+}
+
+impl Asked {
+    /// The action whose amount it asks for, if it asks for one.
+    pub fn amount(&self) -> Option<&super::ActionRef> {
+        match self {
+            Self::Amount(action) => Some(action),
+            Self::Value(_) => None,
+        }
+    }
+}
+
+/// One line of a tracker, by its key and the `per` name of the line (none for a tracker
+/// without `per`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrackerLine {
+    pub tracker: String,
+    pub line: Option<String>,
+}
+
+/// The number field as its own view draws it (`Trackers::asking`).
 pub struct AskingView<'a> {
-    pub action: &'a super::ActionRef,
+    pub asked: &'a Asked,
     pub typed: &'a str,
 }
 
 impl ViewState {
     /// The amount field again for `asker`, with the number typed for an act that recorded
     /// nothing.
-    pub(super) fn ask_again(&mut self, action: super::ActionRef, amount: i64, asker: Asker) {
+    pub(super) fn ask_again(&mut self, asked: Asked, amount: i64, asker: Asker) {
         self.asking = Some(Asking {
-            action,
+            asked,
             typed: amount.to_string(),
             asker,
         });
@@ -148,6 +174,44 @@ fn change_keys(notice: &super::Notice, mark: Says<'_>) -> Vec<ChangeKey> {
 /// The empty state's route to the switches of the house rules in play.
 pub const RULES_ROUTE: &str = "Campaign → Rules and runs";
 
+/// The button that makes a house rule note with an example tracker and puts it in play.
+pub const MAKE_HOUSE_RULE: &str = "Make a house rule note";
+
+/// The next step toward a tracker on screen when no house rule note is in play: the one answer
+/// for the Trackers empty state and for Rules and runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HouseRuleStep {
+    /// The campaign has no house rule note: make one.
+    MakeNote,
+    /// The campaign has house rule notes, and none is in play: turn one on.
+    TurnOn,
+}
+
+impl HouseRuleStep {
+    /// The empty state's title and words for this step.
+    pub fn words(self) -> (&'static str, &'static str) {
+        match self {
+            Self::MakeNote => (
+                "No house rule notes yet",
+                "A house rule note holds trackers, such as renown or a countdown. Make one with an example tracker to start.",
+            ),
+            Self::TurnOn => (
+                "No house rules in play",
+                "Turn one on to see its trackers here.",
+            ),
+        }
+    }
+}
+
+/// The next step for a campaign with `notes` house rule notes (`None`: its settings are not
+/// read yet, and the step that needs no list is to turn one on).
+pub fn house_rule_step(notes: Option<usize>) -> HouseRuleStep {
+    match notes {
+        Some(0) => HouseRuleStep::MakeNote,
+        _ => HouseRuleStep::TurnOn,
+    }
+}
+
 /// The Due list's words after the Timeline's own, while the day count is not known.
 pub(crate) const DAY_MARKS_WAIT: Sentence =
     crate::sentence!("No day mark shows until the Timeline is read.");
@@ -162,11 +226,17 @@ pub enum Act {
         action: super::ActionRef,
         amount: Option<i64>,
     },
+    /// The value typed for a line. One that records nothing opens the field there again, with
+    /// the number.
+    SetValue(TrackerLine, i64),
     Roll(super::Notice, String),
     Done(super::Notice, Vec<bool>),
     Dismiss(super::Notice),
     DismissAll(super::Notice),
     Undo(Vec<Entry>),
+    /// A typed value's own Undo, by its line, which the press's ticket named
+    /// (`Trackers::undo_set`).
+    UndoSet(super::SetLine),
     AddToTimeline(String, String),
     UndoAdd(String),
     ReadAgain,
@@ -212,7 +282,7 @@ impl Trackers {
             .as_ref()
             .filter(|asking| asking.asker.from == *from)
             .map(|asking| AskingView {
-                action: &asking.action,
+                asked: &asking.asked,
                 typed: &asking.typed,
             })
     }
@@ -221,8 +291,20 @@ impl Trackers {
     /// that view, with focus, and keeps the owner it opened for ([`Asker`]).
     fn ask(&mut self, action: super::ActionRef, asker: Asker) {
         self.view.asking = Some(Asking {
-            action,
+            asked: Asked::Amount(action),
             typed: String::new(),
+            asker,
+        });
+        self.view.focus_asking = true;
+    }
+
+    /// The DM pressed a line's value in view `asker`: its field opens there with the value
+    /// shown now, selected for typing, and with focus. Enter sets the number typed
+    /// (`end_asking`); Escape and focus elsewhere set nothing.
+    pub fn ask_value(&mut self, line: TrackerLine, shown: i64, asker: Asker) {
+        self.view.asking = Some(Asking {
+            asked: Asked::Value(line),
+            typed: shown.to_string(),
             asker,
         });
         self.view.focus_asking = true;
@@ -256,13 +338,14 @@ impl Trackers {
         let Some(amount) = crate::design::parse_signed(&asking.typed) else {
             return;
         };
-        self.view.pressed = Some((
-            Act::Press {
-                action: asking.action,
+        let act = match asking.asked {
+            Asked::Amount(action) => Act::Press {
+                action,
                 amount: Some(amount),
             },
-            asking.asker,
-        ));
+            Asked::Value(line) => Act::SetValue(line, amount),
+        };
+        self.view.pressed = Some((act, asking.asker));
     }
 
     /// DM screen tiles are hidden (another grid shows, Arrange begins, another page shows, the
@@ -336,17 +419,20 @@ pub enum TrackerPress {
     UndoAdd,
     ReadAgain,
     ShowFile,
+    /// `Undo: <label>` of a typed value that is no longer the newest act: its line's own Undo.
+    UndoSet,
 }
 
 impl TrackerPress {
     /// Every press, in one order: a view that carries a press by number (a DM screen tile's
     /// footer) gets the same press back by its place here.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::UndoAct,
         Self::AddToTimeline,
         Self::UndoAdd,
         Self::ReadAgain,
         Self::ShowFile,
+        Self::UndoSet,
     ];
 
     /// Its place in [`Self::ALL`].
@@ -362,7 +448,12 @@ impl TrackerPress {
 fn apply(trackers: &mut Trackers, act: Act, asker: Asker) {
     let records = matches!(
         &act,
-        Act::Press { .. } | Act::Roll(..) | Act::Done(..) | Act::Dismiss(_) | Act::DismissAll(_)
+        Act::Press { .. }
+            | Act::SetValue(..)
+            | Act::Roll(..)
+            | Act::Done(..)
+            | Act::Dismiss(_)
+            | Act::DismissAll(_)
     );
     let view = asker.from.clone();
     let before = trackers.newest.first().map(|entry| entry.id.clone());
@@ -381,13 +472,24 @@ fn apply(trackers: &mut Trackers, act: Act, asker: Asker) {
                 // now, for the owner shown now.
                 Some(amount) if trackers.reason.is_some() => {
                     let again = trackers.asker(asker.from);
-                    trackers.view.ask_again(action, amount, again);
+                    trackers
+                        .view
+                        .ask_again(Asked::Amount(action), amount, again);
                 }
                 _ if trackers.reason.is_none() => {
                     let made = trackers.newest.iter().map(|e| e.id.clone()).collect();
                     trackers.view.last_press = Some((made, action));
                 }
                 _ => {}
+            }
+        }
+        Act::SetValue(line, value) => {
+            trackers.set_value(&line.tracker, line.line.as_deref(), value, from);
+            if trackers.reason.is_some() {
+                let again = trackers.asker(asker.from);
+                trackers.view.ask_again(Asked::Value(line), value, again);
+            } else if trackers.newest.first().map(|entry| &entry.id) != before.as_ref() {
+                trackers.record_set(&line.tracker, line.line.as_deref());
             }
         }
         Act::Roll(notice, table) => trackers.roll_notice(&notice, &table, from),
@@ -400,6 +502,7 @@ fn apply(trackers: &mut Trackers, act: Act, asker: Asker) {
         Act::Dismiss(notice) => trackers.dismiss(&notice, from),
         Act::DismissAll(notice) => trackers.dismiss_all(&notice, from),
         Act::Undo(entries) => trackers.undo(&entries, from),
+        Act::UndoSet(line) => trackers.undo_set(&line, from),
         Act::AddToTimeline(entry, label) => trackers.wants_timeline = Some((entry, label)),
         Act::UndoAdd(event) => {
             trackers.added = None;
@@ -682,6 +785,13 @@ impl Trackers {
         ticket: &crate::design::results::Ticket,
         from: Asker,
     ) {
+        if press == TrackerPress::UndoSet {
+            if let Some(shown) = self.set_results.get_by(ticket) {
+                let line = shown.value().0.clone();
+                self.press_in_view(Act::UndoSet(line), from);
+            }
+            return;
+        }
         let Some(owner) = self.played_owner() else {
             return;
         };
@@ -749,6 +859,8 @@ fn finish_label(notice: &super::Notice) -> String {
 pub struct LineWords {
     pub name: String,
     pub value: String,
+    /// The line's value as a number: what its `Set value` field opens with.
+    pub number: i64,
     /// Each action the line shows: its place in `quick` (for its element's id only), its
     /// accessible name, and its reference, which its press and its amount field take.
     pub actions: Vec<(usize, String, super::ActionRef)>,
@@ -808,13 +920,15 @@ pub fn line_words(
                 (at, named, super::ActionRef::of(key, instance, quick))
             })
             .collect();
+        let number = state.value(rules, key, instance);
         let value = match def.goal {
-            Some(goal) => format!("{} / {goal}", state.value(rules, key, instance)),
-            None => state.value(rules, key, instance).to_string(),
+            Some(goal) => format!("{number} / {goal}"),
+            None => number.to_string(),
         };
         lines.push(LineWords {
             name: instance.unwrap_or(&def.name).to_owned(),
             value,
+            number,
             actions,
             instance: instance.map(str::to_owned),
             twin,
@@ -836,7 +950,43 @@ pub fn messages<'f>(frame: &'f PaneFrame, trackers: &Trackers) -> Messages<'f, T
     if let Some(line) = kept(frame, trackers, Room::Whole) {
         messages.kept(line);
     }
+    for line in set_lines(frame, trackers) {
+        messages.kept(line);
+    }
     messages
+}
+
+/// Each typed value of the session played that is not the newest act, with its line's own Undo,
+/// newest first. The newest act's line (`kept`) already shows the newest one.
+pub fn set_lines<'f>(
+    frame: &'f PaneFrame,
+    trackers: &Trackers,
+) -> Vec<crate::design::outcome::KeptLine<'f, TrackerPress>> {
+    let Some(owner) = trackers
+        .played_owner()
+        .filter(|_| trackers.unreadable.is_none())
+    else {
+        return Vec::new();
+    };
+    trackers
+        .set_results
+        .newest_first(owner.root.as_path())
+        .filter(|shown| {
+            let super::SetKept(line, entries) = shown.value();
+            line.session == owner.session && *entries != trackers.newest
+        })
+        .map(|shown| {
+            let entries = &shown.value().1;
+            let label = super::label(&trackers.rules, &trackers.ledger, entries);
+            let words =
+                super::result_words(&trackers.rules, &trackers.ledger, &trackers.state, entries);
+            shown.outcome(frame, |_| {
+                Said::new(words)
+                    .undo(UndoStep::act(label.as_str()).pressed_as(TrackerPress::UndoSet))
+                    .into()
+            })
+        })
+        .collect()
 }
 
 /// The room a view gives the kept result: `Whole` offers every choice (Trackers), `Short` only
