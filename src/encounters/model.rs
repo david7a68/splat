@@ -1293,6 +1293,9 @@ impl Encounters {
         let dirty = self.encounter_dirty();
         let creature_dirty = self.creature_dirty();
         let has_run = self.has_run();
+        // An ended run closes at Start; only one that goes on blocks it (`open_fight`).
+        let open_fight = self.open_fight();
+        let run_blocks = open_fight == super::OpenFight::Going;
         let refusal = self
             .shows_validation_error()
             .then(|| self.error.clone())
@@ -1363,7 +1366,7 @@ impl Encounters {
         let start_blocked = roster_reason
             .as_deref()
             .or(empty_group.as_deref())
-            .or(has_run
+            .or(run_blocks
                 .then_some(BLOCKED_BY_RUN)
                 .or(creature_dirty.then_some(BLOCKED_BY_CREATURE))
                 .or(loading.then_some(STILL_READING))
@@ -1410,11 +1413,11 @@ impl Encounters {
             } else {
                 START_FIGHT
             },
-            start_primary: own_open || !(has_run || dirty),
+            start_primary: own_open || !(run_blocks || dirty),
             start_blocked: if own_open {
                 creature_dirty.then(|| BLOCKED_BY_CREATURE.to_owned())
             } else if unfinished.is_some() {
-                has_run
+                run_blocks
                     .then_some(BLOCKED_BY_RUN)
                     .or(creature_dirty.then_some(BLOCKED_BY_CREATURE))
                     .or(loading.then_some(STILL_READING))
@@ -1426,11 +1429,13 @@ impl Encounters {
                 "Save this encounter and go back to its open run."
             } else if unfinished.is_some() {
                 "Save this encounter and resume its unfinished run."
+            } else if open_fight == super::OpenFight::Ended {
+                super::CLOSES_ENDED_RUN
             } else {
                 "Save this encounter and start a run."
             },
             start_another: unfinished.as_ref().map(|_| start_blocked),
-            run_open: has_run && !own_open,
+            run_open: run_blocks && !own_open,
             state: (status.icon.to_owned(), status.word.to_owned(), status.color),
             discard: state
                 .discard_shown()

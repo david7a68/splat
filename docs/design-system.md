@@ -2648,7 +2648,9 @@ also gives the open fight from that encounter its new read-aloud text and notes 
 state stay, and other changes wait for the next fight. An unfinished encounter
 offers Resume, moves Start another fight into its menu and keeps run state in the save row. When its fight is the
 open run (the same file and run id), Resume is `Go to the run`, or `Save and go to the run` while the draft has changes,
-which it saves first. Blocked Start fight says `Close the open run first.` beside it. The actions are measured as they are drawn, in their widest
+which it saves first. Blocked Start fight says `Close the open run first.` beside it. Only a fight that goes on
+blocks it (`Encounters::open_fight`): an open fight that has ended, with nothing to ask before it closes, does not,
+and Start fight (or Resume of another run) closes it first, History keeps it, and its hint says so. The actions are measured as they are drawn, in their widest
 weight, and the place is planned from the widths only, so nothing moves while the DM types. The roster and Add
 participants are one composite (`PaneColumns`: the roster has the rest of the room, Add participants trails at the
 right at its own or dragged width); the head resolves their edges before it paints, so the name ends at the

@@ -579,7 +579,7 @@ fn roster_column(
             })),
         )
         .child(kit::help(
-            "Lists this encounter under Ready to run while a fight from it is unfinished, and after it ends. Without it, a played encounter leaves Ready; History keeps it. Start fight waits until no fight is open.",
+            "Lists this encounter under Ready to run while a fight from it is unfinished, and after it ends. Without it, a played encounter leaves Ready; History keeps it. Start fight waits while another fight goes on; an ended one closes first.",
         ))
         .child(loot_block(root, view, roster, cx))
         .child(kit::gap(M))

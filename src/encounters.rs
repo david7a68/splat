@@ -3879,6 +3879,21 @@ thread_local! {
 }
 
 const BLOCKED_BY_RUN: &str = "Close the open run first.";
+/// Start fight's hint while the open run has ended: Start closes it first.
+const CLOSES_ENDED_RUN: &str =
+    "Close the ended fight (History keeps it), save this encounter and start a run.";
+
+/// What the open run does to a new Start fight (`Encounters::open_fight`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OpenFight {
+    /// No run is open.
+    None,
+    /// The open run has ended and closes with nothing to ask: Start fight closes it first, and
+    /// History keeps it.
+    Ended,
+    /// The open run goes on, or asks something before it closes: it blocks Start fight.
+    Going,
+}
 /// The open encounter's draft holds the page (the same words as its back line's reason).
 const BLOCKED_BY_DRAFT: &str = design::Unsaved::Encounter.reason();
 /// The rail's words for this page's drafts; the rail opens Encounters for each (FF2).
@@ -4267,6 +4282,33 @@ impl Encounters {
     pub fn has_run(&self) -> bool {
         self.run.is_some()
     }
+    /// What the open run does to a new Start fight: the one reading of it for every Start.
+    pub(crate) fn open_fight(&self) -> OpenFight {
+        match &self.run {
+            None => OpenFight::None,
+            Some(run) if run.ended() && run.closes_without_asking() => OpenFight::Ended,
+            Some(_) => OpenFight::Going,
+        }
+    }
+    /// Close the open run when it has ended, before a new fight starts; History keeps it. A run
+    /// that goes on is kept, with Start's reason.
+    fn close_ended_run(&mut self, active: &Campaign) -> Result<(), String> {
+        match self.open_fight() {
+            OpenFight::None => Ok(()),
+            OpenFight::Going => Err(BLOCKED_BY_RUN.to_owned()),
+            OpenFight::Ended => {
+                let run = self.run.as_mut().expect("an open run");
+                if !run.close_run() {
+                    return Err(run
+                        .error
+                        .clone()
+                        .unwrap_or_else(|| BLOCKED_BY_RUN.to_owned()));
+                }
+                self.close_shown_run(active);
+                Ok(())
+            }
+        }
+    }
     pub fn run_mut(&mut self) -> Option<&mut crate::encounter_run::Run> {
         self.run.as_mut()
     }
@@ -4497,8 +4539,11 @@ impl Encounters {
                 self.history_reveal = true;
                 self.error = None;
             }
-            Ok(_) if self.has_run() => self.error = Some(BLOCKED_BY_RUN.to_owned()),
-            Ok(_) => match crate::encounter_run::Run::open(path, active.id) {
+            // An ended fight still open closes first, as at Start fight; History keeps it.
+            Ok(_) => match self
+                .close_ended_run(active)
+                .and_then(|()| crate::encounter_run::Run::open(path, active.id))
+            {
                 Ok(mut run) => {
                     run.guard_campaign(&active.path);
                     if let Some(carry) = &self.carry {
@@ -5650,7 +5695,7 @@ impl Encounters {
         campaign: &Campaign,
         modules: &[Module],
     ) -> Result<crate::encounter_run::Run, String> {
-        if self.has_run() {
+        if self.open_fight() == OpenFight::Going {
             return Err(BLOCKED_BY_RUN.to_owned());
         }
         let draft = self
@@ -5872,7 +5917,7 @@ impl Encounters {
     }
 
     fn start_blocked(&self) -> Option<&'static str> {
-        if self.has_run() {
+        if self.open_fight() == OpenFight::Going {
             Some(BLOCKED_BY_RUN)
         } else if self.creature_dirty() {
             Some(BLOCKED_BY_CREATURE)
@@ -7073,6 +7118,11 @@ impl Encounters {
         {
             self.error = Some(error.text.clone());
             self.start_refused(Some(error));
+            return;
+        }
+        // An ended fight still open closes first; History keeps it.
+        if let Err(error) = self.close_ended_run(active) {
+            self.error = Some(error);
             return;
         }
         match self.start_run(active, modules) {
@@ -9477,6 +9527,33 @@ mod tests {
         assert_eq!(run.prep().1.map(str::to_owned), technical);
         assert_eq!(run.participant_stats(0), stats);
         assert_eq!(run.combat_state_for_test(0), combat);
+        // Row 6: a fight that goes on blocks the next Start fight, with its reason. Once it has
+        // ended, Start fight closes it (History keeps it) and starts the next one.
+        assert_eq!(editor.open_fight(), OpenFight::Going);
+        assert_eq!(
+            editor.start_run(&campaign, &[]).err().as_deref(),
+            Some(BLOCKED_BY_RUN)
+        );
+        {
+            use crate::encounter_run::Command;
+            let run = editor.run.as_mut().unwrap();
+            run.apply(Command::Initiative(0, Some(12))).unwrap();
+            run.apply(Command::Begin).unwrap();
+            run.apply(Command::End("Won".into())).unwrap();
+            run.autosave();
+        }
+        assert_eq!(editor.open_fight(), OpenFight::Ended);
+        let ended = editor.run().unwrap().path().unwrap().to_path_buf();
+        editor.open_run(&campaign, &[]);
+        assert_eq!(editor.error, None);
+        let next = editor.run().expect("the next fight");
+        assert!(!next.ended() && next.path() != Some(ended.as_path()));
+        assert!(
+            crate::encounter_run::fight_summary(&ended, campaign.id)
+                .unwrap()
+                .ended,
+            "History keeps the ended fight"
+        );
         editor.run = None;
         assert!(!editor.dirty());
         fs::write(&path, format!("{original}External edit\n")).unwrap();
