@@ -156,7 +156,13 @@ pub(crate) fn bindings(cx: &App) -> Vec<gpui::KeyBinding> {
 
 /// The Library's keys as the Keys panel shows them.
 pub(crate) fn key_sections() -> Vec<kit::key_table::Section> {
-    vec![kit::key_table::Section::new("In the Library list", KEYS)]
+    // Heard on the page area, and handed to the entry list (`list_key`); while the list has
+    // the keyboard it takes them itself, as every list does ("In a list").
+    vec![kit::key_table::Section::in_mode(
+        "In the Library list",
+        "nothing else on the page has the keyboard",
+        KEYS,
+    )]
 }
 
 /// The entry the page shows in its reader, from the Library's state (`pages::end_heading_asks`):
