@@ -1132,7 +1132,7 @@ impl Shell {
         let ring = [ring.r, ring.g, ring.b].map(|channel| (channel * 255.0).round() as i32);
         assert!(
             (0..3).all(|at| (i32::from(edge[at]) - ring[at]).abs() <= 8),
-            "{target}'s edge {edge:?} at {bounds:?} is the focus ring {ring:?}"
+            "expected focus color {ring:?} at the edge of {target} ({bounds:?}), found {edge:?}"
         );
     }
 

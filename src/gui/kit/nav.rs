@@ -2,9 +2,7 @@
 //! beside the page, with its key). Only the shell's rail uses these.
 use super::{OnClick, button::element_name, target, tooltip::tip};
 use crate::gui::kit::v_flex;
-use crate::gui::theme::{
-    Density, MARK_WIDTH, RADIUS_CONTROL, S, Type, TypeExt, XS, colors,
-};
+use crate::gui::theme::{Density, MARK_WIDTH, RADIUS_CONTROL, S, Type, TypeExt, XS, colors};
 use gpui::{
     App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
     StatefulInteractiveElement, Styled, Window, div, prelude::*, px,

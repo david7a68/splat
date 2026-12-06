@@ -11,9 +11,7 @@
 use super::{button::element_name, target};
 use crate::gui::icons;
 use crate::gui::kit::v_flex;
-use crate::gui::theme::{
-    Density, ICON_SLOT, RADIUS_CONTROL, S, Type, TypeExt, XS, colors,
-};
+use crate::gui::theme::{Density, ICON_SLOT, RADIUS_CONTROL, S, Type, TypeExt, XS, colors};
 use gpui::{
     AnyElement, App, ElementId, IntoElement, ParentElement, RenderOnce, SharedString, Styled,
     Window, div, prelude::*,

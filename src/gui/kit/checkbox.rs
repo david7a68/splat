@@ -3,9 +3,7 @@
 //! at least 24 px high.
 use super::{OnClick, button::element_name, target, tooltip::tip};
 use crate::gui::icons::phosphor;
-use crate::gui::theme::{
-    HAIRLINE_WIDTH, MIN_TARGET, RADIUS_CONTROL, S, Type, TypeExt, XS, colors,
-};
+use crate::gui::theme::{HAIRLINE_WIDTH, MIN_TARGET, RADIUS_CONTROL, S, Type, TypeExt, XS, colors};
 use gpui::{
     App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
     StatefulInteractiveElement, Styled, Window, div, prelude::*, px,

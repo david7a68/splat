@@ -23,8 +23,7 @@ use super::{OnClick, button::element_name, target, tooltip::tip};
 use crate::gui::icons;
 use crate::gui::kit::v_flex;
 use crate::gui::theme::{
-    Density, HAIRLINE_WIDTH, ICON_SLOT, RADIUS_CONTROL, RADIUS_LAYER, S, Type,
-    TypeExt, XS, colors,
+    Density, HAIRLINE_WIDTH, ICON_SLOT, RADIUS_CONTROL, RADIUS_LAYER, S, Type, TypeExt, XS, colors,
 };
 use gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, FocusHandle, Global, InteractiveElement,

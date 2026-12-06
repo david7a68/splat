@@ -16,9 +16,7 @@ use super::button::element_name;
 use super::{Button, Checkbox, Popover, target};
 use crate::gui::icons;
 use crate::gui::kit::{flex_row, v_flex, wrapping_row};
-use crate::gui::theme::{
-    Density, RADIUS_CONTROL, S, SCROLL_BAR_WIDTH, Type, TypeExt, XS, colors,
-};
+use crate::gui::theme::{Density, RADIUS_CONTROL, S, SCROLL_BAR_WIDTH, Type, TypeExt, XS, colors};
 use gpui::{
     AnyElement, App, ElementId, IntoElement, ParentElement, RenderOnce, SharedString, Styled,
     Window, div, prelude::*, px,

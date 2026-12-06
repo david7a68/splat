@@ -10,9 +10,7 @@
 //! which the window root's Tab honours); Escape is the safe action (`on_escape`). Draw it as the
 //! last child of the page or the root while it is open; it covers the window wherever it is drawn.
 use crate::gui::kit::{flex_row, h_flex};
-use crate::gui::theme::{
-    DIALOG_INSET, FORM_WIDTH, L, S, Type, XS, colors,
-};
+use crate::gui::theme::{DIALOG_INSET, FORM_WIDTH, L, S, Type, XS, colors};
 use gpui::{
     AnyElement, App, ElementId, FocusHandle, InteractiveElement, IntoElement, ParentElement,
     RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, anchored, deferred, div,

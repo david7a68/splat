@@ -79,8 +79,9 @@ fn each_page_says_what_it_is_for() {
         shell.update(|root, _, _| root.app.campaigns.choose(None));
         shell.settle();
         assert!(
-            shell.read(|root| root.app.campaigns.active_campaign().is_none()
-                && !root.app.campaigns.all().is_empty()),
+            shell
+                .read_app(|app| app.campaigns.active_campaign().is_none()
+                    && !app.campaigns.all().is_empty()),
             "a campaign exists and none is open"
         );
         for page in [
@@ -105,7 +106,7 @@ fn each_page_says_what_it_is_for() {
                 "id:no-campaign-action"
             };
             assert!(
-                shell.bounds(choose).is_some(),
+                shell.has_target(choose),
                 "{page:?} offers a choice of campaign"
             );
             shell.capture(&format!(

@@ -7,9 +7,7 @@
 //! ends), and the keyboard goes with the choice ([`KEYS`], which the Keys panel lists). A field
 //! inside the chosen page keeps its own Left and Right: the keys belong to the row of segments.
 use super::{button::element_name, target};
-use crate::gui::theme::{
-    Density, RADIUS_CONTROL, S, Type, TypeExt, UNDERLINE_WIDTH, colors,
-};
+use crate::gui::theme::{Density, RADIUS_CONTROL, S, Type, TypeExt, UNDERLINE_WIDTH, colors};
 use gpui::{
     App, ElementId, FocusHandle, InteractiveElement, IntoElement, ParentElement, RenderOnce,
     SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
