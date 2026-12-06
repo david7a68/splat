@@ -322,12 +322,84 @@ impl Kept for MovedRow {
     }
 }
 
-/// `Links now say “<title>”.` and `Undo link update`: the notes a link update wrote. The update's
-/// own state (what each note held) stays with the session page (`updated_links`); this entry is
-/// its result, and ends with it.
+/// `Links now say “<title>”.` and `Undo link update`, or why no link changed: the page's last
+/// link update, with all of its state, which is held here only. A new update replaces it; its
+/// Undo, its expiry (`Sessions::expire_event_link_undo`) and a campaign switch end it.
 pub(super) struct LinkUpdate {
     pub page: Page,
     pub title: String,
+    /// The notes and events right after the update: an edit of them since ends it.
+    pub witness: super::LinkUndoState,
+    pub state: LinkState,
+}
+
+/// What one link update did.
+pub(super) enum LinkState {
+    /// No note was written, and why: a note was blocked, or its write failed. It has no Undo.
+    Blocked(String),
+    /// Notes were written. Their Undo waits, and `retry` says whether the result outlives the
+    /// usual expiry.
+    Written { writes: LinkWrites, retry: Retry },
+}
+
+/// Whether a written link update's result outlives the usual expiry, so the DM can retry.
+pub(super) enum Retry {
+    /// The whole update was written: the usual expiry ends it.
+    No,
+    /// The update stopped part way: the warning that names the notes it wrote. The result stays
+    /// until its Undo.
+    Partial(String),
+    /// An Undo left notes as they were (its refusal is on the entry). The result stays, so the
+    /// DM can press Undo again.
+    UndoRefused,
+}
+
+/// The notes a link update wrote that its Undo has not put back: at least one. Only `new`
+/// makes one, so a written update always has an Undo to do.
+pub(super) struct LinkWrites(Vec<super::LinkWrite>);
+
+impl LinkWrites {
+    /// The writes, or `None` when there are none.
+    pub fn new(writes: Vec<super::LinkWrite>) -> Option<Self> {
+        (!writes.is_empty()).then_some(Self(writes))
+    }
+
+    pub fn as_slice(&self) -> &[super::LinkWrite] {
+        &self.0
+    }
+}
+
+impl LinkUpdate {
+    /// The notes its Undo puts back, while it has an Undo.
+    pub fn writes(&self) -> Option<&LinkWrites> {
+        match &self.state {
+            LinkState::Written { writes, .. } => Some(writes),
+            LinkState::Blocked(_) => None,
+        }
+    }
+
+    /// Why the update did not finish, while it says so.
+    pub fn problem(&self) -> Option<&str> {
+        match &self.state {
+            LinkState::Blocked(why)
+            | LinkState::Written {
+                retry: Retry::Partial(why),
+                ..
+            } => Some(why),
+            LinkState::Written { .. } => None,
+        }
+    }
+
+    /// Whether the usual expiry ends it: not while notes wait for a retried Undo.
+    pub fn expires(&self) -> bool {
+        !matches!(
+            self.state,
+            LinkState::Written {
+                retry: Retry::Partial(_) | Retry::UndoRefused,
+                ..
+            }
+        )
+    }
 }
 
 impl Kept for LinkUpdate {

@@ -6564,8 +6564,12 @@ mod tests {
         );
         let draft = page.draft.as_ref().unwrap().clone();
         let linked = draft.body.as_str().replace("Slate ridge", "Drift ridge");
-        page.update_event_link_notes(vec![(draft, linked)]);
-        assert!(page.updated_links.is_some());
+        page.update_event_link_notes(vec![(draft, linked)], "Drift ridge".into(), &book);
+        assert!(
+            page.link_update()
+                .and_then(kept::LinkUpdate::writes)
+                .is_some()
+        );
         let updated = read();
         assert!(updated.contains("Drift ridge") && updated.contains(&block_a));
         let undo = press_of(&mut page, &mut book, "Bridge").unwrap();

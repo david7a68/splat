@@ -545,6 +545,7 @@ pub enum Played {
 
 /// One note a link update wrote: the draft before, the words after, and the whole file and
 /// session id it held right after the write. Undo writes only into that same file.
+#[derive(Clone)]
 struct LinkWrite {
     before: Draft,
     /// The words the update took and left in this note (its Undo's record).
@@ -732,8 +733,8 @@ pub struct Sessions {
     /// after it is in view above the footer (or a few draws pass), the draws it took, and the
     /// pass it was last drawn in.
     pub(super) row_reveal: Option<(String, u8, u64)>,
-    /// When the link update's result was made.
-    /// The link update's result, with its Undo.
+    /// The last link update: its result and Undo, or why it changed no link, with all of its
+    /// state (`kept::LinkUpdate`).
     link_updates: design::Results<kept::Page, kept::LinkUpdate>,
     /// The plan's results (a scene act, the removed group, the deleted run), by kind, each with
     /// its data: the one owner of that data (`kept::PlanMark`).
@@ -750,12 +751,6 @@ pub struct Sessions {
     reveal_event: bool,
     open_planned: Option<String>,
     show_fight_log: bool,
-    updated_links: Option<Vec<LinkWrite>>,
-    link_undo_state: Option<LinkUndoState>,
-    link_problem: Option<String>,
-    /// A partial update or refused Undo keeps its result and remaining writes through the usual
-    /// expiry so the DM can retry.
-    link_partial: bool,
     removed_fight: Option<(Option<Uuid>, usize, String, NoteUndo)>,
     /// A journey's encounter checks in the plan.
     travel: plan::Travel,
@@ -2241,11 +2236,7 @@ impl Sessions {
         self.end_notice();
         self.plan_notice_state = None;
         self.removed_event_in_plan = false;
-        self.updated_links = None;
-        self.link_updates.owner_changed(&kept::Page {
-            root: self.folder.clone().unwrap_or_default(),
-        });
-        self.link_undo_state = None;
+        self.link_updates.owner_changed(&self.page());
         self.removed_fight = None;
         self.scenes = plan::Scenes::default();
         self.rewards = plan::Rewards::default();
@@ -2863,7 +2854,12 @@ impl Sessions {
     /// Round 26: a rename's link offer as words, its action's name and the changes it would
     /// write, for the Timeline's message footer. It reads the notes once, when it is asked.
     pub fn event_link_offer(&self, book: &Book, event: &str) -> Option<LinkOffer> {
-        if book.renamed_links.is_empty() && self.updated_links.is_none() {
+        if book.renamed_links.is_empty()
+            && self
+                .link_update()
+                .and_then(kept::LinkUpdate::writes)
+                .is_none()
+        {
             return None;
         }
         let renamed = book.renamed_links.get(event)?;
@@ -2922,17 +2918,14 @@ impl Sessions {
 
     /// The DM took the link offer: write the notes, and keep what Undo needs.
     pub fn accept_event_link_offer(&mut self, offer: LinkOffer, book: &Book) {
-        self.update_event_link_notes(offer.changes);
-        if self.updated_links.is_some() {
-            self.link_updates.record(kept::LinkUpdate {
-                page: self.page(),
-                title: offer.title.clone(),
-            });
-        }
-        self.link_undo_state = Some(LinkUndoState {
-            notes: self.note_bodies(),
-            events: book.events().to_vec(),
-        });
+        self.update_event_link_notes(offer.changes, offer.title, book);
+    }
+
+    /// The page's last link update, while it stands.
+    fn link_update(&self) -> Option<&kept::LinkUpdate> {
+        self.link_updates
+            .get(&self.page())
+            .map(|shown| shown.value())
     }
 
     /// `Undo link update`, pressed on the result its ticket names. The result stays, with its
@@ -2940,20 +2933,50 @@ impl Sessions {
     /// first note Undo left as it was (M7, lane N0): what was not put back, where, why, and the
     /// next step.
     pub fn undo_event_link_update(&mut self, ticket: design::results::Ticket) {
+        self.undo_link_update(&ticket);
+    }
+
+    /// `undo_event_link_update`, and the typed refusal it kept on the result, if any.
+    fn undo_link_update(&mut self, ticket: &design::results::Ticket) -> Option<LinkUndoRefused> {
+        let page = self.page();
         if self
             .link_updates
-            .get_by(&ticket)
-            .is_none_or(|shown| shown.value().page != self.page())
+            .get_by(ticket)
+            .is_none_or(|shown| shown.value().page != page || shown.value().writes().is_none())
         {
-            return;
+            return None;
         }
-        let refused = self.undo_event_link_notes();
-        self.link_updates
-            .undo_or_refuse(ticket, |update| match refused {
-                None => Ok(()),
-                Some(refused) => Err(refused.refusal(&update.title)),
+        let mut updates = std::mem::take(&mut self.link_updates);
+        let mut left = None;
+        updates
+            .undo_or_refuse_kept(ticket, |update| {
+                let Some(writes) = update.writes() else {
+                    return Ok(());
+                };
+                match self.undo_event_link_notes(writes) {
+                    None => Ok(()),
+                    Some((refused, remaining)) => {
+                        let refusal = refused.clone().refusal(&update.title);
+                        left = Some((refused, remaining));
+                        Err(refusal)
+                    }
+                }
             })
             .ok();
+        let refused = left.map(|(refused, writes)| {
+            // The notes it left keep their Undo, through the usual expiry, for a retry.
+            updates
+                .revise_by(ticket, |update| {
+                    update.state = kept::LinkState::Written {
+                        writes,
+                        retry: kept::Retry::UndoRefused,
+                    };
+                })
+                .ok();
+            refused
+        });
+        self.link_updates = updates;
+        refused
     }
 
     /// The link update's result with its Undo, from its store, for a pane's typed footer.
@@ -2962,8 +2985,8 @@ impl Sessions {
         frame: &'f PaneFrame,
         undo: A,
     ) -> Option<design::outcome::KeptLine<'f, A>> {
-        self.updated_links.as_ref()?;
         let shown = self.link_updates.get(&self.page())?;
+        shown.value().writes()?;
         Some(shown.outcome(frame, |update| {
             Said::new(crate::sentence!("Links now say “{}”.", update.title))
                 .undo(crate::library::LINK_UPDATE_UNDO.pressed_as(undo))
@@ -2971,9 +2994,9 @@ impl Sessions {
         }))
     }
 
-    /// Why the last link update or its Undo did not finish.
+    /// Why the last link update did not finish.
     pub fn event_link_problem(&self) -> Option<&str> {
-        self.link_problem.as_deref()
+        self.link_update().and_then(kept::LinkUpdate::problem)
     }
 
     fn note_bodies(&self) -> Vec<(PathBuf, String)> {
@@ -2999,34 +3022,51 @@ impl Sessions {
     }
 
     pub fn expire_event_link_undo(&mut self, on_timeline: bool, book: &Book) {
+        let Some(update) = self.link_update() else {
+            return;
+        };
         // A partial update or refused Undo keeps its result while notes still need Undo.
         // Check those notes when the DM presses Undo.
-        if self.link_partial && self.updated_links.is_some() {
+        if !update.expires() {
             return;
         }
         let ends = !on_timeline || self.draft.as_ref().is_some_and(Draft::needs_attention);
         let changed = !ends
-            && self.link_undo_state.as_ref().is_some_and(|state| {
-                state.events != book.events() || state.notes != self.note_bodies()
-            });
+            && (update.witness.events != book.events()
+                || update.witness.notes != self.note_bodies());
         if ends || changed {
-            self.updated_links = None;
-            self.link_updates.owner_changed(&kept::Page {
-                root: self.folder.clone().unwrap_or_default(),
-            });
-            self.link_undo_state = None;
-            self.link_problem = None;
+            self.link_updates.owner_changed(&self.page());
         }
     }
 
-    fn update_event_link_notes(&mut self, changes: Vec<(Draft, String)>) {
-        // A new update ends the last one's result: its warning, its Undo and its hold.
-        self.link_problem = None;
-        self.updated_links = None;
-        self.link_updates.owner_changed(&kept::Page {
-            root: self.folder.clone().unwrap_or_default(),
+    /// Write the links of `changes`, which now say `title`, and keep the update's result, with
+    /// its Undo, or why it changed no link. A new update ends the last one's result: its
+    /// warning, its Undo and its hold.
+    fn update_event_link_notes(
+        &mut self,
+        changes: Vec<(Draft, String)>,
+        title: String,
+        book: &Book,
+    ) {
+        self.link_updates.owner_changed(&self.page());
+        let Some(state) = self.write_event_links(changes) else {
+            return;
+        };
+        let witness = LinkUndoState {
+            notes: self.note_bodies(),
+            events: book.events().to_vec(),
+        };
+        self.link_updates.record(kept::LinkUpdate {
+            page: self.page(),
+            title,
+            witness,
+            state,
         });
-        self.link_partial = false;
+    }
+
+    /// Write the notes of a link update, and say what it did (`None`: there was nothing to
+    /// write).
+    fn write_event_links(&mut self, changes: Vec<(Draft, String)>) -> Option<kept::LinkState> {
         // Every target is checked before the first write: its draft, the open draft of the same
         // note (its owner here), and its file on disk. One blocked target writes nothing.
         let blocked = changes.iter().find(|(before, _)| {
@@ -3038,25 +3078,18 @@ impl Sessions {
                 || !before.file_unchanged()
         });
         if let Some((before, _)) = blocked {
-            self.link_problem = Some(format!(
+            return Some(kept::LinkState::Blocked(format!(
                 "No links changed. {} changed or needs a choice first; resolve it and try again.",
                 before
                     .path
                     .file_name()
                     .unwrap_or_default()
                     .to_string_lossy()
-            ));
-            // As before, a new update ends the last one's Undo.
-            self.updated_links = None;
-            self.link_updates.owner_changed(&kept::Page {
-                root: self.folder.clone().unwrap_or_default(),
-            });
-            return;
+            )));
         }
         // Each note is written by its own save, which checks the file once more right before
         // writing. A failure part way is not rolled back: the result names every note already
         // written, with the error, and Undo puts back exactly those.
-        self.link_partial = false;
         let mut written = Vec::new();
         let mut failed = None;
         for (before, body) in changes {
@@ -3109,10 +3142,15 @@ impl Sessions {
                 }
             });
         }
-        if let Some(failed) = failed {
-            if written.is_empty() {
-                self.link_problem = Some(format!("No links changed. {failed}"));
-            } else {
+        self.last_time = None;
+        let retry = match failed {
+            None => kept::Retry::No,
+            Some(failed) if written.is_empty() => {
+                return Some(kept::LinkState::Blocked(format!(
+                    "No links changed. {failed}"
+                )));
+            }
+            Some(failed) => {
                 let names: Vec<String> = written
                     .iter()
                     .map(|write| {
@@ -3125,25 +3163,28 @@ impl Sessions {
                             .into_owned()
                     })
                     .collect();
-                self.link_problem = Some(format!(
+                kept::Retry::Partial(format!(
                     "Links changed only in {}. {failed} Undo link update puts {} back.",
                     names.join(", "),
                     if names.len() == 1 { "it" } else { "them" }
-                ));
-                self.link_partial = true;
+                ))
             }
-        }
-        self.updated_links = (!written.is_empty()).then_some(written);
-        self.last_time = None;
+        };
+        let writes = kept::LinkWrites::new(written)?;
+        Some(kept::LinkState::Written { writes, retry })
     }
 
-    /// Put back what the last link update wrote, note by note. A note it cannot put back keeps
-    /// the new links and its Undo; the first such note's typed reason comes back (lane N0).
-    fn undo_event_link_notes(&mut self) -> Option<LinkUndoRefused> {
+    /// Put back what a link update wrote, note by note. A note it cannot put back keeps the new
+    /// links and its Undo: what is left comes back, those writes with the first such note's
+    /// typed reason (lane N0). `None`: every note is back.
+    fn undo_event_link_notes(
+        &mut self,
+        writes: &kept::LinkWrites,
+    ) -> Option<(LinkUndoRefused, kept::LinkWrites)> {
         use design::results::{Cause, File, Recovery, Step};
         let mut remaining = Vec::new();
         let mut refused = None;
-        for write in self.updated_links.take().unwrap_or_default() {
+        for write in writes.as_slice() {
             // Undo writes only into the file it wrote: the draft it saves through must hold the
             // same bytes and the same session, and `save` checks the file against them again
             // right before writing.
@@ -3262,18 +3303,12 @@ impl Sessions {
                     cause,
                     recovery,
                 });
-                remaining.push(write);
+                remaining.push(write.clone());
             }
         }
-        let still_written = !remaining.is_empty();
-        if self.link_partial || still_written {
-            // The Undo ends the update's warning. Any refusal is on the result itself.
-            self.link_problem = None;
-        }
-        self.link_partial = still_written;
-        self.updated_links = still_written.then_some(remaining);
         self.last_time = None;
-        refused
+        // The Undo ends the update's warning. Any refusal is on the result itself.
+        refused.zip(kept::LinkWrites::new(remaining))
     }
 
     pub fn recording(&self) -> bool {
@@ -6050,9 +6085,27 @@ mod tests {
         );
     }
 
+    impl Sessions {
+        /// Tests: how many notes the page's link update would put back (`None`: no Undo).
+        fn link_writes(&self) -> Option<usize> {
+            let update = self.link_update()?;
+            update.writes().map(|writes| writes.as_slice().len())
+        }
+
+        /// Tests: the Undo of the page's link update, pressed on its line, and the typed
+        /// refusal it kept on the result.
+        fn undo_links(&mut self) -> Option<LinkUndoRefused> {
+            let line = self.link_updates.get(&self.page())?;
+            let ticket = line.ticket_for_caller_test();
+            self.undo_link_update(&ticket)
+        }
+    }
+
     #[test]
     fn link_update_undo_expires_on_navigation_note_edits_and_event_edits() {
         let dir = tempfile::tempdir().unwrap();
+        let mut book = Book::default();
+        let id = book.add(Kind::LongRest, None);
         let note = create_note(
             dir.path(),
             &NewNote {
@@ -6060,23 +6113,30 @@ mod tests {
                 title: "",
                 date: "2026-11-03",
                 campaign: "Test",
-                template: "Original words.",
+                template: &format!("Original words. [[Timeline#^{id}|Long rest]]"),
             },
         )
         .unwrap();
+        let original = fs::read(&note.path).unwrap();
+        book.events_mut()[0].title = "Rest at the mill".into();
+        book.touch();
         let mut sessions = Sessions {
             notes: crate::design::memo::Revised::new(vec![note.clone()]),
             ..Default::default()
         };
-        let mut book = Book::default();
+        // A link update holds no Undo without a note it wrote (`kept::LinkWrites`).
+        assert!(kept::LinkWrites::new(Vec::new()).is_none());
         for edit in 0..3 {
-            sessions.updated_links = Some(Vec::new());
-            sessions.link_undo_state = Some(LinkUndoState {
-                notes: sessions.note_bodies(),
-                events: book.events().to_vec(),
-            });
+            fs::write(&note.path, &original).unwrap();
+            let draft = Draft::open(&note.path, note.id).unwrap();
+            let updated = updated_event_links(&draft.body, &book).0;
+            sessions.update_event_link_notes(
+                vec![(draft, updated)],
+                "Rest at the mill".into(),
+                &book,
+            );
             sessions.expire_event_link_undo(true, &book);
-            assert!(sessions.updated_links.is_some());
+            assert_eq!(sessions.link_writes(), Some(1));
             match edit {
                 0 => sessions.expire_event_link_undo(false, &book),
                 1 => {
@@ -6088,7 +6148,7 @@ mod tests {
                     sessions.expire_event_link_undo(true, &book);
                 }
             }
-            assert!(sessions.updated_links.is_none());
+            assert!(sessions.link_update().is_none(), "edit {edit}");
         }
     }
 
@@ -6139,15 +6199,16 @@ mod tests {
                 (draft, updated)
             })
             .collect();
+        let title = || "Rest at the mill".to_owned();
         let mut sessions = Sessions::default();
-        sessions.update_event_link_notes(changes);
-        assert_eq!(sessions.updated_links.as_ref().unwrap().len(), 2);
+        sessions.update_event_link_notes(changes, title(), &book);
+        assert_eq!(sessions.link_writes(), Some(2));
         for note in &notes {
             let saved = fs::read_to_string(&note.path).unwrap();
             assert!(saved.contains("|Rest at the mill]]") && saved.contains("|our rest]]"));
         }
-        sessions.undo_event_link_notes();
-        assert!(sessions.updated_links.is_none());
+        assert_eq!(sessions.undo_links(), None);
+        assert!(sessions.link_update().is_none());
         for (note, before) in notes.iter().zip(&original) {
             assert_eq!(fs::read(&note.path).unwrap(), *before);
         }
@@ -6159,9 +6220,9 @@ mod tests {
             fs::read_to_string(&notes[0].path).unwrap()
         );
         fs::write(&notes[0].path, &outside).unwrap();
-        sessions.update_event_link_notes(vec![(draft, updated)]);
+        sessions.update_event_link_notes(vec![(draft, updated)], title(), &book);
         assert_eq!(fs::read_to_string(&notes[0].path).unwrap(), outside);
-        assert!(sessions.updated_links.is_none());
+        assert_eq!(sessions.link_writes(), None);
         // Review of PR 255, item 4: a blocked second target stops the whole update. First the
         // second note's open draft is in conflict, then its file changed after the preview.
         for (note, before) in notes.iter().zip(&original) {
@@ -6180,11 +6241,16 @@ mod tests {
         let mut changes = prepare();
         changes[1].0.state = DraftState::Conflict;
         let mut sessions = Sessions::default();
-        sessions.update_event_link_notes(changes);
+        sessions.update_event_link_notes(changes, title(), &book);
         for (note, before) in notes.iter().zip(&original) {
             assert_eq!(fs::read(&note.path).unwrap(), *before);
         }
-        assert!(sessions.updated_links.is_none() && sessions.link_problem.is_some());
+        let blocked = |sessions: &Sessions| {
+            sessions
+                .link_update()
+                .is_some_and(|update| matches!(update.state, kept::LinkState::Blocked(_)))
+        };
+        assert!(blocked(&sessions));
         let changes = prepare();
         let outside = format!(
             "{}External edit.\n",
@@ -6192,10 +6258,10 @@ mod tests {
         );
         fs::write(&notes[1].path, &outside).unwrap();
         let mut sessions = Sessions::default();
-        sessions.update_event_link_notes(changes);
+        sessions.update_event_link_notes(changes, title(), &book);
         assert_eq!(fs::read(&notes[0].path).unwrap(), original[0]);
         assert_eq!(fs::read_to_string(&notes[1].path).unwrap(), outside);
-        assert!(sessions.updated_links.is_none() && sessions.link_problem.is_some());
+        assert!(blocked(&sessions));
         // Re-check 2 of PR 255. Note A sits beside the others, note B in its own folder.
         use std::os::unix::fs::PermissionsExt;
         for (note, before) in notes.iter().zip(&original) {
@@ -6237,24 +6303,20 @@ mod tests {
             }));
         });
         let mut sessions = Sessions::default();
-        sessions.update_event_link_notes(vec![open(&note_a), open(&note_b)]);
+        sessions.update_event_link_notes(vec![open(&note_a), open(&note_b)], title(), &book);
         super::AFTER_LINK_WRITE.with(|hook| *hook.borrow_mut() = None);
         assert_eq!(fs::read_to_string(&note_b).unwrap(), b_outside);
         let a_written = fs::read_to_string(&note_a).unwrap();
         assert!(a_written.contains("|Rest at the mill]]"));
         sessions.expire_event_link_undo(false, &book);
-        assert_eq!(sessions.updated_links.as_ref().map(Vec::len), Some(1));
-        let problem = sessions.link_problem.clone().unwrap_or_default();
+        assert_eq!(sessions.link_writes(), Some(1));
+        let problem = sessions.event_link_problem().unwrap_or_default().to_owned();
         let a_name = note_a.file_name().unwrap().to_string_lossy().into_owned();
         assert!(problem.contains(&a_name), "{problem}");
         // (d) While that result is held, with the notes listed, a frame away from Timeline
         // reads no note.
         sessions.notes = crate::design::memo::Revised::new(crate::sessions::list_notes(dir.path()));
         assert!(!sessions.notes.is_empty());
-        sessions.link_undo_state = Some(LinkUndoState {
-            notes: Vec::new(),
-            events: book.events().to_vec(),
-        });
         super::NOTE_READS.with(|reads| reads.set(0));
         sessions.expire_event_link_undo(false, &book);
         sessions.expire_event_link_undo(false, &book);
@@ -6264,7 +6326,7 @@ mod tests {
         let replaced = a_written.replace(&notes[0].id.to_string(), &Uuid::new_v4().to_string());
         assert_ne!(replaced, a_written);
         fs::write(&note_a, &replaced).unwrap();
-        let refused = sessions.undo_event_link_notes();
+        let refused = sessions.undo_links();
         assert_eq!(fs::read_to_string(&note_a).unwrap(), replaced);
         // Lane N0: the typed cause of each refusal, which also gives its tone (R41).
         use design::results::{Cause, File, Name, Recovery, Step};
@@ -6285,7 +6347,7 @@ mod tests {
                 fs::write(&a_path, &swap).unwrap();
             }));
         });
-        let refused = sessions.undo_event_link_notes();
+        let refused = sessions.undo_links();
         super::BEFORE_UNDO_READ.with(|hook| *hook.borrow_mut() = None);
         assert_eq!(fs::read_to_string(&note_a).unwrap(), replaced);
         assert!(replaced_in_a(refused.clone()), "{refused:?}");
@@ -6300,7 +6362,7 @@ mod tests {
             }));
         });
         let mut sessions = Sessions::default();
-        sessions.update_event_link_notes(vec![open(&note_a), open(&note_b)]);
+        sessions.update_event_link_notes(vec![open(&note_a), open(&note_b)], title(), &book);
         super::AFTER_LINK_WRITE.with(|hook| *hook.borrow_mut() = None);
         let left = temporary_files();
         fs::set_permissions(&folder_b, fs::Permissions::from_mode(0o755)).unwrap();
@@ -6311,15 +6373,15 @@ mod tests {
                 .unwrap()
                 .contains("|Rest at the mill]]")
         );
-        assert_eq!(sessions.updated_links.as_ref().map(Vec::len), Some(1));
+        assert_eq!(sessions.link_writes(), Some(1));
         // Re-check 3: the retry writes B. The old "only A" warning ends, and Undo now puts back
         // only B; A keeps its links.
         let a_linked = fs::read(&note_a).unwrap();
-        sessions.update_event_link_notes(vec![open(&note_b)]);
+        sessions.update_event_link_notes(vec![open(&note_b)], title(), &book);
         assert!(
-            sessions.link_problem.is_none(),
+            sessions.event_link_problem().is_none(),
             "{:?}",
-            sessions.link_problem
+            sessions.event_link_problem()
         );
         assert!(
             fs::read_to_string(&note_b)
@@ -6327,11 +6389,11 @@ mod tests {
                 .contains("|Rest at the mill]]")
         );
         sessions.expire_event_link_undo(true, &book);
-        assert_eq!(sessions.updated_links.as_ref().map(Vec::len), Some(1));
-        sessions.undo_event_link_notes();
+        assert_eq!(sessions.link_writes(), Some(1));
+        assert_eq!(sessions.undo_links(), None);
         assert_eq!(fs::read(&note_b).unwrap(), original[1]);
         assert_eq!(fs::read(&note_a).unwrap(), a_linked);
-        assert!(sessions.updated_links.is_none() && sessions.link_problem.is_none());
+        assert!(sessions.link_update().is_none());
         // (f) Review of PR 459, item 4 (the M7 caller map): a partial Undo whose failure is a
         // save, not an edit. A and B are written; then B's folder takes no new file, and B
         // itself does not change. Undo puts A back; B's save fails, so B stays byte for byte as
@@ -6353,7 +6415,7 @@ mod tests {
         let offer = sessions.event_link_offer(&book, &id).expect("link offer");
         sessions.accept_event_link_offer(offer, &book);
         sessions.expire_event_link_undo(true, &book);
-        assert_eq!(sessions.updated_links.as_ref().map(Vec::len), Some(2));
+        assert_eq!(sessions.link_writes(), Some(2));
         let owner = sessions.page();
         let result = sessions.link_updates.get(&owner).unwrap();
         let ticket = result.ticket_for_caller_test();
@@ -6376,12 +6438,16 @@ mod tests {
             b_written,
             "B did not change: no edit is the cause"
         );
-        let waiting: Option<Vec<_>> = sessions.updated_links.as_ref().map(|writes| {
-            writes
-                .iter()
-                .map(|write| write.before.path.clone())
-                .collect()
-        });
+        let waiting: Option<Vec<_>> = sessions
+            .link_update()
+            .and_then(kept::LinkUpdate::writes)
+            .map(|writes| {
+                writes
+                    .as_slice()
+                    .iter()
+                    .map(|write| write.before.path.clone())
+                    .collect()
+            });
         assert_eq!(
             waiting,
             Some(vec![note_b.clone()]),
@@ -6411,7 +6477,6 @@ mod tests {
         sessions.undo_event_link_update(result.ticket_for_caller_test());
         assert_eq!(fs::read(&note_a).unwrap(), original[0]);
         assert_eq!(fs::read(&note_b).unwrap(), original[1], "retry restores B");
-        assert!(sessions.updated_links.is_none());
         assert!(sessions.link_updates.get(&owner).is_none());
 
         let offer = sessions
@@ -6424,21 +6489,19 @@ mod tests {
             b_written,
             "stale Undo leaves B alone"
         );
-        assert_eq!(sessions.updated_links.as_ref().map(Vec::len), Some(2));
+        assert_eq!(sessions.link_writes(), Some(2));
         // (g) Lane N0: B is the open note, and its file changes outside Splat after the update.
         // Undo puts A back; B's save finds the outside change and keeps it: a conflict, a
         // warning, never `EditedSince`.
         fs::write(&note_a, &original[0]).unwrap();
         fs::write(&note_b, &original[1]).unwrap();
         let mut sessions = Sessions::default();
-        sessions.update_event_link_notes(vec![open(&note_a), open(&note_b)]);
-        assert_eq!(sessions.updated_links.as_ref().map(Vec::len), Some(2));
+        sessions.update_event_link_notes(vec![open(&note_a), open(&note_b)], title(), &book);
+        assert_eq!(sessions.link_writes(), Some(2));
         sessions.draft = Some(Draft::open(&note_b, notes[1].id).unwrap());
         let b_outside = format!("{}Written outside.\n", fs::read_to_string(&note_b).unwrap());
         fs::write(&note_b, &b_outside).unwrap();
-        let refused = sessions
-            .undo_event_link_notes()
-            .expect("B's Undo is refused");
+        let refused = sessions.undo_links().expect("B's Undo is refused");
         assert_eq!(fs::read(&note_a).unwrap(), original[0], "A is put back");
         assert_eq!(fs::read_to_string(&note_b).unwrap(), b_outside);
         assert_eq!(refused.cause, Cause::Conflict(File::SessionNote));
