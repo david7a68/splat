@@ -2209,6 +2209,8 @@ fn the_encounters_loot_list() {
         rolled.len() - 1,
         "Remove takes the line"
     );
+    // The removal's Undo stands `L` after its words (`kit::Message::action`, #1178).
+    shell.capture("run-loot__06-loot-removed__1200x1400");
     shell.click("Undo remove loot");
     assert_eq!(loot(&mut shell), rolled, "Undo puts it back");
     // The arrow keys choose a suggestion: Down from the field takes the first, Down the next, Up

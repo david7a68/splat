@@ -424,6 +424,14 @@ impl Undo {
     }
 }
 
+impl super::outcome::MessageAction for Undo {
+    /// Its button's hang (a `line_start` Undo's), so a message beside it keeps `L` to its
+    /// words.
+    fn hang(&self) -> gpui::Pixels {
+        self.button.hang()
+    }
+}
+
 impl RenderOnce for Undo {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.button.element_id().clone();
