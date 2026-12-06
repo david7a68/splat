@@ -663,7 +663,9 @@ impl Reader {
             others_unsaved,
         })? {
             Ended::Written(rename, owner) => {
-                self.keep(Some(owner), |owner| ReaderResult::FileRename(owner, rename));
+                self.keep(Some(owner), |owner| {
+                    ReaderResult::FileRename(owner, *rename)
+                });
                 Some(RenameEnd::Written)
             }
             Ended::Refused => Some(RenameEnd::Refused),

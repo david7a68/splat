@@ -3638,9 +3638,8 @@ impl Reader {
         if !self.held.texts.same(&other.held.texts) {
             self.held.texts = other.held.texts.clone();
         }
-        if !self.held.renames.same(&other.held.renames) {
-            self.held.renames = other.held.renames.clone();
-        }
+        // A handle: the clone is the same owner.
+        self.held.renames = other.held.renames.clone();
     }
 
     /// The run refused `Add to fight` for `entry`: its reason waits in the footer, owned by the

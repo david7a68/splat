@@ -117,7 +117,7 @@ pub(crate) enum RenameMove<'a> {
 pub(crate) enum Ended {
     /// The files are written: the rename, for its result and its Undo, and the note's owner
     /// where its file is now.
-    Written(FileRename, NoteOwner),
+    Written(Box<FileRename>, NoteOwner),
     /// It did not happen; its note's row says why (`Renames::refused`).
     Refused,
 }
@@ -161,11 +161,6 @@ fn start(
 }
 
 impl Renames {
-    /// The same owner.
-    pub(crate) fn same(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.0, &other.0)
-    }
-
     /// The one move of a rename (see the module's words). How it ended, at the frame it ends.
     pub(crate) fn step(&self, by: RenameMove<'_>) -> Option<Ended> {
         self.0.borrow_mut().step(by)
@@ -242,9 +237,7 @@ impl Owner {
                 },
             ) => {
                 // World renames only a campaign's own note.
-                let Some(key) = NoteOwner::of(item, campaign) else {
-                    return None;
-                };
+                let key = NoteOwner::of(item, campaign)?;
                 self.refused.remove(&key);
                 // Typed words go with the file: they are saved first, and then the file is the
                 // bytes the note's text draft holds. So are the other notes' words, as their
@@ -341,7 +334,9 @@ impl Owner {
                     })(),
                 };
                 Some(match written {
-                    Ok(rename) => Ended::Written(rename, checking.key.moved_to(&checking.to)),
+                    Ok(rename) => {
+                        Ended::Written(Box::new(rename), checking.key.moved_to(&checking.to))
+                    }
                     Err(reason) => {
                         self.refused.insert(checking.key, reason);
                         Ended::Refused
