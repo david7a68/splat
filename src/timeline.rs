@@ -1813,10 +1813,11 @@ impl Book {
         Ok(())
     }
 
-    /// The newest Place after result of this book's file, to show (`Placed`).
-    pub fn placed_shown(&self) -> Option<crate::design::results::Shown<'_, Placed>> {
+    /// The Place after results of this book's file, newest first, to show (`Placed`). A move
+    /// ends every older one, as it changes the order they left.
+    pub fn placed_shown(&self) -> impl Iterator<Item = crate::design::results::Shown<'_, Placed>> {
         let scope = self.path.as_deref().unwrap_or(Path::new(""));
-        self.results.placed.newest_first(scope).next()
+        self.results.placed.newest_first(scope)
     }
 
     /// `Undo move` of a Place after, pressed on the result its ticket names: the story order

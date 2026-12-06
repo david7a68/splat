@@ -1130,9 +1130,9 @@ impl TimelinePage {
                 }
             }));
         }
-        // The newest Place after (`Placed`): the book ends one at the next act on its event or
-        // a change of the order. Its Undo names the event, as the plan's moves do.
-        if let Some(shown) = book.placed_shown() {
+        // Each kept Place after (`Placed`): the book ends one at the next act on its event or a
+        // change of the order. Its Undo names the event, as the plan's moves do.
+        for shown in book.placed_shown() {
             messages.kept(shown.outcome(frame, |placed| {
                 Said::new(crate::sentence!("Moved “{}”.", placed.label()))
                     .undo(
