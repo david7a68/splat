@@ -144,6 +144,16 @@ impl RelativePath {
         })
     }
 
+    /// The Timeline event this link names (`[Rest](Timeline.md#^<id>)`), by the rule of a
+    /// `[[link]]` (`LinkText::event`), else `None`.
+    pub fn event(&self) -> Option<&str> {
+        LinkText {
+            name: self.path.trim(),
+            heading: self.section.strip_prefix('#').map(str::trim),
+        }
+        .event()
+    }
+
     /// It starts with `./` or `../`: it names only the place it gives from its note's folder.
     /// Any other path that names no note there is read from the campaign's root, then as a
     /// name, as a `[[link]]` is.

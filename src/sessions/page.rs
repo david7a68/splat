@@ -2413,8 +2413,6 @@ impl Sessions {
         {
             draft.save();
         }
-        self.plan_lines_follow_save();
-        self.moves_follow_save();
     }
 
     pub fn folder_missing(&self) -> bool {

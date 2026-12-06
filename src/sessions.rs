@@ -11,7 +11,7 @@ pub use splat_content_ui::note_draft::WriteUndo;
 /// A note's words and their three writes, shared with a world entry's text.
 pub use splat_content_ui::note_draft::body as note_body;
 use splat_content_ui::note_draft::{
-    FileDraft, NoteFile, Refusal, Refused, UndoRefused, not_saved, replace_owned_io,
+    ActWrite, FileDraft, NoteFile, Refusal, Refused, UndoRefused, not_saved, replace_owned_io,
 };
 #[path = "sessions/folder_read.rs"]
 pub mod folder_read;
@@ -2286,12 +2286,15 @@ impl Draft {
             let _ = body.replace(after);
         });
         self.edited();
-        let mut undo = NoteUndo {
+        // The act waits in the draft for the write that writes it: its own save below, or a
+        // later one (`FileDraft::act_waits`).
+        let write_of = self.core.act_waits(act.after());
+        let undo = NoteUndo {
             path: self.path.as_path().into(),
             note,
             act,
             properties,
-            bytes: Box::new(ActBytes { saved: None }),
+            bytes: Box::new(ActBytes { write: write_of }),
         };
         if write == Apply::WithTyping {
             return Ok(undo);
@@ -2301,10 +2304,7 @@ impl Draft {
         // Otherwise the fragment waits in the draft, and the note's own state says why: a
         // failed save, or a file that changed or went between the check and the save.
         match &self.state {
-            DraftState::Saved => {
-                undo.bytes.saved = self.saved_act(&undo.act);
-                Ok(undo)
-            }
+            DraftState::Saved => Ok(undo),
             DraftState::Failed(error) => Err(ActFault::NotSaved(error.clone(), undo)),
             _ => Err(ActFault::NotSaved(String::new(), undo)),
         }
@@ -2575,12 +2575,13 @@ pub struct NoteUndo {
     bytes: Box<ActBytes>,
 }
 
-/// A note act's file bytes: the Undo of the save that wrote the fragment (`Draft::saved_act`,
-/// from what the guarded writer did). One that waits in the draft (`saved: None`) is taken back
-/// from the draft alone.
+/// A note act's file bytes: the write that wrote the act, which the draft's write hands to it
+/// (`ActWrite`). One state per act: it waits in the draft that made it (taken back from that
+/// draft alone); then it is written, with the Undo of THAT write (taken back from the file,
+/// exactly), or written together with other words (refused); a draft that ends first ends it.
 #[derive(Clone, Debug, PartialEq)]
 struct ActBytes {
-    saved: Option<WriteUndo>,
+    write: ActWrite,
 }
 
 /// Who writes a session note's file (`note_draft::Writer`): a rewards act leaves its record.
@@ -2626,7 +2627,7 @@ impl NoteUndo {
 
     /// Whether the act's fragment is in the file. One whose save failed waits in the draft.
     pub fn written(&self) -> bool {
-        self.bytes.saved.is_some()
+        matches!(self.bytes.write.written(), Some(Some(_)))
     }
 
     /// Whether this Undo still applies to the note in this draft.
@@ -2655,18 +2656,12 @@ impl NoteUndo {
         }
     }
 
-    /// An act of `Apply::Now` whose save failed: once a later save wrote the draft with the
-    /// fragment, the fragment is written, and its Undo goes back through the checked path.
-    pub fn follow_save(&mut self, draft: &Draft) {
-        if self.bytes.saved.is_none() && !draft.unsaved() && self.live(draft) {
-            self.bytes.saved = draft.saved_act(&self.act);
-        }
-    }
-
-    /// Put back the words from before the act. A fragment that waits in the draft leaves the
-    /// draft, with no look at the disk, as typed words would. A written one goes back only while
-    /// the file holds exactly the bytes the act's save wrote, and the file gets back exactly the
-    /// bytes from before the act, at once (`Draft::undo_saved_act`).
+    /// Put back the words from before the act. A fragment that waits in the draft that made it
+    /// leaves that draft, with no look at the disk, as typed words would. A written one goes back
+    /// only while the file holds exactly the bytes the write of the act wrote, and the file gets
+    /// back exactly the bytes from before that write, at once (`Draft::undo_saved_act`). One
+    /// written together with other words, or whose draft ended before a write, is refused: no
+    /// record is the act's alone.
     pub fn undo(&self, draft: &mut Draft) -> Result<(), ActFault> {
         if !self.owns(draft) {
             return Err(ActFault::OtherNote);
@@ -2680,7 +2675,13 @@ impl NoteUndo {
                 (prefix.to_owned(), self.act.before().to_owned())
             })
         };
-        if let Some(saved) = &self.bytes.saved {
+        let saved = match self.bytes.write.written() {
+            Some(Some(saved)) => Some(saved),
+            Some(None) => return Err(ActFault::LineChanged),
+            None if draft.holds_act(&self.bytes.write) => None,
+            None => return Err(ActFault::LineChanged),
+        };
+        if let Some(saved) = saved {
             // The act's Undo is an act's write too; nothing keeps an Undo of it.
             // The act's words and properties are still the ones it left.
             back(&draft.prefix, &draft.body).ok_or(ActFault::LineChanged)?;
@@ -2691,16 +2692,19 @@ impl NoteUndo {
             return match draft.undo_saved_act(saved, &self.act) {
                 Ok((_, None)) => Ok(()),
                 // The words are back in the draft; only the save failed.
-                Ok((act, Some(error))) => Err(ActFault::NotSaved(
-                    error,
-                    NoteUndo {
-                        path: self.path.clone(),
-                        note: self.note,
-                        act,
-                        properties,
-                        bytes: Box::new(ActBytes { saved: None }),
-                    },
-                )),
+                Ok((act, Some(error))) => {
+                    let write = draft.act_waits(act.after());
+                    Err(ActFault::NotSaved(
+                        error,
+                        NoteUndo {
+                            path: self.path.clone(),
+                            note: self.note,
+                            act,
+                            properties,
+                            bytes: Box::new(ActBytes { write }),
+                        },
+                    ))
+                }
                 // Other bytes in the file: the draft meets them as an act would (it follows the
                 // file while it holds no unsaved words), and nothing is written.
                 Err(ActFault::Changed) => {

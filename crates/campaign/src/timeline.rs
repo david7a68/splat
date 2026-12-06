@@ -590,15 +590,27 @@ pub fn each_reference<'a>(
     }
 }
 
-/// The event ids `text` links to, each once, in the order they first appear.
+/// The event ids `text` links to, each once: its `[[Timeline#^…]]` links in the order they first
+/// appear, then its Markdown block links to the Timeline (`[Rest](Timeline.md#^…)`, read by
+/// `links::RelativePath`). The rename writer changes only the first form (`each_reference`).
 pub fn referenced_ids(text: &str) -> Vec<String> {
+    use splat_content::content::links::RelativePath;
     let mut seen = std::collections::HashSet::new();
     let mut ids = Vec::new();
-    each_reference(text, |_, _, id, _| {
-        if seen.insert(id) {
+    let mut found = |id: &str| {
+        if seen.insert(id.to_owned()) {
             ids.push(id.to_owned());
         }
-    });
+    };
+    each_reference(text, |_, _, id, _| found(id));
+    for destination in splat_content::content::uses::markdown_destinations(text) {
+        if let Some(id) = RelativePath::of(&destination)
+            .as_ref()
+            .and_then(RelativePath::event)
+        {
+            found(id);
+        }
+    }
     ids
 }
 

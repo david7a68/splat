@@ -132,7 +132,7 @@ pub fn visible_links(text: &str) -> Vec<String> {
 
 /// The destinations of the Markdown links a reader shows (`[words](destination)`, and
 /// `<destination>` for one with spaces), as written.
-fn markdown_destinations(text: &str) -> Vec<String> {
+pub fn markdown_destinations(text: &str) -> Vec<String> {
     let mut found = Vec::new();
     visible_parts(text, |part| {
         let mut rest = part;
