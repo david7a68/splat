@@ -1886,6 +1886,21 @@ impl Splat {
             .map(|campaign| campaign.path);
         self.screen
             .follow(root.as_deref(), self.page == Page::Screen, activated, ctx);
+        // A file rename whose check is done writes its files, and the next index takes them in;
+        // one that an outside change refused has the files checked, so the next press reads it.
+        let open = self.campaigns.active_campaign();
+        let others_unsaved = self.sessions.has_unsaved_words();
+        let ends = [&mut self.world_page.reader, &mut self.lookup.reader]
+            .map(|reader| reader.follow_rename(open.as_ref(), others_unsaved));
+        for end in ends {
+            match end {
+                Some(world::model::RenameEnd::Written) => {
+                    self.lookup.files_written(lookup::Changed::Everything);
+                }
+                Some(world::model::RenameEnd::Refused) => self.lookup.check_files(),
+                None => {}
+            }
+        }
         self.lookup.poll(ctx, &self.campaigns);
         // The portraits of the members made by hand, found through the index's images: only
         // when the index or the members changed.
