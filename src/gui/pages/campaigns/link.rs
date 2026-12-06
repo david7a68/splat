@@ -209,7 +209,7 @@ fn run_folder(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
         .max_w(FORM_WIDTH)
         .child(heading);
     let encounters = &mut root.app.encounters;
-    let (Some(words), Some(folder)) = (
+    let (Some(words), Some(row)) = (
         encounters.run_folder().map(str::to_owned),
         encounters.folder_row(&active),
     ) else {
@@ -219,8 +219,7 @@ fn run_folder(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     };
     let closed = encounters.draft_dirty();
     let focus = encounters.take_run_folder_focus();
-    let row = folder.row;
-    let lines = encounters.run_folder_lines(&active, Some(folder.left));
+    let lines = encounters.run_folder_lines(&active);
     let field = TextField::new(
         gpui::ElementId::Name(format!("run_folder-{}", active.id).into()),
         words,

@@ -2683,7 +2683,10 @@ one control's height, so the save row never moves. Rules and runs puts its save 
 the start of one row with `Save run settings` at its end; without room, the state's words wrap before Save. After
 a Save writes (also a repair), the row says `Saved` until the form's next edit, another campaign, or a change of the
 file's rules outside Splat; an edit put back then says `No changes`. The run folder's row follows the same rule for
-the folder (also after a move). Each Save reads the campaign again and keeps the other draft.
+the folder (also after a move). Each Save reads the campaign again and keeps the other draft and its answer. A run
+settings draft is only the fields the DM edited, over the file's values, so a read brings in every field the DM did not
+touch; a field that changed in the file too is a conflict, and Save waits with its reason while the draft's warning
+offers `Keep my changes` (Discard takes the file's).
 
 The editor header keeps Save and Start on line one, `L` after the name field (the shared draft head, below in Groups
 and changes); the name field gives up width for them, also beside Lookup at the minimum window. They take a line of

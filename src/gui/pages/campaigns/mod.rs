@@ -65,7 +65,7 @@ pub(crate) fn save_key(root: &mut SplatRoot, _: &mut Context<SplatRoot>) {
                         .app
                         .encounters
                         .folder_row(&active)
-                        .is_some_and(|folder| folder.row.state.can_save())
+                        .is_some_and(|row| row.state.can_save())
                 {
                     root.app.encounters.save_run_folder(&active);
                 }
