@@ -7,6 +7,11 @@
 //!
 //! The conversion adds the Count column after Side, each row's cell `1` (the count each row
 //! had), and changes nothing else in the file: not the DM's words, not a row it cannot read.
+//! It runs over the notes that the load read (`content_workspace::read_campaign_folder`; the
+//! reader marks each with `FlagKind::FormerRoster`, so there is no second walk), and it replaces
+//! a file only while the file holds the bytes the load read (`file_batch::write`). A note that
+//! does not convert, or that changed since, stays as it is, named by its own flag; it stops only
+//! itself. The folder is read again only when a note changed.
 use super::{Column, Entry, Flag, FlagKind, owned_table, table};
 
 /// The former header.
