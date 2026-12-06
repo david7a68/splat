@@ -632,7 +632,10 @@ fn a_new_encounter_is_built_saved_and_removed() {
         let filter = super::editor::filter(&root.ctx);
         root.app
             .encounters
-            .add_view(filter)
+            .add_view(
+                splat_encounters_ui::encounters::model::Roster::Encounter,
+                filter,
+            )
             .map_or_else(Vec::new, |add| {
                 add.results
                     .iter()
@@ -3147,6 +3150,103 @@ fn an_npc_is_found_and_added_by_its_name() {
         "the NPC on the roster says In roster"
     );
     shell.capture("npc-in-encounter__02-npc-in-roster__1200x800");
+    // An entry dragged from Lookup onto the roster is added by its Add: the Guard once more. An
+    // entry that is no creature does not land; nor does the NPC, in the roster now, as its Add
+    // row says In roster.
+    shell.press("ctrl-k");
+    for _ in 0..200 {
+        if shell.read(|root| root.app.lookup.index().is_some()) {
+            break;
+        }
+        shell.wait(std::time::Duration::from_millis(50));
+    }
+    // Lookup reads the campaign again, with the NPC's note written above.
+    shell.update(|root, _, _| root.app.lookup.refresh());
+    // The row of the first match of `query` whose entry `wanted` names (by its name and kind).
+    let result = |shell: &mut Shell, query: &str, wanted: &dyn Fn(&str, &str) -> bool| {
+        let mut found = None;
+        for _ in 0..200 {
+            shell.update(|root, _, cx| {
+                root.app.lookup.set_query(query);
+                cx.notify();
+            });
+            shell.settle();
+            found = shell.read(|root| {
+                let lookup = &root.app.lookup;
+                let index = lookup.index()?;
+                (0..lookup.result_count()).find(|&at| {
+                    lookup.result_row(at).is_some_and(|row| match row.to {
+                        Some(crate::lookup::card::Destination::Object { id, .. }) => {
+                            index.items.iter().any(|item| {
+                                item.entry.id == id && wanted(&row.title, &item.entry.kind)
+                            })
+                        }
+                        _ => false,
+                    })
+                })
+            });
+            // Found, and drawn.
+            if let Some(row) = found.and_then(|at| shell.bounds(&format!("id:lookup-result-{at}")))
+            {
+                return row.center();
+            }
+            shell.wait(std::time::Duration::from_millis(50));
+        }
+        panic!("{query}: no wanted row among Lookup's results: {found:?}")
+    };
+    let roster = |shell: &mut Shell| {
+        shell
+            .bounds("id:encounter-roster-drop")
+            .expect("the roster")
+            .center()
+    };
+    let guards = |shell: &mut Shell| {
+        shell
+            .read(|root| root.app.encounters.roster_names().unwrap_or_default())
+            .iter()
+            .filter(|name| *name == "Guard")
+            .count()
+    };
+    let before = guards(&mut shell);
+    let from = result(&mut shell, "Guard", &|title, _| title == "Guard");
+    let to = roster(&mut shell);
+    shell.drag(from, to);
+    assert_eq!(
+        guards(&mut shell),
+        before + 1,
+        "the Guard dragged from Lookup is in the roster"
+    );
+    let count = roster_len(&mut shell);
+    let from = result(&mut shell, "fire", &|_, kind| {
+        kind != "creature" && kind != "world"
+    });
+    let to = roster(&mut shell);
+    shell.drag(from, to);
+    assert_eq!(
+        roster_len(&mut shell),
+        count,
+        "an entry that is no creature does not land on the roster"
+    );
+    let rook = shell.read(|root| {
+        let index = root.app.lookup.index().expect("the index");
+        let at = index
+            .items
+            .iter()
+            .position(|item| item.entry.name == "Rook Ambry")
+            .expect("the NPC in the index");
+        index.entry_file(at).expect("its file")
+    });
+    assert_eq!(
+        shell.read(|root| {
+            root.app.encounters.drop_adds(
+                splat_encounters_ui::encounters::model::Roster::Encounter,
+                &rook,
+            )
+        }),
+        None,
+        "the NPC in the roster does not land again"
+    );
+    shell.click("Close Lookup");
 
     // FF8: a copy of the note claims the same identity. The search says so with each file's
     // repair; `Make Rook copy.md a separate note` gives the copy its own identity, and the

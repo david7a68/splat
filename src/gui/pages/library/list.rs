@@ -528,6 +528,11 @@ pub(super) fn entries_column(
                         let c = colors();
                         let name: SharedString = entry.name.clone().into();
                         let press = row_keys.clone();
+                        // A drag of the row carries its entry (`kit::drag::Entry`: folder, file,
+                        // id): into a note as its link, into an encounter as a creature.
+                        let drag = entry.entry.clone().map(|file| {
+                            (file, kit::drag::Ghost::new(icons::LIBRARY, name.clone()))
+                        });
                         Some(
                             div()
                                 .id(ElementId::Name(format!("library-entry-{id}").into()))
@@ -542,6 +547,7 @@ pub(super) fn entries_column(
                                     .height(px(crate::design::ENTRY_ROW_HEIGHT))
                                     .selected(entry.selected)
                                     .unsaved(unsaved == Some(entry.id))
+                                    .drags(drag)
                                     .child(
                                         div()
                                             .flex()
@@ -630,21 +636,31 @@ fn entry_keys(root: &mut SplatRoot, list: &ListView) -> kit::Keys<SplatRoot> {
 /// What an entry's row does from its keys and its menu: the one list of its commands, so a new
 /// command is one more item here.
 fn entry_commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
-    let Some((_, Some((entry, path)))) = root.app.library.listed_note(id) else {
+    let Some((_, Some(file))) = root.app.library.listed_note(id) else {
         return Vec::new();
     };
-    // The row's own file in the link index: two files can hold one id (a sync conflict's
-    // copy), and each row acts on its own. A file the index does not hold has no link.
+    // The row's own file in the link index, by the one resolver a drag of the row uses: two
+    // files can hold one id (a sync conflict's copy, two packages), and each row acts on its
+    // own. A file the index does not hold, or no link can name alone, has no Copy link.
     let Some(index) = super::link_index(root) else {
         return Vec::new();
     };
-    let Some(position) = index.at_file(entry, &path) else {
+    let Ok(position) = index.at_entry_file(&file) else {
         return Vec::new();
     };
-    let link = index.link_to(position);
+    let Ok(link) = crate::gui::links::written_link(
+        &index,
+        position,
+        None,
+        splat_content_ui::note_editor::LinkContext::Prose,
+    ) else {
+        return Vec::new();
+    };
+    let link = link.text().to_owned();
+    let entry = &index.items[position].entry;
     let to = crate::lookup::card::Destination::Object {
-        id: entry,
-        path,
+        id: entry.id,
+        path: entry.path.clone(),
         heading: None,
     };
     vec![

@@ -282,9 +282,10 @@ fn attach(
 /// entry says what it is. A row whose link only Splat reads says so before the pick.
 fn note_row(index: &ContentIndex, at: usize) -> Option<kit::PickerRow<NoteKey>> {
     let item = index.items.get(at)?;
-    let splat_only = matches!(
+    // A file no link can name alone (`written_link` refuses) says so too: its pick says why.
+    let splat_only = !matches!(
         written_link(index, at, None, LinkContext::Prose),
-        NoteLink::SplatOnly(_)
+        Ok(NoteLink::Vault(_))
     );
     let detail = match (item.is_campaign_note(), splat_only) {
         (true, false) => kit::picker::Detail::Path(item.entry.path.clone().into()),
@@ -357,13 +358,16 @@ fn leads_to(index: &ContentIndex, target: &str, at: usize) -> bool {
 /// written in `context`. Read back as the Reader reads it, the link names that item with those
 /// words; when its name or path cannot (two files one name can make sure of, `]]` in a file
 /// name), the link names the item's id. It is a vault link when the item is a file of the
-/// campaign named by its name or path; a book's entry or a link by id only Splat reads.
-fn written_link(
+/// campaign named by its name or path; a book's entry or a link by id only Splat reads. The one
+/// writer of a link to an item, for every caller (the picker, Copy link, a drop): a link that
+/// does not read back to that file, by the Reader's own resolver, is refused with why (two files
+/// claim the id, and no name or path tells this one apart).
+pub(crate) fn written_link(
     index: &ContentIndex,
     at: usize,
     shown: Option<&str>,
     context: LinkContext,
-) -> NoteLink {
+) -> Result<NoteLink, String> {
     let item = &index.items[at];
     let note = index.entry_of(at);
     let base = index.link_to(at);
@@ -382,12 +386,22 @@ fn written_link(
         parsed(&link).is_some_and(|(found, words)| words == shown && leads_to(index, &found, note));
     let by_id = target.parse::<uuid::Uuid>().is_ok();
     match (reads_back, item.is_campaign_note() && !by_id) {
-        (true, true) => NoteLink::Vault(for_context(&link, context)),
-        (true, false) => NoteLink::SplatOnly(for_context(&link, context)),
-        (false, _) => NoteLink::SplatOnly(for_context(
-            &format!("[[{}|{shown}]]", item.entry.id),
-            context,
-        )),
+        (true, true) => Ok(NoteLink::Vault(for_context(&link, context))),
+        (true, false) => Ok(NoteLink::SplatOnly(for_context(&link, context))),
+        (false, _) => {
+            let by_id = format!("[[{}|{shown}]]", item.entry.id);
+            let reads_back = parsed(&by_id)
+                .is_some_and(|(found, words)| words == shown && leads_to(index, &found, note));
+            if reads_back {
+                Ok(NoteLink::SplatOnly(for_context(&by_id, context)))
+            } else {
+                Err(format!(
+                    "Two files claim the id of {}, and no link can name this one alone. Repair \
+                     one of them first.",
+                    item.entry.path
+                ))
+            }
+        }
     }
 }
 
@@ -469,18 +483,37 @@ impl kit::LinkSource for CampaignLinks {
         Some(place.encode())
     }
 
-    fn link(&self, key: &NoteKey, shown: Option<&str>, context: LinkContext) -> Option<NoteLink> {
-        let index = self.index()?;
+    fn link(
+        &self,
+        key: &NoteKey,
+        shown: Option<&str>,
+        context: LinkContext,
+    ) -> Result<NoteLink, String> {
+        let gone = || "That note is gone from the campaign.".to_owned();
+        let index = self.index().ok_or_else(gone)?;
         match key {
             NoteKey::File { id, path } => {
-                let at = index.at_file(*id, path)?;
-                Some(written_link(&index, at, shown, context))
+                let at = index.at_file(*id, path).ok_or_else(gone)?;
+                written_link(&index, at, shown, context)
             }
-            NoteKey::Event { id } => {
-                let events = self.events()?;
-                event_link(&index, &events, events.place(id)?, shown, context)
-            }
+            NoteKey::Event { id } => self
+                .events()
+                .and_then(|events| event_link(&index, &events, events.place(id)?, shown, context))
+                .ok_or_else(gone),
         }
+    }
+
+    fn entry_link(
+        &self,
+        entry: &crate::lookup::EntryFile,
+        shown: Option<&str>,
+        context: LinkContext,
+    ) -> Result<NoteLink, String> {
+        let index = self
+            .index()
+            .ok_or_else(|| "The campaign’s notes are still loading.".to_owned())?;
+        let at = index.at_entry_file(entry)?;
+        written_link(&index, at, shown, context)
     }
 
     fn plan(&self, made: Made, context: LinkContext, cx: &mut App) -> Result<NewNote, String> {
@@ -655,8 +688,8 @@ pub(crate) fn picked(root: &mut SplatRoot, pick: kit::Pick<NoteKey>) -> Result<S
                 let at = index.at_file(*id, path)?;
                 Some(written_link(&index, at, None, LinkContext::Prose))
             })
-            .map(|link| link.text().to_owned())
-            .ok_or_else(|| "That note is gone from the campaign.".to_owned()),
+            .unwrap_or_else(|| Err("That note is gone from the campaign.".to_owned()))
+            .map(|link| link.text().to_owned()),
         kit::Pick::Create(name) => {
             let new = plan(root, Made::Note(name), LinkContext::Prose)?;
             // The Scene field's Create has no Undo of its own yet.
@@ -730,7 +763,7 @@ mod tests {
                 let written = written_link(&index, at, None, LinkContext::Prose);
                 let row = note_row(&index, at).expect("a row");
                 let says = matches!(&row.detail, Some(kit::picker::Detail::Words(words)) if words.starts_with("Splat only"));
-                match &written {
+                match &written.expect("a link") {
                     NoteLink::Vault(link) => {
                         let (target, _) = parsed(link).expect("one wiki link");
                         assert!(
@@ -761,12 +794,12 @@ mod tests {
             };
             assert_eq!(
                 written_link(&index, at("Places/Bran.md"), Some("a [b] c"), LinkContext::Prose),
-                NoteLink::Vault("[[Places/Bran|a [b] c]]".to_owned()),
+                Ok(NoteLink::Vault("[[Places/Bran|a [b] c]]".to_owned())),
                 "the words shown stay as given"
             );
             assert_eq!(
                 written_link(&index, at("Places/Bran.md"), None, LinkContext::Table),
-                NoteLink::Vault("[[Places/Bran\\|Bran]]".to_owned()),
+                Ok(NoteLink::Vault("[[Places/Bran\\|Bran]]".to_owned())),
                 "a table writes \\|"
             );
         });
@@ -847,7 +880,7 @@ mod tests {
                 && matches!(&eve.detail, Some(kit::picker::Detail::Words(words)) if words.starts_with("Splat only"))
                 && matches!(
                     links.link(&eve.key, None, LinkContext::Prose),
-                    Some(NoteLink::SplatOnly(_))
+                    Ok(NoteLink::SplatOnly(_))
                 ),
             "a Day has no block in the Timeline file, so its row and link are Splat only"
         );
@@ -871,7 +904,7 @@ mod tests {
             (Some("the storm"), LinkContext::Prose),
             (Some("the storm"), LinkContext::Table),
         ] {
-            let Some(NoteLink::Vault(link)) = links.link(&row.key, shown, context) else {
+            let Ok(NoteLink::Vault(link)) = links.link(&row.key, shown, context) else {
                 panic!("an event's link is a vault link");
             };
             // The bytes as written, `\|` and all, through each reader's one split.

@@ -16,7 +16,7 @@ use gpui::{
 };
 use splat_encounters_ui::encounters::model::{
     ANY_ENCOUNTER, BelongsDetail, BelongsMatches, BelongsRevision, ChangesOf, GroupAt, GroupFields,
-    GroupView, HeadAct, MemberAct, MemberRow, NarrowPane,
+    GroupView, HeadAct, MemberAct, MemberRow, NarrowPane, Roster,
 };
 use uuid::Uuid;
 
@@ -46,10 +46,10 @@ pub(super) fn render(
     let Some(view) = root.app.encounters.group_frame(sources.as_deref()) else {
         return div().into_any_element();
     };
-    let add = root.app.encounters.add_view(filter(&ctx));
+    let add = root.app.encounters.add_view(Roster::Group, filter(&ctx));
     let lines = root.app.encounters.group_footer(&active.path);
     let choices = kit::menu::is_open(&super::filter::menu_id(), window, cx)
-        .then(|| root.app.encounters.filter_choices());
+        .then(|| root.app.encounters.filter_choices(Roster::Group));
     let focus_name = root.app.encounters.take_focus_name();
     let focus_search = root.app.encounters.take_focus_search();
     // The room the editor is laid out in (beside Lookup, in the session plan), never more than
@@ -86,6 +86,8 @@ pub(super) fn render(
                         ("group-members-scroll", view.id.as_u128() as u64),
                         fields(root, GroupAt::Open, &view.fields, cx).max_w(LIST_MEASURE),
                     ));
+                let members =
+                    super::editor::roster_drop("group-members-drop", Roster::Group, members, cx);
                 super::common::reveal_drawn(root);
                 let room = if narrow { content } else { add_width - M };
                 let columns = super::editor::results_columns(root, &add, room, window);
@@ -166,7 +168,7 @@ pub(super) fn render(
 fn narrow_body(
     root: &SplatRoot,
     view: &GroupView,
-    members: kit::Pane,
+    members: AnyElement,
     side: AnyElement,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -199,7 +201,7 @@ fn narrow_body(
         .gap(S)
         .child(div().flex().child(tabs))
         .child(div().flex_1().min_h_0().child(match pane {
-            NarrowPane::Roster => members.into_any_element(),
+            NarrowPane::Roster => members,
             NarrowPane::Add => side,
         }))
         .into_any_element()

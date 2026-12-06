@@ -4576,6 +4576,176 @@ fn notes_panel_beside_another_page() {
         taken.is_empty(),
         "a press on blank room in the body of {taken:?} leaves the keyboard with no control"
     );
+    // An entry dragged from the Library's list onto the Notes panel's note goes in as its link,
+    // over the two lines selected there (a drop's one place, `insert_place`), as one step that
+    // Ctrl+Z takes back. The link opens that entry's file.
+    let words = note_words(&mut shell);
+    set_note(
+        &mut shell,
+        &words.replacen(
+            "## What happened\n",
+            &format!("## What happened\n\n{TWO_LINES}\n"),
+            1,
+        ),
+    );
+    shell.click(Page::Library.name());
+    if !shell.read(|root| root.app.sessions.notes_open) {
+        shell.press("ctrl-j");
+    }
+    let (row, file) = shell.read(|root| {
+        let library = &root.app.library;
+        (0..root.pages.library.list_rows)
+            .filter_map(|row| library.entry_row(row, None))
+            .find_map(|row| Some((row.id, row.entry?)))
+            .expect("a Library row with an entry")
+    });
+    let from = shell
+        .bounds(&format!("id:library-row-{row}"))
+        .expect("the entry's row")
+        .center();
+    let note = shell.bounds("Note text").expect("the Notes panel's note");
+    dropped_link(&mut shell, from, note.center(), &file);
+    // A heading's result in Lookup, dragged onto the Session page's note: the link to the note
+    // at that heading, as its Copy link names it.
+    shell.update(|root, _, _| {
+        let dir = root.app.campaigns.active_campaign().unwrap().path.clone();
+        std::fs::write(
+            dir.join("Keep.md"),
+            "# Keep\n\nStone walls.\n\n## Floodgate\n\nThe wheel is rusted.\n",
+        )
+        .unwrap();
+        root.app.lookup.refresh();
+        root.app.lookup.wait_for_load();
+    });
+    shell.settle();
+    shell.press("ctrl-j");
+    shell.click(Page::Sessions.name());
+    shell.press("ctrl-k");
+    let mut found = None;
+    for _ in 0..200 {
+        shell.update(|root, _, cx| {
+            root.app.lookup.set_query("Floodgate");
+            cx.notify();
+        });
+        shell.settle();
+        found = shell.read(|root| {
+            let lookup = &root.app.lookup;
+            (0..lookup.result_count()).find_map(|at| {
+                let file = lookup.result_file(at)?;
+                (file.heading.as_deref() == Some("Floodgate")).then_some((at, file))
+            })
+        });
+        if found
+            .as_ref()
+            .is_some_and(|(at, _)| shell.bounds(&format!("id:lookup-result-{at}")).is_some())
+        {
+            break;
+        }
+        shell.wait(std::time::Duration::from_millis(50));
+    }
+    let (at, file) = found.expect("the heading's result");
+    assert_eq!(
+        file.path, "Keep.md",
+        "a heading's result hands on its note's file"
+    );
+    let from = shell
+        .bounds(&format!("id:lookup-result-{at}"))
+        .expect("the result's row")
+        .center();
+    // Beside Lookup the Session page shows the plan or the note: the note.
+    shell.click("Note");
+    let note = shell.bounds("Note text").expect("the Session page's note");
+    dropped_link(&mut shell, from, note.center(), &file);
+    shell.click("Close Lookup");
+}
+
+/// Two lines a drop on a note replaces when they are selected (invented words).
+const TWO_LINES: &str = "Gulls circle the mast.\nThe ferryman waits by the reeds.";
+
+/// Drag from `from` to the note at `to`, with `TWO_LINES` of its words selected: the selection
+/// is replaced by the link to `file` exactly as the one writer writes it (`written_link`), and
+/// that link opens `file` (and its heading); one Ctrl+Z puts the words back.
+fn dropped_link(
+    shell: &mut Shell,
+    from: gpui::Point<gpui::Pixels>,
+    to: gpui::Point<gpui::Pixels>,
+    file: &crate::lookup::EntryFile,
+) {
+    // The note under `to`: the panel's, else the page's.
+    let note = shell
+        .update(|root, _, _| {
+            let session = root.app.sessions.gv_selected();
+            let editors = &root.pages.sessions.note.editors;
+            editors
+                .get(&(session, super::NoteView::Panel))
+                .filter(|_| root.app.sessions.notes_open)
+                .or_else(|| editors.get(&(session, super::NoteView::Page)))
+                .cloned()
+        })
+        .expect("the note's editor");
+    let before = note_words(shell);
+    let window = shell.update({
+        let note = note.clone();
+        move |_, _, cx| note.window(cx)
+    });
+    let start = before.find(TWO_LINES).expect("the two lines");
+    let end = start + TWO_LINES.len();
+    assert!(
+        window.start <= start && end <= window.end,
+        "the two lines are in what the note shows"
+    );
+    shell.update({
+        let note = note.clone();
+        move |_, window, cx| note.select(start..end, window, cx)
+    });
+    shell.drag(from, to);
+    let link = shell.read(|root| {
+        let index = root.app.lookup.index().expect("the index");
+        let at = index.at_entry_file(file).expect("the entry's item");
+        crate::gui::links::written_link(
+            &index,
+            at,
+            None,
+            splat_content_ui::note_editor::LinkContext::Prose,
+        )
+        .expect("a link")
+        .text()
+        .to_owned()
+    });
+    let linked = note_words(shell);
+    assert_eq!(
+        linked,
+        format!("{}{link}{}", &before[..start], &before[end..]),
+        "the entry dropped on the note is linked in place of the selected lines"
+    );
+    let target = link
+        .trim_start_matches("[[")
+        .trim_end_matches("]]")
+        .split('|')
+        .next()
+        .unwrap()
+        .to_owned();
+    let opens = shell.read(|root| {
+        root.app
+            .lookup
+            .index()
+            .expect("the index")
+            .note_link(&target, None)
+    });
+    assert!(
+        matches!(
+            &opens,
+            crate::lookup::card::Destination::Object { path, heading, .. }
+                if *path == file.path && *heading == file.heading
+        ),
+        "the dropped link opens the entry's own file: {link} opens {opens:?}, not {file:?}"
+    );
+    shell.press("ctrl-z");
+    assert_eq!(
+        note_words(shell),
+        before,
+        "one Ctrl+Z takes the dropped link back"
+    );
 }
 
 /// A press on no control inside the run page: above its dock (the Amount row), at the page
@@ -5833,6 +6003,13 @@ fn plan_fight_picker_search() {
 #[test]
 fn plan_group_assembly() {
     let mut shell = Shell::new("session-plan-groups", Seed::Groups);
+    // A saved encounter left open in Encounters: the group in the plan is the roster on screen,
+    // and its Add and a drop on it go to the group, never to that encounter.
+    shell.click(Page::Encounters.name());
+    let edit = first_target(&mut shell, "id:edit:");
+    shell.click(&edit);
+    assert!(shell.read(|root| root.app.encounters.editor_open()));
+    let encounter = shell.read(|root| root.app.encounters.roster_names());
     shell.click("Session");
     new_session(&mut shell, "The Crossing");
     wait_for_fights(&mut shell);
@@ -5872,6 +6049,58 @@ fn plan_group_assembly() {
         &mut shell,
         "session-plan-groups__02-plan-group-assembled__1200x800",
     );
+    // A creature dragged from Lookup onto the group: one member more, and the open encounter
+    // stays as it was.
+    shell.press("ctrl-k");
+    let mut found = None;
+    for _ in 0..200 {
+        shell.update(|root, _, cx| {
+            root.app.lookup.set_query("Guard");
+            cx.notify();
+        });
+        shell.settle();
+        found = shell.read(|root| {
+            let lookup = &root.app.lookup;
+            (0..lookup.result_count()).find(|&at| {
+                lookup
+                    .result_row(at)
+                    .is_some_and(|row| row.title == "Guard")
+            })
+        });
+        if found.is_some_and(|at| shell.bounds(&format!("id:lookup-result-{at}")).is_some()) {
+            break;
+        }
+        shell.wait(std::time::Duration::from_millis(50));
+    }
+    let at = found.expect("the Guard among Lookup's results");
+    let from = shell
+        .bounds(&format!("id:lookup-result-{at}"))
+        .expect("the Guard's row")
+        .center();
+    // Beside Lookup the group editor shows one pane at a time: its members.
+    shell.update(|root, _, cx| {
+        root.app
+            .encounters
+            .show_narrow_pane(splat_encounters_ui::encounters::model::NarrowPane::Roster);
+        cx.notify();
+    });
+    shell.settle();
+    let to = shell
+        .bounds("id:group-members-drop")
+        .expect("the group's members")
+        .center();
+    shell.drag(from, to);
+    assert_eq!(
+        shell.read(|root| root.app.encounters.group_members().map(|m| m.len())),
+        Some(2),
+        "the Guard dropped on the group is its member"
+    );
+    assert_eq!(
+        shell.read(|root| root.app.encounters.roster_names()),
+        encounter,
+        "the encounter left open stays as it was"
+    );
+    shell.click("Close Lookup");
     shell.press("ctrl-s");
     assert!(
         !shell.read(|root| root.app.encounters.group_open_in_plan()),

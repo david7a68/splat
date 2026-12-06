@@ -1099,6 +1099,13 @@ impl Draft {
         Ok(())
     }
     /// The group that takes what the search adds, if the DM chose one.
+    /// The adds go to a group of this encounter that the DM chose (`target_group`).
+    fn adds_to_group(&self) -> bool {
+        let Some(path) = self.add_to.as_deref() else {
+            return false;
+        };
+        self.groups.iter().any(|group| group.path() == path)
+    }
     fn target_group(&mut self) -> Option<&mut GroupDraft> {
         let path = self.add_to.as_deref()?;
         self.groups.iter_mut().find(|group| group.path() == path)
@@ -2777,6 +2784,9 @@ struct Snapshot {
         OnceLock<crate::design::memo::Revised<Arc<Vec<Arc<crate::encounter_run::RunCreature>>>>>,
     /// The party members (`members::source`) a run can let join late, from Arrivals.
     run_party: OnceLock<Arc<Vec<Arc<crate::encounter_run::RunCreature>>>>,
+    /// Each creature's place in `creatures`, by its id (`Snapshot::creature_by_id`): made once
+    /// per read, at the first drag over a roster.
+    by_id: OnceLock<std::collections::HashMap<Uuid, usize>>,
     /// The campaign's XP budget table and its party's levels, for each fight's difficulty.
     scale: Arc<crate::difficulty::Scale>,
 }
@@ -2810,6 +2820,10 @@ impl Snapshot {
         self.saved_options.directory(campaign)
     }
     fn npc_stat_block(&self, id: Uuid) -> Option<(Uuid, String)> {
+        self.npc_stat_block_of(id, |stat| self.creatures.iter().any(|c| c.id == stat))
+    }
+    /// `npc_stat_block`, with `listed` saying whether a stat block is one of `creatures`.
+    fn npc_stat_block_of(&self, id: Uuid, listed: impl Fn(Uuid) -> bool) -> Option<(Uuid, String)> {
         let npc = &self.catalogue.entries.get(&id)?.entry;
         if npc.kind != "world" || !crate::world::fights(npc) {
             return None;
@@ -2817,10 +2831,40 @@ impl Snapshot {
         let value = npc.fields.get("splat_world")?.get("creature")?;
         let reference: EntryRef = serde_yaml_ng::from_value(value.clone()).ok()?;
         let stat = self.catalogue.resolve_ref(&reference).ok()?;
-        self.creatures
-            .iter()
-            .any(|c| c.id == stat)
-            .then(|| (stat, npc.name.clone()))
+        listed(stat).then(|| (stat, npc.name.clone()))
+    }
+    /// The creature of id `id`, by the map of this read's creatures by id: made at its first
+    /// ask (the first drag over a roster), in O(n), then O(1).
+    fn creature_by_id(&self, id: Uuid) -> Option<&Creature> {
+        let by_id = self.by_id.get_or_init(|| {
+            self.creatures
+                .iter()
+                .enumerate()
+                .map(|(at, creature)| (creature.id, at))
+                .collect()
+        });
+        by_id.get(&id).map(|&at| &self.creatures[at])
+    }
+    /// The creature an entry a row handed on is (`kit::drag::Entry`): the creature of its id
+    /// whose file is that file, in that folder (two packages can each hold one path under one
+    /// id). A heading is no creature.
+    fn creature_of_file(&self, file: &splat_content_ui::lookup::EntryFile) -> Option<&Creature> {
+        use splat_content_ui::lookup::Folder;
+        if file.heading.is_some() {
+            return None;
+        }
+        let indexed = self.catalogue.entries.get(&file.id)?;
+        let folder = if indexed.private {
+            Folder::Campaign
+        } else if self.catalogue.modules.first().map(|module| module.id) == Some(indexed.owner) {
+            Folder::Builtin
+        } else {
+            Folder::Package(indexed.owner)
+        };
+        if indexed.entry.path != file.path || folder != file.folder {
+            return None;
+        }
+        self.creature_by_id(file.id)
     }
     /// The creatures a search offers from this read: all, or only those no NPC links.
     fn search_list(&self, unlinked: bool) -> SearchList<'_> {
@@ -2830,13 +2874,20 @@ impl Snapshot {
             revision: self.revision,
         }
     }
-    fn already_on_roster(&self, draft: &Draft, creature: &Creature) -> bool {
+    /// The creature is on `draft`'s roster: a party member by its id, an NPC by its stat block
+    /// and name. `listed`: whether a stat block is one of this read's creatures.
+    fn already_on_roster_by(
+        &self,
+        draft: &Draft,
+        creature: &Creature,
+        listed: &dyn Fn(Uuid) -> bool,
+    ) -> bool {
         creature.party
             && draft.setup.roster.iter().any(|slot| {
                 slot.creature.as_ref().and_then(|reference| reference.id) == Some(creature.id)
             })
             || self
-                .npc_stat_block(creature.id)
+                .npc_stat_block_of(creature.id, listed)
                 .is_some_and(|(stat, name)| {
                     draft.setup.roster.iter().any(|slot| {
                         slot.creature.as_ref().and_then(|reference| reference.id) == Some(stat)
@@ -3109,6 +3160,7 @@ impl Snapshot {
             entry_names,
             run_creatures: OnceLock::new(),
             run_party: OnceLock::new(),
+            by_id: OnceLock::new(),
             scale: Arc::new(scale),
             saved_options: options,
             campaign_text: document.text,
@@ -7769,6 +7821,7 @@ mod tests {
         reason = "a test writes its fixtures and outside changes in a temporary folder"
     )]
     use super::*;
+    use crate::encounters::model::Roster;
     /// A read made now (after a save, or `refresh_now`) ends the older read still in flight, so
     /// that read's result cannot land later and put back the campaign as it was before.
     #[test]
@@ -8322,17 +8375,20 @@ mod tests {
         };
         page.set_search("fenstalker");
         let before = ranked();
-        assert!(page.add_view(Filter::default()).is_some());
+        assert!(
+            page.add_view(Roster::Encounter, Filter::default())
+                .is_some()
+        );
         let seen = ranked();
         assert!(seen > before, "the words ranked");
-        let _ = page.add_view(Filter::default());
+        let _ = page.add_view(Roster::Encounter, Filter::default());
         assert_eq!(ranked(), seen, "an unchanged frame ranks no creature");
         page.set_search("fen");
-        let _ = page.add_view(Filter::default());
+        let _ = page.add_view(Roster::Encounter, Filter::default());
         assert!(ranked() > seen, "new words rank again");
         let seen = ranked();
         page.draft.as_mut().unwrap().add(first, false);
-        let _ = page.add_view(Filter::default());
+        let _ = page.add_view(Roster::Encounter, Filter::default());
         assert!(ranked() > seen, "a change of the roster ranks again");
     }
 
@@ -9176,6 +9232,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let campaign = campaign(dir.path());
         let stat = creature(dir.path(), "Guard", false);
+        let ana = creature(dir.path(), "Ana", true);
         let text = splat::content::formats::fixture("Fixture.md", &format!("splat_id: {}\nsplat_kind: world\nsplat_name: Rook Ambry\nsplat_world:\n  type: npc\n  creature: {{id: {stat}}}\n", Uuid::new_v4()), "").expect("schema-2 fixture");
         let npc =
             splat_content_ui::test_support::write_note_fixture(dir.path(), "Rook.md", None, &text)
@@ -9195,8 +9252,9 @@ mod tests {
             .iter()
             .find(|creature| creature.id == npc)
             .unwrap();
-        assert!(snapshot.already_on_roster(&draft, result));
-        assert!(!snapshot.already_on_roster(&Draft::new(), result));
+        let listed = |stat: Uuid| snapshot.creatures.iter().any(|c| c.id == stat);
+        assert!(snapshot.already_on_roster_by(&draft, result, &listed));
+        assert!(!snapshot.already_on_roster_by(&Draft::new(), result, &listed));
         assert_eq!(
             draft.setup.roster[0].creature.as_ref().unwrap().id,
             Some(stat)
@@ -9210,6 +9268,93 @@ mod tests {
         assert_eq!(
             reopened.setup.roster[0].overrides,
             draft.setup.roster[0].overrides
+        );
+        // A drop lands on the roster on screen (`Roster`), by its file in its folder, as that
+        // roster's Add list offers it: here the encounter is open and a group too (a group
+        // opened from the Session plan beside an encounter left open).
+        use splat_content_ui::lookup::{EntryFile, Folder};
+        let file = |id: Uuid, path: &str| EntryFile {
+            folder: Folder::Campaign,
+            path: path.to_owned(),
+            id,
+            heading: None,
+        };
+        let (guard, rook, ana) = (
+            file(stat, "Guard.md"),
+            file(npc, "Rook.md"),
+            file(ana, "Ana.md"),
+        );
+        let mut page = Encounters {
+            draft: Some(draft),
+            group_draft: Some(GroupDraft::new()),
+            snapshot: Some(snapshot),
+            ..Default::default()
+        };
+        assert!(page.drop_adds(Roster::Encounter, &guard).is_some());
+        assert_eq!(
+            page.drop_adds(Roster::Encounter, &rook),
+            None,
+            "the NPC in the roster does not land again"
+        );
+        for (other, why) in [
+            (
+                EntryFile {
+                    folder: Folder::Package(Uuid::new_v4()),
+                    ..guard.clone()
+                },
+                "another folder's file of the id",
+            ),
+            (
+                EntryFile {
+                    path: "Guard copy.md".to_owned(),
+                    ..guard.clone()
+                },
+                "another file of the id",
+            ),
+            (
+                EntryFile {
+                    heading: Some("Actions".to_owned()),
+                    ..guard.clone()
+                },
+                "a heading",
+            ),
+        ] {
+            assert_eq!(page.drop_adds(Roster::Encounter, &other), None, "{why}");
+        }
+        let roster = |page: &Encounters| page.draft.as_ref().unwrap().setup.roster.clone();
+        let before = roster(&page);
+        assert!(page.add_dropped(Roster::Group, &guard));
+        assert_eq!(
+            page.group_members().map(|members| members.len()),
+            Some(1),
+            "the group on screen gains the Guard"
+        );
+        assert_eq!(
+            roster(&page),
+            before,
+            "the encounter left open stays as it was"
+        );
+        // A party member: the group's Add list leaves it out, and a drop on the group does too.
+        assert!(page.drop_adds(Roster::Encounter, &ana).is_some());
+        page.set_search("Ana");
+        let offered = |page: &mut Encounters, roster: Roster, id: Uuid| {
+            page.add_view(roster, Filter::default())
+                .is_some_and(|add| add.results.iter().any(|row| row.id == id && !row.in_roster))
+        };
+        assert!(!offered(&mut page, Roster::Group, ana.id));
+        assert_eq!(
+            page.drop_adds(Roster::Group, &ana),
+            None,
+            "a party member does not land on a group"
+        );
+        // The encounter adds to a group of its own: the NPC on its roster is offered there, and
+        // lands there.
+        page.new_owned_group();
+        page.set_search("Rook");
+        assert!(offered(&mut page, Roster::Encounter, npc));
+        assert!(
+            page.drop_adds(Roster::Encounter, &rook).is_some(),
+            "the NPC on the roster lands on the encounter's own group, as its Add offers it"
         );
     }
 

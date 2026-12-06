@@ -2983,9 +2983,17 @@ fn take<A: Action>(frame: Div, state: &Entity<NoteState>, key: Key) -> Div {
 /// of the drag gave them: the files, and the note's bounds and the pointer's place then.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct HeldDrop {
-    pub(super) paths: gpui::ExternalPaths,
+    pub(super) what: Dropped,
     pub(super) bounds: gpui::Bounds<gpui::Pixels>,
     pub(super) at: gpui::Point<gpui::Pixels>,
+}
+
+/// What a drag held over a note carries: files from another program (images), or an entry
+/// dragged from a list (its link).
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Dropped {
+    Files(gpui::ExternalPaths),
+    Entry(crate::gui::kit::drag::Entry),
 }
 
 impl HeldDrop {
@@ -2995,18 +3003,22 @@ impl HeldDrop {
     }
 }
 
-pub(super) fn drop_files(state: &Entity<NoteState>, window: &mut Window, cx: &mut App) {
+pub(super) fn drop_held(state: &Entity<NoteState>, window: &mut Window, cx: &mut App) {
     state.update(cx, |state, cx| {
         let Some(held) = state.held_drop.take() else {
             return;
         };
-        let images = held
-            .paths
-            .paths()
-            .iter()
-            .map(|path| super::NewImage::File(path.clone()))
-            .collect();
-        state.attach(images, window, cx);
+        match held.what {
+            Dropped::Files(paths) => {
+                let images = paths
+                    .paths()
+                    .iter()
+                    .map(|path| super::NewImage::File(path.clone()))
+                    .collect();
+                state.attach(images, window, cx);
+            }
+            Dropped::Entry(entry) => state.drop_entry(&entry, window, cx),
+        }
     });
 }
 

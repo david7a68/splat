@@ -564,7 +564,7 @@ impl RenderOnce for NoteEditor {
                             && ups.read(cx).drops_at(event.position)
                         {
                             cx.stop_active_drag(window);
-                            moves::drop_files(&ups, window, cx);
+                            moves::drop_held(&ups, window, cx);
                             cx.stop_propagation();
                             return;
                         }
@@ -601,23 +601,39 @@ impl RenderOnce for NoteEditor {
             .size_0()
         });
         // Files from another program held in the window, and dropped on the note: they go in
-        // as images at the caret (`moves::drop_files`). GPUI's own drop asks for the pointer's
+        // as images at the caret; an entry dragged from a list (Library, Lookup) goes in as its
+        // link at the same place (`moves::drop_held`). GPUI's own drop asks for the pointer's
         // hover, which it gives no element after a key until the mouse moves, and a drag from
-        // another program sends no mouse move; so the note keeps the files and its bounds at
-        // each move of the drag (`hold_drop`), and a release inside it takes them (`watch`).
+        // another program sends no mouse move; so the note keeps what is held and its bounds at
+        // each move of the drag (`hold_drop`), and a release inside it takes it (`watch`).
         let held = state.clone();
+        let held_entry = state.clone();
         let content = div()
+            .id(ElementId::NamedChild(
+                std::sync::Arc::new(self.id.clone()),
+                "drop".into(),
+            ))
             .relative()
             .w_full()
             .cursor_text()
             .on_drag_move(
                 move |event: &gpui::DragMoveEvent<gpui::ExternalPaths>, _, cx| {
                     let drop = moves::HeldDrop {
-                        paths: event.drag(cx).clone(),
+                        what: moves::Dropped::Files(event.drag(cx).clone()),
                         bounds: event.bounds,
                         at: event.event.position,
                     };
                     held.update(cx, |state, cx| state.hold_drop(drop, cx));
+                },
+            )
+            .on_drag_move(
+                move |event: &gpui::DragMoveEvent<super::drag::Entry>, _, cx| {
+                    let drop = moves::HeldDrop {
+                        what: moves::Dropped::Entry(event.drag(cx).clone()),
+                        bounds: event.bounds,
+                        at: event.event.position,
+                    };
+                    held_entry.update(cx, |state, cx| state.hold_drop(drop, cx));
                 },
             )
             .child(column)

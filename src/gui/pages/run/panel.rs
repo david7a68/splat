@@ -2204,7 +2204,7 @@ pub(super) fn group_drop_zone(
 ) -> gpui::Stateful<gpui::Div> {
     kit::drag::target(
         zone.id(id).rounded(theme::RADIUS_CONTROL),
-        |_: &GroupDrag| true,
+        |_: &GroupDrag, _: &gpui::App| true,
         |_| kit::drag::Mark::Into,
         cx.listener(|root: &mut SplatRoot, drag: &GroupDrag, _, cx| {
             if let Some(run) = root.app.encounters.run_mut() {

@@ -545,6 +545,15 @@ fn result_row(
     let row = root.app.lookup.result_row(at)?;
     let full = format!("{} · {}", row.title, row.detail);
     let key = (row.title.clone(), row.detail.clone());
+    // A drag of an entry's row carries the entry (`kit::drag::Entry`: its folder, file and
+    // heading): into a note as its link, into an encounter as a creature. A found note's row
+    // does not drag.
+    let drag = root.app.lookup.result_file(at).map(|file| {
+        (
+            file,
+            kit::drag::Ghost::new(icons::LIBRARY, row.title.clone()),
+        )
+    });
     let fitted = match root.pages.lookup.fitted.1.get(&key) {
         Some(fitted) => fitted.clone(),
         None => {
@@ -574,6 +583,7 @@ fn result_row(
             .height(RESULT_ROW)
             .selected(row.selected)
             .object(row.to, row.active)
+            .drags(drag)
             // A press is the key list's act, as Enter is: the list's active row is the one
             // owner of which result is chosen (`result_keys`), and Lookup's highlight follows.
             .on_click({
@@ -731,9 +741,21 @@ fn result_commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatR
     // The row's id names its match, its item in the index (`Lookup::result_id`): no row is
     // read to find it, and two files of one id are two items. The link is made now, from the
     // index the row was drawn from.
-    let Some(link) = root.app.lookup.result_link_of(id) else {
+    // The one writer of a link (`written_link`): a link that would not read back to this item
+    // is no Copy link.
+    let Some(link) = root.app.lookup.result_position_of(id).and_then(|position| {
+        let index = root.app.lookup.index()?;
+        crate::gui::links::written_link(
+            &index,
+            position,
+            None,
+            splat_content_ui::note_editor::LinkContext::Prose,
+        )
+        .ok()
+    }) else {
         return Vec::new();
     };
+    let link = link.text().to_owned();
     vec![kit::RowCommand::keyed(
         kit::RowAction::CopyLink,
         "Copy link",

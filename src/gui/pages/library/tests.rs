@@ -1173,9 +1173,9 @@ fn library_keys() {
             .and_then(|rows| rows.id(0))
             .expect("the first row");
         let (_, entry) = library.listed_note(&id).expect("its note");
-        let (entry, path) = entry.expect("an entry");
+        let file = entry.expect("an entry");
         let index = super::link_index(root).expect("the link index");
-        index.link_to(index.at_file(entry, &path).expect("the entry in the index"))
+        index.link_to(index.at_entry_file(&file).expect("the entry in the index"))
     });
     shell.press("ctrl-c");
     let clipboard = shell.update(|_, _, cx| cx.read_from_clipboard().and_then(|item| item.text()));
@@ -2914,7 +2914,7 @@ fn package_duplicate_id() {
                 .and_then(|rows| rows.id(at))
                 .expect("its id");
             let (_, entry) = library.listed_note(&id).expect("its note");
-            let row = entry.map(|(_, path)| path);
+            let row = entry.map(|file| file.path);
             let index = super::link_index(root).expect("the link index");
             let target = link
                 .trim_start_matches("[[")

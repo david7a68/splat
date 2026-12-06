@@ -230,6 +230,9 @@ pub struct EntryRow {
     pub subtitle: String,
     pub hover: String,
     pub selected: bool,
+    /// The note's entry as a row hands it on (its folder, file and id), when it has one: what a
+    /// drag of the row carries and what its Copy link names.
+    pub entry: Option<crate::lookup::EntryFile>,
 }
 
 /// The open note, and who opened it.
@@ -1038,16 +1041,11 @@ impl Library {
     }
 
     /// The note and entry of a list row's id (`ListRows::id`), while its layout lasts.
-    pub fn listed_note(&self, id: &str) -> Option<(NoteAt, Option<(uuid::Uuid, String)>)> {
+    pub fn listed_note(&self, id: &str) -> Option<(NoteAt, Option<crate::lookup::EntryFile>)> {
         let loaded = self.loaded.as_ref()?;
         let at = ListRows::note_of(id, loaded.note_at(0).layout())?;
         let note = loaded.notes.get(at)?;
-        Some((
-            loaded.note_at(at),
-            note.entry
-                .as_ref()
-                .map(|entry| (entry.id, entry.path.clone())),
-        ))
+        Some((loaded.note_at(at), entry_file(note)))
     }
 
     /// Row `row` of the list's matches.
@@ -1067,6 +1065,7 @@ impl Library {
             hover: format!("{}\n{}\n{}", note.name(), subtitle, note.path),
             subtitle,
             selected: self.selected() == Some(i),
+            entry: entry_file(note),
         })
     }
 
@@ -3546,4 +3545,16 @@ impl ListRows {
         (of == format!("{layout:?}")).then_some(())?;
         at.parse().ok()
     }
+}
+
+/// The Library row's entry as it hands it on: its owner's folder, its file there, its id. Two
+/// packages can each hold one path under one id, and the folder tells them apart.
+fn entry_file(note: &Note) -> Option<crate::lookup::EntryFile> {
+    let entry = note.entry.as_ref()?;
+    Some(crate::lookup::EntryFile {
+        folder: crate::lookup::Folder::from(&note.owner.key()),
+        path: entry.path.clone(),
+        id: entry.id,
+        heading: None,
+    })
 }
