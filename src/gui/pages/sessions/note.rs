@@ -553,6 +553,10 @@ fn drawn_editor(
     // The Notes panel takes the words typed while the page area has the keyboard
     // (`NoteText`): its ring shows then, so the DM sees where they go.
     let typed_here = matches!(frame, Frame::Panel) && root.focus.is_focused(window);
+    let file = session.and_then(|session| {
+        let note = root.app.sessions.gv_note_of(session)?;
+        Some(std::rc::Rc::<std::path::Path>::from(note.path.as_path()))
+    });
     let editor = kit::NoteEditor::new(id, now, crate::gui::links::note_links(root, cx))
         .handle(&handle)
         .name("Note text")
@@ -574,6 +578,10 @@ fn drawn_editor(
                 .ok()
                 .flatten()
         });
+    let editor = match file {
+        Some(file) => editor.file(file),
+        None => editor,
+    };
     let find = match frame {
         Frame::Page => root.pages.sessions.note.find.of(session),
         Frame::Panel => root.pages.sessions.note.panel_find.of(session),

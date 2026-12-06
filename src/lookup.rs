@@ -851,7 +851,8 @@ fn session_names<'a>(
 pub enum Changed {
     #[default]
     Nothing,
-    /// These files of this campaign (paths from its folder), written by Splat.
+    /// These files of this campaign (paths from its folder), written by Splat: notes, and
+    /// images it saved or removed (`ContentIndex::follow_image`).
     Notes(Uuid, BTreeSet<String>),
     /// Anything: the index is read again from every file.
     Everything,
@@ -1673,6 +1674,10 @@ impl ContentIndex {
         let mut next = self.copy_for_change();
         let mut changed = Vec::new();
         for path in paths {
+            if world::is_image(path) {
+                next.follow_image(path);
+                continue;
+            }
             match next.follow_step(path) {
                 FollowStep::Patch {
                     at,
@@ -1703,6 +1708,20 @@ impl ContentIndex {
         };
         next.world_checks = Arc::new(world::checks::run(&next));
         Ok(next)
+    }
+
+    /// An image Splat saved or removed (`world::attach`), at `path` from the campaign's folder:
+    /// the image table takes the file as it is now, so an embed finds it at once and no other
+    /// file is read.
+    fn follow_image(&mut self, path: &str) {
+        let Some(campaign) = &self.campaign else {
+            return;
+        };
+        let file = campaign.path.join(path);
+        self.images.remove(path);
+        if file.is_file() {
+            self.images.add(path, file);
+        }
     }
 
     /// This index as the start of the next one: the items are shared, each table is copied, and
@@ -2705,13 +2724,20 @@ impl ContentIndex {
         self.generation
     }
 
+    /// The image an embed's target names, as the Reader finds it (`world::Images::find`).
+    pub fn image(&self, target: &str) -> world::ImageFound<'_> {
+        self.images.find(target)
+    }
+
     /// The portrait of a note with `text`: the file of its first embedded image
     /// (`world::first_image`), found as Obsidian finds it (`world::Images`). An embed that
     /// names no image, or one that two images answer to, gives none: the initials show.
     pub fn portrait(&self, text: &str) -> Option<std::path::PathBuf> {
         match self.images.find(&world::first_image(text)?) {
             world::ImageFound::Found(path) => Some(path.to_path_buf()),
-            world::ImageFound::Several(..) | world::ImageFound::Missing => None,
+            world::ImageFound::Several(..)
+            | world::ImageFound::Outside(_)
+            | world::ImageFound::Missing => None,
         }
     }
 
@@ -5705,6 +5731,20 @@ mod tests {
                 ),
                 "the changed words are found"
             );
+            // An image Splat saved, then removed: the image table follows it alone, no note is
+            // read, and an embed finds it at once.
+            let image = "Art/map.png";
+            std::fs::create_dir_all(campaign.path.join("Art")).unwrap();
+            std::fs::write(campaign.path.join(image), b"\x89PNG\r\n\x1a\n").unwrap();
+            let before = counts();
+            let next = next.followed(&BTreeSet::from([image.to_owned()])).unwrap();
+            assert_eq!(counts(), before, "an image reads no note");
+            assert!(matches!(next.image(image), world::ImageFound::Found(_)));
+            assert!(matches!(next.image("map.png"), world::ImageFound::Found(_)));
+            std::fs::remove_file(campaign.path.join(image)).unwrap();
+            let next = next.followed(&BTreeSet::from([image.to_owned()])).unwrap();
+            assert_eq!(counts(), before, "an image reads no note");
+            assert_eq!(next.image("map.png"), world::ImageFound::Missing);
         }
         assert_eq!(
             read[0], read[1],

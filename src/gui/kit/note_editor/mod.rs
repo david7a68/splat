@@ -67,7 +67,10 @@ mod link_source;
 mod moves;
 #[cfg(test)]
 pub(crate) mod tests;
-pub use link_source::{BEST, LinkSource, Made, MadeFile, NewNote, NoteKey, NoteLink, NoteLinks};
+pub use link_source::{
+    Attached, BEST, LinkSource, Made, MadeFile, MadeKind, NewImage, NewNote, NoteKey, NoteLink,
+    NoteLinks,
+};
 use moves::NoteState;
 #[cfg(test)]
 pub(crate) use moves::{FRAMES_ASKED, POINTED, ROWS_ASKED, SET_VALUES};
@@ -169,6 +172,8 @@ pub struct NoteEditor {
     find: Option<super::find::FindHandle>,
     /// The campaign's notes, for the link picker (`[[`, `/`, Ctrl+K).
     note_links: NoteLinks,
+    /// The note's file, for a pasted or dropped image (`file`).
+    file: Option<Rc<std::path::Path>>,
 }
 
 /// What the caller gives the editor's state each frame besides its words.
@@ -180,6 +185,7 @@ pub(super) struct Given {
     pub scroll: Option<ScrollHandle>,
     pub managed: Option<splat_content_ui::note_editor::Managed>,
     pub note_links: NoteLinks,
+    pub file: Option<Rc<std::path::Path>>,
 }
 
 impl NoteEditor {
@@ -207,6 +213,7 @@ impl NoteEditor {
             landing: None,
             find: None,
             note_links: links,
+            file: None,
         }
     }
 
@@ -342,6 +349,15 @@ impl NoteEditor {
         self
     }
 
+    /// The note's file: an image pasted (Ctrl+V) or dropped on the note is saved for it
+    /// (`LinkSource::attach`: where Obsidian puts the vault's attachments, else beside it) and
+    /// embedded at the caret, with Undo. Without one, an image goes in as nothing, and the line
+    /// under the note says why.
+    pub fn file(mut self, path: impl Into<Rc<std::path::Path>>) -> Self {
+        self.file = Some(path.into());
+        self
+    }
+
     /// The blocks the caller manages (`Markdown::managed`): each is one segment, which the
     /// caret opens whole, and one muted line while it is drawn.
     pub fn managed(mut self, managed: splat_content_ui::note_editor::Managed) -> Self {
@@ -366,6 +382,7 @@ impl RenderOnce for NoteEditor {
             scroll: self.scroll.clone(),
             managed: self.managed,
             note_links: self.note_links.clone(),
+            file: self.file.clone(),
         };
         let snapshot = self.snapshot.clone();
         let moves::Frame {
@@ -520,9 +537,11 @@ impl RenderOnce for NoteEditor {
                 move |bounds, _, window, cx| {
                     state.update(cx, |state, cx| state.painted_frame(bounds, window, cx));
                     let moves = state.clone();
+                    // A drag of something (files from another program, a row) is not the
+                    // note's own: its moves and its release go on to the place it drops on.
                     window.on_mouse_event(
                         move |event: &gpui::MouseMoveEvent, phase, window, cx| {
-                            if phase.capture() {
+                            if phase.capture() && !cx.has_active_drag() {
                                 let held = event.pressed_button == Some(gpui::MouseButton::Left);
                                 moves.update(cx, |state, cx| {
                                     state.input(
@@ -536,8 +555,21 @@ impl RenderOnce for NoteEditor {
                     );
                     let ups = state.clone();
                     window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, window, cx| {
+                        // Files held in the window land on the note the release is inside,
+                        // wherever the last move was (a drop's release comes with no move).
                         if phase.capture()
                             && event.button == gpui::MouseButton::Left
+                            && cx.has_active_drag()
+                            && ups.read(cx).drops_at(event.position)
+                        {
+                            cx.stop_active_drag(window);
+                            moves::drop_held(&ups, window, cx);
+                            cx.stop_propagation();
+                            return;
+                        }
+                        if phase.capture()
+                            && event.button == gpui::MouseButton::Left
+                            && !cx.has_active_drag()
                             && ups.update(cx, |state, cx| {
                                 state.input(moves::Input::PointerUp(event.position), window, cx)
                             })
@@ -567,6 +599,14 @@ impl RenderOnce for NoteEditor {
             .absolute()
             .size_0()
         });
+        // Files from another program held in the window, and dropped on the note: they go in
+        // as images at the caret; an entry dragged from a list (Library, Lookup) goes in as its
+        // link at the same place (`moves::drop_held`). GPUI's own drop asks for the pointer's
+        // hover, which it gives no element after a key until the mouse moves, and a drag from
+        // another program sends no mouse move; so the note keeps what is held and its bounds at
+        // each move of the drag (`hold_drop`), and a release inside it takes it (`watch`).
+        let held = state.clone();
+        let held_entry = state.clone();
         let content = div()
             .id(ElementId::NamedChild(
                 std::sync::Arc::new(self.id.clone()),
@@ -575,25 +615,29 @@ impl RenderOnce for NoteEditor {
             .relative()
             .w_full()
             .cursor_text()
+            .on_drag_move(
+                move |event: &gpui::DragMoveEvent<gpui::ExternalPaths>, _, cx| {
+                    let drop = moves::HeldDrop {
+                        what: moves::Dropped::Files(event.drag(cx).clone()),
+                        bounds: event.bounds,
+                        at: event.event.position,
+                    };
+                    held.update(cx, |state, cx| state.hold_drop(drop, cx));
+                },
+            )
+            .on_drag_move(
+                move |event: &gpui::DragMoveEvent<super::drag::Entry>, _, cx| {
+                    let drop = moves::HeldDrop {
+                        what: moves::Dropped::Entry(event.drag(cx).clone()),
+                        bounds: event.bounds,
+                        at: event.event.position,
+                    };
+                    held_entry.update(cx, |state, cx| state.hold_drop(drop, cx));
+                },
+            )
             .child(column)
             .children(after)
             .child(watch);
-        // An entry dragged from a list (Library, Lookup) goes in as its link, where it is
-        // dropped: the link picker's insert (`NoteState::drop_link`).
-        let drops = state.clone();
-        let content = super::drag::target(
-            content,
-            |_: &super::drag::Entry| true,
-            |_| super::drag::Mark::Into,
-            move |entry, window, cx| {
-                let key = NoteKey::File {
-                    id: entry.id,
-                    path: entry.path.clone(),
-                };
-                let position = window.mouse_position();
-                drops.update(cx, |state, cx| state.drop_link(&key, position, window, cx));
-            },
-        );
         // Filling its parent, the note scrolls in the kit's column: its bar has a lane of its
         // own, so no word runs under it.
         let column = if self.fill {
@@ -608,7 +652,8 @@ impl RenderOnce for NoteEditor {
         };
         // The frame is a Tab stop at rest; once open, Tab goes to the text area and the drawn
         // links in their order, not back through the frame.
-        let marked = focused || self.typed_here;
+        // Files held over the note show where they land: the note's ring.
+        let marked = focused || self.typed_here || state.read(cx).holds_drop();
         let mut frame = if in_page {
             page_frame(marked && !self.marked_by_caller)
         } else {

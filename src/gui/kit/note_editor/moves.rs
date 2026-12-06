@@ -607,6 +607,13 @@ pub struct NoteState {
     scroll: ScrollHandle,
     /// The blocks the caller manages, as the model last took them (`NoteEditor::managed`).
     managed: Option<splat_content_ui::note_editor::Managed>,
+    /// The note's file, as the caller last gave it (`NoteEditor::file`): where a pasted or
+    /// dropped image is saved beside (`links::attach`).
+    file: Option<std::rc::Rc<std::path::Path>>,
+    /// Files from another program held in the window now, and where this note was at the last
+    /// move (`hold_drop`): the release drops them here only when it is inside the note
+    /// (`drop_files`). It ends with the drag.
+    held_drop: Option<HeldDrop>,
     /// The link picker (`links`): `[[`, `/` and Ctrl+K.
     links_state: links::Links,
     _subscriptions: Vec<Subscription>,
@@ -683,6 +690,8 @@ impl NoteState {
             probe: SourceProbe::default(),
             scroll: ScrollHandle::new(),
             managed: None,
+            file: None,
+            held_drop: None,
             links_state: links::Links::default(),
             _subscriptions: subscriptions,
         }
@@ -810,6 +819,31 @@ impl NoteState {
         }
     }
 
+    /// Files from another program moved in the window: the note keeps them with its bounds,
+    /// so a release inside it takes them, wherever the last move was.
+    pub(super) fn hold_drop(&mut self, held: HeldDrop, cx: &mut Context<Self>) {
+        let over = held.over();
+        if self.held_drop.as_ref() != Some(&held) {
+            let was_over = self.holds_drop();
+            self.held_drop = Some(held);
+            if was_over != over {
+                cx.notify();
+            }
+        }
+    }
+
+    /// Whether files from another program are held over the note now (its ring).
+    pub(super) fn holds_drop(&self) -> bool {
+        self.held_drop.as_ref().is_some_and(HeldDrop::over)
+    }
+
+    /// Whether a release at `at` drops held files on this note.
+    pub(super) fn drops_at(&self, at: gpui::Point<gpui::Pixels>) -> bool {
+        self.held_drop
+            .as_ref()
+            .is_some_and(|held| held.bounds.contains(&at))
+    }
+
     /// The caller's snapshot, window and routing for this frame, then what the frame draws.
     pub(super) fn frame(
         &mut self,
@@ -826,9 +860,15 @@ impl NoteState {
             scroll,
             managed,
             note_links,
+            file,
         } = given;
+        self.file = file;
         self.on_edit = on_edit;
         self.on_step = on_step;
+        // Files held over the note end with their drag (it left the window, or ended).
+        if self.held_drop.is_some() && !cx.has_active_drag() {
+            self.held_drop = None;
+        }
         self.note.on_move = on_move;
         self.links = links;
         if let Some(scroll) = scroll {
@@ -1911,7 +1951,24 @@ impl NoteState {
             }
             Key::Swallow => true,
             Key::Paste { plain } => {
-                let text = cx.read_from_clipboard().and_then(|item| item.text());
+                let item = cx.read_from_clipboard();
+                // The clipboard's image, when it holds one and no words: saved and embedded
+                // (`links::attach`). Ctrl+Shift+V pastes words only.
+                let image = item.as_ref().filter(|_| !plain).and_then(|item| {
+                    item.entries().iter().find_map(|entry| match entry {
+                        gpui::ClipboardEntry::Image(image) if item.text().is_none() => {
+                            Some(super::NewImage::Pasted {
+                                bytes: image.bytes.clone(),
+                            })
+                        }
+                        _ => None,
+                    })
+                });
+                if let Some(image) = image {
+                    self.attach(vec![image], window, cx);
+                    return true;
+                }
+                let text = item.and_then(|item| item.text());
                 let reader = crate::gui::kit::markdown::KeyReader::of(cx);
                 let (from, managed) = (self.links.from, self.managed);
                 let link = text.filter(|_| !plain).and_then(|text| {
@@ -2904,6 +2961,56 @@ fn take<A: Action>(frame: Div, state: &Entity<NoteState>, key: Key) -> Div {
 }
 
 /// Whether the link picker is open.
+/// The files held over the note land: each embedded as an image (`links::attach`).
+/// Files from another program held in the window (`NoteState::hold_drop`), as the last move
+/// of the drag gave them: the files, and the note's bounds and the pointer's place then.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct HeldDrop {
+    pub(super) what: Dropped,
+    pub(super) bounds: gpui::Bounds<gpui::Pixels>,
+    pub(super) at: gpui::Point<gpui::Pixels>,
+}
+
+/// What a drag held over a note carries: files from another program (images), or an entry
+/// dragged from a list (its link).
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Dropped {
+    Files(gpui::ExternalPaths),
+    Entry(crate::gui::kit::drag::Entry),
+}
+
+impl HeldDrop {
+    /// Whether the pointer was over the note at the last move.
+    fn over(&self) -> bool {
+        self.bounds.contains(&self.at)
+    }
+}
+
+pub(super) fn drop_held(state: &Entity<NoteState>, window: &mut Window, cx: &mut App) {
+    state.update(cx, |state, cx| {
+        let Some(held) = state.held_drop.take() else {
+            return;
+        };
+        match held.what {
+            Dropped::Files(paths) => {
+                let images = paths
+                    .paths()
+                    .iter()
+                    .map(|path| super::NewImage::File(path.clone()))
+                    .collect();
+                state.attach(images, window, cx);
+            }
+            Dropped::Entry(entry) => {
+                let key = super::NoteKey::File {
+                    id: entry.id,
+                    path: entry.path,
+                };
+                state.drop_entry(&key, window, cx);
+            }
+        }
+    });
+}
+
 pub(super) fn link_open(state: &Entity<NoteState>, cx: &App) -> bool {
     state.read(cx).links_state.is_open()
 }
@@ -3066,19 +3173,6 @@ impl NoteHandle {
             .update(cx, |state, cx| state.insert_link(key, window, cx))
     }
 
-    /// An entry dropped at `position` (window coordinates): its link there, as `insert_link`
-    /// writes one; or the line under the note says why not (`NoteState::drop_link`).
-    pub fn drop_link(
-        &self,
-        key: &super::NoteKey,
-        position: gpui::Point<gpui::Pixels>,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        self.0
-            .update(cx, |state, cx| state.drop_link(key, position, window, cx));
-    }
-
     /// The editor's window on the note, bytes of the whole note: from where it starts to its
     /// last byte (`NoteModel::window`).
     pub fn window(&self, cx: &App) -> Range<usize> {
@@ -3143,6 +3237,12 @@ impl NoteHandle {
     /// Where the caret was last drawn, in window coordinates.
     pub fn caret_bounds(&self, cx: &App) -> Option<gpui::Bounds<gpui::Pixels>> {
         self.bounds_at(self.caret(cx), cx)
+    }
+
+    /// Whether files from another program are held over the note now (tests).
+    #[cfg(test)]
+    pub(crate) fn holds_drop(&self, cx: &App) -> bool {
+        self.0.read(cx).holds_drop()
     }
 
     /// The rows the open link picker lists, or `None` while it is closed or lists none
