@@ -462,6 +462,40 @@ pub fn each_link(text: &str) -> Vec<(std::ops::Range<usize>, bool, String, Optio
     found
 }
 
+/// The first image the note `body` shows, as the reader parses it (`note_editor::parse`): an
+/// embed (`![[ana.png]]`) or a Markdown image (`![Ana](ana.png)`), never one in code or in a
+/// comment (`%% … %%`), and only a local file (no address with a scheme). The target is the
+/// image's name as written: only the campaign's image index resolves it (`world::Images`), so
+/// no path outside the campaign is read. A party member's portrait (`ContentIndex::portrait`).
+pub fn first_image(body: &str) -> Option<String> {
+    let comments = crate::note_editor::comments::comments(body);
+    crate::note_editor::parse(body)
+        .into_iter()
+        .find_map(|(event, range)| {
+            let Event::Start(Tag::Image {
+                link_type,
+                dest_url,
+                ..
+            }) = event
+            else {
+                return None;
+            };
+            if comments
+                .iter()
+                .any(|comment| comment.start <= range.start && range.start < comment.end)
+            {
+                return None;
+            }
+            let target = match link_type {
+                LinkType::WikiLink { .. } => dest_url.to_string(),
+                _ if dest_url.contains(':') => return None,
+                _ => splat::content::links::percent_decoded(&dest_url)
+                    .unwrap_or_else(|| dest_url.to_string()),
+            };
+            is_image(&target).then_some(target)
+        })
+}
+
 /// The file or note each link in a body names, in lower case, without its heading.
 pub fn links_in(body: &str) -> Vec<String> {
     let mut links = Vec::new();
@@ -7281,5 +7315,23 @@ mod tests {
             fs::read_to_string(dir.path().join("NPCs/Varra.md")).unwrap(),
             text
         );
+    }
+}
+
+#[cfg(test)]
+mod first_image_tests {
+    /// The portrait's image: the first one the reader shows, so not one in a comment or in
+    /// code, in both forms of an image (PR 1179 review).
+    #[test]
+    fn the_first_image_shown() {
+        let shown = "`![[code.png]]`\n\n![Ana](ana.png)\n\n![[later.png]]\n";
+        assert_eq!(super::first_image(shown).as_deref(), Some("ana.png"));
+        let commented = format!("%% ![[old.png]] %%\n\n{shown}");
+        assert_eq!(super::first_image(&commented).as_deref(), Some("ana.png"));
+        assert_eq!(
+            super::first_image("![[a map.png|200]] ![x](https://a/b.png)").as_deref(),
+            Some("a map.png")
+        );
+        assert_eq!(super::first_image("![x](https://a/b.png)"), None);
     }
 }

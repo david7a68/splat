@@ -2601,6 +2601,16 @@ impl ContentIndex {
         self.generation
     }
 
+    /// The portrait of a note with `text`: the file of its first embedded image
+    /// (`world::first_image`), found as Obsidian finds it (`world::Images`). An embed that
+    /// names no image, or one that two images answer to, gives none: the initials show.
+    pub fn portrait(&self, text: &str) -> Option<std::path::PathBuf> {
+        match self.images.find(&world::first_image(text)?) {
+            world::ImageFound::Found(path) => Some(path.to_path_buf()),
+            world::ImageFound::Several(..) | world::ImageFound::Missing => None,
+        }
+    }
+
     /// How the Reader draws one `[[link]]` of a note (`target` as the parse gives it, `embed`
     /// for `![[…]]`): a link to its note, or to `splat-missing:` when it names nothing, with the
     /// words a link with no words of its own shows (`world::link_words`); an embedded image as

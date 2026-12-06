@@ -180,7 +180,8 @@ fn store_portrait(
     }
     Ok(true)
 }
-/// The cached portrait of a character, if there is one.
+/// Where the cached portrait of a character is, when it has one. No file-system call: a
+/// view draws it each frame, and `kit::portrait` shows the initial while no file is there.
 pub fn portrait_path(local: Uuid, record: &EntitySnapshot) -> Option<std::path::PathBuf> {
     let source = &record.source;
     crate::hermetic::character_cache()
@@ -193,7 +194,6 @@ pub fn portrait_path(local: Uuid, record: &EntitySnapshot) -> Option<std::path::
             )
         })
         .ok()
-        .filter(|path| path.exists())
 }
 pub fn roster(bytes: &[u8]) -> Result<Vec<Member>, Failure> {
     #[derive(Deserialize)]
