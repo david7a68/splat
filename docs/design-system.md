@@ -873,6 +873,11 @@ disk failure); then other notices, then results with no Undo, newest first. Stan
 warnings, reasons, notices) never move for an answer. A state word stays on the save row. A fault that
 belongs to one row stays on the row.
 
+**Many results.** A footer shows at most three kept results at once (`kit::messages::KEPT_SHOWN`): the newest,
+each with its Undo. The older ones fold under one quiet section at the footer's end, `N older results`, closed
+until the DM opens it; open, each keeps its Undo, a Tab away. Every footer that draws through
+`kit::messages::lines` or `lines_in` folds so (issue #1118); a line that is not a kept result always shows.
+
 **Kept results.** `Results<Owner, T>` (`design::results`) is one store for each kind of kept result (a
 result with Undo, an offer). A page whose kinds each hold one result keeps one mark store for them, with
 the data beside it behind one boundary that changes data and mark together (Encounters' `KeptResult`;
