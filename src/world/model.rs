@@ -4,6 +4,7 @@
 //! Nothing here draws. A view reads the facts (`TitleFacts`, `BodyFacts`, `ValueRow`, …), draws
 //! them its own way, and calls the act a press asks for. An act returns the `Nav` the page takes,
 //! and the reader follows it.
+use super::rename_file::{Ended, RenameMove};
 use super::*;
 use crate::design::outcome::{Messages, plain};
 
@@ -36,6 +37,15 @@ pub struct FileLineFacts {
     pub shared_name: bool,
 }
 
+/// How a file rename ended at a frame (`Reader::follow_rename`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RenameEnd {
+    /// Its files are written.
+    Written,
+    /// It did not happen, and its row says why.
+    Refused,
+}
+
 /// What the read view draws between the title and the values, and how the body reads.
 pub struct BodyFacts {
     pub file_line: Option<FileLineFacts>,
@@ -47,6 +57,10 @@ pub struct BodyFacts {
     /// The file's name is not the note's: the file's stem, and the file that takes the note's
     /// name when it can.
     pub rename: Option<(String, Option<String>)>,
+    /// The file rename is checking the files (`RenameFile`): its press waits.
+    pub renaming: bool,
+    /// Why the last file rename of this note did not happen.
+    pub rename_refused: Option<String>,
     /// Two files claim this note: each file with its repair's words and help, first the one to
     /// keep.
     pub duplicates: Vec<(String, String, Option<String>)>,
@@ -477,6 +491,8 @@ impl Reader {
             unread,
             notices,
             rename,
+            renaming: self.renaming.checking(id),
+            rename_refused: self.renaming.refused(id).map(str::to_owned),
             duplicates,
             warnings,
             values: item.entry.kind == "world" && !duplicate,
@@ -578,63 +594,73 @@ impl Reader {
         }
     }
 
-    /// `Rename the file to <name>.md`: the file takes the note's name, when the whole file is
-    /// still the one the index read.
+    /// `Rename the file to <name>.md`: the file takes the note's name, once the files are
+    /// checked away from the frame and the note is still the one the DM saw (`RenameFile`).
+    /// `index` is the index on screen; `waker` asks for the frame that takes the check's answer
+    /// (`follow_rename`).
     pub fn rename_file(
         &mut self,
         campaign: &Campaign,
         item: &Item,
-        index: &ContentIndex,
+        index: Arc<ContentIndex>,
         to: &str,
-    ) -> Option<Nav> {
-        let go = self.file_renamed(campaign, item, index, to)?;
-        self.settle(go)
+        waker: crate::state_context::Waker,
+    ) {
+        let texts = self.held.texts.clone();
+        self.renaming.step(RenameMove::Press {
+            campaign,
+            item,
+            index,
+            to: to.to_owned(),
+            texts: &texts,
+            waker,
+        });
     }
 
-    /// `rename_file`.
-    pub(super) fn file_renamed(
-        &mut self,
-        campaign: &Campaign,
-        item: &Item,
-        index: &ContentIndex,
-        to: &str,
-    ) -> Option<Go> {
-        // Typed words go with the file: they are saved first, and then the file is the bytes
-        // the note's text draft holds. So are the other notes' words, as their links may change.
-        let texts = self.held.texts.clone();
-        texts.save_now(campaign.id, item.entry.id);
-        texts.save_pending();
-        // The links are decided on the files as they are now: the saves above and any change
-        // from outside since the last load (a sync's new alias) are in this reading.
-        let fresh = match index.reloaded() {
-            Ok(fresh) => fresh,
-            Err(error) => {
-                self.error = Some(error);
-                return None;
-            }
-        };
-        let result = file_fault::read_note(&campaign.path, &item.entry.path).and_then(|text| {
-            if item.source_text() == Some(crate::lookup::text_hash(&text))
-                || texts.holds(campaign, item.entry.id, &text)
-            {
-                FileRename::apply(&texts, campaign, (&item.entry.path, to), &text, &fresh)
-            } else {
-                Err(format!(
-                    "{} changed on disk. Nothing was renamed.",
-                    item.entry.path
-                ))
-            }
-        });
-        match result {
-            Ok(rename) => {
-                self.held.results.record(ReaderResult::FileRename(rename));
-                Some(Go::Reload(item.entry.id))
-            }
-            Err(error) => {
-                self.error = Some(error);
-                None
-            }
+    /// A frame: a file rename whose check is done is written, and its result kept with its
+    /// Undo. How it ended, at the frame it ends: the content index must take in the files it
+    /// wrote, or the outside change that refused it.
+    pub fn follow_rename(&mut self, campaign: Option<&Campaign>) -> Option<RenameEnd> {
+        #[cfg(any(test, feature = "test-support"))]
+        if self.hold_rename {
+            return None;
         }
+        let texts = self.held.texts.clone();
+        match self.renaming.step(RenameMove::Frame {
+            campaign,
+            texts: &texts,
+        })? {
+            Ended::Written(rename) => {
+                self.held.results.record(ReaderResult::FileRename(rename));
+                Some(RenameEnd::Written)
+            }
+            Ended::Refused => Some(RenameEnd::Refused),
+        }
+    }
+
+    /// Whether the file rename of `note` is checking the files.
+    pub fn renaming_file(&self, note: Uuid) -> bool {
+        self.renaming.checking(note)
+    }
+
+    /// Why the last file rename of `note` did not happen.
+    pub fn rename_refused(&self, note: Uuid) -> Option<&str> {
+        self.renaming.refused(note)
+    }
+
+    /// Block until the file rename's check has its answer, for the next frame (a test's wait).
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn wait_for_rename(&mut self) -> bool {
+        self.renaming.wait_for_check()
+    }
+
+    /// Whether a file rename is checking the files, for a test's wait.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn rename_busy(&self) -> bool {
+        matches!(
+            self.renaming,
+            super::rename_file::RenameFile::Checking { .. }
+        )
     }
 
     /// A duplicate's repair: the file at `path` gets a new identity of its own.

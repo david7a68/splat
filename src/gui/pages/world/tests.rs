@@ -1780,6 +1780,30 @@ fn world_note_renamed_takes_the_file_name() {
     shell.update(|root, _, _| root.app.world_page.press_note(rook));
     assert!(shell.bounds("Rename the file to Rook Ambry.md").is_some());
     shell.capture("world-note-renamed__01-renamed-npc-keeps-old-name-in-world__1200x800");
+    // The press checks the files away from the frame first: the row says so, and the DM goes on
+    // working. The note changes outside before the writes: the rename refuses and says why, and
+    // the files check that follows lets the next press read the change.
+    shell.update(|root, _, _| root.app.world_page.reader.hold_rename = true);
+    shell.click("Rename the file to Rook Ambry.md");
+    assert!(shell.bounds("Checking the files…").is_some(), "the row says the check runs");
+    shell.capture("world-note-renamed__01a-checking-the-files__1200x800");
+    let harbor_id = note_id(&mut shell, "Harbor");
+    shell.update(|root, _, _| root.app.world_page.press_note(harbor_id));
+    assert!(shell.bounds("Checking the files…").is_none());
+    shell.update(|root, _, _| root.app.world_page.press_note(rook));
+    assert!(shell.bounds("Checking the files…").is_some(), "the check is the note's");
+    let vale = root_path.join("NPCs/Rook Vale.md");
+    let outside = format!("{}An outside edit.\n", std::fs::read_to_string(&vale).unwrap());
+    std::fs::write(&vale, &outside).unwrap();
+    shell.update(|root, _, _| root.app.world_page.reader.hold_rename = false);
+    assert!(
+        shell
+            .bounds("NPCs/Rook Vale.md changed on disk. Nothing was renamed.")
+            .is_some(),
+        "the refusal and its reason"
+    );
+    assert!(vale.exists() && !root_path.join("NPCs/Rook Ambry.md").exists());
+    shell.capture("world-note-renamed__01b-rename-refused__1200x800");
     // `Rename the file` takes the links that named the file with it, and its Undo brings both
     // back. The unrelated note keeps its bytes.
     let harbor = || std::fs::read_to_string(root_path.join("Harbor.md")).unwrap();
