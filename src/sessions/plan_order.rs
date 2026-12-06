@@ -392,16 +392,16 @@ impl Sessions {
                 // its record is taken from that save here, at the press, so the Undo puts back
                 // the file's bytes at once (`NoteUndo::follow_save`); while the move still waits
                 // in the draft, it leaves the draft.
-                Some(draft) => match {
+                Some(draft) => {
                     let mut undo = undo.clone();
                     undo.follow_save(draft);
-                    undo.undo(draft)
-                } {
-                    // The words are back in the draft; only the save failed, which the note's
-                    // own state says.
-                    Ok(()) | Err(ActFault::NotSaved(..)) => Ok(()),
-                    Err(fault) => Err(Refused::Note(fault)),
-                },
+                    match undo.undo(draft) {
+                        // The words are back in the draft; only the save failed, which the
+                        // note's own state says.
+                        Ok(()) | Err(ActFault::NotSaved(..)) => Ok(()),
+                        Err(fault) => Err(Refused::Note(fault)),
+                    }
+                }
             },
             Wrote::Story { before, after } => {
                 if book.unreadable.is_some() {

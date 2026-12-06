@@ -634,9 +634,19 @@ impl ProjectionCache {
                 || Arc::new(crate::sessions::headings(note.text)),
                 |words| words.headings(),
             );
+            // The Timeline events the words link, read once for them (`NoteBody::mentions`), as
+            // the headings are.
+            let read;
+            let mentions = match note.words {
+                Some(words) => words.mentions(),
+                None => {
+                    read = crate::timeline::referenced_ids(note.text);
+                    &read
+                }
+            };
             Arc::new(PlanProjection::build(
                 model,
-                (note.as_str(), &headings),
+                (note.as_str(), &headings, mentions),
                 book,
                 note.session,
                 plan,
@@ -934,7 +944,8 @@ pub(super) struct PlanProjection {
     pub(super) planned_groups: Vec<Planned>,
     /// The Timeline's events in this session.
     pub(super) events_here: usize,
-    /// The ids of the events the note links (`^id`).
+    /// The ids of the events the note links (`timeline::referenced_ids`, read once per change of
+    /// the words: `NoteBody::mentions`).
     pub(super) linked: std::collections::HashSet<String>,
     pub(super) days: Vec<u32>,
     /// Each planned fight's name, and whether its saved run ended.
@@ -992,7 +1003,7 @@ impl Lines {
 impl PlanProjection {
     fn build(
         model: Arc<PlanModel>,
-        (body, headings): (&str, &crate::sessions::Headings),
+        (body, headings, mentions): (&str, &crate::sessions::Headings, &[String]),
         book: &Book,
         session: Option<Uuid>,
         plan: &Plan<'_>,
@@ -1090,12 +1101,8 @@ impl PlanProjection {
                 .iter()
                 .filter(|event| event.is_in(session))
                 .count(),
-            linked: book
-                .events()
-                .iter()
-                .filter(|event| body.contains(&format!("^{}", event.id)))
-                .map(|event| event.id.clone())
-                .collect(),
+            // The words' own links, read once per change of the words: no search per event.
+            linked: mentions.iter().cloned().collect(),
             days: timeline::day_numbers(book.events()),
             model,
             planned,
