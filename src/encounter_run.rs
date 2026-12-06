@@ -1173,20 +1173,40 @@ fn number_in_name(name: &str, base: &str) -> Option<u64> {
         .ok()
         .filter(|number: &u64| *number < 1 << 53)
 }
-/// A count of one participant (a group's member, a roster row): that many, each with a key of its
-/// own (`<key>_<n>` past one), and named apart when the run numbers them (`number_added`,
-/// `Run::new`). Groups and the roster both make their copies here.
-pub(crate) fn copies(one: Participant, count: u64) -> Vec<Participant> {
-    if count <= 1 {
-        return vec![one];
-    }
-    (1..=count)
-        .map(|n| {
+/// New participants with their run keys: each `(one, count)` (a roster row at Start fight, a
+/// group's member as it joins) becomes `count` participants. A count of one keeps its own key;
+/// past one, each copy has `<key>_<n>` and keeps its row's key as `slot`. This is the one maker
+/// of a copy's key, in one pass against the keys already in the run (`existing`), every given
+/// key and every key it has made, so no two participants share a key: a row `guard` of two and
+/// a row `guard_1` give `guard_1_2`, `guard_2` and `guard_1`. The run numbers their names apart
+/// (`number_added`, `Run::new`).
+pub(crate) fn keyed(existing: &[Participant], rows: Vec<(Participant, u64)>) -> Vec<Participant> {
+    let mut taken: BTreeSet<String> = existing
+        .iter()
+        .map(|p| p.key.clone())
+        .chain(rows.iter().map(|(one, _)| one.key.clone()))
+        .collect();
+    let mut made = Vec::new();
+    for (one, count) in rows {
+        if count <= 1 {
+            made.push(one);
+            continue;
+        }
+        for n in 1..=count {
+            let mut key = format!("{}_{n}", one.key);
+            let mut again = 2u64;
+            while taken.contains(&key) {
+                key = format!("{}_{n}_{again}", one.key);
+                again += 1;
+            }
+            taken.insert(key.clone());
             let mut copy = one.clone();
-            copy.key = format!("{}_{n}", one.key);
-            copy
-        })
-        .collect()
+            copy.slot = Some(one.key.clone());
+            copy.key = key;
+            made.push(copy);
+        }
+    }
+    made
 }
 /// Numbered names, as the run gives duplicates when it starts. Names already in the fight
 /// stay as the table knows them, so new creatures go on from the highest number.
@@ -2064,11 +2084,12 @@ impl Run {
             return Err(format!("{}: {problem}", group.name));
         }
         let instance = format!("group_{}", crate::hermetic::new_uuid().simple());
-        let mut added = Vec::new();
+        let mut rows = Vec::new();
         for (at, member) in group.members.iter().enumerate() {
             let one = group_member(format!("{instance}_{}", at + 1), group, member, &instance)?;
-            added.extend(copies(one, member.count));
+            rows.push((one, member.count));
         }
+        let mut added = keyed(&state.participants, rows);
         if added.is_empty() {
             return Err(format!("{} has no members.", group.name));
         }
@@ -5971,6 +5992,14 @@ impl Run {
     /// How many participants the run holds.
     pub fn participant_count(&self) -> usize {
         self.state.participants.len()
+    }
+    /// Each participant's roll key when each rolls on its own (`Grouping::Individual`).
+    pub fn individual_roll_keys(&self) -> Vec<String> {
+        self.state
+            .participants
+            .iter()
+            .map(|p| Self::roll_key(p, Grouping::Individual))
+            .collect()
     }
     pub fn keeps_party_synced(&self) -> bool {
         self.keep_party_synced

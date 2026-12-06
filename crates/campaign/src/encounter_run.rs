@@ -86,6 +86,11 @@ pub const TAG_LIMIT: usize = 16;
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Participant {
     pub key: String,
+    /// The roster row a copy came from, when its key is not the row's own (a row's Count past
+    /// one): the run finds the row's fault by it (`row_key`). Saves without it name their row
+    /// by `key`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot: Option<String>,
     pub npc: bool,
     pub initiative_group: Option<String>,
     pub initiative_mode: i8,
@@ -408,6 +413,7 @@ impl Participant {
                 overrides: overrides.clone(),
             }),
             added_from: None,
+            slot: None,
             tag: String::new(),
             initiative_by: InitiativeBy::Roll,
             hp_by: HpBy::Average,
@@ -1174,6 +1180,10 @@ pub fn fight_summary(path: &Path, campaign: Uuid) -> Result<FightSummary, String
 }
 
 impl Participant {
+    /// The key of the roster row this participant came from: its `slot`, else its own key.
+    pub fn row_key(&self) -> &str {
+        self.slot.as_deref().unwrap_or(&self.key)
+    }
     /// What this creature carries, one line each.
     pub fn loot_lines(&self) -> Vec<String> {
         self.changes

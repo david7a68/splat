@@ -5783,7 +5783,9 @@ impl Encounters {
         }
         let snapshot = Snapshot::load(campaign, modules)?;
         fresh.validate(&snapshot)?;
-        let mut participants = Vec::new();
+        let mut rows = Vec::new();
+        // The participants the rows before this one make (`encounter_run::keyed`).
+        let mut placed = 0usize;
         // What each carried value would have been from the sheet, by place in the roster.
         let mut sheets = Vec::new();
         for (index, slot) in fresh.setup.roster.iter().enumerate() {
@@ -5840,10 +5842,13 @@ impl Encounters {
                 && let Some(carry) = &self.carry
                 && let Some(sheet) = participant.carry_over(carry)
             {
-                sheets.push((participants.len(), sheet.0, sheet.1));
+                sheets.push((placed, sheet.0, sheet.1));
             }
-            participants.extend(crate::encounter_run::copies(participant, slot.count()));
+            let count = slot.count();
+            placed += usize::try_from(count.max(1)).unwrap_or(1);
+            rows.push((participant, count));
         }
+        let participants = crate::encounter_run::keyed(&[], rows);
         let mut run_setup = fresh.setup.clone();
         for slot in &mut run_setup.roster {
             if let Some(reference) = &mut slot.creature
@@ -10851,10 +10856,13 @@ mod tests {
             uncounted,
             "opening writes nothing"
         );
-        // Count 3: the row brings three, by the rule a group's member has (`copies`). The save
+        // Count 3: the row brings three, by the rule a group's member has (`keyed`). The save
         // writes the Count column.
         let mut d = opened;
         d.setup.roster[1].count = RowCount::new(3);
+        // The Captain's row has the key the Rivals' first copy would have: the run still gives
+        // each participant its own key (`encounter_run::keyed`), so each rolls on its own.
+        d.setup.roster[0].key = format!("{}_1", d.setup.roster[1].key);
         d.save(&campaign, &[]).unwrap();
         let reopened = Draft::open(dir.path(), &d.path).unwrap();
         assert_eq!(reopened.setup, d.setup, "the block survives its note");
@@ -10869,6 +10877,9 @@ mod tests {
             ..Default::default()
         };
         let mut run = editor.start_run(&campaign, &[]).unwrap();
+        let rolls = run.individual_roll_keys();
+        let apart: BTreeSet<&String> = rolls.iter().collect();
+        assert_eq!(apart.len(), 4, "four participants, four rolls: {rolls:?}");
         let path = dir.path().join(&d.path);
         let text = fs::read_to_string(&path).unwrap();
         // The run holds what it began with. A later edit of the file changes nothing in it.
