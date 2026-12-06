@@ -45,7 +45,7 @@ pub mod comments;
 pub mod history;
 pub mod markdown_keys;
 pub mod structure;
-use history::{Change, Edit, Joining};
+use history::{Change, Edit, Exact, Joining};
 
 /// Whether a link's destination is a web address the Reader follows (`https://` or `http://`,
 /// as written). The one rule, for the Reader's links and for a pasted link.
@@ -282,6 +282,14 @@ pub enum BlockKind {
     Rule,
     /// A block the caller manages (`Managed`): one segment, drawn as one line.
     Managed,
+}
+
+/// What a link would be part of where it is written (`NoteModel::link_context`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkContext {
+    Prose,
+    /// A table cell: a `|` in the link is written `\|`, or it would cut the cell.
+    Table,
 }
 
 /// Which top-level blocks the caller manages: given a block quote's or an HTML block's source,
@@ -1200,6 +1208,79 @@ impl NoteModel {
         (kept.revision == self.revision).then_some(&kept.value)
     }
 
+    /// What a link written at byte `at` would be part of: `None` where no link goes (a code block
+    /// or a code span, an HTML block, a `%%` comment, the front matter, a block the caller
+    /// manages); `Table` in a table, where a link's `|` must be written `\|`; else `Prose`.
+    /// O(the words), for an act, never a frame.
+    pub fn link_context(&self, at: usize) -> Option<LinkContext> {
+        let at = floor_boundary(&self.source, at.min(self.source.len()));
+        let in_front = self.source.starts_with("---\n")
+            && self.source[4..]
+                .find("\n---")
+                .is_none_or(|end| at <= 4 + end + 4);
+        // A comment with no closing `%%` runs on to the end of the words, the end too.
+        let in_comment = |c: &Range<usize>| {
+            let open = c.len() < 4 || !self.source[c.clone()].ends_with("%%");
+            c.start < at && (at < c.end || (open && at == c.end))
+        };
+        if in_front || comments::comments(&self.source).iter().any(in_comment) {
+            return None;
+        }
+        let segment = &self.segments[owner(&self.segments, at)];
+        let context = match segment.kind {
+            BlockKind::Code | BlockKind::Html | BlockKind::Managed => return None,
+            BlockKind::Table => LinkContext::Table,
+            _ => LinkContext::Prose,
+        };
+        let text = &self.source[segment.text.clone()];
+        let inside = at - segment.text.start;
+        let in_code = parse(text).any(|(event, range)| {
+            matches!(event, Event::Code(_) | Event::InlineHtml(_))
+                && range.start < inside
+                && inside < range.end
+        });
+        (!in_code).then_some(context)
+    }
+
+    /// The `[[link]]` whose bytes `range` reaches into, when there is one: a link is edited as
+    /// one unit (Ctrl+K over part of it takes it whole). O(the segment).
+    pub fn link_around(&self, range: Range<usize>) -> Option<Range<usize>> {
+        let segment = &self.segments[owner(&self.segments, range.start.min(self.source.len()))];
+        let text = &self.source[segment.text.clone()];
+        let base = segment.text.start;
+        parse(text).find_map(|(event, found)| {
+            let Event::Start(Tag::Link {
+                link_type: pulldown_cmark::LinkType::WikiLink { .. },
+                ..
+            }) = event
+            else {
+                return None;
+            };
+            let found = base + found.start..base + found.end;
+            (found.start < range.end.max(range.start + 1) && range.start < found.end)
+                .then_some(found)
+        })
+    }
+
+    /// Words the DM types at their end (the link picker's `[[` and the words after it), kept
+    /// from older words: the same range while the words are the same; one change on, the range
+    /// with its end moved when that change was made at the end (letters typed there, or a delete
+    /// that ends there and starts inside the range); `None` for any other change (a caret moved
+    /// and typed elsewhere, a sync, an own write) and for older words. The start never moves.
+    pub fn typed_range(&self, kept: &Stamped<Range<NoteByte>>) -> Option<Range<NoteByte>> {
+        let range = kept.value.clone();
+        if kept.revision == self.revision {
+            return Some(range);
+        }
+        let (made, change) = self.last_change?;
+        if made != self.revision || kept.revision.0 + 1 != made.0 {
+            return None;
+        }
+        let (start, end) = (range.start.0, range.end.0);
+        let at_end = change.at == end || change.at + change.old == end;
+        (at_end && change.at >= start).then(|| range.start..self.byte(change.at + change.new))
+    }
+
     /// Byte `at` of the words the drawn blocks were laid out for (`like` was stamped then): a
     /// byte the Reader gives. It becomes a byte of the words now only through `carry`.
     pub fn drawn<U>(&self, like: &Stamped<U>, at: usize) -> Stamped<NoteByte> {
@@ -1643,7 +1724,7 @@ impl NoteModel {
         if !self.tasks.contains(&at) {
             return None;
         }
-        // The state the DM saw, flipped: the draft sets the box to it (`Edit::SetTask`).
+        // The state the DM saw, flipped: the draft sets the box to it (`Exact::SetTask`).
         let (new, done) = match self.source.get(at..at + 3) {
             Some("[ ]") => ("x", true),
             Some("[x]" | "[X]") => (" ", false),
@@ -1652,7 +1733,7 @@ impl NoteModel {
         self.source.replace_range(at + 1..at + 2, new);
         self.resplit();
         self.last_change = None;
-        Some(Edit::SetTask { at, done })
+        Some(Edit::Exact(Exact::SetTask { at, done }))
     }
 
     /// A key that rewrites the Markdown around the selection (`markdown_keys`): its one edit is
@@ -1711,8 +1792,39 @@ impl NoteModel {
         self.apply_replace(proposal.edit)
     }
 
-    /// Make one rule's replace (a Markdown key, a pasted link) and leave its selection: the one
-    /// path by which a rule's edit changes the words.
+    /// The bytes `range` become `text`, as one step of its own with the caret after it: the link
+    /// the DM picked in the note editor's link picker, from a list drawn for these words. Its one
+    /// edit is made here and comes back for the draft as `Exact::Pick`: on newer words the draft
+    /// makes no change. `None`, and nothing changes, when nothing is open, when `range` is not of
+    /// the words, or when it touches a block the caller manages.
+    pub fn pick(&mut self, range: Range<usize>, text: &str) -> Option<Edit> {
+        let before = self.selection()?;
+        let fits = |at: usize| at <= self.source.len() && self.source.is_char_boundary(at);
+        if range.start > range.end || !fits(range.start) || !fits(range.end) {
+            return None;
+        }
+        let managed =
+            |at: usize| self.segments[owner(&self.segments, at)].kind == BlockKind::Managed;
+        if managed(range.start) || managed(range.end) {
+            return None;
+        }
+        let end = range.start + text.len();
+        self.apply_replace(Edit::Replace {
+            range: range.clone(),
+            text: text.to_owned(),
+            before,
+            after: Selection::of(end..end, false),
+            joining: Joining::Alone,
+        })?;
+        Some(Edit::Exact(Exact::Pick {
+            range,
+            text: text.to_owned(),
+            before,
+        }))
+    }
+
+    /// Make one rule's replace (a Markdown key, a pasted link, a pick) and leave its
+    /// selection: the one path by which a rule's edit changes the words.
     fn apply_replace(&mut self, edit: Edit) -> Option<Edit> {
         let Edit::Replace {
             range, text, after, ..

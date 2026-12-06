@@ -266,7 +266,8 @@ pub(in crate::gui::pages::screen) fn composing_in(
 }
 
 /// Tile `key`'s editor of this session's note, while the tile shows it: the note's view
-/// `NoteView::Tile`, where the `/` menu reads its caret and draws.
+/// `NoteView::Tile` (tests).
+#[cfg(test)]
 pub(crate) fn session_editor(root: &SplatRoot, key: &TabKey) -> Option<kit::NoteHandle> {
     let crate::screen::Kind::Section(section) = root.app.screen.tab(key)?.kind() else {
         return None;
@@ -680,7 +681,7 @@ fn read_text(
     if let Some(text) = kept.text.as_ref().and_then(|kept| kept.get(&of)) {
         return text.clone();
     }
-    let text = SharedString::from(index.items[at].entry.body.clone());
+    let text = SharedString::from(index.items[at].entry.body.as_str());
     kept.text = Some(Stamped::new(of, text.clone()));
     text
 }
@@ -1060,53 +1061,57 @@ fn editing(
     let edits = room.key.clone();
     let presentation = super::super::tabs::presentation(root, &room.key).expect("selected editor");
     let steps = presentation.clone();
-    let mut editor = kit::NoteEditor::new(element(&room.key, "note"), snapshot)
-        .handle(&handle)
-        .name(heading.clone())
-        .scroll_in(&scroll)
-        .marked_by_caller()
-        .unruled_headings()
-        .on_note_link(super::super::tile::on(
-            root,
-            &room.key,
-            cx,
-            move |root: &mut SplatRoot, note: &str, _, cx| {
-                let from = match draft {
-                    NoteDraft::World { id, .. } => Some(id),
-                    NoteDraft::Session(_) => None,
-                };
-                root.app.lookup.open_note_link(note, from, &root.ctx);
-                cx.notify();
-            },
-        ))
-        .on_edit(move |edit, base, window, cx| {
-            on_edit
-                .update(cx, |root, cx| {
-                    let live = super::super::tile::plays_on(root, window, cx, edits.grid())
-                        && presentation.is_current(root);
-                    let composed_here = root
-                        .pages
-                        .screen
-                        .composing
-                        .as_ref()
-                        .is_some_and(|held| held.key == edits && held.draft == draft);
-                    (live || composed_here)
-                        .then(|| draft.edited(root, &edits, base, edit, cx))
-                        .flatten()
-                })
-                .ok()
-                .flatten()
-        })
-        .on_step(move |back, window, cx| {
-            on_step
-                .update(cx, |root, cx| {
-                    let live = super::super::tile::plays_on(root, window, cx, steps.key().grid())
-                        && steps.is_current(root);
-                    live.then(|| draft.stepped(root, back, cx)).flatten()
-                })
-                .ok()
-                .flatten()
-        });
+    let mut editor = kit::NoteEditor::new(
+        element(&room.key, "note"),
+        snapshot,
+        crate::gui::links::note_links(root, cx),
+    )
+    .handle(&handle)
+    .name(heading.clone())
+    .scroll_in(&scroll)
+    .marked_by_caller()
+    .unruled_headings()
+    .on_note_link(super::super::tile::on(
+        root,
+        &room.key,
+        cx,
+        move |root: &mut SplatRoot, note: &str, _, cx| {
+            let from = match draft {
+                NoteDraft::World { id, .. } => Some(id),
+                NoteDraft::Session(_) => None,
+            };
+            root.app.lookup.open_note_link(note, from, &root.ctx);
+            cx.notify();
+        },
+    ))
+    .on_edit(move |edit, base, window, cx| {
+        on_edit
+            .update(cx, |root, cx| {
+                let live = super::super::tile::plays_on(root, window, cx, edits.grid())
+                    && presentation.is_current(root);
+                let composed_here = root
+                    .pages
+                    .screen
+                    .composing
+                    .as_ref()
+                    .is_some_and(|held| held.key == edits && held.draft == draft);
+                (live || composed_here)
+                    .then(|| draft.edited(root, &edits, base, edit, cx))
+                    .flatten()
+            })
+            .ok()
+            .flatten()
+    })
+    .on_step(move |back, window, cx| {
+        on_step
+            .update(cx, |root, cx| {
+                let live = super::super::tile::plays_on(root, window, cx, steps.key().grid())
+                    && steps.is_current(root);
+                live.then(|| draft.stepped(root, back, cx)).flatten()
+            })
+            .ok()
+            .flatten()
+    });
     // This session's note: its rolls are the session's, so the next session's note starts with
     // none (its links resolve from no note).
     if let NoteDraft::Session(session) = draft {
@@ -1118,23 +1123,10 @@ fn editing(
             .entry(name)
             .managed(crate::world::texts::managed_block);
     }
-    // The `/` menu of this session's note, while this tile's editor owns it (`slash::owned`).
-    let menu = match draft {
-        NoteDraft::Session(_) => {
-            crate::gui::pages::sessions::slash_menu(root, &NoteView::Tile(room.key.clone()), cx)
-        }
-        NoteDraft::World { .. } => None,
-    };
     View {
         actions,
         warning: None,
-        body: Body::Content(
-            div()
-                .relative()
-                .child(editor)
-                .children(menu)
-                .into_any_element(),
-        ),
+        body: Body::Content(div().relative().child(editor).into_any_element()),
     }
 }
 

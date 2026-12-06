@@ -1012,12 +1012,58 @@ pub(crate) const STAGED: &[Staged] = &[
             ("src/screen/write.rs", 1),
         ],
     ),
-    // One owner of Ctrl+S: the root's `Save` binding, which asks the area shown
-    // (`gui::pages::save_key`). A page's own binding would save under a modal or save two drafts.
+    // A key exists only as a row of a key table (`kit::key_table`): GPUI binds the rows
+    // (`key_table::bindings`), and the Keys panel lists the same rows, so a key cannot work unseen.
+    // A hand-made binding is a key the panel does not name (and a second Ctrl+S would save under a
+    // modal or save two drafts). Left: a part's own keys in its own context (an open find bar, the
+    // Markdown source's marks, a form's Escape, a step of the ordered Escape).
+    (
+        "KeyBinding::new(",
+        "A key is a row of a key table (`kit::key_table`): bind it with `key_table::bindings` and list it in the page's `key_sections`, so the Keys panel names it.",
+        &[
+            ("src/gui/kit/find.rs", 3),
+            // Its marks and Ctrl+Shift+V (paste as plain text, #1127) in the text area.
+            ("src/gui/kit/markdown_source.rs", 4),
+            ("src/gui/pages/sessions/form.rs", 1),
+            ("src/gui/pages/world/mod.rs", 1),
+        ],
+    ),
+    // Ctrl+S has one owner, the app table's `Save` row, which binds the root's `Save`. A second
+    // Ctrl+S would save under a modal or save two drafts.
     (
         "KeyBinding::new(\"ctrl-s\"",
-        "Ctrl+S has one owner, the root's `Save` binding. Give the area a `save_key` that `gui::pages::save_key` calls.",
-        &[("src/gui/mod.rs", 1)],
+        "Ctrl+S has one owner, the app table's `Save` row (`gui::keys::APP_KEYS`). Give the area a `save_key` that `gui::pages::save_key` calls.",
+        &[],
+    ),
+    (
+        "Chord::Ctrl(\"s\")",
+        "Ctrl+S has one owner, the app table's `Save` row (`gui::keys::APP_KEYS`). Give the area a `save_key` that `gui::pages::save_key` calls.",
+        &[("src/gui/keys.rs", 1)],
+    ),
+    // A raised layer starts from `kit::menu::raised`, which marks its window (`kit::layer::
+    // raised_drawn`): F6 waits under it. A layer with its own shadow would not mark it.
+    (
+        ".shadow_lg()",
+        "A raised layer starts from `kit::menu::raised` (its look, and the mark F6 waits under).",
+        &[("src/gui/kit/menu.rs", 1)],
+    ),
+    // A page splits into columns only through `kit::Columns` or `kit::EdgeColumn`, which mark
+    // each column as a pane for F6 (`kit::pane_step::column`).
+    (
+        "h_resizable(",
+        "Split a page with `kit::Columns` or `kit::EdgeColumn`: each column is then a pane for F6 (`kit::pane_step::column`).",
+        &[("src/gui/kit/panes.rs", 1)],
+    ),
+    (
+        "resizable_panel(",
+        "Split a page with `kit::Columns` or `kit::EdgeColumn`: each column is then a pane for F6 (`kit::pane_step::column`).",
+        &[("src/gui/kit/panes.rs", 1)],
+    ),
+    // `key_table::bindings` is the one place that makes a binding from a row.
+    (
+        "KeyBinding::load(",
+        "A key is a row of a key table (`kit::key_table`): bind it with `key_table::bindings`.",
+        &[("src/gui/kit/key_table.rs", 1)],
     ),
 ];
 

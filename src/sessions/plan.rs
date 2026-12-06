@@ -24,12 +24,7 @@ use crate::{
         removed_event_words,
     },
 };
-use std::{
-    collections::{BTreeMap, HashMap},
-    path::Path,
-    sync::Arc,
-    time::Instant,
-};
+use std::{collections::BTreeMap, path::Path, sync::Arc, time::Instant};
 use uuid::Uuid;
 
 /// The inputs of the plan's Add words besides its store: the book's revision (the event's rest
@@ -309,32 +304,32 @@ pub(super) fn links_fight_or_group(
     names.iter().any(|name| {
         fights
             .iter()
-            .any(|fight| fight.name.eq_ignore_ascii_case(name))
+            .any(|fight| names_file(name, &fight.name, &fight.path))
             || groups
                 .iter()
-                .any(|group| group.name.eq_ignore_ascii_case(name))
+                .any(|group| names_file(name, &group.name, &group.path))
     })
 }
 
-/// Whether a plan line is a fight line, by the line's own form, never by a link inside its
-/// words: a line with no box lists fights and groups; a task line is a fight line only when it
-/// starts with the link to a planned fight or a saved group (`- [ ] [[Bridge Ambush]] Bring
-/// silver.`). A scene whose words link a fight (`- [ ] Warn [[Hobb]] of the [[Bridge Ambush]]`)
-/// stays a scene, with its box. The plan's rows and Carry over both ask this.
+/// A link's target names the fight or group `name` read from the file `path`: by its name, or by
+/// its path from the campaign's root, with or without `.md` (`[[Encounters/Bridge Ambush|…]]`,
+/// as the note editor's link picker writes a link that one name cannot make sure of).
+fn names_file(target: &str, name: &str, path: &str) -> bool {
+    let target = target.split('#').next().unwrap_or(target).trim();
+    let bare = |path: &str| path.strip_suffix(".md").unwrap_or(path).to_owned();
+    target.eq_ignore_ascii_case(name) || bare(target).eq_ignore_ascii_case(&bare(path))
+}
+
+/// Whether a plan entry is a fight line, by the line's own form (`PlanForm::is_fight_line`, the
+/// one rule): the plan's rows and Carry over both ask this.
 pub(super) fn is_fight_line(
-    line: &PlanLine,
+    entry: &crate::sessions::PlanEntry,
     fights: &[PlanFight],
     groups: &[Arc<crate::encounter_run::RunGroup>],
 ) -> bool {
-    match line {
-        PlanLine::Links(names) => links_fight_or_group(names, fights, groups),
-        PlanLine::Task(task) => {
-            task.words.trim_start().starts_with("[[")
-                && each_linked_name(&task.words).first().is_some_and(|first| {
-                    links_fight_or_group(std::slice::from_ref(first), fights, groups)
-                })
-        }
-    }
+    entry
+        .form()
+        .is_fight_line(|name| links_fight_or_group(&[name.to_owned()], fights, groups))
 }
 
 /// The one entry that a scene's words link, when they link exactly one.
@@ -431,7 +426,7 @@ impl PlanModel {
         let lines = crate::sessions::plan_entries_in(body, headings)
             .into_iter()
             .map(|entry| {
-                let fight_line = is_fight_line(&entry.line, fights, groups);
+                let fight_line = is_fight_line(&entry, fights, groups);
                 let task = match entry.line {
                     PlanLine::Task(task) => Some(task),
                     PlanLine::Links(_) => None,
@@ -949,91 +944,29 @@ pub(super) struct Planned {
     pub(super) day: Option<String>,
 }
 
-/// What a plan line's link names: an encounter or a group, by its place in `Plan::fights` or
-/// `Plan::groups`. A line resolves over both kinds at once (`Lines::resolve`), so a name that
-/// an encounter and a group share is `Many`, never the first kind looked at.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Target {
-    Fight(usize),
-    Group(usize),
-}
+/// What a plan line's linked name names: a fight of `Plan::fights` or a group of
+/// `Plan::groups` (`PlanNames`, shared with the Encounters list).
+pub(super) use splat_session_records::encounters::PlanTarget as Target;
 
-/// The one way from a plan line's linked name to what it names (Obsidian links match in any
-/// case), over both kinds at once: every encounter and every group of that name, each with
-/// the items that share an id with it (a sync conflict's copy, which `Encounters::plan_fights`
-/// and `Encounters::plan_groups` list too). Indexed once per change, so a line costs its own
-/// matches.
-struct Lines {
-    fights: Named,
-    groups: Named,
-}
-
-/// One kind's items by lower-case name and by id (`Lines`): the one rule for what a name names,
-/// so no kind can name one copy of an id that two files claim.
-struct Named {
-    names: HashMap<String, Vec<usize>>,
-    ids: HashMap<Uuid, Vec<usize>>,
-}
-
-impl Named {
-    fn new<'a>(items: impl Iterator<Item = (&'a str, Uuid)>) -> Self {
-        let mut names: HashMap<String, Vec<usize>> = HashMap::new();
-        let mut ids: HashMap<Uuid, Vec<usize>> = HashMap::new();
-        for (at, (name, id)) in items.enumerate() {
-            names.entry(name.to_lowercase()).or_default().push(at);
-            ids.entry(id).or_default().push(at);
-        }
-        Self { names, ids }
-    }
-
-    /// Whether an item has this lower-case name.
-    fn has(&self, name: &str) -> bool {
-        self.names.contains_key(name)
-    }
-
-    /// Every item of this lower-case name, and each item that shares an id with one of them,
-    /// in their order. `id` is an item's id by its place.
-    fn named(&self, name: &str, id: impl Fn(usize) -> Uuid) -> Vec<usize> {
-        let mut found: Vec<usize> = self
-            .names
-            .get(name)
-            .into_iter()
-            .flatten()
-            .flat_map(|&at| self.ids[&id(at)].iter().copied())
-            .collect();
-        found.sort_unstable();
-        found.dedup();
-        found
-    }
-}
+/// The one way from a plan line's linked name to what it names (`PlanNames`): over both kinds
+/// at once, made once per change, so a line costs its own matches.
+struct Lines(splat_session_records::encounters::PlanNames);
 
 impl Lines {
     fn new(plan: &Plan<'_>) -> Self {
-        Self {
-            fights: Named::new(
-                plan.fights
-                    .iter()
-                    .map(|fight| (fight.name.as_str(), fight.id)),
-            ),
-            groups: Named::new(
-                plan.groups
-                    .iter()
-                    .map(|group| (group.name.as_str(), group.id)),
-            ),
-        }
+        Self(splat_session_records::encounters::PlanNames::new(
+            plan.fights
+                .iter()
+                .map(|fight| (fight.name.as_str(), fight.path.as_str(), fight.id)),
+            plan.groups
+                .iter()
+                .map(|group| (group.name.as_str(), group.path.as_str(), group.id)),
+        ))
     }
 
-    /// Everything a line's linked name names, of both kinds (`Named::named`).
-    fn resolve(&self, name: &str, plan: &Plan<'_>) -> Resolved<Target> {
-        let name = name.to_lowercase();
-        let fights = self.fights.named(&name, |at| plan.fights[at].id);
-        let groups = self.groups.named(&name, |at| plan.groups[at].id);
-        Resolved::from_matches(
-            fights
-                .into_iter()
-                .map(Target::Fight)
-                .chain(groups.into_iter().map(Target::Group)),
-        )
+    /// Everything a line's linked name names, of both kinds.
+    fn resolve(&self, name: &str, _plan: &Plan<'_>) -> Resolved<Target> {
+        self.0.resolve(name)
     }
 }
 
@@ -1079,7 +1012,7 @@ impl PlanProjection {
         // no group.
         let planned_groups = crate::sessions::linked_names_in(body, headings)
             .iter()
-            .filter(|name| !lines.fights.has(&name.to_lowercase()))
+            .filter(|name| !lines.0.has_fight(name))
             .map(|name| Planned {
                 name: name.clone(),
                 found: lines.resolve(name, plan),
@@ -1300,6 +1233,9 @@ pub(super) struct Scenes {
     /// act left it, also when a fight before it is played.
     pub(super) removed: Option<(usize, String, NoteUndo)>,
     pub(super) fault: Option<Fault>,
+    /// Why the Scene field's last link was not made; it ends at the field's next words, Cancel,
+    /// or a new field.
+    pub(super) link_error: Option<String>,
     fold: Fold,
     /// The Scene field had focus on the last frame.
     pub(super) typing: bool,
@@ -1314,6 +1250,7 @@ impl Scenes {
         let mut field = design::AddField::default();
         field.focus = true;
         self.field = Some(field);
+        self.link_error = None;
         self.focus_now = true;
     }
 }
@@ -1402,7 +1339,7 @@ fn plan_links<'a>(
     // Only a fight line's links plan a fight: a scene that names a fight is a scene.
     crate::sessions::plan_entries_in(body, &crate::sessions::headings(body))
         .into_iter()
-        .filter(|entry| is_fight_line(&entry.line, fights, &[]))
+        .filter(|entry| is_fight_line(entry, fights, &[]))
         .flat_map(|entry| entry.links)
         .filter_map(|link| {
             let fight = fights
@@ -4957,6 +4894,15 @@ mod tests {
                 "- [ ] Scout the [[Shrine]] first"
             ]
         );
+        // A fight linked by its path (as the link picker writes one that its name cannot make
+        // sure of) is the fight's line too, not a scene.
+        let by_path = "## Plan for tonight\n\n- [ ] [[Encounters/Bridge Ambush|the bridge]] Bring silver.\n- [ ] [[encounters/shrine.md]]\n";
+        assert!(
+            PlanModel::build(by_path, &fights, &[], None)
+                .scene_lines()
+                .is_empty(),
+            "a link by the fight's path is a fight line"
+        );
         let names: Vec<String> = fights.iter().map(|fight| fight.name.clone()).collect();
         let offer = JourneyPlan::read(odd, &[], Some(session), &names, &[]);
         assert_eq!(offer.get("SHRINE"), Some(true));
@@ -5979,6 +5925,51 @@ mod tests {
             resume(&mut page, &mut book, &runs, Some(run), revision),
             None,
             "the open run is not resumed"
+        );
+
+        // One recipe for every kind's row (audit: plan event rows showed different fields per
+        // kind): the day first (a Day row's name says it), then the event's own facts, then its
+        // state. A Day, a Travel with a length and a place, a long rest, and an event with a
+        // result, after the paused fight.
+        let day = book.add(Kind::Day, Some(session));
+        let travel = book.add(Kind::Travel, Some(session));
+        let rest = book.add_long_rest(Some(session));
+        let fell = book.add(Kind::Event, Some(session));
+        for (id, duration, place, result) in [
+            (&travel, "2 days", "Old road", ""),
+            (&fell, "", "", "The bridge fell"),
+        ] {
+            let event = book.event_mut(id).unwrap();
+            event.duration = duration.into();
+            event.place = place.into();
+            event.result = result.into();
+        }
+        let rows: Vec<(String, String, String)> =
+            with_bare_plan(&runs, revisions.revision(), None, |plan| {
+                page.gv_plan(&mut book, plan, None)
+                    .rows
+                    .into_iter()
+                    .filter_map(|row| match row {
+                        PlanRow::Event(event) => Some((event.id, event.facts, event.summary)),
+                        _ => None,
+                    })
+                    .collect()
+            });
+        let row = |id: &str| {
+            rows.iter()
+                .find(|(row, ..)| row == id)
+                .map(|(_, facts, summary)| (facts.as_str(), summary.as_str()))
+                .unwrap()
+        };
+        assert_eq!(row(&day), ("", ""), "a Day row's name is its day");
+        assert_eq!(row(&travel), ("Day 1 · 2 days · Old road", ""));
+        // The journey moved the clock two days on.
+        assert_eq!(row(&rest), ("Day 3", ""), "its ruling follows as a status");
+        assert_eq!(row(&fell), ("Day 3", "The bridge fell"));
+        let fight = &book.events()[0].id;
+        assert!(
+            !row(fight).1.is_empty() && !row(fight).0.contains(row(fight).1),
+            "a fight's state follows its facts: {rows:?}"
         );
 
         // Issue #1041, at scale, through the displayed plan: 200 planned fights not yet played,

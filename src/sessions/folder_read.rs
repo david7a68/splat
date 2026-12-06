@@ -3,14 +3,17 @@
 //! A scan lists the folder and takes each file's stamp (its length and times). It reads only a
 //! new file, a file whose stamp changed, a file read within a tick of its last change, and a
 //! file it could not open; it drops a file that left. A quiet scan of 1,500 notes reads no
-//! file. The Sessions page takes its list, the names of the notes it cannot read and each
-//! note's links on disk from here only. An owner is of one folder: its first scan of a folder
-//! always says the list changed.
+//! file. The Sessions page takes its list, the names of the notes it cannot read, each note's
+//! links on disk and the list's search (`search`) from here only. An owner is of one folder: its
+//! first scan of a folder always says the list changed.
 
+use crate::design::memo::{Changed, Revised};
 use splat_campaign::file_batch::owned::Owned;
 use splat_content_ui::session_notes::{
     NOTE_PATHS, Note, note_paths, order_notes, parse_note, unreadable_note,
 };
+use splat_session_records::encounters::{PlanForm, PlannedIn};
+use std::sync::Arc;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs,
@@ -18,6 +21,10 @@ use std::{
     time::{Duration, SystemTime},
 };
 use uuid::Uuid;
+
+fn changed(any: bool) -> Changed {
+    if any { Changed::Yes } else { Changed::No }
+}
 
 /// The coarsest file time a folder may keep (some file systems keep two seconds). A file read
 /// less than this after its last change is read again at the next scan, so a change in the
@@ -28,6 +35,18 @@ const TICK: Duration = Duration::from_secs(2);
 thread_local! {
     /// The files `SessionFolder` read on this thread: notes and the note paths file.
     static FILE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    /// The search index's work on this thread: how many files' words it followed.
+    static INDEX_WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The search index's work on this thread so far: the files whose words it followed.
+#[cfg(any(test, feature = "test-support"))]
+pub fn index_work() -> usize {
+    INDEX_WORK.with(std::cell::Cell::get)
 }
 
 /// The files `SessionFolder` read on this thread so far.
@@ -86,8 +105,13 @@ impl Stamp {
 /// What the last read of one Markdown file of the folder found.
 #[derive(Clone, Debug, PartialEq)]
 enum Found {
-    /// A session note, and the ids its words link to.
-    Note { note: Note, mentions: Vec<String> },
+    /// A session note, the ids its words link to, and its plan's lines that can plan a fight
+    /// (`PlanForm::may_plan`).
+    Note {
+        note: Note,
+        mentions: Vec<String>,
+        plans: Arc<[PlanForm]>,
+    },
     /// A file that cannot be read as a session note: its bytes are not text (`mentions` is
     /// `None`), or its words claim a session whose properties do not parse (`named`). `last`
     /// is the note this file held at its last good read, when this file was its row: it keeps
@@ -109,6 +133,9 @@ struct Kept {
     stamp: Stamp,
     settled: bool,
     found: Found,
+    /// The print of the bytes this read found (`None`: they did not open): a delete of the
+    /// file's session removes the file only while it holds them.
+    print: Option<splat_campaign::file_batch::Print>,
     /// The scan that last listed this file (`SessionFolder::scans`).
     seen: u64,
 }
@@ -137,8 +164,108 @@ pub struct SessionFolder {
     /// Each listed note's file: the row for its id.
     rows: HashMap<Uuid, PathBuf>,
     unreadable: Vec<String>,
+    /// Which sessions plan each fight, kept for each listed note (`follow_plans`).
+    planned: Revised<PlannedIn>,
     /// The list changed since `remember` last kept its paths.
     remember_due: bool,
+    /// Each file's searched words, in an index that follows each read (`Words`).
+    words: Words,
+}
+
+/// The words of each file of the folder as last read, for the list's search: a session's label,
+/// date and the words of its note, in lower case, in a word index (`WordIndex`). A read of one
+/// file changes only that file's words (`WordIndex::apply`), and a file that leaves gives its
+/// place to the next new one, so the index follows a change in O(changed files) and a search
+/// reads the index, never a note.
+#[derive(Default)]
+struct Words {
+    /// Each file's place in the index.
+    places: HashMap<PathBuf, usize>,
+    /// Each place's file (`None`: free).
+    paths: Vec<Option<PathBuf>>,
+    /// The places of files that left, for the next new file.
+    free: Vec<usize>,
+    /// Each place's words as the index holds them: its different words, sorted, one space
+    /// between (what `apply` takes out when the file changes).
+    held: Vec<Box<str>>,
+    index: splat_content::matching::WordIndex,
+    /// The places whose words changed since the index last followed them, with the words the
+    /// index holds for each (`settle`).
+    pending: HashMap<usize, Box<str>>,
+    /// Changes with each change of the words: the list's search is kept until it does.
+    revision: u64,
+}
+
+impl Words {
+    /// The file at `path` now has `text` (a label, a date and words; any case).
+    fn set(&mut self, path: &Path, text: &str) {
+        let lower = text.to_lowercase();
+        let mut words: Vec<&str> = splat_content::matching::words(&lower).collect();
+        words.sort_unstable();
+        words.dedup();
+        let held: Box<str> = words.join(" ").into();
+        let place = match self.places.get(path) {
+            Some(&place) => place,
+            None => {
+                let place = self.free.pop().unwrap_or(self.held.len());
+                if place == self.held.len() {
+                    self.held.push(Box::default());
+                    self.paths.push(None);
+                }
+                self.places.insert(path.to_owned(), place);
+                self.paths[place] = Some(path.to_owned());
+                place
+            }
+        };
+        if self.held[place] == held {
+            return;
+        }
+        let old = std::mem::replace(&mut self.held[place], held);
+        self.pending.entry(place).or_insert(old);
+        self.revision += 1;
+    }
+
+    /// The file at `path` left: its words leave the index and its place is free.
+    fn remove(&mut self, path: &Path) {
+        let Some(place) = self.places.remove(path) else {
+            return;
+        };
+        let old = std::mem::take(&mut self.held[place]);
+        self.pending.entry(place).or_insert(old);
+        self.paths[place] = None;
+        self.free.push(place);
+        self.revision += 1;
+    }
+
+    /// The index follows the changed places, one by one: each costs its own words
+    /// (`WordIndex::apply`), whatever the folder's size.
+    fn settle(&mut self) {
+        #[cfg(any(test, feature = "test-support"))]
+        INDEX_WORK.with(|work| work.set(work.get() + self.pending.len()));
+        for (place, old) in self.pending.drain() {
+            let new = &self.held[place];
+            self.index.apply(place, |add| add(&old), |add| add(new));
+        }
+    }
+
+    /// The places whose words hold every run of letters and digits of `search` (each run inside
+    /// one word), sorted. `None` when `search` has no letters or digits: it holds nothing to look
+    /// for.
+    fn holding(&self, search: &str) -> Option<Vec<usize>> {
+        let lower = search.to_lowercase();
+        let mut found: Option<Vec<usize>> = None;
+        for run in splat_content::matching::words(&lower) {
+            let places = self.index.holding_phrase(run);
+            found = Some(match found {
+                None => places,
+                Some(before) => before
+                    .into_iter()
+                    .filter(|place| places.binary_search(place).is_ok())
+                    .collect(),
+            });
+        }
+        found
+    }
 }
 
 impl SessionFolder {
@@ -175,10 +302,18 @@ impl SessionFolder {
         }
         // A file left only when fewer were listed than are kept.
         if listed != self.files.len() {
-            self.files.retain(|_, kept| kept.seen == scan);
+            let words = &mut self.words;
+            self.files.retain(|path, kept| {
+                let stays = kept.seen == scan;
+                if !stays {
+                    words.remove(path);
+                }
+                stays
+            });
             changed = true;
         }
         changed |= self.follow_known(folder, now);
+        self.words.settle();
         if changed {
             self.list(folder);
         }
@@ -201,7 +336,24 @@ impl SessionFolder {
             Some(Found::Unread { last, .. } | Found::Unopened { last }) => last.clone(),
             _ => None,
         };
-        let found = found_in(&path, last);
+        let (found, text, print) = found_in(&path, last);
+        match (&found, text) {
+            (Found::Note { note, .. }, Some(body)) => {
+                self.words
+                    .set(&path, &format!("{}\n{}\n{body}", note.label(), note.date));
+            }
+            (
+                Found::Note { note, .. }
+                | Found::Unread {
+                    last: Some(note), ..
+                }
+                | Found::Unopened { last: Some(note) },
+                _,
+            ) => self
+                .words
+                .set(&path, &format!("{}\n{}", note.label(), note.date)),
+            _ => self.words.remove(&path),
+        }
         let changed = before.as_ref() != Some(&found);
         // A file that did not open is tried again at every scan.
         let settled = stamp.settled(now) && !matches!(found, Found::Unopened { .. });
@@ -211,10 +363,20 @@ impl SessionFolder {
                 stamp,
                 settled,
                 found,
+                print,
                 seen: self.scans,
             },
         );
         changed
+    }
+
+    /// The print of the file at `path` as the read that listed it as a session note found it
+    /// (`None`: it is not listed as a note now).
+    pub fn note_print(&self, path: &Path) -> Option<splat_campaign::file_batch::Print> {
+        self.files
+            .get(path)
+            .filter(|kept| matches!(kept.found, Found::Note { .. }))
+            .and_then(|kept| kept.print)
     }
 
     /// Read one listed file again at `now`, after Splat wrote it, so its row and links follow
@@ -235,6 +397,7 @@ impl SessionFolder {
             return false;
         }
         let changed = self.take(path.to_owned(), stamp, now);
+        self.words.settle();
         if changed {
             self.list(&folder);
         }
@@ -296,6 +459,7 @@ impl SessionFolder {
         unreadable.sort();
         self.unreadable = unreadable;
         self.remember_due = true;
+        self.follow_plans();
     }
 
     /// The session notes, in the list's order (`order_notes`).
@@ -303,9 +467,73 @@ impl SessionFolder {
         &self.notes
     }
 
+    /// The listed sessions whose label, date or note words hold every run of letters and digits
+    /// of `search` (each inside one word), as a set of ids; any file of a session counts. `None`
+    /// when `search` has no letters or digits. It reads the index, not the notes: its cost
+    /// follows the matches, not the folder.
+    pub fn search(&self, search: &str) -> Option<HashSet<Uuid>> {
+        let places = self.words.holding(search)?;
+        Some(
+            places
+                .into_iter()
+                .filter_map(|place| self.words.paths.get(place)?.as_ref())
+                .filter_map(|path| match &self.files.get(path)?.found {
+                    Found::Note { note, .. }
+                    | Found::Unread {
+                        last: Some(note), ..
+                    }
+                    | Found::Unopened { last: Some(note) } => Some(note.id),
+                    _ => None,
+                })
+                .filter(|id| self.rows.contains_key(id))
+                .collect(),
+        )
+    }
+
+    /// Changes with each change of the searched words.
+    pub fn words_revision(&self) -> u64 {
+        self.words.revision
+    }
+
     /// The folder's own files that claim a session whose properties cannot be read, by name.
     pub fn unreadable(&self) -> &[String] {
         &self.unreadable
+    }
+
+    /// Which sessions plan each fight, from the listed notes as their files were last read
+    /// (`PlannedIn`). The owner calls it after a scan that changed something, never per frame.
+    pub fn planned(&self) -> &Revised<PlannedIn> {
+        &self.planned
+    }
+
+    /// The folder is gone: no session plans a fight now.
+    pub fn forget_plans(&mut self) {
+        self.planned.revise(|planned| changed(planned.clear()));
+    }
+
+    /// Each listed note's plan lines, from its row's file: a note whose lines are the same
+    /// (the same read) changes nothing, and only a changed or gone note is counted again.
+    fn follow_plans(&mut self) {
+        let (notes, rows, files) = (&self.notes, &self.rows, &self.files);
+        self.planned.revise(|planned| {
+            let mut any = false;
+            for note in notes {
+                let found = rows.get(&note.id).and_then(|path| files.get(path));
+                if let Some(Kept {
+                    found: Found::Note { plans, .. },
+                    ..
+                }) = found
+                {
+                    any |= planned.put(note.id, note.number, plans.clone());
+                }
+            }
+            any |= planned.keep_only(|id| {
+                rows.get(id)
+                    .and_then(|path| files.get(path))
+                    .is_some_and(|kept| matches!(kept.found, Found::Note { .. }))
+            });
+            changed(any)
+        });
     }
 
     /// The ids the listed note `id`'s words link to, as its file was last read as text.
@@ -367,29 +595,59 @@ impl SessionFolder {
     }
 }
 
-/// What the file at `path` holds now. A file that cannot be read now keeps `last`, the note it
-/// was the row of. Links are found only in a session's words.
-fn found_in(path: &Path, last: Option<Note>) -> Found {
+/// A session note's plan lines that can plan a fight (`PlanForm::may_plan`), in their order.
+fn plan_forms(text: &str) -> Arc<[PlanForm]> {
+    let body = crate::sessions::body_of(text);
+    crate::sessions::plan_entries_in(body, &crate::sessions::headings(body))
+        .iter()
+        .map(crate::sessions::PlanEntry::form)
+        .filter(PlanForm::may_plan)
+        .collect()
+}
+
+/// What the file at `path` holds now, and a session note's words (its body). A file that cannot
+/// be read now keeps `last`, the note it was the row of. Links are found only in a session's
+/// words.
+fn found_in(
+    path: &Path,
+    last: Option<Note>,
+) -> (
+    Found,
+    Option<String>,
+    Option<splat_campaign::file_batch::Print>,
+) {
     let Ok(bytes) = read(path) else {
-        return Found::Unopened { last };
+        return (Found::Unopened { last }, None, None);
     };
+    let print = Some(splat_campaign::file_batch::Print::of(&bytes));
     let Ok(text) = String::from_utf8(bytes) else {
-        return Found::Unread {
+        let found = Found::Unread {
             named: false,
             mentions: None,
             last,
         };
+        return (found, None, print);
     };
     if let Some(note) = parse_note(path, &text) {
         let mentions = crate::timeline::referenced_ids(&text);
-        return Found::Note { note, mentions };
+        let body = super::body_of(&text).to_owned();
+        return (
+            Found::Note {
+                note,
+                mentions,
+                plans: plan_forms(&text),
+            },
+            Some(body),
+            print,
+        );
     }
     if unreadable_note(path, &text) {
-        return Found::Unread {
+        let found = Found::Unread {
             named: true,
             mentions: Some(crate::timeline::referenced_ids(&text)),
             last,
         };
+        return (found, None, print);
     }
-    Found::Other
+    (Found::Other, None, print)
 }

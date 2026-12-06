@@ -404,10 +404,17 @@ impl Run {
                 | Command::Bonus(..)
                 | Command::RollNpcs(_)
         );
+        // An added note ends its own row's words, and nothing else does.
+        let noted = match &command {
+            Command::Note(index, _) => self.state.participants.get(*index).map(|p| p.key.clone()),
+            _ => None,
+        };
         match self.apply(command) {
             Err(error) => self.error = Some(error),
             Ok(()) => {
-                self.note.clear();
+                if let Some(key) = noted {
+                    self.note_fields.remove(&key);
+                }
                 // Beside a panel, every step gives the keyboard back, or words typed next
                 // would go nowhere.
                 if follow || (self.lookup_open && !keeps_keyboard) {
@@ -645,7 +652,6 @@ impl Run {
         self.clear_targets();
         if self.selected != index {
             self.selected = index;
-            self.note.clear();
             self.amount.clear();
             self.scroll_to_selected = true;
             if self.panel == Panel::Conditions {
@@ -1002,24 +1008,13 @@ impl Run {
     }
 
     pub fn save_status_value(&self) -> Status<'static> {
+        use crate::design::save_row::SaveWord;
         if self.strip().not_saved {
-            Status {
-                icon: icons::ERROR,
-                word: "Not saved",
-                color: colors().document.invalid,
-            }
+            SaveWord::NotSaved.status()
         } else if !self.dirty {
-            Status {
-                icon: icons::OK,
-                word: "Saved",
-                color: colors().document.saved,
-            }
+            SaveWord::Saved.status()
         } else {
-            Status {
-                icon: icons::DRAFT,
-                word: "Not saved",
-                color: colors().document.unsaved,
-            }
+            SaveWord::Unsaved.status()
         }
     }
 
@@ -1719,6 +1714,22 @@ impl Run {
                 }
             }
             Err(reason) => self.error = Some(reason),
+        }
+    }
+
+    /// Set the tag typed in Correct for the row with this key, by one step (`Command::Tag`);
+    /// words that cannot be a tag set nothing, and the footer says why.
+    pub fn set_tag(&mut self, key: &str) {
+        let Some(index) = self.state.participants.iter().position(|p| p.key == key) else {
+            return;
+        };
+        let Some(words) = self.tag_fields.get(key).cloned() else {
+            return;
+        };
+        self.run_command(Command::Tag(index, words));
+        if self.error.is_none() {
+            self.tag_fields.remove(key);
+            self.return_focus = self.lookup_open;
         }
     }
 
@@ -2757,9 +2768,9 @@ mod tests {
         assert_eq!(notice(&snapshot, Some(&current), false), None);
 
         let mut changed = current.clone();
-        changed.body.push_str("\n\n");
+        changed.body = format!("{}\n\n", changed.body).into();
         assert_eq!(notice(&snapshot, Some(&changed), false), None);
-        changed.body.push_str("A new attack.\n");
+        changed.body = format!("{}A new attack.\n", changed.body).into();
         let changed_hp = Entry::parse(
             "Wolf.md",
             &source.replace("| Hit Points | 11", "| Hit Points | 12"),
@@ -2854,7 +2865,7 @@ mod tests {
         )
         .unwrap();
         let mut current = sheet.clone();
-        current.body.push_str("The pack howls.");
+        current.body = format!("{}The pack howls.", current.body).into();
         sheet
             .fields
             .insert("splat_external".into(), serde_yaml_ng::Value::Bool(true));

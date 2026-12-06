@@ -383,7 +383,6 @@ pub(super) fn band(
     let right = kit::h_flex()
         .gap(S)
         .flex_none()
-        .child(super::keys::button())
         .child(add_tile)
         .child(
             kit::h_flex()

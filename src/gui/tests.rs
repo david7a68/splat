@@ -209,13 +209,17 @@ fn the_global_keys_open_and_close_panels() {
     });
     shell.click("Encounters");
     shell.press("ctrl-j");
-    assert!(shell.read_app(|app| app.sessions.notes_open));
-    shell.type_in("Note text", "Ash");
-    // The note's `/` menu takes its own Escape: the menu closes and the panel stays.
+    assert!(shell.read(|root| root.app.sessions.notes_open));
+    shell.click("Note text");
+    shell.type_text("Ash");
+    // The note's link picker takes its own Escape: the picker closes and the panel stays.
     shell.type_text(" /");
-    shell.expect_bounds("Search", "the / menu is open");
+    assert!(shell.bounds("Link picker").is_some(), "the picker is open");
     shell.press("escape");
-    shell.expect_no_target("Search", "Escape closed the / menu");
+    assert!(
+        shell.bounds("Link picker").is_none(),
+        "Escape closed the picker"
+    );
     assert!(
         shell.read_app(|app| app.sessions.notes_open),
         "and not the notes panel"
@@ -228,7 +232,80 @@ fn the_global_keys_open_and_close_panels() {
         "Ctrl+K works after the focused panel closed"
     );
     shell.press("escape");
-    assert!(!shell.read_app(|app| app.lookup.open));
+    assert!(!shell.read(|root| root.app.lookup.open));
+    // F1 opens the Keys panel and closes it; Escape closes it too. It lists the app's keys.
+    let keys_open = |shell: &mut Shell| shell.update(|_, _, cx| super::keys::open(cx));
+    shell.press("f1");
+    assert!(keys_open(&mut shell), "F1 opens the Keys panel");
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text == "Show or hide these keys"),
+        "the panel lists the app's keys"
+    );
+    shell.press("f1");
+    assert!(!keys_open(&mut shell), "F1 closes it");
+    shell.press("f1");
+    shell.press("escape");
+    assert!(!keys_open(&mut shell), "Escape closes it");
+    // From a field with words: the panel takes the keyboard, so what is typed under it changes
+    // nothing behind it, and its close gives the keyboard back to the field.
+    let query = |shell: &mut Shell| shell.read(|root| root.app.lookup.query().to_owned());
+    shell.press("ctrl-k");
+    shell.type_text("Ash");
+    assert_eq!(
+        query(&mut shell),
+        "Ash",
+        "the keyboard is in Lookup's search"
+    );
+    shell.press("f1");
+    shell.type_text("zz");
+    assert_eq!(
+        query(&mut shell),
+        "Ash",
+        "typing under the Keys panel reaches no field"
+    );
+    shell.press("escape");
+    assert!(!keys_open(&mut shell));
+    shell.type_text("y");
+    assert_eq!(
+        query(&mut shell),
+        "Ashy",
+        "the close gave the keyboard back to the field"
+    );
+    shell.press("escape");
+    // Each page with keys shows its own rows in the panel, above the app's.
+    for (page, action) in [
+        ("Library", "Open the entry"),
+        ("Session", "Show or hide the session list"),
+    ] {
+        shell.click(page);
+        shell.press("f1");
+        assert!(
+            shell.texts().iter().any(|(text, _)| text == action),
+            "Keys on {page} names `{action}`"
+        );
+        shell.press("escape");
+    }
+    // Ctrl+, opens Settings.
+    shell.press("ctrl-,");
+    assert_eq!(
+        shell.read(|root| root.app.page),
+        crate::Page::Settings,
+        "Ctrl+, opens Settings"
+    );
+    // Report a problem says what it put on the clipboard, and the address for when no browser
+    // opened.
+    shell.click("id:settings-report-problem");
+    let page = super::keys::issue_page();
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text.contains(page.as_str())),
+        "Report a problem shows the issue address"
+    );
 }
 
 /// Escape: the root's order (an open menu, then Lookup) runs before a page's own Escape binding.
@@ -256,6 +333,27 @@ fn escape_takes_the_menu_and_lookup_before_the_page() {
         "Escape closed Lookup"
     );
     assert!(form_open(&mut shell), "and not the form");
+    // The typed title is work a close would lose: the close button asks first, and so does
+    // Ctrl+Q from the title field. Escape (Keep editing) keeps it.
+    let close = |shell: &mut Shell| shell.update(|root, window, cx| root.should_close(window, cx));
+    assert!(!close(&mut shell), "the typed title keeps the window open");
+    shell.press("escape");
+    assert!(form_open(&mut shell), "Keep editing keeps the form");
+    shell.click("Session title");
+    shell.press("ctrl-q");
+    assert!(
+        shell.read(|root| root.app.confirm_close),
+        "Ctrl+Q asks first about the new session"
+    );
+    shell.press("escape");
+    assert!(!shell.read(|root| root.app.confirm_close));
+    assert!(form_open(&mut shell), "Keep editing keeps the form");
+    assert!(
+        shell
+            .read(|root| root.app.sessions.form_not_saved())
+            .is_some_and(|item| item.contains("Bridge night")),
+        "and its title"
+    );
     // Nothing of the root's is open: the form's own Escape cancels it.
     shell.click("Session title");
     shell.press("escape");
@@ -588,6 +686,15 @@ fn the_kit_parts_work() {
         "2",
         "Left on the first tab wrapped to the last"
     );
+    // Ctrl+Tab and Ctrl+Shift+Tab do the same, from the same table.
+    shell.press("ctrl-tab");
+    assert_eq!(
+        tab(&mut shell),
+        "0",
+        "Ctrl+Tab on the last tab wrapped to the first"
+    );
+    shell.press("ctrl-shift-tab");
+    assert_eq!(tab(&mut shell), "2", "Ctrl+Shift+Tab chose the tab before");
     // A text field keeps its own Left and Right: Left moves its caret, and chooses no tab.
     shell.click("Campaign name");
     shell.press("end left");
@@ -1938,7 +2045,38 @@ fn dialogs() {
         !shell.read_app(|app| app.confirm_close),
         "Enter keeps editing"
     );
-    assert!(shell.read_app(|app| app.library.dirty()));
+    assert!(shell.read(|root| root.app.library.dirty()));
+    // Ctrl+Q takes the close button's path: the same prompt, and the draft stays. The Keys panel,
+    // open first, closes, so it never covers the prompt.
+    shell.press("f1");
+    assert!(shell.update(|_, _, cx| super::keys::open(cx)));
+    // F6 moves the keyboard nowhere over an open layer, nor under the close prompt.
+    let focused = |shell: &mut Shell| shell.update(|_, window, cx| window.focused(cx));
+    let in_panel = focused(&mut shell);
+    shell.press("f6");
+    assert!(
+        focused(&mut shell) == in_panel && shell.update(|_, _, cx| super::keys::open(cx)),
+        "F6 keeps the keyboard in the open Keys panel"
+    );
+    shell.press("ctrl-q");
+    assert!(
+        shell.read(|root| root.app.confirm_close),
+        "Ctrl+Q asks first"
+    );
+    let under = focused(&mut shell);
+    shell.press("f6");
+    shell.press("shift-f6");
+    assert!(
+        focused(&mut shell) == under && shell.read(|root| root.app.confirm_close),
+        "F6 moves nothing under the close prompt"
+    );
+    assert!(
+        !shell.update(|_, _, cx| super::keys::open(cx)),
+        "the Keys panel closed under the prompt"
+    );
+    shell.press("escape");
+    assert!(!shell.read(|root| root.app.confirm_close));
+    assert!(shell.read(|root| root.app.library.dirty()));
     // Save and close writes the draft to its file and closes the window.
     let file = file_holding(shell.home(), "Ash Exposure");
     assert!(
@@ -2199,4 +2337,303 @@ fn a_quiet_frame_makes_only_the_rows_in_view() {
         made.push(per_frame);
     }
     assert_eq!(made[0], made[1], "the work does not grow with the rows");
+}
+
+/// Each list keeps its place (`kit::list_place`) while the DM is on another page: the row they
+/// scrolled to is where it was when they come back, and the chosen row is still chosen.
+#[test]
+fn a_list_keeps_its_place_after_a_visit() {
+    let mut shell = Shell::with_size("gpui-list-places", Seed::World, size(px(960.0), px(420.0)));
+    // Sessions enough to scroll, written as a sync would, then the folder read again.
+    let sessions = shell.read(|root| {
+        let campaign = root.app.campaigns.active_campaign().expect("a campaign");
+        crate::sessions::folder(&campaign).expect("the sessions folder")
+    });
+    std::fs::create_dir_all(&sessions).expect("the sessions folder");
+    for number in 1..=20_u32 {
+        std::fs::write(
+            sessions.join(format!("Session {number}.md")),
+            format!(
+                "---\nsession_id: {}\nsession_number: {number}\nsession_title: Road {number}\nsession_date: 2026-01-{number:02}\n---\n\nNotes.\n",
+                uuid::Uuid::from_u128(0x5e55_0000 + u128::from(number))
+            ),
+        )
+        .expect("a session note");
+    }
+    shell.update(|root, _, _| root.app.sessions.refresh());
+    // World notes enough to scroll.
+    let folder = sessions
+        .parent()
+        .expect("the campaign folder")
+        .join("Places");
+    std::fs::create_dir_all(&folder).expect("a notes folder");
+    for number in 1..=30 {
+        std::fs::write(
+            folder.join(format!("Place {number}.md")),
+            format!("# Place {number}\n\nA place on the road.\n"),
+        )
+        .expect("a world note");
+    }
+    shell.update(|root, _, _| root.app.lookup.refresh());
+    shell.update(|root, _, _| root.app.lookup.wait_for_load());
+    // Timeline events enough to scroll.
+    let events: Vec<crate::timeline::Event> = (1..=30)
+        .map(|number| {
+            serde_yaml_ng::from_str(&format!(
+                "id: t-road-{number}\nkind: travel\ntitle: Road {number}\nduration: 10 minutes\n"
+            ))
+            .expect("an event")
+        })
+        .collect();
+    std::fs::write(
+        sessions.join(crate::timeline::FILE),
+        crate::timeline::formats::render(&events, &Default::default()),
+    )
+    .expect("the timeline");
+    shell.update(|root, _, _| root.app.timeline.reload());
+    shell.settle();
+    // A row of each list in view, by its harness name.
+    let first = |shell: &mut Shell, page: Page| -> String {
+        shell.update(|root, _, _| match page {
+            Page::Sessions => {
+                let model = root.app.sessions.gv_list();
+                let id = root.app.sessions.gv_list_id(&model, 0).expect("a session");
+                format!("id:session-row-{id}")
+            }
+            Page::Party => {
+                let party = &root.app.party;
+                let id = party
+                    .reader
+                    .members
+                    .first()
+                    .map(|member| member.id.clone())
+                    .or_else(|| {
+                        let member = party.by_hand.members().first()?;
+                        Some(member.id.to_string())
+                    })
+                    .expect("a member");
+                format!("id:party-member-{id}")
+            }
+            Page::World => {
+                let index = root.app.lookup.index().expect("the index").clone();
+                let groups = root.app.world_page.list_groups(&index);
+                let row = groups
+                    .first()
+                    .and_then(|group| group.rows.first())
+                    .expect("a note");
+                format!("{} · {}", row.name, row.detail)
+            }
+            Page::Library => {
+                let entry = root.app.library.entry_row(0, None).expect("an entry");
+                format!("id:library-row-{}", entry.id)
+            }
+            Page::Timeline => {
+                // The Timeline opens at its latest events: its last row.
+                let view = root.app.timeline_page.view(&root.app.timeline);
+                let index = *view.rows.last().expect("an event");
+                format!("id:timeline-row-{}", root.app.timeline.events()[index].id)
+            }
+            _ => unreachable!(),
+        })
+    };
+    let chosen = |shell: &mut Shell| {
+        shell.read(|root| {
+            (
+                root.app.sessions.selected(),
+                root.app.world_page.selected(),
+                root.app.library.selected(),
+                root.app.party.by_hand.selected,
+                root.app.party.reader.selected.clone(),
+                root.app.timeline_page.selected.clone(),
+            )
+        })
+    };
+    for (word, page) in [
+        ("Session", Page::Sessions),
+        ("Party", Page::Party),
+        ("World", Page::World),
+        ("Library", Page::Library),
+        ("Timeline", Page::Timeline),
+    ] {
+        shell.click(word);
+        if page == Page::Library {
+            wait_for(&mut shell, "the Library loads", |root| {
+                root.app.library.loaded() && !root.app.library.loading()
+            });
+        }
+        shell.settle();
+        // The DM turns the wheel over the row: the list moves under it.
+        let name = first(&mut shell, page);
+        let top = shell
+            .bounds(&name)
+            .unwrap_or_else(|| panic!("{word}: no row {name:?}: {:?}", super::kit::probe::names()));
+        let up = if page == Page::Timeline { 6.0 } else { -6.0 };
+        shell.scroll(
+            top.center(),
+            gpui::ScrollDelta::Pixels(point(px(0.0), px(up))),
+            gpui::Modifiers::default(),
+        );
+        shell.settle();
+        let place = shell.bounds(&name).expect("the row");
+        assert_ne!(place.top(), top.top(), "{word}: the list scrolled");
+        let before = chosen(&mut shell);
+        shell.click(if page == Page::Timeline {
+            "Party"
+        } else {
+            "Timeline"
+        });
+        if page == Page::World {
+            // A note comes in by a sync while the DM is away: the World list is built again,
+            // and still shows the row that was at its top.
+            std::fs::write(
+                folder.join("Yonder Hill.md"),
+                "# Yonder Hill\n\nA hill past the road.\n",
+            )
+            .expect("a world note");
+            shell.update(|root, _, _| root.app.lookup.refresh());
+            shell.update(|root, _, _| root.app.lookup.wait_for_load());
+        }
+        shell.click(word);
+        shell.settle();
+        assert_eq!(
+            shell.bounds(&name),
+            Some(place),
+            "{word}: the list keeps its place after a visit to another page"
+        );
+        assert_eq!(chosen(&mut shell), before, "{word}: the chosen row stays");
+    }
+    // The Timeline keeps a place for each set of filters: a search, then the list without it.
+    let name = first(&mut shell, Page::Timeline);
+    let place = shell.bounds(&name).expect("the Timeline row");
+    shell.update(|root, _, cx| {
+        root.app.timeline_page.search = "Road 1".into();
+        cx.notify();
+    });
+    shell.settle();
+    shell.update(|root, _, cx| {
+        root.app.timeline_page.search.clear();
+        cx.notify();
+    });
+    shell.settle();
+    assert_eq!(
+        shell.bounds(&name),
+        Some(place),
+        "Timeline: the list without its search is where it was"
+    );
+    // Sessions, half a row in (a real column's scroll): another campaign, then back, with two
+    // sessions written meanwhile (one sorts above the row, one below). The row and the pixels into
+    // it come back: from the new layout, not the rows' old bounds.
+    shell.click("Session");
+    shell.settle();
+    let name = first(&mut shell, Page::Sessions);
+    let place = shell.bounds(&name).expect("the session row");
+    let here = shell.read(|root| root.app.campaigns.active_id());
+    let other = shell.read(|root| {
+        root.app
+            .campaigns
+            .all()
+            .iter()
+            .map(|campaign| campaign.id)
+            .find(|&id| Some(id) != root.app.campaigns.active_id())
+            .expect("another campaign")
+    });
+    for campaign in [Some(other), here] {
+        shell.update(move |root, _, cx| {
+            root.app.campaigns.choose(campaign);
+            cx.notify();
+        });
+        shell.settle();
+        if campaign == Some(other) {
+            // Long titles wrap: the new rows are taller than the rest, so the rows' old bounds
+            // do not match the new layout.
+            for (number, date) in [(0_u32, "2025-12-31"), (21, "2026-01-21")] {
+                std::fs::write(
+                    sessions.join(format!("Session {number}.md")),
+                    format!(
+                        "---\nsession_id: {}\nsession_number: {number}\nsession_title: Road {number}, the long way round past the old mill and the ford where the ferryman sings\nsession_date: {date}\n---\n\nNotes.\n",
+                        uuid::Uuid::from_u128(0x5e55_0000 + u128::from(number))
+                    ),
+                )
+                .expect("a session note");
+            }
+        }
+    }
+    shell.update(|root, _, _| root.app.sessions.refresh());
+    wait_for(&mut shell, "the sessions are read again", |root| {
+        root.app.sessions.gv_notes().len() == 22
+    });
+    shell.settle();
+    assert_eq!(
+        shell.bounds(&name),
+        Some(place),
+        "Session: the row and the pixels into it come back after another campaign"
+    );
+    // A quiet frame asks the place for one or two row keys, whatever the count of rows: 20
+    // sessions here.
+    let keys = crate::design::list_place::keys_made();
+    shell.settle();
+    let per_frame = (crate::design::list_place::keys_made() - keys) / 4;
+    assert!(
+        per_frame <= 2,
+        "Session: a quiet frame made {per_frame} row keys"
+    );
+    // The Encounters ledger, over a campaign with groups.
+    let mut shell = Shell::with_size(
+        "gpui-list-places-groups",
+        Seed::Groups,
+        size(px(960.0), px(420.0)),
+    );
+    // Groups enough to scroll, read again from disk.
+    let groups = shell
+        .read(|root| {
+            root.app
+                .campaigns
+                .active_campaign()
+                .expect("a campaign")
+                .path
+        })
+        .join("Encounter Groups");
+    std::fs::create_dir_all(&groups).expect("the groups folder");
+    for number in 1..=12_u128 {
+        std::fs::write(
+            groups.join(format!("Road guards {number}.md")),
+            format!(
+                "---\nsplat_schema: 2\nsplat_id: {}\nsplat_kind: encounter_group\nsplat_name: Road guards {number}\nsplat_side: enemies\n---\n\n## Members\n\n| Count | Creature | Name | Changes | Note |\n| --- | --- | --- | --- | --- |\n| 2 | [Goblin](splat:dnd2024:creatures/goblin_warrior) | | | |\n",
+                uuid::Uuid::from_u128(0x6a00_0000 + number)
+            ),
+        )
+        .expect("a group");
+    }
+    shell.click("Encounters");
+    shell.click("Reload from disk");
+    wait_for(&mut shell, "the encounters are read", |root| {
+        root.app.encounters.is_read()
+    });
+    shell.click("Groups section");
+    let top = shell
+        .bounds("In progress 2")
+        .unwrap_or_else(|| panic!("the first heading: {:?}", super::kit::probe::names()));
+    shell.scroll(
+        top.center(),
+        gpui::ScrollDelta::Pixels(point(px(0.0), px(-6.0))),
+        gpui::Modifiers::default(),
+    );
+    shell.settle();
+    let place = shell.bounds("In progress 2").expect("the first heading");
+    assert!(place.top() < top.top(), "Encounters: the list scrolled");
+    shell.click("Timeline");
+    shell.click("Encounters");
+    shell.settle();
+    assert_eq!(
+        shell.bounds("In progress 2"),
+        Some(place),
+        "Encounters: the list keeps its place after a visit to another page"
+    );
+    let keys = crate::design::list_place::keys_made();
+    shell.settle();
+    let per_frame = (crate::design::list_place::keys_made() - keys) / 4;
+    assert!(
+        per_frame <= 2,
+        "Encounters: a quiet frame made {per_frame} row keys"
+    );
 }

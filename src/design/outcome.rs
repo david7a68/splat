@@ -404,6 +404,8 @@ pub enum Verb {
     Discard,
     Dismiss,
     Link,
+    /// A note a form made: `Made creature Ash Wight.`, `Undo make creature Ash Wight`.
+    Make,
     Mark,
     Move,
     /// An entry pinned in an entry tile: `Pinned “Goblin”.`, `Undo pin “Goblin”`.
@@ -440,6 +442,7 @@ impl Verb {
             Self::Discard => ("discard", "Discarded", Some("of")),
             Self::Dismiss => ("dismiss", "Dismissed", None),
             Self::Link => ("link", "Linked", None),
+            Self::Make => ("make", "Made", None),
             Self::Mark => ("mark", "Marked", None),
             Self::Move => ("move", "Moved", None),
             Self::Pin => ("pin", "Pinned", None),

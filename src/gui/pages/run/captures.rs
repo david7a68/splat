@@ -816,7 +816,13 @@ fn run_edge_states() {
         .map(|(_, bounds)| *bounds)
         .min_by(|a, b| a.top().partial_cmp(&b.top()).unwrap())
         .expect("a paused run");
-    for (words, row) in [("Changed on disk", kept), ("Copy 2", newest)] {
+    for (words, row) in [
+        (
+            crate::design::save_row::SaveWord::ChangedOnDisk.words(),
+            kept,
+        ),
+        ("Copy 2", newest),
+    ] {
         assert!(
             shown.iter().any(|(text, seen)| (text == words
                 || text.starts_with(&format!("{words} · ")))

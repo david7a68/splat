@@ -134,6 +134,42 @@ impl KeyList {
             .child(uniform_column(id, &self.scroll, count, rows));
         super::target(list, name).into_any_element()
     }
+
+    /// `draw`, for a list that fills its parent's height (a page's list column) in place of a
+    /// height of its own rows. The list's ring shows while no row is active; then the page draws
+    /// the active row's ring.
+    pub fn fill<R: IntoElement + 'static>(
+        &self,
+        id: impl Into<ElementId>,
+        name: impl Into<SharedString>,
+        count: usize,
+        rows: impl Fn(Range<usize>, &mut Window, &mut App) -> Vec<R> + 'static,
+        handler: impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static,
+    ) -> AnyElement {
+        let c = colors();
+        let id = id.into();
+        let name = name.into();
+        let list = div()
+            .id(ElementId::NamedChild(
+                std::sync::Arc::new(id.clone()),
+                "keys".into(),
+            ))
+            .focusable()
+            .tab_stop(true)
+            .when_some(self.focus.as_ref(), |list, focus| list.track_focus(focus))
+            .role(gpui::Role::ListBox)
+            .aria_label(name.clone())
+            .rounded(RADIUS_CONTROL)
+            .border(FOCUS_WIDTH)
+            .border_color(gpui::transparent_black())
+            .when(self.active(count).is_none(), |list| {
+                list.focus_visible(|style| style.border_color(c.focus))
+            })
+            .capture_key_down(handler)
+            .size_full()
+            .child(uniform_column(id, &self.scroll, count, rows));
+        super::target(list, name).into_any_element()
+    }
 }
 
 /// What a row of a view's key list does.

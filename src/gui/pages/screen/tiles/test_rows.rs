@@ -59,7 +59,14 @@ pub(super) fn view(
             let (key, parts) = rows[at].clone();
             let link = parts
                 .link
-                .then(|| controls.link(format!("Open {key}"), press(format!("link {key}")), cx))
+                .then(|| {
+                    controls.link(
+                        format!("Open {key}"),
+                        None,
+                        press(format!("link {key}")),
+                        cx,
+                    )
+                })
                 .flatten();
             RowContent {
                 name: key.clone(),

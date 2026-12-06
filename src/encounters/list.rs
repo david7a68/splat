@@ -191,20 +191,33 @@ pub(super) fn paused_run_detail(
 pub const KEPT_BY_RUNS: &str = "Its saved runs keep it. Delete them first.";
 
 /// Whether a run of this encounter is saved: unfinished, ended, or in a file that cannot be read
-/// but names it. Only an encounter with none can be removed.
+/// but names it. Only an encounter with none can be removed (`removal_blocked`).
 pub(super) fn has_saved_run(
     templates: &Templates,
     runs: &super::runs::RunsNow<'_>,
     row: &history::ReadyRow<'_>,
 ) -> bool {
-    let template = row.template;
-    // An ended run is this encounter's when `Templates::of` gives it this one: by the id its
-    // save names (the first row with that id), or by its saved name (the only row with it).
+    row.unfinished_run || removal_blocked(templates, runs, row.template).is_some()
+}
+
+/// Why the file of the encounter `template` may not be removed: a saved run of it keeps it, and
+/// History reads it through them. The ONE test: Remove and the Undo of a Duplicate both ask it.
+pub(super) fn removal_blocked(
+    templates: &Templates,
+    runs: &super::runs::RunsNow<'_>,
+    template: &Template,
+) -> Option<&'static str> {
+    // A run is this encounter's when `Templates::of` gives it this one: by the id its save names
+    // (the first row with that id), or by its saved name (the only row with it).
     let is = |found: Option<&Template>| found.is_some_and(|found| found.path == template.path);
-    row.unfinished_run
-        || (is(templates.first_with_id(template.id)) && runs.ended_of(template.id))
-        || (is(templates.named_once(&template.name)) && runs.ended_unsourced(&template.name))
-        || runs.unreadable_of(template.id, &template.name)
+    let by_id = is(templates.first_with_id(template.id));
+    let by_name = is(templates.named_once(&template.name));
+    ((by_id && (runs.unfinished_of(template.id).is_some() || runs.ended_of(template.id)))
+        || (by_name
+            && (runs.ended_unsourced(&template.name)
+                || runs.unsourced_unfinished(&template.name).is_some()))
+        || runs.unreadable_of(template.id, &template.name))
+    .then_some(KEPT_BY_RUNS)
 }
 
 /// The ended run read in History.

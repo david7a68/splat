@@ -21,7 +21,7 @@ pub fn iter14_e_changed_files_end_every_undo_result(
         .0
         .into_iter()
         .filter(|entry| entry.kind != "package")
-        .map(|entry| entry.path)
+        .map(|entry| entry.path.clone())
         .take(2)
         .collect();
     assert_eq!(paths.len(), 2, "fixture: two package entries");

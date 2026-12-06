@@ -188,8 +188,6 @@ pub struct Library {
     /// How the list moves on its next draw: to the selected entry (it arrived by a link), or
     /// back to the place Back or Forward left (`ListMove`). Taken by the list view.
     list_move: Option<model::ListMove>,
-    /// The list's scroll offset as it was last drawn (`note_list_top`), for the trail's places.
-    list_top: f32,
     /// The selected entry's row in the matches when last found (issue #539): checked in one
     /// step on a quiet frame (`matches[row]` is still the entry), searched again only when not.
     selected_row: Option<usize>,
@@ -246,13 +244,16 @@ pub struct Library {
     same_heading: crate::design::text_draft::KeptCompare,
     same_vital: crate::design::text_draft::KeptCompare,
     search: String,
-    /// The list's matches (the index's answer), with the section and words they were found
-    /// for; `Found::of` says whether they are of the index the notes have now.
-    matches: Option<(Section, String, index::Found)>,
+    /// The list's matches (the index's answer), with what they were found for; `Found::of`
+    /// says whether they are of the index the notes have now.
+    matches: Option<(ListQuery, index::Found)>,
     /// Chosen creature facts. They apply in Creatures and to search results.
     filter: Filter,
-    /// The filter that `matches` used.
-    matched_filter: Filter,
+    /// The list's place in the window as last drawn (`kit::ListPlaces::place`), for the trail's
+    /// places (`place`).
+    list_place: Option<design::list_place::ListPlace>,
+    /// The place Back or Forward went to: the list shows it at its next draw.
+    restore_list: Option<design::list_place::ListPlace>,
     section: Section,
     unreadable_kind: Option<Section>,
     error: Option<PageError>,
@@ -361,7 +362,7 @@ fn moved_note(root: &Path, id: Uuid, old: &str) -> Result<Option<(String, String
     let mut found = None;
     for path in entries
         .into_iter()
-        .map(|e| e.path)
+        .map(|e| e.path.clone())
         .chain(errors.into_iter().map(|e| e.path))
     {
         if path == old {
@@ -388,8 +389,36 @@ pub struct Place {
     scope: Scope,
     section: Section,
     search: String,
-    /// The list's scroll offset when the DM left it: Back and Forward show the list there.
-    list_top: f32,
+    /// The list's place as it was shown with the entry.
+    list: Option<design::list_place::ListPlace>,
+}
+
+/// What the list's matches are found for: every input of the list. The list's place in the
+/// window is kept for each (`kit::PlaceKey::view`), so an input added here keys the place too.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ListQuery {
+    scope: Scope,
+    section: Section,
+    unreadable_kind: Option<Section>,
+    /// The search's words, trimmed and in lower case.
+    words: String,
+    filter: Filter,
+}
+
+impl std::hash::Hash for ListQuery {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        // Every field, by name: a new one does not build until it is hashed here.
+        let Self {
+            scope,
+            section,
+            unreadable_kind,
+            words,
+            filter,
+        } = self;
+        let Filter { chosen, challenge } = filter;
+        (scope, section, unreadable_kind, words, chosen).hash(state);
+        (challenge.0.map(f64::to_bits), challenge.1.map(f64::to_bits)).hash(state);
+    }
 }
 impl Place {
     fn find(&self, loaded: &Loaded) -> Option<usize> {
@@ -1210,7 +1239,7 @@ impl Library {
         });
         self.loaded.as_mut().unwrap().edit(index, |note| {
             note.entry = Some(updated);
-            note.text = crate::design::memo::Revised::new(after.clone());
+            note.text = crate::design::memo::Revised::new(after.clone().into());
         });
         let _ = self.draft.replace(after);
         self.stale = true;
@@ -1232,7 +1261,7 @@ impl Library {
             let note = &loaded.notes[index];
             if note.path == undo.path && note.owner.root() == Some(undo.root.as_path()) {
                 loaded.edit(index, |note| {
-                    note.text = crate::design::memo::Revised::new(undo.before.clone());
+                    note.text = crate::design::memo::Revised::new(undo.before.clone().into());
                     note.entry = Entry::parse(&note.path, &note.text).ok();
                 });
                 let _ = self.draft.replace(&undo.before);
@@ -1300,7 +1329,7 @@ impl Library {
                         note.error = Some(error);
                     }
                 }
-                note.text = crate::design::memo::Revised::new(text.to_string());
+                note.text = crate::design::memo::Revised::new(text.into());
                 NoteChange::Edit(index, note)
             }
             DiskChange::Missing => {
@@ -1352,12 +1381,26 @@ impl Library {
     }
 
     /// The open draft's entry name and owner, if it has changes.
-    pub fn draft_place(&self) -> Option<(String, String)> {
-        let note = self
-            .loaded
+    /// The entry whose draft has unsaved words: the one answer for its list row's mark, the
+    /// reader's mark and the leave question (`dirty`, `draft_place`, `unsaved_items`).
+    /// Whether the note a row shows (`at`, as the row was drawn) is the entry with unsaved
+    /// work (`unsaved_entry`): the one answer for an entry row, the About row and the reader's
+    /// title.
+    pub fn note_unsaved(&self, at: NoteAt) -> bool {
+        self.loaded
             .as_ref()
-            .and_then(|l| self.selected().and_then(|i| l.notes.get(i)))
-            .filter(|n| !self.saved_is_draft(n))?;
+            .and_then(|loaded| loaded.at(at))
+            .is_some_and(|at| self.unsaved_entry() == Some(at))
+    }
+
+    pub fn unsaved_entry(&self) -> Option<usize> {
+        let loaded = self.loaded.as_ref()?;
+        self.selected()
+            .filter(|&i| loaded.notes.get(i).is_some_and(|n| !self.saved_is_draft(n)))
+    }
+
+    pub fn draft_place(&self) -> Option<(String, String)> {
+        let note = self.loaded.as_ref()?.notes.get(self.unsaved_entry()?)?;
         Some((
             note.name().to_owned(),
             match &note.owner {
@@ -1375,10 +1418,7 @@ impl Library {
     }
 
     pub fn dirty(&self) -> bool {
-        self.loaded
-            .as_ref()
-            .and_then(|l| self.selected().and_then(|i| l.notes.get(i)))
-            .is_some_and(|n| !self.saved_is_draft(n))
+        self.unsaved_entry().is_some()
     }
     pub fn form_open(&self) -> bool {
         self.form || self.new_form || self.confirm_unregister.is_some()
@@ -2084,8 +2124,25 @@ impl Library {
             scope: self.scope,
             section: self.section,
             search: self.search.clone(),
-            list_top: self.list_top,
+            list: self.list_place.clone(),
         })
+    }
+
+    /// The list's place as drawn now, for the trail (`place`): the list draw gives it each frame.
+    pub fn set_list_place(&mut self, place: Option<design::list_place::ListPlace>) {
+        if self.list_place != place {
+            self.list_place = place;
+        }
+    }
+
+    /// The place Back or Forward asked the list to show, once.
+    pub fn take_restore_list(&mut self) -> Option<design::list_place::ListPlace> {
+        self.restore_list.take()
+    }
+
+    /// What the list's matches were found for: the view its place is kept for.
+    pub fn list_query(&self) -> Option<&ListQuery> {
+        self.matches.as_ref().map(|(query, _)| query)
     }
 
     /// Whether the notes loaded now hold `place`'s file. Before the first load nothing is
@@ -2109,7 +2166,7 @@ impl Library {
             && self.scope == place.scope
             && self.section == place.section
             && self.search == place.search
-            && self.list_top == place.list_top
+            && self.list_place == place.list
             && self.loaded.as_ref().is_some_and(|loaded| {
                 self.selected()
                     .and_then(|at| loaded.notes.get(at))
@@ -2134,8 +2191,9 @@ impl Library {
             return false;
         }
         self.set_open(Some(index));
-        // The list shows the place the DM left, not the entry centred.
-        self.list_move = Some(model::ListMove::Restore(target.list_top));
+        // The list shows the place the window kept for its view, not the entry centred.
+        self.list_move = Some(model::ListMove::Restore);
+        self.restore_list = target.list.clone();
         let _ = self
             .draft
             .replace(self.loaded.as_ref().unwrap().notes[index].text.as_str());
@@ -2194,7 +2252,7 @@ impl Library {
             match moved {
                 Ok(Some(Some((owner, path, text)))) => {
                     let loaded = self.loaded.as_mut().unwrap();
-                    let (same, moved_to) = (*loaded.notes[i].text == text, path.clone());
+                    let (same, moved_to) = (loaded.notes[i].text.as_str() == text, path.clone());
                     // The note has a new place: the notes follow it, or load again when it went
                     // to another owner or onto another note's path.
                     if loaded.move_note(i, owner, path) == Moved::LoadAgain {
@@ -2310,7 +2368,7 @@ impl Library {
                 let text = self.draft.as_str().to_owned();
                 l.edit(i, |note| {
                     note.entry = Some(entry);
-                    note.text = crate::design::memo::Revised::new(text);
+                    note.text = crate::design::memo::Revised::new(text.into());
                     note.error = None;
                     // A manifest written from its draft is on disk again.
                     note.manifest_gone = false;
@@ -3156,7 +3214,7 @@ mod tests {
                         "Rule.md".into()
                     },
                     entry: Some(Entry::parse("Rule.md", &text).unwrap()),
-                    text: crate::design::memo::Revised::new(text),
+                    text: crate::design::memo::Revised::new(text.into()),
                     error: None,
                     fault: None,
                     manifest_gone: false,
@@ -3402,7 +3460,7 @@ mod tests {
             .expect("fixture: a note in a folder");
         loaded.edit(linker, |note| {
             note.text.revise(|text| {
-                text.push_str("\nSee [[Watch]].\n");
+                *text = format!("{text}\nSee [[Watch]].\n").into();
                 crate::design::memo::Changed::Yes
             });
         });
@@ -4119,7 +4177,7 @@ mod tests {
         assert!(!entry.body.contains("Str 10"));
         assert!(!entry.body.contains("CR 1"));
         let mut conflicting = entry.clone();
-        conflicting.body.push_str("\nCR 9 (XP 5,000; PB +4)\n");
+        conflicting.body = format!("{}\nCR 9 (XP 5,000; PB +4)\n", conflicting.body).into();
         assert_eq!(
             presentation::challenge_text(&conflicting),
             Some("1 (XP 200; PB +2)")
@@ -4411,7 +4469,7 @@ mod tests {
             let source = content::definitions::source_file(&path).unwrap();
             Note::from_entry(
                 Entry::parse(&path, source).unwrap(),
-                source.into(),
+                content::SharedText::embedded(source),
                 Owner::Builtin,
             )
         })
@@ -4419,11 +4477,12 @@ mod tests {
         .collect();
         // The Druid's list lines end with `\`, and here it also casts a spell no note has.
         let druid = notes.last_mut().unwrap();
-        druid.text = crate::design::memo::Revised::new(druid.text.replacen(
+        let text = druid.text.replacen(
             "\n\nSpellcasting. The druid",
             "\n\nDread Word. The druid casts Vellora's Storm, using the same spellcasting ability as Spellcasting.\n\nSpellcasting. The druid",
             1,
-        ));
+        );
+        druid.text = crate::design::memo::Revised::new(text.into());
         druid.entry = Some(Entry::parse(&druid.path, &druid.text).unwrap());
         let loaded = Loaded::fixture(notes);
         let references = creature::spell_references(loaded.notes[0].entry.as_ref().unwrap());
@@ -4507,7 +4566,16 @@ mod tests {
                 "bronze",
                 &Filter::default(),
             );
-            library.matches = Some((Section::Creatures, "bronze".into(), found));
+            library.matches = Some((
+                ListQuery {
+                    scope: Scope::All,
+                    section: Section::Creatures,
+                    unreadable_kind: None,
+                    words: "bronze".into(),
+                    filter: Filter::default(),
+                },
+                found,
+            ));
             library.peek = None;
             if dirty {
                 library.draft.push_str("\nUnsaved note.\n");
@@ -4619,8 +4687,9 @@ mod tests {
             content::contracts::specification(&original).unwrap()
         );
         assert_eq!(
-            serde_json::to_value(content::required_references(entry).unwrap()).unwrap(),
-            serde_json::to_value(content::required_references(&original).unwrap()).unwrap()
+            serde_json::to_value(content::required_references(entry).or_stop().unwrap()).unwrap(),
+            serde_json::to_value(content::required_references(&original).or_stop().unwrap())
+                .unwrap()
         );
         assert!(
             entry
@@ -5145,7 +5214,7 @@ mod tests {
         let note = |owner: Owner| Note {
             path: "Rules/X.md".into(),
             entry: Entry::parse("Rules/X.md", text).ok(),
-            text: crate::design::memo::Revised::new(text.to_owned()),
+            text: crate::design::memo::Revised::new(text.to_owned().into()),
             error: None,
             fault: None,
             manifest_gone: false,
@@ -5694,7 +5763,7 @@ mod tests {
         let note = |path: &str, text: String, owner: &Owner| Note {
             path: path.into(),
             entry: Entry::parse(path, &text).ok(),
-            text: crate::design::memo::Revised::new(text),
+            text: crate::design::memo::Revised::new(text.into()),
             error: None,
             fault: None,
             manifest_gone: false,

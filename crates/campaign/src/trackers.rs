@@ -463,13 +463,7 @@ pub fn read_in_play(value: Option<&Value>) -> Result<Vec<Uuid>, String> {
 
 /// Is this entry a house rule note?
 pub fn is_house_rule_note(entry: &crate::content::Entry) -> bool {
-    entry.kind == "rule"
-        && entry
-            .fields
-            .get("splat_rule")
-            .and_then(|rule| rule.get("implementation"))
-            .and_then(Value::as_str)
-            == Some(IMPLEMENTATION)
+    entry.kind == "rule" && entry.fields.rule_implementation() == Some(IMPLEMENTATION)
 }
 
 impl Rules {

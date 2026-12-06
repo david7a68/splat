@@ -21,12 +21,13 @@ mod arrange;
 mod band;
 mod keys;
 pub(crate) use keys::{key_down, save_key};
-pub(crate) use tiles::session_editor;
 mod settings;
 mod tabs;
 mod tile;
 mod tiles;
 pub(crate) use tiles::lookup::take_keyboard as lookup_take_keyboard;
+#[cfg(test)]
+pub(crate) use tiles::session_editor;
 
 #[cfg(test)]
 mod tests;
@@ -240,6 +241,11 @@ impl State {
     }
 }
 
+/// The DM screen's keys as the Keys panel shows them (`gui::keys`).
+pub(crate) fn key_sections() -> Vec<crate::gui::kit::key_table::Section> {
+    keys::sections()
+}
+
 /// Once per frame, before anything draws: a composition in a section tile is found, the
 /// window's state follows what was read, and a drag whose tile changed or went drops
 /// (`Move::Read`).
@@ -361,13 +367,6 @@ impl Left {
             Self::Removed { tiles, .. } => tiles.contains(key),
         }
     }
-
-    fn holds_tab(&self, key: &TabKey) -> bool {
-        match self {
-            Self::All => true,
-            Self::Removed { tabs, .. } => tabs.contains(key),
-        }
-    }
 }
 
 /// DM screen tiles leave the screen: another grid shows (`show_grid`), Arrange begins
@@ -393,7 +392,6 @@ pub(crate) fn tiles_hidden(root: &mut SplatRoot, left: &Left) {
         }
     }
     root.pages.screen.tiles_hidden(left);
-    crate::gui::pages::sessions::tiles_hidden(root, &|key| left.holds_tab(key));
     root.app.trackers.tiles_hidden(&|grid, tab| match left {
         Left::All => true,
         Left::Removed { tabs, .. } => tabs
@@ -403,7 +401,6 @@ pub(crate) fn tiles_hidden(root: &mut SplatRoot, left: &Left) {
 }
 
 fn tab_hidden(root: &mut SplatRoot, key: &TabKey) {
-    crate::gui::pages::sessions::tiles_hidden(root, &|from| from == key);
     root.app
         .trackers
         .tiles_hidden(&|grid, tab| grid == key.grid().0 && tab == key.local_name());

@@ -1,6 +1,6 @@
 //! The rail (`Splat::rail`): the app's name, the campaign switcher, the DM screen, the Run slot,
 //! the pages, then at the bottom edge the status slot (it grows upward), Lookup, Notes, Settings
-//! and the account line. No rail target moves when a state comes or goes: the Run slot keeps one height in every
+//! and the account line. `Keys` sits at the end of the app's name. No rail target moves when a state comes or goes: the Run slot keeps one height in every
 //! state, and the bottom group keeps its place whatever the statuses say
 //! (`docs/design-system.md`, Space, shape and density).
 use super::{SplatRoot, icons, kit, theme};
@@ -55,7 +55,25 @@ pub fn render(
     let page = root.app.visible_page();
     let mut top = v_flex()
         .gap(RAIL_ITEM_GAP)
-        .child(kit::text(Type::Title, c.text, "Splat"))
+        // The app's name, and at its end `Keys`: the Keys panel opens from here on every page
+        // (`gui::keys`), in a row that has the room, so the rail keeps its height.
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap(XS)
+                .child(kit::text(Type::Title, c.text, "Splat"))
+                .child(
+                    kit::IconButton::new("nav-keys", icons::KEYS, "Keys")
+                        .hint("Keys of this page and of every page (F1)")
+                        .toggled(super::keys::open(cx))
+                        .on_click(cx.listener(|root, _, window, cx| {
+                            super::keys::toggle(root, window, cx);
+                        })),
+                ),
+        )
         .child(kit::gap(XS))
         .child(switcher(root, cx))
         .child(kit::gap(S))

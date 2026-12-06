@@ -228,30 +228,31 @@ pub(super) fn fields(
             },
             cx,
         ));
-    let belongs = kit::h_flex().gap(S).child(label("Belongs to")).child(
-        div().flex_1().child(
-            kit::Picker::new(
-                ElementId::Name(format!("group-belongs:{key}").into()),
-                "Belongs to",
-                Belongs(at),
-                cx,
-            )
-            .chosen(view.belongs_words.clone(), view.belongs)
-            .search_name("Find an encounter")
-            .clear(ANY_ENCOUNTER)
-            .density(Density::Read)
-            .on_pick(move |root: &mut SplatRoot, pick, _, cx| {
-                let encounter = match pick {
-                    kit::Pick::Row(id) => Some(id),
-                    kit::Pick::Clear | kit::Pick::Create(_) => None,
-                };
-                root.app
-                    .encounters
-                    .edit_group_at(at, |group| group.belongs(encounter));
-                cx.notify();
-            }),
-        ),
-    );
+    let belongs = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(S)
+        .child(label("Belongs to"))
+        .child(
+            div().flex_1().child(
+                kit::Picker::new(belongs_picker(at, view.id), "Belongs to", Belongs(at), cx)
+                    .chosen(view.belongs_words.clone(), view.belongs)
+                    .search_name("Find an encounter")
+                    .clear(ANY_ENCOUNTER)
+                    .density(Density::Read)
+                    .on_pick(move |root: &mut SplatRoot, pick, _, cx| {
+                        let encounter = match pick {
+                            kit::Pick::Row(id) => Some(id),
+                            kit::Pick::Clear | kit::Pick::Create(_) => None,
+                        };
+                        root.app
+                            .encounters
+                            .edit_group_at(at, |group| group.belongs(encounter));
+                        cx.notify();
+                    }),
+            ),
+        );
     let mut heading = kit::label("Members", view.count);
     if !view.heading.is_empty() {
         heading = heading.child(kit::secondary_text(format!("· {}", view.heading)));
@@ -298,6 +299,12 @@ pub(super) fn fields(
                 .edit_group_at(at, |group| group.notes(words));
         })),
     ))
+}
+
+/// The element of Belongs to's picker for the group at `at` (its id `group`): the encounter's
+/// `Move to another encounter…` opens it.
+pub(super) fn belongs_picker(at: GroupAt, group: Uuid) -> ElementId {
+    ElementId::Name(format!("group-belongs:{at:?}:{group}").into())
 }
 
 /// Belongs to's encounters, as the picker asks for them: the campaign's name index, read once

@@ -1,6 +1,6 @@
 //! The run's own panel beside the roster: the selected participant's name or `This fight · …`, the tabs, the death
 //! saves and a sync conflict, then the tab's body: the stat block or sheet with its action
-//! tiles, Conditions, Correct, Log, Prep, Keys, or Arrivals.
+//! tiles, Conditions, Correct, Log, Prep, or Arrivals.
 use super::{on_command, on_run};
 use crate::design::outcome::plain::PlainLine;
 use crate::encounter_run::{Command, MAX_FROM_SHEET, Panel, Participant, Phase, Run, view};
@@ -25,10 +25,7 @@ pub(super) fn render(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
-    let fight = matches!(
-        run.panel,
-        Panel::Log | Panel::Encounter | Panel::Groups | Panel::Keys
-    );
+    let fight = matches!(run.panel, Panel::Log | Panel::Encounter | Panel::Groups);
     let index = if run.panel == Panel::Reference {
         run.panel_row()
     } else {
@@ -110,7 +107,6 @@ pub(super) fn render(
             ),
             cx,
         )),
-        Panel::Keys => body.child(keys(run)),
         Panel::Groups => body.child(arrivals(run, inner, window, cx)),
     };
     let footer = if run.panel == Panel::Groups {
@@ -153,7 +149,6 @@ pub(super) fn fight_title(panel: Panel) -> &'static str {
         Panel::Log => "This fight · Log",
         Panel::Encounter => "This fight · Prep",
         Panel::Groups => "This fight · Arrivals",
-        Panel::Keys => "This fight · Keys",
         _ => "This fight",
     }
 }
@@ -1125,9 +1120,21 @@ fn record(
             )
             .child(kit::text(Type::Small, color, words));
     }
+    // A short tag that matches a miniature, shown on the row.
+    column = column
+        .child(kit::heading(
+            kit::Heading::Group {
+                title: "Tag",
+                count: 0,
+            },
+            false,
+        ))
+        .child(tag_row(run, index, cx));
     // The DM's notes on this participant.
-    let empty = run.note.trim().is_empty();
-    let note_text = run.note.clone();
+    let note_text = run.note_fields.get(&p.key).cloned().unwrap_or_default();
+    let empty = note_text.trim().is_empty();
+    let note_key = p.key.clone();
+    let add_key = p.key.clone();
     column = column
         .child(kit::group_heading("DM notes", 0, false))
         .child(
@@ -1144,9 +1151,9 @@ fn record(
                         .name("DM note")
                         .on_change(kit::on_edit(
                             cx,
-                            |root, words: &str| {
+                            move |root, words: &str| {
                                 if let Some(run) = root.app.encounters.run_mut() {
-                                    run.note = words.to_owned();
+                                    run.note_fields.insert(note_key.clone(), words.to_owned());
                                 }
                             },
                         )),
@@ -1159,7 +1166,7 @@ fn record(
                     .density(Density::Read)
                     .blocked(empty.then_some("Type a note first."))
                     .on_click(on_run(cx, move |run| {
-                        let note = run.note.clone();
+                        let note = run.note_fields.get(&add_key).cloned().unwrap_or_default();
                         run.run_command(Command::Note(index, note));
                     })),
             ),
@@ -1239,6 +1246,76 @@ fn heal_row(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> impl IntoEl
                 cx.listener(move |root: &mut SplatRoot, _: &ClickEvent, _, cx| {
                     heal_click(root, cx)
                 }),
+            ),
+        )
+}
+
+/// Correct's `Tag`: the row's tag, kept by the run (`Run::set_tag`). Enter or `Set tag` sets
+/// the words typed; empty words take the tag away; Escape drops the words typed.
+fn tag_row(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> impl IntoElement {
+    let c = colors();
+    let p = &run.state.participants[index];
+    let key = p.key.clone();
+    let typed = run.tag_fields.get(&key).cloned();
+    let unchanged = typed.as_deref().is_none_or(|words| words.trim() == p.tag);
+    let set = {
+        let key = key.clone();
+        move |root: &mut SplatRoot, cx: &mut Context<SplatRoot>| {
+            if let Some(run) = root.app.encounters.run_mut() {
+                run.set_tag(&key);
+            }
+            cx.notify();
+        }
+    };
+    let set_click = set.clone();
+    let typing = key.clone();
+    let escaping = key;
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(theme::XS)
+        .child(
+            div()
+                .w(px(110.0))
+                .child(kit::text(Type::Small, c.muted, "Tag")),
+        )
+        .child(
+            div().key_context("RunField").w(px(160.0)).child(
+                kit::TextField::new(
+                    ElementId::Name(format!("run-correct-tag-{}", p.key).into()),
+                    typed.unwrap_or_else(|| p.tag.clone()),
+                )
+                .placeholder("Red base")
+                .name(format!("Tag for {}", p.name))
+                .focus(run.focus_tag)
+                .on_change(
+                    cx.listener(move |root: &mut SplatRoot, words: &str, _, cx| {
+                        if let Some(run) = root.app.encounters.run_mut() {
+                            run.tag_fields.insert(typing.clone(), words.to_owned());
+                        }
+                        cx.notify();
+                    }),
+                )
+                .on_enter(super::plain(cx, move |root, _, cx| set(root, cx)))
+                .on_escape(super::plain(cx, move |root, _, cx| {
+                    if let Some(run) = root.app.encounters.run_mut() {
+                        run.tag_fields.remove(&escaping);
+                    }
+                    cx.notify();
+                })),
+            ),
+        )
+        .child(
+            kit::Button::secondary(
+                ElementId::Name(format!("run-correct-tag-button-{}", p.key).into()),
+                "Set tag",
+            )
+            .name(format!("Set the tag for {}", p.name))
+            .density(Density::Read)
+            .blocked(unchanged.then_some("Type a new tag first."))
+            .on_click(
+                cx.listener(move |root: &mut SplatRoot, _: &ClickEvent, _, cx| set_click(root, cx)),
             ),
         )
 }
@@ -1461,21 +1538,6 @@ pub(super) fn prep(
         );
     }
     column.into_any_element()
-}
-
-/// The Keys tab: the run's keys, from the table the dispatch reads (`keys::KEYS`).
-fn keys(run: &Run) -> AnyElement {
-    kit::v_flex()
-        .pt(theme::XS)
-        .child(kit::key_table::panel(super::keys::KEYS))
-        .child(kit::gap(theme::XS))
-        .child(kit::secondary_text(if run.notes_open {
-                "Letters work while no field has the keyboard. With nothing focused, typed words go to Notes."
-            } else {
-                "Letters work while no field but the amount has the keyboard, beside Lookup too."
-            },
-        ))
-        .into_any_element()
 }
 
 /// Arrivals (`groups_tab`): a creature to find or make up, then the campaign's encounter groups

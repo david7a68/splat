@@ -4,7 +4,13 @@
 //! scroll bar's lane (`kit::Pane`), a side column (`kit::EdgeColumn`: the rail, Lookup, the notes
 //! panel), else the window one `S` inside its edges. A layer taller than its room scrolls; one
 //! wider than its room is as wide as the room. While the trigger is scrolled out of its room, the
-//! layer is not drawn, and it closes (`menu::begin_frame`).
+//! layer is not drawn, and it closes (`menu::begin_frame`), except a layer that a menu item
+//! opened: it opens from that menu's trigger in place of its own (`menu::stand_in`), so a picker
+//! that the `⋯` menu opens shows even while its own field is scrolled away.
+//!
+//! **A raised layer is open** in a window while one was drawn in its last frame: every raised
+//! layer starts from `kit::menu::raised`, which marks the window ([`raised_mark`]); F6 asks
+//! [`raised_drawn`].
 //!
 //! The room: each owner pushes its bounds as it lays out its children and pops them after
 //! (`room_start`, `room_end`), so a trigger finds the innermost owner's room. The layer is drawn
@@ -73,6 +79,25 @@ pub fn attach(
     match_width: bool,
     layer: impl FnOnce(Pixels, Pixels) -> AnyElement + 'static,
 ) -> Div {
+    placed(container.relative(), id, match_width, false, layer)
+}
+
+/// A layer that only shows words (a link's card, `kit::link_card`), placed as `attach` places
+/// one, from its parent's box: add it as a child of the trigger. It is no menu, takes no press,
+/// and is not where Ctrl+F finds.
+pub fn passive(id: &ElementId, layer: impl FnOnce(Pixels, Pixels) -> AnyElement + 'static) -> Div {
+    let over = gpui::div().absolute().top_0().left_0().size_full();
+    placed(over, id, false, true, layer)
+}
+
+/// `container` with the canvas that records the trigger's box and the deferred layer.
+fn placed(
+    container: Div,
+    id: &ElementId,
+    match_width: bool,
+    passive: bool,
+    layer: impl FnOnce(Pixels, Pixels) -> AnyElement + 'static,
+) -> Div {
     let anchor = ANCHORS.with(|anchors| {
         anchors
             .borrow_mut()
@@ -81,15 +106,30 @@ pub fn attach(
             .clone()
     });
     let record = anchor.clone();
+    let placed_id = id.clone();
     container
-        .relative()
-        .child(super::on_prepaint(move |trigger, window, _| {
-            let room = ROOMS
-                .with(|rooms| rooms.borrow().last().copied())
-                .unwrap_or_else(|| window_room(window));
-            let room = room.intersect(&window_room(window));
-            record.set(Some(Anchor { trigger, room }));
-        }))
+        .child(
+            canvas(
+                move |trigger, window, cx| {
+                    let room = ROOMS
+                        .with(|rooms| rooms.borrow().last().copied())
+                        .unwrap_or_else(|| window_room(window));
+                    let room = room.intersect(&window_room(window));
+                    let mut anchor = Anchor { trigger, room };
+                    if out_of_view(&anchor)
+                        && let Some((trigger, room)) = super::menu::stand_in(&placed_id, cx)
+                    {
+                        anchor = Anchor { trigger, room };
+                    }
+                    record.set(Some(anchor));
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full(),
+        )
         .child(
             deferred(Placed {
                 id: id.clone(),
@@ -98,6 +138,7 @@ pub fn attach(
                 build: Some(Box::new(layer)),
                 child: None,
                 shown: false,
+                passive,
             })
             // Above a dialog (`kit::Dialog`, 2), so a drop-down in a dialog opens over it.
             .with_priority(3),
@@ -134,6 +175,15 @@ fn limits(anchor: &Anchor, match_width: bool) -> (Pixels, Pixels, Pixels) {
     (anchor.room.size.width, below.max(above), narrowest)
 }
 
+/// Where the trigger of layer `id` was in the last frame, and its room: a menu item that opens
+/// another layer gives that layer its menu's place (`menu::stand_in`).
+pub(super) fn trigger_of(id: &ElementId) -> Option<(Bounds<Pixels>, Bounds<Pixels>)> {
+    ANCHORS.with(|anchors| {
+        let anchor = anchors.borrow().get(id)?.get()?;
+        Some((anchor.trigger, anchor.room))
+    })
+}
+
 /// Whether the trigger is out of its room's view (scrolled away).
 fn out_of_view(anchor: &Anchor) -> bool {
     anchor.trigger.top() >= anchor.room.bottom() || anchor.trigger.bottom() <= anchor.room.top()
@@ -150,6 +200,8 @@ struct Placed {
     child: Option<AnyElement>,
     /// Placed in this frame (its trigger is in view).
     shown: bool,
+    /// Only words: no menu's, and not where Ctrl+F finds (`passive`).
+    passive: bool,
 }
 
 /// The child's layout and the limits it was laid out with.
@@ -257,7 +309,9 @@ impl Element for Placed {
             child.prepaint(window, cx)
         });
         self.shown = true;
-        super::menu::mark_drawn(&self.id, cx);
+        if !self.passive {
+            super::menu::mark_drawn(&self.id, cx);
+        }
     }
 
     fn paint(
@@ -274,8 +328,53 @@ impl Element for Placed {
             && let Some(child) = self.child.as_mut()
         {
             // Ctrl+F finds only in the open layer (`kit::find`).
-            super::find::layer_painted(window, cx);
+            if !self.passive {
+                super::find::layer_painted(window, cx);
+            }
             child.paint(window, cx);
         }
+    }
+}
+
+/// The windows whose last frame drew a raised layer, by handle.
+#[derive(Default)]
+struct Raised(std::collections::HashMap<gpui::AnyWindowHandle, bool>);
+
+impl gpui::Global for Raised {}
+
+/// The window starts a frame (`undo_key::begin_frame`): no raised layer is drawn yet.
+pub(super) fn begin_frame(window: &Window, cx: &mut App) {
+    cx.default_global::<Raised>()
+        .0
+        .insert(window.window_handle(), false);
+}
+
+/// A raised layer was drawn (a child of `menu::raised`, the one start of every raised layer).
+pub(super) fn raised_mark() -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        |_, _, window, cx| {
+            cx.default_global::<Raised>()
+                .0
+                .insert(window.window_handle(), true);
+        },
+    )
+    .absolute()
+    .size_0()
+}
+
+/// Whether the window's last frame drew a raised layer: a menu, a popover, a picker's results, a
+/// dialog or the close prompt.
+pub fn raised_drawn(window: &Window, cx: &App) -> bool {
+    cx.try_global::<Raised>()
+        .and_then(|raised| raised.0.get(&window.window_handle()))
+        .copied()
+        .unwrap_or(false)
+}
+
+/// The window closes: its mark goes.
+pub fn forget(window: &Window, cx: &mut App) {
+    if cx.try_global::<Raised>().is_some() {
+        cx.global_mut::<Raised>().0.remove(&window.window_handle());
     }
 }

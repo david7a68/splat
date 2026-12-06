@@ -7,7 +7,10 @@ use crate::design::memo::Changed;
 use crate::design::save_row::{Diagnosis, DraftOrigin, DraftState, Primary, SaveWeight};
 use crate::gui::theme::{self, Density, M, S, Type, XS, colors};
 use crate::gui::{SplatRoot, kit};
-use gpui::{AnyElement, Context, ElementId, IntoElement, ParentElement, Styled, div, px};
+use gpui::{
+    AnyElement, Context, ElementId, IntoElement, ParentElement, Styled, div,
+    prelude::FluentBuilder, px,
+};
 use splat_party::members::{Draft, Field};
 
 /// The pane, or `None` while no form is open.
@@ -32,7 +35,12 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
                 Some(_) => draft.saved.name.clone(),
             },
         ))
-        .child(kit::secondary_text("Made by hand"));
+        .child(kit::text(Type::Small, c.muted, "Made by hand"))
+        // Marked as its list row is (`ByHand::unsaved`).
+        .when(
+            root.app.party.by_hand.unsaved() == Some(draft.of()),
+            |line| line.child(kit::unsaved_mark("party-hand-unsaved")),
+        );
     let save = match state.save_weight() {
         SaveWeight::Primary => kit::Button::primary("party-hand-save", "Save character"),
         SaveWeight::Secondary => kit::Button::secondary("party-hand-save", "Save character"),

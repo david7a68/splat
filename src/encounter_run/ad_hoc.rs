@@ -21,6 +21,7 @@ const MAX_AC: i64 = 1000;
 #[derive(Debug)]
 pub struct RunCreature {
     pub entry: Arc<Entry>,
+    pub source: Option<crate::content_workspace::RunSource>,
     pub lower: String,
     pub detail: String,
     /// The stat block has no hit points, so `detail` shows the `HP not set` fault.
@@ -45,8 +46,7 @@ pub struct AdHoc {
 
 /// What the form says now, when it can be added.
 pub struct Checked {
-    /// None for a creature made up here.
-    entry: Option<Arc<Entry>>,
+    definition: Definition,
     name: String,
     count: u64,
     hp: Option<i64>,
@@ -54,6 +54,12 @@ pub struct Checked {
     overrides: Overrides,
     /// What a roll adds. A creature made up here has no bonus to add.
     bonus: Option<i64>,
+}
+
+enum Definition {
+    Chosen(Arc<RunCreature>),
+    Entry(Arc<Entry>),
+    MadeUp,
 }
 
 fn number_in(
@@ -70,6 +76,18 @@ fn number_in(
         .filter(|number| range.contains(number))
         .map(Some)
         .ok_or_else(|| format!("{what} must be from {} to {}.", range.start(), range.end()))
+}
+
+/// Hit points as typed: a whole number from 1 to `MAX_HP`, or `None` for an empty field. The one
+/// check for them: the run's Arrivals and the encounter's creature form both ask it.
+pub fn hit_points(text: &str) -> Result<Option<i64>, String> {
+    number_in(text, "HP", 1..=MAX_HP)
+}
+
+/// Armor class as typed: a whole number from 0 to `MAX_AC`, or `None` for an empty field. The one
+/// check for it, as `hit_points` is.
+pub fn armor_class(text: &str) -> Result<Option<i64>, String> {
+    number_in(text, "AC", 0..=MAX_AC)
 }
 
 /// An entry for a creature with no note. It holds only what the DM typed.
@@ -89,19 +107,19 @@ fn made_up_entry(name: &str, hp: i64, ac: Option<i64>) -> Entry {
     fields.insert("splat_schema".into(), 2.into());
     fields.insert("splat_creature".into(), Value::Mapping(Mapping::new()));
     fields.insert("splat_stats".into(), Value::Mapping(stats));
-    Entry {
+    Entry::from(splat::content::EntryData {
         path: "Made up in this fight".into(),
         id: crate::hermetic::new_uuid(),
         key: None,
         name: name.to_owned(),
         kind: "creature".into(),
         fields: fields.into(),
-        body: String::new(),
+        body: Default::default(),
         body_line: 1,
         inventory: Vec::new(),
         inventory_containers: Vec::new(),
         flags: Vec::new(),
-    }
+    })
 }
 
 impl AdHoc {
@@ -124,8 +142,8 @@ impl AdHoc {
     /// What this form would add, or why it cannot be added yet.
     pub fn check(&self, known: &[Arc<RunCreature>]) -> Result<Checked, String> {
         let count = number_in(&self.count, "Count", 1..=MAX_COUNT as i64)?.unwrap_or(1) as u64;
-        let hp = number_in(&self.hp, "HP", 1..=MAX_HP)?;
-        let ac = number_in(&self.ac, "AC", 0..=MAX_AC)?;
+        let hp = hit_points(&self.hp)?;
+        let ac = armor_class(&self.ac)?;
         if let Some(creature) = self.creature(known) {
             let base = Base::of(&creature.entry, self.side());
             if hp.is_none() && base.max_hp.is_none() {
@@ -143,7 +161,7 @@ impl AdHoc {
                 ..Overrides::default()
             };
             return Ok(Checked {
-                entry: Some(creature.entry.clone()),
+                definition: Definition::Chosen(Arc::clone(creature)),
                 name: base.name,
                 count,
                 hp,
@@ -160,7 +178,7 @@ impl AdHoc {
             return Err(NEEDS_HP.into());
         }
         Ok(Checked {
-            entry: None,
+            definition: Definition::MadeUp,
             name,
             count,
             hp,
@@ -172,13 +190,18 @@ impl AdHoc {
 
     /// The form as a group of one line, ready to add.
     pub fn group(&self, checked: Checked) -> Arc<RunGroup> {
-        let entry = checked.entry.unwrap_or_else(|| {
-            Arc::new(made_up_entry(
+        let entry = match checked.definition {
+            Definition::Chosen(creature) => match &creature.source {
+                Some(source) => Arc::new(source.snapshot(creature.entry.as_ref().clone())),
+                None => Arc::clone(&creature.entry),
+            },
+            Definition::Entry(entry) => entry,
+            Definition::MadeUp => Arc::new(made_up_entry(
                 &checked.name,
                 checked.hp.unwrap_or(1),
                 checked.ac,
-            ))
-        });
+            )),
+        };
         let group = RunGroup::empty(crate::hermetic::new_uuid(), String::new(), checked.name);
         Arc::new(RunGroup {
             side: self.side().to_owned(),
@@ -275,7 +298,7 @@ impl Run {
             None => {
                 let base = Base::of(&stat_block, DEFAULT_SIDE);
                 let checked = Checked {
-                    entry: Some(stat_block),
+                    definition: Definition::Entry(stat_block),
                     name: base.name,
                     count: 1,
                     hp: None,

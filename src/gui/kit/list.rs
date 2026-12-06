@@ -19,12 +19,16 @@ pub struct Row {
     name: SharedString,
     height: Pixels,
     selected: bool,
+    unsaved: bool,
     grows: bool,
     steady: bool,
     listed: bool,
     children: Vec<AnyElement>,
     on_click: Option<OnClick>,
     focus: Option<gpui::FocusHandle>,
+    /// The object the row opens, and whether the keyboard made it the active row: its card
+    /// (`object`).
+    object: Option<(super::link_card::Destination, bool)>,
 }
 
 impl Row {
@@ -34,12 +38,14 @@ impl Row {
             name: name.into(),
             height: Density::Scan.row(),
             selected: false,
+            unsaved: false,
             grows: false,
             steady: false,
             listed: false,
             children: Vec::new(),
             on_click: None,
             focus: None,
+            object: None,
         }
     }
 
@@ -84,6 +90,14 @@ impl Row {
         self
     }
 
+    /// Its object has unsaved work or a kept draft: the row ends with the quiet mark
+    /// ([`unsaved_mark`]). The caller asks the object's owner, the same answer its title and the
+    /// leave question read.
+    pub fn unsaved(mut self, unsaved: bool) -> Self {
+        self.unsaved = unsaved;
+        self
+    }
+
     event_handler!(on_click(&gpui::ClickEvent));
 }
 
@@ -93,8 +107,22 @@ impl ParentElement for Row {
     }
 }
 
+impl Row {
+    /// A row that opens an object (`to`): resting the pointer on it, or an arrow key making it
+    /// the `active` row, shows the object's card (`kit::link_card`), as a link to it does.
+    pub fn object(mut self, to: Option<super::link_card::Destination>, active: bool) -> Self {
+        self.object = to.map(|to| (to, active));
+        self
+    }
+}
+
 impl RenderOnce for Row {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let card = self.object.map(|(to, active)| {
+            let keyboard = active && window.last_input_was_keyboard();
+            let drawn = super::link_card::prepare(&self.id, &to, keyboard, window, cx);
+            (to, drawn)
+        });
         let c = colors();
         let mut row = div()
             .id(self.id.clone())
@@ -118,6 +146,12 @@ impl RenderOnce for Row {
             .aria_label(self.name.clone())
             .aria_selected(self.selected)
             .children(self.children)
+            .when(self.unsaved, |row| {
+                row.child(unsaved_mark(ElementId::NamedChild(
+                    std::sync::Arc::new(self.id.clone()),
+                    "unsaved".into(),
+                )))
+            })
             .when(!self.selected, |row| row.hover(|s| s.bg(c.hover)))
             .when_some(self.focus, |row, focus| {
                 row.track_focus(&focus.tab_stop(true))
@@ -132,9 +166,34 @@ impl RenderOnce for Row {
                 .cursor_pointer()
                 .on_click(move |event, window, cx| on_click(event, window, cx));
         }
+        if let Some((to, drawn)) = card {
+            row = super::link_card::hook(row, self.id.clone(), self.id.clone(), to, &drawn)
+                .children(super::link_card::layer(&drawn, None));
+        }
         let row = target(row, self.name.clone());
         target(row, element_name(&self.id))
     }
+}
+
+/// The mark of an object with unsaved work or a kept draft: the draft icon in the `unsaved`
+/// tone, named `Unsaved` (`SaveWord::Unsaved`) for a screen reader and on hover, so the state is
+/// not a colour alone. A list row ends with it ([`Row::unsaved`]), and the object's title shows
+/// the same mark.
+pub fn unsaved_mark(id: impl Into<ElementId>) -> gpui::Stateful<gpui::Div> {
+    use super::WithTooltip as _;
+    let word = crate::design::save_row::SaveWord::Unsaved.words();
+    let id = id.into();
+    let name = element_name(&id);
+    let mark = div()
+        .id(id)
+        .flex_none()
+        .ty(Type::Body)
+        .text_color(colors().document.unsaved)
+        .aria_label(word)
+        .child(crate::gui::icons::DRAFT)
+        .with_tooltip(word);
+    // Found by its words, and by its id: a test tells the title's mark from a row's.
+    target(target(mark, word), name)
 }
 
 /// The selected state's mark: a bar at the start of a selected row, over its fill. The fill alone

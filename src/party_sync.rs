@@ -280,7 +280,7 @@ struct Scope {
     connected: bool,
 }
 enum Event {
-    Cache(Result<Vec<EntitySnapshot>, String>),
+    Cache(Result<Vec<(Member, StoredSheet)>, String>),
     Roster(Result<Vec<Member>, Failure>),
     Sheet(String, Box<Result<EntitySnapshot, Failure>>),
     CampaignCopy(String, Result<Vec<PathBuf>, CampaignCopyError>),
@@ -416,6 +416,33 @@ impl crate::design::results::Kept for Archived {
     }
 }
 
+/// Keep the offline snapshot as compact JSON until a page needs its details.
+/// The loader has already checked its version, identities, source hash and generated note.
+pub struct StoredSheet(
+    std::sync::LazyLock<EntitySnapshot, Box<dyn FnOnce() -> EntitySnapshot + Send + Sync>>,
+);
+
+impl StoredSheet {
+    fn cached(record: &EntitySnapshot) -> Result<Self, String> {
+        let bytes = serde_json::to_vec(record).map_err(|error| error.to_string())?;
+        Ok(Self(std::sync::LazyLock::new(Box::new(move || {
+            serde_json::from_slice(&bytes).expect("JSON written from the validated sheet")
+        }))))
+    }
+
+    pub(crate) fn live(record: EntitySnapshot) -> Self {
+        Self(std::sync::LazyLock::new(Box::new(move || record)))
+    }
+}
+
+impl std::ops::Deref for StoredSheet {
+    type Target = EntitySnapshot;
+
+    fn deref(&self) -> &EntitySnapshot {
+        &self.0
+    }
+}
+
 #[derive(Default)]
 pub struct Reader {
     portrait_failures: Arc<Mutex<BTreeMap<String, Instant>>>,
@@ -423,7 +450,7 @@ pub struct Reader {
     pending: Option<Receiver<Event>>,
     gate: Arc<Mutex<bool>>,
     pub members: Vec<Member>,
-    pub sheets: BTreeMap<String, EntitySnapshot>,
+    pub sheets: BTreeMap<String, StoredSheet>,
     pub errors: BTreeMap<String, String>,
     pub error: Option<String>,
     pub warnings: BTreeMap<Stored, String>,
@@ -503,6 +530,14 @@ impl Reader {
     pub fn local_scope(&self) -> Option<Uuid> {
         self.scope.as_ref().map(|s| s.local)
     }
+    pub fn sheet(&self, id: &str) -> Option<&EntitySnapshot> {
+        self.sheets.get(id).map(|sheet| &**sheet)
+    }
+
+    pub(crate) fn remote_campaign(&self) -> Option<&str> {
+        self.scope.as_ref().map(|scope| scope.remote.as_str())
+    }
+
     pub fn campaign_path(&self) -> Option<&std::path::Path> {
         self.scope.as_ref().map(|s| s.path.as_path())
     }
@@ -535,6 +570,12 @@ impl Reader {
             if let Ok(records) = &result {
                 save_cached(records, &scope.path, &gate, &tx);
             }
+            let result = result.and_then(|records| {
+                records
+                    .into_iter()
+                    .map(|record| Ok((member(&record), StoredSheet::cached(&record)?)))
+                    .collect()
+            });
             let _ = tx.send(Event::Cache(result));
             ctx.request_repaint();
         });
@@ -679,7 +720,7 @@ impl Reader {
             self.last_check = Some(Instant::now());
             self.next = Some(Instant::now() + INTERVAL);
             for id in std::mem::take(&mut self.force) {
-                if let Some(record) = self.sheets.get(&id).cloned()
+                if let Some(record) = self.sheet(&id).cloned()
                     && let Some(path) = self.campaign_path()
                 {
                     let saved = save_campaign_copy(&record, path, true);
@@ -835,10 +876,9 @@ impl Reader {
                     self.next = None;
                     match result {
                         Ok(records) => {
-                            for record in records {
-                                let id = record.source.character_id.clone();
-                                self.members.push(member(&record));
-                                self.sheets.insert(id, record);
+                            for (member, sheet) in records {
+                                self.sheets.insert(member.id.clone(), sheet);
+                                self.members.push(member);
                             }
                             self.selected = self.members.first().map(|m| m.id.clone());
                         }
@@ -890,7 +930,7 @@ impl Reader {
                         if let Some(m) = self.members.iter_mut().find(|m| m.id == id) {
                             *m = member(&record);
                         }
-                        self.sheets.insert(id, record);
+                        self.sheets.insert(id, StoredSheet::live(record));
                         self.backoff = 0;
                     }
                     Err(e) => {

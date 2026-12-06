@@ -996,8 +996,6 @@ pub struct GroupCard {
     pub name: String,
     /// What the search adds to now.
     pub adding: bool,
-    /// The other encounters `Move to` offers.
-    pub move_to: Vec<(Uuid, String)>,
     pub fields: GroupFields,
     /// Its name field asked for the keyboard (a group just made); asking ends it.
     pub focus: bool,
@@ -1014,7 +1012,6 @@ pub struct OwnedGroups {
 pub enum OwnedAct {
     /// `Add here`, or `Adding here` to stop.
     AddHere,
-    MoveTo(Uuid),
     /// `Make available to any encounter`.
     AnyEncounter,
     Delete,
@@ -1035,14 +1032,6 @@ impl Encounters {
             .as_mut()
             .and_then(|draft| draft.focus_group.take());
         let draft = self.draft.as_ref()?;
-        let move_to: Vec<(Uuid, String)> =
-            self.snapshot.as_ref().map_or_else(Vec::new, |snapshot| {
-                snapshot
-                    .encounter_choices()
-                    .filter(|(id, _)| *id != this)
-                    .map(|(id, name)| (id, name.to_owned()))
-                    .collect()
-            });
         let cards: Vec<GroupCard> = draft
             .groups
             .iter()
@@ -1056,7 +1045,6 @@ impl Encounters {
                     path: group.path.clone(),
                     name: group.name.clone(),
                     adding: draft.add_to.as_deref() == Some(group.path.as_str()),
-                    move_to: move_to.clone(),
                     fields: self.group_fields_at(GroupAt::Owned(index), sources.as_deref())?,
                     focus: focus.as_deref() == Some(group.path.as_str()),
                 })
@@ -1086,11 +1074,6 @@ impl Encounters {
                     self.focus_search = true;
                     self.editor_pane = EditorPane::Add;
                 }
-            }
-            OwnedAct::MoveTo(id) => {
-                group.setup.encounter = Some(EntryRef::id(id));
-                // N1: who owns the group is checked by Save.
-                group.touch();
             }
             OwnedAct::Name(words) => {
                 group.name = words;

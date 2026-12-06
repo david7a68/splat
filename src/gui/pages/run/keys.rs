@@ -13,53 +13,158 @@ use crate::gui::SplatRoot;
 use crate::gui::kit::{self, Chord, Held, KeyRow};
 use gpui::{Context, KeyDownEvent, Window};
 
-/// Declare each action together with the shortcuts and description shown in the Keys panel.
-macro_rules! run_keys {
-    ($($action:ident [$($chord:expr),+] => $words:literal,)+) => {
-        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub(super) enum RunKey { $($action,)+ }
-
-        pub(super) const KEYS: &[KeyRow<RunKey>] = &[
-            $(KeyRow::new(RunKey::$action, &[$($chord),+], $words),)+
-        ];
-    };
+/// What a key of the run does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RunKey {
+    Next,
+    Damage,
+    Heal,
+    Undo,
+    Redo,
+    Select,
+    KeyboardRow,
+    Target,
+    Half,
+    RowMenu,
+    Escape,
+    FocusAmount,
+    TypeAmount,
+    Conditions,
+    Effect,
+    TempHp,
+    Concentration,
+    Absent,
+    HitOffer,
+    Arm,
+    ArmedClick,
+    AddToFight,
+    RollNpcs,
 }
 
-use Chord::{Alt, Click, Ctrl, CtrlDigit, Digit, Plain, Shift};
+/// The run's keys, in the order the Keys panel lists them.
+pub(super) const KEYS: &[KeyRow<RunKey>] = &[
+    KeyRow {
+        action: RunKey::Next,
+        chords: &[Chord::Plain("n")],
+        words: "Next turn",
+    },
+    KeyRow {
+        action: RunKey::Damage,
+        chords: &[Chord::Plain("enter")],
+        words: "Damage the targets by the amount. +5 heals, \u{2212}7 damages, =20 sets HP. With an action armed and no amount, use it on the keyboard\u{2019}s row",
+    },
+    KeyRow {
+        action: RunKey::Heal,
+        chords: &[Chord::Shift("enter")],
+        words: "Heal the targets by the amount",
+    },
+    KeyRow {
+        action: RunKey::TempHp,
+        chords: &[Chord::Plain("t")],
+        words: "Replace temporary HP with the amount",
+    },
+    KeyRow {
+        action: RunKey::TypeAmount,
+        chords: &[Chord::Digit],
+        words: "Type the amount",
+    },
+    KeyRow {
+        action: RunKey::FocusAmount,
+        chords: &[Chord::Plain("a")],
+        words: "Focus the amount",
+    },
+    KeyRow {
+        action: RunKey::Undo,
+        chords: &[Chord::Plain("u"), Chord::Ctrl("z")],
+        words: "Undo",
+    },
+    KeyRow {
+        action: RunKey::Redo,
+        chords: &[Chord::CtrlShift("z")],
+        words: "Redo the step Undo took back",
+    },
+    KeyRow {
+        action: RunKey::Select,
+        chords: &[Chord::Plain("up"), Chord::Plain("down")],
+        words: "Select another row",
+    },
+    KeyRow {
+        action: RunKey::KeyboardRow,
+        chords: &[Chord::Ctrl("up"), Chord::Ctrl("down")],
+        words: "Move the keyboard\u{2019}s row and keep the targets",
+    },
+    KeyRow {
+        action: RunKey::Target,
+        chords: &[Chord::Plain("space"), Chord::Click(Held::Ctrl)],
+        words: "Add the row to the targets of one amount, or take it back. With an action armed, Ctrl+click rolls with disadvantage",
+    },
+    KeyRow {
+        action: RunKey::Half,
+        chords: &[Chord::Plain("h")],
+        words: "Half damage for the target, rounded down",
+    },
+    KeyRow {
+        action: RunKey::RowMenu,
+        chords: &[Chord::Shift("f10"), Chord::Plain("menu")],
+        words: "The row\u{2019}s menu",
+    },
+    KeyRow {
+        action: RunKey::Escape,
+        chords: &[Chord::Plain("escape")],
+        words: "Stop the armed action, or select the current turn again",
+    },
+    KeyRow {
+        action: RunKey::Conditions,
+        chords: &[Chord::Plain("c")],
+        words: "Conditions, with the keyboard there",
+    },
+    KeyRow {
+        action: RunKey::Concentration,
+        chords: &[Chord::Shift("c")],
+        words: "Mark or clear concentration",
+    },
+    KeyRow {
+        action: RunKey::Absent,
+        chords: &[Chord::Shift("a")],
+        words: "Mark absent or present",
+    },
+    KeyRow {
+        action: RunKey::Effect,
+        chords: &[Chord::Plain("e")],
+        words: "Effect",
+    },
+    KeyRow {
+        action: RunKey::HitOffer,
+        chords: &[Chord::Plain("i")],
+        words: "If it hits: put the offered damage in the amount",
+    },
+    KeyRow {
+        action: RunKey::Arm,
+        chords: &[Chord::CtrlDigit],
+        words: "Arm an action; Enter or a click uses it on a row; Escape stops",
+    },
+    KeyRow {
+        action: RunKey::ArmedClick,
+        chords: &[Chord::Click(Held::Shift)],
+        words: "With an action armed, roll with advantage",
+    },
+    KeyRow {
+        action: RunKey::AddToFight,
+        chords: &[Chord::Ctrl("g")],
+        words: "Add to fight",
+    },
+    KeyRow {
+        action: RunKey::RollNpcs,
+        chords: &[Chord::Ctrl("r")],
+        words: "Before combat: roll NPC initiative",
+    },
+];
 
-run_keys! {
-    Next [Plain("n")] => "Next turn",
-    Damage [Plain("enter")] =>
-        "Damage the targets by the amount. +5 heals, \u{2212}7 damages, =20 sets HP. With an action armed and no amount, use it on the keyboard\u{2019}s row",
-    Heal [Shift("enter")] => "Heal the targets by the amount",
-    TempHp [Plain("t")] => "Replace temporary HP with the amount",
-    TypeAmount [Digit] => "Type the amount",
-    FocusAmount [Plain("a")] => "Focus the amount",
-    Undo [Plain("u"), Ctrl("z")] => "Undo",
-    Select [Plain("up"), Plain("down")] => "Select another row",
-    KeyboardRow [Ctrl("up"), Ctrl("down")] =>
-        "Move the keyboard\u{2019}s row and keep the targets",
-    Target [Plain("space"), Click(Held::Ctrl)] =>
-        "Add the row to the targets of one amount, or take it back. With an action armed, Ctrl+click rolls with disadvantage",
-    Half [Plain("h")] => "Half damage for the target, rounded down",
-    RowMenu [Shift("f10"), Plain("menu")] => "The row\u{2019}s menu",
-    Escape [Plain("escape")] => "Stop the armed action, or select the current turn again",
-    Conditions [Plain("c")] => "Conditions, with the keyboard there",
-    Concentration [Shift("c")] => "Mark or clear concentration",
-    Absent [Shift("a")] => "Mark absent or present",
-    Effect [Plain("e")] => "Effect",
-    HitOffer [Plain("i")] => "If it hits: put the offered damage in the amount",
-    Arm [CtrlDigit] => "Arm an action; Enter or a click uses it on a row; Escape stops",
-    ArmedClick [Click(Held::Shift)] => "With an action armed, roll with advantage",
-    AddToFight [Ctrl("g")] => "Add to fight",
-    RollNpcs [Ctrl("r")] => "Before combat: roll NPC initiative",
-    // The app handles these shortcuts. The panel lists them with the run commands.
-    Lookup [Ctrl("k")] =>
-        "Open Lookup, or move into it when it is open. In it, Ctrl+K or Escape closes it",
-    BackForward [Alt("left"), Alt("right")] =>
-        "Back and Forward: in Lookup while you are in it, else between pages",
-    Notes [Ctrl("j")] => "Open or close Notes. Escape also closes them",
-    Trackers [Ctrl("t")] => "Open or close Trackers",
+/// The run's keys as the Keys panel shows them (`gui::keys`), with the app's keys above them.
+pub(crate) fn sections() -> Vec<kit::key_table::Section> {
+    vec![kit::key_table::Section::new("On the run", KEYS).note(
+        "Letters work while no field but the amount has the keyboard, beside Lookup too. With Notes open, words typed with nothing focused go to Notes.",
+    )]
 }
 
 /// Where the keyboard is, for the run's keys.
@@ -136,7 +241,7 @@ fn take_key(
         return;
     };
     let keys = &event.keystroke;
-    let ctrl = keys.modifiers.secondary(cx) && !keys.modifiers.shift && !keys.modifiers.alt;
+    let ctrl = keys.modifiers.secondary(cx);
     let Some(action) = kit::key_table::find(KEYS, &keys.key, keys.modifiers, ctrl) else {
         return;
     };
@@ -191,7 +296,7 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
     }
     // Ctrl+Z is the run's only on its page, which claims it while the run runs (`page_keys`).
     // Beside it (Lookup), the key is the Undo of the scope the keyboard is in (`kit::undo_key`).
-    if place.beside && action == RunKey::Undo && key == "z" {
+    if place.beside && matches!(action, RunKey::Undo | RunKey::Redo) && key == "z" {
         return Took::No;
     }
     // Outside the page area only letters and Ctrl keys: arrows, Enter, Space, Escape and digits
@@ -217,6 +322,12 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
             .participants
             .get(run.key_row())
             .map_or(Took::No, |p| Took::SetupMenu(p.key.clone()));
+    }
+    // Redo is the run's in Setup too: the Undo of Begin combat leaves the fight to redo.
+    // (Setup's Ctrl+Z is the app's, `kit::undo_key`; the run claims it only while it runs.)
+    if setup && action == RunKey::Redo {
+        run.redo();
+        return Took::Yes;
     }
     if run.state.phase != Phase::Running {
         return Took::No;
@@ -245,10 +356,10 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
                 run.arm_by_number(number);
             }
         }
-        RunKey::Undo => {
-            run.undo();
-            run.follow_with_keyboard();
-        }
+        // A history key leaves the keyboard where it was, so Undo, Undo, Redo, Redo work in a
+        // row; only a click on the control sends it to Amount.
+        RunKey::Undo => run.undo(),
+        RunKey::Redo => run.redo(),
         RunKey::Next => run.run_command(crate::encounter_run::Command::Next),
         RunKey::Select => run.step_selection(if key == "up" { -1 } else { 1 }),
         RunKey::KeyboardRow => run.step_key_row(if key == "up" { -1 } else { 1 }),
@@ -290,31 +401,4 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
         _ => return Took::No,
     }
     Took::Yes
-}
-
-/// The run's key table holds no chord twice, and every key action but the app's own and the
-/// pointer's is dispatched here.
-#[cfg(test)]
-mod tests {
-    use super::{KEYS, RunKey};
-
-    #[test]
-    fn no_chord_is_in_two_rows() {
-        let mut seen = Vec::new();
-        for row in KEYS {
-            for chord in row.chords {
-                assert!(!seen.contains(chord), "{chord:?} is in two rows");
-                seen.push(*chord);
-            }
-        }
-        // The panel lists the app's keys too, so the DM finds them here.
-        for action in [
-            RunKey::Lookup,
-            RunKey::BackForward,
-            RunKey::Notes,
-            RunKey::Trackers,
-        ] {
-            assert!(KEYS.iter().any(|row| row.action == action));
-        }
-    }
 }

@@ -308,10 +308,12 @@ fn creature_stat_block_and_its_dice() {
     // Issue 982: a stat block with a long section of its own builds only the rows near the
     // view.
     let mut dragon = builtin("definitions/creatures/adult_black_dragon.md");
-    dragon.body.push_str(&format!(
-        "\n\n## Patrol\n\n{}",
+    dragon.body = format!(
+        "{}\n\n## Patrol\n\n{}",
+        dragon.body,
         "Room on the road.\n\n".repeat(300)
-    ));
+    )
+    .into();
     show_entry(
         &mut shell,
         READER,

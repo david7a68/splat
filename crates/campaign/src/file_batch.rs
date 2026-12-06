@@ -321,12 +321,85 @@ pub fn discard_identified(path: &Path, seen: &Identity, bin: &trash::Bin) -> Wri
     discard(path, Seen::Identity(seen), bin)
 }
 
+/// A file that [`trash_seen`] moved to the Trash: where it was, its place in the Trash, and the
+/// print of its words. Only `trash_seen` makes one; [`take_back`] puts the file back.
+#[derive(Debug)]
+pub struct Trashed {
+    from: PathBuf,
+    slot: trash::Slot,
+    print: Print,
+}
+
+impl Trashed {
+    /// Where the file was, and goes back to.
+    pub fn path(&self) -> &Path {
+        &self.from
+    }
+}
+
+/// [`discard_seen`] for a file that an Undo of Splat's puts back: it goes to the Trash, and the
+/// answer says where (`Done(Some(_))`). With no Trash for the folder (`bin.is_trash()` false),
+/// the file goes for good, as the ask said, and the answer holds nothing to put back.
+pub fn trash_seen(path: &Path, seen: &Print, bin: &trash::Bin) -> Written<Option<Trashed>> {
+    let trashed = |slot: Option<trash::Slot>| {
+        slot.map(|slot| Trashed {
+            from: path.to_owned(),
+            slot,
+            print: *seen,
+        })
+    };
+    match discard_into(path, Seen::Print(seen), bin) {
+        Written::Done(slot) => Written::Done(trashed(slot)),
+        Written::Unsynced(slot, error) => Written::Unsynced(trashed(slot), error),
+        Written::Refused(refusal) => Written::Refused(refusal),
+        Written::NotRestored { kept, error } => Written::NotRestored { kept, error },
+    }
+}
+
+/// The file `trashed` names, back at its path with the exact bytes it had, and its record in
+/// the Trash gone. Only while the file in the Trash holds the words it went with
+/// (`Refusal::Changed` when they changed or the file left the Trash), and never over a file at
+/// its path (`Refusal::Exists`): the move is the no-clobber rename. A file that is back already
+/// (an Undo that stopped part way, pressed again) is back.
+pub fn take_back(trashed: &Trashed) -> Result<(), Refusal> {
+    let in_trash = trashed.slot.file.as_path();
+    if fs::symlink_metadata(in_trash).is_err()
+        && holds(&trashed.from, Some(Seen::Print(&trashed.print))).is_ok()
+    {
+        trashed.slot.forget();
+        return Ok(());
+    }
+    holds(in_trash, Some(Seen::Print(&trashed.print)))?;
+    match move_new(in_trash, &trashed.from) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+            return Err(Refusal::Exists);
+        }
+        Err(error) => return Err(Refusal::Io(Failed::new(Act::Save)(error))),
+    }
+    trashed.slot.forget();
+    if let Some(folder) = trashed.from.parent() {
+        let _ = synced(folder);
+    }
+    Ok(())
+}
+
 /// A move to the Trash is the remove's own move: the file goes into its place in the Trash with
 /// the no-clobber rename (the probe of [`trash::Bin::of`] proved it works there), and the check
 /// runs on the moved file. A file that holds other bytes comes back, as a remove's does, and its
 /// record in the Trash goes; a file that cannot come back stays in the Trash with its record.
 /// The bin refuses a file outside its folder.
 fn discard(path: &Path, seen: Seen<'_>, bin: &trash::Bin) -> Written {
+    match discard_into(path, seen, bin) {
+        Written::Done(_) => Written::Done(()),
+        Written::Unsynced(_, error) => Written::Unsynced((), error),
+        Written::Refused(refusal) => Written::Refused(refusal),
+        Written::NotRestored { kept, error } => Written::NotRestored { kept, error },
+    }
+}
+
+/// [`discard`], with the file's place in the Trash when it went there.
+fn discard_into(path: &Path, seen: Seen<'_>, bin: &trash::Bin) -> Written<Option<trash::Slot>> {
     let trash = match bin.for_file(path) {
         Ok(trash) => trash,
         Err(error) => return Written::Refused(Refusal::Io(Failed::new(Act::Trash)(error))),
@@ -349,12 +422,14 @@ fn discard(path: &Path, seen: Seen<'_>, bin: &trash::Bin) -> Written {
         None,
         into.as_ref().map(|slot| slot.file.as_path()),
     );
+    let mut moved = None;
     if let Some(slot) = into {
         match &written {
             Written::Done(_) | Written::Unsynced(..) => {
                 if let Some(files) = slot.file.parent() {
                     let _ = synced(files);
                 }
+                moved = Some(slot);
             }
             // The file stayed in its place in the Trash: it keeps its record, so the
             // desktop can put it back.
@@ -362,7 +437,7 @@ fn discard(path: &Path, seen: Seen<'_>, bin: &trash::Bin) -> Written {
             Written::Refused(_) | Written::NotRestored { .. } => slot.forget(),
         }
     }
-    written.map(drop)
+    written.map(|_| moved)
 }
 
 /// A new file at `path` holding `bytes`, whole: a temporary file beside it, synced, then a rename

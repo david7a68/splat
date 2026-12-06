@@ -932,14 +932,16 @@ pub(super) fn edit_form(
     };
     let change =
         |cx: &mut Context<SplatRoot>, key: &'static str, label: &str, blocked: Option<String>| {
+            // The form's value only: Save changes writes it (`ValueAct::Draft`).
+            let act = crate::world::model::ValueAct::Draft;
             kit::Button::quiet(
                 host.id(gpui::ElementId::Name(
                     format!("world-draft-change-{key}").into(),
                 )),
-                "Change",
+                act.word(),
             )
             .density(theme::Density::Read)
-            .name(format!("Change {label}"))
+            .name(act.name(label))
             .blocked(blocked)
             .on_click(kit::clicked(cx, move |root| {
                 host.reader(root).press_draft_change(key);

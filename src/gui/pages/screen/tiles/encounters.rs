@@ -418,8 +418,15 @@ fn row(
     // (the contract's: its focus, its id and its press, which is its own, not the row's act).
     let title: AnyElement = match link.and_then(|target| {
         let key = key.clone();
+        // An encounter's name names an object: its card shows it.
+        let to = match &target {
+            Act::Read(id) => crate::gui::kit::markdown::link_index_of(cx)
+                .and_then(|index| index.destination_of(*id)),
+            _ => None,
+        };
         controls.link(
             name.clone(),
+            to,
             Rc::new(
                 move |root: &mut SplatRoot, _: &mut Window, _: &mut Context<SplatRoot>| {
                     run_act(root, &key, &target, None)

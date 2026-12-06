@@ -29,7 +29,7 @@ pub fn field<'a>(entry: &'a Entry, key: &str) -> Option<&'a str> {
     entry.fields.get("splat_creature")?.get(key)?.as_str()
 }
 pub fn stat(entry: &Entry, key: &str) -> Option<i64> {
-    entry.stat(key)
+    entry.fields.stat(key)
 }
 
 /// Printed vital lines are prose. Only splat_stats supplies fight values.
@@ -450,7 +450,8 @@ mod tests {
         let text = crate::library::note_text("Cinder Wolf", "creature", None);
         let mut entry = Entry::parse("Cinder Wolf.md", &text).unwrap();
         entry.body = "## Source text\n\nMedium humanoid, Unaligned\\\nAC 10  Initiative +0 (10)\\\nHP 1\\\nSpeed 30 ft.\\\nCR 1 (XP 200; PB +2)\\  \n\n### Actions\n\nBite. Roll damage.\n".into();
-        let sections = presentation::reading_sections(&entry.body, &entry.name);
+        let original = entry.clone();
+        let sections = presentation::reading_sections(&original.body, &original.name);
         let source = sections
             .iter()
             .find(|s| s.title == "Source text")

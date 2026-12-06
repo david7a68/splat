@@ -541,5 +541,5 @@ splat_stats:
             .unwrap_err()
             .contains("test:adapter")
     );
-    assert_eq!(entry.body, body);
+    assert_eq!(entry.body.as_ref(), body);
 }

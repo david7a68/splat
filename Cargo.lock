@@ -6644,6 +6644,7 @@ dependencies = [
 name = "splat-assets"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "include_dir",
 ]
 
@@ -6734,6 +6735,7 @@ dependencies = [
  "image",
  "indexmap",
  "libc",
+ "memchr",
  "proptest",
  "pulldown-cmark",
  "reqwest",

@@ -127,6 +127,8 @@ pub enum Field {
     PartOf,
     HitPoints,
     Rarity,
+    /// `splat_requires`: what the note requires is unknown (`required_references`).
+    Requires,
     Other,
 }
 

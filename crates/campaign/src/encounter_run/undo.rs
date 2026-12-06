@@ -75,19 +75,19 @@ struct Lines {
 /// In a saved row, this stands for the definition the same row has after the step. A run does
 /// not change a creature's definition, so a saved row almost never needs its own copy.
 static SAME_DEFINITION: LazyLock<Arc<Entry>> = LazyLock::new(|| {
-    Arc::new(Entry {
+    Arc::new(Entry::from(crate::content::EntryData {
         path: String::new(),
         id: uuid::Uuid::nil(),
         key: None,
         name: String::new(),
         kind: String::new(),
         fields: Fields::from(serde_yaml_ng::Mapping::new()),
-        body: String::new(),
+        body: Default::default(),
         body_line: 0,
         inventory: Vec::new(),
         inventory_containers: Vec::new(),
         flags: Vec::new(),
-    })
+    }))
 });
 
 pub(super) fn same_definition() -> Arc<Entry> {
@@ -121,6 +121,7 @@ fn same_row(a: &Participant, b: &Participant) -> bool {
         present,
         conditions,
         concentration,
+        conc_saves,
         successes,
         failures,
         notes,
@@ -128,6 +129,9 @@ fn same_row(a: &Participant, b: &Participant) -> bool {
         started,
         changes,
         added_from,
+        tag,
+        initiative_by,
+        hp_by,
     } = a;
     Arc::ptr_eq(definition, &b.definition)
         && hp == &b.hp
@@ -136,6 +140,7 @@ fn same_row(a: &Participant, b: &Participant) -> bool {
         && initiative == &b.initiative
         && present == &b.present
         && concentration == &b.concentration
+        && conc_saves == &b.conc_saves
         && successes == &b.successes
         && failures == &b.failures
         && npc == &b.npc
@@ -154,6 +159,9 @@ fn same_row(a: &Participant, b: &Participant) -> bool {
         && combat_values == &b.combat_values
         && changes == &b.changes
         && initial == &b.initial
+        && tag == &b.tag
+        && initiative_by == &b.initiative_by
+        && hp_by == &b.hp_by
 }
 
 impl Lines {
@@ -211,7 +219,6 @@ impl Step {
             random,
             loot,
             roll_results: _,
-            conc_checks: _,
             cast: _,
         } = before;
         let rows = participants
@@ -326,7 +333,6 @@ impl Step {
             random: self.random,
             loot: self.loot,
             roll_results: BTreeMap::new(),
-            conc_checks: BTreeMap::new(),
             cast: None,
         };
         super::valid_state(&state).then_some(state)
@@ -481,6 +487,7 @@ fn row_weight(row: &Participant, kept: &Participant) -> usize {
         present: _,
         conditions,
         concentration: _,
+        conc_saves,
         successes: _,
         failures: _,
         notes,
@@ -488,16 +495,20 @@ fn row_weight(row: &Participant, kept: &Participant) -> usize {
         started,
         changes: _,
         added_from: _,
+        tag,
+        initiative_by: _,
+        hp_by: _,
     } = row;
     [
         std::mem::size_of::<Participant>(),
-        kept.key.len() + kept.name.len() + kept.side.len() + notes.len(),
+        kept.key.len() + kept.name.len() + kept.side.len() + notes.len() + tag.len(),
         owned(&kept.initial),
         owned(&kept.changes),
         owned(&kept.added_from),
         owned(initiative_group),
         owned(shared_roll),
         owned(conditions),
+        owned(conc_saves),
         owned(combat_values),
         owned(started),
     ]

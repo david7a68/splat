@@ -5,7 +5,10 @@ use crate::{
     content_workspace::{Catalogue, CopyPlan, CopySource, check_destination},
     persistence::Campaign,
 };
-use std::{path::PathBuf, sync::mpsc};
+use std::{
+    path::PathBuf,
+    sync::{Arc, mpsc},
+};
 use uuid::Uuid;
 
 pub struct CopyDialog {
@@ -14,8 +17,8 @@ pub struct CopyDialog {
     name: String,
     folder: String,
     plan: Option<CopyPlan>,
-    catalogue: Option<Catalogue>,
-    pending: Option<mpsc::Receiver<Result<Catalogue, String>>>,
+    catalogue: Option<Arc<Catalogue>>,
+    pending: Option<mpsc::Receiver<Result<Arc<Catalogue>, String>>>,
     error: Option<String>,
     completed: Option<String>,
     pub refresh: Option<PathBuf>,
@@ -250,7 +253,7 @@ impl CopyDialog {
                         .filter_map(|p| {
                             splat::content::Entry::parse(&p.relative, &p.text)
                                 .ok()
-                                .map(|e| e.name)
+                                .map(|e| e.name.clone())
                         })
                         .collect::<Vec<_>>()
                         .join(" and ");
@@ -378,11 +381,23 @@ impl CopyDialog {
 /// The warning a copy that keeps its source's name gets before it is made: a link by that name
 /// then finds both entries, and asks which one it means. `None` for a copy with its own name.
 pub fn same_name_warning(dialog: &CopyDialog) -> Option<String> {
-    let name = dialog.name.trim();
-    name.eq_ignore_ascii_case(dialog.source.entry.name.trim())
-        .then(|| {
-            format!(
-                "This copy keeps the name “{name}”. Where a campaign uses both entries, a link to “{name}” asks which one it means. Give the copy its own name to keep links as they are."
-            )
-        })
+    let source = dialog.source.entry.name.trim().to_lowercase();
+    name_taken_warning(&dialog.name, "copy", |lower| lower == source)
+}
+
+/// The one rule for a new entry's name, before it is made: when `taken` says an entry the campaign
+/// can use has that name (given in lower case), a link by that name then finds both entries, and
+/// asks which one it means. `what` names the new entry (`copy`, `creature`). `None` for a name of
+/// its own. Copy to campaign and the encounter's creature form both ask it.
+pub fn name_taken_warning(
+    name: &str,
+    what: &str,
+    taken: impl FnOnce(&str) -> bool,
+) -> Option<String> {
+    let name = name.trim();
+    (!name.is_empty() && taken(&name.to_lowercase())).then(|| {
+        format!(
+            "Another entry has the name “{name}”. Where a campaign uses both entries, a link to “{name}” asks which one it means. Give the {what} its own name to keep links as they are."
+        )
+    })
 }

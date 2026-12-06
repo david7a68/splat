@@ -331,6 +331,7 @@ fn plan_key(run: &Run, order: &[usize], width: f32, room: f32, spare: Spare) -> 
     run.current().hash(&mut hash);
     for (index, p) in run.state.participants.iter().enumerate() {
         p.name.hash(&mut hash);
+        p.tag.hash(&mut hash);
         p.side.hash(&mut hash);
         p.present.hash(&mut hash);
         p.initiative.is_some().hash(&mut hash);
@@ -442,11 +443,9 @@ fn columns(run: &Run, scale: RunScale, fit: Fit, width: f32, window: &Window) ->
             words,
         ))
     };
-    let longest = run
-        .state
-        .participants
-        .iter()
-        .fold(0.0_f32, |longest, p| longest.max(name(&p.name) + 1.0));
+    let longest = run.state.participants.iter().fold(0.0_f32, |longest, p| {
+        longest.max(name(&crate::encounter_run::start::shown_name(p)) + 1.0)
+    });
     let state = px(scale.mark.max(12.0));
     let state_width = [
         SyncState::FirstRead,
@@ -489,7 +488,7 @@ fn row_plan(
         window,
         Type::Name,
         Some(px(scale.name)),
-        &p.name,
+        &crate::encounter_run::start::shown_name(p),
     )) > columns.name_width;
     let name_line = name_line(scale, fit);
     let name_extra = if name_wraps { scale.name * 1.25 } else { 0.0 };
@@ -1392,6 +1391,8 @@ pub(super) fn row(
     };
     let picture = px(columns.picture.min(layout.height - 4.0).max(16.0));
     let art = run.row_art(&root.ctx, p);
+    // The name with its tag (`shown_name`), as the plan measured it.
+    let shown = crate::encounter_run::start::shown_name(p);
     let name = div()
         .w(px(columns.name_width))
         .flex_none()
@@ -1407,8 +1408,8 @@ pub(super) fn row(
                 .text_color(text)
                 .when(layout.name_wraps, |name| name.line_clamp(2))
                 .when(!layout.name_wraps, |name| name.truncate())
-                .child(p.name.clone()),
-            format!("Name of {}", p.name),
+                .child(shown.clone()),
+            format!("Name of {shown}"),
         ));
     let display = |value: Option<i64>| value.map_or_else(|| "—".to_owned(), |n| n.to_string());
     let save = live.then(|| run.save_on_row(index)).flatten();

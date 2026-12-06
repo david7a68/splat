@@ -541,6 +541,8 @@ pub enum FailedAct {
     /// The Undo of a tracker's act or of a run's step: `Nothing was undone for Take seal.`,
     /// `Nothing was undone for 7 damage to Cinder Wolf.`
     NotUndone { act: Name },
+    /// The Redo of a run's step: `Nothing was redone for 7 damage to Cinder Wolf.`
+    NotRedone { act: Name },
     /// The Undo of a change of a file Splat writes whole (`DM screen.json`): `Nothing was put
     /// back.`
     NothingPutBack,
@@ -1023,6 +1025,9 @@ impl Refusal {
             }
             FailedAct::NotUndone { act } => {
                 crate::sentence!("Nothing was undone for {}.", place(act))
+            }
+            FailedAct::NotRedone { act } => {
+                crate::sentence!("Nothing was redone for {}.", place(act))
             }
             FailedAct::NothingPutBack => crate::sentence!("Nothing was put back."),
         };
@@ -2029,6 +2034,18 @@ mod tests {
                 ),
                 "Nothing was undone for Take seal. Trackers.md changed on disk. Check Trackers.md \
                  first.",
+                Tone::Warning,
+            ),
+            case(
+                Refusal::new(
+                    FailedAct::NotRedone {
+                        act: name("7 damage to Cinder Wolf"),
+                    },
+                    Cause::Changed(File::RunFile),
+                    Recovery::First(Step::KeepRun),
+                ),
+                "Nothing was redone for 7 damage to Cinder Wolf. The run file changed on disk. \
+                 Choose how to keep this run first.",
                 Tone::Warning,
             ),
             case(

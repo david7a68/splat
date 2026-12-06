@@ -1146,9 +1146,18 @@ impl ByHand {
         }
     }
 
+    /// Whose open form has values that are not saved: the one answer for that member's list
+    /// row mark, the form's title and the leave question (`dirty`).
+    pub fn unsaved(&self) -> Option<FormOf> {
+        self.form
+            .as_ref()
+            .filter(|draft| draft.dirty())
+            .map(Draft::of)
+    }
+
     /// The open form has values that are not saved.
     pub fn dirty(&self) -> bool {
-        self.form.as_ref().is_some_and(Draft::dirty)
+        self.unsaved().is_some()
     }
 
     pub fn members(&self) -> &[Member] {

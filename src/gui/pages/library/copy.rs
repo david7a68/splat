@@ -243,7 +243,7 @@ pub(super) fn render(
         .filter_map(|dependency| {
             Entry::parse(&dependency.relative, &dependency.text)
                 .ok()
-                .map(|entry| entry.name)
+                .map(|entry| entry.name.clone())
         })
         .collect();
     if plan.dependencies.is_empty() {

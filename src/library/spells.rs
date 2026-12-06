@@ -598,7 +598,7 @@ impl Default for SpellCache {
 /// What a resolved entry is known by.
 struct Kept {
     id: uuid::Uuid,
-    body: String,
+    body: splat::content::SharedText,
     fields: splat::content::Fields,
 }
 
@@ -937,7 +937,7 @@ mod tests {
         assert_eq!(first.rolls, second.rolls);
         // A changed text (a draft) resolves again, as does anything after a clear.
         let mut draft = druid.clone();
-        draft.body.push_str("\n\nA line the DM added.");
+        draft.body = format!("{}\n\nA line the DM added.", draft.body).into();
         resolve(&draft, &kept);
         assert_eq!(
             kept.lookups.get(),

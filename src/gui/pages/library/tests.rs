@@ -108,6 +108,72 @@ fn library_browse() {
     search(&mut shell, "dragon");
     open_row(&mut shell, "Adult Black Dragon · ");
     shell.capture("library-browse__03-creature-stat-block__960x640");
+    // F6 goes round the page's panes and back to the list, to the control it left there (not the
+    // list's first one: a pane keeps its place); Shift+F6 goes the other way.
+    let pane = |shell: &mut Shell| {
+        shell.update(|_, window, _| crate::gui::kit::pane_step::keyboard_pane(window))
+    };
+    let focused = |shell: &mut Shell| shell.update(|_, window, cx| window.focused(cx));
+    shell.click("id:library-search");
+    let first = focused(&mut shell);
+    shell.press("tab");
+    let list = pane(&mut shell);
+    let left = focused(&mut shell);
+    assert!(
+        list.is_some() && left.is_some() && left != first,
+        "a second control of the list's pane has the keyboard"
+    );
+    let mut round = Vec::new();
+    for _ in 0..8 {
+        shell.press("f6");
+        let now = pane(&mut shell);
+        if now == list {
+            break;
+        }
+        round.push(now);
+    }
+    assert!(
+        round.contains(&Some("library-reader".to_owned())),
+        "F6 reaches the reader: {round:?}"
+    );
+    assert_eq!(
+        pane(&mut shell),
+        list,
+        "F6 comes round to the list: {round:?}"
+    );
+    assert!(
+        focused(&mut shell) == left,
+        "and to the control it left there"
+    );
+    shell.press("shift-f6");
+    assert_eq!(
+        pane(&mut shell),
+        round.last().cloned().flatten(),
+        "Shift+F6 goes back"
+    );
+    // A control that is no longer a Tab stop of its pane (Clear, gone with the search's words) is
+    // not given the keyboard again: the pane's first control is.
+    shell.update(|root, _, _| root.app.library.set_search(""));
+    shell.settle();
+    assert!(
+        shell.bounds("id:library-search-clear").is_none(),
+        "Clear is gone"
+    );
+    shell.press("f6");
+    let now = focused(&mut shell);
+    assert!(
+        pane(&mut shell) == list && now.is_some() && now != left,
+        "back in the list, a control of the list has the keyboard, not the gone Clear"
+    );
+    // On another page, F6 keeps a control only for the panes drawn there.
+    shell.click("Settings");
+    shell.press("f6");
+    let kept = shell.update(|_, window, cx| crate::gui::kit::pane_step::kept(window, cx));
+    assert!(
+        kept.iter().all(|(_, drawn)| *drawn),
+        "F6 keeps no control of a pane gone: {kept:?}"
+    );
+    shell.click("Library");
     // Round 25 FF5: a duplicate row's folder ends its second line, whole; the words before it
     // shorten (`list::folder_last`). A line with no folder is one part.
     assert_eq!(
@@ -811,7 +877,10 @@ fn library_to_encounter_copy() {
     );
     // The form says what a copy that keeps its name does to links, before the DM saves.
     let keeps_name = |shell: &mut Shell| {
-        shell.has_text(|text| text.starts_with("This copy keeps the name “Aboleth”."))
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text.starts_with("Another entry has the name “Aboleth”."))
     };
     assert!(
         !keeps_name(&mut shell),
@@ -1029,6 +1098,47 @@ fn library_keys() {
         place,
         "Back into another scope keeps the list where the DM left it"
     );
+    // In one scope too: a turn of the wheel with the entry in view, another entry opened and
+    // another turn, then Back: the list is where the DM left it with the entry.
+    let wheel = |shell: &mut Shell, by: f32| {
+        let at = shell
+            .read(|root| root.app.library.selected())
+            .expect("an open entry");
+        let row = shell
+            .bounds(&format!("id:library-row-{at}"))
+            .expect("the open entry's row");
+        shell.scroll(
+            row.center(),
+            gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(by))),
+            gpui::Modifiers::default(),
+        );
+        shell.settle();
+    };
+    wheel(&mut shell, -12.0);
+    let kept = top(&mut shell);
+    assert_ne!(kept, place, "the wheel moved the list");
+    shell.update(|root, _, cx| {
+        let row = root.pages.library.list_selected.expect("the open row") - 1;
+        let row = root
+            .app
+            .library
+            .entry_row(row, None)
+            .expect("the row above");
+        root.app.library.press_entry(row.note);
+        cx.notify();
+    });
+    shell.settle();
+    assert_ne!(open(&mut shell), left, "another entry opens");
+    wheel(&mut shell, -12.0);
+    assert_ne!(top(&mut shell), kept, "the wheel moved the list again");
+    shell.press("alt-left");
+    shell.settle();
+    assert_eq!(open(&mut shell), left, "Back opens the entry left");
+    assert_eq!(
+        top(&mut shell),
+        kept,
+        "Back in one scope keeps the list where the DM left it"
+    );
     // A draft on an open entry: Back from another page to it only shows it, and keeps the draft.
     scope(&mut shell, "Ashen Marches");
     shell.update_and_notify(|root| {
@@ -1044,7 +1154,46 @@ fn library_keys() {
     shell.press("alt-left");
     assert_eq!(shell.read_app(|app| app.page), crate::Page::Library);
     assert_eq!(open(&mut shell), Some(third));
-    assert!(shell.read_app(|app| app.library.dirty()), "the draft stays");
+    assert!(
+        shell.read(|root| root.app.library.dirty()),
+        "the draft stays"
+    );
+    // The draft's row has the unsaved mark, and the reader's title line the same; no other row.
+    let (row, other) = shell.read(|root| {
+        let library = &root.app.library;
+        let at = library.unsaved_entry().expect("the entry with the draft");
+        let other = (0..root.pages.library.list_rows)
+            .filter_map(|row| library.entry_row(row, None))
+            .find(|entry| entry.id != at)
+            .expect("another row");
+        (
+            format!("id:library-row-{at}"),
+            format!("id:library-row-{}", other.id),
+        )
+    });
+    let row = shell.bounds(&row).expect("the draft's row");
+    let other = shell.bounds(&other).expect("another row");
+    let marks = crate::gui::kit::probe::find_all("Unsaved");
+    assert!(
+        marks.iter().any(|mark| row.contains(&mark.center())),
+        "the draft's row has the mark: {marks:?}"
+    );
+    assert!(
+        !marks.iter().any(|mark| other.contains(&mark.center())),
+        "another row has none"
+    );
+    let title = shell
+        .bounds("id:library-reader-unsaved")
+        .expect("the reader's title has the mark");
+    assert!(
+        marks.iter().any(|mark| title.contains(&mark.center())),
+        "the title's mark is one of the marks: {marks:?}"
+    );
+    assert_eq!(
+        marks.len(),
+        2,
+        "the row and the reader's title line, no more: {marks:?}"
+    );
     shell.press("alt-right");
     assert_eq!(
         shell.read_app(|app| app.page),
@@ -1600,9 +1749,25 @@ fn package_about() {
     )
     .unwrap();
     let edited = format!("{renamed}\nA package for the watch at Emberfall.\n");
-    shell.update_app(move |app| app.library.edit_draft(&edited));
+    shell.update(move |root, _, _| root.app.library.edit_draft(&edited));
+    shell.settle();
+    // The About row and the reader's title have the unsaved mark, each by its place.
+    let about = shell.bounds("id:library-about").expect("the About row");
+    let marks = crate::gui::kit::probe::find_all("Unsaved");
+    assert!(
+        marks.iter().any(|mark| about.contains(&mark.center())),
+        "the About row has the mark: {marks:?}"
+    );
+    assert!(
+        shell.bounds("id:library-reader-unsaved").is_some(),
+        "the reader's title has the mark"
+    );
     shell.click("id:library-save");
     loaded(&mut shell);
+    assert!(
+        crate::gui::kit::probe::find_all("Unsaved").is_empty(),
+        "Save clears both marks"
+    );
     shell.click("Read");
     let path = folder.join("Module.md");
     let manifest = std::fs::read_to_string(&path).unwrap();
@@ -3049,6 +3214,21 @@ fn library_navigation() {
         Some("Ash Exposure"),
         "an id two files claim opens neither"
     );
+    // Its card says what the press does: the link matches more than one file.
+    crate::gui::pages::reader::tests::rest_pointer(&mut shell, link.center());
+    shell.wait(crate::gui::kit::link_card::WAIT + std::time::Duration::from_millis(50));
+    assert!(
+        matches!(
+            crate::gui::pages::reader::tests::card_state(&mut shell),
+            crate::gui::kit::link_card::State::Shown { card, .. }
+                if *card == crate::lookup::card::Card::Many
+        ),
+        "the card of a link to two files says it matches more than one"
+    );
+    crate::gui::pages::reader::tests::rest_pointer(
+        &mut shell,
+        gpui::point(gpui::px(1.0), gpui::px(1.0)),
+    );
     // The heading link opens nothing either, so the rule does not jump to its own `Recovery`.
     let (offset, room) = shell.read(|root| {
         let scroll = &root.pages.library.reader_scroll;
@@ -3221,7 +3401,9 @@ fn share_to_package() {
         orders.path
     );
     assert_eq!(
-        splat::content::required_references(orders).unwrap(),
+        splat::content::required_references(orders)
+            .or_stop()
+            .unwrap(),
         vec![splat::content::Reference::Id(captain.id)]
     );
     assert_ne!(captain.id, varra_id);
@@ -3439,7 +3621,7 @@ fn package_folder_copied() {
         let (entries, _) = splat::content::read_directory(folder).unwrap();
         let mut ids: Vec<_> = entries
             .into_iter()
-            .map(|entry| (entry.path, entry.id))
+            .map(|entry| (entry.path.clone(), entry.id))
             .collect();
         ids.sort();
         ids

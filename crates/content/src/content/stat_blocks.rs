@@ -639,7 +639,9 @@ pub fn challenge_xp(raw: &str) -> Option<u64> {
     printed_xp(raw).or_else(|| challenge_defaults(raw).map(|(xp, _)| xp))
 }
 
-fn complete_challenge(raw: &str) -> String {
+/// `raw` with its XP and proficiency bonus added where it gives a challenge rating without them
+/// (`2` → `2 (XP 450; PB +2)`): the form a saved note keeps.
+pub fn complete_challenge(raw: &str) -> String {
     let Some((xp, pb)) = challenge_defaults(raw) else {
         return raw.into();
     };
@@ -658,6 +660,49 @@ fn complete_challenge(raw: &str) -> String {
     } else {
         format!("{raw} ({})", missing.join("; "))
     }
+}
+
+/// A creature's challenge text `old` with its rating changed to `cr`, keeping the words a CR field
+/// does not show: the text after the rating stays, without the XP and proficiency bonus of the
+/// old rating, and the new rating's are added (`complete_challenge`): `None (see the lair)` with
+/// `2` is `2 (see the lair; XP 450; PB +2)`. `None` for an empty `cr`: the DM cleared it.
+pub fn with_challenge(old: &str, cr: &str) -> Option<String> {
+    let cr = cr.trim();
+    if cr.is_empty() {
+        return None;
+    }
+    let rest = old
+        .trim()
+        .split_once(char::is_whitespace)
+        .map_or("", |(_, rest)| rest.trim());
+    // The old rating's own XP and proficiency bonus, the items of its first parenthesis.
+    let rest = match rest
+        .strip_prefix('(')
+        .and_then(|inner| inner.split_once(')'))
+    {
+        Some((inner, after)) => {
+            let kept: Vec<&str> = inner
+                .split(';')
+                .map(str::trim)
+                .filter(|item| {
+                    let upper = item.to_uppercase();
+                    !item.is_empty() && !upper.starts_with("XP ") && !upper.starts_with("PB ")
+                })
+                .collect();
+            let after = after.trim();
+            match (kept.is_empty(), after.is_empty()) {
+                (true, _) => after.to_owned(),
+                (false, true) => format!("({})", kept.join("; ")),
+                (false, false) => format!("({}) {after}", kept.join("; ")),
+            }
+        }
+        None => rest.to_owned(),
+    };
+    Some(complete_challenge(&if rest.is_empty() {
+        cr.to_owned()
+    } else {
+        format!("{cr} {rest}")
+    }))
 }
 
 pub(crate) fn complete_challenge_fields(fields: &mut Mapping) {
@@ -1880,7 +1925,7 @@ fn without_printed_record(body: &str) -> String {
 
 /// Compare the words and model, independent of the on-disk layout.
 pub fn comparison_body(entry: &Entry) -> String {
-    let mut body = entry.body.clone();
+    let mut body = entry.body.to_string();
     for root in roots(&entry.kind) {
         body = body.replace(&format!("path={root}_extras "), &format!("path={root} "));
     }

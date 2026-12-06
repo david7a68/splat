@@ -116,7 +116,7 @@ impl Uses {
 
 pub struct Snapshot {
     document: CampaignDocument,
-    catalogue: Catalogue,
+    catalogue: Arc<Catalogue>,
     /// The closure of these selections. It is too slow to calculate on every frame. Only
     /// `Snapshot::close` sets it, and the needed entries' index with it.
     closure: (Vec<PackageSelection>, Closure),
@@ -143,7 +143,7 @@ pub struct Snapshot {
 impl Snapshot {
     /// The one way to make a snapshot: the closure of the document's selections, the
     /// subtitles, and each package's name index, worked out from `catalogue` once.
-    fn new(document: CampaignDocument, catalogue: Catalogue) -> Self {
+    fn new(document: CampaignDocument, catalogue: Arc<Catalogue>) -> Self {
         let entry_words = catalogue
             .modules
             .iter()
@@ -218,9 +218,10 @@ impl Counted {
             .inspect(|_| read += 1)
             .filter(|entry| entry.private && entry.entry.kind == "encounter")
             .filter(|entry| {
-                splat::content::required_references(&entry.entry).is_ok_and(|references| {
-                    references.iter().any(|r| catalogue.resolve(r).is_err())
-                })
+                // Unknown requirements stop the closure, which names the note (`Closure::errors`).
+                matches!(splat::content::required_references(&entry.entry),
+                    splat::content::Requirements::Known(references)
+                        if references.iter().any(|r| catalogue.resolve(r).is_err()))
             })
             .map(|entry| (entry.entry.id, entry.entry.name.clone()))
             .collect();
@@ -1075,6 +1076,10 @@ pub fn users_words(users: &PackageUsers, now: bool) -> Option<design::outcome::S
             names
         )),
     };
+    let known = match (known, unknown_words(users, now)) {
+        (Some(known), Some(unknown)) => Some(known.then(unknown)),
+        (known, unknown) => known.or(unknown),
+    };
     if !users.partial {
         return known;
     }
@@ -1090,6 +1095,37 @@ pub fn users_words(users: &PackageUsers, now: bool) -> Option<design::outcome::S
         (true, _) => crate::sentence!("Other notes may use them too."),
     };
     Some(known.map_or(unknown.clone(), |known| known.then(unknown)))
+}
+
+/// The files whose requirements Splat cannot read, in words: `Splat cannot read what Old Wolf.md
+/// needs, so it may use them.` None when there are none.
+fn unknown_words(users: &PackageUsers, now: bool) -> Option<design::outcome::Sentence> {
+    let names = design::and_list(
+        &users
+            .unknown
+            .iter()
+            .map(|path| path.rsplit('/').next().unwrap_or(path))
+            .collect::<Vec<_>>(),
+    );
+    Some(match (users.unknown.len(), now) {
+        (0, _) => return None,
+        (1, false) => crate::sentence!(
+            "Splat cannot read what {} needs, so it may use them.",
+            names
+        ),
+        (_, false) => crate::sentence!(
+            "Splat cannot read what {} need, so they may use them.",
+            names
+        ),
+        (1, true) => crate::sentence!(
+            "Splat cannot read what {} needs, so it may now use entries Splat cannot find.",
+            names
+        ),
+        (_, true) => crate::sentence!(
+            "Splat cannot read what {} need, so they may now use entries Splat cannot find.",
+            names
+        ),
+    })
 }
 
 /// A package removal's result words, and the warning's words when the removal leaves campaign

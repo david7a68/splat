@@ -106,10 +106,8 @@ pub(crate) fn render_strip(
         line = line.child(kit::status(&super::status(&party::SyncStopped::rail())));
     }
     if strip.not_saved {
-        line = line.child(kit::status(&kit::Status::new(
-            icons::ERROR,
-            "Not saved",
-            c.document.invalid,
+        line = line.child(kit::status(&kit::Status::of(
+            &crate::design::save_row::SaveWord::NotSaved.status(),
         )));
     }
     line = line.child(

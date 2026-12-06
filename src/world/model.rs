@@ -719,6 +719,7 @@ impl Reader {
     pub fn press_change(&mut self, key: &'static str, item: &Item) {
         if key == "status" {
             status(&item.entry).clone_into(&mut self.status);
+            status(&item.entry).clone_into(&mut self.status_start);
             self.status_editing = true;
             self.status_select = true;
         } else {
@@ -1276,6 +1277,34 @@ pub fn duplicate_words() -> String {
         .cause()
         .as_str()
         .to_owned()
+}
+
+/// What a value row's button does, by where the row is: the one rule for a value's act, so the
+/// DM can tell from its word what a press will do. In a reader (World's or Lookup's), `Change`
+/// writes the note at once, with a Log line and Undo: an act on the note. In the Edit form,
+/// `Choose` sets the form's value only: the form is a draft, and `Save changes` writes every
+/// value together, with one Undo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ValueAct {
+    /// A reader's row: the note changes now.
+    Now,
+    /// The Edit form's row: the draft changes.
+    Draft,
+}
+
+impl ValueAct {
+    /// The button's word.
+    pub fn word(self) -> &'static str {
+        match self {
+            ValueAct::Now => "Change",
+            ValueAct::Draft => "Choose",
+        }
+    }
+
+    /// The button's name for the value `label`: `Change Place`, `Choose Place`.
+    pub fn name(self, label: &str) -> String {
+        format!("{} {label}", self.word())
+    }
 }
 
 /// What a missing value adds after its name.

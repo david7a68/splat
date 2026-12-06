@@ -13,6 +13,9 @@ pub enum Filtered {
     Creature,
     Spell,
     Item,
+    /// The World list's notes. Their facts come from the World note reader (`world::facets`),
+    /// not from [`Facets::of`], so World is not in [`Filtered::ALL`].
+    World,
 }
 
 impl Filtered {
@@ -31,6 +34,7 @@ impl Filtered {
             Filtered::Creature => "creature",
             Filtered::Spell => "spell",
             Filtered::Item => "item",
+            Filtered::World => "world",
         }
     }
 
@@ -40,6 +44,7 @@ impl Filtered {
             Filtered::Creature => "creatures",
             Filtered::Spell => "spells",
             Filtered::Item => "items",
+            Filtered::World => "notes",
         }
     }
 }
@@ -57,7 +62,7 @@ macro_rules! facets {
         }
 
         impl Facet {
-            pub const ALL: [Facet; 14] = [$( $(Self::$facet),+ ),+];
+            pub const ALL: [Facet; 17] = [$( $(Self::$facet),+ ),+];
 
             pub fn filtered(self) -> Filtered {
                 match self { $( $(Self::$facet)|+ => Filtered::$kind ),+ }
@@ -99,6 +104,11 @@ facets! {
     }
     Item {
         Rarity => ("Rarity", &["rarity"], Some(("splat_item", "rarity"))),
+    }
+    World {
+        WorldType => ("Type", &[], None),
+        WorldStatus => ("Status", &[], None),
+        WorldTag => ("Tag", &[], None),
     }
 }
 
@@ -182,6 +192,16 @@ pub struct Facets {
 }
 
 impl Facets {
+    /// Facts the caller read itself, such as a World note's type, status and tags. An empty
+    /// value and a second copy of one are left out.
+    pub fn from_values(values: impl IntoIterator<Item = (Facet, String)>) -> Facets {
+        let mut facets = Facets::default();
+        for (facet, value) in values {
+            facets.add(facet, value);
+        }
+        facets
+    }
+
     /// The facts of a creature, spell or item entry, or none for any other kind of entry.
     pub fn of(entry: &Entry) -> Option<Facets> {
         match Filtered::of_kind(&entry.kind)? {
@@ -612,6 +632,28 @@ impl Filter {
             .all(|(facet, values)| values.iter().any(|v| facets.has(*facet, v)))
             && in_range(facets.challenge, self.challenge)
     }
+
+    /// The filter grown to let in an entry with `facets`: each fact the entry fails takes the
+    /// entry's own values too, or goes when the entry has none; a challenge range it is out of
+    /// goes. An entry the filter keeps leaves it as it is.
+    pub fn widened_to(&self, facets: &Facets) -> Filter {
+        let mut wider = self.clone();
+        for (facet, values) in &mut wider.chosen {
+            if !values.iter().any(|value| facets.has(*facet, value)) {
+                let own: Vec<String> = facets.values(*facet).map(str::to_owned).collect();
+                if own.is_empty() {
+                    values.clear();
+                } else {
+                    values.extend(own);
+                }
+            }
+        }
+        wider.chosen.retain(|_, values| !values.is_empty());
+        if !in_range(facets.challenge, wider.challenge) {
+            wider.challenge = (None, None);
+        }
+        wider
+    }
 }
 
 fn in_range(value: Option<f64>, (low, high): (Option<f64>, Option<f64>)) -> bool {
@@ -779,11 +821,36 @@ pub struct FactIndex {
     challenges: Vec<f64>,
 }
 
-/// A value, in lower case too, and the creatures that have it, each once.
+/// A value, in lower case too, and the creatures that have it, each once. A fact's list is in
+/// the order of `key` (the value in ASCII lower case, the one rule [`Facets::has`] matches by),
+/// then `value`, so a chosen value's spellings are found by a binary search.
 struct Posted {
+    key: String,
     value: String,
     lower: String,
     creatures: Vec<u32>,
+}
+
+impl Posted {
+    fn new(value: &str, creatures: Vec<u32>) -> Self {
+        Posted {
+            key: value.to_ascii_lowercase(),
+            value: value.to_owned(),
+            lower: value.to_lowercase(),
+            creatures,
+        }
+    }
+
+    /// Where `value` goes in a list in this order.
+    fn order(&self, key: &str, value: &str) -> std::cmp::Ordering {
+        (self.key.as_str(), self.value.as_str()).cmp(&(key, value))
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    /// Fact values a filter's look-up visited, for a check that it costs no walk of the values.
+    pub static FACT_VALUES_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 pub use crate::matching::Postings;
@@ -791,17 +858,11 @@ pub use crate::matching::Postings;
 /// `creature` in the creatures of `value` in `list` (sorted by value), with a new value in its
 /// sorted place.
 fn post(list: &mut Vec<Posted>, value: &str, creature: u32) {
-    let creatures = match list.binary_search_by(|posted| posted.value.as_str().cmp(value)) {
+    let key = value.to_ascii_lowercase();
+    let creatures = match list.binary_search_by(|posted| posted.order(&key, value)) {
         Ok(at) => &mut list[at].creatures,
         Err(at) => {
-            list.insert(
-                at,
-                Posted {
-                    value: value.to_owned(),
-                    lower: value.to_lowercase(),
-                    creatures: Vec::new(),
-                },
-            );
+            list.insert(at, Posted::new(value, Vec::new()));
             &mut list[at].creatures
         }
     };
@@ -812,7 +873,8 @@ fn post(list: &mut Vec<Posted>, value: &str, creature: u32) {
 
 /// `creature` out of the creatures of `value` in `list`.
 fn unpost(list: &mut [Posted], value: &str, creature: u32) {
-    if let Ok(at) = list.binary_search_by(|posted| posted.value.as_str().cmp(value))
+    let key = value.to_ascii_lowercase();
+    if let Ok(at) = list.binary_search_by(|posted| posted.order(&key, value))
         && let Ok(place) = list[at].creatures.binary_search(&creature)
     {
         list[at].creatures.remove(place);
@@ -847,26 +909,29 @@ impl FactIndex {
                 challenges.push((challenge_key(value), creature));
             }
         }
-        let posted = |value: &str, creatures: Vec<u32>| Posted {
-            value: value.to_owned(),
-            lower: value.to_lowercase(),
-            creatures,
-        };
         let mut by_fact: BTreeMap<Facet, Vec<Posted>> = BTreeMap::new();
         for ((facet, value), creatures) in values {
             by_fact
                 .entry(facet)
                 .or_default()
-                .push(posted(value, creatures));
+                .push(Posted::new(value, creatures));
         }
+        let in_order = |list: &mut Vec<Posted>| {
+            list.sort_by(|a, b| a.order(&b.key, &b.value));
+        };
+        by_fact.values_mut().for_each(in_order);
         challenges.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         let (challenges, by_challenge) = challenges.into_iter().unzip();
         Self {
             values: by_fact,
-            tags: tags
-                .into_iter()
-                .map(|(tag, creatures)| posted(tag, creatures))
-                .collect(),
+            tags: {
+                let mut tags: Vec<Posted> = tags
+                    .into_iter()
+                    .map(|(tag, creatures)| Posted::new(tag, creatures))
+                    .collect();
+                in_order(&mut tags);
+                tags
+            },
             by_challenge,
             challenges,
         }
@@ -959,11 +1024,26 @@ impl FactIndex {
             .chosen
             .iter()
             .map(|(facet, chosen)| {
-                Postings::new(self.of_fact(*facet, |posted| {
-                    chosen
-                        .iter()
-                        .any(|value| posted.value.eq_ignore_ascii_case(value))
-                }))
+                let list = self.values.get(facet).map_or(&[][..], Vec::as_slice);
+                let mut lists: Vec<&[u32]> = Vec::new();
+                // Each chosen value's spellings, found by its key (`Facets::has`'s rule).
+                for value in chosen
+                    .iter()
+                    .map(String::as_str)
+                    .chain((*facet == Facet::Habitat).then_some(ANY_HABITAT))
+                {
+                    let key = value.to_ascii_lowercase();
+                    let from = list.partition_point(|posted| posted.key < key);
+                    let to = from + list[from..].partition_point(|posted| posted.key == key);
+                    #[cfg(any(test, feature = "test-support"))]
+                    FACT_VALUES_READ.with(|read| read.set(read.get() + (to - from)));
+                    lists.extend(
+                        list[from..to]
+                            .iter()
+                            .map(|posted| posted.creatures.as_slice()),
+                    );
+                }
+                Postings::new(lists)
             })
             .chain(self.in_challenge(filter.challenge))
             .min_by_key(Postings::bound)

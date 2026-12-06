@@ -148,6 +148,70 @@ fn search_open_and_back() {
         app.lookup.showing(),
         crate::lookup::panel_view::Showing::Nothing
     )));
+    // With no words, Lookup lists the entries this window opened last, newest first, each
+    // place once: the one Clear took off the screen leads. A press opens one again.
+    let recent = shell.read(|root| root.app.lookup.recent());
+    let titles: Vec<&str> = recent.iter().map(|row| row.title.as_str()).collect();
+    assert_eq!(
+        titles.first().copied(),
+        goblin.as_deref(),
+        "the entry Clear took away leads the recent entries: {titles:?}"
+    );
+    assert!(
+        (2..=5).contains(&recent.len())
+            && recent
+                .iter()
+                .enumerate()
+                .all(|(at, row)| recent[..at].iter().all(|other| other.recent != row.recent)),
+        "a few recent entries, each place once: {titles:?}"
+    );
+    // Two entries of one title (Fire Bolt, opened from two packages) both stay, and each drawn
+    // row says what tells it apart.
+    let shared: Vec<String> = recent
+        .iter()
+        .filter(|row| titles.iter().filter(|title| **title == row.title).count() > 1)
+        .map(|row| format!("{} · {}", row.title, row.detail))
+        .collect();
+    assert!(
+        shared.len() >= 2
+            && shared
+                .iter()
+                .enumerate()
+                .all(|(at, name)| !shared[..at].contains(name) && shell.bounds(name).is_some()),
+        "rows of one title each show what tells them apart: {shared:?} of {titles:?}"
+    );
+    assert!(shell.bounds("id:lookup-recent-1").is_some());
+    shell.capture("run-lookup__01-recent-entries__1200x800");
+    shell.click("id:lookup-recent-1");
+    assert_eq!(
+        shell.read(entry_name),
+        Some(recent[1].title.clone()),
+        "a recent entry opens"
+    );
+    // The entry Back would open, picked from an empty reader, is that step: Back then goes on
+    // to the one before it, and Forward returns.
+    shell.click(crate::lookup::SEARCH_NAME);
+    shell.type_text("goblin");
+    shell.click("Clear");
+    let recent = shell.read(|root| root.app.lookup.recent());
+    shell.click("id:lookup-recent-0");
+    assert_eq!(shell.read(entry_name), Some(recent[0].title.clone()));
+    shell.update(|root, _, _| root.app.lookup.go(crate::history::Step::Back));
+    assert_eq!(
+        shell.read(entry_name),
+        Some(recent[1].title.clone()),
+        "Back after a recent entry goes to the one before it"
+    );
+    shell.update(|root, _, _| root.app.lookup.go(crate::history::Step::Forward));
+    assert_eq!(
+        shell.read(entry_name),
+        Some(recent[0].title.clone()),
+        "Forward returns to the recent entry"
+    );
+    // Back to an empty reader for Generate NPC.
+    shell.click(crate::lookup::SEARCH_NAME);
+    shell.type_text("goblin");
+    shell.click("Clear");
     shell.click("Generate NPC");
     let npc = shell.read_app(|app| app.lookup.generated_name().map(str::to_owned));
     assert!(npc.is_some(), "Generate NPC holds an NPC");
@@ -594,10 +658,16 @@ fn npc_in_lookup() {
     // read; then Save changes, which writes both, and its Undo, which takes back the place and
     // keeps the typed words (they are the text's own).
     shell.click("Edit Rook Ambry");
-    shell.expect_bounds("Save changes", "the edit form shows");
-    shell.type_in("Change Place", "North");
-    shell.click_through(&["North Gate", "Text"]);
-    shell.press("ctrl-end enter");
+    assert!(
+        shell.bounds("Save changes").is_some(),
+        "the edit form shows"
+    );
+    shell.click("Choose Place");
+    shell.type_text("North");
+    shell.click("North Gate");
+    shell.click("Text");
+    shell.press("ctrl-end");
+    shell.press("enter");
     shell.type_text("Never names the captain. Owes Nell a favour.");
     shell.expect_no_target(
         "id:lookup-world-pick-cancel",

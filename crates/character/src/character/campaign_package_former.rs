@@ -32,7 +32,7 @@ pub(super) fn convert(saving: &Saving, campaign: &Path, text: &str) -> Result<()
     let entry = Entry::parse(MANIFEST, text)?;
     // What was read is enough: an unreadable file counts as not being the note, so one wrong
     // file does not stop every sheet save of the campaign.
-    let notes = Notes::read(campaign)?;
+    let notes = Notes::read(campaign, KeyScope::Campaign)?;
     let before: BTreeMap<String, Before> = match entry.fields.get(ROUTES) {
         Some(value) => serde_yaml_ng::from_value(value.clone())
             .map_err(|e| format!("Invalid campaign package routes: {e}"))?,

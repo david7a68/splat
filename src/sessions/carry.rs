@@ -258,7 +258,7 @@ fn to_come(
             },
         };
         let names: Vec<String> = entry.links.iter().map(|link| link.name.clone()).collect();
-        let keep = if super::plan::is_fight_line(&entry.line, fights, groups) {
+        let keep = if super::plan::is_fight_line(&entry, fights, groups) {
             let mut waiting = false;
             for name in &names {
                 if let Some(fight) = fights
@@ -2283,9 +2283,20 @@ mod tests {
                 .find(|heading| found.section(body_of(&text), heading).is_some())
                 .unwrap_or_else(|| panic!("{name} has no heading that Carry over reads"));
             let mark = format!("## {heading}\n");
+            // The Standard session's secrets stay where the DM wrote them.
+            let secrets = "## Secrets and clues\n";
+            assert_eq!(
+                text.contains(secrets),
+                name == "Standard session",
+                "{name}: the Secrets and clues section"
+            );
             fs::write(
                 &from.path,
-                text.replace(&mark, &format!("{mark}\n- [ ] Who burned the ropes?\n")),
+                text.replace(&mark, &format!("{mark}\n- [ ] Who burned the ropes?\n"))
+                    .replace(
+                        secrets,
+                        &format!("{secrets}\n- The ferryman is the thief\n"),
+                    ),
             )
             .unwrap();
             let source = with_plan(&[], |plan| {
@@ -2297,6 +2308,10 @@ mod tests {
             assert!(
                 written.contains(&format!("{mark}\n- [ ] Who burned the ropes?\n")),
                 "{name}: {written}"
+            );
+            assert!(
+                !written.contains("The ferryman is the thief"),
+                "{name}: a secret does not carry: {written}"
             );
         }
     }

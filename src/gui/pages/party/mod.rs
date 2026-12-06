@@ -306,14 +306,16 @@ fn body(
     if narrow {
         // No room for a pane beside the list: the list alone, and a row opens its form or its
         // sheet in the list's place.
-        let list = list::list(root, room, cx);
-        return kit::v_flex()
+        let list = list::list(root, room, window, cx);
+        return div()
+            .flex()
+            .flex_col()
             .size_full()
             .children(tonight)
             .child(div().flex_1().min_h_0().child(list))
             .into_any_element();
     }
-    let list = list::list(root, list_width, cx);
+    let list = list::list(root, list_width, window, cx);
     let sheet = match by_hand::pane(root, cx) {
         Some(pane) => pane,
         None => sheet::view(root, connected, sheet_room, window, cx),

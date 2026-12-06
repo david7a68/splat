@@ -123,7 +123,27 @@ pub(super) fn render(
         )
         .child(kit::field("Date", Some("As YYYY-MM-DD.".into()), None, date).pb(S))
         .children(template.map(|template| kit::field("Template", None, None, template).pb(S)))
-        .child(kit::h_flex().gap(S).child(create).child(cancel))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(S)
+                .child(create)
+                .child(cancel)
+                // A session that exists can go, with Undo; `L` before it, after the safe choices.
+                .children(form.editing.then(|| {
+                    div().ml(L - S).child(
+                        kit::Button::quiet("session-delete", "Delete session")
+                            .icon(crate::gui::icons::REMOVE)
+                            .on_click(cx.listener(|root, _, _, cx| {
+                                let book = &root.app.timeline;
+                                root.app.sessions.press_delete_session(book);
+                                cx.notify();
+                            })),
+                    )
+                })),
+        )
         .children(kept.map(|kept| kept.pt(theme::XS)))
         .children(error.map(|error| div().pt(S).child(error)));
     kit::scroll_column(
@@ -137,4 +157,61 @@ pub(super) fn render(
             .child(fields),
     )
     .into_any_element()
+}
+
+/// `Delete this session?`, while it waits for the DM's choice: what goes (the note) and what
+/// stays (its events, fights and recordings, which keep the session's id).
+pub(super) fn delete_dialog(
+    root: &mut SplatRoot,
+    cx: &mut Context<SplatRoot>,
+) -> Option<AnyElement> {
+    let ask = root.app.sessions.delete_ask()?;
+    // The words and the button come from the ask's own Trash, the one the delete uses.
+    let (words, confirm) = if ask.to_trash() {
+        (
+            format!(
+                "This moves the note of {} to the Trash. {} You can undo this.",
+                ask.label,
+                ask.stays()
+            ),
+            "Delete session",
+        )
+    } else {
+        (
+            format!(
+                "This disk has no Trash, so this deletes the note of {} for good. You cannot undo this. {}",
+                ask.label,
+                ask.stays()
+            ),
+            "Delete for good",
+        )
+    };
+    let entity = cx.entity().downgrade();
+    Some(
+        kit::Dialog::new("delete-session", "Delete this session?")
+            .child(kit::body_text(words.trim_end().to_owned()))
+            .destructive(
+                kit::Button::destructive("delete-session-confirm", confirm).on_click(cx.listener(
+                    |root, _, _, cx| {
+                        root.app.sessions.confirm_delete_session(&root.app.timeline);
+                        cx.notify();
+                    },
+                )),
+            )
+            .action(
+                kit::Button::secondary("delete-session-keep", "Keep the session").on_click(
+                    cx.listener(|root, _, _, cx| {
+                        root.app.sessions.keep_session();
+                        cx.notify();
+                    }),
+                ),
+            )
+            .on_escape(move |_, cx| {
+                let _ = entity.update(cx, |root, cx| {
+                    root.app.sessions.keep_session();
+                    cx.notify();
+                });
+            })
+            .into_any_element(),
+    )
 }

@@ -375,9 +375,12 @@ impl RowControls {
     /// The row's one link (an item's name that opens it), when the row declared one: a Tab stop
     /// of its own inside the row's ring, whose press is its own from mouse down (`own_press`):
     /// it runs `act` and only `act`, and never the row's.
+    /// The row's link: `to` where it goes when it names an object (its card, `kit::link_card`),
+    /// `None` for an act's link.
     pub fn link(
         &self,
         words: impl Into<SharedString>,
+        to: Option<crate::lookup::card::Destination>,
         act: RowAct,
         cx: &mut Context<SplatRoot>,
     ) -> Option<AnyElement> {
@@ -386,9 +389,10 @@ impl RowControls {
             self.linked.set(true);
             own_press(
                 // A row has one height: a long name is cut with `…`, never wrapped.
-                kit::Link::new(
+                kit::Link::object(
                     ElementId::Name(format!("screen-row-link-{}", self.name).into()),
                     words,
+                    to,
                 )
                 .cut()
                 .keyboard(self.link.clone(), None, None),
@@ -943,6 +947,7 @@ pub(super) fn render(
     let tile_box = tile_box
         .size_full()
         .track_focus(&focus)
+        .child(kit::pane_step::takes_keyboard(tile_scope.name(), &focus))
         .aria_label(format!("{title}, tile {number}"))
         .role(gpui::Role::Group)
         // In Arrange the frame lies `XS` outside the tile (`arrange::tile_layer`), so its title

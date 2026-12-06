@@ -24,12 +24,14 @@ pub(crate) mod harness;
     reason = "the foundation of the kit: parts that no page calls yet"
 )]
 pub mod icons;
+pub(crate) mod keys;
 #[allow(
     dead_code,
     unused_imports,
     reason = "the foundation of the kit: parts that no page calls yet"
 )]
 pub mod kit;
+mod links;
 pub mod pages;
 mod places;
 mod rail;
@@ -47,8 +49,8 @@ use crate::state_context::StateContext;
 use crate::{CampaignTab, Page, SettingsTab, Splat};
 use gpui::{
     AnyElement, App, AppContext, Bounds, Context, FocusHandle, InteractiveElement, IntoElement,
-    KeyBinding, ParentElement, Render, Styled, Task, TitlebarOptions, Window, WindowBounds,
-    WindowOptions, actions, div, prelude::*, px, size,
+    ParentElement, Render, Styled, Task, TitlebarOptions, Window, WindowBounds, WindowOptions,
+    actions, div, prelude::*, px, size,
 };
 use std::time::Duration;
 use theme::{M, S, colors};
@@ -155,14 +157,8 @@ pub(crate) fn window_title(campaign: Option<&str>, page: Page) -> String {
 pub fn init(cx: &mut App) {
     gpui_component::init(cx);
     theme::install(cx);
-    cx.bind_keys([
-        KeyBinding::new("ctrl-k", ToggleLookup, None),
-        KeyBinding::new("ctrl-j", ToggleNotes, None),
-        KeyBinding::new("ctrl-t", ToggleTrackers, None),
-        KeyBinding::new("ctrl-\\", ToggleSessionList, None),
-        KeyBinding::new("escape", Dismiss, Some("SplatRoot")),
-        KeyBinding::new("ctrl-s", Save, Some("SplatRoot")),
-    ]);
+    // The app's keys and the page tables GPUI binds, from their rows only (`keys`).
+    keys::bind(cx);
     cx.bind_keys(kit::markdown_source::bindings());
     cx.bind_keys(kit::find::bindings());
 }
@@ -198,6 +194,9 @@ pub struct SplatRoot {
     /// around its content (the design lint's `page-focus` rule), so the Notes panel's typed
     /// words and the DM screen's keys ask only this handle whether a control has the keyboard.
     pub focus: FocusHandle,
+    /// This window's link card (`kit::link_card`): its state, its wait, what the last frame
+    /// drew of it. It goes with the window.
+    pub(crate) cards: kit::link_card::Owner,
     /// What `remember` last wrote, so an unchanged frame writes nothing.
     remembered: Option<crate::ui_state::UiState>,
     /// This window's Back and Forward (`places`), for the session of the app only.
@@ -206,6 +205,9 @@ pub struct SplatRoot {
     windows: std::collections::BTreeMap<String, crate::ui_state::WindowPlace>,
     /// The title this window shows (`window_title`), set only when it changes.
     title: String,
+    /// The `Report a problem` button this window last pressed (`keys::report_section`): its
+    /// result shows beside that button until Keys opens again or the page changes.
+    pub(crate) reported: Option<&'static str>,
     _poll: Option<Task<()>>,
     /// The keyboard comes back to the root when the focused element leaves the window
     /// (`SplatRoot::new`), and the root's Escape runs before any page's own Escape binding.
@@ -229,10 +231,12 @@ impl SplatRoot {
             ctx: StateContext::new(),
             pages: pages::States::default(),
             focus,
+            cards: Default::default(),
             remembered: None,
             places: Default::default(),
             windows: saved.windows.clone(),
             title: String::new(),
+            reported: None,
             _poll: None,
             _keys: Vec::new(),
             #[cfg(test)]
@@ -245,7 +249,6 @@ impl SplatRoot {
         // Before the pages' own interceptors, so the root sees a key before they act on it.
         root._keys = root.watch_keys(window, cx);
         pages::init(&mut root, window, cx);
-        places::init(cx);
         root.watch_close(window, cx);
         root._poll = Some(root.start_poll(window, cx));
         root
@@ -275,19 +278,27 @@ impl SplatRoot {
             if keystroke.key != "escape"
                 || keystroke.modifiers.modified()
                 || window.window_handle() != this_window
-                // An open find bar's Escape closes it (`kit::find`).
-                || kit::find::bar_has_keyboard(window)
             {
                 return;
             }
-            // Every interceptor runs, even after one stopped the key: the note's `/` menu takes
-            // its Escape itself (it runs after this one), so the root leaves it alone then. A DM
-            // screen tile that holds the keyboard takes it next (its open search closes).
+            // Escape's order. First: a link's card the last frame drew (`kit::link_card`),
+            // over the find bar, the note's `/` menu and everything after.
+            if let Some(cards) = root.upgrade().map(|root| root.read(cx).cards.clone())
+                && kit::link_card::escape(&cards, window, cx)
+            {
+                cx.stop_propagation();
+                return;
+            }
+            // An open find bar's Escape closes it (`kit::find`); an open link picker's too
+            // (`kit::NoteEditor`, which takes it itself).
+            if kit::find::bar_has_keyboard(window)
+                || kit::note_editor::link_picker_has_keyboard(window)
+            {
+                return;
+            }
+            // A DM screen tile that holds the keyboard takes it next (its open search closes).
             let took = root
                 .update(cx, |root, cx| {
-                    if pages::sessions::takes_escape(root, window, cx) {
-                        return false;
-                    }
                     let took = pages::screen::take_escape(root, window, cx)
                         || root.take_escape(window, cx);
                     cx.notify();
@@ -347,7 +358,7 @@ impl SplatRoot {
     }
 
     /// Whether the window may close now.
-    pub fn should_close(&mut self, _: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub fn should_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         // An Apply writes notes, routes and sheets on its own thread: quitting between two of
         // its writes would leave them out of step. The window closes when its result is in.
         if self.app.campaign_content.applying() {
@@ -378,9 +389,13 @@ impl SplatRoot {
             || app.sessions.recording()
             || app.sessions.processing()
             || app.sessions.busy_with_edit()
+            || app.sessions.form_not_saved().is_some()
             || app.timeline.not_saved();
         if loses && !app.discard_on_close {
             app.confirm_close = true;
+            // The prompt is the one layer: an open menu or the Keys panel (drawn above dialogs)
+            // closes, so nothing covers it.
+            kit::menu::close_open_popup(window, cx);
             cx.notify();
             return false;
         }
@@ -410,6 +425,9 @@ impl SplatRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !keys::is(keys::AppKey::Undo, event, cx) {
+            return;
+        }
         let view = self.undo_view(cx);
         if let Some(press) = kit::undo_key::key_down(event, &self.focus, view, window, cx) {
             cx.stop_propagation();
@@ -430,6 +448,7 @@ impl SplatRoot {
     /// Go to a page (the rail, a link). The page change's follow-up runs in the next frame.
     pub fn show_page(&mut self, page: Page, cx: &mut Context<Self>) {
         self.app.page = page;
+        self.reported = None;
         cx.notify();
     }
 
@@ -475,6 +494,8 @@ impl SplatRoot {
             // The Apply's result is in: the close the DM asked for goes on, through the guard
             // (a draft still opens the prompt; after Discard and close, nothing does).
             if app.discard_on_close || self.should_close(window, cx) {
+                kit::pane_step::forget(window, cx);
+                kit::layer::forget(window, cx);
                 window.remove_window();
                 return;
             }
@@ -502,7 +523,9 @@ impl SplatRoot {
         }
         let (bounds, maximized) = match window.window_bounds() {
             WindowBounds::Windowed(bounds) => (bounds, false),
-            WindowBounds::Maximized(bounds) | WindowBounds::Fullscreen(bounds) => (bounds, true),
+            WindowBounds::Maximized(bounds) => (bounds, true),
+            // Full screen (F11) is for now: the place kept is the one from before it.
+            WindowBounds::Fullscreen(_) => return,
         };
         let place = crate::ui_state::WindowPlace {
             x: f32::from(bounds.origin.x),
@@ -526,6 +549,8 @@ impl SplatRoot {
             self.ctx.request_repaint();
             cx.notify();
         } else {
+            kit::pane_step::forget(window, cx);
+            kit::layer::forget(window, cx);
             window.remove_window();
         }
     }
@@ -717,7 +742,8 @@ impl SplatRoot {
         }
     }
 
-    /// The root's Escape, before any page's (`watch_keys`): an open menu first; then the notes
+    /// The root's Escape, before any page's (`watch_keys`, after a link's card): an open menu;
+    /// then the notes
     /// panel (not on Sessions, not over the run footer's second step); then Lookup, unless its
     /// view takes Escape itself or a Library form is open. A dialog takes Escape before all of
     /// these but the menu (`kit::Dialog`); under the close prompt or the copy dialog nothing
@@ -1022,6 +1048,7 @@ impl Render for SplatRoot {
         kit::probe::clear(self.probe_window);
         kit::dialog::begin_frame(cx);
         kit::menu::begin_frame(window, cx);
+        kit::link_card::begin_frame(&self.cards, window, cx);
         self.frame_logic(window, cx);
         self.place_lookup(window, cx);
         // The harness counts the frames drawn with each index (`Shell::new_index_in_one_frame`).
@@ -1104,9 +1131,14 @@ impl Render for SplatRoot {
             // is the one place of the keyboard with no control (`focus`).
             // A press outside an open menu closes it and goes nowhere else: here, at the root,
             // in the capture phase, before any control or splitter under it hears it.
-            .capture_any_mouse_down(|event, window, cx| {
-                if kit::menu::press_outside(event.position, window, cx) {
-                    cx.stop_propagation();
+            .capture_any_mouse_down({
+                let cards = self.cards.clone();
+                move |event, window, cx| {
+                    // A press of any button, anywhere, ends a link's card (`kit::link_card`).
+                    kit::link_card::pressed(&cards, window, cx);
+                    if kit::menu::press_outside(event.position, window, cx) {
+                        cx.stop_propagation();
+                    }
                 }
             })
             .on_any_mouse_down(cx.listener(|root, _, window, cx| {
@@ -1134,6 +1166,12 @@ impl Render for SplatRoot {
             .on_action(cx.listener(Self::toggle_session_list))
             .on_action(cx.listener(Self::dismiss))
             .on_action(cx.listener(Self::save))
+            .on_action(cx.listener(keys::toggle_keys))
+            .on_action(cx.listener(keys::quit))
+            .on_action(cx.listener(keys::open_settings))
+            .on_action(cx.listener(keys::full_screen))
+            .on_action(cx.listener(keys::next_pane))
+            .on_action(cx.listener(keys::previous_pane))
             .on_action(cx.listener(places::back))
             .on_action(cx.listener(places::forward))
             // Ctrl+F that no note or reader on the keyboard's path took (`kit::find`).
@@ -1188,6 +1226,7 @@ impl Render for SplatRoot {
                 cx,
             ))
             .child(main)
+            .children(keys::layer(self, window, cx))
             .children(dialogs.into_iter().flatten())
             .child(kit::undo_key::end_frame(self.focus.clone()))
     }

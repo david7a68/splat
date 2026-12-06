@@ -94,7 +94,6 @@ pub(super) fn render(
                             super::arrange::stacked_reason(root, window, cx),
                         )))
                 })
-                .child(div().flex_none().child(super::keys::button()))
                 .child(div().flex_none().child(super::arrange::arrange_button(
                     stacked.then(|| super::arrange::stacked_reason(root, window, cx)),
                     cx,

@@ -562,38 +562,47 @@ fn party_states(shell: &mut Shell) -> Vec<String> {
     })
 }
 
-/// The contract's keys: F6 and Shift+F6 go round the tiles in reading order, Alt+N goes to tile
-/// N, Ctrl+PageDown and Ctrl+PageUp show the next and previous grid and stop at the ends, Ctrl+N
+/// The contract's keys: F6 and Shift+F6 go round the panes (the run strip, the tiles in reading
+/// order, the page's band), Alt+N goes to tile N, Ctrl+PageDown and Ctrl+PageUp show the next and previous grid and stop at the ends, Ctrl+N
 /// shows grid N; in the party tile Up, Down and Enter choose a player and open the sheet; in the
 /// fight's tile Enter shows the Run page. The grid shown is kept for the campaign.
 #[test]
 fn keys_move_between_tiles_and_grids() {
     let mut shell = playing_screen("screen-keys", SIZES[1], TWO_GRIDS);
     assert_eq!(focused_tile(&mut shell), None);
-    shell.press("f6");
-    assert_eq!(
-        focused_tile(&mut shell).as_deref(),
-        Some("party"),
-        "F6 goes to the first tile"
-    );
-    shell.capture("screen-keys__01-party-focused__1920x1080");
-    shell.press("f6");
-    assert_eq!(
-        focused_tile(&mut shell).as_deref(),
-        Some("fight"),
-        "F6 goes to the next tile"
-    );
-    shell.press("f6");
-    assert_eq!(
-        focused_tile(&mut shell).as_deref(),
-        Some("party"),
-        "F6 wraps"
-    );
-    shell.press("shift-f6");
-    assert_eq!(
-        focused_tile(&mut shell).as_deref(),
-        Some("fight"),
-        "back, wrapping"
+    let pane = |shell: &mut Shell| {
+        shell.update(|_, window, _| crate::gui::kit::pane_step::keyboard_pane(window))
+    };
+    // F6 is the app's pane step: the run strip above the grid, each tile in reading order, the
+    // page's band, the rail, and round again. Shift+F6 goes back.
+    let tile = |name: &str| Some(format!("screen-tile-table-{name}-pane"));
+    for (step, (key, want)) in [
+        ("f6", Some("run-strip".to_owned())),
+        ("f6", tile("party")),
+        ("f6", tile("fight")),
+        ("f6", Some("screen-page".to_owned())),
+        ("f6", Some("column-navigation".to_owned())),
+        ("f6", Some("run-strip".to_owned())),
+        ("shift-f6", Some("column-navigation".to_owned())),
+        ("shift-f6", Some("screen-page".to_owned())),
+        ("shift-f6", tile("fight")),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        shell.press(key);
+        assert_eq!(pane(&mut shell), want, "step {step}: {key}");
+    }
+    assert!(
+        shell.update(|root, window, _| {
+            root.pages.screen.loaded.as_ref().is_some_and(|loaded| {
+                loaded
+                    .tiles
+                    .iter()
+                    .any(|(key, state)| key.tile().0 == "fight" && state.focus.is_focused(window))
+            })
+        }),
+        "F6 gives the tile's box itself the keyboard"
     );
     shell.press("alt-1");
     assert_eq!(
@@ -601,6 +610,7 @@ fn keys_move_between_tiles_and_grids() {
         Some("party"),
         "Alt+1 goes to tile 1"
     );
+    shell.capture("screen-keys__01-party-focused__1920x1080");
     shell.press("alt-2");
     assert_eq!(
         focused_tile(&mut shell).as_deref(),
@@ -2944,6 +2954,25 @@ fn entry_tile_search() {
         Some("pins"),
         "choosing Entry gives its tile the keyboard"
     );
+    // With its results showing (a raised layer), F6 and Shift+F6 leave the keyboard in the
+    // search, so its Escape still closes it.
+    shell.type_text("gob");
+    let focused = |shell: &mut Shell| shell.update(|_, window, cx| window.focused(cx));
+    let in_search = focused(&mut shell);
+    assert!(
+        in_search.is_some() && painted(&mut shell).contains("Goblin"),
+        "the search has the keyboard and its results show"
+    );
+    shell.press("f6");
+    assert!(
+        focused(&mut shell) == in_search,
+        "F6 leaves the keyboard in the search"
+    );
+    shell.press("shift-f6");
+    assert!(
+        focused(&mut shell) == in_search,
+        "Shift+F6 leaves the keyboard in the search"
+    );
     shell.press("escape");
     shell.expect_no_target("Search entries to pin", "Escape closes it");
     assert!(
@@ -4494,30 +4523,39 @@ fn section_tile_states() {
             0,
             "a frame where nothing changed goes through no list of session notes"
         );
-        // The note's `/` menu in a tile on this session's note (`Recap`, a narrow span at the
-        // grid's right edge): `/` opens it at the `/`, inside the window; a command acts on the
-        // note's one draft; Escape after a command closes it, and the caret stays in the tile.
+        // The note editor's link picker in a tile on this session's note (`Recap`, a narrow span
+        // at the grid's right edge): `/` opens it at the `/`, inside the window; a command acts on
+        // the note's one draft; Escape closes it, and the caret stays in the tile.
         shell.click("Write here");
         assert_eq!(focused_tile(&mut shell).as_deref(), Some("plan"));
         shell.type_text("/");
-        let rows = [shell.bounds("Search"), shell.bounds("Generate NPC")];
+        let mut row = |words: &str| {
+            crate::gui::kit::probe::names()
+                .into_iter()
+                .find(|name| name.starts_with(words))
+                .and_then(|name| shell.bounds(&name))
+        };
+        let rows = [row("Link a note"), row("Generate NPC")];
         assert!(
             rows.iter().all(Option::is_some),
-            "the / menu lists its commands in the tile"
+            "the / list shows its commands in the tile"
         );
         for row in rows.into_iter().flatten() {
             assert!(
                 row.left() >= px(0.0)
                     && row.right() <= px(window.0)
                     && row.bottom() <= px(window.1),
-                "the menu stays inside the window: {row:?}"
+                "the list stays inside the window: {row:?}"
             );
         }
         shell.capture(&format!("screen-section-states__05-slash-menu__{suffix}"));
-        shell.type_text("se");
+        shell.type_text("lin");
         shell.press("enter");
         shell.type_text("gate");
-        shell.expect_bounds("id:slash-result-0", "the search finds the note");
+        assert!(
+            shell.bounds("Link picker").is_some(),
+            "the picker finds the note"
+        );
         shell.press("enter");
         let words = session_words(&mut shell);
         let recap = crate::sessions::section(&words, "Recap").expect("the heading");
@@ -4525,11 +4563,13 @@ fn section_tile_states() {
             words[recap.words].starts_with("[[Gate"),
             "the link goes into the note's one draft, where the / was: {words:?}"
         );
-        shell.type_text(" /se");
-        shell.press("enter");
-        shell.expect_bounds("id:slash-search", "the search opens");
+        shell.type_text(" [[ga");
+        assert!(shell.bounds("Link picker").is_some(), "the picker opens");
         shell.press("escape");
-        shell.expect_no_target("id:slash-search", "Escape closes the menu");
+        assert!(
+            shell.bounds("Link picker").is_none(),
+            "Escape closes the picker"
+        );
         assert_eq!(
             focused_tile(&mut shell).as_deref(),
             Some("plan"),
@@ -4544,34 +4584,41 @@ fn section_tile_states() {
         let words = session_words(&mut shell);
         let recap = crate::sessions::section(&words, "Recap").expect("the heading");
         assert!(
-            words[recap.words].trim_end().ends_with("]] x"),
-            "no link, and the words go on at the caret: {words:?}"
+            words[recap.words].trim_end().ends_with("]] [[gax"),
+            "Escape leaves the words, and they go on at the caret: {words:?}"
         );
-        // The menu belongs to the editor it opened in: once the tile shows another heading, it
+        // The picker belongs to the editor it opened in: once the tile shows another heading, it
         // reads as closed. The body's scroll place belongs to its note and heading too: another
         // heading starts at the top.
         shell.type_text(" /");
-        shell.expect_bounds("Generate NPC", "the menu opens");
-        // The menu ends when its tile leaves the screen: after a change of grid and back it does
+        assert!(shell.bounds("Link picker").is_some(), "the picker opens");
+        // The picker ends when its tile leaves the screen: after a change of grid and back it does
         // not show again without a key. A new `/` in the tile opens it again.
         shell.press("ctrl-2");
         assert_eq!(grid_shown(&mut shell), "Party");
         shell.press("ctrl-1");
         assert_eq!(grid_shown(&mut shell), "Notes");
-        shell.expect_no_target("Generate NPC", "a change of grid and back ended the menu");
-        shell.press("alt-3 enter");
+        assert!(
+            shell.bounds("Link picker").is_none(),
+            "a change of grid and back ended the picker"
+        );
+        shell.press("alt-3");
+        shell.press("enter");
         assert_eq!(focused_tile(&mut shell).as_deref(), Some("plan"));
         shell.type_text(" /");
-        shell.expect_bounds("Generate NPC", "a new / opens it again");
+        assert!(
+            shell.bounds("Link picker").is_some(),
+            "a new / opens it again"
+        );
         let scrolled = tab_state(&mut shell, "happened", |state| state.body.offset().y);
         assert!(
             scrolled < px(0.0),
             "What happened is scrolled: {scrolled:?}"
         );
         write_screen(&mut shell, &screen("what happened", "Open threads"));
-        shell.expect_no_target(
-            "Generate NPC",
-            "the menu of an editor no longer shown reads as closed",
+        assert!(
+            shell.bounds("Link picker").is_none(),
+            "the picker of an editor no longer shown is closed"
         );
         assert_eq!(
             tab_state(&mut shell, "happened", |state| state.body.offset().y),
@@ -5093,21 +5140,21 @@ fn arrange_mode_grids_tiles_and_row_height() {
         "tile Party",
         "a press on the line under `Party` adds a Party tile",
     );
-    // `Keys` lists every key of the page's one table, the one the keys dispatch by.
-    shell.click("DM screen keys");
+    // `Keys` lists every key of the page's tables, the ones the keys dispatch by, and the app's.
+    shell.click("Keys");
     let words = painted(&mut shell);
-    for row in super::keys::KEYS {
-        assert!(
-            words.contains(row.keys) && words.contains(row.words),
-            "`Keys` lists {} ({}): {words}",
-            row.keys,
-            row.words
-        );
+    for section in crate::gui::keys::sections(crate::Page::Screen) {
+        for (keys, row) in section.lines() {
+            assert!(
+                words.contains(keys) && words.contains(row),
+                "`Keys` lists {keys} ({row}): {words}"
+            );
+        }
     }
     shell.capture("screen-arrange-band__01c-keys__1920x1080");
-    shell.click("DM screen keys");
-    let added = shell.read_app(|app| {
-        app.screen.screen().unwrap().grids()[1]
+    shell.click("Keys");
+    let added = shell.read(|root| {
+        root.app.screen.screen().unwrap().grids()[1]
             .tiles()
             .iter()
             .map(|tile| (tile.title().to_string(), tile.place.col(), tile.place.row()))

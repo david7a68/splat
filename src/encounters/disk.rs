@@ -109,7 +109,7 @@ impl Recovery {
         let mut peers = Vec::new();
         for other in entries
             .into_iter()
-            .map(|entry| entry.path)
+            .map(|entry| entry.path.clone())
             .chain(errors.into_iter().map(|error| error.path))
         {
             if other != *path

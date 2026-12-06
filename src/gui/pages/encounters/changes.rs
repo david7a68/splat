@@ -36,6 +36,13 @@ fn edit(
     })
 }
 
+/// Escape in one of the form's text fields: the form closes, as Done does.
+fn close_on_escape(
+    cx: &mut Context<SplatRoot>,
+) -> impl Fn(&mut gpui::Window, &mut gpui::App) + 'static {
+    super::editor::on_key(cx, |root| root.app.encounters.close_form())
+}
+
 /// The form, under its row.
 pub(super) fn form(
     root: &SplatRoot,
@@ -45,7 +52,13 @@ pub(super) fn form(
 ) -> Div {
     let c = colors();
     let key = form.key.clone();
-    let heading = kit::h_flex()
+    // The press that opened the form asked for its reveal (`toggle_row`): in that one frame the
+    // display name takes the keyboard, so the DM types at once.
+    let opening = root.pages.encounters.reveal.as_ref() == Some(&of);
+    let heading = div()
+        .flex()
+        .flex_row()
+        .items_center()
         .min_h(Density::Read.control())
         .child(div().flex_1().child(kit::label(form.title.clone(), 0)))
         .child(
@@ -75,6 +88,7 @@ pub(super) fn form(
             form.name_hint.clone(),
         ),
         ChangeEdit::Name,
+        opening,
         cx,
     ));
     for row in &form.rows {
@@ -160,6 +174,7 @@ pub(super) fn form(
             "Why this creature differs".to_owned(),
         ),
         ChangeEdit::Note,
+        false,
         cx,
     ));
     column = column
@@ -177,29 +192,42 @@ pub(super) fn form(
     column
 }
 
-/// A text row: its label, then its field (`text_row`).
+/// A text row: its label, then its field (`text_row`), which takes the keyboard in the frame
+/// `focus` is given. Escape in it closes the form, as Done does.
 fn text_row(
     of: &ChangesOf,
     (key, label_words, value, hint): (&str, &'static str, String, String),
     make: fn(String) -> ChangeEdit,
+    focus: bool,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
     let of = of.clone();
-    kit::h_flex().gap(S).child(label(label_words)).child(
-        div().w(px(320.0)).min_w(px(120.0)).child(
-            kit::TextField::new(
-                ElementId::Name(format!("changes-{label_words}:{key}").into()),
-                value,
-            )
-            .name(label_words)
-            .placeholder(hint)
-            .on_change(kit::on_edit(cx, move |root, words: &str| {
-                root.app
-                    .encounters
-                    .edit_changes(&of, make(words.to_owned()));
-            })),
-        ),
-    )
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(S)
+        .child(label(label_words))
+        .child(
+            div().w(px(320.0)).min_w(px(120.0)).child(
+                kit::TextField::new(
+                    ElementId::Name(format!("changes-{label_words}:{key}").into()),
+                    value,
+                )
+                .name(label_words)
+                .placeholder(hint)
+                .focus_selected(focus)
+                .on_escape(close_on_escape(cx))
+                .on_change(cx.listener(
+                    move |root: &mut SplatRoot, words: &str, _, cx| {
+                        root.app
+                            .encounters
+                            .edit_changes(&of, make(words.to_owned()));
+                        cx.notify();
+                    },
+                )),
+            ),
+        )
 }
 
 /// One number: its label, how it changes, its value or amount, its preview, and its fault

@@ -76,7 +76,7 @@ definitions:
     requires:
     - dnd2024:equipment_artisan_s_tools_alchemist_s_supplies_50_gp
     citations:
-    - SRD 5.2.1 pp. 93; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 93; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/artisan_s_tools_brewer_s_supplies_20_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -147,7 +147,7 @@ definitions:
     requires:
     - dnd2024:equipment_artisan_s_tools_brewer_s_supplies_20_gp
     citations:
-    - SRD 5.2.1 pp. 93; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 93; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/artisan_s_tools_calligrapher_s_supplies_10_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -214,7 +214,7 @@ definitions:
     requires:
     - dnd2024:equipment_artisan_s_tools_calligrapher_s_supplies_10_gp
     citations:
-    - SRD 5.2.1 pp. 93; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 93; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/artisan_s_tools_carpenter_s_tools_8_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -293,7 +293,7 @@ definitions:
     requires:
     - dnd2024:equipment_artisan_s_tools_carpenter_s_tools_8_gp
     citations:
-    - SRD 5.2.1 pp. 93; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 93; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/artisan_s_tools_cartographer_s_tools_15_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -360,7 +360,7 @@ definitions:
     requires:
     - dnd2024:equipment_artisan_s_tools_cartographer_s_tools_15_gp
     citations:
-    - SRD 5.2.1 pp. 93; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 93; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/artisan_s_tools_cobbler_s_tools_5_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -433,7 +433,7 @@ definitions:
     requires:
     - dnd2024:equipment_artisan_s_tools_cobbler_s_tools_5_gp
     citations:
-    - SRD 5.2.1 pp. 93; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 93; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/artisan_s_tools_cook_s_utensils_1_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -504,7 +504,7 @@ definitions:
     requires:
     - dnd2024:equipment_artisan_s_tools_cook_s_utensils_1_gp
     citations:
-    - SRD 5.2.1 pp. 93; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 93; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/artisan_s_tools_glassblower_s_tools_30_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -577,7 +577,7 @@ definitions:
     requires:
     - dnd2024:equipment_artisan_s_tools_glassblower_s_tools_30_gp
     citations:
-    - SRD 5.2.1 pp. 93; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 93; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/artisan_s_tools_jeweler_s_tools_25_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -644,7 +644,7 @@ definitions:
     requires:
     - dnd2024:equipment_artisan_s_tools_jeweler_s_tools_25_gp
     citations:
-    - SRD 5.2.1 pp. 93; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 93; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/artisan_s_tools_leatherworker_s_tools_5_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -721,7 +721,7 @@ definitions:
     requires:
     - dnd2024:equipment_artisan_s_tools_leatherworker_s_tools_5_gp
     citations:
-    - SRD 5.2.1 pp. 93; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 93; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/artisan_s_tools_mason_s_tools_10_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -792,7 +792,7 @@ definitions:
     requires:
     - dnd2024:equipment_artisan_s_tools_mason_s_tools_10_gp
     citations:
-    - SRD 5.2.1 pp. 93; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 93; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/artisan_s_tools_painter_s_supplies_10_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -860,7 +860,7 @@ definitions:
     requires:
     - dnd2024:equipment_artisan_s_tools_painter_s_supplies_10_gp
     citations:
-    - SRD 5.2.1 pp. 93; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 93; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/artisan_s_tools_potter_s_tools_10_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -931,7 +931,7 @@ definitions:
     requires:
     - dnd2024:equipment_artisan_s_tools_potter_s_tools_10_gp
     citations:
-    - SRD 5.2.1 pp. 93; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 93; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/artisan_s_tools_smith_s_tools_20_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -1040,7 +1040,7 @@ definitions:
     requires:
     - dnd2024:equipment_artisan_s_tools_smith_s_tools_20_gp
     citations:
-    - SRD 5.2.1 pp. 93, 94; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 93, 94; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/artisan_s_tools_tinker_s_tools_50_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -1123,7 +1123,7 @@ definitions:
     requires:
     - dnd2024:equipment_artisan_s_tools_tinker_s_tools_50_gp
     citations:
-    - SRD 5.2.1 pp. 94; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 94; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/artisan_s_tools_weaver_s_tools_1_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -1206,7 +1206,7 @@ definitions:
     requires:
     - dnd2024:equipment_artisan_s_tools_weaver_s_tools_1_gp
     citations:
-    - SRD 5.2.1 pp. 94; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 94; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/artisan_s_tools_woodcarver_s_tools_1_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -1290,7 +1290,7 @@ definitions:
     requires:
     - dnd2024:equipment_artisan_s_tools_woodcarver_s_tools_1_gp
     citations:
-    - SRD 5.2.1 pp. 94; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 94; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/other_tools_disguise_kit_25_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -1356,7 +1356,7 @@ definitions:
     requires:
     - dnd2024:equipment_other_tools_disguise_kit_25_gp
     citations:
-    - SRD 5.2.1 pp. 94; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 94; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/other_tools_forgery_kit_15_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -1427,7 +1427,7 @@ definitions:
     requires:
     - dnd2024:equipment_other_tools_forgery_kit_15_gp
     citations:
-    - SRD 5.2.1 pp. 94; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 94; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/other_tools_gaming_set_varies:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -1521,7 +1521,7 @@ definitions:
     requires:
     - dnd2024:equipment_other_tools_gaming_set_varies
     citations:
-    - SRD 5.2.1 pp. 94; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 94; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/other_tools_herbalism_kit_5_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -1590,7 +1590,7 @@ definitions:
     requires:
     - dnd2024:equipment_other_tools_herbalism_kit_5_gp
     citations:
-    - SRD 5.2.1 pp. 94; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 94; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/other_tools_musical_instrument_varies:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -1722,7 +1722,7 @@ definitions:
     requires:
     - dnd2024:equipment_other_tools_musical_instrument_varies
     citations:
-    - SRD 5.2.1 pp. 94; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 94; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/other_tools_navigator_s_tools_25_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -1792,7 +1792,7 @@ definitions:
     requires:
     - dnd2024:equipment_other_tools_navigator_s_tools_25_gp
     citations:
-    - SRD 5.2.1 pp. 94; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 94; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/other_tools_poisoner_s_kit_50_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -1858,7 +1858,7 @@ definitions:
     requires:
     - dnd2024:equipment_other_tools_poisoner_s_kit_50_gp
     citations:
-    - SRD 5.2.1 pp. 94; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 94; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/other_tools_thieves_tools_25_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -1928,7 +1928,7 @@ definitions:
     requires:
     - dnd2024:equipment_other_tools_thieves_tools_25_gp
     citations:
-    - SRD 5.2.1 pp. 94; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 94; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/acid_25_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -2017,7 +2017,7 @@ definitions:
     requires:
     - dnd2024:equipment_acid_25_gp
     citations:
-    - SRD 5.2.1 pp. 94; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 94; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/alchemist_s_fire_50_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -2108,7 +2108,7 @@ definitions:
     requires:
     - dnd2024:equipment_alchemist_s_fire_50_gp
     citations:
-    - SRD 5.2.1 pp. 94; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 94; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/ammunition_varies:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -2196,7 +2196,7 @@ definitions:
     requires:
     - dnd2024:equipment_ammunition_varies
     citations:
-    - SRD 5.2.1 pp. 94, 95, 96; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 94, 95, 96; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/antitoxin_50_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -2270,7 +2270,7 @@ definitions:
     requires:
     - dnd2024:equipment_antitoxin_50_gp
     citations:
-    - SRD 5.2.1 pp. 96; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 96; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/arcane_focus_varies:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -2359,7 +2359,7 @@ definitions:
     requires:
     - dnd2024:equipment_arcane_focus_varies
     citations:
-    - SRD 5.2.1 pp. 96; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 96; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/backpack_2_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -2406,7 +2406,7 @@ definitions:
     requires:
     - dnd2024:equipment_backpack_2_gp
     citations:
-    - SRD 5.2.1 pp. 96; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 96; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/ball_bearings_1_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -2485,7 +2485,7 @@ definitions:
     requires:
     - dnd2024:equipment_ball_bearings_1_gp
     citations:
-    - SRD 5.2.1 pp. 96; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 96; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/barrel_2_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -2528,7 +2528,7 @@ definitions:
     requires:
     - dnd2024:equipment_barrel_2_gp
     citations:
-    - SRD 5.2.1 pp. 96; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 96; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/basket_4_sp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -2570,7 +2570,7 @@ definitions:
     requires:
     - dnd2024:equipment_basket_4_sp
     citations:
-    - SRD 5.2.1 pp. 96; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 96; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/bedroll_1_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -2622,7 +2622,7 @@ definitions:
     requires:
     - dnd2024:equipment_bedroll_1_gp
     citations:
-    - SRD 5.2.1 pp. 96; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 96; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/bell_1_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -2688,7 +2688,7 @@ definitions:
     requires:
     - dnd2024:equipment_bell_1_gp
     citations:
-    - SRD 5.2.1 pp. 96; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 96; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/blanket_5_sp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -2736,7 +2736,7 @@ definitions:
     requires:
     - dnd2024:equipment_blanket_5_sp
     citations:
-    - SRD 5.2.1 pp. 96; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 96; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/block_and_tackle_1_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -2785,7 +2785,7 @@ definitions:
     requires:
     - dnd2024:equipment_block_and_tackle_1_gp
     citations:
-    - SRD 5.2.1 pp. 96; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 96; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/book_25_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -2846,7 +2846,7 @@ definitions:
     requires:
     - dnd2024:equipment_book_25_gp
     citations:
-    - SRD 5.2.1 pp. 96; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 96; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/bottle_glass_2_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -2887,7 +2887,7 @@ definitions:
     requires:
     - dnd2024:equipment_bottle_glass_2_gp
     citations:
-    - SRD 5.2.1 pp. 96; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 96; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/bucket_5_cp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -2928,7 +2928,7 @@ definitions:
     requires:
     - dnd2024:equipment_bucket_5_cp
     citations:
-    - SRD 5.2.1 pp. 96; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 96; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/burglar_s_pack_16_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -3013,7 +3013,7 @@ definitions:
     requires:
     - dnd2024:equipment_burglar_s_pack_16_gp
     citations:
-    - SRD 5.2.1 pp. 96; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 96; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/caltrops_1_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -3095,7 +3095,7 @@ definitions:
     requires:
     - dnd2024:equipment_caltrops_1_gp
     citations:
-    - SRD 5.2.1 pp. 96; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 96; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/candle_1_cp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -3148,7 +3148,7 @@ definitions:
     requires:
     - dnd2024:equipment_candle_1_cp
     citations:
-    - SRD 5.2.1 pp. 96; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 96; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/case_crossbow_bolt_1_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -3190,7 +3190,7 @@ definitions:
     requires:
     - dnd2024:equipment_case_crossbow_bolt_1_gp
     citations:
-    - SRD 5.2.1 pp. 96; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 96; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/case_map_or_scroll_1_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -3237,7 +3237,7 @@ definitions:
     requires:
     - dnd2024:equipment_case_map_or_scroll_1_gp
     citations:
-    - SRD 5.2.1 pp. 96; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 96; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/chain_5_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -3325,7 +3325,7 @@ definitions:
     requires:
     - dnd2024:equipment_chain_5_gp
     citations:
-    - SRD 5.2.1 pp. 96; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 96; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/chest_5_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -3366,7 +3366,7 @@ definitions:
     requires:
     - dnd2024:equipment_chest_5_gp
     citations:
-    - SRD 5.2.1 pp. 97; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 97; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/climber_s_kit_25_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -3439,7 +3439,7 @@ definitions:
     requires:
     - dnd2024:equipment_climber_s_kit_25_gp
     citations:
-    - SRD 5.2.1 pp. 97; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 97; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/clothes_fine_15_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -3489,7 +3489,7 @@ definitions:
     requires:
     - dnd2024:equipment_clothes_fine_15_gp
     citations:
-    - SRD 5.2.1 pp. 97; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 97; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/clothes_traveler_s_2_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -3536,7 +3536,7 @@ definitions:
     requires:
     - dnd2024:equipment_clothes_traveler_s_2_gp
     citations:
-    - SRD 5.2.1 pp. 97; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 97; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/component_pouch_25_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -3586,7 +3586,7 @@ definitions:
     requires:
     - dnd2024:equipment_component_pouch_25_gp
     citations:
-    - SRD 5.2.1 pp. 97; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 97; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/costume_5_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -3634,7 +3634,7 @@ definitions:
     requires:
     - dnd2024:equipment_costume_5_gp
     citations:
-    - SRD 5.2.1 pp. 97; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 97; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/crowbar_2_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -3683,7 +3683,7 @@ definitions:
     requires:
     - dnd2024:equipment_crowbar_2_gp
     citations:
-    - SRD 5.2.1 pp. 97; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 97; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/diplomat_s_pack_39_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -3768,7 +3768,7 @@ definitions:
     requires:
     - dnd2024:equipment_diplomat_s_pack_39_gp
     citations:
-    - SRD 5.2.1 pp. 97; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 97; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/druidic_focus_varies:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -3838,7 +3838,7 @@ definitions:
     requires:
     - dnd2024:equipment_druidic_focus_varies
     citations:
-    - SRD 5.2.1 pp. 97; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 97; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/dungeoneer_s_pack_12_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -3915,7 +3915,7 @@ definitions:
     requires:
     - dnd2024:equipment_dungeoneer_s_pack_12_gp
     citations:
-    - SRD 5.2.1 pp. 97; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 97; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/entertainer_s_pack_40_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -3996,7 +3996,7 @@ definitions:
     requires:
     - dnd2024:equipment_entertainer_s_pack_40_gp
     citations:
-    - SRD 5.2.1 pp. 97; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 97; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/explorer_s_pack_10_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -4069,7 +4069,7 @@ definitions:
     requires:
     - dnd2024:equipment_explorer_s_pack_10_gp
     citations:
-    - SRD 5.2.1 pp. 97; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 97; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/flask_2_cp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -4110,7 +4110,7 @@ definitions:
     requires:
     - dnd2024:equipment_flask_2_cp
     citations:
-    - SRD 5.2.1 pp. 97; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 97; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/grappling_hook_2_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -4186,7 +4186,7 @@ definitions:
     requires:
     - dnd2024:equipment_grappling_hook_2_gp
     citations:
-    - SRD 5.2.1 pp. 97; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 97; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/healer_s_kit_5_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -4256,7 +4256,7 @@ definitions:
     requires:
     - dnd2024:equipment_healer_s_kit_5_gp
     citations:
-    - SRD 5.2.1 pp. 97; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 97; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/holy_symbol_varies:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -4326,7 +4326,7 @@ definitions:
     requires:
     - dnd2024:equipment_holy_symbol_varies
     citations:
-    - SRD 5.2.1 pp. 97; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 97; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/holy_water_25_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -4417,7 +4417,7 @@ definitions:
     requires:
     - dnd2024:equipment_holy_water_25_gp
     citations:
-    - SRD 5.2.1 pp. 97; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 97; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/hunting_trap_5_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -4514,7 +4514,7 @@ definitions:
     requires:
     - dnd2024:equipment_hunting_trap_5_gp
     citations:
-    - SRD 5.2.1 pp. 97, 98; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 97, 98; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/ink_10_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -4564,7 +4564,7 @@ definitions:
     requires:
     - dnd2024:equipment_ink_10_gp
     citations:
-    - SRD 5.2.1 pp. 98; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 98; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/ink_pen_2_cp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -4614,7 +4614,7 @@ definitions:
     requires:
     - dnd2024:equipment_ink_pen_2_cp
     citations:
-    - SRD 5.2.1 pp. 98; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 98; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/jug_2_cp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -4655,7 +4655,7 @@ definitions:
     requires:
     - dnd2024:equipment_jug_2_cp
     citations:
-    - SRD 5.2.1 pp. 98; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 98; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/ladder_1_sp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -4701,7 +4701,7 @@ definitions:
     requires:
     - dnd2024:equipment_ladder_1_sp
     citations:
-    - SRD 5.2.1 pp. 98; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 98; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/lamp_5_sp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -4753,7 +4753,7 @@ definitions:
     requires:
     - dnd2024:equipment_lamp_5_sp
     citations:
-    - SRD 5.2.1 pp. 98; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 98; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/lantern_bullseye_10_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -4805,7 +4805,7 @@ definitions:
     requires:
     - dnd2024:equipment_lantern_bullseye_10_gp
     citations:
-    - SRD 5.2.1 pp. 98; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 98; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/lantern_hooded_5_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -4866,7 +4866,7 @@ definitions:
     requires:
     - dnd2024:equipment_lantern_hooded_5_gp
     citations:
-    - SRD 5.2.1 pp. 98; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 98; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/lock_10_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -4922,7 +4922,7 @@ definitions:
     requires:
     - dnd2024:equipment_lock_10_gp
     citations:
-    - SRD 5.2.1 pp. 98; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 98; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/magnifying_glass_100_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -4995,7 +4995,7 @@ definitions:
     requires:
     - dnd2024:equipment_magnifying_glass_100_gp
     citations:
-    - SRD 5.2.1 pp. 98; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 98; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/manacles_2_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -5096,7 +5096,7 @@ definitions:
     requires:
     - dnd2024:equipment_manacles_2_gp
     citations:
-    - SRD 5.2.1 pp. 98; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 98; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/map_1_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -5147,7 +5147,7 @@ definitions:
     requires:
     - dnd2024:equipment_map_1_gp
     citations:
-    - SRD 5.2.1 pp. 98; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 98; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/mirror_5_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -5197,7 +5197,7 @@ definitions:
     requires:
     - dnd2024:equipment_mirror_5_gp
     citations:
-    - SRD 5.2.1 pp. 98; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 98; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/net_1_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -5296,7 +5296,7 @@ definitions:
     requires:
     - dnd2024:equipment_net_1_gp
     citations:
-    - SRD 5.2.1 pp. 98; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 98; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/oil_1_sp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -5415,7 +5415,7 @@ definitions:
     requires:
     - dnd2024:equipment_oil_1_sp
     citations:
-    - SRD 5.2.1 pp. 98, 99; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 98, 99; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/paper_2_sp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -5465,7 +5465,7 @@ definitions:
     requires:
     - dnd2024:equipment_paper_2_sp
     citations:
-    - SRD 5.2.1 pp. 99; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 99; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/parchment_1_sp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -5515,7 +5515,7 @@ definitions:
     requires:
     - dnd2024:equipment_parchment_1_sp
     citations:
-    - SRD 5.2.1 pp. 99; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 99; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/perfume_5_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -5592,7 +5592,7 @@ definitions:
     requires:
     - dnd2024:equipment_perfume_5_gp
     citations:
-    - SRD 5.2.1 pp. 99; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 99; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/poison_basic_100_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -5678,7 +5678,7 @@ definitions:
     requires:
     - dnd2024:equipment_poison_basic_100_gp
     citations:
-    - SRD 5.2.1 pp. 99; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 99; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/pole_5_cp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -5730,7 +5730,7 @@ definitions:
     requires:
     - dnd2024:equipment_pole_5_cp
     citations:
-    - SRD 5.2.1 pp. 99; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 99; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/pot_iron_2_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -5771,7 +5771,7 @@ definitions:
     requires:
     - dnd2024:equipment_pot_iron_2_gp
     citations:
-    - SRD 5.2.1 pp. 99; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 99; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/potion_of_healing_50_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -5843,7 +5843,7 @@ definitions:
     requires:
     - dnd2024:equipment_potion_of_healing_50_gp
     citations:
-    - SRD 5.2.1 pp. 99; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 99; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/pouch_5_sp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -5885,7 +5885,7 @@ definitions:
     requires:
     - dnd2024:equipment_pouch_5_sp
     citations:
-    - SRD 5.2.1 pp. 99; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 99; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/priest_s_pack_33_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -5954,7 +5954,7 @@ definitions:
     requires:
     - dnd2024:equipment_priest_s_pack_33_gp
     citations:
-    - SRD 5.2.1 pp. 99; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 99; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/quiver_1_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -5996,7 +5996,7 @@ definitions:
     requires:
     - dnd2024:equipment_quiver_1_gp
     citations:
-    - SRD 5.2.1 pp. 99; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 99; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/ram_portable_4_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -6045,7 +6045,7 @@ definitions:
     requires:
     - dnd2024:equipment_ram_portable_4_gp
     citations:
-    - SRD 5.2.1 pp. 99; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 99; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/rations_5_sp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -6099,7 +6099,7 @@ definitions:
     requires:
     - dnd2024:equipment_rations_5_sp
     citations:
-    - SRD 5.2.1 pp. 99; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 99; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/robe_1_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -6155,7 +6155,7 @@ definitions:
     requires:
     - dnd2024:equipment_robe_1_gp
     citations:
-    - SRD 5.2.1 pp. 99; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 99; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/rope_1_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -6240,7 +6240,7 @@ definitions:
     requires:
     - dnd2024:equipment_rope_1_gp
     citations:
-    - SRD 5.2.1 pp. 99; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 99; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/sack_1_cp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -6282,7 +6282,7 @@ definitions:
     requires:
     - dnd2024:equipment_sack_1_cp
     citations:
-    - SRD 5.2.1 pp. 99; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 99; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/scholar_s_pack_40_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -6355,7 +6355,7 @@ definitions:
     requires:
     - dnd2024:equipment_scholar_s_pack_40_gp
     citations:
-    - SRD 5.2.1 pp. 99; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 99; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/shovel_2_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -6426,7 +6426,7 @@ definitions:
     requires:
     - dnd2024:equipment_shovel_2_gp
     citations:
-    - SRD 5.2.1 pp. 99; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 99; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/signal_whistle_5_cp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -6492,7 +6492,7 @@ definitions:
     requires:
     - dnd2024:equipment_signal_whistle_5_cp
     citations:
-    - SRD 5.2.1 pp. 99; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 99; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/spell_scroll_cantrip_30_gp_level_1_50_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -6556,7 +6556,7 @@ definitions:
     requires:
     - dnd2024:equipment_spell_scroll_cantrip_30_gp_level_1_50_gp
     citations:
-    - SRD 5.2.1 pp. 99; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 99; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/spikes_iron_1_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -6630,7 +6630,7 @@ definitions:
     requires:
     - dnd2024:equipment_spikes_iron_1_gp
     citations:
-    - SRD 5.2.1 pp. 100; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 100; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/spyglass_1_000_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -6676,7 +6676,7 @@ definitions:
     requires:
     - dnd2024:equipment_spyglass_1_000_gp
     citations:
-    - SRD 5.2.1 pp. 100; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 100; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/string_1_sp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -6741,7 +6741,7 @@ definitions:
     requires:
     - dnd2024:equipment_string_1_sp
     citations:
-    - SRD 5.2.1 pp. 100; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 100; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/tent_2_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -6790,7 +6790,7 @@ definitions:
     requires:
     - dnd2024:equipment_tent_2_gp
     citations:
-    - SRD 5.2.1 pp. 100; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 100; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/tinderbox_5_sp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -6862,7 +6862,7 @@ definitions:
     requires:
     - dnd2024:equipment_tinderbox_5_sp
     citations:
-    - SRD 5.2.1 pp. 100; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 100; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/torch_1_cp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -6920,7 +6920,7 @@ definitions:
     requires:
     - dnd2024:equipment_torch_1_cp
     citations:
-    - SRD 5.2.1 pp. 100; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 100; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/vial_1_gp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -6962,7 +6962,7 @@ definitions:
     requires:
     - dnd2024:equipment_vial_1_gp
     citations:
-    - SRD 5.2.1 pp. 100; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 100; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/waterskin_2_sp:
     source_sha256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
@@ -7006,7 +7006,7 @@ definitions:
     requires:
     - dnd2024:equipment_waterskin_2_sp
     citations:
-    - SRD 5.2.1 pp. 100; builtin/srd-5.2.1/source.pdf
+    - SRD 5.2.1 pp. 100; builtin/srd-5.2.1.pdf
     - SRD 5.2.1 pp. 93–100, especially Adventuring Gear weights p. 95; builtin/srd-5.2.1/source.txt
   dnd2024:equipment/club:
     source_sha256: 4456eaa81743ed341c13f19d1d7ced344a6adcbb15367941875ee45cd3f2e562

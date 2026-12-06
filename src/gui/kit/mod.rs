@@ -36,13 +36,16 @@ pub mod empty;
 pub mod fact;
 pub mod field;
 pub mod find;
+pub mod fold;
 pub mod hp;
 pub mod key_list;
 pub mod key_table;
 pub mod layer;
 pub mod link;
+pub mod link_card;
 pub mod list;
 pub mod list_input;
+pub mod list_place;
 pub mod markdown;
 pub mod markdown_source;
 pub mod measure;
@@ -51,6 +54,7 @@ pub mod messages;
 pub mod nav;
 pub mod note_editor;
 pub mod outcome;
+pub mod pane_step;
 pub mod panes;
 pub mod picker;
 pub mod portrait;
@@ -79,17 +83,22 @@ pub use edge::EdgeColumn;
 pub use empty::empty_state;
 pub use field::{EditorHandle, TextEditor, TextField, field, help};
 pub use find::{FindBar, FindHandle};
+pub use fold::FoldHeading;
 pub use key_list::{KeyList, Keys};
 pub use key_table::{Chord, Held, KeyRow};
 pub use link::{Link, link};
-pub use list::{Row, selected_look, selected_mark, two_line_row};
+pub use list::{Row, selected_look, selected_mark, two_line_row, unsaved_mark};
 pub use list_input::{
     ListCommand, ListCursor, ListEffect, clear_search, handle_list_key, search_line,
 };
+pub use list_place::{ListPlace, ListPlaces, PlaceKey, RowKey, kept_column};
 pub use markdown::{Markdown, markdown};
 pub use menu::{Dropdown, LayerMenu, MenuButton, MenuItem, Popover, StatusMenu, raised};
 pub use nav::{NavItem, NavToggle};
-pub use note_editor::{EditAnswer, NoteEditor, NoteHandle, NoteRead};
+pub use note_editor::{
+    EditAnswer, LinkSource, Made, NewNote, NoteEditor, NoteHandle, NoteKey, NoteLink, NoteLinks,
+    NoteRead,
+};
 pub use outcome::{Message, Tone};
 pub use panes::{Columns, Pane};
 pub use picker::{Pick, Picker, PickerRow, PickerSource};
@@ -103,7 +112,7 @@ pub use status::{Status, status, status_link};
 pub use stepper::Stepper;
 pub use tabs::Segmented;
 pub use text::{
-    Heading, body_text, gap, group_heading, heading, icon, label, rule, ruled_heading,
+    Heading, body_text, gap, group_heading, heading, icon, label, marked, rule, ruled_heading,
     secondary_text, text,
 };
 pub use title::{page_header, page_header_with};

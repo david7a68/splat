@@ -22,12 +22,8 @@ use uuid::Uuid;
 #[derive(Default)]
 pub(crate) struct State {
     pub(super) editors: HashMap<(Option<Uuid>, NoteView), kit::NoteHandle>,
-    /// The `/` menu, while it is open (`slash`).
-    pub(super) slash: super::slash::Menu,
-    /// The `/` menu's keys (`slash::init`).
-    slash_keys: Option<gpui::Subscription>,
-    /// The `/` menu's place in the focus tree: its search field has the keyboard inside it.
-    slash_focus: Option<gpui::FocusHandle>,
+    /// Words typed while no control has the keyboard (`keys`): the root's interceptor.
+    typed_keys: Option<gpui::Subscription>,
     /// The plan column's place in the focus tree: a plan control has the keyboard inside it.
     plan_focus: Option<gpui::FocusHandle>,
     /// The Read view's column: its links are Tab stops that come into its view.
@@ -206,6 +202,7 @@ pub(crate) fn page_text(root: &SplatRoot) -> Option<NoteText> {
 
 /// The editor of the open note in this view, if it was drawn: a tile's is the tile's own, while
 /// it shows this session's note.
+#[cfg(test)]
 pub(super) fn handle(root: &SplatRoot, view: &NoteView) -> Option<kit::NoteHandle> {
     let page_editor = || {
         let session = root.app.sessions.gv_selected();
@@ -222,16 +219,6 @@ pub(super) fn handle(root: &SplatRoot, view: &NoteView) -> Option<kit::NoteHandl
     }
 }
 
-/// The `/` menu's focus handle, made once.
-pub(super) fn menu_focus(root: &mut SplatRoot, cx: &mut App) -> gpui::FocusHandle {
-    root.pages
-        .sessions
-        .note
-        .slash_focus
-        .get_or_insert_with(|| cx.focus_handle())
-        .clone()
-}
-
 /// The plan column's focus handle, made once (`session::render` tracks it on the plan).
 pub(super) fn plan_focus(root: &mut SplatRoot, cx: &mut App) -> gpui::FocusHandle {
     root.pages
@@ -242,29 +229,7 @@ pub(super) fn plan_focus(root: &mut SplatRoot, cx: &mut App) -> gpui::FocusHandl
         .clone()
 }
 
-/// Whether the keyboard is in the `/` menu (its search field), as last drawn.
-pub(super) fn menu_has_keyboard(root: &SplatRoot, window: &Window, cx: &App) -> bool {
-    root.pages
-        .sessions
-        .note
-        .slash_focus
-        .as_ref()
-        .is_some_and(|focus| focus.contains_focused(window, cx))
-}
-
-/// Whether the note's editor in this view has the keyboard and was drawn in the last frame (a
-/// focus kept by an editor that is no longer drawn is not the note's).
-pub(super) fn has_keyboard(root: &SplatRoot, view: &NoteView, window: &Window, cx: &App) -> bool {
-    // The focused element's key contexts are those of the last frame: a note editor's only
-    // while it was drawn.
-    handle(root, view).is_some_and(|handle| handle.focused(window, cx))
-        && window
-            .context_stack()
-            .iter()
-            .any(|context| context.contains("NoteEditor"))
-}
-
-/// The note's keys that are not the `/` menu's (`slash::init`'s interceptor): beside the Notes
+/// The note's keys (`init`'s interceptor): beside the Notes
 /// panel, words typed or pasted while no control has the keyboard belong in the note: a stray
 /// click leaves the keyboard on nothing while the DM's eyes are on the table. A key's character
 /// and a paste are taken here, before the page's own keys (the Library's Space, the run's
@@ -306,54 +271,15 @@ pub(super) fn keys(
     cx.notify();
 }
 
-/// Where the note editor last drew the character at byte `at` of the whole note, in window
-/// coordinates.
-pub(super) fn bounds_at(
-    root: &SplatRoot,
-    view: &NoteView,
-    at: usize,
-    cx: &App,
-) -> Option<gpui::Bounds<gpui::Pixels>> {
-    handle(root, view)?.bounds_at(at, cx)
-}
-
 /// What the note's editors follow: the draft's snapshot.
 fn snapshot(root: &SplatRoot) -> Option<Snapshot> {
     root.app.sessions.gv_note_snapshot()
 }
 
-/// The draft's note in its editor now (a command's write), and the keyboard to it.
-pub(super) fn show(
-    root: &mut SplatRoot,
-    view: &NoteView,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) {
-    if let (Some(handle), Some(now)) = (handle(root, view), snapshot(root)) {
-        handle.follow(&now, window, cx);
-        handle.focus(window, cx);
-    }
-}
-
-/// Back to the note with the caret at byte `at` of the whole note.
-pub(super) fn place_caret(
-    root: &mut SplatRoot,
-    view: &NoteView,
-    at: usize,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) {
-    if let (Some(handle), Some(now)) = (handle(root, view), snapshot(root)) {
-        handle.follow(&now, window, cx);
-        handle.set_caret(at, window, cx);
-        handle.focus(window, cx);
-    }
-}
-
 /// The DM's edit in the note's editor in `view`, in bytes of the whole note, from words of
 /// revision `base`: the draft takes it (or refuses it, when it moved on) and answers in the same
-/// call; the `/` menu follows it. Every view of the note calls it, so none can leave the menu
-/// behind. It never calls the editor's handle (the editor is updating).
+/// call. Every view of the note calls it. It never calls the editor's handle (the editor is
+/// updating).
 pub(crate) fn edited(
     root: &mut SplatRoot,
     view: &NoteView,
@@ -361,43 +287,34 @@ pub(crate) fn edited(
     base: splat_content_ui::note_editor::history::BodyRevision,
     cx: &mut Context<SplatRoot>,
 ) -> Option<kit::EditAnswer> {
-    let typed = edit.clone();
+    let _ = view;
     let applied = root.app.sessions.gv_note_edit(base, edit);
     let now = snapshot(root)?;
-    // The menu follows what the draft accepted: the DM's typed words, and the caret the edit
-    // left, or the one the draft's write states when it carried or changed the edit.
-    let caret = applied
-        .filter(|applied| applied.revision == now.revision)
-        .and_then(|applied| match applied.carried {
-            true => now.log.last().and_then(|logged| logged.selection),
-            false => typed.after(),
-        });
-    match caret {
-        Some(caret) => {
-            super::slash::follow(root, view, typed.typed(), caret.head.get(), &now);
-        }
-        None => root.pages.sessions.note.slash.close(),
-    }
     cx.notify();
     Some(kit::EditAnswer { applied, now })
 }
 
 /// Ctrl+Z (`back`) or Ctrl+Y in the note's editor in any view: a step of the note's one typing
-/// history. The `/` menu's place is of the words before the step, so a step closes it.
+/// history.
 pub(crate) fn stepped(
     root: &mut SplatRoot,
     back: bool,
     cx: &mut Context<SplatRoot>,
 ) -> Option<Snapshot> {
-    if root.app.sessions.gv_note_step(back) {
-        root.pages.sessions.note.slash.close();
-    }
+    root.app.sessions.gv_note_step(back);
     cx.notify();
     snapshot(root)
 }
 
 pub(super) fn init(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
-    root.pages.sessions.note.slash_keys = Some(super::slash::init(window, cx));
+    let _ = window;
+    // Words typed while no control has the keyboard go to the Notes panel's note (`keys`),
+    // before any key binding.
+    let this = cx.entity().downgrade();
+    root.pages.sessions.note.typed_keys =
+        Some(cx.intercept_keystrokes(move |event, window, cx| {
+            let _ = this.update(cx, |root, cx| keys(root, &event.keystroke, window, cx));
+        }));
     super::form::init(cx);
 }
 
@@ -582,7 +499,7 @@ fn drawn_editor(
     // The Notes panel takes the words typed while the page area has the keyboard
     // (`NoteText`): its ring shows then, so the DM sees where they go.
     let typed_here = matches!(frame, Frame::Panel) && root.focus.is_focused(window);
-    let editor = kit::NoteEditor::new(id, now)
+    let editor = kit::NoteEditor::new(id, now, crate::gui::links::note_links(root, cx))
         .handle(&handle)
         .name("Note text")
         .typed_here(typed_here)
@@ -603,7 +520,6 @@ fn drawn_editor(
                 .ok()
                 .flatten()
         });
-    let menu = super::slash::render(root, view, cx);
     let find = match frame {
         Frame::Page => root.pages.sessions.note.find.clone(),
         Frame::Panel => root.pages.sessions.note.panel_find.clone(),
@@ -634,7 +550,6 @@ fn drawn_editor(
             .placeholder("Find in note"),
         )
         .child(div().flex_1().min_h_0().child(editor))
-        .children(menu)
         .into_any_element();
     (drawn, Some(handle))
 }
@@ -707,6 +622,23 @@ fn read(root: &mut SplatRoot, beside: bool, cx: &mut Context<SplatRoot>) -> AnyE
         .into_any_element()
 }
 
+/// Where a link in the note's words goes, as its press opens it: a note link by the session's
+/// rule (`sessions::note_link_destination`), a bold name by the link index's.
+fn session_destination(
+    target: &crate::markdown_view::LinkTarget,
+    _: Option<uuid::Uuid>,
+    cx: &gpui::App,
+) -> Option<crate::lookup::card::Destination> {
+    let index = kit::markdown::link_index_of(cx)?;
+    match target {
+        crate::markdown_view::LinkTarget::Note(note) => {
+            Some(crate::sessions::note_link_destination(&index, note))
+        }
+        crate::markdown_view::LinkTarget::Lookup(words) => Some(index.bold_name(words)),
+        _ => None,
+    }
+}
+
 fn parts(
     parts: Vec<crate::sessions::page::gpui_facade::ReadPart>,
     place: &str,
@@ -728,6 +660,7 @@ fn parts(
                         .jump_in(scroll)
                         .find(find)
                         .on_note(link)
+                        .destinations(session_destination)
                         .into_any_element()
                 }
                 ReadPart::Embed { from, label, words } => kit::v_flex()
@@ -737,17 +670,35 @@ fn parts(
                             .gap(S)
                             .child(kit::secondary_text("From"))
                             .child(
-                                kit::Link::new(ElementId::Name(format!("{id}-from").into()), label)
-                                    .small()
-                                    .wrap()
-                                    .on_click(kit::clicked(cx, move |root| match &from {
-                                        EmbedFrom::Session(session) => {
-                                            root.app.sessions.gv_open_session(*session);
+                                {
+                                    let link_id = ElementId::Name(format!("{id}-from").into());
+                                    let object = match &from {
+                                        EmbedFrom::Session(object) | EmbedFrom::Note(object) => {
+                                            *object
                                         }
-                                        EmbedFrom::Note(note) => {
-                                            root.app.sessions.gv_open_entry(*note);
+                                    };
+                                    kit::Link::object(
+                                        link_id,
+                                        label,
+                                        kit::markdown::link_index_of(cx)
+                                            .and_then(|index| index.destination_of(object)),
+                                    )
+                                }
+                                .small()
+                                .wrap()
+                                .on_click(cx.listener(
+                                    move |root, _, _, cx| {
+                                        match &from {
+                                            EmbedFrom::Session(session) => {
+                                                root.app.sessions.gv_open_session(*session);
+                                            }
+                                            EmbedFrom::Note(note) => {
+                                                root.app.sessions.gv_open_entry(*note);
+                                            }
                                         }
-                                    })),
+                                        cx.notify();
+                                    },
+                                )),
                             ),
                     )
                     .child(
@@ -755,7 +706,8 @@ fn parts(
                             .full_width()
                             .jump_in(scroll)
                             .find(find)
-                            .on_note(link),
+                            .on_note(link)
+                            .destinations(session_destination),
                     )
                     .into_any_element(),
                 ReadPart::Gone(words) => kit::Message::new(kit::Tone::Warning, words)

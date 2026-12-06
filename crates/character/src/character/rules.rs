@@ -203,7 +203,7 @@ pub(super) fn source_body(entry: &Entry) -> String {
     ) {
         crate::content::stat_blocks::reading_body(entry, &entry.body)
     } else {
-        entry.body.clone()
+        entry.body.to_string()
     };
     body.split("\n> [!note]- Splat data")
         .next()
@@ -280,7 +280,7 @@ impl<'a> Rules<'a> {
         self.identities.insert(key.into(), id);
         self.shared_engine_gaps.extend(meta.engine_gaps);
         // Keep the catalogue's identity and dependencies. Never publish an SRD copy.
-        for dependency in crate::content::required_references(original)? {
+        for dependency in crate::content::required_references(original).or_stop()? {
             let key = match dependency {
                 crate::content::Reference::Key(key) => Some(key),
                 crate::content::Reference::Id(id) => builtin()?
@@ -428,7 +428,7 @@ pub(super) fn complete(
         original.sources = sources;
     }
     let entry = Entry::parse(&creature.relative_path, &creature.markdown)?;
-    for reference in crate::content::required_references(&entry)? {
+    for reference in crate::content::required_references(&entry).or_stop()? {
         let key = match reference {
             crate::content::Reference::Id(id) => builtin()?
                 .iter()
@@ -998,7 +998,7 @@ mod conversion_tests {
             .map(|n| Entry::parse(&n.relative_path, &n.markdown).unwrap())
             .find(|e| e.kind == "rule")
             .unwrap();
-        let mut fields = rule.fields;
+        let mut fields = rule.fields.clone();
         fields["splat_rule"]["parameters"]["size"] = serde_yaml_ng::Value::from("huge");
         let text = format!("---\n{}---\n", serde_yaml_ng::to_string(&fields).unwrap());
         assert!(

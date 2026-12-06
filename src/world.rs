@@ -338,19 +338,19 @@ pub fn note_id(path: &str) -> Uuid {
 }
 
 pub fn note_entry(path: &str, name: &str, body: String) -> Entry {
-    Entry {
+    Entry::from(splat::content::EntryData {
         path: path.to_owned(),
         id: note_id(path),
         key: None,
         name: name.to_owned(),
         kind: NOTE_KIND.to_owned(),
         fields: Mapping::new().into(),
-        body,
+        body: body.into(),
         body_line: 1,
         inventory: Vec::new(),
         inventory_containers: Vec::new(),
         flags: Vec::new(),
-    }
+    })
 }
 
 fn outside_code(body: &str, mut plain: impl FnMut(&str, &mut String)) -> String {
@@ -832,6 +832,34 @@ pub fn world_type(entry: &Entry) -> WorldType {
     )
 }
 
+/// A World note's facts for the World list's filter: its type (none for a plain note or a
+/// note with no type), its status and its tags, each in one spelling (`fact_word`), so the
+/// filter counts, chooses and matches `Missing` and `missing ` as one value.
+pub fn facets(entry: &Entry) -> splat::content::creature_filter::Facets {
+    use splat::content::creature_filter::{Facet, Facets};
+    let kind = (entry.kind == "world")
+        .then(|| world_type(entry))
+        .filter(|kind| !kind.is_none())
+        .map(|kind| (Facet::WorldType, type_label(&kind)));
+    let status = fact_word(status(entry)).map(|status| (Facet::WorldStatus, status));
+    Facets::from_values(
+        kind.into_iter().chain(status).chain(
+            properties::tags(&entry.fields)
+                .into_iter()
+                .filter_map(fact_word)
+                .map(|tag| (Facet::WorldTag, tag)),
+        ),
+    )
+}
+
+/// A World fact's words in the one spelling the filter shows: the type's normal form
+/// (`WorldType::from_words`: trimmed, single spaces, lower case) as a type is labelled
+/// (`type_label`). None for no words.
+fn fact_word(words: &str) -> Option<String> {
+    let normal = WorldType::from_words(words);
+    (!normal.is_none()).then(|| type_label(&normal))
+}
+
 pub fn status(entry: &Entry) -> &str {
     world_field(entry, "status")
         .and_then(Value::as_str)
@@ -1061,7 +1089,11 @@ fn typed_text(
         sessions::folder(campaign).unwrap_or_else(|_| campaign.path.join(sessions::DEFAULT_FOLDER));
     let template = named(&folder, &type_label(kind));
     let Some(template) = template else {
-        return Ok(format!("{}\n# {name}\n", frontmatter(id, name, kind)?));
+        return Ok(format!(
+            "{}\n{}",
+            frontmatter(id, name, kind)?,
+            new_body(name)
+        ));
     };
     let stamp = crate::hermetic::local_stamp();
     let mut filled = fill(&template.body, &Values::now(name, &stamp));
@@ -1399,6 +1431,18 @@ pub fn new_entry_link(index: Option<&ContentIndex>, name: &str, kind: &WorldType
     }
 }
 
+/// The body New writes for a note: its title and nothing else. A note whose body is still this
+/// (white space aside) has nothing written in it yet (`checks`).
+pub fn new_body(name: &str) -> String {
+    format!("# {name}\n")
+}
+
+/// Whether a note's body is still what New wrote: its title alone, or nothing.
+pub fn is_unwritten(name: &str, body: &str) -> bool {
+    let body = body.trim();
+    body.is_empty() || body == new_body(name).trim()
+}
+
 fn create_with_details(
     campaign: &Campaign,
     name: &str,
@@ -1408,6 +1452,22 @@ fn create_with_details(
     create_at(campaign, name, kind, details).map(|(id, _)| id)
 }
 
+/// Where a new entry named `name` of `kind` would go, from the campaign's root: the path
+/// `create_entry` writes, or why it would write none (no name, a file there). Writes nothing.
+pub fn planned_entry(campaign: &Campaign, name: &str, kind: &WorldType) -> Result<String, String> {
+    let name = name.trim();
+    if sessions::file_safe(name).is_empty() {
+        return Err("Type a name first.".to_owned());
+    }
+    let relative = path_in(&folder_for(campaign, kind), name);
+    if note_path(&campaign.path, &relative)?.exists() {
+        return Err(format!(
+            "{relative} already exists. Change the name, then try again."
+        ));
+    }
+    Ok(relative)
+}
+
 /// The new entry's identity and its path in the campaign.
 fn create_at(
     campaign: &Campaign,
@@ -1415,22 +1475,13 @@ fn create_at(
     kind: &WorldType,
     details: &str,
 ) -> Result<(Uuid, String), String> {
+    let relative = planned_entry(campaign, name, kind)?;
     let name = name.trim();
-    let stem = sessions::file_safe(name);
-    if stem.is_empty() {
-        return Err("Type a name first.".to_owned());
-    }
     let folder = folder_for(campaign, kind);
-    let relative = path_in(&folder, name);
     let path = note_path(&campaign.path, &relative)?;
-    if path.exists() {
-        return Err(format!(
-            "{relative} already exists. Change the name, then try again."
-        ));
-    }
     let id = crate::hermetic::new_uuid();
     let mut text = if kind.is_none() {
-        format!("# {name}\n")
+        new_body(name)
     } else {
         typed_text(campaign, id, name, kind)?
     };
@@ -1997,7 +2048,7 @@ impl FileRename {
         let links = MovedLinks { sources, ..links };
         move_note(&campaign.path, from, to, seen, || {})?;
         // The note's text draft follows its file.
-        texts.moved(campaign, splat::content::note_id(seen), to);
+        texts.moved(campaign, splat::content::file_id(seen).whole(), to);
         linking.push(Linking {
             root: campaign.path.clone(),
             path: to.to_owned(),
@@ -2058,7 +2109,11 @@ impl FileRename {
             Err(words) => Some(words),
         };
         move_note(&campaign.path, &self.to, &self.from, &self.text, || {})?;
-        texts.moved(campaign, splat::content::note_id(&self.text), &self.from);
+        texts.moved(
+            campaign,
+            splat::content::file_id(&self.text).whole(),
+            &self.from,
+        );
         Ok(kept)
     }
 
@@ -2611,6 +2666,12 @@ impl Default for Held {
     }
 }
 
+/// A note's Status words that the DM left unsaved, with the note's name for the leave question.
+struct StatusDraft {
+    words: String,
+    name: String,
+}
+
 #[derive(Default)]
 pub struct Reader {
     /// What the reader holds for the DM across every reset (`Held`).
@@ -2621,7 +2682,12 @@ pub struct Reader {
     /// `Change` on Status was pressed: the field takes the keyboard, its words selected, once
     /// the frame of the press is over.
     status_select: bool,
-    status_drafts: HashMap<Uuid, String>,
+    /// The open note's status as its Status words began, and its name: the field is unsaved
+    /// while its words differ (`status_unsaved_now`).
+    status_start: String,
+    showing_name: String,
+    /// The Status words of notes the DM left while they differed from the note's, by note.
+    status_drafts: HashMap<Uuid, StatusDraft>,
     /// Edit forms by entry. A form with changes stays while the DM reads other entries.
     edits: HashMap<Uuid, edit::EditDraft>,
     /// A field of the reader that owns Escape (the Log field, the form's Status or Text) had
@@ -3199,17 +3265,27 @@ impl Reader {
         if self.showing != Some(item.entry.id) {
             self.end(Slot::Change);
             self.kept = None;
-            if let Some(previous) = self.showing {
-                self.status_drafts.insert(previous, self.status.clone());
+            if let Some(previous) = self.showing
+                && self.status_unsaved_now()
+            {
+                self.status_drafts.insert(
+                    previous,
+                    StatusDraft {
+                        words: self.status.clone(),
+                        name: std::mem::take(&mut self.showing_name),
+                    },
+                );
             }
             self.showing = Some(item.entry.id);
+            self.showing_name = item.entry.name.clone();
+            status(&item.entry).clone_into(&mut self.status_start);
             self.group_fault = None;
             self.group_error = false;
             self.group_error_unread_file = false;
             self.status = self
                 .status_drafts
                 .remove(&item.entry.id)
-                .unwrap_or_else(|| status(&item.entry).to_owned());
+                .map_or_else(|| status(&item.entry).to_owned(), |draft| draft.words);
             self.status_editing = self.status != status(&item.entry);
             self.status_select = false;
             // Only a form with changes is worth keeping. It opens again where it was left.
@@ -5698,7 +5774,7 @@ mod tests {
         // W1: bytes whose id cannot be read give no write. Another note whose properties do not
         // parse, at a note's path before its first open, keeps its bytes.
         let malformed = stranger("Rope Mill").replacen("---\n", "---\nweather: [\n", 1);
-        assert!(splat::content::note_id(&malformed).is_none());
+        assert!(splat::content::file_id(&malformed).whole().is_none());
         fs::write(later_file(wick), &malformed).unwrap();
         assert!(
             texts.view(&campaign, later_item(wick), world).is_err(),

@@ -40,7 +40,7 @@ pub struct State {
     /// The reader's find in the entry it shows, in Read (`kit::find`).
     pub(crate) find: kit::FindHandle,
     /// The entry list's row count and the open entry's row, as the list drew them.
-    pub(super) list_rows: usize,
+    pub(crate) list_rows: usize,
     pub(super) list_selected: Option<usize>,
     /// A folder field's suggestions (`forms::folder_combo`): the field whose menu is open, and
     /// the folders read when it opened, kept while it stays open, for one root and kind.
@@ -49,9 +49,21 @@ pub struct State {
     pub(super) editor: Option<(String, kit::EditorHandle)>,
 }
 
-/// Once, when the root is built.
-pub(crate) fn init(_root: &mut SplatRoot, _window: &mut Window, cx: &mut Context<SplatRoot>) {
-    cx.bind_keys(kit::ListCommand::bindings("Library"));
+/// GPUI's bindings of the list's keys (`gui::keys::bind`).
+pub(crate) fn bindings(cx: &App) -> Vec<gpui::KeyBinding> {
+    kit::key_table::bindings(
+        kit::ListCommand::ROWS,
+        |key| vec![(Box::new(key), Some("Library"))],
+        cx,
+    )
+}
+
+/// The Library's keys as the Keys panel shows them.
+pub(crate) fn key_sections() -> Vec<kit::key_table::Section> {
+    vec![kit::key_table::Section::new(
+        "In the Library list",
+        kit::ListCommand::ROWS,
+    )]
 }
 
 /// The entry the page shows in its reader, from the Library's state (`pages::end_heading_asks`):

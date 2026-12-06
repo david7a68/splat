@@ -182,7 +182,7 @@ impl RenderOnce for Dialog {
                     .gap(S)
                     .children(actions),
             );
-        let frame = div()
+        let frame = super::menu::raised()
             .id(self.id.clone())
             .track_focus(&focus)
             .role(gpui::Role::Dialog)
@@ -193,11 +193,6 @@ impl RenderOnce for Dialog {
             .w(width)
             .max_h(viewport.height - DIALOG_INSET * 2.0)
             .p(L)
-            .bg(c.raised)
-            .border(HAIRLINE_WIDTH)
-            .border_color(c.rule)
-            .rounded(RADIUS_LAYER)
-            .shadow_lg()
             .child(super::text::text(Type::Section, c.text, self.title.clone()))
             .child(
                 div()

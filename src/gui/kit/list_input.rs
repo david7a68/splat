@@ -1,6 +1,7 @@
 //! Keyboard commands for a list, shared by list rows, search fields and page bindings.
+use super::{Chord::Plain, KeyRow};
 use crate::gui::theme::S;
-use gpui::{Context, Div, KeyBinding, KeyDownEvent, Keystroke, ParentElement, Styled, Window};
+use gpui::{Context, Div, KeyDownEvent, Keystroke, ParentElement, Styled, Window};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, gpui::Action)]
 #[action(namespace = list, no_json)]
@@ -35,32 +36,30 @@ impl From<Option<usize>> for ListCursor {
 }
 
 impl ListCommand {
-    const BINDINGS: [(&str, Self); 8] = [
-        ("up", Self::Up),
-        ("down", Self::Down),
-        ("pageup", Self::PageUp),
-        ("pagedown", Self::PageDown),
-        ("home", Self::First),
-        ("end", Self::Last),
-        ("enter", Self::Open),
-        ("space", Self::Open),
+    /// The list's keys, used by keyboard dispatch, GPUI bindings and the Keys panel.
+    pub const ROWS: &[KeyRow<Self>] = &[
+        KeyRow::new(Self::Up, &[Plain("up")], "The entry above"),
+        KeyRow::new(Self::Down, &[Plain("down")], "The entry below"),
+        KeyRow::new(Self::PageUp, &[Plain("pageup")], "A page of entries up"),
+        KeyRow::new(
+            Self::PageDown,
+            &[Plain("pagedown")],
+            "A page of entries down",
+        ),
+        KeyRow::new(Self::First, &[Plain("home")], "The first entry"),
+        KeyRow::new(Self::Last, &[Plain("end")], "The last entry"),
+        KeyRow::new(
+            Self::Open,
+            &[Plain("enter"), Plain("space")],
+            "Open the entry",
+        ),
     ];
 
-    pub fn bindings(context: &'static str) -> impl Iterator<Item = KeyBinding> {
-        Self::BINDINGS
-            .into_iter()
-            .map(move |(key, command)| KeyBinding::new(key, command, Some(context)))
-    }
-
     pub fn from_key(key: &Keystroke, in_field: bool) -> Option<Self> {
-        if key.modifiers.modified()
-            || in_field && matches!(key.key.as_str(), "home" | "end" | "space")
-        {
+        if in_field && matches!(key.key.as_str(), "home" | "end" | "space") {
             return None;
         }
-        Self::BINDINGS
-            .into_iter()
-            .find_map(|(name, command)| (name == key.key).then_some(command))
+        super::key_table::find(Self::ROWS, &key.key, key.modifiers, false)
     }
 
     pub fn is_step(self) -> bool {

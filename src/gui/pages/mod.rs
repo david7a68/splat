@@ -52,11 +52,12 @@ pub struct States {
     pub timeline: timeline::State,
     pub trackers: trackers::State,
     pub world: world::State,
+    /// Each list's place in this window (`kit::list_place`).
+    pub lists: crate::gui::kit::ListPlaces,
 }
 
 /// Each area's `init`, once, when the root is built.
 pub(crate) fn init(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
-    library::init(root, window, cx);
     lookup::init(root, window, cx);
     reader::init(root, window, cx);
     run::init(root, window, cx);
