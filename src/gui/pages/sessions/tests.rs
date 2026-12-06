@@ -2280,6 +2280,93 @@ fn plan_order(shell: &mut Shell) {
         start,
         "the Undo of a move saved late puts back the file's bytes at once"
     );
+    // A move whose save failed, then words typed after it, saved together: the last save is not
+    // the move's write, so its Undo refuses, keeps the file, and never puts back the bytes from
+    // before that save.
+    shell.update(|root, _, _| root.app.sessions.gv_fail_note_writes(Some(28)));
+    let handle = focus_row(shell, dusk_row.clone());
+    shell.press("alt-up");
+    drop(handle);
+    shell.update(|root, _, _| root.app.sessions.gv_fail_note_writes(None));
+    let typed = format!("{}Words typed after the move.\n", note_words(shell));
+    set_note(shell, &typed);
+    shell.update(|root, _, _| root.app.sessions.flush());
+    let saved = read(&path);
+    assert!(saved.contains("Words typed after the move."), "{saved}");
+    shell.click("Undo move Cross the ford");
+    assert_eq!(
+        read(&path),
+        saved,
+        "the Undo refuses: the last save holds words typed after the move"
+    );
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text.contains("was not moved")),
+        "the refused Undo says so: {:?}",
+        shell.texts()
+    );
+    std::fs::write(&path, &start).expect("the plan as it was");
+    shell.update(|root, _, cx| {
+        root.app.sessions.check_disk_now();
+        cx.notify();
+    });
+    shell.settle();
+    // A jump to another session (Lookup, a link) saves the note first; the list's rows wait
+    // while a save failed, so they are not this path.
+    let jump = |shell: &mut Shell, session: uuid::Uuid| {
+        shell.update(move |root, _, cx| {
+            root.app.sessions.select(Some(session));
+            cx.notify();
+        });
+        shell.settle();
+    };
+    // A move whose save failed is written when the DM opens another session; the draft that
+    // made it is gone when the DM comes back. Its Undo puts back the bytes from before the move
+    // at once: the move holds the record of the write that wrote it.
+    shell.update(|root, _, _| root.app.sessions.gv_fail_note_writes(Some(28)));
+    let handle = focus_row(shell, dusk_row.clone());
+    shell.press("alt-up");
+    drop(handle);
+    shell.update(|root, _, _| root.app.sessions.gv_fail_note_writes(None));
+    jump(shell, second);
+    assert_eq!(
+        read(&path),
+        order([meet, dawn, dusk, bridge]),
+        "the switch wrote the move"
+    );
+    open(shell, first);
+    shell.click("Undo move Cross the ford");
+    assert_eq!(
+        read(&path),
+        start,
+        "the Undo of a move written at a switch puts back the file's bytes"
+    );
+    // The same, then two later saves in the reopened draft (a line taken out, then put back):
+    // the file holds the move's bytes again, and the Undo puts back the bytes from before the
+    // move, not those from before the last save.
+    shell.update(|root, _, _| root.app.sessions.gv_fail_note_writes(Some(28)));
+    let handle = focus_row(shell, dusk_row.clone());
+    shell.press("alt-up");
+    drop(handle);
+    shell.update(|root, _, _| root.app.sessions.gv_fail_note_writes(None));
+    jump(shell, second);
+    open(shell, first);
+    let moved = note_words(shell);
+    let log_line = "## What happened\n\n- [ ] Cross the ford\n";
+    assert!(moved.contains(log_line), "{moved}");
+    set_note(shell, &moved.replacen(log_line, "## What happened\n\n", 1));
+    shell.update(|root, _, _| root.app.sessions.flush());
+    set_note(shell, &moved);
+    shell.update(|root, _, _| root.app.sessions.flush());
+    assert_eq!(read(&path), order([meet, dawn, dusk, bridge]));
+    shell.click("Undo move Cross the ford");
+    assert_eq!(
+        read(&path),
+        start,
+        "the Undo puts back the bytes from before the move's own write"
+    );
 
     // Events A, X, B, with X of the other session: A down goes after B, and its Undo gives
     // back the whole story order.

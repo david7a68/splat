@@ -388,13 +388,11 @@ impl Sessions {
         let done = match &moved.wrote {
             Wrote::Note(undo) => match &mut self.draft {
                 None => Err(Refused::Nothing),
-                // A move whose own save failed is written by a later save, by whichever path:
-                // its record is taken from that save here, at the press, so the Undo puts back
-                // the file's bytes at once (`NoteUndo::follow_save`); while the move still waits
-                // in the draft, it leaves the draft.
+                // The move owns its write's record: the write that wrote it (its own save, or
+                // a later one by any path) handed it over (`note_draft::ActWrite`). Written, the
+                // Undo puts back that write's bytes at once; still waiting in the draft that made
+                // it, the move leaves that draft.
                 Some(draft) => {
-                    let mut undo = undo.clone();
-                    undo.follow_save(draft);
                     match undo.undo(draft) {
                         // The words are back in the draft; only the save failed, which the
                         // note's own state says.

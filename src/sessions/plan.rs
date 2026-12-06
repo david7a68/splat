@@ -634,16 +634,9 @@ impl ProjectionCache {
                 || Arc::new(crate::sessions::headings(note.text)),
                 |words| words.headings(),
             );
-            // The Timeline events the words link, read once for them (`NoteBody::mentions`), as
-            // the headings are.
-            let read;
-            let mentions = match note.words {
-                Some(words) => words.mentions(),
-                None => {
-                    read = crate::timeline::referenced_ids(note.text);
-                    &read
-                }
-            };
+            // The Timeline events the words link, read once for them: the draft's
+            // (`NoteBody::mentions`), or the played note's, with its read (`PlayedRead::Note`).
+            let mentions = note.words.map_or(note.mentions, |words| words.mentions());
             Arc::new(PlanProjection::build(
                 model,
                 (note.as_str(), &headings, mentions),
@@ -663,6 +656,7 @@ fn selected_words(draft: Option<&crate::sessions::Draft>, session: Option<Uuid>)
         path: draft.map(|draft| draft.path.as_path()),
         words: draft.map(|draft| &draft.body),
         text: "",
+        mentions: &[],
         revision: draft.map_or(0, crate::sessions::Draft::revision),
     }
 }
@@ -676,6 +670,8 @@ pub(super) struct NoteWords<'a> {
     pub(super) path: Option<&'a std::path::Path>,
     pub(super) words: Option<&'a splat_content_ui::note_draft::NoteBody>,
     pub(super) text: &'a str,
+    /// The ids of the events `text` links, read with it (`PlayedRead::Note`).
+    pub(super) mentions: &'a [String],
     pub(super) revision: u64,
 }
 
@@ -711,8 +707,13 @@ pub(super) struct PlayedPlan {
 
 /// What one read of the played session's note found.
 pub(super) enum PlayedRead {
-    /// The note, with `\n` line endings, and where its words start after the properties.
-    Note { text: String, body: usize },
+    /// The note, with `\n` line endings, where its words start after the properties, and the
+    /// ids of the events its words link (`timeline::referenced_ids`, once per read).
+    Note {
+        text: String,
+        body: usize,
+        mentions: Vec<String>,
+    },
     /// The file cannot be read, or it is not this session's note now.
     Unreadable(PlayedFault),
     /// Two files claim the session (a sync conflict's copy): each file, as the campaign names
@@ -814,7 +815,12 @@ impl PlayedPlan {
             return PlayedRead::Unreadable(PlayedFault::Properties { file: shown(path) });
         }
         let body = text.len() - crate::sessions::body_of(&text).len();
-        PlayedRead::Note { text, body }
+        let mentions = crate::timeline::referenced_ids(&text[body..]);
+        PlayedRead::Note {
+            text,
+            body,
+            mentions,
+        }
     }
 
     /// This read's revision, which no other read of any note has.
@@ -850,7 +856,7 @@ impl PlayedPlan {
     /// The note's words after its properties, or why the plan cannot be read.
     pub(super) fn body(&self) -> Result<&str, PlayedFault> {
         match &self.read {
-            PlayedRead::Note { text, body } => Ok(&text[*body..]),
+            PlayedRead::Note { text, body, .. } => Ok(&text[*body..]),
             PlayedRead::Unreadable(fault) => Err(fault.clone()),
             PlayedRead::TwoFiles(files) => Err(PlayedFault::TwoFiles(files.clone())),
         }
@@ -864,7 +870,12 @@ impl PlayedPlan {
         plan: &Plan<'_>,
         index: Option<&ContentIndex>,
     ) -> Result<(Arc<PlanProjection>, Option<design::memo::Revision>), PlayedFault> {
-        let PlayedRead::Note { text, body } = &self.read else {
+        let PlayedRead::Note {
+            text,
+            body,
+            mentions,
+        } = &self.read
+        else {
             return Err(self.body().expect_err("a read with no note is a fault"));
         };
         let words = NoteWords {
@@ -872,6 +883,7 @@ impl PlayedPlan {
             path: Some(&self.path),
             words: None,
             text: &text[*body..],
+            mentions,
             revision: self.revision,
         };
         let projection = self
@@ -1305,16 +1317,6 @@ impl Scenes {
             })
         }) {
             self.fault = None;
-        }
-        // A scene act whose save failed is written once a later save wrote the note.
-        if let Some(draft) = draft {
-            for undo in self
-                .added
-                .iter_mut()
-                .chain(self.removed.iter_mut().map(|(.., undo)| undo))
-            {
-                undo.follow_save(draft);
-            }
         }
         let live = |undo: &NoteUndo| draft.is_some_and(|draft| undo.live(draft));
         if self.added.as_ref().is_some_and(|undo| !live(undo)) {
@@ -2413,26 +2415,21 @@ impl Sessions {
         self.travel
             .planned
             .undo_or_refuse(ticket, |planned| {
-                // Final review point 1: a line whose own save failed and that a later save of its
-                // note wrote is taken back from the file, by the checked path: the Undo learns that
-                // from the note's draft (the open one, or one read now) before it runs.
-                let mut undo = planned.undo.clone();
+                // A line whose own save failed and that a later save of its note wrote is taken
+                // back from the file, by the checked path: the Undo holds that write's record.
+                let undo = &planned.undo;
                 let result = if let Some(draft) = draft {
                     // A draft that waits for a move or a choice refuses through `undo` itself. R45:
                     // when the draft holds the reversal and only its save failed, the note no longer
                     // holds the line, so the refusal ends at once (`follow_plan_line`, below); the
                     // failed save is the note's own fault, which its warning says.
-                    undo.follow_save(draft);
                     undo.undo(draft)
                 } else {
                     // R45: only the exact file the act recorded (its path, its session's id and the
                     // words the act left), through the note's checked path.
                     let other = crate::sessions::Draft::open(&planned.path, planned.note);
                     match other.map(|other| other.in_campaign(root.as_deref())) {
-                        Ok(mut other) => {
-                            undo.follow_save(&other);
-                            undo.undo(&mut other)
-                        }
+                        Ok(mut other) => undo.undo(&mut other),
                         Err(error) => Err(ActFault::opening(&error)),
                     }
                 };
@@ -2633,24 +2630,6 @@ impl Sessions {
     /// live ends for good (reopening a view never brings it back), unless its Undo was refused:
     /// that answer stays, with its Undo waiting, until its own events end it (the refused
     /// attempt's life is not its Undo's). A quiet frame compares no words.
-    /// The open draft was just saved: a plan line of its note whose own save failed is written
-    /// now, and its Undo is made from what this save's writer did (`NoteUndo::follow_save`),
-    /// before the draft can be dropped. Call it at the save.
-    pub(super) fn plan_lines_follow_save(&mut self) {
-        let Some(draft) = self.draft.as_ref() else {
-            return;
-        };
-        if self.travel.planned.is_empty() || draft.unsaved() {
-            return;
-        }
-        self.travel.planned.source_changed(|planned| {
-            if planned.path == draft.path && !planned.undo.written() {
-                planned.undo.follow_save(draft);
-            }
-            true
-        });
-    }
-
     pub(super) fn follow_plan_line(&mut self) {
         self.reconcile_plan_owners();
         let campaign = self.campaign.as_ref().map(|campaign| campaign.id);
