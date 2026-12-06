@@ -2065,6 +2065,13 @@ fn run_folder_defect() {
         shell.wait(std::time::Duration::from_millis(50));
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
+    // Issue #1165: a file of the old folder that does not read may hold an unfinished fight or
+    // not, so the warning says its count apart from the unfinished runs'.
+    let folder = shell.read(|root| {
+        let campaign = root.app.campaigns.active_campaign().unwrap();
+        root.app.encounters.run_directory(&campaign).unwrap()
+    });
+    std::fs::write(folder.join("Broken run.json"), "{ not a run").unwrap();
     let id = shell.read(|root| root.app.campaigns.active_campaign().expect("a campaign").id);
     shell.click(&format!("id:run_folder-{id}"));
     shell.press("ctrl-a");
@@ -2084,6 +2091,18 @@ fn run_folder_defect() {
         has_target(&mut shell, "Move runs and save"),
         "the folder move offers its choices: {:?}",
         kit::probe::names()
+    );
+    let warning = shell
+        .texts()
+        .into_iter()
+        .map(|(text, _)| text)
+        .find(|text| text.contains(" are unfinished."))
+        .expect("the warning");
+    assert!(
+        warning.contains(
+            " are unfinished. Splat cannot read 1, so whether it is unfinished is unknown. "
+        ),
+        "the unknown count is said apart: {warning}"
     );
     shell.capture("run-folder-defect__01-run-folder-edited__1200x800");
 }

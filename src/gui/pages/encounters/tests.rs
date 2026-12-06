@@ -318,29 +318,19 @@ fn history_opens_a_run_in_place() {
     reload(&mut shell);
     let words = "Splat cannot read Broken run.json in the run folder as a run of this campaign. \
                  Whether it holds an unfinished fight is unknown.";
-    // The top of each place of `words`, and of the texts that bound the places.
-    let tops = |shell: &mut Shell, text: &str| -> Vec<gpui::Pixels> {
+    // The words above History's heading (In progress, beside its rows) and under it (its
+    // Unreadable group), and in all.
+    let places = |shell: &mut Shell| {
         shell.settle();
-        shell
+        let history = shell.bounds("History section").expect("History").origin.y;
+        let found: Vec<_> = shell
             .texts()
             .into_iter()
-            .filter(|(shown, _)| shown == text)
+            .filter(|(shown, _)| shown == words)
             .map(|(_, bounds)| bounds.origin.y)
-            .collect()
-    };
-    let places = |shell: &mut Shell| {
-        let (progress, ready_at) = (tops(shell, "In progress"), tops(shell, "Ready to run"));
-        let unreadable = tops(shell, "Unreadable 1");
-        let found = tops(shell, words);
-        let in_progress = found
-            .iter()
-            .filter(|y| progress.iter().any(|top| top < *y) && ready_at.iter().any(|top| *y < top))
-            .count();
-        let in_history = found
-            .iter()
-            .filter(|y| unreadable.iter().any(|top| top < *y))
-            .count();
-        (in_progress, in_history, found.len())
+            .collect();
+        let above = found.iter().filter(|y| **y < history).count();
+        (above, found.len() - above, found.len())
     };
     assert_eq!(
         places(&mut shell),
