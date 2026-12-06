@@ -82,16 +82,57 @@ pub struct UiState {
 /// The name of the app's one window for now, in `UiState::windows`.
 pub const MAIN_WINDOW: &str = "main";
 
-/// Where a window was and how large, in the screen's logical pixels: its size when not
-/// maximized, and whether it was maximized.
+/// Where a window was and how large, in the screen's logical pixels: its size as a window (its
+/// size to go back to while maximized or full screen), and how it was shown.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(from = "SavedPlace")]
 pub struct WindowPlace {
     pub x: f32,
     pub y: f32,
     pub width: f32,
     pub height: f32,
+    pub state: WindowState,
+}
+
+/// How a window is shown: one of the three, never two at once.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WindowState {
+    #[default]
+    Normal,
+    Maximized,
+    FullScreen,
+}
+
+/// A window's place as a file holds it. A file saved before `state` holds `maximized` in its
+/// place: read once into `state` (true is `Maximized`), and the next save writes `state` only.
+#[derive(Deserialize)]
+struct SavedPlace {
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
     #[serde(default)]
-    pub maximized: bool,
+    state: Option<WindowState>,
+    #[serde(default)]
+    maximized: Option<bool>,
+}
+
+impl From<SavedPlace> for WindowPlace {
+    fn from(saved: SavedPlace) -> Self {
+        let state = saved.state.unwrap_or(if saved.maximized == Some(true) {
+            WindowState::Maximized
+        } else {
+            WindowState::Normal
+        });
+        Self {
+            x: saved.x,
+            y: saved.y,
+            width: saved.width,
+            height: saved.height,
+            state,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -225,7 +266,7 @@ mod tests {
                     y: 30.0,
                     width: 1400.0,
                     height: 900.0,
-                    maximized: true,
+                    state: WindowState::FullScreen,
                 },
             )]),
             ..state
@@ -244,6 +285,23 @@ mod tests {
         assert_eq!(read.page.as_deref(), Some("Party"));
         assert!(read.windows.is_empty(), "no place kept: the default size");
         assert_eq!(read.touchpad_speed, crate::touchpad::TouchpadSpeed::Four);
+        // A place saved with `maximized` (before `state`) reads as Maximized, once: the next save
+        // writes `state`.
+        fs::write(
+            &path,
+            r#"{"windows":{"main":{"x":1,"y":2,"width":1000,"height":800,"maximized":true}}}"#,
+        )
+        .unwrap();
+        let read = Store::at(path.clone()).load();
+        assert_eq!(read.windows[MAIN_WINDOW].state, WindowState::Maximized);
+        Store::at(path.clone()).save(&read);
+        let text = fs::read_to_string(&path).unwrap();
+        let saved: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let place = &saved["windows"][MAIN_WINDOW];
+        assert!(
+            place["state"] == "maximized" && place.get("maximized").is_none(),
+            "the place is saved in its new form: {text}"
+        );
         fs::write(&path, "not json").unwrap();
         assert_eq!(Store::at(path).load(), UiState::default());
     }

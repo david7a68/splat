@@ -124,16 +124,18 @@ fn window_bounds(cx: &App) -> WindowBounds {
                     px(place.height.max(WINDOW_MIN_SIZE.1)),
                 ),
             );
-            (bounds, place.maximized)
+            (bounds, place.state)
         })
         .filter(|(bounds, _)| {
             cx.displays()
                 .iter()
                 .any(|display| display.bounds().intersects(bounds))
         });
+    use crate::ui_state::WindowState;
     match kept {
-        Some((bounds, true)) => WindowBounds::Maximized(bounds),
-        Some((bounds, false)) => WindowBounds::Windowed(bounds),
+        Some((bounds, WindowState::Normal)) => WindowBounds::Windowed(bounds),
+        Some((bounds, WindowState::Maximized)) => WindowBounds::Maximized(bounds),
+        Some((bounds, WindowState::FullScreen)) => WindowBounds::Fullscreen(bounds),
         None => WindowBounds::Windowed(Bounds::centered(
             None,
             size(px(WINDOW_SIZE.0), px(WINDOW_SIZE.1)),
@@ -520,18 +522,19 @@ impl SplatRoot {
             window.set_window_title(&title);
             self.title = title;
         }
-        let (bounds, maximized) = match window.window_bounds() {
-            WindowBounds::Windowed(bounds) => (bounds, false),
-            WindowBounds::Maximized(bounds) => (bounds, true),
-            // Full screen (F11) is for now: the place kept is the one from before it.
-            WindowBounds::Fullscreen(_) => return,
+        use crate::ui_state::WindowState;
+        // Each state's bounds are its size as a window, to go back to.
+        let (bounds, state) = match window.window_bounds() {
+            WindowBounds::Windowed(bounds) => (bounds, WindowState::Normal),
+            WindowBounds::Maximized(bounds) => (bounds, WindowState::Maximized),
+            WindowBounds::Fullscreen(bounds) => (bounds, WindowState::FullScreen),
         };
         let place = crate::ui_state::WindowPlace {
             x: f32::from(bounds.origin.x),
             y: f32::from(bounds.origin.y),
             width: f32::from(bounds.size.width),
             height: f32::from(bounds.size.height),
-            maximized,
+            state,
         };
         if self.windows.get(crate::ui_state::MAIN_WINDOW) != Some(&place) {
             self.windows
