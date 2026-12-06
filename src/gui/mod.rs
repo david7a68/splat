@@ -160,7 +160,7 @@ pub fn init(cx: &mut App) {
     // The app's keys and the page tables GPUI binds, from their rows only (`keys`).
     keys::bind(cx);
     cx.bind_keys(kit::markdown_source::bindings());
-    cx.bind_keys(kit::find::bindings());
+    cx.bind_keys(kit::find::bindings(cx));
 }
 
 /// What the rail says about the D&D Beyond account (`crate::Connection`).

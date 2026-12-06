@@ -972,6 +972,9 @@ with many rows keeps one entry for each row in `Memos` and drops the rows it no 
   match for match has none, and is left). The document checks each range is still a match and makes them one
   edit through its own edit path (`NoteModel::replace_matches`): one Undo step in the note. The count's place
   says what the replace did (`Replaced 3`, `Replaced 3; 1 left (formatting)`) until the DM's next move.
+  The bar's keys are two key tables in its key contexts (`find::KEYS`: Enter, Shift+Enter, Escape,
+  Ctrl+Alt+Enter; `find::REPLACE_KEYS`: Enter in `Replace with`), and the Keys panel lists both as modes
+  (`In the find bar`, `In Replace with`).
 
 ### Known gaps
 

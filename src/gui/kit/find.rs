@@ -59,17 +59,75 @@ pub const BAR: &str = "FindBar";
 /// The key context of the bar's replace field: Enter there replaces.
 const REPLACE: &str = "FindReplaceField";
 
-/// The keys of an open bar: Enter, Shift+Enter and Escape; Enter in its replace field replaces
-/// the current match, Ctrl+Alt+Enter replaces every one. Ctrl+F and Ctrl+H are rows of the app's
-/// key table (`gui::keys`).
-pub fn bindings() -> [gpui::KeyBinding; 5] {
-    [
-        gpui::KeyBinding::new("enter", NextMatch, Some(BAR)),
-        gpui::KeyBinding::new("shift-enter", PreviousMatch, Some(BAR)),
-        gpui::KeyBinding::new("escape", CloseFind, Some(BAR)),
-        gpui::KeyBinding::new("enter", ReplaceMatch, Some(REPLACE)),
-        gpui::KeyBinding::new("ctrl-alt-enter", ReplaceAll, Some(BAR)),
-    ]
+/// What a key of an open bar does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BarKey {
+    Next,
+    Previous,
+    Close,
+    ReplaceAll,
+}
+
+/// The keys of an open bar (its key context, `BAR`), as the Keys panel lists them. Ctrl+F and
+/// Ctrl+H are rows of the app's key table (`gui::keys`).
+pub const KEYS: &[super::KeyRow<BarKey>] = &[
+    super::KeyRow {
+        action: BarKey::Next,
+        chords: &[super::Chord::Plain("enter")],
+        words: "The next match",
+    },
+    super::KeyRow {
+        action: BarKey::Previous,
+        chords: &[super::Chord::Shift("enter")],
+        words: "The match before",
+    },
+    super::KeyRow {
+        action: BarKey::Close,
+        chords: &[super::Chord::Plain("escape")],
+        words: "Close the bar; the keyboard goes back to the words",
+    },
+    super::KeyRow {
+        action: BarKey::ReplaceAll,
+        chords: &[super::Chord::CtrlAlt("enter")],
+        words: "Replace every match (Write)",
+    },
+];
+
+/// What a key of the bar's `Replace with` field does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReplaceKey {
+    Replace,
+}
+
+/// The keys of the bar's `Replace with` field (its key context, `REPLACE`), inside the bar's.
+pub const REPLACE_KEYS: &[super::KeyRow<ReplaceKey>] = &[super::KeyRow {
+    action: ReplaceKey::Replace,
+    chords: &[super::Chord::Plain("enter")],
+    words: "Replace this match and go to the next",
+}];
+
+/// GPUI's bindings of the bar's two tables (`KEYS`, `REPLACE_KEYS`), each in its key context.
+pub fn bindings(cx: &App) -> Vec<gpui::KeyBinding> {
+    use gpui::Action;
+    let mut all = super::key_table::bindings(
+        KEYS,
+        |key| {
+            let action: Box<dyn Action> = match key {
+                BarKey::Next => Box::new(NextMatch),
+                BarKey::Previous => Box::new(PreviousMatch),
+                BarKey::Close => Box::new(CloseFind),
+                BarKey::ReplaceAll => Box::new(ReplaceAll),
+            };
+            vec![(action, Some(BAR))]
+        },
+        cx,
+    );
+    all.extend(super::key_table::bindings(
+        REPLACE_KEYS,
+        |ReplaceKey::Replace| vec![(Box::new(ReplaceMatch) as Box<dyn Action>, Some(REPLACE))],
+        cx,
+    ));
+    all
 }
 
 /// Whether an open find bar has the keyboard (the window's Escape leaves it to the bar).

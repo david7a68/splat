@@ -225,6 +225,18 @@ pub(crate) fn sections(page: Page) -> Vec<Section> {
         "a tab has the keyboard",
         kit::tabs::KEYS,
     ));
+    // Only while a find bar has the keyboard; its `Replace with` field (Ctrl+H, in Write)
+    // has its own Enter.
+    all.push(Section::in_mode(
+        "In the find bar",
+        "a find bar has the keyboard",
+        kit::find::KEYS,
+    ));
+    all.push(Section::in_mode(
+        "In Replace with",
+        "the find bar's Replace with field has the keyboard",
+        kit::find::REPLACE_KEYS,
+    ));
     all.push(Section::new("On every page", APP_KEYS).orders(ORDERED));
     all
 }

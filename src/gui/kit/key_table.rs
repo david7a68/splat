@@ -34,6 +34,8 @@ pub enum Chord {
     CtrlShift(&'static str),
     /// The key with Alt only.
     Alt(&'static str),
+    /// The key with Ctrl and Alt only.
+    CtrlAlt(&'static str),
     /// A digit 0 to 9 with no modifier.
     Digit,
     /// Ctrl and a digit 1 to 9.
@@ -100,6 +102,7 @@ impl Chord {
             Self::Ctrl(key) => format!("Ctrl+{}", key_words(key)),
             Self::CtrlShift(key) => format!("Ctrl+Shift+{}", key_words(key)),
             Self::Alt(key) => format!("Alt+{}", key_words(key)),
+            Self::CtrlAlt(key) => format!("Ctrl+Alt+{}", key_words(key)),
             Self::Digit => "0 to 9".to_owned(),
             Self::CtrlDigit => "Ctrl+1 to 9".to_owned(),
             Self::AltDigit => "Alt+1 to 9".to_owned(),
@@ -125,6 +128,7 @@ impl Chord {
             Self::Ctrl(key) => vec![Stroke::new(true, false, false, key)],
             Self::CtrlShift(key) => vec![Stroke::new(true, true, false, key)],
             Self::Alt(key) => vec![Stroke::new(false, false, true, key)],
+            Self::CtrlAlt(key) => vec![Stroke::new(true, false, true, key)],
             Self::Digit => digits(0, false, false),
             Self::CtrlDigit => digits(1, true, false),
             Self::AltDigit => digits(1, false, true),
@@ -176,6 +180,7 @@ impl Chord {
             Self::Ctrl(name) => ctrl && !modifiers.shift && !modifiers.alt && key == name,
             Self::CtrlShift(name) => ctrl && modifiers.shift && !modifiers.alt && key == name,
             Self::Alt(name) => alt_only && key == name,
+            Self::CtrlAlt(name) => ctrl && !modifiers.shift && modifiers.alt && key == name,
             Self::Digit => plain && digit('0'),
             Self::CtrlDigit => ctrl && !modifiers.shift && !modifiers.alt && digit('1'),
             Self::AltDigit => alt_only && digit('1'),
