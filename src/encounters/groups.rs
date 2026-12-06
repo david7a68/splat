@@ -2787,11 +2787,13 @@ mod tests {
             unsent: vec![],
             seen: None,
         };
-        encounters
-            .snapshot
-            .as_mut()
-            .unwrap()
-            .take_run_list(Ok(vec![run.clone()]), false);
+        encounters.snapshot.as_mut().unwrap().take_run_list(
+            Ok(crate::encounter_run::RunFolder {
+                runs: vec![run.clone()],
+                unread: Vec::new(),
+            }),
+            false,
+        );
         encounters.note_run_facts();
         let kept = encounters.plan_kept();
         assert!(
@@ -2826,7 +2828,13 @@ mod tests {
         }
         runs.reverse();
         let count = runs.len();
-        snapshot.take_run_list(Ok(runs), false);
+        snapshot.take_run_list(
+            Ok(crate::encounter_run::RunFolder {
+                runs,
+                unread: Vec::new(),
+            }),
+            false,
+        );
         encounters.note_run_facts();
         let before = super::super::rows_walked();
         let kept = encounters.plan_kept();

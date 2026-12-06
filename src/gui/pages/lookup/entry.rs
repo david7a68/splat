@@ -119,11 +119,14 @@ fn without_campaign(
             cx.notify();
         },
     );
-    let follow = cx.listener(move |root: &mut SplatRoot, note: &str, _, cx| {
-        let SplatRoot { app, ctx, .. } = root;
-        app.lookup.open_note_link(note, Some(id), ctx);
-        cx.notify();
-    });
+    let follow = cx.listener(
+        move |root: &mut SplatRoot, to: &crate::lookup::card::Destination, _, cx| {
+            let SplatRoot { app, ctx, .. } = root;
+            app.lookup.open_destination(to);
+            ctx.request_repaint();
+            cx.notify();
+        },
+    );
     let reader = crate::gui::pages::reader::entry::EntryView::of_item(
         ("lookup-entry-view", id.as_u128() as u64),
         index.clone(),
