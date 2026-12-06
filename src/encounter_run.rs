@@ -9009,6 +9009,7 @@ mod tests {
             "the row says so"
         );
         assert!(run.strip().sync_stopped, "the header and strip say so");
+        assert!(run.pending_sync(), "the changes still count");
         assert_eq!(run.stranded_names(), vec![name.clone()]);
         assert_eq!(run.pending_sync_names(), vec![name]);
         assert!(
@@ -9070,6 +9071,7 @@ mod tests {
         assert_eq!(run.state.participants[0].hp(), Some(max - 9));
         // Closing warns, and names who: the change has not gone anywhere.
         assert_eq!(run.stranded_names(), vec![name.clone()]);
+        assert!(run.pending_sync());
         assert_eq!(run.pending_sync_names(), vec![name]);
         assert!(
             run.close_block().is_none(),
@@ -10179,6 +10181,10 @@ mod tests {
         run.configure_storage(Uuid::new_v4(), dir.path(), Initiative::default())
             .unwrap();
         let info = run.live_info().unwrap();
+        assert!(
+            info.saved_at.is_some(),
+            "the open row must have a save time"
+        );
         assert!(info.label.contains("Saved just now"));
     }
 

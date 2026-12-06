@@ -945,6 +945,7 @@ fn run_edge_states() {
     on_run(&mut shell, |run| {
         run.run_command(Command::Concentration(at, true))
     });
+    assert!(with_run(&mut shell, |run| run.state.participants[at].concentrates()));
     shell.capture("run-edge-states__02-start-concentration-undo__1200x800");
     on_run(&mut shell, |run| {
         run.run_command(Command::Concentration(at, false))
@@ -1046,6 +1047,7 @@ fn run_edge_states() {
     let before = std::fs::read_to_string(&new_path).expect("read the new run");
     change_on_disk(&mut shell, &new_path, "1");
     shell.click("Close run");
+    assert!(has_target(&mut shell, "Save as a new run and close"));
     shell.capture("run-edge-states__08-save-new-run-before-close__1200x800");
 
     // 09: Save as a new run and close keeps the other file as it was and closes the run; the
@@ -1629,6 +1631,10 @@ fn npc_in_encounter() {
     encounters_read(&mut shell);
     assert_eq!(shell.read(|root| root.app.page), Page::Encounters);
     assert!(shell.read(|root| root.app.encounters.editor_open()));
+    assert!(
+        has_target(&mut shell, "Back to run"),
+        "the editor leads back to the run"
+    );
     shell.capture("npc-in-encounter__04-edit-encounter-from-prep__1200x800");
 
     // 05: notes saved in the encounter reach the open fight's Prep, and the fight keeps its
@@ -1678,6 +1684,7 @@ fn run_large_roster() {
 
     let mut shell = small("run-large-roster", Seed::LargeRosters);
     open_saved(&mut shell, RUN_20);
+    assert_eq!(count(&mut shell), 20);
     shell.capture("run-large-roster__02-roster-of-20__960x640");
 
     // A roster far longer than its room builds only the rows in view and a view's height each
@@ -1698,6 +1705,7 @@ fn run_large_roster() {
             run.state.participants.push(copy);
         }
     });
+    assert_eq!(count(&mut shell), 300);
     shell.settle();
     // A frame in which nothing the rows show changed fits no row again; a change does.
     let made = || super::roster::PLANS_MADE.with(std::cell::Cell::get);
@@ -1845,6 +1853,10 @@ fn run_absent_player() {
         run.run_command(Command::Presence(at, true));
     });
     assert!(with_run(&mut shell, |run| run.state.participants[at].present));
+    assert_eq!(
+        with_run(&mut shell, |run| run.state.participants[at].initiative),
+        None
+    );
     shell.capture("run-absent-player__03-back-with-no-initiative__1200x800");
 
     shell.click(&format!("No initiative for {ABSENT}"));
@@ -2262,11 +2274,20 @@ fn roll_table_author() {
     assert!(note.is_some(), "the note is read");
     shell.update(|root, _, cx| root.show_page(Page::World, cx));
     click_starting(&mut shell, "Table Workshop · ");
+    assert!(
+        has_target(&mut shell, "Roll 1d6"),
+        "the valid table rolls: {:?}",
+        kit::probe::names()
+    );
     shell.capture("roll-table-author__01-authored-table-validation__1200x800");
 
     shell.click("Your roll for Valid");
     shell.type_text("4");
     shell.press("enter");
+    assert!(
+        has_target(&mut shell, kit::markdown::ROLL_RESULT),
+        "a typed roll shows its row"
+    );
     shell.capture("roll-table-author__02-authored-table-typed-roll__1200x800");
 
     let at = shell.bounds("Roll 1d6").expect("the Roll button").center();

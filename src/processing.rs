@@ -2023,6 +2023,7 @@ mod tests {
             "1"
         );
         let stdin = fs::read_to_string(dir.path().join("stdin1.txt")).unwrap();
+        assert!(stdin.contains("You are") || stdin.contains("Check it."));
         assert!(
             stdin.contains("<first_reader>\n> A note.\n\nThe first pass."),
             "{stdin}"

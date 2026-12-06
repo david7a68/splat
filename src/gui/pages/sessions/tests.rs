@@ -959,10 +959,9 @@ fn session_recording_states() {
     );
     // At step 35, the party strip follows the last fight, and the rest on the Timeline comes after
     // it. (Words under the dialog are not `shown`: read the probe.)
-    assert!(
-        shell.bounds("Last fight").is_some(),
-        "step 35 shows \"Last fight\""
-    );
+    for name in ["Last fight", "On the timeline"] {
+        assert!(shell.bounds(name).is_some(), "step 35 shows {name:?}");
+    }
     assert!(shell.read(|root| root.app.sessions.gv_confirm_delete().is_some()));
     // The shell's disk has a Trash: the dialog says the files go there, and asks no "for good".
     let texts = shell.texts();
@@ -1084,6 +1083,10 @@ fn session_carry_over_offered() {
     capture(
         &mut shell,
         "session-carry-over__01-carry-over-offered__1200x800",
+    );
+    assert!(
+        shell.bounds("Carry over").is_some(),
+        "a prepared session offers Carry over"
     );
     // `Carry over` follows the preview's words on the Last time line, not the line's far end.
     let preview = shell.update(|_, window, _| {
@@ -1264,6 +1267,10 @@ fn recording_banner_priority() {
     // ...then the DM records another session and leaves it unprocessed.
     new_session(&mut shell, "Unprocessed recording");
     record(&mut shell);
+    assert!(
+        shell.bounds("Continue processing").is_some(),
+        "the failed session's banner offers Continue processing"
+    );
     assert_eq!(
         shell.read(|root| root.app.sessions.gv_recording_count()),
         1,
@@ -3103,6 +3110,10 @@ fn session_delete_and_undo() {
     assert!(
         !mill_path.exists(),
         "a session with nothing linked goes at once"
+    );
+    assert!(
+        shell.bounds("Undo delete Session 1: Ford").is_some(),
+        "B's delete keeps A's Undo"
     );
     assert_eq!(
         looked(&mut shell),
@@ -5731,6 +5742,7 @@ fn plan_fight_picker_search() {
     );
     shell.click("id:plan-add-fight-button");
     shell.type_text("fight 7");
+    assert!(shell.bounds("Fight 7").is_some());
     assert!(shell.bounds("Fight 1").is_none());
     assert!(shell.bounds("Bridge Ambush").is_none());
     capture(

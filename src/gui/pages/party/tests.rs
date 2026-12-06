@@ -291,6 +291,12 @@ fn a_party_made_by_hand() {
             outside,
             "Save keeps the outside words"
         );
+        let (error, level) = shell.read(|root| {
+            let draft = root.app.party.by_hand.form.as_ref().unwrap();
+            (draft.error.clone(), draft.form.level.clone())
+        });
+        assert!(error.is_some(), "Save says why");
+        assert_eq!(level, "4", "the DM's value stays");
         // A new form waits for the unsaved one: the values stay, and the form says why.
         shell.click("Add a character");
         let (error, level) = shell.read(|root| {

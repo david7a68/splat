@@ -3016,6 +3016,19 @@ mod tests {
     }
 
     #[test]
+    fn fights_that_keep_hp_includes_the_open_run() {
+        let (fight, run) = hp_fight("Round 2", Standing::Unfinished);
+        assert_eq!(
+            fights_that_keep_hp(
+                std::slice::from_ref(&fight),
+                fight.own_session(),
+                &crate::saved_runs::SavedRuns::new(vec![run])
+            ),
+            ["Bridge Ambush"]
+        );
+    }
+
+    #[test]
     fn durations_are_read_in_one_closed_form() {
         assert_eq!(read_duration("8 hours"), Some(480));
         assert_eq!(read_duration("An hour"), Some(60));

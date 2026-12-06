@@ -853,6 +853,17 @@ mod tests {
             old
         );
     }
+    #[cfg(unix)]
+    #[test]
+    fn unchanged_copy_keeps_its_file() {
+        use std::os::unix::fs::MetadataExt;
+        let root = tempfile::tempdir().unwrap();
+        let record = super::super::tests::sample();
+        let creature = record.save_campaign_copy(root.path()).unwrap();
+        let inode = fs::metadata(&creature).unwrap().ino();
+        record.save_campaign_copy(root.path()).unwrap();
+        assert_eq!(fs::metadata(&creature).unwrap().ino(), inode);
+    }
     #[test]
     fn a_later_read_of_the_same_sheet_keeps_its_file_and_a_change_replaces_it() {
         use std::os::unix::fs::MetadataExt;

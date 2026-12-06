@@ -10308,6 +10308,7 @@ mod tests {
         };
         let draft = new_draft();
         assert!(draft.validate(&snapshot).is_ok());
+        assert!(draft.setup.roster[1].key.starts_with("actor_"));
         // Issue #530 (item 4): every fault that refuses Start has its typed answer, in the
         // `No fight started from …` form.
         let answers = std::cell::RefCell::new(Vec::new());

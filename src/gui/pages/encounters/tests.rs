@@ -2086,6 +2086,10 @@ fn a_members_changes_and_its_replacement() {
     shell.click(&replace);
     shell.click("Replacement creature");
     shell.type_text("Ember");
+    assert!(
+        shell.bounds("Use Ember Cultist").is_some(),
+        "the picker offers it"
+    );
     shell.capture("encounter-groups__12-group-member-replacement-search__1200x800");
     shell.click("Use Ember Cultist");
     let replaced = shell.read(|root| root.app.encounters.group_members().unwrap_or_default());
@@ -2621,6 +2625,10 @@ fn a_creature_made_yours_is_edited_beside_the_roster() {
     }
     // R4: with no CR its XP is not known, and its row offers Set CR there; a creature with a
     // CR has none. Set CR opens it at its CR, and its XP then counts.
+    assert!(
+        shell.bounds("Set the CR of Ash Wight").is_some(),
+        "a creature with no CR offers Set CR"
+    );
     let unknown = crate::gui::kit::probe::names()
         .into_iter()
         .filter(|name| name.starts_with("Set the CR of "))
@@ -2832,6 +2840,7 @@ fn a_changed_file_shows_the_draft_beside_it() {
         shell.read(|root| root.app.encounters.encounter_disk().is_some()),
         "Save found the change on disk"
     );
+    assert!(shell.bounds("Overwrite with my draft").is_some());
     assert!(shell.bounds("Reload and lose my draft").is_some());
     shell.capture("encounter-build__16-encounter-changed-on-disk__1200x800");
     shell.click("Overwrite with my draft");
@@ -3203,6 +3212,25 @@ fn an_npc_is_found_and_added_by_its_name() {
         roster_len(&mut shell),
         count,
         "an entry that is no creature does not land on the roster"
+    );
+    let rook = shell.read(|root| {
+        let index = root.app.lookup.index().expect("the index");
+        let at = index
+            .items
+            .iter()
+            .position(|item| item.entry.name == "Rook Ambry")
+            .expect("the NPC in the index");
+        index.entry_file(at).expect("its file")
+    });
+    assert_eq!(
+        shell.read(|root| {
+            root.app.encounters.drop_adds(
+                splat_encounters_ui::encounters::model::Roster::Encounter,
+                &rook,
+            )
+        }),
+        None,
+        "the NPC in the roster does not land again"
     );
     shell.click("Close Lookup");
 

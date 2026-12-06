@@ -1633,6 +1633,8 @@ fn a_focused_field_shows_its_caret() {
     let columns = (f32::from(field.left()) as u32 + 4..f32::from(field.left()) as u32 + 40)
         .map(caret_in)
         .collect::<Vec<_>>();
+    let inside: usize = columns.iter().sum();
+    assert!(inside >= 6, "the caret is drawn: {inside} caret pixels");
     // The kit's caret is `CARET_WIDTH` wide (2 px at this scale), not gpui-base's 1 px stroke.
     let wide = columns.iter().filter(|count| **count >= 6).count();
     assert_eq!(

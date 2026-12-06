@@ -195,11 +195,13 @@ fn fmt_f1_machine_kinds_and_character_have_independent_writes() {
 #[test]
 fn fmt_f1_bundled_files_parse_within_budget() {
     let started = std::time::Instant::now();
-    super::read_directory(std::path::Path::new(concat!(
+    let (entries, errors) = super::read_directory(std::path::Path::new(concat!(
         concat!(env!("CARGO_MANIFEST_DIR"), "/../.."),
         "/builtin"
     )))
     .unwrap();
+    assert!(errors.is_empty(), "{errors:?}");
+    assert!(entries.len() > 3500, "{} bundled notes", entries.len());
     assert!(
         started.elapsed() < std::time::Duration::from_secs(30),
         "{:?}",

@@ -324,6 +324,10 @@ fn quick_actions_notices_and_amounts() {
     the_race_session(&mut shell);
     shell.press("ctrl-t");
     show_plan(&mut shell);
+    assert!(
+        shell.bounds("Enter room").is_some(),
+        "the pinned trackers show"
+    );
     capture(
         &mut shell,
         "trackers__02-trackers-beside-the-plan__1200x800",
@@ -355,6 +359,7 @@ fn quick_actions_notices_and_amounts() {
     // The Due row came above the held action: back to the view's top to reach its Done.
     view_top(&mut shell);
     assert_eq!(shell.read(|root| root.app.trackers.due()), 1);
+    assert!(shell.bounds("Done: Bell").is_some(), "the Bell is due");
     capture(&mut shell, "trackers__03-trackers-a-notice__1200x800");
     // A Due row's controls are named by its notice, not its place in the list.
     let names = crate::gui::kit::probe::names();
@@ -454,8 +459,9 @@ fn quick_actions_notices_and_amounts() {
     shell.settle();
     assert_eq!(value(&mut shell, "race_clock", None), race + 10);
     assert!(
-        shell.bounds("Undo: Enter room").is_some(),
-        "the newest act's Undo shows beside the typed value's"
+        shell.bounds("Undo: Crowd Favor change").is_some()
+            && shell.bounds("Undo: Enter room").is_some(),
+        "the typed value keeps its Undo beside the newest act's"
     );
     capture(&mut shell, "trackers__02b-a-typed-value__1200x800");
     // Undo of A, after B: the old value comes back, and B's change stays.

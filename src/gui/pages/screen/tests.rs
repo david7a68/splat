@@ -825,6 +825,7 @@ fn a_lenient_load_keeps_tiles_apart_and_inside() {
             <= grid.right() - crate::gui::theme::SCROLL_BAR_WIDTH - crate::gui::theme::L + px(0.5),
         "inside the columns, the grid's gap clear of the scroll lane: {party:?} {grid:?}"
     );
+    assert!(fight.top() >= party.bottom(), "the fight moved down");
     shell.capture("screen-lenient__01-inside__1920x1080");
     // A tile on the last row a place may start on: Arrange draws the cells under it too.
     write_screen(
@@ -3352,10 +3353,11 @@ fn entry_tile_search() {
             panic!("a grid");
         };
         let held = root.app.screen.hold(shown.grid_key()).expect("the grid");
-        let _ = root
+        let renamed = root
             .app
             .screen
             .commit(held, crate::screen::OnGrid::Rename("Night".into()));
+        assert!(renamed.is_ok(), "the grid's rename is written");
         cx.notify();
     });
     shell.settle();

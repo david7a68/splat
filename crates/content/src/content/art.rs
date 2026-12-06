@@ -249,6 +249,7 @@ mod tests {
             );
             let mut index = ArtIndex::default();
             assert!(index.add_package(root.path()).is_err(), "{path}");
+            assert_eq!(index.entry("a:b"), None, "{path}");
         }
     }
 

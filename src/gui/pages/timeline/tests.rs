@@ -557,6 +557,14 @@ fn a_journeys_checks() {
         root.app.lookup.refresh();
     });
     crate::gui::pages::trackers::tests::read_content_again(&mut shell);
+    assert!(
+        shell.read(|root| root
+            .app
+            .lookup
+            .index()
+            .is_some_and(|index| !index.loot_sources().tables.is_empty())),
+        "the road's table is read"
+    );
     // The journey is the session's, added in its plan after a Day, then opened on Timeline.
     shell.click("Session");
     shell.click("New session");

@@ -6431,10 +6431,8 @@ mod tests {
         let original = before_probe.trim_end_matches('\n').replace('\n', "\r\n");
 
         // Rewards for A and B, then Undo in either order: the whole file is back, byte for
-        // byte, also on `\r\n`. An Add whose write failed and whose retry wrote it has an Undo
-        // that works too. Where the block goes (the heading there, added, or right before the
-        // next heading) is the draft's, proved in every Undo order on both endings by
-        // `a_rewards_block_and_its_undo_are_exact_fragments`.
+        // byte, with the heading there, added, or right before the next heading, and on `\r\n`.
+        // An Add whose write failed and whose retry wrote it has an Undo that works too.
         let settings = crate::processing::settings::ProcessingSettings::default();
         let press_of = |page: &mut Sessions, book: &mut Book, fight: &str| {
             page.gv_plan_footer(&settings, book, &plan, None, false)
@@ -6442,6 +6440,12 @@ mod tests {
                 .find(|line| line.words.contains(&format!("Rewards for “{fight}”")))
                 .and_then(crate::design::outcome::plain::PlainLine::press_undo)
         };
+        let compact = before_probe.replace(
+            "## Loot and rewards\n\n## Open threads",
+            "## Loot and rewards\n## Open threads",
+        );
+        assert_ne!(compact, before_probe);
+        let no_heading = before_probe.replace("## Loot and rewards\n", "");
         fs::write(&note.path, &before_probe).unwrap();
         page.draft = Some(Draft::open(&note.path, note.id).unwrap());
         page.rewards = Rewards::default();
@@ -6474,6 +6478,9 @@ mod tests {
         let mut discrepancies = Vec::new();
         for (label, start, reverse, fail_add) in [
             ("existing heading", &before_probe, false, false),
+            ("added heading", &no_heading, false, false),
+            ("adjacent headings", &compact, false, false),
+            ("CRLF, A then B", &original, false, false),
             ("CRLF, B then A", &original, true, false),
             ("failed Add, successful retry", &before_probe, false, true),
         ] {

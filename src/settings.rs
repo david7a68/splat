@@ -490,6 +490,7 @@ mod tests {
         let (id, action) = commands.try_recv().expect("a refresh is due");
         assert!(matches!(action, Action::Refresh(_)));
         assert!(!settings.connecting(), "a refresh is not a new connection");
+        assert_ne!(settings.account(), Account::Busy);
         results
             .send(Reply {
                 id,
