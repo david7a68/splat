@@ -56,9 +56,25 @@ pub struct InspirationRule {
     pub name: String,
     pub effect: Inspiration,
 }
+/// The campaign's run settings, as `Campaign.md` and its initiative rule note hold them: the run
+/// folder and the rules. Each has its own draft and its own Save (issue #1130): the folder on
+/// Link and folder, the rules on Rules and runs.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Options {
     pub folder: String,
+    pub rules: Rules,
+}
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            folder: "Encounter Runs".into(),
+            rules: Rules::default(),
+        }
+    }
+}
+/// How the campaign runs a fight: everything in its run settings but the folder.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Rules {
     pub initiative: Initiative,
     /// The inspiration rules in the campaign's packages and notes. No ruleset comes first.
     pub inspiration_rules: Vec<InspirationRule>,
@@ -69,16 +85,17 @@ pub struct Options {
     /// The house rule notes in play (`splat_in_play`), in the manifest's order.
     pub in_play: Vec<Uuid>,
 }
-impl Default for Options {
-    fn default() -> Self {
-        Self {
-            folder: "Encounter Runs".into(),
-            initiative: Initiative::default(),
-            inspiration_rules: Vec::new(),
-            inspiration_choice: None,
-            house_rules: Vec::new(),
-            in_play: Vec::new(),
-        }
+impl Rules {
+    /// What inspiration does in this campaign's runs: its only rule, or the chosen one of
+    /// several. `None` when its packages have no inspiration rule or none is chosen.
+    pub fn inspiration(&self) -> Option<Inspiration> {
+        let rule = match self.inspiration_rules.as_slice() {
+            [only] => Some(only),
+            rules => rules
+                .iter()
+                .find(|rule| Some(rule.id) == self.inspiration_choice),
+        };
+        rule.map(|rule| rule.effect)
     }
 }
 impl Options {
@@ -132,7 +149,8 @@ impl Options {
                 .get("splat_rule")
                 .and_then(|v| v.get("parameters"))
                 .ok_or("Selected initiative rule has no parameters.")?;
-            result.initiative.grouping = match params.get("grouping").and_then(Value::as_str) {
+            result.rules.initiative.grouping = match params.get("grouping").and_then(Value::as_str)
+            {
                 Some("identical") => Grouping::Identical,
                 Some("individual") => Grouping::Individual,
                 Some("by_side") => Grouping::BySide,
@@ -151,7 +169,7 @@ impl Options {
                     );
                 }
             };
-            result.initiative.roster_ties = match params.get("tie").and_then(Value::as_str) {
+            result.rules.initiative.roster_ties = match params.get("tie").and_then(Value::as_str) {
                 None | Some("core_rule") => false,
                 Some("roster") => true,
                 _ => return Err("The selected initiative tie rule is not supported.".into()),
@@ -162,35 +180,28 @@ impl Options {
                 return Err("Unsupported initiative group order.".into());
             }
         }
-        result.inspiration_rules = inspiration_rules(campaign, catalogue, document);
-        result.house_rules = house_rule_notes(campaign, catalogue, document);
-        result.in_play = splat_campaign::trackers::read_in_play(entry.fields.get("splat_in_play"))?;
+        result.rules.inspiration_rules = inspiration_rules(campaign, catalogue, document);
+        result.rules.house_rules = house_rule_notes(campaign, catalogue, document);
+        result.rules.in_play =
+            splat_campaign::trackers::read_in_play(entry.fields.get("splat_in_play"))?;
         // A note in play that is gone keeps its row, so that the DM can switch it off.
-        for id in &result.in_play {
-            if !result.house_rules.iter().any(|(note, _)| note == id) {
-                result.house_rules.push((*id, format!("{id} (not found)")));
+        for id in &result.rules.in_play {
+            if !result.rules.house_rules.iter().any(|(note, _)| note == id) {
+                result
+                    .rules
+                    .house_rules
+                    .push((*id, format!("{id} (not found)")));
             }
         }
-        result.inspiration_choice = chosen_inspiration(
+        result.rules.inspiration_choice = chosen_inspiration(
             entry
                 .fields
                 .get("splat_rule_choices")
                 .and_then(|v| v.get(inspiration::CHOICE)),
             catalogue,
-            &result.inspiration_rules,
+            &result.rules.inspiration_rules,
         );
         Ok(result)
-    }
-    /// What inspiration does in this campaign's runs: its only rule, or the chosen one of
-    /// several. `None` when its packages have no inspiration rule or none is chosen.
-    pub fn inspiration(&self) -> Option<Inspiration> {
-        let rule = match self.inspiration_rules.as_slice() {
-            [only] => Some(only),
-            rules => rules
-                .iter()
-                .find(|rule| Some(rule.id) == self.inspiration_choice),
-        };
-        rule.map(|rule| rule.effect)
     }
     pub fn directory(&self, campaign: &Campaign) -> Result<PathBuf, String> {
         let name = self.folder.trim();
@@ -242,7 +253,8 @@ impl Options {
             .map(|files| files.into_iter().flatten().collect())
     }
 
-    /// Stage every save without replacing a file. Change settings only after all copies exist.
+    /// Stage every save without replacing a file. Change the folder (`save_folder`) only after
+    /// all copies exist.
     pub fn move_runs_and_save(
         &self,
         old: &Self,
@@ -270,7 +282,7 @@ impl Options {
                 }
                 copied.push((source.clone(), destination, bytes));
             }
-            self.save(campaign, baseline)
+            self.save_folder(campaign, baseline)
         })();
         // Each copy and each source goes only while it holds the bytes this move read
         // (`file_batch::write`, the one conditional write).
@@ -306,12 +318,44 @@ impl Options {
             .then(|| format!("Settings saved and runs copied. {}", warnings.join(" "))))
     }
 
-    pub fn save(&self, campaign: &Campaign, baseline: &str) -> Result<(), String> {
-        self.directory(campaign)?;
+    /// The folder's field as the file holds it: the folder without its outer spaces.
+    fn run_storage(&self) -> Result<Value, String> {
+        serde_yaml_ng::to_value(serde_json::json!({ "directory": self.folder.trim() }))
+            .map_err(|e| e.to_string())
+    }
+
+    /// The manifest, while it still holds `baseline`.
+    fn document_at(campaign: &Campaign, baseline: &str) -> Result<CampaignDocument, String> {
         let document = CampaignDocument::load(campaign)?;
         if document.text != baseline {
             return Err("Campaign settings changed on disk. Reload before saving.".into());
         }
+        Ok(document)
+    }
+
+    /// Writes the run folder alone (`splat_run_storage`): the run folder draft's commit
+    /// (issue #1130). The rules, their note and every other field keep the bytes they have.
+    pub fn save_folder(&self, campaign: &Campaign, baseline: &str) -> Result<(), String> {
+        self.directory(campaign)?;
+        let document = Self::document_at(campaign, baseline)?;
+        let text = splat::content::formats::patch_model(
+            &document.text,
+            &[("splat_run_storage", Some(self.run_storage()?))],
+        )?;
+        crate::file_batch::apply(&[crate::file_batch::Change::text(
+            note_path(&campaign.path, &document.path)?,
+            document.baseline.as_deref(),
+            Some(&text),
+        )])
+        .done()?
+        .map_or(Ok(()), Err)
+    }
+
+    /// Writes the folder and the rules: the rules draft's commit, with the folder as the file
+    /// holds it.
+    pub fn save(&self, campaign: &Campaign, baseline: &str) -> Result<(), String> {
+        self.directory(campaign)?;
+        let document = Self::document_at(campaign, baseline)?;
         let entry = Entry::parse(&document.path, &document.text)?;
         let relative = "Rules/Encounter Initiative.md";
         let rule_path = note_path(&campaign.path, relative)?;
@@ -334,13 +378,13 @@ impl Options {
         } else {
             Uuid::new_v4()
         };
-        let grouping = match self.initiative.grouping {
+        let grouping = match self.rules.initiative.grouping {
             Grouping::Identical => "identical",
             Grouping::Individual => "individual",
             Grouping::BySide => "by_side",
             Grouping::Explicit => "explicit",
         };
-        let value: Value = serde_yaml_ng::from_str(&format!("mechanic: {MECHANIC}\nmode: replace\nimplementation: splat:manual_initiative\nparameters:\n  grouping: {grouping}\n  within_group: {}\n  tie: {}\n  group_bonus: first_npc_in_roster\n", if self.initiative.roster_ties {"roster"}else{"controller"}, if self.initiative.roster_ties {"roster"}else{"core_rule"})).map_err(|e|e.to_string())?;
+        let value: Value = serde_yaml_ng::from_str(&format!("mechanic: {MECHANIC}\nmode: replace\nimplementation: splat:manual_initiative\nparameters:\n  grouping: {grouping}\n  within_group: {}\n  tie: {}\n  group_bonus: first_npc_in_roster\n", if self.rules.initiative.roster_ties {"roster"}else{"controller"}, if self.rules.initiative.roster_ties {"roster"}else{"core_rule"})).map_err(|e|e.to_string())?;
         let source = previous.clone().unwrap_or_else(|| format!("---\nsplat_schema: 2\nsplat_id: {rule_id}\nsplat_kind: rule\nsplat_name: Campaign initiative\nsplat_run_settings: true\nsplat_rule: {{}}\n---\n\nNPC group rolls use the first NPC in roster order as the group's initiative bonus and roll mode. Player initiative is entered separately.\n"));
         let rule = splat::content::formats::patch_model(
             &source,
@@ -369,10 +413,15 @@ impl Options {
         );
         // A choice is kept only while there is something to choose between.
         match self
+            .rules
             .inspiration_choice
-            .filter(|_| self.inspiration_rules.len() > 1)
-            .and_then(|id| self.inspiration_rules.iter().find(|rule| rule.id == id))
-        {
+            .filter(|_| self.rules.inspiration_rules.len() > 1)
+            .and_then(|id| {
+                self.rules
+                    .inspiration_rules
+                    .iter()
+                    .find(|rule| rule.id == id)
+            }) {
             Some(rule) => {
                 choices.insert(
                     inspiration::CHOICE.into(),
@@ -390,25 +439,20 @@ impl Options {
         }
         let mut fields = vec![
             ("splat_rule_choices", Some(choices.into())),
-            (
-                "splat_run_storage",
-                Some(
-                    serde_yaml_ng::to_value(serde_json::json!({"directory":self.folder.trim()}))
-                        .map_err(|e| e.to_string())?,
-                ),
-            ),
+            ("splat_run_storage", Some(self.run_storage()?)),
         ];
         // The in-play list changes only when a switch changed, so a campaign with no house rule
         // note gains no key.
         if splat_campaign::trackers::read_in_play(entry.fields.get("splat_in_play"))?
-            != self.in_play
+            != self.rules.in_play
         {
             fields.push((
                 "splat_in_play",
-                (!self.in_play.is_empty())
+                (!self.rules.in_play.is_empty())
                     .then(|| {
                         serde_yaml_ng::to_value(
-                            self.in_play
+                            self.rules
+                                .in_play
                                 .iter()
                                 .map(|id| serde_json::json!({ "id": id }))
                                 .collect::<Vec<_>>(),
@@ -697,12 +741,12 @@ mod tests {
     #[test]
     fn no_inspiration_rule_comes_first() {
         // Without a rule in the campaign's packages or notes, there is no inspiration.
-        assert_eq!(Options::default().inspiration(), None);
+        assert_eq!(Options::default().rules.inspiration(), None);
         let dir = tempfile::tempdir().unwrap();
         let campaign = campaign(dir.path());
         let load = || {
             let catalogue = Catalogue::load(&[], Some(&campaign)).unwrap();
-            Options::load(&campaign, &catalogue).unwrap()
+            Options::load(&campaign, &catalogue).unwrap().rules
         };
         // A new campaign uses the SRD 5.2.1 package, and so its rule.
         assert_eq!(load().inspiration(), Some(Inspiration::Reroll));
@@ -723,8 +767,11 @@ mod tests {
         };
         for effect in [Inspiration::Advantage, Inspiration::Reroll] {
             let chosen = Options {
-                inspiration_choice: Some(pick(effect)),
-                ..both.clone()
+                rules: Rules {
+                    inspiration_choice: Some(pick(effect)),
+                    ..both.clone()
+                },
+                ..Options::default()
             };
             let document = CampaignDocument::load(&campaign).unwrap();
             chosen.save(&campaign, &document.text).unwrap();
@@ -733,8 +780,11 @@ mod tests {
         // The chosen note is deleted: the settings still load, and the one rule left applies.
         let document = CampaignDocument::load(&campaign).unwrap();
         Options {
-            inspiration_choice: Some(pick(Inspiration::Advantage)),
-            ..both.clone()
+            rules: Rules {
+                inspiration_choice: Some(pick(Inspiration::Advantage)),
+                ..both.clone()
+            },
+            ..Options::default()
         }
         .save(&campaign, &document.text)
         .unwrap();
@@ -761,7 +811,8 @@ mod tests {
             .fields
             .insert("splat_rule_choices".into(), choices.into());
         let read = Options::read(&entry, &campaign, &catalogue, &document)
-            .expect("a choice that is gone does not stop the load");
+            .expect("a choice that is gone does not stop the load")
+            .rules;
         assert_eq!(read.inspiration_choice, None);
         assert_eq!(read.inspiration(), Some(Inspiration::Reroll));
         // And at the choice's own boundary: one that is gone, and one that is not an
@@ -890,8 +941,8 @@ mod tests {
         let catalogue = Catalogue::load(&[], Some(&campaign)).unwrap();
         let loaded = Options::load(&campaign, &catalogue).unwrap();
         assert_eq!(
-            (&loaded.folder, &loaded.initiative),
-            (&next.folder, &next.initiative)
+            (&loaded.folder, &loaded.rules.initiative),
+            (&next.folder, &next.rules.initiative)
         );
     }
 
@@ -929,18 +980,20 @@ mod tests {
         let document = CampaignDocument::load(&campaign).unwrap();
         let options = Options {
             folder: "Sessions/Combat".into(),
-            initiative: Initiative {
-                grouping: Grouping::BySide,
-                roster_ties: true,
+            rules: Rules {
+                initiative: Initiative {
+                    grouping: Grouping::BySide,
+                    roster_ties: true,
+                },
+                ..Rules::default()
             },
-            ..Options::default()
         };
         options.save(&campaign, &document.text).unwrap();
         let catalogue = Catalogue::load(&[], Some(&campaign)).unwrap();
         let loaded = Options::load(&campaign, &catalogue).unwrap();
         assert_eq!(
-            (&loaded.folder, &loaded.initiative),
-            (&options.folder, &options.initiative)
+            (&loaded.folder, &loaded.rules.initiative),
+            (&options.folder, &options.rules.initiative)
         );
         assert_eq!(
             options.directory(&campaign).unwrap(),

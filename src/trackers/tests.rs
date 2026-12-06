@@ -160,13 +160,16 @@ fn race() -> Race {
     // The switch in Campaign → Rules and runs puts the note in play.
     let catalogue = crate::content_workspace::Catalogue::load(&[], Some(&campaign)).unwrap();
     let mut options = Options::load(&campaign, &catalogue).unwrap();
-    assert_eq!(options.house_rules, vec![(id, "Tournament".to_owned())]);
-    assert!(options.in_play.is_empty());
-    options.in_play.push(id);
+    assert_eq!(
+        options.rules.house_rules,
+        vec![(id, "Tournament".to_owned())]
+    );
+    assert!(options.rules.in_play.is_empty());
+    options.rules.in_play.push(id);
     let document = CampaignDocument::load(&campaign).unwrap();
     options.save(&campaign, &document.text).unwrap();
     assert_eq!(
-        Options::load(&campaign, &catalogue).unwrap().in_play,
+        Options::load(&campaign, &catalogue).unwrap().rules.in_play,
         vec![id]
     );
     let index = Arc::new(ContentIndex::load(&[], Some(&campaign)).unwrap());
@@ -2093,9 +2096,12 @@ fn no_note_in_play_reads_no_ledger_and_shows_nothing() {
         &crate::content_workspace::Catalogue::load(&[], Some(&race.campaign)).unwrap(),
     )
     .unwrap();
-    let id = options.in_play[0];
-    assert_eq!(options.house_rules, [(id, format!("{id} (not found)"))]);
-    options.in_play.clear();
+    let id = options.rules.in_play[0];
+    assert_eq!(
+        options.rules.house_rules,
+        [(id, format!("{id} (not found)"))]
+    );
+    options.rules.in_play.clear();
     let document = CampaignDocument::load(&race.campaign).unwrap();
     options.save(&race.campaign, &document.text).unwrap();
     assert!(

@@ -288,6 +288,8 @@ pub(crate) enum SettingsForm {
     RunSettings,
     /// Campaign → Link and folder: the Session folder.
     SessionFolder,
+    /// Campaign → Link and folder: the run folder.
+    RunFolder,
     /// The campaign details form (name and folder), on Settings → Account and Link and folder.
     CampaignDetails,
     /// Settings → Recording and processing.
@@ -295,10 +297,11 @@ pub(crate) enum SettingsForm {
 }
 
 impl SettingsForm {
-    pub(crate) const ALL: [Self; 5] = [
+    pub(crate) const ALL: [Self; 6] = [
         Self::Packages,
         Self::RunSettings,
         Self::SessionFolder,
+        Self::RunFolder,
         Self::CampaignDetails,
         Self::Recording,
     ];
@@ -309,6 +312,7 @@ impl SettingsForm {
             Self::Packages => "content",
             Self::RunSettings => "run-settings",
             Self::SessionFolder => "session-folder",
+            Self::RunFolder => "run-folder",
             Self::CampaignDetails => "campaign-details",
             Self::Recording => "recording-settings",
         }
@@ -320,6 +324,7 @@ impl SettingsForm {
             Self::Packages => CAMPAIGN_DRAFT,
             Self::RunSettings => encounters::RUN_SETTINGS_DRAFT,
             Self::SessionFolder => "Session folder draft",
+            Self::RunFolder => "Run folder draft",
             Self::CampaignDetails => "Campaign details draft",
             Self::Recording => "Recording settings draft",
         }
@@ -330,7 +335,9 @@ impl SettingsForm {
         match self {
             Self::Packages => (Page::Campaign, DraftTab::Campaign(CampaignTab::Packages)),
             Self::RunSettings => (Page::Campaign, DraftTab::Campaign(CampaignTab::RunSettings)),
-            Self::SessionFolder => (Page::Campaign, DraftTab::Campaign(CampaignTab::Link)),
+            Self::SessionFolder | Self::RunFolder => {
+                (Page::Campaign, DraftTab::Campaign(CampaignTab::Link))
+            }
             Self::CampaignDetails => (Page::Settings, DraftTab::Settings(SettingsTab::Account)),
             Self::Recording => (Page::Settings, DraftTab::Settings(SettingsTab::Recording)),
         }
@@ -342,6 +349,7 @@ impl SettingsForm {
             Self::Packages => app.campaign_content.dirty(),
             Self::RunSettings => app.encounters.settings_unsaved(),
             Self::SessionFolder => app.sessions.folder_unsaved(),
+            Self::RunFolder => app.encounters.folder_unsaved(),
             Self::CampaignDetails => {
                 app.campaigns.editing().is_some() && !app.campaigns.form_unchanged()
             }
@@ -357,6 +365,7 @@ impl SettingsForm {
             Self::SessionFolder => {
                 format!("The session folder for {campaign} has unsaved changes.")
             }
+            Self::RunFolder => format!("The run folder for {campaign} has unsaved changes."),
             Self::CampaignDetails => "Campaign details have unsaved changes.".to_owned(),
             Self::Recording => "Recording and processing settings have unsaved changes.".to_owned(),
         }
@@ -1580,7 +1589,7 @@ impl Splat {
         }
         if std::mem::take(&mut self.encounters.wants_run_folder) {
             self.page = Page::Campaign;
-            self.set_campaign_tab(CampaignTab::RunSettings);
+            self.set_campaign_tab(CampaignTab::Link);
         }
         let asker = self.plan_asker.take();
         if let Some(campaign) = &active {

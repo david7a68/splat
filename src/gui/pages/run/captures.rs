@@ -2050,15 +2050,15 @@ fn run_no_groups() {
     shell.capture("run-no-groups__01-no-groups__1200x800");
 }
 
-/// Scenario `run-folder-defect`: the campaign's run folder edited in Rules and runs warns that
+/// Scenario `run-folder-defect`: the campaign's run folder edited on Link and folder warns that
 /// the runs stay in the old folder, with the choice to move them.
 #[test]
 fn run_folder_defect() {
     let mut shell = Shell::new("run-folder-defect", Seed::Campaign);
     shell.update(|root, _, cx| root.show_page(Page::Campaign, cx));
-    shell.click("Rules and runs");
+    shell.click("Link and folder");
     for _ in 0..200 {
-        if shell.read(|root| root.app.encounters.run_form().is_some()) {
+        if shell.read(|root| root.app.encounters.run_folder().is_some()) {
             break;
         }
         // The settings are read on a thread of their own, in real time.
@@ -2070,8 +2070,8 @@ fn run_folder_defect() {
     shell.press("ctrl-a");
     shell.type_text("Elsewhere");
     assert_eq!(
-        shell.read(|root| root.app.encounters.run_form().expect("the form").folder),
-        "Elsewhere"
+        shell.read(|root| root.app.encounters.run_folder().map(str::to_owned)),
+        Some("Elsewhere".to_owned())
     );
     // The runs the old folder keeps are read after the edit: wait on the choices they bring.
     for _ in 0..200 {
