@@ -126,8 +126,9 @@ pub fn begin_frame(window: &mut Window, cx: &mut App) {
     if open
         && let Some(frame) = first
         && frame.is_focused(window)
+        && step_in(&frame, true, window, cx)
     {
-        step_in(&frame, true, window, cx);
+        super::focus::opened_on(window, cx);
     }
 }
 
