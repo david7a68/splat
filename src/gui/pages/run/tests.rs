@@ -3,7 +3,7 @@
 //! captures.
 use crate::Page;
 use crate::encounter_run::{Command, Panel, Phase};
-use crate::fixtures::{RUN, Seed};
+use crate::fixtures::{GROUP_GOBLINS, RUN, Seed};
 use crate::gui::harness::Shell;
 use gpui::{px, size};
 
@@ -1766,10 +1766,41 @@ fn names() -> Vec<String> {
         .collect()
 }
 
-/// Arrivals: each group's heading says the fight after
-/// it joins; a typed total and Enter add the group; a total that ties a row gives the footer's
-/// Move, which moves the arrival before that row; a group dragged to the initiative list joins
-/// as its Add does.
+/// `shell` with a second `Goblin Wave` in `Encounter Groups/North`, its run open on Arrivals:
+/// the shell, then the two groups' ids, the first folder's, then North's.
+fn arrivals_with_twin(mut shell: Shell) -> (Shell, uuid::Uuid, uuid::Uuid) {
+    let north = splat::character::stable_id("visual:group:goblin-wave-north");
+    shell.update(|root, _, _| {
+        let campaign = root.app.campaigns.active_campaign().unwrap();
+        let relative = format!("Encounter Groups/North/{GROUP_GOBLINS}.md");
+        let fields = format!(
+            "splat_id: {north}\nsplat_kind: encounter_group\nsplat_name: {GROUP_GOBLINS}\nsplat_encounter_group:\n  side: enemies\n  members:\n  - creature: {{key: 'dnd2024:creatures/goblin_warrior'}}\n    count: 2\n"
+        );
+        let text = splat::content::formats::fixture(&relative, &fields, "").unwrap();
+        crate::test_support::write_note_fixture(&campaign.path, &relative, None, &text).unwrap();
+    });
+    open_saved(&mut shell, RUN);
+    shell.click("Add to fight");
+    let (panel, first) = shell.read(|root| {
+        let run = root.app.encounters.run().unwrap();
+        let first = run
+            .groups
+            .iter()
+            .flat_map(|groups| groups.iter())
+            .find(|group| group.name == GROUP_GOBLINS && group.id != north)
+            .map(|group| group.id);
+        (run.panel, first)
+    });
+    assert_eq!(panel, Panel::Groups);
+    (shell, first.expect("the first Goblin Wave"), north)
+}
+
+/// Arrivals: a group for any encounter is found in Find a group (`kit::Picker`), not listed.
+/// Each chosen group's heading says the fight after it joins; a typed total and Enter add the
+/// group; a total that ties a row gives the footer's Move, which moves the arrival before that
+/// row; a group dragged to the initiative list joins as its Add does. At 960 × 1080, two groups
+/// of one name are two rows, told apart by their folders, and Down, Enter chooses the second by
+/// its id, with the keyboard in its total; Escape gives the keyboard back to the trigger.
 #[test]
 fn run_arrivals_add_tie_and_drag() {
     let mut shell = Shell::new("run-arrivals", Seed::Groups);
@@ -1792,6 +1823,19 @@ fn run_arrivals_add_tie_and_drag() {
             .collect()
     });
     assert!(groups.len() >= 2, "two groups can join: {groups:?}");
+    let (first, first_count) = groups[0].clone();
+    assert!(
+        shell
+            .bounds(&format!("Initiative total for {first}"))
+            .is_none(),
+        "a group for any encounter is found, not listed"
+    );
+    let search = "Find a group";
+    for (name, _) in &groups[..2] {
+        shell.click(search);
+        shell.type_text(name);
+        shell.press("enter");
+    }
     assert!(
         names().iter().any(|name| name.contains("Fight after: ")),
         "a heading says the fight after its group joins: {:?}",
@@ -1833,7 +1877,6 @@ fn run_arrivals_add_tie_and_drag() {
             .expect("a row with initiative");
         (run.state.participants.len(), tie)
     });
-    let (first, first_count) = groups[0].clone();
     shell.click(&format!("Initiative total for {first}"));
     shell.type_text(&tie.to_string());
     shell.press("enter");
@@ -1933,6 +1976,75 @@ fn run_arrivals_add_tie_and_drag() {
         }),
         (count, Some(waits)),
         "Enter says why the group waits"
+    );
+
+    // At the smallest window, two groups of one name: Down, Enter chooses the second by its
+    // id, and its total takes the keyboard.
+    let (mut shell, root_twin, north_twin) = arrivals_with_twin(Shell::with_size(
+        "run-arrivals",
+        Seed::Groups,
+        size(px(960.0), px(1080.0)),
+    ));
+    shell.click(search);
+    shell.type_text("goblin wave");
+    let rows = [
+        format!("{GROUP_GOBLINS} · Encounter Groups"),
+        format!("{GROUP_GOBLINS} · Encounter Groups/North"),
+    ]
+    .map(|name| {
+        shell
+            .bounds(&name)
+            .map(|at| at.origin.y)
+            .unwrap_or_else(|| panic!("{name} is a row: {:?}", names()))
+    });
+    shell.capture("run-arrivals__03-find-a-group__960x1080");
+    let second = if rows[1] > rows[0] {
+        north_twin
+    } else {
+        root_twin
+    };
+    shell.press("down");
+    shell.press("enter");
+    shell.type_text("7");
+    assert_eq!(
+        shell.read(|root| {
+            let run = root.app.encounters.run().unwrap();
+            let picked = run
+                .arrival_offer
+                .picks()
+                .map(|group| group.id)
+                .collect::<Vec<_>>();
+            (picked, run.group_totals.get(&second).cloned())
+        }),
+        (vec![second], Some("7".to_owned())),
+        "the second Goblin Wave is chosen by its id, and its total has the keyboard"
+    );
+    // Find a group finds a group that has a row: Enter moves the keyboard to that row, and the
+    // group does not show twice.
+    shell.click(search);
+    shell.type_text("goblin wave");
+    shell.press("down");
+    shell.press("enter");
+    shell.type_text("1");
+    assert_eq!(
+        shell.read(|root| {
+            let run = root.app.encounters.run().unwrap();
+            let shown = run.arrival_offer.items().iter().filter(|item| {
+                matches!(item, crate::encounter_run::ArrivalItem::Group(group) if group.id == second)
+            });
+            (shown.count(), run.group_totals.get(&second).cloned())
+        }),
+        (1, Some("71".to_owned())),
+        "a shown group found again takes the keyboard in its one row"
+    );
+    // Escape gives the keyboard back to the trigger: Enter opens it again.
+    shell.click(search);
+    shell.press("escape");
+    assert!(shell.bounds("Search groups").is_none(), "Escape closed it");
+    shell.press("enter");
+    assert!(
+        shell.bounds("Search groups").is_some(),
+        "Enter on its trigger opened it"
     );
 }
 

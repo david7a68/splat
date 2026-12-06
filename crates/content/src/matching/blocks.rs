@@ -7,6 +7,7 @@
 const MOST: usize = 512;
 
 /// See the module's words.
+#[derive(Clone)]
 pub(super) struct Blocks<T> {
     /// Each block holds one or more entries; the blocks in order hold the list in order.
     blocks: Vec<Vec<T>>,
