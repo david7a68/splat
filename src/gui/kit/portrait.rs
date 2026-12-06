@@ -27,24 +27,29 @@ pub fn portrait(path: Option<&Path>, name: &str, size: Pixels) -> Div {
             .text_color(colors().muted)
             .child(letter.clone())
     };
-    match path.filter(|path| path.is_file()) {
-        // A file that is not an image Splat can draw shows the initial, as no file does.
-        Some(path) => disc.child({
-            let initial = initial.clone();
-            img(path.to_path_buf())
-                .size(size)
-                .rounded_full()
-                .object_fit(ObjectFit::Cover)
-                .with_fallback(move || {
-                    div()
-                        .size(size)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(initial())
-                        .into_any_element()
-                })
-        }),
+    // No file-system call on a frame: GPUI's image cache loads the file once, and a missing
+    // file, one that is not an image or one still loading shows the initial.
+    match path {
+        Some(path) => {
+            let centred = move |initial: &dyn Fn() -> gpui::Div| {
+                div()
+                    .size(size)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(initial())
+                    .into_any_element()
+            };
+            let (failed, loading) = (initial.clone(), initial.clone());
+            disc.child(
+                img(path.to_path_buf())
+                    .size(size)
+                    .rounded_full()
+                    .object_fit(ObjectFit::Cover)
+                    .with_fallback(move || centred(&failed))
+                    .with_loading(move || centred(&loading)),
+            )
+        }
         None => disc.child(initial()),
     }
 }
