@@ -9,8 +9,8 @@ use crate::timeline::page::{RowTint, RowWords, long_rest_status, short_session};
 use crate::timeline::{Kind, kind_icon};
 use gpui::{
     AnyElement, Context, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement,
-    ScrollStrategy, SharedString, StatefulInteractiveElement, Styled, StyledText, TextRun, Window,
-    div, prelude::*, px,
+    ScrollStrategy, SharedString, StatefulInteractiveElement, Styled, StyledText, TextRun, div,
+    prelude::*, px,
 };
 
 /// A row's height, and the gap under it.
@@ -20,11 +20,7 @@ const ROW_GAP: gpui::Pixels = px(6.0);
 const ICON_COLUMN: gpui::Pixels = px(16.0);
 
 /// The list, or `No matching events` when the filters hide every event.
-pub(crate) fn render(
-    root: &mut SplatRoot,
-    _window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+pub(crate) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let view = root.app.timeline_page.view(&root.app.timeline);
     if view.rows.is_empty() {
         // An unreadable file has its own message, and no filter caused it.

@@ -45,12 +45,7 @@ impl CopyDialog {
     pub fn new(source: CopySource, campaigns: &Campaigns, ctx: &StateContext) -> Self {
         let modules = campaigns.modules().to_vec();
         let campaign = source.campaign.clone();
-        let (tx, rx) = mpsc::channel();
-        let ctx = ctx.waker();
-        std::thread::spawn(move || {
-            let _ = tx.send(Catalogue::load(&modules, campaign.as_ref()));
-            ctx.request_repaint();
-        });
+        let pending = ctx.background(move || Catalogue::load(&modules, campaign.as_ref()));
         Self {
             name: source.entry.name.clone(),
             // The likeliest place is the active campaign, unless the entry is already there.
@@ -62,7 +57,7 @@ impl CopyDialog {
             folder: String::new(),
             plan: None,
             catalogue: None,
-            pending: Some(rx),
+            pending: Some(pending),
             error: None,
             completed: None,
             refresh: None,

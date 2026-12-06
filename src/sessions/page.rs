@@ -1458,7 +1458,7 @@ fn apply_draft_act(draft: &mut Draft, act: &DraftAct) {
         // with the new words to compare.
         DraftAct::Overwrite => {
             if !draft.overwrite() {
-                draft.show_disk();
+                draft.look_at_file();
             }
         }
         DraftAct::Reload => {
@@ -5009,19 +5009,6 @@ impl Sessions {
         self.saved.get(&self.of_session(self.selected)).is_some()
     }
 
-    /// A processing failure for the open session, as the job would raise it.
-    pub fn simulate_alert(&mut self, words: &str) {
-        let session = self.selected.expect("an open session");
-        self.raise(Alert {
-            session,
-            can_record: false,
-            retry: None,
-            said: None,
-            word: "Processing failed",
-            words: words.to_owned(),
-        });
-    }
-
     /// Processing of the open session finishes now, as the background job would.
     pub fn simulate_job_finished(&mut self) {
         let session = self.selected.expect("an open session");
@@ -6156,14 +6143,13 @@ mod tests {
     }
 
     #[test]
-    fn read_plan_summary_keeps_mixed_notes_and_repeated_fights_in_the_file() {
+    fn read_plan_summary_compacts_repeated_fights_and_keeps_surrounding_text() {
         let fights = [bridge_ambush()];
         let source = "## Plan for tonight\n\n- [[Bridge Ambush]]\n- [[Bridge Ambush]]\n\n## What happened\n\nWe crossed the bridge.\n";
         let compact = read_plan(source, &fights, &[], true);
         assert!(!compact.contains("Plan for tonight"));
         assert!(!compact.contains("[[Bridge Ambush]]"));
         assert!(compact.contains("We crossed the bridge."));
-        assert_eq!(source.matches("[[Bridge Ambush]]").count(), 2);
         let tab = read_plan(source, &fights, &[], false);
         assert!(tab.contains("2 fights, in the plan"));
         assert!(!tab.contains("at left"));
@@ -6210,7 +6196,6 @@ mod tests {
             let source = format!(
                 "## Plan for tonight\n\n{links}\n\n## What happened\n\nWe reached the mill.\n"
             );
-            let before = source.clone();
             let compact = read_plan(&source, &fights, &groups, true);
             assert!(!compact.contains("Plan for tonight"));
             assert!(compact.contains("We reached the mill."));
@@ -6218,7 +6203,6 @@ mod tests {
                 read_plan(&source, &fights, &groups, false)
                     .contains(&format!("{count}, in the plan"))
             );
-            assert_eq!(source, before);
         }
         for lines in [
             "- [[Ash Pack]]\nAsk the ferryman.",
@@ -6235,7 +6219,7 @@ mod tests {
     }
 
     #[test]
-    fn read_view_keeps_inline_note_and_event_links_without_rewriting_the_note() {
+    fn read_view_keeps_inline_note_and_event_links() {
         let mut book = Book::default();
         let id = book.add(Kind::LongRest, None);
         book.events_mut()[0].title = "Rest at the mill".into();
@@ -6243,7 +6227,6 @@ mod tests {
         let rendered = words_to_read(&source, &book);
         assert!(rendered.contains("[Bridge Ambush](<splat-note:Bridge Ambush>)"));
         assert!(rendered.contains(&format!("[Old name](<splat-note:Timeline#^{id}>)")));
-        assert!(source.contains("|Old name]]"));
     }
 
     /// W14's one test for the session being played. Its callers are the Log stamp
@@ -6403,18 +6386,15 @@ mod tests {
         assert!(!sessions.gv_list_hides());
     }
 
-    /// Round 28 K4a, the New session form's facts: the chosen template is read from the folder
-    /// at the press (changed or removed outside Splat since the form opened), a refused press
-    /// keeps the form and its words, and the form belongs to its campaign (a switch ends it, and
-    /// B's form never offers A's template).
-    #[test]
-    fn the_new_session_form_reads_its_template_at_the_press_and_keeps_to_its_campaign() {
+    fn two_campaigns_with_sessions(
+        first_template: &str,
+    ) -> ([tempfile::TempDir; 2], [Campaign; 2]) {
         let dirs = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
-        let [a, b] = [0, 1].map(|at| {
+        let campaigns = [0, 1].map(|at| {
             let campaign = Campaign::local(
-                Uuid::from_u128(at + 1),
+                Uuid::from_u128(at as u128 + 1),
                 format!("Campaign {at}"),
-                dirs[at as usize].path(),
+                dirs[at].path(),
             );
             crate::content_workspace::CampaignDocument::new(&campaign)
                 .unwrap()
@@ -6422,8 +6402,13 @@ mod tests {
                 .unwrap();
             let folder = super::super::open_folder(&campaign).unwrap();
             if at == 0 {
-                fs::create_dir_all(folder.join(super::super::TEMPLATES)).unwrap();
-                fs::write(folder.join(super::super::TEMPLATES).join("Mine.md"), "Mine").unwrap();
+                let templates = folder.join(super::super::TEMPLATES);
+                fs::create_dir_all(&templates).unwrap();
+                fs::write(
+                    templates.join(format!("{first_template}.md")),
+                    first_template,
+                )
+                .unwrap();
             }
             create_note(
                 &folder,
@@ -6438,6 +6423,16 @@ mod tests {
             .unwrap();
             campaign
         });
+        (dirs, campaigns)
+    }
+
+    /// Round 28 K4a, the New session form's facts: the chosen template is read from the folder
+    /// at the press (changed or removed outside Splat since the form opened), a refused press
+    /// keeps the form and its words, and the form belongs to its campaign (a switch ends it, and
+    /// B's form never offers A's template).
+    #[test]
+    fn the_new_session_form_reads_its_template_at_the_press_and_keeps_to_its_campaign() {
+        let (_dirs, [a, b]) = two_campaigns_with_sessions("Mine");
         let mine = a
             .path
             .join("Sessions")
@@ -6545,35 +6540,7 @@ mod tests {
     /// back, the ended result stays ended.
     #[test]
     fn a_folder_move_result_is_its_campaigns_over_a_switch_and_a_lost_folder() {
-        let dirs = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
-        let [a, b] = [0, 1].map(|at| {
-            let campaign = Campaign::local(
-                Uuid::from_u128(at + 1),
-                format!("Campaign {at}"),
-                dirs[at as usize].path(),
-            );
-            crate::content_workspace::CampaignDocument::new(&campaign)
-                .unwrap()
-                .save()
-                .unwrap();
-            let folder = super::super::open_folder(&campaign).unwrap();
-            if at == 0 {
-                fs::create_dir_all(folder.join(super::super::TEMPLATES)).unwrap();
-                fs::write(folder.join(super::super::TEMPLATES).join("One.md"), "One").unwrap();
-            }
-            create_note(
-                &folder,
-                &NewNote {
-                    number: 1,
-                    title: "One",
-                    date: "2026-11-01",
-                    campaign: &campaign.name,
-                    template: "",
-                },
-            )
-            .unwrap();
-            campaign
-        });
+        let (_dirs, [a, b]) = two_campaigns_with_sessions("One");
         const A_MOVED: &str = "Moved 1 note and 1 template to Moved A.";
         const B_MOVED: &str = "Moved 1 note to Moved B.";
         const MISSING: &str = "Splat cannot find the session folder ";

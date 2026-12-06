@@ -200,6 +200,22 @@ pub struct TextField {
 type ListKeys = Rc<dyn Fn(&gpui::KeyDownEvent, &mut Window, &mut App)>;
 
 impl TextField {
+    /// A named search input, with its change handler bound to the view that owns its words.
+    pub fn search_for<V: 'static>(
+        id: impl Into<ElementId>,
+        words: impl Into<SharedString>,
+        name: impl Into<SharedString>,
+        placeholder: impl Into<SharedString>,
+        cx: &Context<V>,
+        change: impl Fn(&mut V, &str) + 'static,
+    ) -> Self {
+        Self::new(id, words)
+            .search()
+            .name(name)
+            .placeholder(placeholder)
+            .on_change(super::on_edit(cx, change))
+    }
+
     pub fn new(id: impl Into<ElementId>, value: impl Into<SharedString>) -> Self {
         Self {
             id: id.into(),

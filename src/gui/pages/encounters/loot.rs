@@ -134,7 +134,7 @@ pub(super) fn list(
     let stored = Arc::new(stored);
     // The list is its own Undo scope: Ctrl+Z with the keyboard in it presses its removal's Undo.
     let scope = kit::UndoScope::new(ElementId::Name(format!("loot:{key}").into()));
-    let mut list = scope.surface(div()).flex().flex_col().gap(XS);
+    let mut list = scope.column().gap(XS);
     for at in 0..lines.len() {
         list = list.child(line_row(
             &key,

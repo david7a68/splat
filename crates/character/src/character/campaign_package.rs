@@ -3619,7 +3619,14 @@ mod tests {
             )
         };
         let proposals = review(campaign.path(), &only_other(), &records);
+        assert_eq!(proposals.len(), 1);
         assert_eq!(proposals[0].change, Move::ToCampaign);
+        save_sheet(campaign.path(), &only_other(), &records[0]);
+        assert!(
+            sheet_uses(&records[0], campaign.path(), WAND),
+            "a save keeps the old route until the change is applied"
+        );
+        assert!(campaign_notes(campaign.path(), "item").is_empty());
         let applied = apply(campaign.path(), &only_other(), &records, &proposals);
         assert_eq!(
             outcomes(&applied, &proposals),
@@ -3633,7 +3640,16 @@ mod tests {
             campaign.path(),
             Uuid::from_u128(21)
         ));
-        let note = campaign_notes(campaign.path(), "item").remove(0);
+        assert!(!sheet_uses(&records[0], campaign.path(), WAND));
+        let notes = campaign_notes(campaign.path(), "item");
+        assert_eq!(notes.len(), 1);
+        let note = &notes[0];
+        assert!(review(campaign.path(), &none(), &records).is_empty());
+        assert_eq!(
+            review(campaign.path(), &enabled(&folder), &records)[0].change,
+            to_rod(),
+            "the original package can take the definition again"
+        );
 
         // The other package is still only a choice, and taking it clears the campaign note.
         let proposals = review(campaign.path(), &only_other(), &records);
@@ -5402,26 +5418,39 @@ mod tests {
         assert!(proposals[0].key.starts_with(UNROUTED));
         let keys = proposals.clone();
 
-        // A copy with the same identity in another folder, which sorts first: the removal names
-        // one file, so it is blocked, and the reviewed choice archives neither.
+        // A sync copy blocks the reviewed removal, whether it is next to the note or elsewhere.
         let text = fs::read_to_string(&note).unwrap();
         let backup = campaign.path().join("A-backup/Kept.md");
         fs::create_dir_all(backup.parent().unwrap()).unwrap();
-        fs::write(&backup, &text).unwrap();
-        let blocked = review(campaign.path(), &destinations, &records);
-        assert_eq!(blocked.len(), 1);
-        assert!(
-            blocked[0].blocked.as_deref().is_some_and(|why| why
-                .starts_with("2 notes have this identity: A-backup/Kept.md, ")
-                && why.ends_with(". Keep one.")),
-            "{blocked:?}"
-        );
-        let applied = apply(campaign.path(), &destinations, &records, &keys);
-        assert_eq!(applied.lines[0].outcome, Outcome::Stale);
-        assert_eq!(fs::read_to_string(&backup).unwrap(), text);
-        assert_eq!(fs::read_to_string(&note).unwrap(), text);
-        assert!(!backup.with_extension("md.splat-archive").exists());
-        fs::remove_file(&backup).unwrap();
+        for copy in [&backup, &note.with_file_name("Wand copy.md")] {
+            fs::write(copy, &text).unwrap();
+            let blocked = review(campaign.path(), &destinations, &records);
+            assert_eq!(blocked.len(), 1, "{blocked:?}");
+            let mut paths = [
+                relative(campaign.path(), copy),
+                relative(campaign.path(), &note),
+            ];
+            paths.sort();
+            assert_eq!(
+                blocked[0].blocked.as_deref(),
+                Some(
+                    format!(
+                        "2 notes have this identity: {}. Keep one.",
+                        paths.join(", ")
+                    )
+                    .as_str()
+                )
+            );
+            let before = tree(campaign.path());
+            let applied = apply(campaign.path(), &destinations, &records, &keys);
+            assert_eq!(applied.lines[0].outcome, Outcome::Stale, "{copy:?}");
+            assert_eq!(
+                tree(campaign.path()),
+                before,
+                "the stale removal writes nothing"
+            );
+            fs::remove_file(copy).unwrap();
+        }
 
         let applied = apply(campaign.path(), &destinations, &records, &keys);
         let archive = note.with_extension("md.splat-archive");
@@ -5506,37 +5535,6 @@ mod tests {
         assert!(
             twice <= 2 * once,
             "100 notes: {once} places; 200 notes: {twice}"
-        );
-    }
-
-    #[test]
-    fn a_change_of_packages_moves_nothing_until_it_is_applied() {
-        let (campaign, _shared, folder) = campaign_with_listed_rod();
-        let records = [with_words()];
-        save_sheet(campaign.path(), &enabled(&folder), &records[0]);
-        let proposals = review(campaign.path(), &none(), &records);
-        assert_eq!(proposals.len(), 1);
-        assert_eq!(proposals[0].change, Move::ToCampaign);
-        // A refresh follows the route that stands.
-        save_sheet(campaign.path(), &none(), &records[0]);
-        assert!(sheet_uses(&records[0], campaign.path(), WAND));
-        assert!(campaign_notes(campaign.path(), "item").is_empty());
-
-        let applied = apply(campaign.path(), &none(), &records, &proposals);
-        assert_eq!(
-            outcomes(&applied, &proposals),
-            [Outcome::Moved {
-                archived: Vec::new(),
-                kept: None
-            }]
-        );
-        assert!(!sheet_uses(&records[0], campaign.path(), WAND));
-        assert_eq!(campaign_notes(campaign.path(), "item").len(), 1);
-        assert!(review(campaign.path(), &none(), &records).is_empty());
-        // The package note keeps the ID, so it can take the entry again.
-        assert_eq!(
-            review(campaign.path(), &enabled(&folder), &records)[0].change,
-            to_rod()
         );
     }
 

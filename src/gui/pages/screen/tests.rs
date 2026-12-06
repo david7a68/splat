@@ -2498,8 +2498,8 @@ fn entry_tile_shows_its_pins_as_tabs() {
             &["Pin an entry"],
         );
         shell.capture(&format!("screen-entries__07-missing-narrow__{suffix}"));
-        let path = shell.read_app(|app| app.screen.path().expect("a campaign"));
-        let original = fs::read(&path).unwrap();
+        let path = shell.read_app(|app| app.screen.file().expect("a campaign"));
+        let original = path.read().unwrap();
         shell.type_in("Replace entry", "wolf");
         shell.press("enter");
         assert_eq!(
@@ -2514,7 +2514,7 @@ fn entry_tile_shows_its_pins_as_tabs() {
         );
         shell.click("Undo replace “Wolf”");
         assert_eq!(
-            fs::read(&path).unwrap(),
+            path.read().unwrap(),
             original,
             "Undo restores the original bytes"
         );
@@ -2636,8 +2636,8 @@ fn entry_tile_links_open_in_lookup() {
     );
     // The file, not the grid: a load reads a second pin of one entry as one tab, so only the
     // bytes show a second pin written.
-    let path = shell.read_app(|app| app.screen.path().expect("a campaign"));
-    let held = fs::read(&path).unwrap();
+    let path = shell.read_app(|app| app.screen.file().expect("a campaign"));
+    let held = path.read().unwrap();
     let link = link_at(&mut shell);
     shell.click_at_with(
         link,
@@ -2652,7 +2652,7 @@ fn entry_tile_links_open_in_lookup() {
         "Ctrl with the press shows the entry's tab, pinned already, not twice"
     );
     assert_eq!(
-        fs::read(&path).unwrap(),
+        path.read().unwrap(),
         held,
         "nothing is pinned twice: the file is not written"
     );
@@ -3003,8 +3003,8 @@ fn entry_tile_search() {
     );
     shell.expect_bounds("id:screen-row-press-table-pins-0", "the results");
     shell.capture("screen-entries-search__02-results__1920x1080");
-    let path = shell.read_app(|app| app.screen.path().expect("a campaign"));
-    let held = fs::read(&path).unwrap();
+    let path = shell.read_app(|app| app.screen.file().expect("a campaign"));
+    let held = path.read().unwrap();
     shell.press("down up enter");
     shell.expect_no_target("Search entries to pin", "Enter closes the field");
     assert_eq!(
@@ -3012,7 +3012,7 @@ fn entry_tile_search() {
         Some("Goblin Boss"),
         "an entry pinned already is shown"
     );
-    assert_eq!(fs::read(&path).unwrap(), held, "and nothing is written");
+    assert_eq!(path.read().unwrap(), held, "and nothing is written");
     // A new pin is written at once as the last tab and shown, with its Undo in the shared
     // footer; that Undo puts back the exact bytes from before it, so the pin was one write.
     shell.press("alt-n");
@@ -3045,7 +3045,7 @@ fn entry_tile_search() {
     );
     shell.click(&undo);
     assert_eq!(
-        fs::read(&path).unwrap(),
+        path.read().unwrap(),
         held,
         "the pin's Undo: the bytes before it"
     );
@@ -3075,7 +3075,7 @@ fn entry_tile_search() {
     );
     let undo = undo_named(&mut shell, "Undo pin");
     shell.click(&undo);
-    assert_eq!(fs::read(&path).unwrap(), held, "its Undo");
+    assert_eq!(path.read().unwrap(), held, "its Undo");
     // Remove tab removes the shown tab, written at once, and shows the one before it; its Undo puts
     // back the exact bytes.
     shell.press("alt-1 alt-n");
@@ -3083,7 +3083,7 @@ fn entry_tile_search() {
     shell.press("enter");
     // A write of the parsed screen would lose this prefix.
     let mut pinned = b" \n".to_vec();
-    pinned.extend(fs::read(&path).unwrap());
+    pinned.extend(path.read().unwrap());
     shell.outside_change(&pinned);
     shell.press("alt-1");
     remove_tab(&mut shell, "Wolf");
@@ -3105,7 +3105,7 @@ fn entry_tile_search() {
     let undo = undo_named(&mut shell, "Undo remove");
     shell.click(&undo);
     assert_eq!(
-        fs::read(&path).unwrap(),
+        path.read().unwrap(),
         pinned,
         "Undo remove restores the hand-formatted bytes"
     );
@@ -3141,7 +3141,7 @@ fn entry_tile_search() {
     );
     assert_eq!(pins_in_file(&path).len(), 2, "the close stays");
     assert!(
-        String::from_utf8(fs::read(&path).unwrap())
+        String::from_utf8(path.read().unwrap())
             .unwrap()
             .contains("Night"),
         "and the unrelated write"
@@ -3190,8 +3190,8 @@ fn settings_in_file<'a>(file: &'a serde_json::Value, id: &str) -> &'a serde_json
 }
 
 /// The names of the entry tile `pins`' pins in `DM screen.json`, as the file holds them.
-fn pins_in_file(path: &std::path::Path) -> Vec<String> {
-    let file: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+fn pins_in_file(path: &crate::screen::ScreenFile) -> Vec<String> {
+    let file: serde_json::Value = serde_json::from_slice(&path.read().unwrap()).unwrap();
     let data = file["grids"]
         .as_array()
         .unwrap()
@@ -3297,6 +3297,13 @@ fn session_words(shell: &mut Shell) -> String {
             .map(|now| now.words.to_string())
             .unwrap_or_default()
     })
+}
+
+fn relative_session_path(shell: &mut Shell, path: &std::path::Path) -> String {
+    path.strip_prefix(shell.campaign().path)
+        .expect("the note is in the campaign")
+        .to_string_lossy()
+        .into_owned()
 }
 
 fn load_session(shell: &mut Shell, words: &str) {
@@ -3687,12 +3694,7 @@ fn section_tiles_are_views_of_the_notes_one_draft() {
     let path = session_file(&mut shell);
     // Tile C names the same file by its path: it shows the note's one draft, never the index's
     // copy of the file.
-    let campaign = shell.campaign().path;
-    let relative = path
-        .strip_prefix(&campaign)
-        .expect("the note is in the campaign")
-        .to_string_lossy()
-        .into_owned();
+    let relative = relative_session_path(&mut shell, &path);
     write_screen(
         &mut shell,
         &sections_file(&[
@@ -3842,12 +3844,7 @@ fn a_section_tile_keeps_a_composition_and_names_a_note_not_opened() {
     let mut shell = plain_session_screen("screen-section-sync", (1920.0, 1080.0));
     load_session(&mut shell, SESSION_WORDS);
     let path = session_file(&mut shell);
-    let campaign = shell.campaign().path;
-    let relative = path
-        .strip_prefix(&campaign)
-        .expect("the note is in the campaign")
-        .to_string_lossy()
-        .into_owned();
+    let relative = relative_session_path(&mut shell, &path);
     write_screen(
         &mut shell,
         &sections_file(&[
@@ -4621,9 +4618,9 @@ fn section_tile_states() {
             "id:screen-settings-save",
             "Done",
         ]);
-        let path = shell.read_app(|app| app.screen.path().expect("a campaign"));
+        let path = shell.read_app(|app| app.screen.file().expect("a campaign"));
         let file: serde_json::Value =
-            serde_json::from_str(&fs::read_to_string(path).expect("the file")).expect("JSON");
+            serde_json::from_str(&path.text().expect("the file")).expect("JSON");
         let gone = file["grids"][0]["tiles"]
             .as_array()
             .expect("the tiles")
@@ -4757,8 +4754,8 @@ fn arrange_mode_moves_a_tile_by_the_pointer() {
             "the move's result is in the page's footer"
         );
         shell.capture(&format!("screen-arrange__04-undo-line__{suffix}"));
-        let path = shell.read_app(|app| app.screen.path().unwrap());
-        let written = fs::read(&path).expect("the first act wrote the file");
+        let path = shell.read_app(|app| app.screen.file().unwrap());
+        let written = path.read().expect("the first act wrote the file");
         if window == SIZES[1] {
             shell.click("Undo move “Fight”");
             assert_eq!(
@@ -4767,7 +4764,7 @@ fn arrange_mode_moves_a_tile_by_the_pointer() {
                 "Undo puts the tile back"
             );
             assert_eq!(
-                fs::read(&path).ok().as_deref(),
+                path.read().ok().as_deref(),
                 Some(PLACES.as_bytes()),
                 "and the file's bytes from before: the places this test wrote"
             );
@@ -4794,11 +4791,7 @@ fn arrange_mode_moves_a_tile_by_the_pointer() {
                 .expect("the move's Undo");
             let _ = root.app.screen.undo(ticket);
         });
-        assert_eq!(
-            fs::read_to_string(&path).unwrap(),
-            outside,
-            "nothing was put back"
-        );
+        assert_eq!(path.text().unwrap(), outside, "nothing was put back");
         assert!(
             painted(&mut shell).contains("Nothing was put back. DM screen.json changed since."),
             "the Undo says why"
@@ -4952,8 +4945,8 @@ fn arrange_mode_by_the_keys() {
     assert!(painted(&mut shell).contains("Removed “Party”."));
     // A write over a change from outside keeps it and says so (one update: the page's look
     // cannot read the change first).
-    let path = shell.read_app(|app| app.screen.path().unwrap());
-    let outside = fs::read_to_string(&path).unwrap().replace("Table", "Night");
+    let path = shell.read_app(|app| app.screen.file().unwrap());
+    let outside = path.text().unwrap().replace("Table", "Night");
     shell.update_and_notify(|root| {
         Shell::unread_screen_change(root, outside.as_bytes());
         let Some(crate::screen::View::Grid(shown)) = super::view(root) else {
@@ -4965,11 +4958,7 @@ fn arrange_mode_by_the_keys() {
             .screen
             .commit(held, crate::screen::OnGrid::Rename("Dawn".into()));
     });
-    assert_eq!(
-        fs::read_to_string(&path).unwrap(),
-        outside,
-        "the outside change stays"
-    );
+    assert_eq!(path.text().unwrap(), outside, "the outside change stays");
     assert!(
         painted(&mut shell)
             .contains("DM screen.json changed outside Splat. Your last change was not saved."),
@@ -5019,7 +5008,7 @@ fn arrange_mode_by_the_keys() {
         "the form is not drawn while it waits",
     );
     assert_eq!(
-        fs::read(&path).unwrap(),
+        path.read().unwrap(),
         b"{ broken",
         "and nothing writes its words"
     );
@@ -5046,7 +5035,7 @@ fn arrange_mode_by_the_keys() {
     assert!(!arranging(&mut shell), "Enter ends Arrange mode");
     // A form that waited is not given back over another grid: the file reads again with the
     // rename's grid under another id, and Arrange comes back with no form.
-    let kept = fs::read_to_string(&path).unwrap();
+    let kept = path.text().unwrap();
     shell.click_through(&["Arrange", "More for grid “Dawn”", "Rename"]);
     shell.type_text("Dusk");
     shell.update(|root, window, cx| {
@@ -5070,11 +5059,7 @@ fn arrange_mode_by_the_keys() {
         "with no rename dialog: the form's grid is not shown",
     );
     shell.press("enter");
-    assert_eq!(
-        fs::read_to_string(&path).unwrap(),
-        other,
-        "and nothing wrote its words"
-    );
+    assert_eq!(path.text().unwrap(), other, "and nothing wrote its words");
 }
 
 /// Arrange mode's band: grids as tabs, `Add grid`, `Rename` and `Remove grid` (never the last),
@@ -5134,11 +5119,11 @@ fn arrange_mode_grids_tiles_and_row_height() {
         "at the first free place"
     );
     // Both creation paths wait for a heading before they write.
-    let path = shell.read_app(|app| app.screen.path().unwrap());
-    let before = fs::read(&path).unwrap();
+    let path = shell.read_app(|app| app.screen.file().unwrap());
+    let before = path.read().unwrap();
     shell.click_through(&["Add tile", "Section", "Cancel"]);
     assert_eq!(
-        fs::read(&path).unwrap(),
+        path.read().unwrap(),
         before,
         "Cancel leaves the grid unchanged"
     );
@@ -5512,159 +5497,6 @@ fn a_tile_kind_makes_no_handler_of_its_own() {
         faults.is_empty(),
         "a kind's control gets its handler from the tile contract (`tile::on`):\n{}",
         faults.join("\n")
-    );
-}
-
-/// A test lands a change of `DM screen.json` only through the harness, as a source check: a
-/// file write (`fs::write`, or `file_batch::outside::write`, the write of test support) in the
-/// GUI's code whose path is the DM screen's file (an expression with `screen.path()` or
-/// `screen::FILE` in it, or a binding made from one) is in one of the
-/// harness's two ways, `Shell::outside_change` (read at the page's own wake) and
-/// `Shell::unread_screen_change` (read by a commit, an Undo or the window's return). A third
-/// direct write fails here.
-#[test]
-fn only_the_harness_writes_the_dm_screen_file() {
-    use std::collections::HashSet;
-    use syn::visit::{self, Visit};
-    const WRITERS: &[&str] = &[
-        "src/gui/harness.rs: outside_change",
-        "src/gui/harness.rs: unread_screen_change",
-    ];
-    /// What an expression names: whether it has the DM screen's file in it, and its plain
-    /// names (bindings).
-    #[derive(Default)]
-    struct Names {
-        screen_file: bool,
-        idents: HashSet<String>,
-    }
-    impl<'ast> Visit<'ast> for Names {
-        fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
-            // `root.app.screen.path()`, or `screen.path()` on a binding of it.
-            let screen = match &*call.receiver {
-                syn::Expr::Field(field) => {
-                    matches!(&field.member, syn::Member::Named(name) if name == "screen")
-                }
-                syn::Expr::Path(path) => path.path.is_ident("screen"),
-                _ => false,
-            };
-            self.screen_file |= call.method == "path" && screen;
-            visit::visit_expr_method_call(self, call);
-        }
-        fn visit_path(&mut self, path: &'ast syn::Path) {
-            let names: Vec<String> = path
-                .segments
-                .iter()
-                .map(|segment| segment.ident.to_string())
-                .collect();
-            self.screen_file |= names.ends_with(&["screen".to_owned(), "FILE".to_owned()]);
-            if let Some(ident) = path.get_ident() {
-                self.idents.insert(ident.to_string());
-            }
-            visit::visit_path(self, path);
-        }
-        fn visit_pat_ident(&mut self, pat: &'ast syn::PatIdent) {
-            self.idents.insert(pat.ident.to_string());
-            visit::visit_pat_ident(self, pat);
-        }
-    }
-    fn names(visit: impl FnOnce(&mut Names)) -> Names {
-        let mut names = Names::default();
-        visit(&mut names);
-        names
-    }
-    /// Each function by its name, with the bindings in it made from the DM screen's file and
-    /// whether it writes to one of them.
-    #[derive(Default)]
-    struct Scan {
-        within: Vec<(String, HashSet<String>, bool)>,
-        found: Vec<String>,
-    }
-    impl Scan {
-        fn function(&mut self, name: String, visit: impl FnOnce(&mut Self)) {
-            self.within.push((name, HashSet::new(), false));
-            visit(self);
-            if let Some((name, _, true)) = self.within.pop() {
-                self.found.push(name);
-            }
-        }
-    }
-    impl<'ast> Visit<'ast> for Scan {
-        fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
-            self.function(item.sig.ident.to_string(), |scan| {
-                visit::visit_item_fn(scan, item);
-            });
-        }
-        fn visit_impl_item_fn(&mut self, item: &'ast syn::ImplItemFn) {
-            self.function(item.sig.ident.to_string(), |scan| {
-                visit::visit_impl_item_fn(scan, item);
-            });
-        }
-        fn visit_local(&mut self, local: &'ast syn::Local) {
-            if let Some(init) = &local.init
-                && names(|names| names.visit_expr(&init.expr)).screen_file
-                && let Some((_, bound, _)) = self.within.last_mut()
-            {
-                bound.extend(names(|names| names.visit_pat(&local.pat)).idents);
-            }
-            visit::visit_local(self, local);
-        }
-        fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
-            if let syn::Expr::Path(called) = &*call.func {
-                let called: Vec<String> = called
-                    .path
-                    .segments
-                    .iter()
-                    .map(|segment| segment.ident.to_string())
-                    .collect();
-                if (called.ends_with(&["fs".to_owned(), "write".to_owned()])
-                    || called.ends_with(&["outside".to_owned(), "write".to_owned()]))
-                    && let Some(to) = call.args.first()
-                    && let Some((_, bound, writes)) = self.within.last_mut()
-                {
-                    let to = names(|names| names.visit_expr(to));
-                    *writes |= to.screen_file || !to.idents.is_disjoint(bound);
-                }
-            }
-            visit::visit_expr_call(self, call);
-        }
-    }
-    let gui = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/gui");
-    let mut folders = vec![gui];
-    let mut writers = Vec::new();
-    let mut read = 0;
-    while let Some(folder) = folders.pop() {
-        for item in fs::read_dir(&folder).expect("a folder of the GUI") {
-            let path = item.expect("an entry").path();
-            if path.is_dir() {
-                folders.push(path);
-                continue;
-            }
-            if path.extension().is_none_or(|extension| extension != "rs") {
-                continue;
-            }
-            let text = fs::read_to_string(&path).expect("a source file");
-            let file = syn::parse_file(&text).expect("the source parses");
-            let mut scan = Scan::default();
-            scan.visit_file(&file);
-            read += 1;
-            let shown = path
-                .strip_prefix(env!("CARGO_MANIFEST_DIR"))
-                .expect("inside the crate")
-                .display()
-                .to_string();
-            writers.extend(
-                scan.found
-                    .into_iter()
-                    .map(|name| format!("{shown}: {name}")),
-            );
-        }
-    }
-    assert!(read > 50, "the check reads the GUI's sources: {read}");
-    writers.sort();
-    assert_eq!(
-        writers, WRITERS,
-        "only the harness writes DM screen.json (`Shell::outside_change`, \
-         `Shell::unread_screen_change`)"
     );
 }
 
@@ -6401,9 +6233,9 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
         );
         assert_eq!(race_clock(&mut shell), clock, "and nothing was pressed");
         shell.press("ctrl-1");
-        let path = shell.read_app(|app| app.screen.path().unwrap());
+        let path = shell.read_app(|app| app.screen.file().unwrap());
         let kept: serde_json::Value =
-            serde_json::from_slice(&fs::read(&path).expect("the DM screen file")).unwrap();
+            serde_json::from_slice(&path.read().expect("the DM screen file")).unwrap();
         assert_eq!(
             &settings_in_file(&kept, "quick")["actions"][1],
             &serde_json::json!({ "tracker": "race_clock", "label": "Cistern or Sands", "does": { "add": 20 } }),
@@ -6418,9 +6250,9 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
             "Reach Kitchens seal · Elapsed race time",
             "Enter room · Elapsed race time",
         ]);
-        let before = fs::read(&path).expect("the file");
+        let before = path.read().expect("the file");
         shell.click("Save");
-        let written: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let written: serde_json::Value = serde_json::from_slice(&path.read().unwrap()).unwrap();
         let none = written["grids"][0]["tiles"]
             .as_array()
             .unwrap()
@@ -6442,11 +6274,7 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
         );
         click_in(&mut shell, "none", "Tab actions for Quick actions");
         shell.click_through(&["Change actions", "Cancel", "Undo change to “Quick actions”"]);
-        assert_eq!(
-            fs::read(&path).unwrap(),
-            before,
-            "Undo: the bytes from before"
-        );
+        assert_eq!(path.read().unwrap(), before, "Undo: the bytes from before");
         // A Save after an outside change of the tile: the dialog stays, and says so.
         shell.click_through(&["Choose actions", "Enter room · Elapsed race time"]);
         write_screen(
@@ -6501,8 +6329,7 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
         );
         shell.capture(&format!("screen-quick__09-nine-and-more__{suffix}"));
         let actions_of_none = || {
-            let written: serde_json::Value =
-                serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            let written: serde_json::Value = serde_json::from_slice(&path.read().unwrap()).unwrap();
             settings_in_file(&written, "none")["actions"].clone()
         };
         let listed = |actions: &[String]| -> serde_json::Value {
@@ -6608,7 +6435,7 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
         assert_eq!(race_clock(&mut shell), clock, "the action records again");
         shell.click_through(&["Arrange", "Add grid"]);
         assert_eq!(grid_shown(&mut shell), "Grid 2", "the new grid is shown");
-        let screen_after_add = fs::read(&path).unwrap();
+        let screen_after_add = path.read().unwrap();
         let undo = result_at_footer(&mut shell, "Undo: Enter room");
         shell.click_at(undo.center());
         assert_eq!(
@@ -6617,7 +6444,7 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
             "Tracker Undo works after the originating grid is hidden"
         );
         assert_eq!(
-            fs::read(&path).unwrap(),
+            path.read().unwrap(),
             screen_after_add,
             "Tracker Undo keeps the new grid"
         );
@@ -6627,7 +6454,7 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
         let clock = race_clock(&mut shell);
         shell.capture(&format!("screen-quick__07-two-of-one-label__{suffix}"));
         shell.click_through(&["Enter room (+20) · Elapsed race time", "Save"]);
-        let written: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let written: serde_json::Value = serde_json::from_slice(&path.read().unwrap()).unwrap();
         let none = written["grids"][0]["tiles"]
             .as_array()
             .unwrap()
@@ -7157,11 +6984,11 @@ fn tile_tabs_mix_views_and_undo_restores_one_selection() {
             ]}]}"#,
         );
         shell.press("alt-1");
-        let path = shell.read_app(|app| app.screen.path().unwrap());
-        let before = fs::read(&path).unwrap();
+        let path = shell.read_app(|app| app.screen.file().unwrap());
+        let before = path.read().unwrap();
         shell.press("ctrl-w");
         assert_eq!(
-            fs::read(path).unwrap(),
+            path.read().unwrap(),
             before,
             "Ctrl+W cannot remove a saved tab"
         );
@@ -7245,8 +7072,8 @@ fn section_tabs_keep_their_carets_and_the_original_composition() {
         matches!(stacked, crate::screen::Ground::Grid { stacked: true, .. }),
         "the pickers work while Arrange is unavailable"
     );
-    let screen_path = shell.read_app(|app| app.screen.path().unwrap());
-    let original = fs::read(&screen_path).unwrap();
+    let screen_path = shell.read_app(|app| app.screen.file().unwrap());
+    let original = screen_path.read().unwrap();
     let add_section = |shell: &mut Shell| {
         shell.click_through(&["Add tab", "Section"]);
     };
@@ -7256,7 +7083,7 @@ fn section_tabs_keep_their_carets_and_the_original_composition() {
     shell.capture("screen-section-picker__01-add__960x1080");
     shell.press("escape");
     assert_eq!(
-        fs::read(&screen_path).unwrap(),
+        screen_path.read().unwrap(),
         original,
         "cancelling the picker adds no tab"
     );
@@ -7268,7 +7095,7 @@ fn section_tabs_keep_their_carets_and_the_original_composition() {
     shell.outside_change(&outside);
     shell.click("Open threads");
     assert_eq!(
-        fs::read(&screen_path).unwrap(),
+        screen_path.read().unwrap(),
         outside,
         "an add picker holds the tile as it was opened"
     );

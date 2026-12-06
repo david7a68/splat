@@ -642,50 +642,28 @@ fn add_menu(
             }));
         content = content.child(div().py(XS).child(keys.field(field, cx)));
     }
-    let row_names = std::sync::Arc::clone(&names);
-    let row_keys = keys.clone();
     let list = keys.list(
         id(format!("{}-list", menu.id)),
         menu.list,
         root,
         row_height,
-        cx.processor(
-            move |root: &mut SplatRoot, range: std::ops::Range<usize>, _, cx| {
-                let active = row_keys.active(root);
-                range
-                    .filter_map(|row| {
-                        let place = shown.at(row)?;
-                        let name = row_names.names(group).get(place)?.clone();
-                        let press = row_keys.clone();
-                        Some(
-                            kit::Row::new(
-                                id(format!("{}-name:{name}", menu.id)),
-                                format!("Plan {name}"),
-                            )
-                            .listed()
-                            .height(row_height)
-                            .selected(active == Some(row))
-                            .on_click(cx.listener(move |root, _, window, cx| {
-                                press.act(root, row, window, cx);
-                            }))
-                            // The names start under the New line's words, after its icon slot:
-                            // the row's padding is the button's, and the list's ring and the
-                            // row's gap come out of the slot.
-                            .child(
-                                div()
-                                    .w(theme::ICON_SLOT - S - theme::FOCUS_WIDTH)
-                                    .flex_none(),
-                            )
-                            .child(kit::text::one_line(
-                                Type::Body,
-                                colors().text,
-                                name,
-                            )),
-                        )
-                    })
-                    .collect()
-            },
-        ),
+        move |_, row, _, _| {
+            let place = shown.at(row)?;
+            let name = names.names(group).get(place)?.clone();
+            Some(
+                kit::Row::new(
+                    id(format!("{}-name:{name}", menu.id)),
+                    format!("Plan {name}"),
+                )
+                // The row's padding and ring come out of the New button's icon slot.
+                .child(
+                    div()
+                        .w(theme::ICON_SLOT - S - theme::FOCUS_WIDTH)
+                        .flex_none(),
+                )
+                .child(kit::text::one_line(Type::Body, colors().text, name)),
+            )
+        },
         cx,
     );
     content = content.child(kit::rule().my(XS)).child(list);

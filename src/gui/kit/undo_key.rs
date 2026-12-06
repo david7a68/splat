@@ -75,6 +75,11 @@ impl UndoScope {
         self.surface_in(surface, "")
     }
 
+    /// A vertical focus surface. Size and spacing are set by the caller.
+    pub(crate) fn column(&self) -> gpui::Div {
+        self.surface(super::v_flex())
+    }
+
     /// [`UndoScope::surface`] for a surface with its own key context `own` (`"World"`): the
     /// surface's context names both.
     pub fn surface_in<E: InteractiveElement + ParentElement + Styled>(

@@ -594,7 +594,7 @@ fn section_choices(
         picker.select(at);
         at
     });
-    let focus = picker.focus_handle(cx);
+    let focus = picker.focus_handle(cx, true);
     let headings: std::rc::Rc<[String]> = headings.into();
     let keys = headings.clone();
     let entity = cx.entity().downgrade();
@@ -607,8 +607,8 @@ fn section_choices(
         };
         match list.key(&event.keystroke, count, 10, false) {
             None => return,
-            Some(kit::ListKey::Moved) => {}
-            Some(kit::ListKey::Act(at)) => save(root, owner, Some(&keys[at]), window, cx),
+            Some(kit::ListEffect::Select(_)) => {}
+            Some(kit::ListEffect::Open(at)) => save(root, owner, Some(&keys[at]), window, cx),
         }
         cx.stop_propagation();
         cx.notify();

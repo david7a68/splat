@@ -149,7 +149,7 @@ pub(crate) fn render(
             ))
             .into_any_element();
     }
-    let list = list::render(root, &index, window, cx);
+    let list = list::render(root, &index, cx);
     let pane = panes::render(root, &campaign, &index, window, cx);
     page.child(
         div().flex_1().min_h_0().child(

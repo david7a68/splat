@@ -1199,22 +1199,9 @@ fn form_creates_cancels_and_edits() {
 fn a_crlf_note_reads_as_its_twin_and_saves_with_lf() {
     let mut shell = Shell::new("session-note-crlf", Seed::Campaign);
     new_session_on_page(&mut shell, TITLE);
-    let path = shell
-        .read_app(|app| app.sessions.gv_selected_note().map(|n| n.path.clone()))
-        .expect("a note");
-    let drawn = |shell: &mut Shell| {
-        shell.update(|root, _, cx| {
-            let session = root.app.sessions.gv_selected();
-            let handle = root
-                .pages
-                .sessions
-                .note
-                .editors
-                .get(&(session, super::NoteView::Page))
-                .cloned();
-            handle.expect("the note's editor").drawn_stops(cx)
-        })
-    };
+    let path = session_file(&mut shell);
+    let drawn =
+        |shell: &mut Shell| shell.update(|root, _, cx| page_note_handle(root).drawn_stops(cx));
     let clean = |shell: &mut Shell| {
         shell.read_app(|app| {
             matches!(
@@ -1486,9 +1473,7 @@ fn note_typing_saves_at_ctrl_s() {
     );
     // A write that fails stays failed through a capture: the capture tries no save the app
     // would not make, and the DM's Ctrl+S is the retry.
-    let path = shell
-        .read_app(|app| app.sessions.gv_selected_note().map(|n| n.path.clone()))
-        .expect("a note");
+    let path = session_file(&mut shell);
     let before = std::fs::read_to_string(&path).expect("the note's file");
     shell.update_app(|app| app.sessions.gv_fail_note_writes(Some(28)));
     shell.press("ctrl-s");
@@ -1551,15 +1536,7 @@ fn note_typing_saves_at_ctrl_s() {
     let from = body.find("ower at noon").expect("the sentence");
     let to = body.find(" at noon.").expect("the sentence") + " at noon".len();
     shell.update(|root, window, cx| {
-        let session = root.app.sessions.gv_selected();
-        let handle = root
-            .pages
-            .sessions
-            .note
-            .editors
-            .get(&(session, super::NoteView::Page))
-            .cloned();
-        let handle = handle.expect("the note's editor");
+        let handle = page_note_handle(root);
         handle.select(from..to, window, cx);
     });
     let file = std::fs::read_to_string(&path).expect("the note's file");
@@ -1583,15 +1560,7 @@ fn note_typing_saves_at_ctrl_s() {
     let body = note_words(&mut shell);
     let at = body.find("The café was shut.").expect("the sentence") + "The café was shut.".len();
     shell.update(|root, window, cx| {
-        let session = root.app.sessions.gv_selected();
-        let handle = root
-            .pages
-            .sessions
-            .note
-            .editors
-            .get(&(session, super::NoteView::Page))
-            .cloned();
-        let handle = handle.expect("the note's editor");
+        let handle = page_note_handle(root);
         handle.set_caret(at, window, cx);
         handle.compose("qz", window, cx);
     });
@@ -1606,15 +1575,7 @@ fn note_typing_saves_at_ctrl_s() {
     .expect("the outside edit");
     shell.update_and_notify(|root| root.app.sessions.check_disk_now());
     shell.update(|root, window, cx| {
-        let session = root.app.sessions.gv_selected();
-        let handle = root
-            .pages
-            .sessions
-            .note
-            .editors
-            .get(&(session, super::NoteView::Page))
-            .cloned();
-        handle.expect("the note's editor").commit("qz", window, cx);
+        page_note_handle(root).commit("qz", window, cx);
     });
     shell.press("ctrl-s");
     let file = std::fs::read_to_string(&path).expect("the note's file");
@@ -3040,9 +3001,7 @@ fn notes_panel_beside_another_page() {
     );
     shell.type_text("gong");
     shell.press("ctrl-s");
-    let path = shell
-        .read_app(|app| app.sessions.gv_selected_note().map(|n| n.path.clone()))
-        .expect("the note");
+    let path = session_file(&mut shell);
     let file = std::fs::read_to_string(&path).expect("the note's file");
     assert!(
         file.contains("## What happened\n\nThe gong rang.\n")
@@ -3227,9 +3186,7 @@ fn notes_panel_beside_another_page() {
             "{page:?}: words typed and pasted beside the page go in the note: {words:?}"
         );
         shell.press("ctrl-s");
-        let path = shell
-            .read_app(|app| app.sessions.gv_selected_note().map(|n| n.path.clone()))
-            .expect("the note");
+        let path = session_file(&mut shell);
         let file = std::fs::read_to_string(&path).expect("the note's file");
         assert!(
             [&composed, &typed, &pasted]
@@ -4414,17 +4371,20 @@ fn prep_to_table() {
         "the initiative bonus {bonus:?} is in view {view:?}"
     );
     // The values, and each one's Clear, start at one x.
-    let clears = ["Current HP", "Maximum HP", "Initiative bonus"].map(|label| {
-        shell
-            .bounds(&format!("Clear {label}"))
-            .map(|clear| clear.left())
-    });
-    assert!(
-        clears
-            .iter()
-            .all(|left| left.is_some() && *left == clears[0]),
-        "each Clear starts at one x: {clears:?}"
-    );
+    let clears_line_up = |shell: &mut Shell| {
+        let clears = ["Current HP", "Maximum HP", "Initiative bonus"].map(|label| {
+            shell
+                .bounds(&format!("Clear {label}"))
+                .map(|clear| clear.left())
+        });
+        assert!(
+            clears
+                .iter()
+                .all(|left| left.is_some() && *left == clears[0]),
+            "each Clear starts at one x: {clears:?}"
+        );
+    };
+    clears_line_up(&mut shell);
     shell.capture("prep-to-table__03-correct-in-setup__1200x800");
     // With values of one and four digits (HP 9 of 1,000), each Clear still starts at one x.
     shell.update_and_notify(|root| {
@@ -4436,17 +4396,7 @@ fn prep_to_table() {
             Some(1000),
         ));
     });
-    let clears = ["Current HP", "Maximum HP", "Initiative bonus"].map(|label| {
-        shell
-            .bounds(&format!("Clear {label}"))
-            .map(|clear| clear.left())
-    });
-    assert!(
-        clears
-            .iter()
-            .all(|left| left.is_some() && *left == clears[0]),
-        "with HP 9 of 1,000 each Clear starts at one x: {clears:?}"
-    );
+    clears_line_up(&mut shell);
     shell.update_and_notify(|root| root.app.encounters.run_mut().unwrap().undo());
     shell.update_and_notify(|root| {
         root.app.encounters.run_mut().unwrap().panel = crate::encounter_run::Panel::Encounter;
@@ -4816,17 +4766,18 @@ fn note_tab_title_line_ends_at_the_note() {
 
 /// The note's editor of the open session on the page.
 fn note_handle(shell: &mut Shell) -> crate::gui::kit::NoteHandle {
-    shell
-        .update(|root, _, _| {
-            let session = root.app.sessions.gv_selected();
-            root.pages
-                .sessions
-                .note
-                .editors
-                .get(&(session, super::NoteView::Page))
-                .cloned()
-        })
+    shell.update(|root, _, _| page_note_handle(root))
+}
+
+fn page_note_handle(root: &crate::gui::SplatRoot) -> crate::gui::kit::NoteHandle {
+    let session = root.app.sessions.gv_selected();
+    root.pages
+        .sessions
+        .note
+        .editors
+        .get(&(session, super::NoteView::Page))
         .expect("the note's editor")
+        .clone()
 }
 
 #[test]
@@ -4934,9 +4885,7 @@ fn a_composition_lands_in_its_sentence_after_an_outside_change() {
 fn the_note_editor_on_the_page() {
     let mut shell = Shell::new("session-note-editor", Seed::Campaign);
     new_session_on_page(&mut shell, TITLE);
-    let path = shell
-        .read_app(|app| app.sessions.gv_selected_note().map(|n| n.path.clone()))
-        .expect("the note's file");
+    let path = session_file(&mut shell);
     // B6: Write gives the note the keyboard with the caret under `What happened`, as before.
     shell.click_through(&["Read", "Write"]);
     let words = note_words(&mut shell);
@@ -5167,9 +5116,7 @@ fn the_note_editor_on_the_page() {
     shell.capture("session-note-write__01-at-rest__1200x800");
     // R4: the history belongs to one load of the draft. In the Notes panel, an outside edit above
     // its slice (the slice's words unchanged) is a new load: Ctrl+Z reaches nothing before it.
-    let path = shell
-        .read_app(|app| app.sessions.gv_selected_note().map(|n| n.path.clone()))
-        .expect("the note's file");
+    let path = session_file(&mut shell);
     let outside_above = |shell: &mut Shell, line: &str| {
         let source = std::fs::read_to_string(&path).expect("the note's file");
         let outside = source.replace("## What happened", &format!("{line}\n\n## What happened"));

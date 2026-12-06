@@ -245,9 +245,7 @@ pub(super) fn render(
         cx,
     );
     scope
-        .surface(div())
-        .flex()
-        .flex_col()
+        .column()
         .size_full()
         .child(
             kit::v_flex()
@@ -482,9 +480,7 @@ fn gone(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         cx,
     );
     scope
-        .surface(div())
-        .flex()
-        .flex_col()
+        .column()
         .size_full()
         .child(
             kit::h_flex()

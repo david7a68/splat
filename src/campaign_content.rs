@@ -107,14 +107,9 @@ impl Uses {
         }
         if self.stale && self.pending.is_none() {
             self.stale = false;
-            let (tx, rx) = mpsc::channel();
             let root = campaign.path.clone();
-            self.pending = Some((root.clone(), rx));
-            let ctx = ctx.waker();
-            std::thread::spawn(move || {
-                let _ = tx.send(splat::content::read_folder(&root));
-                ctx.request_repaint();
-            });
+            let pending = ctx.background(move || splat::content::read_folder(&root));
+            self.pending = Some((campaign.path.clone(), pending));
         }
     }
 }
@@ -1850,13 +1845,7 @@ impl CampaignContent {
         self.error = None;
         self.answer = None;
         self.end_plain(PageResult::Saved);
-        let (tx, rx) = mpsc::channel();
-        self.pending = Some(rx);
-        let ctx = ctx.waker();
-        std::thread::spawn(move || {
-            let _ = tx.send(load_snapshot(&campaign, &modules));
-            ctx.request_repaint();
-        });
+        self.pending = Some(ctx.background(move || load_snapshot(&campaign, &modules)));
     }
     pub fn clear_notice(&mut self) {
         self.end_plain(PageResult::Saved);

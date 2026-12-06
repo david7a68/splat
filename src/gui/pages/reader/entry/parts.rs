@@ -4,7 +4,7 @@
 //!
 //! A column of entry parts leaves `LINE_GAP` after every item: each part ends with that gap
 //! itself, so a column of them keeps one pitch with no gap of its own.
-use crate::design::reader::{human_label, run_in_markdown};
+use crate::design::reader::human_label;
 use crate::gui::kit;
 use crate::gui::theme::TypeFace;
 use crate::gui::theme::{LINE_GAP, S, Type, TypeExt, XL, XS, colors};
@@ -172,12 +172,7 @@ pub fn source_prose(
     text: &str,
     document: Option<uuid::Uuid>,
 ) -> AnyElement {
-    let text = text
-        .split("\n\n")
-        .map(run_in_markdown)
-        .collect::<Vec<_>>()
-        .join("\n\n");
-    kit::Markdown::new(id, text)
+    kit::Markdown::new(id, super::prose_text(text))
         .document(document)
         .into_any_element()
 }

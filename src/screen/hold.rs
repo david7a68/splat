@@ -14,13 +14,13 @@
 //!   that event. A hold that waits across events is owned by what waits: the mode's drag
 //!   (`Mode::Arrange`), a settings draft ([`SettingsDraft`]), a grid's rename ([`GridRename`]).
 //!   A refusal gives the hold back with its reason, so a dialog stays open.
+use super::ScreenFile;
 use super::write::{Answer, Checked, Said, Told, Why, write_checked};
 use super::{
     Change, DmScreen, Grid, GridId, GridKey, Kind, Place, Screen, ScreenKey, Span, Tab, TabId,
     TabKey, Tile, TileKey, file,
 };
 use crate::design::outcome::Verb;
-use std::path::Path;
 
 mod sealed {
     pub trait Sealed {}
@@ -33,7 +33,7 @@ pub trait Target: sealed::Sealed + Sized {
     /// The target as it is in the file: what a hold keeps and a commit compares.
     type Was: PartialEq;
     /// The file the target is in.
-    fn file(&self) -> &Path;
+    fn file(&self) -> &ScreenFile;
     /// The target in `screen`, or `None` when it is not there.
     fn find(&self, screen: &Screen) -> Option<Self::Was>;
     /// The revision of what the file said for the target, when the target is a tile.
@@ -260,7 +260,7 @@ impl<T: TabSettings> Target for SettingsKey<T> {
     type Act = T;
     type Was = T;
 
-    fn file(&self) -> &Path {
+    fn file(&self) -> &ScreenFile {
         self.tab.file()
     }
 
@@ -306,7 +306,7 @@ impl Target for TileKey {
     type Act = OnTile;
     type Was = Tile;
 
-    fn file(&self) -> &Path {
+    fn file(&self) -> &ScreenFile {
         TileKey::file(self)
     }
 
@@ -384,7 +384,7 @@ impl Target for TabKey {
     type Act = OnTab;
     type Was = Tab;
 
-    fn file(&self) -> &Path {
+    fn file(&self) -> &ScreenFile {
         TabKey::file(self)
     }
 
@@ -433,7 +433,7 @@ impl Target for GridKey {
     type Act = OnGrid;
     type Was = Grid;
 
-    fn file(&self) -> &Path {
+    fn file(&self) -> &ScreenFile {
         GridKey::file(self)
     }
 
@@ -486,7 +486,7 @@ impl Target for ScreenKey {
     type Act = OnScreen;
     type Was = Screen;
 
-    fn file(&self) -> &Path {
+    fn file(&self) -> &ScreenFile {
         ScreenKey::file(self)
     }
 
@@ -516,7 +516,7 @@ impl DmScreen {
     /// A hold of `target` as it is now, in the file this DM screen follows; `None` when the
     /// target is not there or the file cannot be read.
     pub fn hold<T: Target>(&self, target: T) -> Option<Held<T>> {
-        if self.path().as_deref() != Some(target.file()) {
+        if self.file().as_ref() != Some(target.file()) {
             return None;
         }
         let was = target.find(self.screen().ok()?)?;
@@ -526,7 +526,7 @@ impl DmScreen {
 
     /// Whether `held`'s target is still as it was held, in the file that issued it.
     pub fn still_as_held<T: Target>(&self, held: &Held<T>) -> bool {
-        self.path().as_deref() == Some(held.target.file())
+        self.file().as_ref() == Some(held.target.file())
             && self
                 .screen()
                 .ok()
@@ -549,7 +549,7 @@ impl DmScreen {
             Err(Box::new(Refused { held_back, reason }))
         };
         let Held { target, was, said } = held;
-        if self.path().as_deref() != Some(target.file()) {
+        if self.file().as_ref() != Some(target.file()) {
             return refuse(None, Reason::Gone);
         }
         let (Ok(screen), Some(read)) = (self.read.as_ref(), self.bytes.clone()) else {
@@ -577,7 +577,7 @@ impl DmScreen {
             Err(why) => return refuse(Some(Held { target, was, said }), Reason::Rule(why)),
         };
         let bytes = file::write(&next);
-        let path = target.file().to_path_buf();
+        let path = target.file().0.clone();
         match write_checked(&path, read.clone(), Some(bytes.clone())) {
             Checked::Written => {
                 // Splat's own words for every tile: the read of these bytes moves no revision.

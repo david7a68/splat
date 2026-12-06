@@ -14,6 +14,7 @@ use gpui::{
     AnyElement, Context, Hsla, IntoElement, ParentElement, SharedString, Styled, Window, div,
     prelude::*, px,
 };
+use std::sync::Arc;
 use uuid::Uuid;
 
 /// The label column of a value row.
@@ -613,8 +614,8 @@ fn text_editor(
             .on_click(move |_, window, cx| handle.focus(window, cx))
     });
     let (failed, missing) = match view.state {
-        TextState::Conflict { draft, disk } => {
-            return text_conflict(host, item, (draft, disk), cx);
+        TextState::Conflict { disk } => {
+            return text_conflict(host, item, (view.words, disk), cx);
         }
         TextState::Missing => (None, true),
         TextState::Failed(words) => (Some(words), false),
@@ -719,7 +720,7 @@ const COMPARISON_HEIGHT: gpui::Pixels = px(320.0);
 fn text_conflict(
     host: Host,
     item: &Item,
-    (draft, disk): (String, String),
+    (draft, disk): (Arc<str>, Arc<str>),
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let id = item.entry.id;

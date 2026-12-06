@@ -191,7 +191,6 @@ pub(super) fn entries_column(
     list: &ListView,
     index: &Option<Arc<ContentIndex>>,
     compact: bool,
-    _window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
@@ -232,51 +231,34 @@ pub(super) fn entries_column(
                 }),
         );
     }
-    let search = root.app.library.search_text().to_owned();
-    column = column.child(
-        kit::h_flex()
-            .gap(S)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    // Down, Up, Page Down and Page Up go on into the list, as in every key list.
-                    // Escape clears the words first; with none, it goes on to the page.
-                    .capture_key_down(cx.listener(
-                        |root, event: &gpui::KeyDownEvent, window, cx| {
-                            let escape = event.keystroke.key == "escape"
-                                && !event.keystroke.modifiers.modified()
-                                && !root.app.library.search_text().is_empty();
-                            if escape {
-                                root.app.library.set_search("");
-                                cx.stop_propagation();
-                                cx.notify();
-                            } else if key(root, &event.keystroke, true, window, cx) {
-                                cx.stop_propagation();
-                            }
-                        },
-                    ))
-                    .child(
-                        kit::TextField::new("library-search", search.clone())
-                            .search()
-                            .placeholder("Search by name or detail…")
-                            .name("Search the Library")
-                            .on_change(kit::on_edit(cx, |root, words: &str| {
-                                root.app.library.set_search(words);
-                            })),
-                    ),
-            )
-            .when(!search.is_empty(), |line| {
-                line.child(
-                    kit::Button::quiet("library-search-clear", "Clear").on_click(kit::clicked(
-                        cx,
-                        |root| {
-                            root.app.library.set_search("");
-                        },
-                    )),
-                )
-            }),
+    let search = root.app.library.search_text();
+    let field = kit::TextField::search_for(
+        "library-search",
+        search.to_owned(),
+        "Search the Library",
+        "Search by name or detail…",
+        cx,
+        |root, words| root.app.library.set_search(words),
     );
+    // Escape clears the words before it reaches the page. Only movement keys enter the list.
+    let field = div()
+        .capture_key_down(kit::handle_list_key(cx, |root, keystroke, window, cx| {
+            if keystroke.key == "escape"
+                && !keystroke.modifiers.modified()
+                && !root.app.library.search_text().is_empty()
+            {
+                root.app.library.set_search("");
+                return true;
+            }
+            kit::ListCommand::from_key(keystroke, true)
+                .filter(|command| command.is_step())
+                .is_some_and(|command| key(root, command, window, cx))
+        }))
+        .child(field);
+    let clear = kit::clear_search("library-search-clear", search, cx, |root| {
+        root.app.library.set_search("");
+    });
+    column = column.child(kit::search_line(field, clear));
     if compact && let Some((at, label, selected)) = &list.about {
         column = column.child(about_row(*at, label.clone(), *selected, cx));
     }
@@ -378,12 +360,7 @@ pub(super) fn entries_column(
     let top = -f32::from(handle.0.borrow().base_handle.offset().y);
     root.app.library.note_list_top(top);
     // The row Up and Down gave the keyboard to, while the list still has it.
-    let row_focus = root
-        .pages
-        .library
-        .row_focus
-        .get_or_insert_with(|| cx.focus_handle())
-        .clone();
+    let row_focus = root.pages.library.keys.focus_handle(cx, false);
     let keyboard_row = root.pages.library.keys.active(list.rows);
     // What Up and Down step through (the page's keys, `move_row`).
     root.pages.library.list_rows = list.rows;
@@ -393,135 +370,97 @@ pub(super) fn entries_column(
         "library-entries",
         &handle,
         list.rows,
-        cx.processor(
-            move |root: &mut SplatRoot, range: std::ops::Range<usize>, _, cx| {
-                range
-                    .filter_map(|row| {
-                        let entry = root.app.library.entry_row(row, index.as_deref())?;
-                        let (note, id) = (entry.note, entry.id);
-                        let c = colors();
-                        let name: SharedString = entry.name.clone().into();
-                        let keyboard = keyboard_row == Some(row);
-                        Some(
-                            div()
-                                .id(ElementId::Name(format!("library-entry-{id}").into()))
-                                .w_full()
-                                .rounded(crate::gui::theme::RADIUS_CONTROL)
-                                .when(keyboard, |cell| {
-                                    cell.track_focus(&row_focus).focus(|s| {
-                                        s.border(crate::gui::theme::FOCUS_WIDTH)
-                                            .border_color(c.focus)
-                                    })
-                                })
-                                .with_tooltip(entry.hover.clone())
-                                .child(
-                                    kit::Row::new(
-                                        ElementId::Name(format!("library-row-{id}").into()),
-                                        format!("{} · {}", entry.name, entry.subtitle),
-                                    )
-                                    .height(px(crate::design::ENTRY_ROW_HEIGHT))
-                                    .selected(entry.selected)
-                                    .child(
-                                        kit::v_flex()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .child(
-                                                div()
-                                                    .ty(if entry.selected {
-                                                        Type::Strong
-                                                    } else {
-                                                        Type::Body
-                                                    })
-                                                    .text_color(c.text)
-                                                    .truncate()
-                                                    .child(name),
-                                            )
-                                            .child(subtitle(&entry.subtitle)),
-                                    )
-                                    .on_click(cx.listener(
-                                        move |root, _, window, cx| {
-                                            // The pressed row holds the keyboard, so Up and
-                                            // Down go on from it.
-                                            let library = &mut root.pages.library;
-                                            library.keys.select(row);
-                                            if let Some(focus) = library.row_focus.clone() {
-                                                window.focus(&focus, cx);
-                                            }
-                                            root.app.library.press_entry(note);
-                                            cx.notify();
-                                        },
-                                    )),
-                                ),
-                        )
+        kit::virtual_list::visible_rows(cx, move |root, row, _, cx| {
+            let entry = root.app.library.entry_row(row, index.as_deref())?;
+            let (note, id) = (entry.note, entry.id);
+            let c = colors();
+            let name: SharedString = entry.name.clone().into();
+            let keyboard = keyboard_row == Some(row);
+            Some(
+                div()
+                    .id(ElementId::Name(format!("library-entry-{id}").into()))
+                    .w_full()
+                    .rounded(crate::gui::theme::RADIUS_CONTROL)
+                    .when(keyboard, |cell| {
+                        cell.track_focus(&row_focus).focus(|s| {
+                            s.border(crate::gui::theme::FOCUS_WIDTH)
+                                .border_color(c.focus)
+                        })
                     })
-                    .collect()
-            },
-        ),
+                    .with_tooltip(entry.hover.clone())
+                    .child(
+                        kit::Row::new(
+                            ElementId::Name(format!("library-row-{id}").into()),
+                            format!("{} · {}", entry.name, entry.subtitle),
+                        )
+                        .height(px(crate::design::ENTRY_ROW_HEIGHT))
+                        .selected(entry.selected)
+                        .child(
+                            kit::v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .ty(if entry.selected {
+                                            Type::Strong
+                                        } else {
+                                            Type::Body
+                                        })
+                                        .text_color(c.text)
+                                        .truncate()
+                                        .child(name),
+                                )
+                                .child(subtitle(&entry.subtitle)),
+                        )
+                        .on_click(cx.listener(
+                            move |root, _, window, cx| {
+                                // The pressed row holds the keyboard, so Up and
+                                // Down go on from it.
+                                let library = &mut root.pages.library;
+                                library.keys.select(row);
+                                library.keys.focus(window, cx);
+                                root.app.library.press_entry(note);
+                                cx.notify();
+                            },
+                        )),
+                    ),
+            )
+        }),
     );
     column
         .child(div().flex_1().min_h_0().pt(XS).child(rows))
         .into_any_element()
 }
 
-/// A key for the entry list (`kit::KeyList::key`, the one rule of every key list), typed in the
-/// search field (`from_field`) or heard on the page: Up, Down, Page Up, Page Down, Home and End
-/// move the keyboard to a row, which scrolls into view whole; Enter or Space opens it. With no
-/// row holding the keyboard yet, a move starts at the open entry's row (or the first), and Home
-/// and End go to the ends. Whether the list took the key.
+/// Moving into the list starts at the open entry, or at the first row if none is open.
 pub(super) fn key(
     root: &mut SplatRoot,
-    keystroke: &gpui::Keystroke,
-    from_field: bool,
+    command: kit::ListCommand,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> bool {
     let library = &mut root.pages.library;
-    let (count, selected) = (library.list_rows, library.list_selected);
-    let held = library
-        .row_focus
-        .as_ref()
-        .is_some_and(|focus| focus.is_focused(window));
-    // In the field only the moves are the list's: Enter and the caret keys stay the field's.
-    if from_field
-        && !matches!(
-            keystroke.key.as_str(),
-            "down" | "up" | "pagedown" | "pageup"
-        )
-    {
-        return false;
-    }
-    let page = library.keys.page(px(crate::design::ENTRY_ROW_HEIGHT), 10);
-    let moved = if held {
-        library.keys.key(keystroke, count, page, false)
-    } else if count == 0 || keystroke.modifiers.modified() {
-        None
+    let held = library.keys.is_focused(window);
+    let count = library.list_rows;
+    let cursor = if held {
+        library.keys.active(count).into()
     } else {
-        match keystroke.key.as_str() {
-            "home" | "end" => library.keys.key(keystroke, count, page, false),
-            "down" | "up" | "pagedown" | "pageup" => {
-                library.keys.select(selected.unwrap_or(0).min(count - 1));
-                Some(kit::ListKey::Moved)
-            }
-            _ => None,
-        }
+        kit::ListCursor::EnterAt(library.list_selected.unwrap_or(0))
     };
-    match moved {
-        None => false,
-        Some(kit::ListKey::Moved) => {
-            if let Some(focus) = library.row_focus.clone() {
-                window.focus(&focus, cx);
-            }
-            cx.notify();
-            true
-        }
-        Some(kit::ListKey::Act(row)) => {
+    let page = library.keys.page(px(crate::design::ENTRY_ROW_HEIGHT), 10);
+    let Some(effect) = command.effect(cursor, count, page) else {
+        return false;
+    };
+    library.keys.apply(effect);
+    match effect {
+        kit::ListEffect::Select(_) => library.keys.focus(window, cx),
+        kit::ListEffect::Open(row) => {
             if let Some(entry) = root.app.library.entry_row(row, None) {
                 root.app.library.press_entry(entry.note);
             }
-            cx.notify();
-            true
         }
     }
+    true
 }
 
 /// The campaign scope with no entries of its own: the scope drop-down, then a pane with the New
@@ -575,19 +514,4 @@ pub(super) fn empty_scope(
         .child(div().w(px(166.0)).child(scope_menu(root, cx)))
         .child(div().flex_1().min_h_0().child(pane))
         .into_any_element()
-}
-
-/// Enter or Space while a row has the keyboard: that row's entry opens (a draft keeps it, as a
-/// press does). Else the key goes on.
-pub(super) fn open_row(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
-    let held = root
-        .pages
-        .library
-        .row_focus
-        .as_ref()
-        .is_some_and(|focus| focus.is_focused(window));
-    let keystroke = gpui::Keystroke::parse("enter").expect("a key name");
-    if !held || !key(root, &keystroke, false, window, cx) {
-        cx.propagate();
-    }
 }

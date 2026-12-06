@@ -16,7 +16,6 @@ use gpui::{
     ScrollHandle, StatefulInteractiveElement, Styled, UniformListScrollHandle, Window, div, px,
 };
 use std::collections::HashMap;
-use std::path::PathBuf;
 
 mod arrange;
 mod band;
@@ -51,7 +50,7 @@ pub(crate) struct TabState {
 /// key. A campaign switch makes another (the old one is dropped with its tiles), and a new read
 /// retires the state of each tile it no longer holds.
 pub(crate) struct Loaded {
-    file: PathBuf,
+    file: screen::ScreenFile,
     /// The revision of the read it was matched to.
     seen: Option<crate::design::memo::Revision>,
     tiles: HashMap<TileKey, TileState>,
@@ -130,7 +129,7 @@ impl State {
     /// the screen by it: the caller ends their state through [`tiles_hidden`], the one event of
     /// a tile that leaves, whatever the cause.
     pub(crate) fn follow(&mut self, screen: &screen::DmScreen) -> Option<Left> {
-        let Some(file) = screen.path() else {
+        let Some(file) = screen.file() else {
             self.loaded = None;
             return None;
         };
@@ -176,10 +175,10 @@ impl State {
         if self
             .loaded
             .as_ref()
-            .is_none_or(|loaded| loaded.file != key.file())
+            .is_none_or(|loaded| &loaded.file != key.file())
         {
             self.loaded = Some(Loaded {
-                file: key.file().to_path_buf(),
+                file: key.file().clone(),
                 seen: None,
                 tiles: HashMap::new(),
                 tabs: HashMap::new(),
@@ -771,17 +770,12 @@ fn unreadable(root: &SplatRoot, unreadable: &screen::Unreadable) -> AnyElement {
 /// `Open the folder`: the one message of the file's fault, in the fault view and under the
 /// empty state.
 fn fault_message(root: &SplatRoot, unreadable: &screen::Unreadable) -> kit::Message {
-    let (first, next) = match unreadable.line {
-        Some(line) => (
-            format!("Splat cannot read line {line} of {}.", screen::FILE),
-            "Fix the line in an editor. Splat reads the file again when it changes.",
-        ),
-        None => (
-            format!("Splat cannot read {}.", screen::FILE),
-            "Splat reads the file again when it changes.",
-        ),
+    let next = if unreadable.line.is_some() {
+        "Fix the line in an editor. Splat reads the file again when it changes."
+    } else {
+        "Splat reads the file again when it changes."
     };
-    let mut message = kit::Message::new(kit::Tone::Error, first)
+    let mut message = kit::Message::new(kit::Tone::Error, unreadable.headline())
         .detail(kit::secondary_text(unreadable.words()))
         .detail(kit::body_text(next));
     if let Some(root_folder) = root.app.screen.root()

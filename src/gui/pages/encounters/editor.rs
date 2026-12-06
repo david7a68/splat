@@ -4,7 +4,7 @@
 //! 760 px the roster and Add participants take turns under tabs. While the encounter's file (or
 //! one of its groups') changed on disk, the conflict takes the editor's place.
 use super::changes;
-use super::common::{editor_frame, on_page, reason, row_menu, small_icon, with_page};
+use super::common::{editor_frame, narrow_panes, on_page, reason, row_menu, small_icon, with_page};
 use super::loot::{self, LootOwner};
 use crate::gui::theme::TypeFace;
 use crate::gui::theme::{
@@ -19,8 +19,8 @@ use gpui::{
 };
 use splat_encounters_ui::encounters::model::DuplicateRepair;
 use splat_encounters_ui::encounters::model::{
-    AddView, ChangesOf, EditorView, GroupAt, HeadAct, NarrowPane, OwnedAct, PartyButton, ResultRow,
-    RosterAct, RosterRow, RosterView, UnusedCreature,
+    AddView, ChangesOf, EditorView, GroupAt, HeadAct, OwnedAct, PartyButton, ResultRow, RosterAct,
+    RosterRow, RosterView, UnusedCreature,
 };
 
 /// What the search offers besides its results: creatures of unused packages (`Use it`) and the
@@ -127,11 +127,11 @@ pub(super) fn render(
                 None => {
                     let room = if narrow { content } else { add_width - M };
                     let columns = results_columns(root, &add, room, window);
-                    add_column(
+                    add_column_with(
                         &add,
                         (&unused, &repairs),
                         choices.as_ref(),
-                        (focus_search, !narrow),
+                        (focus_search, !narrow, None),
                         (&root.pages.encounters.results_scroll.clone(), columns),
                         cx,
                     )
@@ -203,29 +203,11 @@ fn narrow_body(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
-    let pane = root.app.encounters.narrow_pane();
-    let count = if roster.count == 0 {
-        "Roster".to_owned()
-    } else {
-        format!("Roster {}", crate::design::count(roster.count, "", ""))
-    };
     let other = if creature {
         "This creature"
     } else {
         "Add participants"
     };
-    let tabs = kit::Segmented::new(
-        "encounter-narrow-tabs",
-        [count, other.to_owned()],
-        usize::from(pane == NarrowPane::Add),
-    )
-    .on_select(kit::on_edit(cx, |root, at: &usize| {
-        root.app.encounters.show_narrow_pane(if *at == 0 {
-            NarrowPane::Roster
-        } else {
-            NarrowPane::Add
-        });
-    }));
     let mut difficulty = kit::flex_row().items_baseline().gap(XS);
     for (words, word) in &roster.difficulty {
         difficulty = difficulty.child(
@@ -235,21 +217,14 @@ fn narrow_body(
                 .child(words.clone()),
         );
     }
-    kit::v_flex()
-        .size_full()
-        .gap(S)
-        .child(
-            kit::h_flex()
-                .gap(L)
-                .child(tabs)
-                .child(div().flex_1())
-                .child(difficulty),
-        )
-        .child(div().flex_1().min_h_0().child(match pane {
-            NarrowPane::Roster => roster_pane.into_any_element(),
-            NarrowPane::Add => side,
-        }))
-        .into_any_element()
+    narrow_panes(
+        root,
+        ("encounter-narrow-tabs", "Roster", other),
+        roster.count,
+        (roster_pane, side),
+        Some(difficulty),
+        cx,
+    )
 }
 
 /// The page's creature filter, kept in the state context so the roster and a group share it.
@@ -1240,53 +1215,31 @@ pub(super) fn search(
 ) -> Div {
     let results = add.results.clone();
     let close_names = add.close_names;
-    let mut field = kit::h_flex().gap(S).child(
-        div().flex_1().child(
-            kit::TextField::new("encounter-search", add.search.clone())
-                .search()
-                .name(name)
-                .placeholder("Find a creature by name or detail…")
-                .focus_selected(focus)
-                .on_change(kit::on_edit(cx, |root, words: &str| {
-                    root.app.encounters.set_search(words);
-                }))
-                .on_enter(on_key(cx, move |root: &mut SplatRoot| {
-                    root.app.encounters.add_best_match(&results, close_names);
-                })),
-        ),
-    );
-    if !add.search.is_empty() {
-        field = field.child(
-            kit::Button::quiet("encounter-search-clear", "Clear")
-                .density(Density::Read)
-                .on_click(kit::clicked(cx, |root| {
-                    root.app.encounters.set_search("");
-                })),
-        );
-    }
+    let field = kit::TextField::search_for(
+        "encounter-search",
+        add.search.clone(),
+        name,
+        "Find a creature by name or detail…",
+        cx,
+        |root, words| root.app.encounters.set_search(words),
+    )
+    .focus_selected(focus)
+    .on_enter(on_key(cx, move |root| {
+        root.app.encounters.add_best_match(&results, close_names);
+    }));
+    let clear = kit::clear_search("encounter-search-clear", &add.search, cx, |root| {
+        root.app.encounters.set_search("");
+    })
+    .map(|clear| clear.density(Density::Read));
+    // The field keeps its minimum content width beside Clear.
+    let field = kit::h_flex()
+        .gap(S)
+        .child(div().flex_1().child(field))
+        .children(clear);
     kit::v_flex()
         .gap(XS)
         .child(field)
         .child(super::filter::bar(&add.filter, choices, cx))
-}
-
-/// Add participants: its head, then the results in a virtual list that fills the column.
-pub(super) fn add_column(
-    add: &AddView,
-    offers: Offers<'_>,
-    choices: Option<&super::filter::Choices>,
-    (focus, heading): (bool, bool),
-    (handle, columns): (&gpui::UniformListScrollHandle, ResultColumns),
-    cx: &mut Context<SplatRoot>,
-) -> Div {
-    add_column_with(
-        add,
-        offers,
-        choices,
-        (focus, heading, None),
-        (handle, columns),
-        cx,
-    )
 }
 
 /// The results' columns (layout PR 4, `design::Columns`): the actions start `L` after the widest
@@ -1473,16 +1426,10 @@ pub(super) fn results(
         "encounter-results",
         handle,
         rows.len(),
-        cx.processor(
-            move |_root: &mut SplatRoot, range: std::ops::Range<usize>, window, cx| {
-                range
-                    .filter_map(|at| {
-                        rows.get(at)
-                            .map(|row| result_row(row, (status, columns), window, cx))
-                    })
-                    .collect::<Vec<_>>()
-            },
-        ),
+        kit::virtual_list::visible_rows(cx, move |_, at, window, cx| {
+            rows.get(at)
+                .map(|row| result_row(row, (status, columns), window, cx))
+        }),
     );
     kit::v_flex()
         .size_full()

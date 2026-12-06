@@ -6,7 +6,7 @@
 //! its rows are data (`Flat`), made again only when what they say changes (a new load of the
 //! notes, new search words, a check or repair row), and only the rows in view are laid out. A
 //! row reads whether it is chosen from the page when it draws, so a press moves nothing.
-use super::{SplatRoot, on_words};
+use super::SplatRoot;
 use crate::gui::{icons, kit, theme};
 use crate::lookup::ContentIndex;
 use crate::world::page::{ListRow, View};
@@ -28,7 +28,7 @@ enum Flat {
         folder: bool,
         first: bool,
     },
-    Note(Rc<ListRowData>),
+    Note(Rc<ListRow>),
     BrokenHeading(usize),
     Broken {
         path: String,
@@ -37,28 +37,6 @@ enum Flat {
     },
     DraftHeading(usize),
     Draft(String),
-}
-
-/// A note's row words.
-#[derive(Clone, PartialEq)]
-struct ListRowData {
-    id: uuid::Uuid,
-    name: String,
-    detail: String,
-    depth: usize,
-    path: String,
-}
-
-impl From<ListRow> for ListRowData {
-    fn from(row: ListRow) -> Self {
-        Self {
-            id: row.id,
-            name: row.name,
-            detail: row.detail,
-            depth: row.depth,
-            path: row.path,
-        }
-    }
 }
 
 /// What the rows were made from: when it is the same, the rows are too.
@@ -115,7 +93,6 @@ fn small_rows(root: &mut SplatRoot, index: &ContentIndex) -> (Vec<Flat>, Vec<Fla
 pub(super) fn render(
     root: &mut SplatRoot,
     index: &ContentIndex,
-    _window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let (before, after) = small_rows(root, index);
@@ -138,12 +115,7 @@ pub(super) fn render(
                 folder: group.folder,
                 first: at == 0,
             });
-            rows.extend(
-                group
-                    .rows
-                    .into_iter()
-                    .map(|row| Flat::Note(Rc::new(row.into()))),
-            );
+            rows.extend(group.rows.into_iter().map(|row| Flat::Note(Rc::new(row))));
         }
         rows.extend(after);
         let old = cache.state.item_count();
@@ -154,40 +126,29 @@ pub(super) fn render(
     let rows = cache.rows.clone();
     let state = cache.state.clone();
     let entity = cx.entity().downgrade();
-    let search = root.app.world_page.search().to_owned();
+    let search = root.app.world_page.search();
+    let field = kit::TextField::search_for(
+        "world-search",
+        search.to_owned(),
+        "Search the world",
+        "Find a note",
+        cx,
+        |root, words| root.app.world_page.set_search(words),
+    );
+    // Escape clears the words first; with no words it belongs to the window.
+    let field = if search.is_empty() {
+        field
+    } else {
+        field.on_escape(super::on_key(cx, |root, _, _, _, _| {
+            root.app.world_page.set_search("");
+        }))
+    };
+    let clear = kit::clear_search("world-search-clear", search, cx, |root| {
+        root.app.world_page.set_search("");
+    });
     kit::v_flex()
         .size_full()
-        .child(
-            // Clear beside the field while it holds words, as in Library and Lookup.
-            kit::h_flex()
-                .gap(theme::S)
-                .pb(theme::XS)
-                .child(div().flex_1().min_w_0().child({
-                    let field = kit::TextField::new("world-search", search.clone())
-                        .search()
-                        .placeholder("Find a note")
-                        .name("Search the world")
-                        .on_change(on_words(cx, |root, words| {
-                            root.app.world_page.set_search(words);
-                        }));
-                    // Escape clears the words first; in an empty field it is the window's
-                    // (it closes Lookup).
-                    if search.is_empty() {
-                        field
-                    } else {
-                        field.on_escape(super::on_key(cx, |root, _, _, _, _| {
-                            root.app.world_page.set_search("");
-                        }))
-                    }
-                }))
-                .when(!search.is_empty(), |line| {
-                    line.child(kit::Button::quiet("world-search-clear", "Clear").on_click(
-                        kit::clicked(cx, |root| {
-                            root.app.world_page.set_search("");
-                        }),
-                    ))
-                }),
-        )
+        .child(kit::search_line(div().child(field), clear).pb(theme::XS))
         .child(div().flex_1().min_h_0().child(kit::measured_column(
             "world-list",
             &state,
@@ -293,11 +254,7 @@ fn row(flat: &Flat, at: usize, entity: &WeakEntity<SplatRoot>, cx: &mut App) -> 
 
 /// A note's row: its name, and under it a muted detail whose warning mark has the warning's
 /// colour. A row with no detail is one `Read` row tall. Each level of depth sets it in by `S`.
-fn note_row(
-    note: &ListRowData,
-    selected: bool,
-    entity: &WeakEntity<SplatRoot>,
-) -> impl IntoElement {
+fn note_row(note: &ListRow, selected: bool, entity: &WeakEntity<SplatRoot>) -> impl IntoElement {
     let c = theme::colors();
     let id = note.id;
     let name = if note.detail.is_empty() {

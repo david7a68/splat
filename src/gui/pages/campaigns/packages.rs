@@ -760,14 +760,17 @@ fn search(
     name: &'static str,
     cx: &mut Context<SplatRoot>,
 ) -> TextField {
-    TextField::new(field, root.app.campaign_content.search_words().to_owned())
-        .search()
-        .placeholder("Find an entry…")
-        .name(name)
-        .on_change(crate::gui::kit::on_edit(cx, |root, words: &str| {
+    TextField::search_for(
+        field,
+        root.app.campaign_content.search_words().to_owned(),
+        name,
+        "Find an entry…",
+        cx,
+        |root, words| {
             root.app.campaign_content.set_search(words);
             root.pages.campaigns.needed.reset();
-        }))
+        },
+    )
 }
 
 /// The needed list's greatest height, in rows.
@@ -808,43 +811,30 @@ fn needed_column(
         cx,
     );
     column = column.child(keys.field(field, cx));
-    let row_keys = keys.clone();
     let list = keys.list(
         ElementId::Name(SharedString::from(format!("needed_entries-{}", active.id))),
         "Needed entries",
         root,
         row_height,
-        cx.processor(move |root, range: std::ops::Range<usize>, _, cx| {
+        move |root, at, _, _| {
+            let row = root.app.campaign_content.needed_row(&found, at)?;
             let c = colors();
-            let active = row_keys.active(root);
-            range
-                .filter_map(|at| Some((at, root.app.campaign_content.needed_row(&found, at)?)))
-                .map(|(at, row)| {
-                    let press = row_keys.clone();
-                    Row::new(
-                        id("content-needed-row", row.id),
-                        format!("{} · {}", row.name, row.detail),
-                    )
-                    .listed()
-                    .height(row_height)
-                    .selected(active == Some(at))
-                    .on_click(cx.listener(move |root, _, window, cx| {
-                        press.act(root, at, window, cx);
-                    }))
-                    .child(
-                        kit::v_flex()
-                            .min_w_0()
-                            .child(kit::text::one_line(Type::Body, c.text, row.name))
-                            .child(kit::text::one_line(Type::Small, c.muted, row.detail)),
-                    )
-                    .into_any_element()
-                })
-                .collect()
-        }),
+            Some(
+                Row::new(
+                    id("content-needed-row", row.id),
+                    format!("{} · {}", row.name, row.detail),
+                )
+                .child(
+                    kit::v_flex()
+                        .min_w_0()
+                        .child(kit::text::one_line(Type::Body, c.text, row.name))
+                        .child(kit::text::one_line(Type::Small, c.muted, row.detail)),
+                ),
+            )
+        },
         cx,
     );
-    column = column.child(list);
-    column.into_any_element()
+    column.child(list).into_any_element()
 }
 
 fn package_column(
@@ -888,51 +878,48 @@ fn package_column(
     let list = gpui::uniform_list(
         ElementId::Name(SharedString::from(format!("package_entries-{module}"))),
         count,
-        cx.processor(move |root, range: std::ops::Range<usize>, _, cx| {
-            let c = colors();
-            range
-                .filter_map(|at| root.app.campaign_content.entry_row(ids[at]))
-                .map(|row| {
-                    let row = &row;
-                    let (entry, checked) = (row.id, row.checked);
-                    let mut check = Checkbox::new(id("content-entry", entry), "", checked)
-                        .name(format!("Use {}", row.name));
-                    if let Some(reason) = &row.locked {
-                        check = check.blocked(Some(reason.clone()));
-                    } else {
-                        check = check.on_click(kit::clicked(cx, move |root| {
-                            root.app
-                                .campaign_content
-                                .toggle_entry(module, entry, !checked);
-                        }));
-                    }
-                    kit::h_flex()
-                        .gap(S)
-                        .h(px(30.0))
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .child(check)
-                        .child(
-                            kit::Link::new(id("content-entry-name", entry), row.name.clone())
-                                .on_click(kit::clicked(cx, move |root| {
-                                    root.app.campaign_content.open_in_lookup(entry);
-                                })),
+        kit::virtual_list::visible_rows(cx, move |root, at, _, cx| {
+            let row = root.app.campaign_content.entry_row(ids[at])?;
+            let row = &row;
+            let (entry, checked) = (row.id, row.checked);
+            let mut check = Checkbox::new(id("content-entry", entry), "", checked)
+                .name(format!("Use {}", row.name));
+            if let Some(reason) = &row.locked {
+                check = check.blocked(Some(reason.clone()));
+            } else {
+                check = check.on_click(kit::clicked(cx, move |root| {
+                    root.app
+                        .campaign_content
+                        .toggle_entry(module, entry, !checked);
+                }));
+            }
+            Some(
+                kit::h_flex()
+                    .gap(S)
+                    .h(px(30.0))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .child(check)
+                    .child(
+                        kit::Link::new(id("content-entry-name", entry), row.name.clone()).on_click(
+                            kit::clicked(cx, move |root| {
+                                root.app.campaign_content.open_in_lookup(entry);
+                            }),
+                        ),
+                    )
+                    .child(kit::secondary_text(row.subtitle.clone()))
+                    .children(row.needed.clone().map(|needed| {
+                        kit::text(
+                            Type::Small,
+                            colors().document.read_only,
+                            if row.subtitle.is_empty() {
+                                needed
+                            } else {
+                                format!("· {needed}")
+                            },
                         )
-                        .child(kit::secondary_text(row.subtitle.clone()))
-                        .children(row.needed.clone().map(|needed| {
-                            kit::text(
-                                Type::Small,
-                                c.document.read_only,
-                                if row.subtitle.is_empty() {
-                                    needed
-                                } else {
-                                    format!("· {needed}")
-                                },
-                            )
-                        }))
-                        .into_any_element()
-                })
-                .collect()
+                    })),
+            )
         }),
     )
     .h(px(30.0) * count.clamp(4, 14) as f32);

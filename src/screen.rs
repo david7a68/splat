@@ -41,10 +41,10 @@ pub use pins::{Found, Pin, PinRef, resolve, resolve_at};
 pub use settings::{Kept, RowHeight, settings};
 #[cfg(test)]
 pub(crate) use state::ASKS_FOR_ITS_WAKE;
-pub use state::{DmScreen, FILE, Screen, Unreadable};
+pub use state::{DmScreen, Screen, Unreadable};
 pub use tabs::{SelectedTab, Tab, TabId, TabMove, Tabs};
 pub use view::{GridKey, ScreenKey, ShownGrid, TabKey, TileKey, View};
-pub use write::{FooterAct, FreeWords, Shows, TileAnswer, Undone, Why};
+pub use write::{FooterAct, FreeWords, ScreenFile, Shows, TileAnswer, Undone, Why};
 
 /// The room under which the grid shows as one column, every tile at the full width.
 pub const STACK_BELOW: f32 = 720.0;

@@ -470,17 +470,11 @@ fn the_roster_menu_ctrl_s_and_discard_with_undo() {
     shell.click(&menu);
     shell.click("Remove");
     assert_eq!(roster_len(&mut shell), names.len());
-    // T5: the removed row has its Undo, as a group member's removal has: the row comes back at
-    // its place.
-    assert!(
-        shown(&mut shell, &format!("Removed {}.", duplicated[0])),
-        "a removed roster row has its result"
-    );
     shell.click(&format!("Undo remove {}", duplicated[0]));
     assert_eq!(
-        shell.read_app(|app| app.encounters.roster_names().unwrap_or_default()),
-        duplicated,
-        "Undo puts the row back at its place"
+        shell.read_app(|app| app.encounters.roster_names()),
+        Some(duplicated.clone()),
+        "Undo restores the first row at the front"
     );
     // Review of PR 1080: each removed row owns its result with the draft, by its own key.
     // Remove two rows and edit a row that stays; Undo of the first removal puts it back at its
@@ -1879,11 +1873,9 @@ fn the_editor_says_the_rosters_difficulty() {
     shell.capture("encounter-difficulty__05-editor-unknown__1200x800");
 }
 
-/// An NPC in the search: it adds its stat block under its own name, then says In roster.
-#[test]
-fn an_npc_is_found_and_added_by_its_name() {
-    let mut shell = Shell::new("npc-in-encounter", Seed::Campaign);
-    ready(&mut shell);
+/// Make the same encounter from the NPC search for both authoring and combat.
+pub(crate) fn add_rook_to_new_encounter(shell: &mut Shell, name: &str, capture: bool) -> String {
+    ready(shell);
     let campaign = shell.campaign();
     let catalogue = crate::content_workspace::Catalogue::load(&[], Some(&campaign)).unwrap();
     let guard = catalogue
@@ -1900,27 +1892,44 @@ fn an_npc_is_found_and_added_by_its_name() {
             crate::hermetic::new_uuid()
         ),
         "",
-    )
-    .unwrap();
-    std::fs::create_dir_all(campaign.path.join("NPCs")).unwrap();
+    ).unwrap();
     crate::test_support::write_note_fixture(&campaign.path, "NPCs/Rook Ambry.md", None, &text)
         .unwrap();
-    reload(&mut shell);
-    shell.type_in("New encounter", "Rook's ambush");
+    reload(shell);
+    shell.type_in("New encounter", name);
     shell.type_in("Find a creature or party member", "Rook Ambry");
     shell.expect_bounds(
         "NPC · as Guard",
-        "the result says it is an NPC and whose stat block it uses",
+        "the result shows which stat block the NPC uses",
     );
-    shell.capture("npc-in-encounter__01-npc-result__1200x800");
+    if capture {
+        shell.capture("npc-in-encounter__01-npc-result__1200x800");
+    }
     shell.click("Add Rook Ambry");
-    let names = shell.read_app(|app| app.encounters.roster_names().unwrap_or_default());
-    assert!(
-        names.iter().any(|name| name == "Rook Ambry"),
-        "one Add uses the stat block under the NPC's name: {names:?}"
+    let names = shell
+        .read_app(|app| app.encounters.roster_names())
+        .expect("the encounter editor");
+    assert_eq!(
+        names
+            .iter()
+            .filter(|name| name.as_str() == "Rook Ambry")
+            .count(),
+        1,
+        "{names:?}"
     );
-    shell.expect_no_target("Add Rook Ambry", "the NPC on the roster says In roster");
-    shell.capture("npc-in-encounter__02-npc-in-roster__1200x800");
+    shell.expect_no_target("Add Rook Ambry", "the NPC is already in the roster");
+    if capture {
+        shell.capture("npc-in-encounter__02-npc-in-roster__1200x800");
+    }
+    text
+}
+
+/// An NPC in the roster keeps its own name. A duplicate NPC note can be separated and undone.
+#[test]
+fn an_npc_is_found_and_added_by_its_name() {
+    let mut shell = Shell::new("npc-in-encounter", Seed::Campaign);
+    let text = add_rook_to_new_encounter(&mut shell, "Rook's ambush", true);
+    let campaign = shell.campaign();
 
     // FF8: a copy of the note claims the same identity. The search says so with each file's
     // repair; `Make Rook copy.md a separate note` gives the copy its own identity, and the

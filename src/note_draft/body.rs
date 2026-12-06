@@ -55,7 +55,7 @@ pub struct NoteBody {
 
 impl NoteBody {
     /// Words as they were loaded: a fresh revision, no history.
-    pub fn new(text: impl Into<String>) -> Self {
+    pub fn new(text: &str) -> Self {
         let mut body = Self {
             text: TextDraft::new(String::new()),
             versions: Versions::new(),
@@ -63,8 +63,7 @@ impl NoteBody {
             headings: OnceLock::new(),
             mentions: OnceLock::new(),
         };
-        let text = text.into();
-        let _ = body.loaded(move |draft| draft.replace(text));
+        body.loaded(text);
         body
     }
 
@@ -77,7 +76,7 @@ impl NoteBody {
     /// per revision.
     pub fn snapshot(&self) -> Snapshot {
         self.snapshot
-            .get_or_init(|| self.versions.snapshot(self.text.as_str()))
+            .get_or_init(|| self.versions.snapshot_shared(self.text.shared()))
             .clone()
     }
 
@@ -173,28 +172,19 @@ impl NoteBody {
         changed
     }
 
-    /// A write that ends the typing history (an act, its Undo, words from the file: `load`).
-    fn reset<R>(&mut self, load: bool, write: impl FnOnce(&mut TextDraft) -> R) -> R {
-        let mut scratch = TextDraft::new(self.text.as_str().to_owned());
-        let result = write(&mut scratch);
-        let words = scratch.into_string();
-        let versions = &mut self.versions;
-        self.text.edit(|text| {
-            if load {
-                versions.loaded(text, &words)
-            } else {
-                versions.reset(text, &words)
-            }
-        });
+    /// An act or its Undo ends the typing history.
+    fn reset(&mut self, words: &str) {
+        self.text.edit(|text| self.versions.reset(text, words));
         self.wrote();
-        result
     }
 
     /// An act's write: the typing history ends here, and the act's Undo is built from what comes
     /// back (the only way to build it).
     pub fn act(&mut self, write: impl FnOnce(&mut TextDraft)) -> ActUndo {
         let before = self.text.as_str().to_owned();
-        self.reset(false, write);
+        let mut scratch = TextDraft::new(before.clone());
+        write(&mut scratch);
+        self.reset(scratch.as_str());
         ActUndo {
             before,
             after: self.text.as_str().to_owned(),
@@ -203,10 +193,8 @@ impl NoteBody {
 
     /// A rewards act's write (F7), or its Undo's: an act's write whose Undo is the draft's
     /// rewards record (`Draft::undo_rewards`), so no `ActUndo` is built. The typing history ends.
-    pub fn rewards_act(&mut self, words: String) {
-        self.reset(false, move |text| {
-            let _ = text.replace(words);
-        });
+    pub fn rewards_act(&mut self, words: &str) {
+        self.reset(words);
     }
 
     /// An act's Undo: the words before the act come back while the words are the ones it left.
@@ -215,18 +203,16 @@ impl NoteBody {
         if !self.text.same_words(&act.after) {
             return false;
         }
-        let before = act.before.clone();
-        self.reset(false, move |text| {
-            let _ = text.replace(before);
-        });
+        self.reset(&act.before);
         true
     }
 
     /// Words from the file (a load, a reload, a discard): the typing history ends, no Undo, and
     /// a new load (`Snapshot::load`: a view takes what a load gives, such as the Notes panel's
     /// window, again).
-    pub fn loaded<R>(&mut self, write: impl FnOnce(&mut TextDraft) -> R) -> R {
-        self.reset(true, write)
+    pub fn loaded(&mut self, words: &str) {
+        self.text.edit(|text| self.versions.loaded(text, words));
+        self.wrote();
     }
 
     /// Ctrl+Z: the typing history's last step, with the selection it puts back.

@@ -14,11 +14,21 @@
 use crate::gui::kit::v_flex;
 use crate::gui::theme::SCROLL_BAR_WIDTH;
 use gpui::{
-    AnyElement, App, ElementId, InteractiveElement, IntoElement, ListState, ParentElement,
+    AnyElement, App, Context, ElementId, InteractiveElement, IntoElement, ListState, ParentElement,
     ScrollHandle, Styled, UniformListScrollHandle, Window, div, px, uniform_list,
 };
 use gpui_component::scroll::ScrollableElement;
 use std::ops::Range;
+
+/// Bind a view's row renderer to the range GPUI lays out.
+pub fn visible_rows<V: 'static, R: IntoElement + 'static>(
+    cx: &Context<V>,
+    row: impl Fn(&mut V, usize, &mut Window, &mut Context<V>) -> Option<R> + 'static,
+) -> impl Fn(Range<usize>, &mut Window, &mut App) -> Vec<R> + 'static {
+    cx.processor(move |view, range: Range<usize>, window, cx| {
+        range.filter_map(|at| row(view, at, window, cx)).collect()
+    })
+}
 
 /// `count` rows of one height, each made by `rows` for the rows in view (`cx.processor(|root,
 /// range, window, cx| …)` reads the page's state). The list's element id is `id`.

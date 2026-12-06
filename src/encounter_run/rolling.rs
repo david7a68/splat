@@ -2663,7 +2663,7 @@ mod tests {
     }
 
     #[test]
-    fn a_save_rolls_each_targets_save_and_its_damage_once() {
+    fn a_save_applies_each_targets_damage_and_keeps_its_result() {
         let (mut run, actor) = live_actor();
         let save = fire_breath();
         run.roll_link(ask(save, actor));
@@ -2673,60 +2673,43 @@ mod tests {
         let mut targets = run.save_targets();
         targets.sort_unstable();
         assert_eq!(targets, others);
-        run.saves.insert(others[0], 15);
-        run.saves.insert(others[1], 9);
+        let [saved, failed] = [others[0], others[1]];
+        run.saves.extend([(saved, 15), (failed, 9)]);
         let armed = run.armed.clone().unwrap();
         run.half_made(&armed);
-        assert_eq!(
-            run.halved.iter().copied().collect::<Vec<_>>(),
-            vec![others[0]]
-        );
+        assert_eq!(run.halved.iter().copied().collect::<Vec<_>>(), [saved]);
         roll_damage(&mut run, &armed, [1, 2, 3, 4]);
         assert_eq!(run.amount, "10");
-
-        // iter-19-R-FT1: each target says its own result, from what Enter gives it.
-        let (saved, failed) = (others[0], others[1]);
-        assert_eq!(
-            run.row_badge(saved).as_deref(),
-            Some("Saved · 5 damage (half)")
-        );
-        assert_eq!(run.row_badge(failed).as_deref(), Some("Failed · 10 damage"));
+        let badges = |run: &Run| [saved, failed].map(|row| run.row_badge(row));
+        let expected = [
+            Some("Saved · 5 damage (half)".into()),
+            Some("Failed · 10 damage".into()),
+        ];
+        assert_eq!(badges(&run), expected);
         // Each target's own defences against the save's typed damage, on its own share.
-        let text = |words: &str| serde_yaml_ng::Value::String(words.into());
-        for (row, field, words) in [
+        let set_defence = |run: &mut Run, row, field, words: &str| {
+            super::super::tests::with_field(run, row, "splat_creature", field, words.into());
+        };
+        let defences = [
             (saved, "resistances_text", "Fire"),
             (failed, "immunities_text", "Poison, Fire; Charmed"),
-        ] {
-            super::super::tests::with_field(&mut run, row, "splat_creature", field, text(words));
+        ];
+        for (row, field, words) in defences {
+            set_defence(&mut run, row, field, words);
         }
         assert_eq!(
-            run.row_badge(saved).as_deref(),
-            Some("Saved · 5 damage (half) · Resists fire: 2")
+            badges(&run),
+            [
+                Some("Saved · 5 damage (half) · Resists fire: 2".into()),
+                Some("Failed · 10 damage · Immune to fire: 0".into())
+            ]
         );
-        assert_eq!(
-            run.row_badge(failed).as_deref(),
-            Some("Failed · 10 damage · Immune to fire: 0")
-        );
-        for row in [saved, failed] {
-            super::super::tests::with_field(
-                &mut run,
-                row,
-                "splat_creature",
-                "immunities_text",
-                text(""),
-            );
-            super::super::tests::with_field(
-                &mut run,
-                row,
-                "splat_creature",
-                "resistances_text",
-                text(""),
-            );
+        for (row, field, _) in defences {
+            set_defence(&mut run, row, field, "");
         }
-        let pair = [saved, failed];
         // What damage takes: temporary HP first, then HP.
         let hp = |run: &Run| {
-            pair.map(|row| {
+            [saved, failed].map(|row| {
                 let p = &run.state.participants[row];
                 p.hp().unwrap() + p.temporary_hp
             })
@@ -2737,19 +2720,14 @@ mod tests {
         let before = hp(&run);
         let log = run.state.log.len();
         // Enter: the dock applies Amount to its targets, then clears both.
-        apply_damage(&mut run, 10);
+        enter(&mut run);
         let after = hp(&run);
         assert_eq!(
             [before[0] - after[0], before[1] - after[1]],
             [5.min(before[0]), 10.min(before[1])],
             "each row loses its own amount"
         );
-        assert_eq!(
-            run.row_badge(saved).as_deref(),
-            Some("Saved · 5 damage (half)"),
-            "the result stays on the row after Amount clears"
-        );
-        assert_eq!(run.row_badge(failed).as_deref(), Some("Failed · 10 damage"));
+        assert_eq!(badges(&run), expected, "the result stays after Enter");
         let lines = run.state.log[log..].join("\n");
         assert!(
             lines.contains("5 damage applied;")
@@ -2761,44 +2739,35 @@ mod tests {
         run.selected = failed;
         run.amount = "4".into();
         assert_eq!(
-            run.row_badge(failed).as_deref(),
-            Some("Failed · 10 damage"),
-            "typing an amount does not relabel the row"
+            badges(&run),
+            expected,
+            "typing an amount keeps both results"
         );
         run.apply(Command::Damage(failed, 4)).unwrap();
         run.amount.clear();
         assert_eq!(
-            run.row_badge(failed).as_deref(),
-            Some("Failed · 10 damage"),
-            "iter-19-R2-2: a later damage step keeps the save's result as it was"
+            badges(&run),
+            expected,
+            "a later damage step keeps the save results"
         );
-        assert_eq!(
-            run.row_badge(saved).as_deref(),
-            Some("Saved · 5 damage (half)")
-        );
-        let other = (0..3).find(|row| !pair.contains(row)).unwrap();
-        run.selected = other;
+        run.selected = actor;
         run.amount = "4".into();
-        assert_eq!(run.row_badge(other), None, "no save words on another row");
+        assert_eq!(run.row_badge(actor), None, "no save words on another row");
         run.amount.clear();
-        // iter-19-R2-1: Undo takes back the later step, then the save's step and its applied
-        // results. iter-20-R-FT1: the save is armed again as it stood, so its rows show what
-        // Enter would give them again, from Amount, not the applied results.
+
         run.undo();
-        assert_eq!(run.row_badge(failed).as_deref(), Some("Failed · 10 damage"));
+        assert_eq!(badges(&run), expected);
         run.undo();
         assert_eq!(hp(&run), before, "Undo gives each row back its own HP");
         assert!(
             run.state.roll_results.is_empty(),
-            "iter-19-R2-1: Undo takes the applied results with their step"
+            "Undo takes the applied results with the step"
         );
         assert_eq!(run.amount, "10", "the save's damage is in Amount again");
         assert_eq!(
-            [run.row_badge(saved), run.row_badge(failed)],
-            [
-                Some("Saved · 5 damage (half)".to_owned()),
-                Some("Failed · 10 damage".to_owned())
-            ],
+            badges(&run),
+            expected,
+            "the armed save previews its damage again"
         );
 
         // A creature's listed spells that roll follow its own actions, in the panel, on the
@@ -2878,19 +2847,15 @@ mod tests {
         dex_save("Fire Breath", "4d6", "Fire")
     }
 
-    /// What Enter in the dock does: apply Amount to the targets, then clear Amount and them.
-    fn enter(run: &mut Run) {
-        let amount = run.amount.parse().unwrap();
-        apply_damage(run, amount);
-    }
-
     #[track_caller]
-    fn apply_damage(run: &mut Run, amount: i64) {
-        run.apply(run.amount_command(amount, super::super::dock::Act::Damage))
-            .unwrap();
-        run.amount.clear();
-        run.also.clear();
-        run.halved.clear();
+    fn enter(run: &mut Run) {
+        assert!(!run.amount.is_empty(), "there is save damage to apply");
+        run.use_amount(super::super::dock::Press::Enter);
+        assert!(
+            run.amount.is_empty(),
+            "Enter clears the applied amount: {:?}",
+            run.error
+        );
     }
 
     /// Each row's HP and temporary HP.
@@ -3468,7 +3433,7 @@ mod tests {
         run.state.random = Random::controlled([1, 2, 3]);
         run.armed_action(ArmedAction::RollDamage);
         assert_eq!(run.amount, "6");
-        apply_damage(&mut run, 6);
+        enter(&mut run);
         let later = *others.iter().find(|row| **row != run.selected).unwrap();
         assert_eq!(run.row_badge(later).as_deref(), Some("Failed · 6 damage"));
         // iter-20-R-FT1: the applied save is finished. Armed again, it starts afresh: the
@@ -3512,7 +3477,7 @@ mod tests {
         run.state.random = Random::controlled([2, 3, 4]);
         run.armed_action(ArmedAction::RollDamage);
         assert_eq!(run.amount, "9");
-        apply_damage(&mut run, 9);
+        enter(&mut run);
         assert!(run.state.participants[target].hp().unwrap() <= 20);
         assert!(run.row_badge(target).unwrap().contains("9 damage"));
         // iter-20-R-FT1: the applied save is finished; the DM arms it again at the target.
@@ -3572,7 +3537,7 @@ mod tests {
             .iter()
             .map(|row| run.state.participants[*row].hp())
             .collect();
-        apply_damage(&mut run, 14);
+        enter(&mut run);
         assert!(
             run.armed.is_none(),
             "iter-20-R-FT1: the applied save is finished"

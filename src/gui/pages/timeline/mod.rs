@@ -249,54 +249,41 @@ pub(crate) fn render(
     root.app
         .sessions
         .expire_event_link_undo(true, &root.app.timeline);
-    if narrow {
-        if let Some(id) = open {
-            let back = kit::Button::quiet("timeline-back", "All events")
-                .icon(icons::HISTORY_BACK)
-                .line_start()
-                .density(Density::Read)
-                .on_click(kit::clicked(cx, |root| {
-                    root.app.timeline_page.select(None);
-                }));
-            let form = detail::render(root, &id, page_width, window, cx);
-            // Narrow, the open event's pane holds the list's footer: one scope.
-            let scope = detail_scope();
-            let footer = list_footer(root, Some(&id), &scope, cx);
-            return page
-                .child(back)
-                .child(pane("timeline-detail-pane", &scope, form, footer))
-                .into_any_element();
-        }
-        let list = list::render(root, window, cx);
-        let scope = list_scope();
-        let footer = list_footer(root, None, &scope, cx);
+    if narrow && let Some(id) = open.as_deref() {
+        let back = kit::Button::quiet("timeline-back", "All events")
+            .icon(icons::HISTORY_BACK)
+            .line_start()
+            .density(Density::Read)
+            .on_click(kit::clicked(cx, |root| {
+                root.app.timeline_page.select(None);
+            }));
+        let form = detail::render(root, id, page_width, window, cx);
+        // Narrow, the open event's pane holds the list's footer: one scope.
+        let scope = detail_scope();
+        let footer = list_footer(root, Some(id), &scope, cx);
         return page
-            .child(pane("timeline-list-pane", &scope, list, footer))
+            .child(back)
+            .child(pane("timeline-detail-pane", &scope, form, footer))
             .into_any_element();
     }
+    let body = list::render(root, cx);
+    let scope = list_scope();
+    let footer = list_footer(root, open.as_deref(), &scope, cx);
+    let list = pane("timeline-list-pane", &scope, body, footer);
+    if narrow {
+        return page.child(list).into_any_element();
+    }
     let Some(id) = open else {
-        let list = list::render(root, window, cx);
-        let scope = list_scope();
-        let footer = list_footer(root, None, &scope, cx);
         return page
-            .child(div().flex_1().min_h_0().max_w(LIST_MEASURE).child(pane(
-                "timeline-list-pane",
-                &scope,
-                list,
-                footer,
-            )))
+            .child(div().flex_1().min_h_0().max_w(LIST_MEASURE).child(list))
             .into_any_element();
     };
-    // The room the two columns share is the list's measure and the column's natural width; a
-    // drag wider takes it from the list.
+    // The two columns share the list's measure and the detail's natural width. Dragging
+    // the detail wider takes room from the list.
     let column = detail_column(page_width);
     let content = page_width.min(LIST_MEASURE + detail_width(page_width));
     let width = column.width(content, cx);
-    let list = list::render(root, window, cx);
-    let scope = list_scope();
-    let footer = list_footer(root, Some(&id), &scope, cx);
     let form = detail::render(root, &id, width - S, window, cx);
-    // The open event is a scope of its own: Ctrl+Z there never presses the list's Undo.
     let detail = detail_scope()
         .surface(div())
         .size_full()
@@ -309,12 +296,7 @@ pub(crate) fn render(
             .flex_1()
             .min_h_0()
             .w(content)
-            .child(div().flex_1().min_w_0().h_full().pr(S).child(pane(
-                "timeline-list-pane",
-                &scope,
-                list,
-                footer,
-            )))
+            .child(div().flex_1().min_w_0().h_full().pr(S).child(list))
             .child(column.render(content, detail, window, cx)),
     )
     .into_any_element()
@@ -646,15 +628,15 @@ fn filters(root: &SplatRoot, page_width: Pixels, cx: &mut Context<SplatRoot>) ->
                 cx.notify();
             }
         }));
-    let search = kit::TextField::new("timeline-search", page.search.clone())
-        .search()
-        .placeholder("Search")
-        .name("Search the timeline")
-        .width(px(160.0))
-        .on_change(kit::on_edit(cx, |root, words: &str| {
-            // A filter or a search changes the list, not the open event.
-            root.app.timeline_page.search = words.to_owned();
-        }));
+    let search = kit::TextField::search_for(
+        "timeline-search",
+        page.search.clone(),
+        "Search the timeline",
+        "Search",
+        cx,
+        |root, words| root.app.timeline_page.search = words.to_owned(),
+    )
+    .width(px(160.0));
     let mut shown: Vec<String> = vec!["All sessions".to_owned()];
     shown.extend(sessions.iter().map(|session| session.label.clone()));
     let ids: Vec<uuid::Uuid> = sessions.iter().map(|session| session.id).collect();
@@ -703,27 +685,15 @@ fn filters(root: &SplatRoot, page_width: Pixels, cx: &mut Context<SplatRoot>) ->
                 }
             })),
         );
-    let wide = page_width >= LIST_MEASURE;
-    let row = kit::wrapping_row()
-        .gap(S)
-        .when(wide, |row| row.child(tabs_box(tabs.into_any_element())))
-        .child(search)
-        .child(session)
-        .child(adds_to);
-    if wide {
-        row.into_any_element()
+    let controls = |row: gpui::Div| row.child(search).child(session).child(adds_to);
+    let row = kit::wrapping_row().gap(S);
+    if page_width >= LIST_MEASURE {
+        controls(row.child(tabs_box(tabs.into_any_element()))).into_any_element()
     } else {
-        let tabs = kit::Segmented::new("timeline-filter", FILTERS.map(|(_, words)| words), chosen)
-            .on_select(cx.listener(|root, index: &usize, _, cx| {
-                if let Some((filter, _)) = FILTERS.get(*index) {
-                    root.app.timeline_page.filter = *filter;
-                    cx.notify();
-                }
-            }));
         kit::v_flex()
             .gap(S)
             .child(tabs)
-            .child(row)
+            .child(controls(row))
             .into_any_element()
     }
 }

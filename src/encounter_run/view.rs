@@ -2741,7 +2741,7 @@ mod tests {
     use splat::content::{Entry, overrides::Overrides};
 
     #[test]
-    fn run_snapshot_notice_ignores_metadata_but_keeps_model_and_prose_changes() {
+    fn snapshot_notice_distinguishes_source_changes() {
         let source =
             splat::content::definitions::source_file("definitions/creatures/wolf.md").unwrap();
         let current = Entry::parse("Wolf.md", source).unwrap();
@@ -2750,61 +2750,59 @@ mod tests {
         snapshot
             .fields
             .insert("splat_run_source_owner".into(), "Ashen Marches".into());
-        assert!(snapshot_notice(&snapshot, Some(&current), false).is_none());
+        fn notice(copy: &Entry, current: Option<&Entry>, unreadable: bool) -> Option<String> {
+            snapshot_notice(copy, current, unreadable).map(|sentence| sentence.as_str().to_owned())
+        }
+        assert_eq!(notice(&current, Some(&current), false), None);
+        assert_eq!(notice(&snapshot, Some(&current), false), None);
 
         let mut changed = current.clone();
-        changed.fields["splat_stats"]["max_hp"]["value"] = 12.into();
-        assert!(snapshot_notice(&snapshot, Some(&changed), false).is_some());
-
-        let mut changed = current.clone();
-        changed.body.push_str("\n\nA new attack.\n");
-        assert!(snapshot_notice(&snapshot, Some(&changed), false).is_some());
-
-        let mut whitespace = current.clone();
-        whitespace.body.push_str("\n\n");
-        assert!(snapshot_notice(&snapshot, Some(&whitespace), false).is_none());
-    }
-
-    #[test]
-    fn run_copy_ignores_an_unchanged_source_but_reports_hp_and_source_removal() {
-        let source =
-            splat::content::definitions::source_file("definitions/creatures/wolf.md").unwrap();
-        let mut snapshot = Entry::parse("Wolf.md", source).unwrap();
-        let current = Entry::parse("Wolf.md", source).unwrap();
-        assert!(snapshot_notice(&snapshot, Some(&current), false).is_none());
-        let changed = Entry::parse(
+        changed.body.push_str("\n\n");
+        assert_eq!(notice(&snapshot, Some(&changed), false), None);
+        changed.body.push_str("A new attack.\n");
+        let changed_hp = Entry::parse(
             "Wolf.md",
             &source.replace("| Hit Points | 11", "| Hit Points | 12"),
         )
         .unwrap();
-        assert!(
-            snapshot_notice(&snapshot, Some(&changed), false)
-                .unwrap()
-                .as_str()
-                .contains("has changed.")
-        );
+        let mut model_only = current.clone();
+        model_only.fields["splat_stats"]["max_hp"]["value"] = 12.into();
+        for entry in [&changed, &changed_hp, &model_only] {
+            assert_eq!(
+                notice(&snapshot, Some(entry), false).as_deref(),
+                Some(
+                    "This stat block uses the copy from the start of the fight. Wolf.md has changed."
+                )
+            );
+        }
+        for (unreadable, ending) in [
+            (true, "cannot be read now"),
+            (false, "is not available in this campaign now"),
+        ] {
+            assert_eq!(
+                notice(&snapshot, None, unreadable),
+                Some(format!(
+                    "This stat block uses the copy from the start of the fight. Wolf.md {ending}."
+                ))
+            );
+        }
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("Wolf.md");
         std::fs::write(&path, source).unwrap();
         snapshot.fields.insert(
             "splat_run_source_path".into(),
-            path.to_string_lossy().to_string().into(),
+            path.to_str().unwrap().into(),
         );
-        snapshot
-            .fields
-            .insert("splat_run_source_owner".into(), "Ashen Marches".into());
-        assert!(
-            snapshot_notice(&snapshot, None, false)
-                .unwrap()
-                .as_str()
-                .contains("Ashen Marches is not used in this campaign now")
+        assert_eq!(
+            notice(&snapshot, None, false).as_deref(),
+            Some(
+                "This stat block uses the copy from the start of the fight. Ashen Marches is not used in this campaign now."
+            )
         );
         std::fs::remove_file(path).unwrap();
-        assert!(
-            snapshot_notice(&snapshot, None, false)
-                .unwrap()
-                .as_str()
-                .contains("was deleted")
+        assert_eq!(
+            notice(&snapshot, None, false).as_deref(),
+            Some("This stat block uses the copy from the start of the fight. Wolf.md was deleted.")
         );
     }
 
@@ -2848,37 +2846,21 @@ mod tests {
         assert_eq!(change_origin(&p).as_deref(), Some("as Guard"));
     }
 
-    /// iter-20-R-FT6, ST1: the notice says first what the card shows, with the card's own
-    /// word, and the line under a character's card does not say it again.
     #[test]
-    fn the_snapshot_notice_names_the_copy_once() {
-        let text = crate::library::note_text("Cinder Wolf", "creature", None);
-        let snapshot = Entry::parse("Cinder Wolf.md", &text).unwrap();
-        let mut current = snapshot.clone();
+    fn the_snapshot_notice_names_the_sheet_copy_once() {
+        let mut sheet = Entry::parse(
+            "Cinder Wolf.md",
+            &crate::library::note_text("Cinder Wolf", "creature", None),
+        )
+        .unwrap();
+        let mut current = sheet.clone();
         current.body.push_str("The pack howls.");
-        assert_eq!(
-            snapshot_notice(&snapshot, Some(&current), false)
-                .as_ref()
-                .map(|words| words.as_str()),
-            Some(
-                "This stat block uses the copy from the start of the fight. Cinder Wolf.md has changed."
-            )
-        );
-        assert_eq!(
-            snapshot_notice(&snapshot, None, true)
-                .as_ref()
-                .map(|words| words.as_str()),
-            Some(
-                "This stat block uses the copy from the start of the fight. Cinder Wolf.md cannot be read now."
-            )
-        );
-        let mut sheet = snapshot.clone();
         sheet
             .fields
             .insert("splat_external".into(), serde_yaml_ng::Value::Bool(true));
+        let notice = snapshot_notice(&sheet, Some(&current), false).unwrap();
         assert!(
-            snapshot_notice(&sheet, Some(&current), false)
-                .unwrap()
+            notice
                 .as_str()
                 .starts_with("This sheet uses the copy from the start of the fight.")
         );
@@ -2886,37 +2868,9 @@ mod tests {
             snapshot_values_line(true),
             "The roster has the current values."
         );
-        // Must stay true: with no notice above it, the line still says when it was saved.
         assert_eq!(
             snapshot_values_line(false),
             "Saved when this run began. The roster has the current values."
-        );
-    }
-
-    #[test]
-    fn run_snapshot_notice_distinguishes_unchanged_changed_unreadable_and_deleted() {
-        let text = crate::library::note_text("Wolf", "creature", None);
-        let snapshot = Entry::parse("Wolf.md", &text).unwrap();
-        assert!(snapshot_notice(&snapshot, Some(&snapshot), false).is_none());
-        let mut current = snapshot.clone();
-        current.body.push_str("A new attack.");
-        assert!(
-            snapshot_notice(&snapshot, Some(&current), false)
-                .unwrap()
-                .as_str()
-                .contains("has changed.")
-        );
-        assert!(
-            snapshot_notice(&snapshot, None, true)
-                .unwrap()
-                .as_str()
-                .contains("cannot be read now")
-        );
-        assert!(
-            snapshot_notice(&snapshot, None, false)
-                .unwrap()
-                .as_str()
-                .contains("is not available in this campaign now")
         );
     }
 

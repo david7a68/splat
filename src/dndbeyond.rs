@@ -7,7 +7,6 @@ use std::{
     collections::HashSet,
     io::Read,
     sync::mpsc::{self, Receiver},
-    thread,
     time::Duration,
 };
 
@@ -267,14 +266,8 @@ impl DndBeyond {
 
     /// A read of the list.
     fn fetch(&mut self, session: Session, ctx: &StateContext) {
-        let (tx, rx) = mpsc::channel();
-        self.pending = Some(rx);
         self.error = None;
-        let ctx = ctx.waker();
-        thread::spawn(move || {
-            let _ = tx.send(fetch(session));
-            ctx.request_repaint();
-        });
+        self.pending = Some(ctx.background(move || fetch(session)));
     }
 
     /// Round 26: the D&D Beyond list's error and, on Link and folder (`link`), the link's result,

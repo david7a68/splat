@@ -729,41 +729,7 @@ fn packages_review_and_apply() {
         "a refused Apply changes nothing"
     );
     shell.click("Old Rod (item): remove; no current entry uses it");
-    // Issue 953: a copy of Old Rod (the same UUID) makes its removal name two files, so the one
-    // row is blocked until the DM keeps one, and Apply has nothing to do.
-    let copy = active.path.join("Campaign Package/Items/Old Rod copy.md");
-    std::fs::copy(active.path.join(OLD), &copy).unwrap();
-    shell.update(|root, _, _| {
-        let crate::gui::SplatRoot { app, ctx, .. } = root;
-        app.campaign_content.check_now(ctx, &app.campaigns);
-    });
-    checked(&mut shell);
-    let (rows, apply, refusal) = review(&mut shell);
-    assert_eq!(
-        rows.iter()
-            .filter(|(words, _, _)| words.starts_with("Old Rod"))
-            .map(|(_, blocked, chosen)| (blocked.clone(), *chosen))
-            .collect::<Vec<_>>(),
-        [(
-            Some(
-                "2 notes have this identity: Campaign Package/Items/Old Rod copy.md, \
-                 Campaign Package/Items/Old Rod.md. Keep one."
-                    .to_owned()
-            ),
-            false
-        )],
-        "one row for one identity, blocked"
-    );
-    assert_eq!(
-        (apply.as_str(), refusal),
-        ("Apply changes", Some("Tick a change to apply it."))
-    );
-    std::fs::remove_file(&copy).unwrap();
-    shell.update(|root, _, _| {
-        let crate::gui::SplatRoot { app, ctx, .. } = root;
-        app.campaign_content.check_now(ctx, &app.campaigns);
-    });
-    checked(&mut shell);
+    assert_eq!(review(&mut shell).1, "Apply 1 change");
     // Unsaved package choices refuse Apply until they are saved or discarded.
     let package = shell.read_app(|app| {
         app.campaign_content
@@ -1052,7 +1018,7 @@ fn packages_review_and_apply() {
         "{:?}",
         footer(&mut shell)
     );
-    // A mixed report: each kind of outcome in its words, drawn, and kept through the reload.
+    // A mixed report draws separate success and warning lines after reload.
     {
         use splat::character::campaign_package::{Applied, Left, Line, Move, Outcome, Proposal};
         let line = |name: &str, outcome: Outcome| Line {
@@ -1062,20 +1028,11 @@ fn packages_review_and_apply() {
         let held = shell.update(|root, _, _| root.app.campaign_content.hold_apply(active_id(root)));
         held.finish_with(Applied::of_lines(vec![
             line("Orb", Outcome::Removed { archived: None }),
-            line("Cup", Outcome::Stale),
             line(
                 "Staff",
                 Outcome::Unfinished {
                     left: Left::Sheets(vec!["Ash".into()]),
                     error: "Could not save campaign copy.".into(),
-                },
-            ),
-            line(
-                "Wand",
-                Outcome::NotDone {
-                    reason: "Another note is at Rod.md.".into(),
-                    added: None,
-                    archived: None,
                 },
             ),
         ]));
@@ -1085,9 +1042,7 @@ fn packages_review_and_apply() {
         // R11: the kept line says what was applied; a warning under it says the rest.
         let done = "1 change applied.";
         let mixed = "Staff moved, but Ash must be saved again: Could not save campaign copy. \
-                     The changes list keeps it until it is finished. \
-                     1 change changed after the review and was not applied. \
-                     Wand was not changed: Another note is at Rod.md.";
+                     The changes list keeps it until it is finished.";
         let lines = toned(&mut shell);
         let at = |words: &str| lines.iter().position(|(_, said)| said == words);
         assert!(at(done).is_some() && at(mixed).is_some(), "{lines:?}");

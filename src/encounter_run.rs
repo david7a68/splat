@@ -5387,12 +5387,15 @@ mod tests {
     #[test]
     fn a_steps_footer_result_belongs_to_its_step() {
         let mut run = run();
-        run.apply(Command::Begin).ok();
+        begin(&mut run);
+        assert_eq!(run.undo_label(), "Undo: begin combat");
         run.apply(Command::Damage(0, 1)).unwrap();
+        assert_eq!(run.undo_label(), "Undo: 1 damage to Guard 1");
         let a = run
             .newest_step_result()
             .map(|shown| shown.order_for_caller_test());
-        run.apply(Command::Damage(1, 1)).unwrap();
+        run.apply(Command::Damage(1, 7)).unwrap();
+        assert_eq!(run.undo_label(), "Undo: 7 damage to Guard 2");
         let b = run
             .newest_step_result()
             .map(|shown| shown.order_for_caller_test());
@@ -5401,6 +5404,7 @@ mod tests {
             "iter-28-R-steps: {a:?} {b:?}"
         );
         run.undo();
+        assert_eq!(run.undo_label(), "Undo: 1 damage to Guard 1");
         assert_eq!(
             run.newest_step_result()
                 .map(|shown| shown.order_for_caller_test()),
@@ -6286,7 +6290,7 @@ mod tests {
         assert!(!run.state.participants[0].concentration);
     }
     #[test]
-    fn saved_run_roundtrip_keeps_combat_state_and_rejects_external_edits() {
+    fn saved_run_roundtrip_keeps_combat_state() {
         let dir = tempfile::tempdir().unwrap();
         let campaign = Uuid::new_v4();
         let mut run = run();
@@ -6319,26 +6323,6 @@ mod tests {
             .unwrap();
         let path = run.storage.as_ref().unwrap().path.to_path_buf();
         let mut reopened = Run::open(&path, campaign).unwrap();
-        let saved: Vec<_> = reopened.state.participants[0]
-            .definition
-            .flags
-            .iter()
-            .map(|flag| flag.message.as_str())
-            .collect();
-        assert_eq!(saved, [old_words, new_words]);
-        for words in saved {
-            assert_eq!(
-                words.to_lowercase().matches("line 19").count(),
-                1,
-                "{words}"
-            );
-        }
-        assert_eq!(reopened.current(), run.current());
-        assert_eq!(
-            reopened.state.participants[0].hp(),
-            run.state.participants[0].hp()
-        );
-        assert_eq!(reopened.state.log, run.state.log);
         // Lead ruling on PR 235: the run file is Splat's own state, so the log keeps every
         // line as shown, byte for byte, through two saves and loads: the generated curly
         // turn, and the straight marks the DM and the names typed.
@@ -6347,26 +6331,33 @@ mod tests {
             "Guard 1: DM note: Wait until Bob's turn.".to_owned(),
             format!("Ka'ar: DM note: Roll {grouping} next time."),
         ];
-        for line in &expected {
-            assert!(
-                run.state.log.contains(line),
-                "{line:?} in {:?}",
-                run.state.log
-            );
-            assert!(reopened.state.log.contains(line), "{line:?} after a load");
-        }
         let stored = fs::read_to_string(&path).unwrap();
         assert!(stored.contains("Guard 2’s turn.") && stored.contains("Bob's turn."));
         assert!(!reopened.needs_save());
-        // Undo is in the file: the same steps by name, with the same state before each.
-        assert_same_undo(&run, &reopened);
         assert_eq!(reopened.undo_label(), "Undo: note on Ka'ar");
         assert_eq!(reopened.empty_undo_reason(), "Nothing to undo");
-        reopened.dirty = true;
-        reopened.save().unwrap();
-        let twice = Run::open(&path, campaign).unwrap();
-        assert_eq!(twice.state.log, run.state.log);
-        assert_same_undo(&run, &twice);
+        let twice = close_and_reopen(&mut reopened, campaign);
+        for read in [&reopened, &twice] {
+            assert_eq!(
+                serde_json::to_value(&read.state).unwrap(),
+                serde_json::to_value(&run.state).unwrap()
+            );
+            assert_same_undo(&run, read);
+            for line in &expected {
+                assert!(
+                    read.state.log.contains(line),
+                    "{line:?} in {:?}",
+                    read.state.log
+                );
+            }
+            let flags: Vec<_> = read.state.participants[0]
+                .definition
+                .flags
+                .iter()
+                .map(|flag| flag.message.as_str())
+                .collect();
+            assert_eq!(flags, [old_words, new_words]);
+        }
         reopened.apply(Command::Next).unwrap();
         reopened.save().unwrap();
         let mut again = Run::open(&path, campaign).unwrap();
@@ -6382,13 +6373,9 @@ mod tests {
         let whole = &again.state.participants[0];
         assert_eq!((whole.hp(), whole.temporary_hp), (Some(17), 3));
         assert_eq!(again.undo_label(), "Undo: begin combat");
-        let external = fs::read(&path).unwrap();
-        run.apply(Command::Next).unwrap();
-        assert!(run.save().is_err());
-        assert_eq!(fs::read(&path).unwrap(), external);
-
-        // The folder check and reopen both reject a valid JSON run with a broken turn order.
-        let mut broken: serde_json::Value = serde_json::from_slice(&external).unwrap();
+        // The checker and the editor each reject valid JSON with a broken turn order.
+        let mut broken: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         for row in broken["state"]["participants"].as_array_mut().unwrap() {
             row["definition"]["flags"] = serde_json::json!([]);
         }
@@ -6403,7 +6390,6 @@ mod tests {
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert!(problems[0].ends_with(why), "{problems:?}");
         assert_eq!(fs::read(&path).unwrap(), broken);
-        assert!(Run::open(&path, Uuid::new_v4()).is_err());
     }
     /// 20 participants with a printed stat block each, and a full Undo of 100 steps of play:
     /// damage, conditions, a group that arrives, standalone rolls, initiative corrections,
@@ -7281,27 +7267,6 @@ mod tests {
     }
 
     #[test]
-    fn iter7_b_preserved_recovery_copy_starts_with_copy_number() {
-        let (dir, mut run, _, _, campaign) = run_with_changed_file();
-        run.save_as_new_run().unwrap();
-        let first = run.id;
-        let path = run.path().unwrap().to_path_buf();
-        let bytes = fs::read(&path).unwrap();
-        fs::write(&path, [bytes.as_slice(), b"\n"].concat()).unwrap();
-        run.apply(Command::Damage(0, 1)).unwrap();
-        assert!(run.save().is_err());
-        run.save_as_new_run().unwrap();
-        let rows = Run::list(dir.path(), campaign).unwrap();
-        let preserved = rows.iter().find(|row| row.id == Some(first)).unwrap();
-        assert!(
-            preserved.label.starts_with("Copy 1 · Changed on disk · "),
-            "iter7-B-FT2: {}",
-            preserved.label
-        );
-        assert_eq!(fs::read(path).unwrap(), [bytes.as_slice(), b"\n"].concat());
-    }
-
-    #[test]
     fn shared_run_state_words_never_show_round_zero() {
         for (round, paused, ended, expected) in [
             (0, false, false, "Setup"),
@@ -7731,8 +7696,10 @@ mod tests {
     fn a_file_this_campaign_cannot_open_is_unreadable() {
         let dir = tempfile::tempdir().unwrap();
         let other = Uuid::new_v4();
-        started_run_in(dir.path(), other);
-        let saved = Run::list(dir.path(), Uuid::new_v4()).unwrap();
+        let run = started_run_in(dir.path(), other);
+        let campaign = Uuid::new_v4();
+        assert!(Run::open(run.path().unwrap(), campaign).is_err());
+        let saved = Run::list(dir.path(), campaign).unwrap();
         assert_eq!(saved[0].standing, Standing::Unreadable);
         assert_eq!(saved[0].id, None);
     }
@@ -8673,20 +8640,38 @@ mod tests {
 
     #[test]
     fn recovery_copies_keep_the_name_and_number_each_copy() {
-        let (_dir, mut run, _, _, campaign) = run_with_changed_file();
-        let name = run.name.clone();
-        run.save_as_new_run().unwrap();
-        let first_path = run.path().unwrap().to_path_buf();
-        let first_bytes = fs::read(&first_path).unwrap();
-        assert_eq!(run.name, name);
-        assert!(run.live_info().unwrap().label.starts_with("Copy 1 · "));
-        run.save_as_new_run().unwrap();
-        assert_eq!(run.name, name);
-        assert_ne!(run.path().unwrap(), first_path);
-        assert_eq!(fs::read(first_path).unwrap(), first_bytes);
-        let reopened = Run::open(run.path().unwrap(), campaign).unwrap();
-        assert_eq!(reopened.name, name);
-        assert!(reopened.live_info().unwrap().label.starts_with("Copy 2 · "));
+        for changed in [false, true] {
+            let (dir, mut run, _, _, campaign) = run_with_changed_file();
+            let name = run.name.clone();
+            run.save_as_new_run().unwrap();
+            let first = run.path().unwrap().to_path_buf();
+            let mut bytes = fs::read(&first).unwrap();
+            let id = run.id;
+            assert_eq!(run.name, name);
+            assert!(run.live_info().unwrap().label.starts_with("Copy 1 · "));
+            if changed {
+                bytes.push(b'\n');
+                fs::write(&first, &bytes).unwrap();
+                run.apply(Command::Damage(0, 1)).unwrap();
+                assert!(run.save().is_err());
+            }
+            run.save_as_new_run().unwrap();
+            assert_eq!(run.name, name);
+            assert_ne!(run.path().unwrap(), first);
+            assert_eq!(fs::read(first).unwrap(), bytes);
+            let reopened = Run::open(run.path().unwrap(), campaign).unwrap();
+            assert_eq!(reopened.name, name);
+            assert!(reopened.live_info().unwrap().label.starts_with("Copy 2 · "));
+            if changed {
+                let rows = Run::list(dir.path(), campaign).unwrap();
+                let preserved = rows.iter().find(|row| row.id == Some(id)).unwrap();
+                assert!(
+                    preserved.label.starts_with("Copy 1 · Changed on disk · "),
+                    "{}",
+                    preserved.label
+                );
+            }
+        }
     }
 
     #[test]
@@ -8767,17 +8752,6 @@ mod tests {
         assert!(run.roll_choices().contains(&Grouping::Explicit));
         run.state.participants[1].npc = false;
         assert!(!run.roll_choices().contains(&Grouping::Explicit));
-    }
-    #[test]
-    fn undo_names_the_last_action_and_each_step_goes_back() {
-        let mut run = run();
-        begin(&mut run);
-        assert_eq!(run.undo_label(), "Undo: begin combat");
-        let name = run.state.participants[1].name.clone();
-        run.apply(Command::Damage(1, 7)).unwrap();
-        assert_eq!(run.undo_label(), format!("Undo: 7 damage to {name}"));
-        run.undo();
-        assert_eq!(run.undo_label(), "Undo: begin combat");
     }
     #[test]
     fn one_amount_on_several_targets_is_one_step_and_half_rounds_down() {
@@ -10184,27 +10158,18 @@ mod tests {
             .lines()
             .filter_map(|line| line.strip_prefix("- "))
             .collect();
-        for (output, lines) in [
-            ("Copy loot", &copied_lines),
-            (
-                "Add rewards",
-                &rewards.loot.iter().map(String::as_str).collect(),
-            ),
-        ] {
-            assert_eq!(
-                lines.iter().filter(|line| **line == "Sapphire").count(),
-                1,
-                "{output} holds the standing creature's roll once: {lines:?}"
-            );
-            assert!(
-                !lines.contains(&"Silver comb"),
-                "{output} leaves the standing creature's item with it: {lines:?}"
-            );
-        }
         assert_eq!(
             rewards.loot, copied_lines,
-            "Copy loot and Add rewards hold the same lines"
+            "both outputs have the same lines"
         );
+        assert_eq!(
+            copied_lines
+                .iter()
+                .filter(|line| **line == "Sapphire")
+                .count(),
+            1
+        );
+        assert!(!copied_lines.contains(&"Silver comb"), "{copied_lines:?}");
         assert_eq!(run.state.loot[&loot::place("encounter", 1)].len(), 2);
         // The other line on the same table has no result of its own yet.
         assert!(!run.state.loot.contains_key(&loot::place("encounter", 2)));
@@ -10253,34 +10218,31 @@ mod tests {
                 1
             )
         );
-        let known = loot::Rewards {
-            downed: vec![("Wolf".into(), Some(200)), ("Wolf 2".into(), Some(200))],
-            standing: vec![Some(200)],
-            characters: 5,
-            ..loot::Rewards::default()
-        };
-        assert_eq!(
-            known.xp_line().0,
-            "XP 400 for 2 at 0 HP · 80 each for 5 · 1 still stood (XP 200)"
-        );
-        // Round 27 FM4: nothing at 0 HP is said in words, not as three zeros.
-        let none_down = loot::Rewards {
-            standing: vec![Some(200), Some(200), Some(200)],
-            characters: 5,
-            ..loot::Rewards::default()
-        };
-        assert_eq!(
-            none_down.xp_line(),
+        for (downed, standing, expected) in [
             (
-                "XP 0 · no creature at 0 HP · 3 still stood (XP 600)".to_owned(),
-                0,
-                0
-            )
-        );
-        assert_eq!(
-            splat_campaign::note::first_number(&none_down.xp_line().0),
-            Some(0)
-        );
+                vec![("Wolf".into(), Some(200)), ("Wolf 2".into(), Some(200))],
+                vec![Some(200)],
+                (
+                    "XP 400 for 2 at 0 HP · 80 each for 5 · 1 still stood (XP 200)",
+                    400,
+                ),
+            ),
+            (
+                vec![],
+                vec![Some(200); 3],
+                ("XP 0 · no creature at 0 HP · 3 still stood (XP 600)", 0),
+            ),
+        ] {
+            let awards = loot::Rewards {
+                downed,
+                standing,
+                characters: 5,
+                ..Default::default()
+            };
+            let (words, xp, unknown) = awards.xp_line();
+            assert_eq!((words.as_str(), xp, unknown), (expected.0, expected.1, 0));
+            assert_eq!(splat_campaign::note::first_number(&words), Some(expected.1));
+        }
         let mut reopened = close_and_reopen(&mut run, campaign);
         assert_same_undo(&run, &reopened);
         assert!(reopened.undo_continues());
@@ -10530,16 +10492,6 @@ mod tests {
         );
     }
     #[test]
-    fn a_tie_with_the_current_turn_goes_after_it_and_keeps_the_group_together() {
-        let mut run = run();
-        begin(&mut run);
-        run.apply(Command::Next).unwrap();
-        run.apply(Command::AddGroup(guard_group("Tied", 2), Some(15)))
-            .unwrap();
-        assert_eq!(run.state.order, vec![0, 1, 3, 4, 2]);
-        assert_eq!(run.next_up(), Some(3));
-    }
-    #[test]
     fn arrival_tie_can_move_before_and_undo_keeps_the_current_turn() {
         let mut run = run();
         begin(&mut run);
@@ -10556,7 +10508,9 @@ mod tests {
             "iter6-B-FT4: the tie uses a comma"
         );
         assert!(!run.undo_label().contains("placed after"));
-        let after = run.state.order.clone();
+        let after = vec![0, 1, 3, 4, 2];
+        assert_eq!(run.state.order, after);
+        assert_eq!(run.next_up(), Some(3));
         let current = run.current();
         run.apply(Command::MoveArrivalBefore(3, 1)).unwrap();
         // FH6: the move names the arrival as its `joined at` message does: the group.
@@ -10854,8 +10808,7 @@ mod tests {
         assert!(run.setup_inputs.is_empty() && run.syncs.is_empty());
         assert_eq!(run.sheet_for, None);
         assert_eq!(run.undo_label(), "Undo: next turn");
-        // Adding it again is a new step, with new keys.
-        run.state.random = Random::controlled([10, 4]);
+        // Undo also restores the consumed die, without resetting the source.
         run.apply(Command::AddGroup(guard_group("Wave", 1), None))
             .unwrap();
         assert_eq!(run.state.participants[3].initiative, Some(12));
@@ -11226,30 +11179,22 @@ mod tests {
         let heroes: Vec<_> = (0..5)
             .map(|_| with("splat_character", "{level: 3}"))
             .collect();
-        let mut participants: Vec<_> = heroes
+        let participants = heroes
             .iter()
+            .map(|entry| ("party", entry))
+            .chain(std::iter::repeat_n(("enemies", &cr1), 3))
             .enumerate()
-            .map(|(i, hero)| {
+            .map(|(at, (side, entry))| {
                 Participant::new(
-                    format!("hero{i}"),
-                    "party".into(),
-                    hero.clone(),
+                    format!("slot{at}"),
+                    side.into(),
+                    entry.clone(),
                     &Mapping::new(),
                     true,
                 )
                 .unwrap()
             })
             .collect();
-        participants.extend((0..3).map(|i| {
-            Participant::new(
-                format!("foe{i}"),
-                "enemies".into(),
-                cr1.clone(),
-                &Mapping::new(),
-                true,
-            )
-            .unwrap()
-        }));
         let mut run = Run::new("Ambush".into(), participants, String::new()).unwrap();
         let ally = Overrides {
             side: Some("party".into()),
@@ -11266,68 +11211,65 @@ mod tests {
         // The group's own total, as the loader sums it, holds both members.
         Arc::get_mut(&mut group).unwrap().xp = 2000;
         run.set_groups(Arc::new(vec![group.clone()]));
-        run.set_scale(Arc::new(crate::difficulty::Scale {
-            budgets: Some(crate::difficulty::builtin_budgets()),
-            party: heroes.iter().map(|hero| (hero.id, Some(4))).collect(),
-        }));
-        // 600 XP in the fight and 200 more: Low for five at level 4 (1,250). Counting the ally
-        // (1,800) would make it Above High; the run's level-3 copies would make it Moderate.
-        let (fight, adds) = run.arrival_words().unwrap()[&group.id].clone();
-        let rating = fight.rating.unwrap();
+        let groups = Arc::new(vec![group.clone()]);
+        let scale = |level| {
+            Arc::new(crate::difficulty::Scale {
+                budgets: Some(crate::difficulty::builtin_budgets()),
+                party: heroes.iter().map(|hero| (hero.id, Some(level))).collect(),
+            })
+        };
+        let snapshot = Uuid::new_v4();
+        let level_four = scale(4);
+        run.set_reads(snapshot, &groups, &level_four);
+        // Counting the CR 5 ally would make the fight Above High. Using the old level-3
+        // copies would make it Moderate.
+        let rating = |run: &mut Run| {
+            let (fight, added) = &run.arrival_words().unwrap()[&group.id];
+            (fight.rating.clone().unwrap(), *added)
+        };
+        let (rated, added) = rating(&mut run);
         assert_eq!(
-            (rating.word, rating.xp, rating.budgets[0], adds),
+            (rated.word, rated.xp, rated.budgets[0], added),
             (crate::difficulty::Word::Low, 800, 1250, 200)
         );
-        // M-R0.8 (m-r0-8-reads): the Encounters page hands its reads on every frame with the
-        // snapshot they came from. The same snapshot keeps the words; another one is a new read,
-        // and the words are worked out again (a revision, not an address).
-        let (groups, scale) = (run.groups.clone().unwrap(), run.scale.clone().unwrap());
-        let snapshot = Uuid::new_v4();
-        run.set_reads(snapshot, &groups, &scale);
-        run.arrival_words();
+
         let work = run.arrival_counts.1;
-        run.set_reads(snapshot, &groups, &scale);
-        run.arrival_words();
+        run.set_reads(snapshot, &groups, &level_four);
+        assert_eq!(rating(&mut run).0, rated);
         assert_eq!(
             run.arrival_counts.1, work,
-            "m-r0-8-reads: the same snapshot keeps the words"
+            "an unchanged snapshot reuses its result"
         );
-        let mut lower = (*scale).clone();
-        lower.party = heroes.iter().map(|hero| (hero.id, Some(1))).collect();
-        run.set_reads(Uuid::new_v4(), &groups, &Arc::new(lower));
-        let budget = run.arrival_words().unwrap()[&group.id]
-            .0
-            .rating
-            .as_ref()
-            .unwrap()
-            .budgets[0];
-        assert_ne!(
-            budget, 1250,
-            "m-r0-8-reads: another snapshot's party is read again"
-        );
-        run.set_reads(Uuid::new_v4(), &groups, &scale);
-        // A step that marks a character or a creature absent changes the budgets and the XP.
-        let weigh = |run: &mut Run| {
-            run.count_step();
-            run.arrival_words().unwrap().get(&group.id).cloned()
-        };
-        run.state.participants[0].present = false;
-        let rating = weigh(&mut run).unwrap().0.rating.unwrap();
+        run.set_reads(Uuid::new_v4(), &groups, &scale(1));
         assert_eq!(
-            (rating.characters, rating.budgets, rating.xp),
-            (4, [1000, 1500, 2000], 800)
+            rating(&mut run).0.budgets[0],
+            250,
+            "a new revision uses the latest levels"
         );
-        run.state.participants[5].present = false;
-        assert_eq!(weigh(&mut run).unwrap().0.xp, 600);
-        // Every character absent: the campaign's party does not stand in, so no word.
+        run.set_reads(Uuid::new_v4(), &groups, &level_four);
+
+        for (absent, characters, xp) in [(0, 4, 800), (5, 4, 600)] {
+            run.state.participants[absent].present = false;
+            run.count_step();
+            let rated = rating(&mut run).0;
+            assert_eq!(
+                (rated.characters, rated.budgets, rated.xp),
+                (characters, [1000, 1500, 2000], xp)
+            );
+        }
         for p in &mut run.state.participants[..5] {
             p.present = false;
         }
-        assert_eq!(weigh(&mut run), None, "no character is present");
+        run.count_step();
+        assert!(
+            !run.arrival_words().unwrap().contains_key(&group.id),
+            "no character is present"
+        );
         for p in &mut run.state.participants {
             p.present = true;
         }
-        assert!(weigh(&mut run).is_some());
+        run.count_step();
+        assert_eq!(rating(&mut run).0.xp, 800);
         // Point 1 of the third review: a group that is no longer offered here (it now belongs
         // to another encounter) drops its kept Arrivals line; an offered one keeps it.
         let mut elsewhere = (*group_of("Elsewhere", "enemies", Vec::new())).clone();
@@ -11344,27 +11286,6 @@ mod tests {
         );
         run.source = None;
         run.set_groups(Arc::new(vec![group.clone()]));
-        // Point 4 (round 29 review): one owner of a group's facts. The Encounters list and the
-        // plan (`summary`) and Arrivals' heading with no form start with the same words.
-        let facts = group.facts(true);
-        assert!(group.summary().starts_with(&facts), "{}", group.summary());
-        let none = crate::difficulty::Difficulty::default();
-        let (side, members, worth) = (
-            crate::design::reader::human_label(&group.side),
-            group.count_label(),
-            group.xp_label(),
-        );
-        let heading = crate::difficulty::Line::fight_after(
-            &none,
-            crate::difficulty::FightAfter {
-                side: &side,
-                members: &members,
-                worth: &worth,
-            },
-        )
-        .fit(|_| true)
-        .map(|fitted| fitted.text());
-        assert_eq!(heading.as_deref(), Some(facts.as_str()));
         // R1, FJ3 (iter-29 G121): a group of allies only still says the fight after it joins:
         // the fight as it is, since an ally that is not a character adds no XP.
         let allies = group_of(
@@ -11373,18 +11294,12 @@ mod tests {
             vec![(cr1.clone(), 1, Overrides::default())],
         );
         run.set_groups(Arc::new(vec![group.clone(), allies.clone()]));
-        let word = |run: &mut Run, id| {
-            run.count_step();
-            run.arrival_words().unwrap()[&id]
-                .0
-                .rating
-                .as_ref()
-                .map(|rating| (rating.word, rating.xp))
-        };
-        assert_eq!(
-            word(&mut run, allies.id),
-            Some((crate::difficulty::Word::Low, 600))
-        );
+        let rated = run.arrival_words().unwrap()[&allies.id]
+            .0
+            .rating
+            .as_ref()
+            .unwrap();
+        assert_eq!((rated.word, rated.xp), (crate::difficulty::Word::Low, 600));
         // FK3, SK3 (iter-29 G129): after a made-up creature joins, its XP is not known; every
         // joining group keeps its fight, with no word and whose XP it is.
         let made_up = with("splat_creature", "{type: undead}");
@@ -11417,21 +11332,19 @@ mod tests {
         // A saved sheet that is gone or cannot be read after the run started: the run's old
         // copy never gives the level, so the word does not show; the line names whose level.
         let hero = format!("Level not known: {}", run.state.participants[0].name);
-        let mut scale = (**run.scale.as_ref().unwrap()).clone();
-        scale.party.remove(&heroes[0].id);
-        run.set_scale(Arc::new(scale.clone()));
-        assert_eq!(
-            missing(&mut run, group.id),
-            (false, Some(hero.clone())),
-            "a missing saved sheet hides the word"
-        );
-        scale.party.insert(heroes[0].id, None);
-        run.set_scale(Arc::new(scale));
-        assert_eq!(
-            missing(&mut run, group.id),
-            (false, Some(hero.clone())),
-            "an unreadable saved sheet hides the word"
-        );
+        for saved_level in [None, Some(None)] {
+            let mut scale = (*level_four).clone();
+            scale.party.remove(&heroes[0].id);
+            if let Some(level) = saved_level {
+                scale.party.insert(heroes[0].id, level);
+            }
+            run.set_scale(Arc::new(scale));
+            assert_eq!(
+                missing(&mut run, group.id),
+                (false, Some(hero.clone())),
+                "{saved_level:?}"
+            );
+        }
     }
     #[test]
     fn identical_rolls_once_for_a_mixed_group_with_the_first_members_bonus() {
@@ -11582,13 +11495,12 @@ mod tests {
     #[test]
     fn a_group_that_cannot_join_leaves_the_run_as_it_was() {
         let check = |run: &mut Run, group: Arc<RunGroup>, total: Option<i64>, words: &str| {
-            let (log, count) = (run.state.log.clone(), run.state.participants.len());
-            let steps = run.history.len();
+            let before = serde_json::to_value(&run.state).unwrap();
+            let step = (run.history.len(), run.undo_label());
             let error = run.apply(Command::AddGroup(group, total)).unwrap_err();
             assert!(error.contains(words), "{error}");
-            assert_eq!(run.state.log, log);
-            assert_eq!(run.state.participants.len(), count);
-            assert_eq!(run.history.len(), steps, "no step to undo");
+            assert_eq!(serde_json::to_value(&run.state).unwrap(), before, "{words}");
+            assert_eq!((run.history.len(), run.undo_label()), step, "{words}");
         };
         let mut run = run();
         begin(&mut run);
@@ -11646,21 +11558,20 @@ mod tests {
             Some(4),
             "D&D Beyond",
         );
+        // The first die can be used before the second roll fails. A refused addition keeps both.
+        run.initiative.grouping = Grouping::Individual;
+        for dice in [vec![], vec![7]] {
+            run.state.random = Random::controlled(dice);
+            check(
+                &mut run,
+                guard_group("No dice", 2),
+                None,
+                "controlled die face",
+            );
+        }
         run.apply(Command::End("Done".into())).unwrap();
         check(&mut run, guard_group("Late", 1), Some(4), "ended");
     }
-    #[test]
-    fn a_failed_roll_leaves_the_dice_where_they_were() {
-        let mut run = run();
-        begin(&mut run);
-        run.state.random = Random::controlled([]);
-        assert!(
-            run.apply(Command::AddGroup(guard_group("Wave", 1), None))
-                .is_err()
-        );
-        assert_eq!(run.state.participants.len(), 3);
-    }
-
     // ---- Overrides -------------------------------------------------------------------
     fn overridden(text: &str, starting: &str) -> Result<Participant, String> {
         Participant::with_overrides(

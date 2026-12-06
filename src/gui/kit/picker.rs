@@ -23,8 +23,8 @@
 //!
 //! **Optional rows.** `clear` adds a row for no choice, first; `create` adds `Create “words”`
 //! while words are typed, after it. Both are rows of the key list.
-use super::key_list::{KeyList, ListKey};
 use super::menu::{ChoiceFrame, close_open_popup, is_open, open_from};
+use super::{KeyList, ListEffect};
 use super::{Row, TextField, target};
 use crate::gui::icons;
 use crate::gui::kit::{flex_row, v_flex};
@@ -451,12 +451,11 @@ impl<K: Clone + PartialEq, M, R: Clone + PartialEq> PickerState<K, M, R> {
         let count = self.layout.count();
         let outcome = match self.list.key(keystroke, count, PAGE, from_field) {
             None => Outcome::Pass,
-            Some(ListKey::Moved) => {
-                let row = self.list.active(count);
-                self.active = row.and_then(|row| self.identity(row, source, view));
+            Some(ListEffect::Select(row)) => {
+                self.active = self.identity(row, source, view);
                 Outcome::Moved
             }
-            Some(ListKey::Act(_)) => self
+            Some(ListEffect::Open(_)) => self
                 .active
                 .as_ref()
                 .map_or(Outcome::Moved, |choice| Outcome::Pick(self.pick_of(choice))),

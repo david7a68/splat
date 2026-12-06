@@ -5,13 +5,13 @@
 //!
 //! Every write goes through one commit (`screen::hold`), which replaces the file only while it
 //! holds the bytes Splat read (`DmScreen::bytes`).
-use super::{Grid, file};
+use super::{Grid, ScreenFile, file};
 use crate::state_context::StateContext;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 /// The file's name, in the campaign's root.
-pub const FILE: &str = "DM screen.json";
+pub(super) const FILE: &str = "DM screen.json";
 
 /// How often a shown DM screen looks at its file for a change from outside.
 const CHECK_EVERY: Duration = Duration::from_secs(1);
@@ -163,6 +163,13 @@ impl Unreadable {
         Self {
             reason: reason.to_owned(),
             line: None,
+        }
+    }
+
+    pub fn headline(&self) -> String {
+        match self.line {
+            Some(line) => format!("Splat cannot read line {line} of {FILE}."),
+            None => format!("Splat cannot read {FILE}."),
         }
     }
 
@@ -365,8 +372,12 @@ impl DmScreen {
         self.read.as_ref()
     }
 
-    /// The file's path, while a campaign is open.
-    pub fn path(&self) -> Option<PathBuf> {
+    /// The file that owns this screen's view state and Undo.
+    pub fn file(&self) -> Option<ScreenFile> {
+        self.path().map(ScreenFile)
+    }
+
+    pub(super) fn path(&self) -> Option<PathBuf> {
         self.root.as_ref().map(|root| root.join(FILE))
     }
 

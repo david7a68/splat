@@ -164,7 +164,7 @@ pub(crate) fn render_in(
     let block = logic::block(&view);
     // The block is its own Undo scope: Ctrl+Z with the keyboard in it presses its result's Undo.
     let scope = kit::UndoScope::new(part(host, id, "block"));
-    let mut column = scope.surface(div()).flex().flex_col().pb(L);
+    let mut column = scope.column().pb(L);
     // The label, then the table menu and the dice words.
     let mut menu = kit::MenuButton::new(
         part(host, id, "table"),

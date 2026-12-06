@@ -528,8 +528,12 @@ impl Versions {
     /// The note as a view follows it: `words` (the words these versions are of), the revision,
     /// the log and the load. The one maker of a `Snapshot`.
     pub fn snapshot(&self, words: &str) -> Snapshot {
+        self.snapshot_shared(words.into())
+    }
+
+    pub fn snapshot_shared(&self, words: Arc<str>) -> Snapshot {
         Snapshot {
-            words: words.into(),
+            words,
             revision: self.revision,
             log: self.log(),
             load: self.load,

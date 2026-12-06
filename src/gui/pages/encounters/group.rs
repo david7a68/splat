@@ -4,7 +4,7 @@
 //! members and Add creatures take turns under tabs. While its file changed on disk, the conflict
 //! takes the editor's place. An encounter's own groups draw their fields here too (`fields`).
 use super::changes;
-use super::common::{editor_frame, on_page, reason, row_menu, with_page};
+use super::common::{editor_frame, narrow_panes, on_page, reason, row_menu, with_page};
 use super::editor::{NARROW, add_column_with, back_line, filter};
 use crate::gui::theme::{Density, LIST_MEASURE, M, PANEL_MIN_WIDTH, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
@@ -13,7 +13,7 @@ use gpui::{
 };
 use splat_encounters_ui::encounters::model::{
     ANY_ENCOUNTER, BelongsDetail, BelongsMatches, BelongsRevision, ChangesOf, GroupAt, GroupFields,
-    GroupView, HeadAct, MemberAct, MemberRow, NarrowPane,
+    GroupView, HeadAct, MemberAct, MemberRow,
 };
 use uuid::Uuid;
 
@@ -97,7 +97,14 @@ pub(super) fn render(
                         (&handle, columns),
                         cx,
                     );
-                    narrow_body(root, &view, members, side.into_any_element(), cx)
+                    narrow_panes(
+                        root,
+                        ("group-narrow-tabs", "Members", "Add creatures"),
+                        view.fields.count,
+                        (members, side.into_any_element()),
+                        None,
+                        cx,
+                    )
                 } else {
                     kit::flex_row()
                         .size_full()
@@ -132,46 +139,6 @@ pub(super) fn render(
         lines,
         cx,
     )
-}
-
-/// The narrow group editor: `Members N` and `Add creatures` as tabs, the chosen pane under them.
-fn narrow_body(
-    root: &SplatRoot,
-    view: &GroupView,
-    members: kit::Pane,
-    side: AnyElement,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
-    let pane = root.app.encounters.narrow_pane();
-    let count = if view.fields.count == 0 {
-        "Members".to_owned()
-    } else {
-        format!(
-            "Members {}",
-            crate::design::count(view.fields.count, "", "")
-        )
-    };
-    let tabs = kit::Segmented::new(
-        "group-narrow-tabs",
-        [count, "Add creatures".to_owned()],
-        usize::from(pane == NarrowPane::Add),
-    )
-    .on_select(kit::on_edit(cx, |root, at: &usize| {
-        root.app.encounters.show_narrow_pane(if *at == 0 {
-            NarrowPane::Roster
-        } else {
-            NarrowPane::Add
-        });
-    }));
-    kit::v_flex()
-        .size_full()
-        .gap(S)
-        .child(div().flex().child(tabs))
-        .child(div().flex_1().min_h_0().child(match pane {
-            NarrowPane::Roster => members.into_any_element(),
-            NarrowPane::Add => side,
-        }))
-        .into_any_element()
 }
 
 fn head(view: &GroupView, column: gpui::Pixels, focus: bool, cx: &mut Context<SplatRoot>) -> Div {

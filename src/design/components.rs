@@ -1,6 +1,6 @@
 //! Shared UI parts. Screens compose these instead of styling widgets themselves.
 #[cfg(test)]
-use super::comparison::Comparison;
+use super::comparison::aligned;
 use super::{icons, tokens::*};
 
 /// [`words_that_fit`] with any measure of a line's width (the GPUI text system's).
@@ -282,7 +282,7 @@ pub fn side_panel_width(available: f32) -> f32 {
 /// Consecutive differing lines are one destination for Next difference.
 #[cfg(test)]
 pub fn comparison_changes(draft: &str, disk: &str) -> (usize, Vec<usize>) {
-    let comparison = Comparison::new([draft, disk]);
+    let comparison = aligned([draft, disk]);
     (comparison.changed, comparison.groups)
 }
 
@@ -343,13 +343,7 @@ fn under_heading<'a>(count: String, mut above: impl Iterator<Item = &'a str>) ->
     }
 }
 
-pub use super::comparison::Aligned as ComparedLines;
-
-impl ComparedLines {
-    pub fn of(draft: &str, disk: &str) -> Self {
-        super::aligned([draft, disk])
-    }
-
+impl super::comparison::Aligned {
     /// The heading at an aligned row, with the number of differing lines.
     pub fn summary_at(&self, line: usize) -> String {
         let count = if self.groups.is_empty() {
@@ -365,19 +359,6 @@ impl ComparedLines {
                 .rev()
                 .filter_map(|row| row[0].as_deref()),
         )
-    }
-
-    /// The summary at a change group, falling back to the first change.
-    pub fn summary(&self, group: Option<usize>) -> String {
-        match self.groups.first() {
-            None => "No lines differ".into(),
-            Some(first) => self.summary_at(
-                group
-                    .and_then(|at| self.groups.get(at))
-                    .copied()
-                    .unwrap_or(*first),
-            ),
-        }
     }
 }
 

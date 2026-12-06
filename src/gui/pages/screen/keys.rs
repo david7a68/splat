@@ -458,8 +458,8 @@ fn tile_key(
     let tab = selected.tab();
     let tab_key = held.tab_key(tab);
     match key {
-        "up" => return tile::step_rows(root, &tab_key, -1, window, cx),
-        "down" => return tile::step_rows(root, &tab_key, 1, window, cx),
+        "up" => return tile::step_rows(root, &tab_key, kit::ListCommand::Up, window, cx),
+        "down" => return tile::step_rows(root, &tab_key, kit::ListCommand::Down, window, cx),
         _ => {}
     }
     let own = root

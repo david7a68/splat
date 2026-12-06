@@ -167,20 +167,17 @@ impl Read {
         // Before the thread starts, so a write that lands while it reads is counted.
         let basis = Basis::begin(inputs);
         let (campaign, modules) = (inputs.campaign.clone(), inputs.modules.to_vec());
-        let (tx, rx) = mpsc::channel();
-        let waker = ctx.waker();
         let (go, gate) = if hold.gate {
             let (go, gate) = mpsc::channel::<()>();
             (Some(go), Some(gate))
         } else {
             (None, None)
         };
-        std::thread::spawn(move || {
+        let rx = ctx.background(move || {
             if let Some(gate) = gate {
                 let _ = gate.recv();
             }
-            let _ = tx.send(Snapshot::load(&campaign, &modules));
-            waker.request_repaint();
+            Snapshot::load(&campaign, &modules)
         });
         #[cfg(not(any(test, feature = "test-support")))]
         let _ = go;
@@ -309,11 +306,7 @@ impl Reading {
             if let Some(go) = read.go.take() {
                 let _ = go.send(());
             }
-            let (tx, ready) = mpsc::channel();
-            if let Ok(result) = read.rx.recv() {
-                let _ = tx.send(result);
-            }
-            read.rx = ready;
+            crate::state_context::wait_for_answer(&mut read.rx);
         }
     }
 

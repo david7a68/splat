@@ -21,6 +21,7 @@ pub use body::{ActUndo, NoteBody};
 use std::{
     fs,
     path::{Path, PathBuf},
+    sync::{Arc, OnceLock},
     time::{Duration, Instant},
 };
 use uuid::Uuid;
@@ -120,6 +121,35 @@ impl Own {
     }
 }
 
+/// One version of the file, with the words shown in the conflict comparison.
+#[derive(Clone)]
+struct ComparedBody {
+    bytes: Own,
+    words: OnceLock<Arc<str>>,
+}
+
+impl ComparedBody {
+    fn new(bytes: Own) -> Self {
+        Self {
+            bytes,
+            words: OnceLock::new(),
+        }
+    }
+}
+
+/// Text a reload or discard replaced, with the bytes it can be restored over.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DroppedBody {
+    words: Arc<str>,
+    baseline: Option<Own>,
+}
+
+impl DroppedBody {
+    pub fn words(&self) -> &str {
+        &self.words
+    }
+}
+
 /// What a read of the draft's file found. Of the bytes, only this note's give an `Own`.
 enum Read {
     /// No file, or one the system cannot read.
@@ -167,7 +197,7 @@ pub struct FileDraft<F: NoteFile> {
     pub file: F,
     /// While `Conflict`: the exact bytes of this note's file the draft met (`read_own`). The
     /// conflict view shows them, and Overwrite replaces only them.
-    disk: Option<Own>,
+    disk: Option<ComparedBody>,
     /// What the guarded writer did in this draft's last write (`write_guarded`): an act's Undo
     /// is made from it (`last_write`), never from the draft's words.
     wrote: Option<Wrote>,
@@ -260,14 +290,25 @@ impl<F: NoteFile> FileDraft<F> {
         self.owner
     }
 
-    /// The bytes this draft's words are based on: what it last read or wrote.
-    pub fn based_on(&self) -> Option<&Own> {
-        self.baseline.as_ref()
-    }
-
     /// While `Conflict`: the file's bytes the save met, which the conflict view shows.
     pub fn disk(&self) -> Option<&str> {
-        self.disk.as_ref().map(Own::as_str)
+        self.disk.as_ref().map(|disk| disk.bytes.as_str())
+    }
+
+    /// The part of those same bytes that the body editor compares, with its line endings.
+    pub fn disk_words(&self) -> Option<Arc<str>> {
+        let disk = self.disk.as_ref()?;
+        Some(
+            disk.words
+                .get_or_init(|| {
+                    let text = crate::note_editor::normalise_line_endings(disk.bytes.as_str());
+                    self.file
+                        .split(&text)
+                        .map_or(text.as_ref(), |(_, words)| words)
+                        .into()
+                })
+                .clone(),
+        )
     }
 
     /// Changes whenever the words or the file change, so a reader can skip an unchanged draft.
@@ -415,7 +456,7 @@ impl<F: NoteFile> FileDraft<F> {
             }
             Read::Own(bytes) => {
                 self.state = DraftState::Conflict;
-                self.disk = Some(bytes);
+                self.disk = Some(ComparedBody::new(bytes));
                 false
             }
         }
@@ -425,7 +466,7 @@ impl<F: NoteFile> FileDraft<F> {
     /// note's.
     pub fn look_at_file(&mut self) {
         if self.disk.is_none() {
-            self.disk = self.read_own();
+            self.disk = self.read_own().map(ComparedBody::new);
         }
     }
 
@@ -439,14 +480,32 @@ impl<F: NoteFile> FileDraft<F> {
         }
     }
 
-    /// Words a choice dropped (a reload, a discard) come back as unsaved words over `baseline`,
-    /// the bytes they were based on, and meet the file as a save does (`meet_file`): a file that
-    /// holds other bytes is the ordinary conflict choice. No Undo of the typing spans it.
-    pub fn take_back(&mut self, words: String, baseline: Option<Own>) {
-        let _ = self.body.loaded(|body| body.replace(words));
-        self.baseline = baseline;
-        self.edited();
+    /// Keep the words that a reload or discard replaced, against the file the choice loaded.
+    pub fn keep_dropped(&self, words: Arc<str>) -> DroppedBody {
+        DroppedBody {
+            words,
+            baseline: self.baseline.clone(),
+        }
+    }
+
+    /// Undo a reload and check the file as a save would.
+    pub fn undo_reload(&mut self, dropped: DroppedBody) {
+        self.baseline = dropped.baseline;
+        self.restore_body(&dropped.words);
         self.meet_file();
+    }
+
+    /// Undo a reload or discard on a draft that has followed its file since the choice.
+    pub fn undo_drop_after_follow(&mut self, dropped: DroppedBody) {
+        self.restore_body(&dropped.words);
+        if self.baseline != dropped.baseline && self.state == DraftState::Unsaved {
+            self.state = DraftState::Conflict;
+        }
+    }
+
+    fn restore_body(&mut self, words: &str) {
+        self.body.loaded(words);
+        self.edited();
     }
 
     /// Write the head and the words, whole.
@@ -594,7 +653,7 @@ impl<F: NoteFile> FileDraft<F> {
     pub fn overwrite(&mut self) -> bool {
         // The DM's choice writes the draft's words; it is no act's write.
         self.waiting = None;
-        let Some(shown) = self.disk.clone() else {
+        let Some(shown) = self.disk.as_ref().map(|disk| disk.bytes.clone()) else {
             // No conflict: the words go over the bytes Splat read, as a save does.
             if self.state == DraftState::Conflict {
                 self.look_at_file();
@@ -618,8 +677,7 @@ impl<F: NoteFile> FileDraft<F> {
             .ok_or("This note is gone from its file. Nothing was reloaded.")?;
         let (prefix, words) = self.file.split(&text.0).unwrap_or(("", &text.0));
         self.prefix = prefix.to_owned();
-        let words = words.to_owned();
-        let _ = self.body.loaded(|body| body.replace(words));
+        self.body.loaded(words);
         self.baseline = Some(text);
         self.disk = None;
         self.state = DraftState::Clean;

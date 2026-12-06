@@ -220,20 +220,6 @@ impl Lookup {
         self.highlight
     }
 
-    /// An arrow key in the field: the highlight moves over the rows the list shows, and its
-    /// match opens.
-    pub fn move_highlight(&mut self, down: bool) {
-        let count = rows_shown(self.hits().len(), self.show_all);
-        let next = if down {
-            (self.highlight + 1 < count).then_some(self.highlight + 1)
-        } else {
-            self.highlight.checked_sub(1)
-        };
-        if let Some(row) = next {
-            self.choose_result(row, true);
-        }
-    }
-
     /// Back is there.
     pub fn can_go_back(&self) -> bool {
         self.trail.peek(Step::Back).is_some()

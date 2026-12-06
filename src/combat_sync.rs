@@ -1277,48 +1277,42 @@ impl CombatSync {
             let session = session.unwrap();
             let gate = Arc::new(AtomicBool::new(true));
             self.gate = Some(gate.clone());
-            let (tx, rx) = mpsc::channel();
-            self.pending = Some(Pending {
-                receiver: rx,
-                sent: desired.clone(),
-                action: action.as_ref().map(SheetAction::name),
-            });
-            let ctx = ctx.waker();
-            std::thread::spawn(move || {
+            let sent = desired.clone();
+            let action_name = action.as_ref().map(SheetAction::name);
+            let receiver = ctx.background(move || {
                 static LOCKS: OnceLock<Mutex<BTreeMap<String, Arc<Mutex<()>>>>> = OnceLock::new();
-                let result = (|| {
-                    let lock = LOCKS
-                        .get_or_init(Default::default)
-                        .lock()
-                        .map_err(|_| "Sync lock unavailable.")?
-                        .entry(id.clone())
-                        .or_default()
-                        .clone();
-                    let _guard = lock
-                        .lock()
-                        .map_err(|_| "Character sync lock unavailable.")?;
-                    let client = Client::builder()
-                        .timeout(Duration::from_secs(20))
-                        .redirect(Policy::none())
-                        .build()
-                        .map_err(|_| "Could not create the sync client.")?;
-                    let mut live = Live {
-                        session,
-                        client,
-                        id,
-                        campaign,
-                        active: gate,
-                    };
-                    match &action {
-                        Some(action) => act(&mut live, action),
-                        None => {
-                            exchange(&mut live, baseline.as_ref(), &desired, &blocked, read_only)
-                                .map(|outcome| (outcome, None))
-                        }
-                    }
-                })();
-                let _ = tx.send(result);
-                ctx.request_repaint();
+                let lock = LOCKS
+                    .get_or_init(Default::default)
+                    .lock()
+                    .map_err(|_| "Sync lock unavailable.")?
+                    .entry(id.clone())
+                    .or_default()
+                    .clone();
+                let _guard = lock
+                    .lock()
+                    .map_err(|_| "Character sync lock unavailable.")?;
+                let client = Client::builder()
+                    .timeout(Duration::from_secs(20))
+                    .redirect(Policy::none())
+                    .build()
+                    .map_err(|_| "Could not create the sync client.")?;
+                let mut live = Live {
+                    session,
+                    client,
+                    id,
+                    campaign,
+                    active: gate,
+                };
+                match &action {
+                    Some(action) => act(&mut live, action),
+                    None => exchange(&mut live, baseline.as_ref(), &desired, &blocked, read_only)
+                        .map(|outcome| (outcome, None)),
+                }
+            });
+            self.pending = Some(Pending {
+                receiver,
+                sent,
+                action: action_name,
             });
         }
         ctx.request_repaint_after(Duration::from_millis(500));

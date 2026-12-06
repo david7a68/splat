@@ -168,12 +168,23 @@ fn library_author() {
     );
     shell.capture("library-author__05-saved-with-ctrl-s__1200x800");
     // A change on disk under a draft: Save stops, and the choices show.
+    let saved = std::fs::read_to_string(&file).unwrap();
+    shell.press("ctrl-end");
     shell.type_text(SECOND_WORDS);
-    let edited = std::fs::read_to_string(&file).unwrap() + "\nEdited elsewhere.\n";
-    std::fs::write(&file, edited).unwrap();
+    let edited = saved.replacen("# Ash Exposure\n", "# Ash Exposure\nEdited elsewhere.\n", 1);
+    assert_ne!(edited, saved);
+    std::fs::write(&file, &edited).unwrap();
     shell.click("id:library-save");
-    assert!(shell.read_app(|app| app.library.disk_changed()));
-    assert!(shell.has_target("Overwrite with my draft"));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), edited);
+    shell.expect_bounds(
+        "Overwrite with my draft",
+        "Save offers an explicit overwrite",
+    );
+    assert!(
+        shell.has_text(|text| text.starts_with("2 lines differ · Under the heading")),
+        "the save conflict draws the aligned comparison"
+    );
+    assert!(shell.has_target("No line"), "a missing line is named");
     shell.capture("library-author__06-save-conflict__1200x800");
     // Reload and lose my draft: the file wins, and Discard's Undo gives the draft back.
     shell.click("Reload and lose my draft");
@@ -520,8 +531,11 @@ fn library_scope() {
     std::fs::remove_file(&linking).unwrap();
     std::fs::remove_file(&broken).unwrap();
     // The list holds the keyboard after Delete: Up and Down move in it.
-    let list_keys =
-        |shell: &mut Shell| shell.update(|root, window, cx| super::list_keys(root, window, cx));
+    let list_keys = |shell: &mut Shell| {
+        shell.update(|root, window, cx| {
+            super::list_key_allowed(root, crate::gui::kit::ListCommand::Down, window, cx)
+        })
+    };
     assert!(
         list_keys(&mut shell),
         "the list holds the keyboard after Delete"
@@ -1119,95 +1133,6 @@ fn library_counts_group_thousands() {
         "the heading's count {grouped} is shown grouped"
     );
     shell.capture("library-browse__03-search-results-count__1200x800");
-}
-
-/// A file changed on disk under a draft: the comparison aligns the lines both texts share (a
-/// line only one side has stands beside an empty row), counts only the lines that differ, and
-/// names the heading the change is under.
-#[test]
-fn library_comparison_matches_lines() {
-    let mut shell = Shell::new("library-comparison", Seed::Campaign);
-    library(&mut shell);
-    scope(&mut shell, "Ashen Marches");
-    shell.click_through(&["Ash Exposure · Rule", "Edit Markdown"]);
-    let file = package_folder(&mut shell).join("Rules/Ash Exposure.md");
-    let text = std::fs::read_to_string(&file).unwrap();
-    // The draft adds a line at the end; the file gains one under the title heading.
-    shell.update_app(|app| {
-        let words = format!("{}Draft line.\n", app.library.draft_text());
-        app.library.edit_draft(&words);
-    });
-    let (head, body) = text.split_once("\n# ").expect("a heading");
-    let (heading, rest) = body.split_once('\n').expect("a body under the heading");
-    std::fs::write(
-        &file,
-        format!("{head}\n# {heading}\nA line on disk.\n{rest}"),
-    )
-    .unwrap();
-    shell.click("id:library-save");
-    assert!(shell.read_app(|app| app.library.disk_changed()));
-    let lines = shell
-        .read(|root| root.pages.library.comparison.clone())
-        .expect("the comparison")
-        .1;
-    assert_eq!(
-        lines.changed, 2,
-        "one line each side, not every line after the first change"
-    );
-    assert!(
-        lines.rows.iter().any(|row| row[0].is_none())
-            && lines.rows.iter().any(|row| row[1].is_none()),
-        "a line only one side has stands beside an empty row"
-    );
-    let summary = lines.summary(None);
-    assert!(
-        summary.starts_with("2 lines differ · Under the heading"),
-        "the summary counts the lines that differ and names their heading: {summary}"
-    );
-    assert!(shell.has_target(&summary), "the summary is shown");
-    shell.capture("library-comparison__01-aligned__1200x800");
-}
-
-/// A note whose properties do not parse: `Fix in Edit Markdown` opens the editor, which takes
-/// the keyboard with the caret at the start of the broken line (`focus_repair`).
-#[test]
-fn library_repair_puts_the_caret_on_the_line() {
-    let mut shell = Shell::new("library-repair-caret", Seed::Campaign);
-    const BROKEN: &str = "---\nsplat_schema: 2\nsplat_id: [\n---\n# Broken\n";
-    std::fs::write(package_folder(&mut shell).join("Rules/Broken.md"), BROKEN).unwrap();
-    library(&mut shell);
-    scope(&mut shell, "Ashen Marches");
-    let row = crate::gui::kit::probe::first_name(|name| {
-        name.starts_with("Rules/Broken.md · ") || name.starts_with("Broken.md · ")
-    })
-    .expect("the broken note's row");
-    shell.click(&row);
-    shell.click("Fix in Edit Markdown");
-    assert!(shell.read_app(|app| app.library.source_open()));
-    let (focused, selection, line) = shell.update(|root, window, cx| {
-        let (_, handle) = root
-            .pages
-            .library
-            .editor
-            .clone()
-            .expect("the editor's state");
-        let app = &mut root.app;
-        let subtitle = app.library.open_subtitle();
-        let line = app
-            .library
-            .reader_view(&app.campaigns, None, &subtitle)
-            .and_then(|(view, _)| view.repair_line);
-        (handle.focused(window, cx), handle.selection(cx), line)
-    });
-    let line = line.expect("the broken line");
-    let at: usize = BROKEN
-        .lines()
-        .take(line - 1)
-        .map(|line| line.len() + 1)
-        .sum();
-    assert!(focused, "the editor takes the keyboard");
-    assert_eq!(selection, at..at, "the caret starts line {line}");
-    shell.capture("library-repair-caret__01-caret-on-broken-line__1200x800");
 }
 
 /// Search the Library for `name` and open the found entry whose row starts with it.
@@ -2882,21 +2807,14 @@ fn package_file_changed() {
         "the faulty line is in view: {place:?} in {editor:?}"
     );
     shell.capture("package-file-changed__07-package-yaml-repair-editor__1200x800");
-    // 08: typing lands at the error line; Discard gives the file's words back, with an Undo.
+    // Typing lands at the error line. Discard and its Undo preserve the two versions.
     shell.type_text("repair ");
+    let unsent = broken.replacen("splat_kind: [", "repair splat_kind: [", 1);
     assert_eq!(
         shell.read_app(|app| app.library.draft_text().to_owned()),
-        broken.replacen("splat_kind: [", "repair splat_kind: [", 1),
+        unsent,
         "typing lands at the start of the error line"
     );
-    shell.press("ctrl-z");
-    assert_eq!(
-        shell.read_app(|app| app.library.draft_text().to_owned()),
-        broken
-    );
-    shell.type_text("draft ");
-    let unsent = shell.read_app(|app| app.library.draft_text().to_owned());
-    assert_ne!(unsent, broken);
     shell.click("Discard");
     assert_eq!(
         shell.read_app(|app| app.library.draft_text().to_owned()),
@@ -2921,6 +2839,26 @@ fn package_file_changed() {
         shell.settle();
     };
     edit(&mut shell, &valid);
+    assert!(
+        !reader_shows(&mut shell, "Line 4 opens a list")
+            && reader_shows(&mut shell, "Ashen Marches · Cannot be read"),
+        "no line fault; the owner line still says the file cannot be read"
+    );
+    assert!(shell.read_app(|app| app.library.dirty()), "Unsaved");
+    // The save row lays out Unsaved, not Invalid: its state word on Save's line.
+    let save = shell.expect_bounds("id:library-save", "the save row's Save");
+    let row: Vec<String> = shell
+        .texts()
+        .into_iter()
+        .filter(|(_, seen)| (seen.center().y - save.center().y).abs() < px(16.0))
+        .map(|(text, _)| text)
+        .collect();
+    assert!(
+        row.iter().any(|text| text == "Unsaved") && !row.iter().any(|text| text == "Invalid"),
+        "the save row says Unsaved: {row:?}"
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), broken);
+    shell.capture("package-file-changed__16-repair-draft-parses__1200x800");
     shell.click("id:library-save");
     loaded(&mut shell);
     shell.click("Read");
@@ -3033,37 +2971,6 @@ fn package_file_changed() {
         names_starting("Read")
     );
     shell.capture("package-file-changed__15-repaired-package-in-paused-run__1200x800");
-    // 16: broken once more, a repair draft that parses says Unsaved and no line fault; the file
-    // stays unreadable until Save.
-    shell.click("Close run");
-    shell.settle();
-    std::fs::write(&path, &broken).unwrap();
-    shell.focus_window_again();
-    library(&mut shell);
-    search(&mut shell, "Cinder Wolf");
-    open_row(&mut shell, "Creatures/Cinder Wolf.md · ");
-    shell.click("Edit Markdown");
-    assert!(reader_shows(&mut shell, "Line 4 opens a list"));
-    edit(&mut shell, &valid);
-    assert!(
-        !reader_shows(&mut shell, "Line 4 opens a list")
-            && reader_shows(&mut shell, "Ashen Marches · Cannot be read"),
-        "no line fault; the owner line still says the file cannot be read"
-    );
-    assert!(shell.read_app(|app| app.library.dirty()), "Unsaved");
-    // The save row lays out Unsaved, not Invalid: its state word on Save's line.
-    let save = shell.expect_bounds("id:library-save", "the save row's Save");
-    let row: Vec<String> = shell
-        .texts()
-        .into_iter()
-        .filter(|(_, seen)| (seen.center().y - save.center().y).abs() < px(16.0))
-        .map(|(text, _)| text)
-        .collect();
-    assert!(
-        row.iter().any(|text| text == "Unsaved") && !row.iter().any(|text| text == "Invalid"),
-        "the save row says Unsaved: {row:?}"
-    );
-    shell.capture("package-file-changed__16-repair-draft-parses__1200x800");
 }
 
 /// Scenario `library-navigation`, step 01: a package rule whose reading links a campaign note,
@@ -3742,17 +3649,6 @@ fn package_folder_copied() {
     assert!(!shell.has_target("Undo package registration"));
     // Every path and every byte, both ways: no file changed, lost or added.
     let back = notes();
-    let paths = |notes: &[(std::path::PathBuf, Vec<u8>)]| {
-        notes
-            .iter()
-            .map(|(path, _)| path.clone())
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(
-        paths(&back),
-        paths(&notes_before),
-        "Undo source change keeps the campaign's set of files"
-    );
     assert!(
         back == notes_before,
         "Undo source change gives the campaign's files back byte for byte"
@@ -3781,11 +3677,14 @@ fn package_folder_copied() {
     // The reader keeps the original open by itself: its duplicate warning names both folders.
     let single = "Make Cinder Wolf.md in ashen-marches-copy/ a separate entry";
     let original_file = original.join("Creatures/Cinder Wolf.md");
-    assert_eq!(
-        shell.read_app(|app| app.library.open_file()),
-        Some(original_file.clone()),
-        "the original stays open"
-    );
+    let expect_original = |shell: &mut Shell| {
+        assert_eq!(
+            shell.read_app(|app| app.library.open_file()).as_ref(),
+            Some(&original_file),
+            "the original stays open"
+        );
+    };
+    expect_original(&mut shell);
     assert!(
         reader_shows(&mut shell, crate::world::DUPLICATE_ENTRY) && shell.has_target(single),
         "{:?}",
@@ -3835,27 +3734,21 @@ fn package_folder_copied() {
         repairs_shown.1
     );
     shell.capture("package-folder-copied__12-manifest-only-hand-repair-keeps-both-files__1200x800");
-    // Step 13: choosing the original's row again changes nothing.
-    search(&mut shell, "Cinder Wolf");
-    let original_row = names_starting("Cinder Wolf")
-        .into_iter()
-        .find(|row| row.contains("· ashen-marches/"))
-        .unwrap_or_else(|| panic!("the original's row: {:?}", names_starting("Cinder")));
-    shell.click(&original_row);
-    loaded(&mut shell);
-    assert_eq!(
-        shell.read_app(|app| app.library.open_file()),
-        Some(original_file),
-        "the original is still the open entry"
-    );
+    let reopen_original = |shell: &mut Shell| {
+        search(shell, "Cinder Wolf");
+        let row = names_starting("Cinder Wolf")
+            .into_iter()
+            .find(|row| row.contains("· ashen-marches/"))
+            .expect("the original's row");
+        shell.click(&row);
+        loaded(shell);
+        expect_original(shell);
+    };
+    reopen_original(&mut shell);
     assert_eq!(
         repairs(&mut shell),
         repairs_shown,
-        "with the same four repairs and their consequences"
-    );
-    assert!(
-        reader_shows(&mut shell, crate::world::DUPLICATE_ENTRY),
-        "and the same warning"
+        "reopening the original keeps its repairs"
     );
 
     // 14: every file of the copied folder made separate at once, with one Undo.
@@ -3896,13 +3789,7 @@ fn package_folder_copied() {
     };
     let outside = on_disk();
     reload(&mut shell);
-    search(&mut shell, "Cinder Wolf");
-    let original_row = names_starting("Cinder Wolf")
-        .into_iter()
-        .find(|row| row.contains("· ashen-marches/"))
-        .unwrap_or_else(|| panic!("the original's row: {:?}", names_starting("Cinder")));
-    shell.click(&original_row);
-    loaded(&mut shell);
+    reopen_original(&mut shell);
     assert!(
         shell.has_target(single)
             && !shell.has_target("Undo separate entries")

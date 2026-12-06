@@ -2536,24 +2536,13 @@ impl Lookup {
     /// counts: when it lands late and finds a change, every page reads again (`files_changed`).
     #[cfg(any(test, feature = "test-support"))]
     pub fn wait_for_load(&mut self) -> bool {
-        let mut waited = false;
-        if let Some(rx) = self.checking.take() {
-            let (tx, ready) = mpsc::channel();
-            if let Ok(seen) = rx.recv() {
-                let _ = tx.send(seen);
-            }
-            self.checking = Some(ready);
-            waited = true;
+        if let Some(checking) = &mut self.checking {
+            crate::state_context::wait_for_answer(checking);
         }
-        if let Some(rx) = self.pending.take() {
-            let (tx, ready) = mpsc::channel();
-            if let Ok(result) = rx.recv() {
-                let _ = tx.send(result);
-            }
-            self.pending = Some(ready);
-            waited = true;
+        if let Some(pending) = &mut self.pending {
+            crate::state_context::wait_for_answer(pending);
         }
-        waited
+        self.busy()
     }
 
     pub fn index(&self) -> Option<Arc<ContentIndex>> {
@@ -2574,15 +2563,10 @@ impl Lookup {
         // At the first poll, show what was written while the app was closed; when the window
         // gets the focus back (`check_files`), what was just written in Obsidian or a file manager.
         if !self.files_checked {
-            let (tx, rx) = mpsc::channel();
             let campaign = active.clone();
             let modules = campaigns.modules().to_vec();
-            let waker = ctx.waker();
-            std::thread::spawn(move || {
-                let _ = tx.send(content_fingerprint(&modules, campaign.as_ref()));
-                waker.request_repaint();
-            });
-            self.checking = Some(rx);
+            self.checking =
+                Some(ctx.background(move || content_fingerprint(&modules, campaign.as_ref())));
         }
         self.files_checked = true;
         if let Some(seen) = self.checking.as_ref().and_then(|rx| rx.try_recv().ok()) {
@@ -2645,13 +2629,8 @@ impl Lookup {
     }
 
     fn start_load(&mut self, ctx: &StateContext, modules: Vec<Module>, campaign: Option<Campaign>) {
-        let (tx, rx) = mpsc::channel();
-        self.pending = Some(rx);
-        let ctx = ctx.waker();
-        std::thread::spawn(move || {
-            let _ = tx.send(ContentIndex::load(&modules, campaign.as_ref()));
-            ctx.request_repaint();
-        });
+        self.pending =
+            Some(ctx.background(move || ContentIndex::load(&modules, campaign.as_ref())));
     }
 
     /// The entry on screen.

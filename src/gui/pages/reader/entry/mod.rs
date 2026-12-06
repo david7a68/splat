@@ -36,7 +36,7 @@ use crate::gui::kit;
 use crate::gui::theme::{L, M, READER_MEASURE, Type, XXL, colors};
 use crate::library::spells::Resolved;
 use crate::library::view::{Links, Origin, RunValues};
-use crate::library::{class, presentation, reader};
+use crate::library::{class, presentation};
 use gpui::{
     AnyElement, App, ElementId, IntoElement, ObjectFit, ParentElement, RenderOnce, ScrollHandle,
     SharedString, Styled, StyledImage, Window, div, img, prelude::*,
@@ -808,12 +808,11 @@ fn reference(out: &mut Out<'_>, text: &EntryText) {
             );
         }
     }
-    let item_details = entry.filter(|entry| reader::has_item_details(entry));
-    if let Some(entry) = item_details {
-        applies.extend(details::item_details(out, entry));
-    }
+    let item_details = entry.map_or_else(Vec::new, |entry| details::item_details(out, entry));
+    let has_item_details = !item_details.is_empty();
+    applies.extend(item_details);
     // A styled entry shows its data in its own layout; an item's data stays with its fields.
-    if !styled || item_details.is_some() {
+    if !styled || has_item_details {
         for (title, words) in &text.reference.technical {
             let id = out.next_id("technical");
             let markdown = out.compact_markdown(id, words);

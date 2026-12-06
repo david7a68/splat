@@ -7,7 +7,10 @@
 //! - Home and End move it from the list (in the field they move the caret).
 //! - Enter acts on the active row, from the field and from the list; Space from the list.
 //! - Tab leaves the list. The active row always comes into view.
-use super::virtual_list::uniform_column;
+use super::{
+    ListCommand, ListEffect, Row, handle_list_key,
+    virtual_list::{uniform_column, visible_rows},
+};
 use crate::gui::theme::{FOCUS_WIDTH, RADIUS_CONTROL, colors};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -24,15 +27,6 @@ pub struct KeyList {
     scroll: UniformListScrollHandle,
     active: Option<usize>,
     focus: Option<FocusHandle>,
-}
-
-/// What a key did to the list.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ListKey {
-    /// The active row moved (and came into view).
-    Moved,
-    /// Enter or Space on the active row.
-    Act(usize),
 }
 
 impl KeyList {
@@ -54,28 +48,17 @@ impl KeyList {
         count: usize,
         page: usize,
         from_field: bool,
-    ) -> Option<ListKey> {
-        if keystroke.modifiers.modified() || count == 0 {
-            return None;
+    ) -> Option<ListEffect> {
+        let command = ListCommand::from_key(keystroke, from_field)?;
+        let effect = command.effect(self.active.into(), count, page)?;
+        self.apply(effect);
+        Some(effect)
+    }
+
+    pub fn apply(&mut self, effect: ListEffect) {
+        if let ListEffect::Select(row) = effect {
+            self.select(row);
         }
-        let last = count - 1;
-        let page = page.max(1);
-        let active = self.active(count);
-        let row = match (keystroke.key.as_str(), active) {
-            ("enter", Some(row)) => return Some(ListKey::Act(row)),
-            ("space", Some(row)) if !from_field => return Some(ListKey::Act(row)),
-            ("down", None) | ("pagedown", None) => 0,
-            ("up", None) | ("pageup", None) => last,
-            ("down", Some(row)) => (row + 1).min(last),
-            ("up", Some(row)) => row.saturating_sub(1),
-            ("pagedown", Some(row)) => (row + page).min(last),
-            ("pageup", Some(row)) => row.saturating_sub(page),
-            ("home", _) if !from_field => 0,
-            ("end", _) if !from_field => last,
-            _ => return None,
-        };
-        self.select(row);
-        Some(ListKey::Moved)
     }
 
     /// The list's scroll, for a page that moves it itself (a reveal, a restored place).
@@ -100,11 +83,23 @@ impl KeyList {
             .scroll_to_item(row, gpui::ScrollStrategy::Nearest);
     }
 
-    /// A dialog can choose this list as its first focus.
-    pub fn focus_handle(&mut self, cx: &App) -> FocusHandle {
+    /// The list's focus. A list box is a Tab stop; a page may track the focus of a virtual row.
+    pub fn focus_handle(&mut self, cx: &App, tab_stop: bool) -> FocusHandle {
         self.focus
-            .get_or_insert_with(|| cx.focus_handle().tab_stop(true))
+            .get_or_insert_with(|| cx.focus_handle().tab_stop(tab_stop))
             .clone()
+    }
+
+    pub fn is_focused(&self, window: &Window) -> bool {
+        self.focus
+            .as_ref()
+            .is_some_and(|focus| focus.is_focused(window))
+    }
+
+    pub fn focus(&self, window: &mut Window, cx: &mut App) {
+        if let Some(focus) = &self.focus {
+            window.focus(focus, cx);
+        }
     }
 
     /// Draw the rows that fit. The caller supplies a handler for this list's keys.
@@ -180,16 +175,6 @@ impl<V: 'static> Keys<V> {
         }
     }
 
-    /// The active row, as the page draws it.
-    pub fn active(&self, view: &mut V) -> Option<usize> {
-        (self.owner)(view).active(self.count)
-    }
-
-    /// What row `row` does: a press on the row calls it, as Enter on the active row does.
-    pub fn act(&self, view: &mut V, row: usize, window: &mut Window, cx: &mut Context<V>) {
-        (self.act)(view, row, window, cx);
-    }
-
     /// The handler of keys typed in the field (`from_field`) or in the list.
     fn handler(
         &self,
@@ -197,15 +182,14 @@ impl<V: 'static> Keys<V> {
         cx: &mut Context<V>,
     ) -> impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static {
         let keys = self.clone();
-        cx.listener(move |view, event: &KeyDownEvent, window, cx| {
+        handle_list_key(cx, move |view, key, window, cx| {
             let list = (keys.owner)(view);
-            match list.key(&event.keystroke, keys.count, keys.page, from_field) {
-                None => return,
-                Some(ListKey::Moved) => {}
-                Some(ListKey::Act(row)) => (keys.act)(view, row, window, cx),
+            match list.key(key, keys.count, keys.page, from_field) {
+                None => return false,
+                Some(ListEffect::Select(_)) => {}
+                Some(ListEffect::Open(row)) => (keys.act)(view, row, window, cx),
             }
-            cx.stop_propagation();
-            cx.notify();
+            true
         })
     }
 
@@ -215,18 +199,30 @@ impl<V: 'static> Keys<V> {
         div().child(field.list_keys(self.handler(true, cx)))
     }
 
-    /// The list: `rows` makes the rows in view (`Row::listed`, the active one `selected`), each
-    /// `row_height` tall; the list is as tall as its rows, `page` rows at most. Its name is its
-    /// accessible name.
-    pub fn list<R: IntoElement + 'static>(
+    /// Each visible row takes the active state and action from the same owner as the keys.
+    pub fn list(
         &self,
         id: impl Into<ElementId>,
         name: impl Into<SharedString>,
         view: &mut V,
         row_height: Pixels,
-        rows: impl Fn(Range<usize>, &mut Window, &mut App) -> Vec<R> + 'static,
+        row: impl Fn(&mut V, usize, &mut Window, &mut Context<V>) -> Option<Row> + 'static,
         cx: &mut Context<V>,
     ) -> AnyElement {
+        let keys = self.clone();
+        let rows = visible_rows(cx, move |view, at, window, cx| {
+            let selected = (keys.owner)(view).active(keys.count) == Some(at);
+            let act = keys.act.clone();
+            Some(
+                row(view, at, window, cx)?
+                    .listed()
+                    .height(row_height)
+                    .selected(selected)
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        act(view, at, window, cx);
+                    })),
+            )
+        });
         (self.owner)(view).draw(
             id,
             name,
@@ -240,10 +236,10 @@ impl<V: 'static> Keys<V> {
 
 #[cfg(test)]
 mod tests {
-    use super::{KeyList, ListKey};
+    use super::{KeyList, ListEffect};
     use gpui::Keystroke;
 
-    fn key(list: &mut KeyList, key: &'static str, from_field: bool) -> Option<ListKey> {
+    fn key(list: &mut KeyList, key: &'static str, from_field: bool) -> Option<ListEffect> {
         list.key(&Keystroke::parse(key).unwrap(), 40, 10, from_field)
     }
 
@@ -251,9 +247,12 @@ mod tests {
     fn keys_move_one_active_row_and_act_on_it() {
         let mut list = KeyList::default();
         assert_eq!(key(&mut list, "enter", true), None, "no row is active yet");
-        assert_eq!(key(&mut list, "down", true), Some(ListKey::Moved));
+        assert_eq!(key(&mut list, "down", true), Some(ListEffect::Select(0)));
         assert_eq!(list.active(40), Some(0));
-        assert_eq!(key(&mut list, "pagedown", true), Some(ListKey::Moved));
+        assert_eq!(
+            key(&mut list, "pagedown", true),
+            Some(ListEffect::Select(10))
+        );
         assert_eq!(list.active(40), Some(10));
         assert_eq!(
             key(&mut list, "end", true),
@@ -265,20 +264,20 @@ mod tests {
             None,
             "Space types in the field"
         );
-        assert_eq!(key(&mut list, "end", false), Some(ListKey::Moved));
+        assert_eq!(key(&mut list, "end", false), Some(ListEffect::Select(39)));
         assert_eq!(list.active(40), Some(39));
-        assert_eq!(key(&mut list, "down", false), Some(ListKey::Moved));
+        assert_eq!(key(&mut list, "down", false), Some(ListEffect::Select(39)));
         assert_eq!(list.active(40), Some(39), "the last row stays the last");
-        assert_eq!(key(&mut list, "enter", true), Some(ListKey::Act(39)));
-        assert_eq!(key(&mut list, "space", false), Some(ListKey::Act(39)));
-        assert_eq!(key(&mut list, "home", false), Some(ListKey::Moved));
+        assert_eq!(key(&mut list, "enter", true), Some(ListEffect::Open(39)));
+        assert_eq!(key(&mut list, "space", false), Some(ListEffect::Open(39)));
+        assert_eq!(key(&mut list, "home", false), Some(ListEffect::Select(0)));
         assert_eq!(list.active(40), Some(0));
         assert_eq!(key(&mut list, "tab", false), None, "Tab leaves the list");
         assert_eq!(key(&mut list, "ctrl-down", false), None);
         assert_eq!(list.active(3), Some(0));
         list.reset();
         assert_eq!(list.active(40), None);
-        assert_eq!(key(&mut list, "up", true), Some(ListKey::Moved));
+        assert_eq!(key(&mut list, "up", true), Some(ListEffect::Select(39)));
         assert_eq!(
             list.active(40),
             Some(39),

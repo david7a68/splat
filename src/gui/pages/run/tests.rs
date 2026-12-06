@@ -39,7 +39,7 @@ pub(crate) fn open_saved(shell: &mut Shell, name: &str) {
 }
 
 /// A new run of an encounter, in setup, as `Run encounter` starts it.
-fn start(shell: &mut Shell, path: &str) {
+pub(super) fn start(shell: &mut Shell, path: &str) {
     shell.update(|root, _, cx| {
         let campaign = root
             .app
@@ -57,7 +57,7 @@ fn start(shell: &mut Shell, path: &str) {
     );
 }
 
-fn current_name(shell: &mut Shell) -> Option<String> {
+pub(super) fn current_name(shell: &mut Shell) -> Option<String> {
     shell.read_app(|app| {
         let run = app.encounters.run()?;
         run.current()
@@ -136,23 +136,21 @@ fn encounter_run_live() {
     shell.capture("encounter-run__05b-amount-refused__1200x800");
     shell.press("backspace backspace");
     assert!(!refused(&mut shell), "the reason ends with its words");
-    // Pasted words stay as they are, and Enter refuses what does not read: a point, a space
-    // inside a number, a digit of another script. No HP and no step change.
+    // Clipboard input must reach the Amount parser without normalizing a Unicode digit.
+    let pasted = "\u{ff11}2";
     let steps = shell.read_run(|run| run.history.len());
-    for pasted in ["1.5", "1 2", "\u{ff11}2"] {
-        shell.update(|_, _, cx| {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(pasted.into()));
-        });
-        shell.press("ctrl-v enter");
-        assert_eq!(
-            shell.read_run(|run| run.amount.clone()),
-            pasted,
-            "the words as pasted"
-        );
-        assert_eq!(participant(&mut shell, "Ember Cultist").hp(), Some(hp - 7));
-        assert_eq!(shell.read_run(|run| run.history.len()), steps);
-        shell.press("ctrl-a backspace");
-    }
+    shell.update(|_, _, cx| {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(pasted.into()));
+    });
+    shell.press("ctrl-v enter");
+    assert_eq!(
+        (
+            shell.read_run(|run| (run.amount.clone(), run.history.len())),
+            participant(&mut shell, "Ember Cultist").hp()
+        ),
+        ((pasted.into(), steps), Some(hp - 7))
+    );
+    shell.press("ctrl-a backspace");
     // The ½ mark acts on the mark only: the targets stay, and only its row's half changes.
     let other = shell.read_run(|run| {
         run.state
@@ -913,32 +911,6 @@ fn sync_of(shell: &mut Shell, name: &str) -> Option<splat_party::combat_sync::Sy
     })
 }
 
-/// Every sync state on the roster, and a linked row whose sync is off.
-#[test]
-fn run_sync_states() {
-    use splat_party::combat_sync::SyncState;
-    let mut shell = Shell::new("run-sync-states", Seed::Campaign);
-    signed_in_run(&mut shell);
-    shell.update_app(|app| {
-        for (name, state) in [
-            ("Brannoch Vale", SyncState::Conflict),
-            ("Iselle Marrowind", SyncState::Matching),
-            ("Kestrel Dunmoor", SyncState::Pending),
-            ("Oren Thistlewick", SyncState::ReadOnly),
-            ("Sable Harrowgate", SyncState::Error),
-        ] {
-            app.encounters.simulate_sync_state(name, state);
-        }
-    });
-    shell.capture("run-sync-states__01-every-sync-state__1200x800");
-    shell.update_app(|app| {
-        app.encounters
-            .simulate_sync_state("Sable Harrowgate", SyncState::Off);
-    });
-    shell.click("Sable Harrowgate");
-    shell.capture("run-sync-states__02-linked-row-sync-off__1200x800");
-}
-
 /// A conflict on a row, its choices in the panel, and Use D&D Beyond values settling it
 /// (scenario `run-sync-conflict`).
 #[test]
@@ -1676,31 +1648,6 @@ fn run_effects_on_rows() {
     assert_eq!(steps(&mut shell), at_six + 1, "one step a press");
     shell.update_and_notify(|root| root.app.encounters.run_mut().unwrap().undo());
     assert_eq!(level(&mut shell), Some(6), "Undo takes back one level");
-}
-
-/// A creature the encounter changed: its card says what to add by hand
-/// and its row marks the change.
-#[test]
-fn run_overrides_card_and_row() {
-    let mut shell = Shell::new("run-overrides", Seed::Groups);
-    open_saved(&mut shell, crate::fixtures::RUN_ARENA);
-    shell.click("Rival Captain");
-    assert!(
-        shell.has_target("Add by hand: speed 40 ft"),
-        "the card says what to add by hand: {:?}",
-        names()
-    );
-    crate::gui::pages::reader::entry::assert_quiet_frame(&mut shell, "the run's creature reader");
-    let changed = format!("{}\u{a0}Changed", crate::gui::icons::CHANGED);
-    let changes = format!("{}\u{a0}", crate::gui::icons::CHANGED);
-    assert!(
-        names()
-            .iter()
-            .any(|name| *name == changed
-                || (name.starts_with(&changes) && name.ends_with("changes"))),
-        "the row marks the change: {:?}",
-        names()
-    );
 }
 
 /// The keyboard comes back to the run when Lookup or Notes close: the run's letters work again

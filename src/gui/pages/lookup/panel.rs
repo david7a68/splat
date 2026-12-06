@@ -4,7 +4,7 @@
 //! draws the same view ([`view`]) under the tile's own title line, which holds Back and the open
 //! action, with no Close.
 use crate::gui::kit::{self, Button, IconButton, Link, Message, Row, TextField, Tone};
-use crate::gui::theme::{Density, L, M, PANEL_MIN_WIDTH, S, Type, XS, XXL, colors};
+use crate::gui::theme::{Density, L, M, S, Type, XS, XXL, colors};
 use crate::gui::{SplatRoot, icons};
 use crate::lookup::panel_view::{Showing, search_hint};
 use gpui::{
@@ -22,16 +22,6 @@ pub(crate) enum Host {
     /// The DM screen's Lookup tile, under the tile's title line. `open_line`: the title line
     /// did not hold the open action, so it stands on a line of its own above the entry.
     Tile { open_line: bool },
-}
-
-pub(super) fn render(
-    root: &mut SplatRoot,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
-    // The search field's room: the panel's width less its sides.
-    let width = root.side_width(window, cx).unwrap_or(PANEL_MIN_WIDTH) - M * 2.0;
-    view(root, Host::Panel, width, window, cx)
 }
 
 /// Lookup's view in `host`, `width` wide inside its sides.
@@ -80,49 +70,47 @@ pub(crate) fn view(
     // Lookup opens on its last words, selected, so typing replaces them
     // (`design::focus_and_select`). Emptying the field from the keyboard keeps what the reader
     // shows and the held NPC; only Clear empties the reader too.
-    let has_words = !lookup.query().is_empty();
-    let field = TextField::new("lookup_search", lookup.query().to_owned())
-        .search()
-        .placeholder(search_hint(f32::from(width)))
-        .name(crate::lookup::SEARCH_NAME)
-        .focus_selected(focus == crate::lookup::SearchFocus::Selected)
-        .focus(focus == crate::lookup::SearchFocus::End)
-        .on_change(crate::gui::kit::on_edit(cx, |root, words: &str| {
-            root.app.lookup.set_query(words);
-        }))
-        .on_enter(super::super::settings::act(cx, |root, _, cx| {
-            root.app.lookup.close_results();
-            cx.notify();
-        }));
-    // Up and Down move the highlight from the field.
-    let search = div()
-        .capture_key_down(cx.listener(|root, event: &gpui::KeyDownEvent, _, cx| {
-            let key = event.keystroke.key.as_str();
-            if event.keystroke.modifiers.modified() || !matches!(key, "up" | "down") {
-                return;
+    let field = TextField::search_for(
+        "lookup_search",
+        lookup.query().to_owned(),
+        crate::lookup::SEARCH_NAME,
+        search_hint(f32::from(width)),
+        cx,
+        |root, words| root.app.lookup.set_query(words),
+    )
+    .focus_selected(focus == crate::lookup::SearchFocus::Selected)
+    .focus(focus == crate::lookup::SearchFocus::End)
+    .on_enter(super::super::settings::act(cx, |root, _, cx| {
+        root.app.lookup.close_results();
+        cx.notify();
+    }));
+    let clear = kit::clear_search("lookup-search-clear", lookup.query(), cx, |root| {
+        root.app.lookup.clear_search();
+    });
+    let search = kit::search_line(div().child(field), clear).capture_key_down(
+        kit::handle_list_key(cx, |root, key, _, _| {
+            let Some(command) = kit::ListCommand::from_key(key, true).filter(|key| key.is_arrow())
+            else {
+                return false;
+            };
+            let lookup = &mut root.app.lookup;
+            if !lookup.results_shown() {
+                return false;
             }
-            if root.app.lookup.results_shown() {
-                root.app.lookup.move_highlight(key == "down");
-                keep_row_in_view(
-                    &root.pages.lookup.results_scroll,
-                    root.app.lookup.highlighted(),
-                );
-                cx.stop_propagation();
-                cx.notify();
+            let active = lookup.highlighted();
+            if let Some(kit::ListEffect::Select(row)) =
+                command.effect(kit::ListCursor::Active(active), lookup.result_count(), 1)
+                && row != active
+            {
+                lookup.choose_result(row, true);
             }
-        }))
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(S)
-        .child(div().flex_1().min_w_0().child(field))
-        .when(has_words, |line| {
-            line.child(
-                Button::quiet("lookup-search-clear", "Clear").on_click(kit::clicked(cx, |root| {
-                    root.app.lookup.clear_search();
-                })),
-            )
-        });
+            root.pages
+                .lookup
+                .results_scroll
+                .scroll_to_item(lookup.highlighted(), gpui::ScrollStrategy::Nearest);
+            true
+        }),
+    );
     let mut column = kit::v_flex().size_full().gap(XS).bg(c.page);
     column = match host {
         Host::Panel => column.p(M).child(title),
@@ -438,13 +426,9 @@ fn results(root: &mut SplatRoot, width: gpui::Pixels, cx: &mut Context<SplatRoot
         "lookup_results",
         &root.pages.lookup.results_scroll,
         count,
-        cx.processor(
-            move |root: &mut SplatRoot, range: std::ops::Range<usize>, window, cx| {
-                range
-                    .filter_map(|at| result_row(root, at, room, window, cx))
-                    .collect::<Vec<_>>()
-            },
-        ),
+        kit::virtual_list::visible_rows(cx, move |root, at, window, cx| {
+            result_row(root, at, room, window, cx)
+        }),
     );
     let listed = count.min(crate::lookup::Lookup::rows_listed());
     if count > 0 {
@@ -515,11 +499,6 @@ fn result_row(
             )
             .into_any_element(),
     )
-}
-
-/// Scroll the result list just enough that `row` is in view (after an arrow key chose it).
-fn keep_row_in_view(scroll: &gpui::UniformListScrollHandle, row: usize) {
-    scroll.scroll_to_item(row, gpui::ScrollStrategy::Nearest);
 }
 
 /// `New NPC “…”` and `New location “…”` for a name nothing has, or `Generate NPC`.

@@ -1831,20 +1831,17 @@ mod tests {
     /// The staged counts of `STAGED`: a new call fails, and a lower count asks to lower it.
     #[test]
     fn staged_calls_only_shrink() {
-        let mut files = Vec::new();
-        collect(&crate::workspace().join("src"), &mut files);
-        collect(&crate::workspace().join("crates/campaign/src"), &mut files);
         let mut faults = Vec::new();
-        for (pattern, instead, allowed) in STAGED {
-            for (path, text) in &files {
-                // The store itself and this table name the patterns.
-                if path == "src/design/results.rs" {
-                    continue;
-                }
+        crate::rust_sources(&["src", "crates/campaign/src"], |path, text| {
+            // The store itself and this table name the patterns.
+            if path == "src/design/results.rs" {
+                return;
+            }
+            for (pattern, instead, allowed) in STAGED {
                 let count = text.matches(pattern).count();
                 let allowed = allowed
                     .iter()
-                    .find(|(file, _)| file == path)
+                    .find(|(file, _)| *file == path)
                     .map_or(0, |(_, count)| *count);
                 if count > allowed {
                     faults.push(format!(
@@ -1856,7 +1853,7 @@ mod tests {
                     ));
                 }
             }
-        }
+        });
         assert!(faults.is_empty(), "{}", faults.join("\n"));
     }
 
@@ -1868,8 +1865,6 @@ mod tests {
     /// or `RefCell` inside one is not `Sync` and does not compile.
     #[test]
     fn results_are_never_behind_interior_mutability() {
-        let mut files = Vec::new();
-        collect(&crate::workspace().join("src"), &mut files);
         let wrappers: Vec<String> = ["Cell", "RefCell", "OnceCell", "Mutex", "RwLock"]
             .into_iter()
             .flat_map(|w| {
@@ -1908,8 +1903,12 @@ mod tests {
             }
         }
         let mut faults = Vec::new();
-        for (path, text) in &files {
-            let compact: String = code_only(text).split_whitespace().collect();
+        crate::rust_sources(&["src"], |path, text| {
+            let mut compact = String::new();
+            let tokens = text
+                .parse()
+                .unwrap_or_else(|error| panic!("{path} does not parse: {error}"));
+            compact_tokens(tokens, &mut compact);
             for pattern in &patterns {
                 if compact.contains(pattern.as_str()) {
                     faults.push(format!(
@@ -1917,131 +1916,34 @@ mod tests {
                     ));
                 }
             }
-        }
+        });
         assert!(faults.is_empty(), "{}", faults.join("\n"));
     }
 
-    /// The code of `text` with string and char literals and comments blanked, kept to the same
-    /// length and lines, so brackets in them do not count.
-    fn code_only(text: &str) -> String {
-        let chars: Vec<char> = text.chars().collect();
-        let mut out = String::with_capacity(text.len());
-        let mut i = 0;
-        let blank = |out: &mut String, c: char| out.push(if c == '\n' { '\n' } else { ' ' });
-        while i < chars.len() {
-            let c = chars[i];
-            let next = chars.get(i + 1).copied();
-            if c == '/' && next == Some('/') {
-                while i < chars.len() && chars[i] != '\n' {
-                    blank(&mut out, chars[i]);
-                    i += 1;
+    /// Code tokens for the spelling check, without whitespace, comments or literal text.
+    fn compact_tokens(tokens: proc_macro2::TokenStream, out: &mut String) {
+        use proc_macro2::{Delimiter, TokenTree};
+        for token in tokens {
+            match token {
+                TokenTree::Group(group) => {
+                    let (open, close) = match group.delimiter() {
+                        Delimiter::Parenthesis => ("(", ")"),
+                        Delimiter::Brace => ("{", "}"),
+                        Delimiter::Bracket => ("[", "]"),
+                        Delimiter::None => ("", ""),
+                    };
+                    out.push_str(open);
+                    compact_tokens(group.stream(), out);
+                    out.push_str(close);
                 }
-            } else if c == '/' && next == Some('*') {
-                let mut depth = 0;
-                while i < chars.len() {
-                    if chars[i] == '/' && chars.get(i + 1) == Some(&'*') {
-                        depth += 1;
-                        blank(&mut out, '/');
-                        blank(&mut out, '*');
-                        i += 2;
-                    } else if chars[i] == '*' && chars.get(i + 1) == Some(&'/') {
-                        depth -= 1;
-                        blank(&mut out, '*');
-                        blank(&mut out, '/');
-                        i += 2;
-                        if depth == 0 {
-                            break;
-                        }
-                    } else {
-                        blank(&mut out, chars[i]);
-                        i += 1;
+                TokenTree::Ident(name) => out.push_str(&name.to_string()),
+                TokenTree::Punct(mark) => out.push(mark.as_char()),
+                TokenTree::Literal(value) => {
+                    let value = value.to_string();
+                    if value.starts_with(|c: char| c.is_ascii_digit()) {
+                        out.push_str(&value);
                     }
                 }
-            } else if c == 'r'
-                && matches!(next, Some('"') | Some('#'))
-                && (i == 0 || !(chars[i - 1].is_alphanumeric() || chars[i - 1] == '_'))
-            {
-                let mut j = i + 1;
-                let mut hashes = 0;
-                while chars.get(j) == Some(&'#') {
-                    hashes += 1;
-                    j += 1;
-                }
-                if chars.get(j) != Some(&'"') {
-                    out.push(c);
-                    i += 1;
-                    continue;
-                }
-                j += 1;
-                while j < chars.len() {
-                    if chars[j] == '"' && (0..hashes).all(|h| chars.get(j + 1 + h) == Some(&'#')) {
-                        j += 1 + hashes;
-                        break;
-                    }
-                    j += 1;
-                }
-                for &skipped in &chars[i..j.min(chars.len())] {
-                    blank(&mut out, skipped);
-                }
-                i = j;
-            } else if c == '"' {
-                blank(&mut out, c);
-                i += 1;
-                while i < chars.len() && chars[i] != '"' {
-                    if chars[i] == '\\' {
-                        blank(&mut out, chars[i]);
-                        i += 1;
-                    }
-                    if i < chars.len() {
-                        blank(&mut out, chars[i]);
-                        i += 1;
-                    }
-                }
-                if i < chars.len() {
-                    blank(&mut out, '"');
-                    i += 1;
-                }
-            } else if c == '\'' {
-                // A char literal ('{', '\n', '\u{7b}'); otherwise a lifetime.
-                let close = if next == Some('\\') {
-                    (i + 2..chars.len().min(i + 12)).find(|&j| chars[j] == '\'')
-                } else {
-                    (chars.get(i + 2) == Some(&'\'')).then_some(i + 2)
-                };
-                match close {
-                    Some(end) => {
-                        for &skipped in &chars[i..=end] {
-                            blank(&mut out, skipped);
-                        }
-                        i = end + 1;
-                    }
-                    None => {
-                        out.push(c);
-                        i += 1;
-                    }
-                }
-            } else {
-                out.push(c);
-                i += 1;
-            }
-        }
-        out
-    }
-
-    fn collect(folder: &std::path::Path, files: &mut Vec<(String, String)>) {
-        for item in std::fs::read_dir(folder).expect("read source folder") {
-            let path = item.expect("source entry").path();
-            if path.is_dir() {
-                collect(&path, files);
-            } else if path.extension().is_some_and(|ext| ext == "rs") {
-                let text = std::fs::read_to_string(&path).expect("read source file");
-                files.push((
-                    path.strip_prefix(crate::workspace())
-                        .expect("path in workspace")
-                        .to_string_lossy()
-                        .replace('\\', "/"),
-                    text,
-                ));
             }
         }
     }

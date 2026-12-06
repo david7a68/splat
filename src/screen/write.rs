@@ -16,7 +16,7 @@ use super::{DmScreen, GridId};
 use crate::design::outcome::{
     Done, FaultMessage, KeptOutcome, Messages, PaneFrame, Sentence, Severity, Verb,
 };
-use crate::design::results::{Ends, FailedAct, File, Kept, Limit, Refusal, Ticket, result_scope};
+use crate::design::results::{Ends, FailedAct, File, Kept, Limit, Owner, Refusal, Ticket};
 use std::path::{Path, PathBuf};
 
 /// Why an act does not apply.
@@ -153,11 +153,31 @@ impl crate::design::outcome::Fault for RefusalFault<'_> {
     }
 }
 
-/// The file of one campaign's DM screen: the owner of its Undo.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ScreenFile(pub PathBuf);
+/// The identity shared by a DM screen's views, its actions, and its Undo.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ScreenFile(pub(super) PathBuf);
 
-result_scope!(ScreenFile, 0: Path);
+impl Owner for ScreenFile {
+    type Scope = Self;
+    fn scope(&self) -> &Self {
+        self
+    }
+}
+
+#[cfg(test)]
+impl ScreenFile {
+    pub(crate) fn read(&self) -> std::io::Result<Vec<u8>> {
+        std::fs::read(&self.0)
+    }
+
+    pub(crate) fn text(&self) -> std::io::Result<String> {
+        std::fs::read_to_string(&self.0)
+    }
+
+    pub(crate) fn outside_change(&self, _: crate::gui::harness::OutsideScreenChange, bytes: &[u8]) {
+        splat_campaign::file_batch::outside::write(&self.0, bytes).expect("the DM screen file");
+    }
+}
 
 /// The Undo of one written act: the bytes before it and the bytes it wrote.
 pub struct ScreenUndo {

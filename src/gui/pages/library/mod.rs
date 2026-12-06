@@ -19,30 +19,10 @@ mod tests;
 use crate::Page;
 use crate::gui::{SplatRoot, kit, theme};
 use gpui::{
-    AnyElement, App, Context, FocusHandle, InteractiveElement, IntoElement, KeyBinding,
-    ParentElement, Styled, Window, actions, div, px,
+    AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
+    px,
 };
 use std::sync::Arc;
-
-actions!(
-    library,
-    [
-        /// Up in the entry list: the keyboard goes to the row above.
-        RowUp,
-        /// Down in the entry list: the keyboard goes to the row below.
-        RowDown,
-        /// Page Up in the entry list: the keyboard goes a page of rows up.
-        RowPageUp,
-        /// Page Down in the entry list: the keyboard goes a page of rows down.
-        RowPageDown,
-        /// Home in the entry list: the keyboard goes to the first row.
-        RowFirst,
-        /// End in the entry list: the keyboard goes to the last row.
-        RowLast,
-        /// Enter or Space on a row that has the keyboard: it opens.
-        RowOpen,
-    ]
-);
 
 /// This area's GPUI-only state, kept in `root.pages.library`.
 #[derive(Default)]
@@ -59,8 +39,6 @@ pub struct State {
     pub(crate) asked: kit::markdown::PaneJump<crate::library::model::Reading>,
     /// The reader's find in the entry it shows, in Read (`kit::find`).
     pub(crate) find: kit::FindHandle,
-    /// The focus of the row that holds the keyboard (`keys`' active row).
-    pub(super) row_focus: Option<FocusHandle>,
     /// The entry list's row count and the open entry's row, as the list drew them.
     pub(super) list_rows: usize,
     pub(super) list_selected: Option<usize>,
@@ -69,25 +47,11 @@ pub struct State {
     pub(super) folders: Option<(&'static str, std::path::PathBuf, String, Arc<Vec<String>>)>,
     /// The Markdown editor's state, by the file it edits, so the page can place its caret.
     pub(super) editor: Option<(String, kit::EditorHandle)>,
-    /// The comparison's aligned rows, by the two texts (`design::comparison_rows`), and the
-    /// change group `Next difference` went to.
-    pub(super) comparison: Option<(u64, Arc<crate::design::ComparedLines>)>,
-    pub(super) difference: Option<usize>,
 }
 
 /// Once, when the root is built.
 pub(crate) fn init(_root: &mut SplatRoot, _window: &mut Window, cx: &mut Context<SplatRoot>) {
-    cx.bind_keys([
-        // A text field or the editor binds these keys in its own, deeper context first.
-        KeyBinding::new("up", RowUp, Some("Library")),
-        KeyBinding::new("down", RowDown, Some("Library")),
-        KeyBinding::new("pageup", RowPageUp, Some("Library")),
-        KeyBinding::new("pagedown", RowPageDown, Some("Library")),
-        KeyBinding::new("home", RowFirst, Some("Library")),
-        KeyBinding::new("end", RowLast, Some("Library")),
-        KeyBinding::new("enter", RowOpen, Some("Library")),
-        KeyBinding::new("space", RowOpen, Some("Library")),
-    ]);
+    cx.bind_keys(kit::ListCommand::bindings("Library"));
 }
 
 /// The entry the page shows in its reader, from the Library's state (`pages::end_heading_asks`):
@@ -169,55 +133,29 @@ pub(crate) fn page_keys(
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Stateful<gpui::Div> {
     area.key_context("Library")
-        .on_action(cx.listener(|root, _: &RowUp, window, cx| {
-            list_key(root, "up", window, cx);
-        }))
-        .on_action(cx.listener(|root, _: &RowDown, window, cx| {
-            list_key(root, "down", window, cx);
-        }))
-        .on_action(cx.listener(|root, _: &RowPageUp, window, cx| {
-            list_key(root, "pageup", window, cx);
-        }))
-        .on_action(cx.listener(|root, _: &RowPageDown, window, cx| {
-            list_key(root, "pagedown", window, cx);
-        }))
-        .on_action(cx.listener(|root, _: &RowFirst, window, cx| {
-            list_key(root, "home", window, cx);
-        }))
-        .on_action(cx.listener(|root, _: &RowLast, window, cx| {
-            list_key(root, "end", window, cx);
-        }))
-        .on_action(cx.listener(|root, _: &RowOpen, window, cx| {
-            list::open_row(root, window, cx);
+        .on_action(cx.listener(|root, command: &kit::ListCommand, window, cx| {
+            let allowed = list_key_allowed(root, *command, window, cx);
+            if allowed && list::key(root, *command, window, cx) {
+                cx.notify();
+            } else if !allowed || *command == kit::ListCommand::Open {
+                cx.propagate();
+            }
         }))
         .on_action(cx.listener(dismiss))
 }
 
-/// A list key heard on the page (`key`, a key name), when the list takes keys now.
-fn list_key(
-    root: &mut SplatRoot,
-    key: &'static str,
-    window: &mut Window,
+fn list_key_allowed(
+    root: &SplatRoot,
+    command: kit::ListCommand,
+    window: &Window,
     cx: &mut Context<SplatRoot>,
-) {
-    if list_keys(root, window, cx) {
-        let keystroke = gpui::Keystroke::parse(key).expect("a key name");
-        list::key(root, &keystroke, false, window, cx);
-    }
-}
-
-/// Whether Up and Down move in the entry list now: the page or a list row holds the keyboard
-/// and nothing modal is open. Else the key goes on to the control that holds it.
-fn list_keys(root: &SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> bool {
-    let library = &root.pages.library;
-    let held = |focus: Option<&FocusHandle>| focus.is_some_and(|f| f.is_focused(window));
-    let ours =
-        window.focused(cx).is_none() || held(Some(&root.focus)) || held(library.row_focus.as_ref());
-    if ours && !root.modal_open(cx) {
-        true
+) -> bool {
+    let holds_row = root.pages.library.keys.is_focused(window);
+    if command == kit::ListCommand::Open {
+        holds_row
     } else {
-        cx.propagate();
-        false
+        !root.modal_open(cx)
+            && (holds_row || root.focus.is_focused(window) || window.focused(cx).is_none())
     }
 }
 
@@ -302,7 +240,7 @@ fn body(
     let reader = reader::pane(root, index, reader_width, window, cx);
     let sections = (!compact).then(|| list::sections_column(root, &list, cx));
     let entries =
-        (!list.list_hidden).then(|| list::entries_column(root, &list, index, compact, window, cx));
+        (!list.list_hidden).then(|| list::entries_column(root, &list, index, compact, cx));
     let reader = div()
         .size_full()
         .pl(if root.app.library.disk_changed() {

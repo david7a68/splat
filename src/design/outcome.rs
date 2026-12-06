@@ -93,20 +93,8 @@ pub const fn check_template(template: &str) -> Checked {
         first.is_ascii_uppercase() || first.is_ascii_digit() || first == b'{' || first >= 0x80,
         "A sentence starts with a capital letter, a number or a value."
     );
-    let mut end = b.len();
-    loop {
-        // A closing curly quote (`”`, `’`) or a bracket may follow the end mark.
-        if end >= 3 && b[end - 3] == 0xE2 && b[end - 2] == 0x80 && matches!(b[end - 1], 0x9D | 0x99)
-        {
-            end -= 3;
-        } else if end >= 1 && b[end - 1] == b')' {
-            end -= 1;
-        } else {
-            break;
-        }
-    }
     assert!(
-        end > 0 && matches!(b[end - 1], b'.' | b'?' | b'!'),
+        ends_with_mark(template),
         "A sentence ends with a full stop, a question mark or an exclamation mark, also after a value."
     );
     check_words(b);
@@ -359,10 +347,22 @@ macro_rules! lead {
     }};
 }
 
-fn ends_with_mark(words: &str) -> bool {
-    words
-        .trim_end_matches(['”', '’', ')'])
-        .ends_with(['.', '?', '!'])
+/// The same end mark rule for checked templates and words from outside the app.
+const fn ends_with_mark(words: &str) -> bool {
+    let b = words.as_bytes();
+    let mut end = b.len();
+    loop {
+        // A closing curly quote (`”`, `’`) or a bracket may follow the end mark.
+        if end >= 3 && b[end - 3] == 0xE2 && b[end - 2] == 0x80 && matches!(b[end - 1], 0x9D | 0x99)
+        {
+            end -= 3;
+        } else if end >= 1 && b[end - 1] == b')' {
+            end -= 1;
+        } else {
+            break;
+        }
+    }
+    end > 0 && matches!(b[end - 1], b'.' | b'?' | b'!')
 }
 
 /// A sentence whose template is checked at compile time. See `Sentence`.
@@ -821,8 +821,6 @@ pub enum ChoiceKind {
     Safe,
     Lose,
 }
-
-impl ChoiceKind {}
 
 /// Choice words with objects from data: the template's fixed words are checked at compile time
 /// (`check_choice`), the objects are values. See `ChoiceWords`.
@@ -2235,8 +2233,6 @@ impl<'f, A: 'static> Messages<'f, A> {
     }
 }
 
-impl Body {}
-
 // ------------------------------------------------------------------------------------------------
 // Faults
 
@@ -2430,6 +2426,7 @@ mod tests {
             "Is it done?",
             "Saved (2 files).",
             "She said “Go.”",
+            "She said “Go (now!)”",
             "The party’s seal is kept.",
             "Keys are kept.",
         ] {
@@ -2476,6 +2473,8 @@ mod tests {
         );
         assert_eq!(outside(" Done. ").as_deref(), Some("Done."));
         assert_eq!(outside("Go “now”").as_deref(), Some("Go “now”."));
+        let nested = "She said “Go (now!)”";
+        assert_eq!(outside(nested).as_deref(), Some(nested));
         // M4 gap 3. Plain `outside` leaves the first letter alone only when the first
         // white-space-separated word holds `/` or `\\`, or ends in a dot-extension (Unicode).
         // Each case, with what is shown:

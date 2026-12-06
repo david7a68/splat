@@ -74,9 +74,7 @@ pub(super) fn render(
         cx,
     );
     let panel = scope
-        .surface(div())
-        .flex()
-        .flex_col()
+        .column()
         .size_full()
         .p(M)
         .bg(c.page)

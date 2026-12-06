@@ -132,6 +132,9 @@ pub(crate) mod pointer {
     }
 }
 
+/// Only the harness can simulate an outside write to a DM screen file.
+pub(crate) struct OutsideScreenChange(());
+
 /// The app in a headless window.
 pub(crate) struct Shell {
     cx: HeadlessAppContext,
@@ -389,11 +392,11 @@ impl Shell {
         let (path, before) = self.read(|root| {
             let screen = &root.app.screen;
             (
-                screen.path().expect("a campaign is open"),
+                screen.file().expect("a campaign is open"),
                 screen.revision(),
             )
         });
-        splat_campaign::file_batch::outside::write(&path, bytes).expect("the DM screen file");
+        path.outside_change(OutsideScreenChange(()), bytes);
         // No settle here: a frame drawn now would read the file before the poll does.
         let root = self.root.clone();
         let (asked, waker) = self
@@ -421,11 +424,10 @@ impl Shell {
     /// into the file and nothing reads them yet, as a sync that lands between the page's looks.
     /// The page holds the bytes it read until a commit or an Undo finds the change, or the window
     /// comes back. Call it inside one update with the act that must meet the change, so no frame
-    /// and no look reads the file first. Only this and [`Self::outside_change`] write the file
-    /// (`only_the_harness_writes_the_dm_screen_file`).
+    /// and no look reads the file first. Only the harness can make the permission to write the file.
     pub(crate) fn unread_screen_change(root: &SplatRoot, bytes: &[u8]) {
-        let path = root.app.screen.path().expect("a campaign is open");
-        splat_campaign::file_batch::outside::write(&path, bytes).expect("the DM screen file");
+        let path = root.app.screen.file().expect("a campaign is open");
+        path.outside_change(OutsideScreenChange(()), bytes);
     }
 
     /// An outside change of the campaign's file `name` (a note edited in Obsidian, a sync), read

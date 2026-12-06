@@ -141,9 +141,7 @@ pub(crate) fn render(
     });
     page.child(
         scope
-            .surface(div())
-            .flex()
-            .flex_col()
+            .column()
             .flex_1()
             .min_h_0()
             .child(body)

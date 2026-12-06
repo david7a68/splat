@@ -613,6 +613,7 @@ impl WorldPage {
 }
 
 /// One row of the list of notes, as any view draws it.
+#[derive(PartialEq)]
 pub struct ListRow {
     pub position: usize,
     pub id: Uuid,

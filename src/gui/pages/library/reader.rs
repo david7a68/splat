@@ -377,7 +377,7 @@ fn entry(
         head = head.child(row);
     }
     let body: AnyElement = if let Some(disk) = &view.disk {
-        disk_body(root, &view, disk, cx)
+        disk_body(&view, disk, cx)
     } else if view.toolbar.source {
         // One editor state per file, kept by the page, so a repair or a new creature can put
         // the caret where `editor_pane` puts it.
@@ -428,6 +428,11 @@ fn entry(
     } else {
         read_body(root, &view, index, window, cx)
     };
+    let editing = view.toolbar.source && view.disk.is_none();
+    let comparing = view
+        .disk
+        .as_ref()
+        .is_some_and(|disk| disk.disk_text.is_some());
     let choices = (!view.link_choices.is_empty()).then(|| {
         let mut line = kit::flex_row().flex_wrap().gap(S);
         for (at, words) in &view.link_choices {
@@ -463,9 +468,10 @@ fn entry(
     .header(head)
     .children(choices)
     .child(body);
-    if view.toolbar.source && view.disk.is_none() {
+    if editing || comparing {
         pane = pane.fixed();
-    } else {
+    }
+    if !editing {
         // Read: Ctrl+F finds in the entry's prose. The Markdown editor has no find.
         pane = pane.find(&root.pages.library.find, "Find in entry");
     }
@@ -605,7 +611,6 @@ fn follow_note(
 /// A changed file: its warning with the two choices, then the comparison (or the draft alone
 /// when the file has gone, or the system's words when it cannot be read).
 fn disk_body(
-    root: &mut SplatRoot,
     view: &ReaderView,
     disk: &crate::library::model::DiskView,
     cx: &mut Context<SplatRoot>,
@@ -642,7 +647,19 @@ fn disk_body(
     }
     match &disk.disk_text {
         Some(text) => body
-            .child(comparison(root, &view.draft, text, cx))
+            .size_full()
+            .child(
+                div().flex_1().min_h_0().child(
+                    kit::DraftComparison::new(
+                        ElementId::Name(
+                            format!("library-comparison-{:?}-{}", view.key.0, view.key.1).into(),
+                        ),
+                        view.draft.clone(),
+                        text.clone(),
+                    )
+                    .source(),
+                ),
+            )
             .into_any_element(),
         None => body
             .child(kit::group_heading("Your draft", 0, false))
@@ -659,104 +676,4 @@ fn disk_body(
             )
             .into_any_element(),
     }
-}
-
-/// The draft beside the file now (`grouped_draft_comparison`): equal lines aligned (a line
-/// only one side has stands beside an empty, hatched row), the lines that differ marked, and a
-/// summary of the count and the heading the change is under; `Next difference` steps through
-/// the changes when there are more than one.
-fn comparison(
-    root: &mut SplatRoot,
-    draft: &str,
-    disk: &str,
-    cx: &mut Context<SplatRoot>,
-) -> impl IntoElement {
-    use std::hash::{Hash, Hasher};
-    let c = colors();
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    (draft, disk).hash(&mut hasher);
-    let texts = hasher.finish();
-    let state = &mut root.pages.library;
-    let lines = match &state.comparison {
-        Some((seen, lines)) if *seen == texts => lines.clone(),
-        _ => {
-            let lines = Arc::new(crate::design::ComparedLines::of(draft, disk));
-            state.comparison = Some((texts, lines.clone()));
-            state.difference = None;
-            lines
-        }
-    };
-    let group = state.difference.filter(|at| *at < lines.groups.len());
-    let current = group.and_then(|at| lines.groups.get(at)).copied();
-    let summary = lines.summary(group);
-    let next = (lines.groups.len() > 1).then(|| {
-        let count = lines.groups.len();
-        kit::Button::quiet("library-next-difference", "Next difference")
-            .density(Density::Read)
-            .on_click(kit::clicked(cx, move |root| {
-                let library = &mut root.pages.library;
-                library.difference = Some(library.difference.map_or(1, |at| (at + 1) % count));
-            }))
-    });
-    let side = |side: usize, title: &'static str| {
-        let mut column = kit::v_flex()
-            .flex_1()
-            .min_w_0()
-            .child(kit::label(title, 0))
-            .child(kit::gap(XS));
-        for (at, row) in lines.rows.iter().enumerate() {
-            let changed = row[0] != row[1];
-            let here = current == Some(at);
-            column = column.child(match &row[side] {
-                Some(line) => div()
-                    .ty(Type::Mono)
-                    .text_color(c.text)
-                    .pl(S)
-                    .border_l(crate::gui::theme::HAIRLINE_WIDTH)
-                    .border_color(if changed {
-                        c.accent
-                    } else {
-                        gpui::transparent_black()
-                    })
-                    .when(changed, |line| {
-                        line.bg(if here { c.selected } else { c.current_row })
-                    })
-                    .child(if line.is_empty() {
-                        " ".to_owned()
-                    } else {
-                        line.clone()
-                    })
-                    .into_any_element(),
-                // No line on this side: the row keeps its height, faint, named for a reader.
-                None => div()
-                    .id(ElementId::Name(
-                        format!("library-no-line-{side}-{at}").into(),
-                    ))
-                    .ty(Type::Mono)
-                    .pl(S)
-                    .bg(c.well)
-                    .text_color(c.faint)
-                    .with_tooltip("No line")
-                    .child(" ")
-                    .into_any_element(),
-            });
-        }
-        column
-    };
-    kit::v_flex()
-        .w_full()
-        .gap(S)
-        .child(
-            kit::wrapping_row()
-                .gap(S)
-                .child(kit::target(kit::secondary_text(summary.clone()), summary))
-                .children(next),
-        )
-        .child(
-            kit::flex_row()
-                .w_full()
-                .gap(L)
-                .child(side(0, "Your draft"))
-                .child(side(1, "In the file now")),
-        )
 }

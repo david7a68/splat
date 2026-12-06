@@ -80,7 +80,7 @@ src/ui_state.rs raw-write 2
 # A handle's or an element's `.tab_stop(true)` counts as well: in these files each is on a handle
 # or an element counted on the same line or made focusable just before it.
 # Library: the entry list's row handle, on the row's cell (Up and Down move it).
-src/gui/pages/library/list.rs page-focus 2
+src/gui/pages/library/list.rs page-focus 1
 # Lookup: its frame in the side panel or its tile, so a press in Lookup gives it its keys.
 src/gui/pages/lookup/mod.rs page-focus 2
 # Party bar: the `N more` count, a Tab stop that shows the hidden members.

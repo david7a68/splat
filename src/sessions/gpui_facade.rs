@@ -1597,17 +1597,14 @@ impl Sessions {
         self.open_note_link(target.to_owned());
     }
 
-    /// A conflict's two texts: the draft and the file as it is now (`show_disk`).
-    pub fn gv_conflict_texts(&mut self) -> Option<(String, String)> {
+    /// A conflict's two texts: the draft and the file as it is now.
+    pub fn gv_conflict_texts(&mut self) -> Option<(std::sync::Arc<str>, std::sync::Arc<str>)> {
         let draft = self.draft.as_mut()?;
         if draft.state != DraftState::Conflict {
             return None;
         }
-        if draft.on_disk.is_none() {
-            draft.show_disk();
-        }
-        let disk = draft.on_disk.clone()?;
-        Some((draft.body.as_str().to_owned(), disk))
+        draft.look_at_file();
+        Some((draft.body.shared(), draft.disk_words()?))
     }
 }
 

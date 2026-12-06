@@ -1,7 +1,7 @@
 //! Parts the Encounters page's views share: the page's acts with the campaign, text measures,
 //! footer lines, a row's `⋯` menu and a row's second line.
 use crate::campaigns::Campaigns;
-use crate::gui::theme::{self, HAIRLINE_WIDTH, S, Type, TypeExt, XS, colors};
+use crate::gui::theme::{self, HAIRLINE_WIDTH, L, S, Type, TypeExt, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::persistence::Campaign;
 use crate::state_context::StateContext;
@@ -11,7 +11,7 @@ use gpui::{
     SharedString, Styled, Window, div, px,
 };
 use splat_encounters_ui::encounters::Encounters;
-use splat_encounters_ui::encounters::model::{ChangesOf, GroupAt, Line};
+use splat_encounters_ui::encounters::model::{ChangesOf, GroupAt, Line, NarrowPane};
 
 /// Run `act` on the page's state with the active campaign and the state context, in a pass of its
 /// own (`StateContext::begin_pass`), for the state methods that start a read in the background.
@@ -53,9 +53,7 @@ pub(super) fn editor_frame(
     let scope = kit::UndoScope::new(editor_id);
     let footer_lines = footer(footer_id, &scope, lines, cx);
     scope
-        .surface(div())
-        .flex()
-        .flex_col()
+        .column()
         .size_full()
         .min_w_0()
         .overflow_hidden()
@@ -73,6 +71,53 @@ pub(super) fn editor_frame(
                     .children(footer_lines),
             )
         })
+        .into_any_element()
+}
+
+/// The narrow encounter and group editors share pane selection. An encounter also shows
+/// its difficulty at the end of the tab row.
+pub(super) fn narrow_panes(
+    root: &SplatRoot,
+    (id, list, add): (&'static str, &'static str, &'static str),
+    count: usize,
+    (list_pane, add_pane): (kit::Pane, AnyElement),
+    summary: Option<Div>,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    let pane = root.app.encounters.narrow_pane();
+    let list = if count == 0 {
+        list.to_owned()
+    } else {
+        format!("{list} {}", crate::design::count(count, "", ""))
+    };
+    let tabs = kit::Segmented::new(
+        id,
+        [list, add.to_owned()],
+        usize::from(pane == NarrowPane::Add),
+    )
+    .on_select(kit::on_edit(cx, |root, at: &usize| {
+        root.app.encounters.show_narrow_pane(if *at == 0 {
+            NarrowPane::Roster
+        } else {
+            NarrowPane::Add
+        });
+    }));
+    let header = match summary {
+        Some(summary) => kit::h_flex()
+            .gap(L)
+            .child(tabs)
+            .child(div().flex_1())
+            .child(summary),
+        None => div().flex().child(tabs),
+    };
+    kit::v_flex()
+        .size_full()
+        .gap(S)
+        .child(header)
+        .child(div().flex_1().min_h_0().child(match pane {
+            NarrowPane::Roster => list_pane.into_any_element(),
+            NarrowPane::Add => add_pane,
+        }))
         .into_any_element()
 }
 

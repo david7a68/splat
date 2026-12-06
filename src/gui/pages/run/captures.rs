@@ -3,6 +3,7 @@
 //! so it pairs with its reference by name.
 //! The asserts only check that each state was reached, so a fixture change fails here rather
 //! than giving a wrong picture.
+use super::tests::{current_name, open_saved as resume_fixture, start as start_fixture};
 use crate::Page;
 use crate::encounter_run::{Command, Panel, Phase, Run};
 use crate::fixtures::{RUN, RUN_12, RUN_20, RUN_ARENA, Seed};
@@ -35,53 +36,13 @@ fn close(shell: &mut Shell) {
 /// The fixture’s run in progress, opened as Resume opens it.
 fn open_saved(shell: &mut Shell, name: &str) {
     close(shell);
-    shell.update(|root, _, cx| {
-        let campaign = root
-            .app
-            .campaigns
-            .active_campaign()
-            .expect("the fixture’s campaign");
-        let modules = root.app.campaigns.modules().to_vec();
-        root.app.encounters.refresh_now(&campaign, &modules);
-        let runs = root.app.encounters.saved_runs();
-        let path = runs
-            .iter()
-            .find(|run| run.encounter == name || run.label.contains(name))
-            .unwrap_or_else(|| {
-                panic!(
-                    "no saved run of {name}: {:?}",
-                    runs.iter().map(|run| &run.encounter).collect::<Vec<_>>()
-                )
-            })
-            .path
-            .clone();
-        root.app.encounters.open_saved_run(&path, &campaign);
-        root.show_page(Page::Run, cx);
-    });
-    assert!(
-        shell.read_app(|app| app.encounters.has_run()),
-        "the run opens"
-    );
+    resume_fixture(shell, name);
 }
 
 /// A new run of an encounter, in setup, as `Start fight` starts it.
 fn start(shell: &mut Shell, path: &str) {
     close(shell);
-    shell.update(|root, _, cx| {
-        let campaign = root
-            .app
-            .campaigns
-            .active_campaign()
-            .expect("the fixture’s campaign");
-        let modules = root.app.campaigns.modules().to_vec();
-        root.app.encounters.refresh_now(&campaign, &modules);
-        root.app.encounters.run_path(path, &campaign, &modules);
-        root.show_page(Page::Run, cx);
-    });
-    assert!(
-        shell.read_app(|app| app.encounters.has_run()),
-        "the run starts"
-    );
+    start_fixture(shell, path);
 }
 
 /// Change the open run, then settle.
@@ -113,13 +74,6 @@ fn count(shell: &mut Shell) -> usize {
 
 fn selected(shell: &mut Shell) -> String {
     shell.read_run(|run| run.state.participants[run.selected].name.clone())
-}
-
-fn current_name(shell: &mut Shell) -> Option<String> {
-    shell.read_run(|run| {
-        run.current()
-            .map(|at| run.state.participants[at].name.clone())
-    })
 }
 
 fn row_text(shell: &mut Shell, name: &str) -> String {
@@ -504,7 +458,8 @@ fn run_sync_states() {
         app.encounters
             .simulate_sync_state("Sable Harrowgate", SyncState::Off);
     });
-    select(&mut shell, "Sable Harrowgate");
+    shell.click("Sable Harrowgate");
+    assert_eq!(selected(&mut shell), "Sable Harrowgate");
     shell.capture("run-sync-states__02-linked-row-sync-off__1200x800");
 
     shell.update_app(|app| {
@@ -786,25 +741,19 @@ fn run_edge_states() {
         }
     });
 
-    // A second instance writes the file: saving stops and says so.
-    let path = shell
-        .read_run(|run| run.path().map(std::path::Path::to_path_buf))
-        .expect("a saved run");
-    let text = std::fs::read_to_string(&path).expect("read the run") + "\n";
-    splat_campaign::file_batch::outside::write(&path, text).expect("change the run on disk");
-    shell.click(EDGE_TARGET);
-    shell.type_text("3");
-    shell.press("enter");
-    for _ in 0..100 {
-        if shell.read_run(Run::has_disk_conflict) {
-            break;
-        }
-        shell.wait(std::time::Duration::from_millis(50));
-    }
-    assert!(
-        shell.read_run(Run::has_disk_conflict),
-        "the run sees the file changed on disk"
-    );
+    let path = shell.read_run(|run| run.path().unwrap().to_path_buf());
+    let change_on_disk = |shell: &mut Shell, path: &std::path::Path, damage: &str| {
+        let text = std::fs::read_to_string(path).expect("read the run") + "\n";
+        splat_campaign::file_batch::outside::write(path, text).expect("change the run on disk");
+        shell.click(EDGE_TARGET);
+        shell.type_text(damage);
+        shell.press("enter");
+        assert!(
+            shell.poll_until(100, |shell| shell.read_run(Run::has_disk_conflict)),
+            "the run sees the file changed on disk at {path:?}"
+        );
+    };
+    change_on_disk(&mut shell, &path, "3");
     shell.capture("run-edge-states__06-changed-on-disk__1200x800");
 
     shell.click("Close run");
@@ -820,20 +769,6 @@ fn run_edge_states() {
     );
     shell.click("Replace the file with this run");
     assert!(!shell.read_run(Run::has_disk_conflict));
-    let change_on_disk = |shell: &mut Shell, path: &std::path::Path, damage: &str| {
-        let text = std::fs::read_to_string(path).expect("read the run") + "\n";
-        splat_campaign::file_batch::outside::write(path, text).expect("change the run on disk");
-        shell.click(EDGE_TARGET);
-        shell.type_text(damage);
-        shell.press("enter");
-        for _ in 0..100 {
-            if shell.read_run(Run::has_disk_conflict) {
-                return;
-            }
-            shell.wait(std::time::Duration::from_millis(50));
-        }
-        panic!("the run did not see its file changed on disk");
-    };
     change_on_disk(&mut shell, &path, "1");
     shell.click("Save as a new run");
     let new_path = shell
@@ -1008,7 +943,21 @@ fn run_effects() {
 fn run_overrides() {
     let mut shell = Shell::new("run-overrides", Seed::Groups);
     open_saved(&mut shell, RUN_ARENA);
-    select(&mut shell, "Rival Captain");
+    shell.click("Rival Captain");
+    shell.expect_bounds(
+        "Add by hand: speed 40 ft",
+        "the card lists the manual change",
+    );
+    crate::gui::pages::reader::entry::assert_quiet_frame(&mut shell, "the run reader");
+    let changed = format!("{}\u{a0}", crate::gui::icons::CHANGED);
+    assert!(
+        kit::probe::names().iter().any(|name| {
+            name.strip_prefix(&changed)
+                .is_some_and(|words| words == "Changed" || words.ends_with("changes"))
+        }),
+        "the row marks the change: {:?}",
+        kit::probe::names()
+    );
     shell.capture("run-overrides__01-overridden-participant__1200x800");
     // The captain's attack through its tile and a target: the target row's roll words say,
     // on hover and as their name, the dice and the run change with the bonus it replaced.
@@ -1320,56 +1269,15 @@ fn encounters_read(shell: &mut Shell) {
 #[test]
 fn npc_in_encounter() {
     let mut shell = Shell::new("npc-in-encounter", Seed::Campaign);
-    shell.update_app(|app| {
-        let campaign = app.campaigns.active_campaign().unwrap();
-        let catalogue =
-            crate::content_workspace::Catalogue::load(&[], Some(&campaign)).unwrap();
-        let guard = catalogue
-            .entries
-            .values()
-            .find(|entry| entry.entry.kind == "creature" && entry.entry.name == "Guard")
-            .unwrap()
-            .entry
-            .id;
-        let text = splat::content::formats::fixture(
-            "Rook.md",
-            &format!(
-                "splat_id: {}\nsplat_kind: world\nsplat_name: Rook Ambry\nsplat_world:\n  type: npc\n  creature: {{id: {guard}}}\n",
-                crate::hermetic::new_uuid()
-            ),
-            "",
-        )
-        .unwrap();
-        std::fs::create_dir_all(campaign.path.join("NPCs")).unwrap();
-        crate::test_support::write_note_fixture(&campaign.path, "NPCs/Rook Ambry.md", None, &text).unwrap();
-        let modules = app.campaigns.modules().to_vec();
-        app.encounters.refresh_now(&campaign, &modules);
-    });
-    shell.update(|root, _, cx| root.show_page(Page::Encounters, cx));
-    encounters_read(&mut shell);
-    shell.click("Reload from disk");
-    encounters_read(&mut shell);
-    shell.click("New encounter");
-    assert!(shell.read_app(|app| app.encounters.editor_open()));
-    shell.type_text("Rook’s ambush");
-    shell.type_in("Find a creature or party member", "Rook Ambry");
-    let add = shell.target_starting("id:add:");
-    shell.click(&add);
-    let names = shell.read_app(|app| app.encounters.roster_names().unwrap_or_default());
-    assert!(names.iter().any(|name| name == "Rook Ambry"), "{names:?}");
+    crate::gui::pages::encounters::tests::add_rook_to_new_encounter(
+        &mut shell,
+        "Rook’s ambush",
+        false,
+    );
     shell.click("Save encounter");
     assert!(!shell.read_app(|app| app.encounters.encounter_dirty()));
-
-    let path = shell.read_app(|app| {
-        let campaign = app.campaigns.active_campaign().unwrap();
-        std::fs::read_dir(campaign.path.join("Encounters"))
-            .unwrap()
-            .filter_map(Result::ok)
-            .map(|entry| entry.file_name().to_string_lossy().into_owned())
-            .find(|name| name.starts_with("Rook"))
-            .expect("the saved encounter")
-    });
-    start(&mut shell, &format!("Encounters/{path}"));
+    let path = shell.read_app(|app| app.encounters.draft_path().unwrap().to_owned());
+    start(&mut shell, &path);
     assert_eq!(phase(&mut shell), Phase::Setup);
     index(&mut shell, "Rook Ambry");
     shell.capture("npc-in-encounter__03-npc-in-setup__1200x800");

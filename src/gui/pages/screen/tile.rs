@@ -1493,25 +1493,19 @@ fn row_element(
     }
 }
 
-/// Up (`step` -1) or Down (1) in tile `key`'s rows: the keyboard goes to the row before or
-/// after the one that has it (from the tile itself, the first or the last), and that row comes
-/// into view. False when the tile has no rows.
+/// Up or Down in a tile's rows: focus the next row and bring it into view.
 pub(super) fn step_rows(
     root: &mut SplatRoot,
     key: &TabKey,
-    step: isize,
+    command: kit::ListCommand,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> bool {
     let state = root.pages.screen.tab(key, cx);
+    let active = state.row_focus.held(window, cx);
     let count = state.row_focus.handles.len();
-    if count == 0 {
+    let Some(kit::ListEffect::Select(next)) = command.effect(active.into(), count, 1) else {
         return false;
-    }
-    let next = match state.row_focus.held(window, cx) {
-        Some(at) => (at as isize + step).clamp(0, count as isize - 1) as usize,
-        None if step > 0 => 0,
-        None => count - 1,
     };
     state
         .rows

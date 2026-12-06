@@ -6,63 +6,6 @@ use super::*;
 use crate::state_context::StateContext;
 
 #[cfg(feature = "test-support")]
-pub fn copy_registration_and_undo_keep_campaign_choices_and_later_edits(
-    temp: &tempfile::TempDir,
-    campaigns: &mut Campaigns,
-) {
-    let original = campaigns.modules()[0].clone();
-    let campaign = campaigns.active_campaign().unwrap();
-    let campaign_before = CampaignDocument::load(&campaign).unwrap().text;
-    let copied = temp.path().join("copied");
-    fs::create_dir(&copied).unwrap();
-    for entry in content::read_directory(&original.path).unwrap().0 {
-        let path = copied.join(&entry.path);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::copy(original.path.join(&entry.path), path).unwrap();
-    }
-    for used in [false, true] {
-        let mut library = Library {
-            copied_package: Some(local_module(&copied).unwrap()),
-            copy_name: "Reaches".into(),
-            copy_not_used: !used,
-            ..Default::default()
-        };
-        library.register_copy(campaigns).unwrap();
-        let owner = library.shown_registration(campaigns).unwrap();
-        let id = owner.package;
-        let document = CampaignDocument::load(&campaign).unwrap();
-        assert_eq!(
-            document
-                .selections
-                .iter()
-                .any(|selection| selection.package.id == Some(id)),
-            used
-        );
-        assert!(
-            document
-                .selections
-                .iter()
-                .any(|selection| selection.package.id == Some(original.id))
-        );
-        let path = copied.join("Module.md");
-        let manifest = fs::read_to_string(&path).unwrap();
-        fs::write(&path, format!("{manifest}\nLater edit.\n")).unwrap();
-        assert!(library.undo_registration_of(&owner, campaigns).is_err());
-        assert_eq!(
-            CampaignDocument::load(&campaign).unwrap().text,
-            document.text
-        );
-        fs::write(path, manifest).unwrap();
-        library.undo_registration_of(&owner, campaigns).unwrap();
-        assert_eq!(
-            CampaignDocument::load(&campaign).unwrap().text,
-            campaign_before
-        );
-        assert_eq!(campaigns.modules(), std::slice::from_ref(&original));
-    }
-}
-
-#[cfg(feature = "test-support")]
 pub fn iter14_e_changed_files_end_every_undo_result(
     temp: &tempfile::TempDir,
     campaigns: &mut Campaigns,
@@ -432,6 +375,9 @@ pub fn iter14_e_changed_files_end_every_undo_result(
     fs::write(&manifest, &outside).unwrap();
     reload(&mut library, campaigns);
     assert!(blocked(&library, &a) && words(&library, &a).is_some());
+    let choices = fs::read(&campaign_file).unwrap();
+    assert!(library.undo_registration_of(&a, campaigns).is_err());
+    assert_eq!(fs::read(&campaign_file).unwrap(), choices);
     assert_eq!(fs::read(&manifest).unwrap(), outside);
     fs::write(&manifest, &written).unwrap();
     reload(&mut library, campaigns);
@@ -488,10 +434,13 @@ pub fn iter14_e_changed_files_end_every_undo_result(
     // Point 1: A's source change, then copy C registered and its registration undone: A's
     // source change stays on disk and with A.
     let c_folder = copy_folder("copied-c");
+    let choices_before_c = fs::read(&campaign_file).unwrap();
     let c = register(&mut library, campaigns, &c_folder, true);
+    assert!(copy_chosen(c.package) && copy_chosen(original.id));
     assert_ne!(a, c);
     assert_eq!(count(&library), 2);
     library.undo_registration_of(&c, campaigns).unwrap();
+    assert_eq!(fs::read(&campaign_file).unwrap(), choices_before_c);
     reload(&mut library, campaigns);
     assert!(
         library
@@ -918,7 +867,9 @@ pub fn iter14_e_changed_files_end_every_undo_result(
     CampaignDocument::new(&other).unwrap().save().unwrap();
     campaigns.open_for_test(&other);
     campaigns.open_for_test(&campaign);
+    let choices_before_h = fs::read(&campaign_file).unwrap();
     let h = register(&mut library, campaigns, &copied, false);
+    assert!(!copy_chosen(h.package) && copy_chosen(original.id));
     let h_module = campaigns
         .modules()
         .iter()
@@ -960,6 +911,8 @@ pub fn iter14_e_changed_files_end_every_undo_result(
         "point-1-free"
     );
     library.undo_registration_of(&h, campaigns).unwrap();
+    assert_eq!(campaigns.modules(), std::slice::from_ref(&original));
+    assert_eq!(fs::read(&campaign_file).unwrap(), choices_before_h);
     reload(&mut library, campaigns);
 
     // Point 4: the result is the campaign's. In another campaign it does not show; back in

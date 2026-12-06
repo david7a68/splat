@@ -84,9 +84,7 @@ fn list(root: &mut SplatRoot, alone: bool, cx: &mut Context<SplatRoot>) -> AnyEl
         cx,
     );
     scope
-        .surface(div())
-        .flex()
-        .flex_col()
+        .column()
         .size_full()
         .child(
             kit::Button::quiet("templates-back", "Sessions")
@@ -193,9 +191,7 @@ fn editor(
         cx,
     );
     scope
-        .surface(div())
-        .flex()
-        .flex_col()
+        .column()
         .size_full()
         .child(div().flex_1().min_h_0().child(body))
         .children(footer::section(footer))

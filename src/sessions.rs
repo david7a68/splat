@@ -11,7 +11,7 @@ pub use splat_content_ui::note_draft::WriteUndo;
 /// A note's words and their three writes, shared with a world entry's text.
 pub use splat_content_ui::note_draft::body as note_body;
 use splat_content_ui::note_draft::{
-    FileDraft, NoteFile, Refusal, Refused, UndoRefused, not_saved, replace_owned_io,
+    DroppedBody, FileDraft, NoteFile, Refusal, Refused, UndoRefused, not_saved, replace_owned_io,
 };
 #[path = "sessions/folder_read.rs"]
 pub mod folder_read;
@@ -1839,16 +1839,11 @@ impl NoteFile for SessionNote {
 pub struct Draft {
     core: FileDraft<SessionNote>,
     search_folder: PathBuf,
-    /// What the file holds now, once the DM asks to see it during a conflict.
-    pub on_disk: Option<String>,
     pub moved_to: Option<PathBuf>,
     /// This note's new ID, once it was saved again after its file went.
     pub restored: Option<Uuid>,
     /// The words the DM chose to lose, and how, until the next edit.
     pub dropped: Option<Dropped>,
-    /// The file's text when the words were dropped. If the draft has followed the file since,
-    /// Undo meets the conflict choice instead of saving over the newer text.
-    dropped_baseline: Option<String>,
     /// Why `Save as a new file` could not make the file. The draft stays `Missing`, so no save
     /// writes anywhere until the DM chooses again.
     pub save_again_error: Option<String>,
@@ -1872,9 +1867,9 @@ impl std::ops::DerefMut for Draft {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Dropped {
     /// `Reload and lose my draft` after the file changed on disk.
-    Reloaded(String),
+    Reloaded(DroppedBody),
     /// `Discard` after the file was moved or deleted.
-    Discarded(String),
+    Discarded(DroppedBody),
 }
 
 impl Draft {
@@ -1912,11 +1907,9 @@ impl Draft {
                 .or_else(|| path.parent())
                 .unwrap_or(path)
                 .to_owned(),
-            on_disk: None,
             moved_to: None,
             restored: None,
             dropped: None,
-            dropped_baseline: None,
             save_again_error: None,
         })
     }
@@ -2043,7 +2036,7 @@ impl Draft {
     /// no such file, the draft stays `Missing` with the last saved words, so no edit or Save
     /// can write the old path; only the DM's explicit `Save as a new file` does.
     pub fn discard(&mut self) {
-        let words = self.body.as_str().to_owned();
+        let words = self.body.shared();
         // Only a file of this note: the moved file's draft is made for it.
         let note = self.core.owner();
         let followed = self.moved_to.take().and_then(|path| {
@@ -2056,57 +2049,26 @@ impl Draft {
             Some(moved) => *self = moved,
             None => {
                 let words = self.file_text().map(body_of).unwrap_or_default().to_owned();
-                let _ = self.body.loaded(|body| body.replace(words));
+                self.body.loaded(&words);
                 self.revision = splat_content_ui::note_draft::next_revision();
                 self.state = DraftState::Missing;
             }
         }
-        self.dropped = Some(Dropped::Discarded(words));
-        self.dropped_baseline = self.file_text().map(str::to_owned);
-    }
-
-    /// Read the file's own words, so that the DM can choose knowing both. Its line endings
-    /// are `\n`, as the draft's are, so a file with `\r\n` differs only where its words do.
-    pub fn show_disk(&mut self) {
-        // The bytes the save met, which Overwrite replaces (`FileDraft::disk`); read now only
-        // when there are none.
-        // Another note's bytes at the path are not this note's (`FileDraft::read_own`).
-        self.core.look_at_file();
-        self.on_disk = self
-            .core
-            .disk()
-            .map(|text| normalise_line_endings(body_of(text)).into_owned());
-    }
-
-    /// The DM keeps this version over the one on disk (`FileDraft::overwrite`).
-    /// True when it wrote; else the file changed again and the draft shows the new bytes.
-    pub fn overwrite(&mut self) -> bool {
-        self.on_disk = None;
-        self.core.overwrite()
+        self.dropped = Some(Dropped::Discarded(self.core.keep_dropped(words)));
     }
 
     /// Back to the file, keeping the draft's words for one step of undo.
     pub fn reload_keeping_undo(&mut self) -> Result<(), String> {
-        let words = self.body.as_str().to_owned();
+        let words = self.body.shared();
         self.reload()?;
-        self.dropped = Some(Dropped::Reloaded(words));
-        self.dropped_baseline = self.file_text().map(str::to_owned);
+        self.dropped = Some(Dropped::Reloaded(self.core.keep_dropped(words)));
         Ok(())
     }
 
     /// Bring back what `reload_keeping_undo` or `discard` dropped.
     pub fn undo_dropped(&mut self) {
-        if let Some(Dropped::Reloaded(words) | Dropped::Discarded(words)) = self.dropped.take() {
-            // The drop's own Undo (its banner's): the words come back with no text history.
-            let _ = self.body.loaded(|body| body.replace(words));
-            self.edited();
-            // The file changed since the words were dropped, and the draft followed it: the DM
-            // chooses between the two, as in any conflict.
-            let dropped_baseline = self.dropped_baseline.take();
-            if self.file_text() != dropped_baseline.as_deref() && self.state == DraftState::Unsaved
-            {
-                self.state = DraftState::Conflict;
-            }
+        if let Some(Dropped::Reloaded(body) | Dropped::Discarded(body)) = self.dropped.take() {
+            self.core.undo_drop_after_follow(body);
         }
     }
 
@@ -2119,10 +2081,10 @@ impl Draft {
             .read_own()
             .ok_or("This note is gone from its file. Nothing was reloaded.")?;
         let mut fresh = self.reopen()?;
-        let words = fresh.body.as_str().to_owned();
+        let words = fresh.body.shared();
         std::mem::swap(&mut fresh.body, &mut self.body);
         *self = fresh;
-        let _ = self.body.loaded(|body| body.replace(words));
+        self.body.loaded(&words);
         Ok(())
     }
 
@@ -2393,7 +2355,7 @@ impl Draft {
     fn write_rewards(&mut self, text: String, record: RewardsRecord) {
         let (prefix, body) = split_note(&text).unwrap_or(("", &text));
         let (prefix, body) = (prefix.to_owned(), body.to_owned());
-        self.body.rewards_act(body);
+        self.body.rewards_act(&body);
         self.prefix = prefix;
         self.edited();
         // The file gets exactly `text`, as this act, through the one write path: it waits until
@@ -4238,14 +4200,17 @@ mod tests {
         );
         assert_eq!(fs::read_to_string(&note.path).unwrap(), again);
         assert_eq!(draft.state, DraftState::Conflict);
-        draft.show_disk();
+        draft.look_at_file();
+        let shown = draft
+            .disk_words()
+            .expect("the conflict shows the file's body");
         assert!(
-            draft
-                .on_disk
-                .as_deref()
-                .is_some_and(|words| words.contains("Second edit")),
+            shown.contains("Second edit"),
             "X1: the view shows the new bytes"
         );
+        let owners = std::sync::Arc::strong_count(&shown);
+        let _same_file = draft.disk_words().unwrap();
+        assert_eq!(std::sync::Arc::strong_count(&shown), owners + 1);
         assert!(draft.overwrite());
         assert_eq!(draft.state, DraftState::Saved);
         assert!(
@@ -4256,12 +4221,15 @@ mod tests {
 
         fs::write(&note.path, &outside).unwrap();
         let _ = draft.body.own(|body| body.replace("Kept for one step\n"));
+        assert_ne!(draft.body.steps(), (0, 0));
         draft.edited();
         draft.save();
         draft.reload_keeping_undo().unwrap();
         assert!(matches!(draft.dropped, Some(Dropped::Reloaded(_))));
+        assert_eq!(draft.body.steps(), (0, 0), "reload ends typing history");
         draft.undo_dropped();
         assert_eq!(draft.body.as_str(), "Kept for one step\n");
+        assert_eq!(draft.body.steps(), (0, 0), "Undo reload restores only text");
         assert_eq!(draft.state, DraftState::Unsaved);
         draft.overwrite();
         fs::write(&note.path, &outside).unwrap();
@@ -4284,8 +4252,8 @@ mod tests {
         draft.edited();
         draft.save();
         assert_eq!(draft.state, DraftState::Missing, "Y1: gone from its path");
-        draft.show_disk();
-        assert_eq!(draft.on_disk, None, "Y1: not this note's bytes");
+        draft.look_at_file();
+        assert_eq!(draft.disk_words(), None, "Y1: not this note's bytes");
         assert!(!draft.overwrite(), "Y1: no overwrite");
         assert!(draft.reload().is_err(), "Y1: no reload");
         assert_eq!(draft.body.as_str(), "Mine again\n");
@@ -4651,10 +4619,10 @@ mod tests {
         discarded.discard();
         assert!(!note.path.exists());
         assert_eq!(fs::read_to_string(&renamed).unwrap(), moved_text);
-        assert_eq!(
-            discarded.dropped,
-            Some(Dropped::Discarded("My words\n".into()))
-        );
+        assert!(matches!(
+            &discarded.dropped,
+            Some(Dropped::Discarded(body)) if body.words() == "My words\n"
+        ));
         assert_eq!(discarded.path, renamed);
         assert_eq!(discarded.state, DraftState::Clean);
         assert_eq!(discarded.body.as_str(), "Moved words\n");
@@ -4667,10 +4635,10 @@ mod tests {
         followed.follow_disk();
         followed.follow_disk();
         assert_eq!(followed.body.as_str(), "Edited in Obsidian\n");
-        assert_eq!(
-            followed.dropped,
-            Some(Dropped::Discarded("My words\n".into()))
-        );
+        assert!(matches!(
+            &followed.dropped,
+            Some(Dropped::Discarded(body)) if body.words() == "My words\n"
+        ));
         followed.undo_dropped();
         assert_eq!(followed.body.as_str(), "My words\n");
         assert_eq!(followed.state, DraftState::Conflict);

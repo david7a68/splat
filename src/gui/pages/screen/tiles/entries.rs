@@ -303,22 +303,19 @@ fn search_line(root: &mut SplatRoot, tile: &TileKey, cx: &mut Context<SplatRoot>
             tile,
             cx,
             move |root, event: &gpui::KeyDownEvent, _, cx| {
-                let key = event.keystroke.key.as_str();
-                if event.keystroke.modifiers.modified() || !matches!(key, "up" | "down") {
+                let Some(command) =
+                    kit::ListCommand::from_key(&event.keystroke, true).filter(|key| key.is_arrow())
+                else {
                     return;
-                }
+                };
                 let Some(index) = root.app.lookup.index() else {
                     return;
                 };
                 if let Some(search) = search_of(root, &keys, cx)
                     && let Some(row) = search.chosen_row(&index)
+                    && let Some(kit::ListEffect::Select(next)) =
+                        command.effect(kit::ListCursor::Active(row), search.rows(&index).len(), 1)
                 {
-                    let count = search.rows(&index).len();
-                    let next = if key == "down" {
-                        (row + 1).min(count - 1)
-                    } else {
-                        row.saturating_sub(1)
-                    };
                     search.choose(&index, next);
                     root.pages
                         .screen

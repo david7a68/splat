@@ -2,7 +2,7 @@
 //! words; phrases and facts have one owner. The scan reads every Rust file of the app and the
 //! logic crates, the GPUI pages (`src/gui/`) too. The allowlist can only shrink: a count above
 //! it fails, and a count below it asks you to lower it.
-use std::{collections::BTreeMap, fs, path::Path};
+use std::{collections::BTreeMap, fs};
 
 const ALLOWLIST: &str = include_str!("lint_allowlist.txt");
 /// GPUI's ways to make a colour from numbers or by its name. Only the tokens (`design::tokens`)
@@ -1230,68 +1230,57 @@ fn raw_write_rules(file: &syn::File, last_line: usize) -> Vec<&'static str> {
     vec!["raw-write"; raw.found]
 }
 
-fn scan(folder: &Path, counts: &mut BTreeMap<String, usize>) {
-    for item in fs::read_dir(folder).expect("read source folder") {
-        let path = item.expect("read source entry").path();
-        let relative = path.to_string_lossy().replace('\\', "/");
-        if path.is_dir() {
-            scan(&path, counts);
-        } else if path.extension().is_some_and(|e| e == "rs") {
-            let text = fs::read_to_string(&path).expect("read source file");
-            let root = format!("{}/", crate::workspace().display());
-            let key = relative.strip_prefix(&root).unwrap_or(&relative);
-            // A file of unit tests, such as `formats_tests.rs`, does not ship either.
-            if relative.ends_with("tests.rs") {
-                continue;
-            }
-            // Unit tests may name colours and sizes. They do not ship.
-            // `mod tests;` near the top names a file of its own, so only an inline module ends it.
-            let code = text.split("#[cfg(test)]\nmod tests {").next().unwrap_or("");
-            let last_line = code.lines().count();
-            let file = syn::parse_file(&text)
-                .unwrap_or_else(|error| panic!("{key} does not parse: {error}"));
-            let mut count = |rule, amount| {
-                if amount > 0 {
-                    *counts.entry(format!("{key} {rule}")).or_default() += amount;
-                }
-            };
-            // Design code owns raw drawing values. The popup marker belongs to its own part.
-            if design_or_capture(key) {
-                let markers = format_rules(key, &file, last_line)
-                    .into_iter()
-                    .filter(|rule| *rule == "popup-marker-owner")
-                    .count();
-                count("popup-marker-owner", markers);
-                continue;
-            }
-            let theme = key == "src/gui/theme.rs";
-            let owner = font_owner(key, code);
-            for (at, line) in code.lines().enumerate() {
-                if !theme {
-                    for rule in violations(line) {
-                        count(rule, 1);
-                    }
-                    count("selected-fill", selected_fill(key, line));
-                }
-                count(
-                    "font-without-fallbacks",
-                    usize::from(!owner.contains(&at) && font_by_hand(line)),
-                );
-                count("page-focus", page_focus(key, line));
-                count("undo-by-hand", undo_by_hand(key, line));
-            }
-            let rules = [
-                message_rules(key, &text, &file, last_line),
-                format_rules(key, &file, last_line),
-                allow_rules(&file, last_line),
-                raw_write_rules(&file, last_line),
-                raw_io_error_rules(&file, last_line),
-                super::layout::bans::syntax_rules(&file),
-            ];
-            for rule in rules.into_iter().flatten() {
+fn scan(key: &str, text: &str, counts: &mut BTreeMap<String, usize>) {
+    // A file of unit tests, such as `formats_tests.rs`, does not ship either.
+    if key.ends_with("tests.rs") {
+        return;
+    }
+    // Unit tests may name colours and sizes. They do not ship.
+    // `mod tests;` near the top names a file of its own, so only an inline module ends it.
+    let code = text.split("#[cfg(test)]\nmod tests {").next().unwrap_or("");
+    let last_line = code.lines().count();
+    let file =
+        syn::parse_file(text).unwrap_or_else(|error| panic!("{key} does not parse: {error}"));
+    let mut count = |rule, amount| {
+        if amount > 0 {
+            *counts.entry(format!("{key} {rule}")).or_default() += amount;
+        }
+    };
+    // Design code owns raw drawing values. The popup marker belongs to its own part.
+    if design_or_capture(key) {
+        let markers = format_rules(key, &file, last_line)
+            .into_iter()
+            .filter(|rule| *rule == "popup-marker-owner")
+            .count();
+        count("popup-marker-owner", markers);
+        return;
+    }
+    let theme = key == "src/gui/theme.rs";
+    let owner = font_owner(key, code);
+    for (at, line) in code.lines().enumerate() {
+        if !theme {
+            for rule in violations(line) {
                 count(rule, 1);
             }
+            count("selected-fill", selected_fill(key, line));
         }
+        count(
+            "font-without-fallbacks",
+            usize::from(!owner.contains(&at) && font_by_hand(line)),
+        );
+        count("page-focus", page_focus(key, line));
+        count("undo-by-hand", undo_by_hand(key, line));
+    }
+    let rules = [
+        message_rules(key, text, &file, last_line),
+        format_rules(key, &file, last_line),
+        allow_rules(&file, last_line),
+        raw_write_rules(&file, last_line),
+        raw_io_error_rules(&file, last_line),
+        super::layout::bans::syntax_rules(&file),
+    ];
+    for rule in rules.into_iter().flatten() {
+        count(rule, 1);
     }
 }
 
@@ -1299,18 +1288,16 @@ fn scan(folder: &Path, counts: &mut BTreeMap<String, usize>) {
 fn raw_colours_and_sizes_stay_inside_the_design_system() {
     let mut counts = BTreeMap::new();
     // The logic crates write many UI words too, such as a note's warnings.
-    for folder in [
-        "/src",
-        "/crates/campaign/src",
-        "/crates/character/src",
-        "/crates/content/src",
-        "/crates/execution/src",
-    ] {
-        scan(
-            &crate::workspace().join(folder.trim_start_matches('/')),
-            &mut counts,
-        );
-    }
+    crate::rust_sources(
+        &[
+            "src",
+            "crates/campaign/src",
+            "crates/character/src",
+            "crates/content/src",
+            "crates/execution/src",
+        ],
+        |key, text| scan(key, text, &mut counts),
+    );
     let allowed: BTreeMap<String, usize> = ALLOWLIST
         .lines()
         .filter(|line| !line.trim().is_empty() && !line.starts_with('#'))
