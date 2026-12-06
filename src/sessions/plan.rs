@@ -2,7 +2,10 @@
 //! Add strip, a row's menu and its opened detail.
 #![allow(deprecated)] // Old message functions; Wave 2 moves this file to `design::outcome`.
 use super::DiskLook;
-use super::{Plan, Sessions, kept, kept::PlanKind};
+use super::{
+    Plan, Sessions, kept,
+    kept::{Held, PlanKind},
+};
 use crate::{
     design::{
         self, Tone,
@@ -65,7 +68,9 @@ pub enum FooterAct {
     UndoAdd,
     UndoRemove,
     UndoRuling,
-    Scene(SceneAct),
+    /// `Undo add` or `Undo remove` of a scene: the press's ticket names the result, whose data
+    /// says which.
+    UndoScene,
     Rewards(RewardsAct),
     UndoPlanLine,
     File(timeline::page::FileAct),
@@ -1216,12 +1221,10 @@ impl PlanProjection {
     }
 }
 
-/// Where a scene act's words show: under the scene's row, under the Scene field, or in the
-/// plan's message footer.
+/// Where a scene act's words show: in the plan's message footer (no view draws them among the
+/// rows or under the Scene field).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
-    Row(Slot),
-    Field,
     Footer,
 }
 
@@ -1367,14 +1370,6 @@ impl Fold {
 pub(super) struct Scenes {
     /// The Scene field, while it is open.
     pub(super) field: Option<design::AddField>,
-    /// `Scene added to tonight.`
-    pub(super) added: Option<NoteUndo>,
-    /// The words of the scene in `added`, which a refused Undo of it names.
-    pub(super) added_words: String,
-    /// A scene taken out of tonight: its line's place among the plan's lines, its words, and
-    /// its Undo. The place is the line that now follows it, which stays while the note is as the
-    /// act left it, also when a fight before it is played.
-    pub(super) removed: Option<(usize, String, NoteUndo)>,
     pub(super) fault: Option<Fault>,
     /// Why the Scene field's last link was not made; it ends at the field's next words, Cancel,
     /// or a new field.
@@ -1399,8 +1394,9 @@ impl Scenes {
 }
 
 impl Scenes {
-    /// An Undo ends for good at another change of the note's words or in another note, also
-    /// when the words come back to what the act left.
+    /// A fault ends at another change of the note's words or in another note, or when the words
+    /// it waits on are saved. (The scene acts' Undos are the plan's results:
+    /// `Sessions::end_scene_marks`.)
     pub(super) fn end_what_changed(&mut self, draft: Option<&crate::sessions::Draft>) {
         if self.fault.as_ref().is_some_and(|fault| {
             draft.is_none_or(|draft| {
@@ -1409,23 +1405,41 @@ impl Scenes {
         }) {
             self.fault = None;
         }
-        let live = |undo: &NoteUndo| draft.is_some_and(|draft| undo.live(draft));
-        if self.added.as_ref().is_some_and(|undo| !live(undo)) {
-            self.added = None;
-        }
-        if self.removed.as_ref().is_some_and(|(.., undo)| !live(undo)) {
-            self.removed = None;
-        }
     }
+}
 
-    /// The note moved to a new file, and the Undos follow it.
-    pub(super) fn moved(&mut self, from: &Path, to: &Path) {
-        if let Some(undo) = &mut self.added {
-            undo.moved(from, to);
-        }
-        if let Some((.., undo)) = &mut self.removed {
-            undo.moved(from, to);
-        }
+/// The scene a refused act names, by its words.
+fn scene_thing(words: &str) -> design::results::Thing {
+    design::results::Thing::new(
+        design::results::Kind::Scene,
+        design::results::Name::new(words).unwrap_or(design::results::Name::fallback(
+            design::results::Fallback::ThisScene,
+        )),
+    )
+}
+
+/// What a scene act (`undo`: its Undo) that ended in `fault` could not do, against the words it
+/// met. A write that is in the draft and waits for its save (an act's, or the note's own write:
+/// a tick) says so until a save writes it; never that it was not made.
+fn scene_fault(
+    draft: &crate::sessions::Draft,
+    fault: ActFault,
+    (failed, undo): (design::results::FailedAct, bool),
+) -> Fault {
+    let what = if matches!(fault, ActFault::NotSaved(..) | ActFault::KeptInDraft(_)) {
+        SceneFault::NotSaved
+    } else {
+        let (cause, step) = kept::note_cause(&fault, undo);
+        SceneFault::Refused(design::results::Refusal::new(
+            failed,
+            cause,
+            design::results::Recovery::First(step),
+        ))
+    };
+    Fault {
+        met: draft.body.as_str().to_owned(),
+        waits: matches!(what, SceneFault::NotSaved),
+        what,
     }
 }
 
@@ -1436,9 +1450,6 @@ pub enum SceneAct {
     Tick(Slot, TaskLine),
     /// The row's place, and its line's place among the plan's lines.
     Remove(Slot, usize, TaskLine),
-    UndoAdd,
-    /// Where its Undo was drawn, for what it could not do.
-    UndoRemove(Place),
     StartFight(crate::world::StartFight),
     /// A done scene's `Add to Log`: its entry, its name, and the scene's words outside its link.
     AddToLog(Uuid, String, String),
@@ -3191,14 +3202,16 @@ impl Sessions {
 
     /// Lead ruling, round 26 (one pane, one footer): a plan group's removal result and its Undo
     /// sit in the plan's message footer, not in the removed row's place.
-    /// `Undo remove` of a group removed from tonight: the note's words before the removal.
-    fn undo_group_remove(&mut self, _session: Option<Uuid>) {
-        if let Some((_, _, act, _, _)) = self.removed_group.take()
+    /// `Undo remove` of a group removed from tonight: the note's words before the removal. The
+    /// result ends whatever the draft holds.
+    fn undo_group_remove(&mut self, held: &Held) -> bool {
+        if let Held::GroupRemoved { act, .. } = held
             && let Some(draft) = &mut self.draft
-            && draft.body.undo_act(&act)
+            && draft.body.undo_act(act)
         {
             draft.edited();
         }
+        true
     }
 
     fn removed_group_message<'f>(
@@ -3207,7 +3220,10 @@ impl Sessions {
         messages: &mut Messages<'f, super::SessionAct>,
         session: Option<Uuid>,
     ) {
-        let Some((id, _, _, _, name)) = &self.removed_group else {
+        let Some(Held::GroupRemoved {
+            session: id, name, ..
+        }) = self.plan_mark(PlanKind::GroupRemoved)
+        else {
             return;
         };
         if *id != session {
@@ -3231,30 +3247,53 @@ impl Sessions {
         }
     }
 
-    /// A plan result of `kind` was just done: the plan's store issues its order now.
+    /// A plan result was just done, with its data: the plan's store issues its order now, and
+    /// it replaces the last result of its kind.
     fn mark_plan(
         marks: &mut design::Results<kept::PlanOwner, kept::PlanMark>,
         folder: Option<&std::path::Path>,
-        kind: PlanKind,
+        held: Held,
     ) {
-        marks.record(kept::PlanMark(Self::plan_owner(folder, kind)));
+        marks.record(kept::PlanMark {
+            root: folder.map(std::path::Path::to_path_buf).unwrap_or_default(),
+            held,
+        });
     }
 
-    /// Each plan result whose data is gone (its Undo, the note's next edit, another act of its
-    /// kind, a campaign switch) ends in the plan's store, before the footer is made.
-    fn end_plan_marks(&mut self) {
-        let held = [
-            (PlanKind::SceneAdded, self.scenes.added.is_some()),
-            (PlanKind::SceneRemoved, self.scenes.removed.is_some()),
-            (PlanKind::GroupRemoved, self.removed_group.is_some()),
-            (PlanKind::DeletedRun, self.deleted_run.is_some()),
-        ];
-        for (kind, held) in held {
-            if !held {
-                let owner = Self::plan_owner(self.folder.as_deref(), kind);
-                self.plan_marks.owner_changed(&owner);
+    /// The data of this campaign's plan result of `kind`, while it stands.
+    pub(super) fn plan_mark(&self, kind: PlanKind) -> Option<&Held> {
+        let owner = Self::plan_owner(self.folder.as_deref(), kind);
+        self.plan_marks.get(&owner).map(|shown| &shown.value().held)
+    }
+
+    /// The plan result of `kind` ends, with its data (the note's next edit, another session).
+    pub(super) fn end_plan_mark(&mut self, kind: PlanKind) {
+        let owner = Self::plan_owner(self.folder.as_deref(), kind);
+        self.plan_marks.owner_changed(&owner);
+    }
+
+    /// A scene act's Undo ends for good at another change of the note's words or in another
+    /// note, also when the words come back to what the act left.
+    pub(super) fn end_scene_marks(&mut self) {
+        let draft = self.draft.as_ref();
+        self.plan_marks.end_unreachable(|mark| {
+            mark.held
+                .scene_undo()
+                .is_none_or(|undo| draft.is_some_and(|draft| undo.live(draft)))
+        });
+    }
+
+    /// The note moved to a new file, and the scene acts' Undos follow it.
+    pub(super) fn scene_marks_moved(&mut self, from: &std::path::Path, to: &std::path::Path) {
+        self.plan_marks.source_changed(|mark| {
+            match &mut mark.held {
+                Held::SceneAdded { undo, .. } | Held::SceneRemoved { undo, .. } => {
+                    undo.moved(from, to);
+                }
+                Held::GroupRemoved { .. } | Held::DeletedRun { .. } => {}
             }
-        }
+            true
+        });
     }
 
     /// This frame's footer line of the plan's result of `kind`, made from its data by `make`,
@@ -3272,21 +3311,27 @@ impl Sessions {
         }
     }
 
-    /// The Undo of the plan's result its footer line's `ticket` names, by `undo`, which says
-    /// whether it was done: a result replaced or ended since is gone, and nothing runs.
+    /// The Undo of the plan's result its footer line's `ticket` names, by `undo` with its data,
+    /// which says whether it was done; the result then ends, and its data comes back. A result
+    /// replaced or ended since is gone, and nothing runs.
     fn undo_plan_mark(
         &mut self,
         ticket: Option<design::results::Ticket>,
-        undo: impl FnOnce(&mut Self) -> bool,
-    ) {
-        let Some(ticket) = ticket else {
-            return;
-        };
+        undo: impl FnOnce(&mut Self, &Held) -> bool,
+    ) -> Option<Held> {
+        let ticket = ticket?;
         let mut marks = std::mem::take(&mut self.plan_marks);
-        marks
-            .undo_by(ticket, |_| if undo(self) { Ok(()) } else { Err(()) })
+        let done = marks
+            .undo_by(ticket, |mark| {
+                if undo(self, &mark.held) {
+                    Ok(())
+                } else {
+                    Err(())
+                }
+            })
             .ok();
         self.plan_marks = marks;
+        done.map(|(mark, ())| mark.held)
     }
 
     /// An event the plan's Add strip just added: its title is its kind's word, and its result
@@ -3299,32 +3344,26 @@ impl Sessions {
         self.open_event = None;
     }
 
-    /// A press in the plan's footer. Returns the scene's and the rewards' acts (with the
-    /// press's ticket), which the caller does after the rows (both UIs).
+    /// A press in the plan's footer. Returns the rewards' act (with the press's ticket), which
+    /// the caller does after the rows (both UIs).
     pub(super) fn plan_footer_press(
         &mut self,
         press: design::outcome::Press<super::SessionAct>,
         book: &mut Book,
         plan: &Plan<'_>,
-    ) -> (
-        Option<SceneAct>,
-        Option<(RewardsAct, Option<design::results::Ticket>)>,
-    ) {
+    ) -> Option<(RewardsAct, Option<design::results::Ticket>)> {
         let session = self.selected;
-        let mut scene_act = None;
         let mut rewards = None;
         match press.id {
             super::SessionAct::Plan(act) => match act {
                 FooterAct::GoToGroup => self.select(self.group_session),
                 FooterAct::UndoGroupDiscard => self.wants_group_undo = press.ticket,
-                FooterAct::UndoGroupRemove => self.undo_plan_mark(press.ticket, |this| {
-                    this.undo_group_remove(session);
-                    this.removed_group.is_none()
-                }),
-                FooterAct::UndoDeletedRun => self.undo_plan_mark(press.ticket, |this| {
-                    this.undo_deleted_run();
-                    this.deleted_run.is_none()
-                }),
+                FooterAct::UndoGroupRemove => {
+                    self.undo_plan_mark(press.ticket, Self::undo_group_remove);
+                }
+                FooterAct::UndoDeletedRun => {
+                    self.undo_plan_mark(press.ticket, Self::undo_deleted_run);
+                }
                 FooterAct::UndoAdd => {
                     if let Some(ticket) = press.ticket {
                         book.undo_added(&ticket);
@@ -3342,19 +3381,13 @@ impl Sessions {
                         book.undo_restores(ticket);
                     }
                 }
-                // A scene's footer Undo reaches only the result its line showed; the act
-                // then takes the scene's data, whatever its save does.
-                FooterAct::Scene(act @ (SceneAct::UndoAdd | SceneAct::UndoRemove(_))) => {
-                    let mut reached = false;
-                    self.undo_plan_mark(press.ticket, |_| {
-                        reached = true;
-                        true
-                    });
-                    if reached {
-                        scene_act = Some(act);
+                // A scene's footer Undo reaches only the result its line showed; the result
+                // ends, and its data goes to the Undo, whatever its save does.
+                FooterAct::UndoScene => {
+                    if let Some(held) = self.undo_plan_mark(press.ticket, |_, _| true) {
+                        self.undo_scene(held, session);
                     }
                 }
-                FooterAct::Scene(act) => scene_act = Some(act),
                 FooterAct::Rewards(act) => rewards = Some((act, press.ticket)),
                 FooterAct::UndoPlanLine => {
                     if let Some(ticket) = press.ticket {
@@ -3370,7 +3403,7 @@ impl Sessions {
             },
             _ => self.session_press(press, book, plan),
         }
-        (scene_act, rewards)
+        rewards
     }
 
     /// `Remove from tonight` of the planned fight at `position`: its link leaves the note, with
@@ -3412,11 +3445,7 @@ impl Sessions {
     }
 
     /// `Remove from tonight` of a planned group: its link leaves the note (both UIs).
-    pub(super) fn remove_planned_group(
-        &mut self,
-        (position, name, height): (usize, String, f32),
-        book: &Book,
-    ) {
+    pub(super) fn remove_planned_group(&mut self, name: String, book: &Book) {
         let session = self.selected;
         if let Some(draft) = &mut self.draft {
             // An act with its result line and `Undo remove`: the text history ends here.
@@ -3424,13 +3453,12 @@ impl Sessions {
                 .body
                 .act(|body| body.edit(|body| unlink_group(body, &name)));
             draft.edited();
+            self.plan_notice_state = Some((draft.body.as_str().to_owned(), book.events().to_vec()));
             Self::mark_plan(
                 &mut self.plan_marks,
                 self.folder.as_deref(),
-                PlanKind::GroupRemoved,
+                Held::GroupRemoved { session, act, name },
             );
-            self.removed_group = Some((session, position, act, height, name));
-            self.plan_notice_state = Some((draft.body.as_str().to_owned(), book.events().to_vec()));
         }
     }
 
@@ -3512,7 +3540,6 @@ impl Sessions {
         // the page's own messages share this footer: one footer for what the DM sees.
         let session = self.selected;
         let here = self.group_session == session;
-        self.end_plan_marks();
         let mut messages = match page {
             Some((settings, note)) => self.session_messages(frame, settings, book, plan, note),
             None => Messages::new(),
@@ -3663,32 +3690,42 @@ impl Sessions {
             messages.outcome(FaultMessage::new(&fault.what));
         }
         if shown.added == Some(Place::Footer)
-            && let Some(undo) = &self.scenes.added
+            && let Some(Held::SceneAdded { undo, .. }) = self.plan_mark(PlanKind::SceneAdded)
             && self.draft.as_ref().is_some_and(|draft| undo.live(draft))
         {
             self.plan_line(frame, messages, PlanKind::SceneAdded, || {
                 Said::new(crate::sentence!("Scene added to tonight."))
                     .undo(
-                        UndoStep::of(Verb::Add, "scene")
-                            .pressed_as(pressed(FooterAct::Scene(SceneAct::UndoAdd))),
+                        UndoStep::of(Verb::Add, "scene").pressed_as(pressed(FooterAct::UndoScene)),
                     )
                     .into()
             });
         }
         if shown.removed == Some(Place::Footer)
-            && let Some((_, words, undo)) = &self.scenes.removed
+            && let Some(Held::SceneRemoved { words, undo }) = self.plan_mark(PlanKind::SceneRemoved)
             && self.draft.as_ref().is_some_and(|draft| undo.live(draft))
         {
             self.plan_line(frame, messages, PlanKind::SceneRemoved, || {
                 Said::new(crate::sentence!("Removed “{}” from tonight.", words))
                     .undo(
-                        UndoStep::of(Verb::Remove, words.as_str()).pressed_as(pressed(
-                            FooterAct::Scene(SceneAct::UndoRemove(Place::Footer)),
-                        )),
+                        UndoStep::of(Verb::Remove, words.as_str())
+                            .pressed_as(pressed(FooterAct::UndoScene)),
                     )
                     .into()
             });
         }
+    }
+
+    /// The session as a refusal names it.
+    fn scene_within(&self, note: Uuid) -> design::results::Name {
+        self.notes
+            .iter()
+            .find(|one| one.id == note)
+            .map(crate::sessions::Note::label)
+            .and_then(design::results::Name::new)
+            .unwrap_or(design::results::Name::fallback(
+                design::results::Fallback::ThatSession,
+            ))
     }
 
     /// One scene act, through the note's one act path: it follows the disk, changes the one line
@@ -3713,31 +3750,16 @@ impl Sessions {
             });
             return;
         }
-        let (Some(draft), Some(note)) = (&mut self.draft, session) else {
+        let Some(note) = session else {
             return;
         };
-        // The session as a refusal names it.
-        let within = self
-            .notes
-            .iter()
-            .find(|one| one.id == note)
-            .map(crate::sessions::Note::label)
-            .and_then(design::results::Name::new)
-            .unwrap_or(design::results::Name::fallback(
-                design::results::Fallback::ThatSession,
-            ));
+        let within = self.scene_within(note);
+        let Some(draft) = &mut self.draft else {
+            return;
+        };
         let scenes = &mut self.scenes;
         let (marks, folder) = (&mut self.plan_marks, self.folder.as_deref());
         scenes.fault = None;
-        // What the act would not have done, to which scene, when it is refused.
-        let scene = |words: &str| {
-            design::results::Thing::new(
-                design::results::Kind::Scene,
-                design::results::Name::new(words).unwrap_or(design::results::Name::fallback(
-                    design::results::Fallback::ThisScene,
-                )),
-            )
-        };
         use design::results::FailedAct;
         let (result, failed) = match act {
             SceneAct::StartFight(_) | SceneAct::AddToLog(..) => return,
@@ -3749,14 +3771,14 @@ impl Sessions {
                         .ok()
                 });
                 let result = crate::sessions::with_shown(result, not_shown);
+                let words = plain_links(&words);
                 let failed = FailedAct::NotAdded {
-                    what: scene(&plain_links(&words)),
-                    to: within.clone(),
+                    what: scene_thing(&words),
+                    to: within,
                 };
                 if let Ok(undo) | Err(ActFault::NotSaved(_, undo)) = &result {
-                    scenes.added = Some(undo.clone());
-                    scenes.added_words = plain_links(&words);
-                    Self::mark_plan(marks, folder, PlanKind::SceneAdded);
+                    let undo = undo.clone();
+                    Self::mark_plan(marks, folder, Held::SceneAdded { undo, words });
                     if let Some(field) = &mut scenes.field {
                         field.clear();
                         field.focus = true;
@@ -3765,8 +3787,7 @@ impl Sessions {
                 (result.map(drop), (failed, false))
             }
             SceneAct::Tick(_, task) => {
-                let what = scene(&plain_links(&task.words));
-                let within = within.clone();
+                let what = scene_thing(&plain_links(&task.words));
                 let failed = if task.done {
                     FailedAct::NotUnticked { what, within }
                 } else {
@@ -3783,63 +3804,57 @@ impl Sessions {
                 });
                 (result, (failed, false))
             }
-            SceneAct::Remove(_, line, task) => {
+            SceneAct::Remove(_, _, task) => {
                 let result = draft.apply(note, Apply::Now, |text| {
                     change_line(text, task.at, &task.line, None)
                 });
+                let words = plain_links(&task.words);
                 let failed = FailedAct::NotRemoved {
-                    what: scene(&plain_links(&task.words)),
-                    from: within.clone(),
+                    what: scene_thing(&words),
+                    from: within,
                 };
                 if let Ok(undo) | Err(ActFault::NotSaved(_, undo)) = &result {
-                    scenes.removed = Some((line, plain_links(&task.words), undo.clone()));
-                    Self::mark_plan(marks, folder, PlanKind::SceneRemoved);
+                    let undo = undo.clone();
+                    Self::mark_plan(marks, folder, Held::SceneRemoved { words, undo });
                 }
                 (result.map(drop), (failed, false))
             }
-            // The Undo of an add takes the scene back out of the note.
-            SceneAct::UndoAdd => (
-                scenes.added.take().map_or(Ok(()), |undo| undo.undo(draft)),
-                (
-                    FailedAct::NotRemoved {
-                        what: scene(&scenes.added_words),
-                        from: within.clone(),
-                    },
-                    true,
-                ),
-            ),
-            SceneAct::UndoRemove(_) => {
-                let removed = scenes.removed.take();
-                let failed = FailedAct::NotPutBack {
-                    what: scene(removed.as_ref().map_or("", |(_, words, _)| words.as_str())),
-                    into: within.clone(),
-                };
-                (
-                    removed.map_or(Ok(()), |(_, _, undo)| undo.undo(draft)),
-                    (failed, true),
-                )
-            }
         };
-        if let Err(fault) = result {
-            let (failed, undo) = failed;
-            // A write that is in the draft and waits for its save (an act's, or the note's own
-            // write: a tick) says so until a save writes it; never that it was not made.
-            let what = if matches!(fault, ActFault::NotSaved(..) | ActFault::KeptInDraft(_)) {
-                SceneFault::NotSaved
-            } else {
-                let (cause, step) = kept::note_cause(&fault, undo);
-                SceneFault::Refused(design::results::Refusal::new(
-                    failed,
-                    cause,
-                    design::results::Recovery::First(step),
-                ))
-            };
-            scenes.fault = Some(Fault {
-                met: draft.body.as_str().to_owned(),
-                waits: matches!(what, SceneFault::NotSaved),
-                what,
-            });
-        }
+        scenes.fault = result.err().map(|fault| scene_fault(draft, fault, failed));
+    }
+
+    /// The Undo of a scene act, with the data its result held (its footer's press took it from
+    /// the plan's store): the scene goes back out of the note, or back in.
+    fn undo_scene(&mut self, held: Held, session: Option<Uuid>) {
+        let Some(note) = session else {
+            return;
+        };
+        let within = self.scene_within(note);
+        let Some(draft) = &mut self.draft else {
+            return;
+        };
+        use design::results::FailedAct;
+        let (undo, failed) = match held {
+            Held::SceneAdded { undo, words } => (
+                undo,
+                FailedAct::NotRemoved {
+                    what: scene_thing(&words),
+                    from: within,
+                },
+            ),
+            Held::SceneRemoved { words, undo } => (
+                undo,
+                FailedAct::NotPutBack {
+                    what: scene_thing(&words),
+                    into: within,
+                },
+            ),
+            Held::GroupRemoved { .. } | Held::DeletedRun { .. } => return,
+        };
+        self.scenes.fault = undo
+            .undo(draft)
+            .err()
+            .map(|fault| scene_fault(draft, fault, (failed, true)));
     }
 
     /// The plan's results end at the next edit of the note or the timeline events.
@@ -3851,8 +3866,8 @@ impl Sessions {
                 .is_none_or(|draft| !draft.body.same_words(body))
                 || book.events() != *events)
         {
-            self.deleted_run = None;
-            self.removed_group = None;
+            self.end_plan_mark(PlanKind::DeletedRun);
+            self.end_plan_mark(PlanKind::GroupRemoved);
             self.removed_fight = None;
             self.removed_event_in_plan = false;
             self.plan_notice_state = None;
@@ -3867,12 +3882,12 @@ impl Sessions {
         deleted: crate::encounter_run::DeletedRun,
         run: Option<Uuid>,
     ) {
+        let replaces = removal_replaced_by(book, run);
         Self::mark_plan(
             &mut self.plan_marks,
             self.folder.as_deref(),
-            PlanKind::DeletedRun,
+            Held::DeletedRun { deleted, replaces },
         );
-        self.deleted_run = Some((deleted, removal_replaced_by(book, run)));
         self.wants_runs_refresh = true;
     }
 
@@ -3880,34 +3895,43 @@ impl Sessions {
     /// result hides only while the deletion result that followed that same removal action
     /// shows. A new removal, even of the same event, is another action and shows.
     fn removal_superseded(&self, book: &Book) -> bool {
-        self.deleted_run
-            .as_ref()
-            .and_then(|(_, action)| *action)
-            .is_some_and(|action| book.removal_action() == Some(action))
+        match self.plan_mark(PlanKind::DeletedRun) {
+            Some(Held::DeletedRun {
+                replaces: Some(action),
+                ..
+            }) => book.removal_action() == Some(*action),
+            _ => false,
+        }
     }
 
-    /// Put the deleted run's file back. Its result ends; a removal result it replaced returns.
-    fn undo_deleted_run(&mut self) {
-        if let Some((deleted, _)) = &self.deleted_run {
-            match deleted.restore() {
-                Ok(()) => {
-                    self.deleted_run = None;
-                    self.wants_runs_refresh = true;
-                }
-                Err(error) => self.rename_problem = Some(error),
+    /// Put the deleted run's file back, and say whether it is back: then its result ends, and a
+    /// removal result it replaced returns. A refused restore keeps the result, with its Undo.
+    fn undo_deleted_run(&mut self, held: &Held) -> bool {
+        let Held::DeletedRun { deleted, .. } = held else {
+            return false;
+        };
+        match deleted.restore() {
+            Ok(()) => {
+                self.wants_runs_refresh = true;
+                true
+            }
+            Err(error) => {
+                self.rename_problem = Some(error);
+                false
             }
         }
     }
 
     fn deleted_run_words(&self) -> Option<(Tone, String)> {
-        self.deleted_run.as_ref().map(|(deleted, _)| {
-            let tone = if deleted.unsent.is_empty() {
-                Tone::Success
-            } else {
-                Tone::Warning
-            };
-            (tone, deleted.message())
-        })
+        let Some(Held::DeletedRun { deleted, .. }) = self.plan_mark(PlanKind::DeletedRun) else {
+            return None;
+        };
+        let tone = if deleted.unsent.is_empty() {
+            Tone::Success
+        } else {
+            Tone::Warning
+        };
+        Some((tone, deleted.message()))
     }
 
     fn deleted_run_message<'f>(
@@ -4843,19 +4867,33 @@ mod tests {
             sessions.plan_notice_state = Some((body, book.events().to_vec()));
         };
         let mut sessions = Sessions::default();
+        // The deletion's footer line is the plan store's entry, and its Undo acts by the line's
+        // ticket.
+        let owner = Sessions::plan_owner(sessions.folder.as_deref(), PlanKind::DeletedRun);
+        let ticket = |sessions: &Sessions| {
+            sessions
+                .plan_marks
+                .get(&owner)
+                .expect("the deletion is in the plan's store")
+                .ticket_for_caller_test()
+        };
+        let undo = |sessions: &mut Sessions, ticket| {
+            sessions.undo_plan_mark(Some(ticket), Sessions::undo_deleted_run);
+        };
+        let undo_last = |sessions: &mut Sessions| undo(sessions, ticket(sessions));
         assert!(!sessions.removal_superseded(&book));
         // A deleted run of another fight, or a run with no id, leaves the removal's result.
         for other in [Some(Uuid::from_u128(8)), None] {
             delete(&mut sessions, &book, other);
             assert!(!sessions.removal_superseded(&book));
-            sessions.undo_deleted_run();
+            undo_last(&mut sessions);
         }
         // The removed event's own run replaces its result.
         delete(&mut sessions, &book, Some(run));
         assert!(sessions.removal_superseded(&book));
         // Undo delete run ends only the deletion's result: the run file returns, and the
         // removal's result shows again (review of PR 245, path 2).
-        sessions.undo_deleted_run();
+        undo_last(&mut sessions);
         assert!(folder.path().join("run.json").exists());
         assert!(book.removed_event().is_some());
         assert!(!sessions.removal_superseded(&book));
@@ -4888,7 +4926,7 @@ mod tests {
         book.remove(&first);
         sessions.end_plan_results_after_edits(&book);
         assert!(
-            sessions.deleted_run.is_some(),
+            sessions.plan_mark(PlanKind::DeletedRun).is_some(),
             "the plan's cleanup sees no edit, so the deletion result stays"
         );
         assert!(book.removed().is_some());
@@ -4896,44 +4934,23 @@ mod tests {
             !sessions.removal_superseded(&book),
             "the new removal of the same event shows its message and Undo remove"
         );
-        // M-N1.2: the deletion's footer line is the plan store's entry, and its Undo acts by
-        // the line's ticket. A, a deletion, undone by its line; B, a new deletion; a press left
-        // over on A's line reaches nothing, and B's line puts B's run back.
-        let owner = Sessions::plan_owner(sessions.folder.as_deref(), PlanKind::DeletedRun);
-        let ticket = |sessions: &Sessions| {
-            sessions
-                .plan_marks
-                .get(&owner)
-                .expect("the deletion is in the plan's store")
-                .ticket_for_caller_test()
-        };
-        let undo = |this: &mut Sessions| {
-            this.undo_deleted_run();
-            this.deleted_run.is_none()
-        };
+        // M-N1.2: A, a deletion, undone by its line; B, a new deletion; a press left over on
+        // A's line reaches nothing, and B's line puts B's run back.
         let run_file = folder.path().join("run.json");
-        sessions.undo_deleted_run();
+        undo_last(&mut sessions);
         delete(&mut sessions, &book, Some(run));
         let (a, a_again) = (ticket(&sessions), ticket(&sessions));
-        sessions.undo_plan_mark(Some(a), undo);
+        undo(&mut sessions, a);
         assert!(run_file.exists(), "A's line puts A's run back");
         delete(&mut sessions, &book, Some(run));
-        sessions.undo_plan_mark(Some(a_again), undo);
+        undo(&mut sessions, a_again);
         assert!(
-            !run_file.exists() && sessions.deleted_run.is_some(),
+            !run_file.exists() && sessions.plan_mark(PlanKind::DeletedRun).is_some(),
             "a press on A's line leaves B alone"
         );
         let b = ticket(&sessions);
-        sessions.undo_plan_mark(Some(b), undo);
+        undo(&mut sessions, b);
         assert!(run_file.exists(), "B's line puts B's run back");
-        // Its data gone another way (the note's next edit), the entry ends before the footer.
-        delete(&mut sessions, &book, Some(run));
-        sessions.deleted_run = None;
-        sessions.end_plan_marks();
-        assert!(
-            sessions.plan_marks.get(&owner).is_none(),
-            "the entry ends with its data"
-        );
         // Review of PR 629 (P2): a campaign switch ends the old campaign's entries, whatever
         // folder the new campaign has.
         delete(&mut sessions, &book, Some(run));
@@ -5191,7 +5208,14 @@ mod tests {
                 Some(format!("{words}- [ ] Watch the ford\n"))
             })
             .unwrap();
-        sessions.scenes.added = Some(scene.clone());
+        Sessions::mark_plan(
+            &mut sessions.plan_marks,
+            sessions.folder.as_deref(),
+            Held::SceneAdded {
+                undo: scene.clone(),
+                words: "Watch the ford".into(),
+            },
+        );
         let mut field = design::AddField::default();
         field.words = "Unsent scene".into();
         sessions.scenes.field = Some(field);
@@ -5219,7 +5243,13 @@ mod tests {
         assert_eq!(sessions.selected, Some(a));
         assert_eq!(sessions.draft.as_ref().unwrap().path, a_note.path);
         assert_eq!(sessions.draft.as_ref().unwrap().body.as_str(), a_words);
-        assert_eq!(sessions.scenes.added.as_ref(), Some(&scene));
+        assert!(
+            matches!(
+                sessions.plan_mark(PlanKind::SceneAdded),
+                Some(Held::SceneAdded { undo, .. }) if *undo == scene
+            ),
+            "A's scene Undo stays"
+        );
         assert_eq!(
             sessions
                 .scenes
@@ -5247,7 +5277,7 @@ mod tests {
         assert_eq!(sessions.try_plan_undo(), None);
         b_file(0);
         assert!(sessions.draft.as_ref().unwrap().body.ends_with("More.\n"));
-        assert!(sessions.scenes.added.is_some());
+        assert!(sessions.plan_mark(PlanKind::SceneAdded).is_some());
         // Plan while B is selected and still holds a typed line. Undo on Timeline with A selected.
         sessions.select(Some(b));
         let draft = sessions.draft.as_mut().unwrap();

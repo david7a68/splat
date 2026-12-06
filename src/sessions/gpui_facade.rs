@@ -2339,6 +2339,7 @@ impl Sessions {
         let session = self.selected;
         self.end_plan_results_after_edits(book);
         self.scenes.end_what_changed(self.draft.as_ref());
+        self.end_scene_marks();
         self.follow_plan_line();
         self.rewards.see(self.draft.as_ref(), session, book);
         let projection = self.plan_projection(book, session, plan, index);
@@ -2890,8 +2891,11 @@ impl Sessions {
         // scene now has, a tick refused at its row, an add while the field stays open).
         let footer = |result: bool| result.then_some(super::plan::Place::Footer);
         let shown = super::plan::Shown {
-            added: footer(self.scenes.added.is_some()),
-            removed: footer(self.scenes.removed.is_some()),
+            added: footer(self.plan_mark(super::kept::PlanKind::SceneAdded).is_some()),
+            removed: footer(
+                self.plan_mark(super::kept::PlanKind::SceneRemoved)
+                    .is_some(),
+            ),
             fault: footer(self.scenes.fault.is_some()),
         };
         let note = self.gv_selected_note().cloned();
@@ -2910,14 +2914,9 @@ impl Sessions {
         messages.into_plain()
     }
 
-    /// A press in the plan pane's footer (`plan_footer_press`), with its scene and rewards acts.
+    /// A press in the plan pane's footer (`plan_footer_press`), with its rewards act.
     pub fn gv_plan_press(&mut self, press: FooterPress, book: &mut Book, plan: &Plan<'_>) {
-        let session = self.selected;
-        let (scene, rewards) = self.plan_footer_press(press, book, plan);
-        if let Some(act) = scene {
-            self.scene_act(act, session);
-        }
-        if let Some(rewards) = rewards {
+        if let Some(rewards) = self.plan_footer_press(press, book, plan) {
             self.do_rewards_act(rewards, book, plan);
         }
     }
@@ -3082,9 +3081,7 @@ impl Sessions {
                 self.remove_planned_fight((position, name), book, &projection.planned);
             }
             PlanAct::EditEncounter(id) => self.wants_edit_encounter = Some(id),
-            PlanAct::RemoveGroup(position, name) => {
-                self.remove_planned_group((position, name, 0.0), book);
-            }
+            PlanAct::RemoveGroup(_, name) => self.remove_planned_group(name, book),
             PlanAct::EditGroup(path) => {
                 self.wants_group = Some(path);
                 self.group_session = self.selected;

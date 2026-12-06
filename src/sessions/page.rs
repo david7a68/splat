@@ -735,8 +735,8 @@ pub struct Sessions {
     /// When the link update's result was made.
     /// The link update's result, with its Undo.
     link_updates: design::Results<kept::Page, kept::LinkUpdate>,
-    /// The plan's results whose data its own fields hold (a scene act, the removed group, the
-    /// deleted run), by kind: their footer order and press tickets (`kept::PlanMark`).
+    /// The plan's results (a scene act, the removed group, the deleted run), by kind, each with
+    /// its data: the one owner of that data (`kept::PlanMark`).
     plan_marks: design::Results<kept::PlanOwner, kept::PlanMark>,
     folder_text: String,
     view: View,
@@ -750,10 +750,6 @@ pub struct Sessions {
     reveal_event: bool,
     open_planned: Option<String>,
     show_fight_log: bool,
-    /// A saved run the DM deleted from the plan, with the removal action it replaces in the
-    /// plan (the book's removal of that run's own event when the deletion happened). The
-    /// deletion's result owns it: its Undo, or the plan's next note or event edit, ends it.
-    deleted_run: Option<(crate::encounter_run::DeletedRun, Option<u64>)>,
     updated_links: Option<Vec<LinkWrite>>,
     link_undo_state: Option<LinkUndoState>,
     link_problem: Option<String>,
@@ -770,7 +766,6 @@ pub struct Sessions {
     /// How often the owner's note was looked for, which only a change may cause.
     #[cfg(any(test, feature = "test-support"))]
     removal_scans: usize,
-    removed_group: Option<(Option<Uuid>, usize, super::note_body::ActUndo, f32, String)>,
     /// The plan's scenes: the Scene field and the results of scene acts.
     scenes: plan::Scenes,
     /// The rewards record (F7): each `Add rewards` result by its note and fight.
@@ -2138,7 +2133,7 @@ impl Sessions {
                             if let Some((.., undo)) = &mut self.removed_fight {
                                 undo.moved(&from, &to);
                             }
-                            self.scenes.moved(&from, &to);
+                            self.scene_marks_moved(&from, &to);
                             self.carries.moved(&from, &to);
                         }
                     }
@@ -2244,8 +2239,6 @@ impl Sessions {
         self.reading = None;
         self.form = None;
         self.end_notice();
-        self.deleted_run = None;
-        self.removed_group = None;
         self.plan_notice_state = None;
         self.removed_event_in_plan = false;
         self.updated_links = None;
@@ -2534,6 +2527,8 @@ impl Sessions {
         // The plan's scene results are the session's: another session ends them.
         if self.selected != session {
             self.scenes = plan::Scenes::default();
+            self.end_plan_mark(kept::PlanKind::SceneAdded);
+            self.end_plan_mark(kept::PlanKind::SceneRemoved);
         }
         // The draft that was open may have saved the played note: it is read again.
         self.played_plan = None;

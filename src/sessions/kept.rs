@@ -344,9 +344,8 @@ impl Kept for LinkUpdate {
     }
 }
 
-/// One kind of the plan's kept result whose data the plan's own fields hold: a scene act's Undo
-/// (`Scenes::added`, `Scenes::removed`), the group removed from tonight (`removed_group`), the
-/// deleted run (`deleted_run`). One of each kind per campaign, as each kind's data is held once.
+/// One kind of the plan's kept result. One of each kind per campaign: a new act of a kind
+/// replaces the last one's result, with its data.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum PlanKind {
     SceneAdded,
@@ -370,16 +369,66 @@ impl Owner for PlanOwner {
     }
 }
 
-/// A plan result in the plan's store: its owner only, for the footer's order (issued at the act)
-/// and the press's ticket. Its words and its Undo come from the data its kind holds, which ends
-/// it: when that data goes (an Undo, the note's next edit, another act of the kind), the plan
-/// ends this entry before its footer is made (`Sessions::end_plan_marks`).
-pub(super) struct PlanMark(pub PlanOwner);
+/// A plan result in the plan's store: the campaign's session folder and the data of its act,
+/// which is held here only. The entry is the result: its footer order (issued at the act), the
+/// press's ticket, its words and its Undo all come from it, so a result cannot stand without
+/// its data, nor its data without a result. Whatever ends the data (an Undo, the note's next
+/// edit, another act of the kind, a campaign switch) ends the entry.
+pub(super) struct PlanMark {
+    pub root: PathBuf,
+    pub held: Held,
+}
+
+/// The data of one plan result, by its kind (`Held::kind`).
+pub(super) enum Held {
+    /// `Scene added to tonight.`: the act's Undo, and the scene's words, which a refused Undo
+    /// names.
+    SceneAdded {
+        undo: crate::sessions::NoteUndo,
+        words: String,
+    },
+    /// A scene taken out of tonight: its words and its Undo.
+    SceneRemoved {
+        words: String,
+        undo: crate::sessions::NoteUndo,
+    },
+    /// A group removed from tonight: its session, the words the removal took, and its name.
+    GroupRemoved {
+        session: Option<Uuid>,
+        act: crate::sessions::note_body::ActUndo,
+        name: String,
+    },
+    /// A saved run the DM deleted from the plan, with the removal action it replaces in the
+    /// plan (the book's removal of that run's own event when the deletion happened).
+    DeletedRun {
+        deleted: crate::encounter_run::DeletedRun,
+        replaces: Option<u64>,
+    },
+}
+
+impl Held {
+    pub fn kind(&self) -> PlanKind {
+        match self {
+            Self::SceneAdded { .. } => PlanKind::SceneAdded,
+            Self::SceneRemoved { .. } => PlanKind::SceneRemoved,
+            Self::GroupRemoved { .. } => PlanKind::GroupRemoved,
+            Self::DeletedRun { .. } => PlanKind::DeletedRun,
+        }
+    }
+
+    /// A scene act's Undo, for a kind that holds one.
+    pub fn scene_undo(&self) -> Option<&crate::sessions::NoteUndo> {
+        match self {
+            Self::SceneAdded { undo, .. } | Self::SceneRemoved { undo, .. } => Some(undo),
+            Self::GroupRemoved { .. } | Self::DeletedRun { .. } => None,
+        }
+    }
+}
 
 impl Kept for PlanMark {
     type Owner = PlanOwner;
     const ENDS: Ends = Ends {
-        // Its data was dropped (`end_plan_marks`).
+        // Its data was dropped (the note's next edit, another note).
         owner_changed: OwnerChanged::Ends,
         // A reload keeps the data it undoes; the data's own checks end it.
         disk_changed: DiskChanged::Stays,
@@ -387,7 +436,10 @@ impl Kept for PlanMark {
         press: Press::Undo,
     };
     fn owner(&self) -> PlanOwner {
-        self.0.clone()
+        PlanOwner {
+            root: self.root.clone(),
+            kind: self.held.kind(),
+        }
     }
 }
 
