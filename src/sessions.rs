@@ -650,7 +650,7 @@ fn transfer_file(
     before_delete();
     // The one conditional write: the source goes only while it holds the bytes copied
     // (`file_batch`), checked on the very file it removes.
-    use splat_campaign::file_batch::{Refusal, Written, write};
+    use splat_campaign::file_batch::{OwnFile, Refusal, Written, remove_read};
     let removed = {
         #[cfg(test)]
         if let Some(error) = failing_transfer("remove") {
@@ -658,10 +658,10 @@ fn transfer_file(
                 file_batch::Act::Delete,
             )(error)))
         } else {
-            write(source, Some(&bytes), None)
+            remove_read(source, &bytes).forget_own(OwnFile::Moved)
         }
         #[cfg(not(test))]
-        write(source, Some(&bytes), None)
+        remove_read(source, &bytes).forget_own(OwnFile::Moved)
     };
     match removed {
         Written::Done(()) => {}
@@ -2974,20 +2974,6 @@ pub fn rewards_stand(text: &str, written: &RewardsBlock) -> bool {
     };
     let line = text[..block.range.start].rfind('\n').map_or(0, |n| n + 1);
     matching.next().is_none() && text[line..block.range.end] == written.block
-}
-
-/// Where a link in a session's note or plan goes (`[[target]]`): a Timeline reference to its
-/// event, any other to the searched entry whose name is exactly the target
-/// (`ContentIndex::exact_name`). Its press opens that (`page::open_note_link`, `Lookup::open_name`)
-/// and its card shows it.
-pub fn note_link_destination(
-    index: &crate::lookup::ContentIndex,
-    target: &str,
-) -> crate::lookup::card::Destination {
-    match target.strip_prefix("Timeline#^") {
-        Some(id) => crate::lookup::card::Destination::Timeline(id.to_owned()),
-        None => index.exact_name(target),
-    }
 }
 
 #[cfg(test)]

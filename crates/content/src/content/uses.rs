@@ -29,6 +29,8 @@ impl UseTarget {
     /// else a key as written, then a name, file name or path in any case. A link to a heading
     /// of its own note (`[[#Ford]]`) names no other entry. Which of them the link opens is
     /// `links::leads`; the index keeps each, so a question about one entry reads only its own.
+    /// A link with a `#` may name a note whose name holds the `#` (`links::leads_to`): it
+    /// counts both that whole name and the note before the `#`.
     pub fn of_link(target: &str) -> Vec<Self> {
         let link = LinkText::of(target);
         // A Timeline event's link names no entry (`LinkText::event`).
@@ -38,10 +40,16 @@ impl UseTarget {
         let (Some(exact), Some(lower)) = (link.exact(), link.lower()) else {
             return Vec::new();
         };
-        match exact {
+        let mut targets = match exact {
             Reference::Id(id) => vec![Self::Id(id)],
             Reference::Key(key) => vec![Self::Key(key), Self::Name(lower)],
+        };
+        if link.heading.is_some()
+            && let Some(whole) = LinkText::whole(target).lower()
+        {
+            targets.push(Self::Name(whole));
         }
+        targets
     }
 
     /// Every target that opens `entry`: its id, its key, and its names (`links::names_of`).
@@ -206,12 +214,14 @@ mod tests {
         assert!(targets.contains(&UseTarget::Key("srd:creatures/ash_wraith".into())));
         assert!(targets.contains(&UseTarget::Name("cinder wolf".into())));
         assert!(targets.contains(&UseTarget::Name("wolf den".into())));
+        // A `#` may be part of a note's name (`links::leads_to`): the whole words count too.
+        assert!(targets.contains(&UseTarget::Name("wolf den#map".into())));
         assert!(!targets.contains(&UseTarget::Name("hidden wolf".into())));
         // A Timeline event's link names no note, not even one named Timeline.
         assert!(
             !targets.contains(&UseTarget::Name("timeline".into())),
             "an event's link is no use of a note named Timeline"
         );
-        assert_eq!(targets.len(), 7, "{targets:?}");
+        assert_eq!(targets.len(), 8, "{targets:?}");
     }
 }

@@ -3236,7 +3236,7 @@ impl Sessions {
                 }),
                 FooterAct::UndoAdd => {
                     if let Some(ticket) = press.ticket {
-                        book.undo_added(ticket);
+                        book.undo_added(&ticket);
                     }
                 }
                 FooterAct::UndoRemove => {

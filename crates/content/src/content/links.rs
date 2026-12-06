@@ -67,6 +67,15 @@ impl<'a> LinkText<'a> {
         }
     }
 
+    /// The whole target (`Inside`) as one note's name, `#` and all (`Room #3`): what the
+    /// resolve step tries first (`leads_to`).
+    pub fn whole(target: &'a str) -> Self {
+        Self {
+            name: Inside::of(target).target.trim(),
+            heading: None,
+        }
+    }
+
     /// What names one note exactly: an id, else the name as a key. None for a link to a
     /// heading of its own note (`[[#Ford]]`).
     pub fn exact(&self) -> Option<Reference> {
@@ -89,11 +98,19 @@ impl<'a> LinkText<'a> {
         self.heading?.strip_prefix('^').filter(|id| !id.is_empty())
     }
 
-    /// The name, file name or path the link compares with [`names_of`]: in lower case, without
-    /// `.md`. None for a link to a heading of its own note.
+    /// The name, file name or path the link compares with [`names_of`]: folded ([`fold`]),
+    /// without `.md`. None for a link to a heading of its own note.
     pub fn lower(&self) -> Option<String> {
-        (!self.name.is_empty()).then(|| self.name.trim_end_matches(".md").to_lowercase())
+        (!self.name.is_empty()).then(|| fold(self.name.trim_end_matches(".md")))
     }
+}
+
+/// The one case fold for names that a link or a requirement compares: Unicode lower case, so
+/// `[[Élan]]` finds the alias `élan`. Link words, an entry's names, file names, paths and
+/// aliases ([`names_of`]) and a load's requirement index (`formats::Readable`) all fold
+/// through it.
+pub fn fold(words: &str) -> String {
+    words.to_lowercase()
 }
 
 /// A relative Markdown link's destination (`[Gate](Places/Gate%20House.md#Door)`,
@@ -203,17 +220,16 @@ pub fn percent_decoded(text: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-/// Every name a link can open `entry` by, in lower case: its name, file name, path (without
+/// Every name a link can open `entry` by, folded ([`fold`]): its name, file name, path (without
 /// `.md`) and aliases.
 pub fn names_of(entry: &Entry) -> Vec<String> {
-    let path = entry.path.trim_end_matches(".md").to_lowercase();
+    let path = fold(entry.path.trim_end_matches(".md"));
     let stem = path.rsplit('/').next().unwrap_or(&path).to_owned();
-    let mut names = vec![entry.name.trim().to_lowercase(), stem, path];
+    let mut names = vec![fold(entry.name.trim()), stem, path];
     names.extend(
         super::formats::aliases(entry)
             .iter()
-            // Aliases compare without regard to ASCII case only, as Lookup always did.
-            .map(|alias| alias.trim().to_ascii_lowercase()),
+            .map(|alias| fold(alias.trim())),
     );
     names.sort_unstable();
     names.dedup();
@@ -251,6 +267,24 @@ pub enum Leads<At> {
     /// A name that more than one note has: the reader asks which.
     Many(Vec<At>),
     Missing,
+}
+
+/// Where a link's words (`target`, the part before `|` at most) lead in `index`, and the link as
+/// read: first the whole words as one note's name (a `#` can be part of a name: `[[Room #3]]`
+/// opens the note `Room #3`); only when no note has that name, the words split at the first `#`
+/// into the note and its heading ([`LinkText::of`]). The one resolve step of every reader.
+pub fn leads_to<'a, I: LinkIndex>(index: &I, target: &'a str) -> (Leads<I::At>, LinkText<'a>) {
+    let link = LinkText::of(target);
+    if link.heading.is_some() {
+        let whole = LinkText::whole(target);
+        if whole
+            .lower()
+            .is_some_and(|lower| !index.named(&lower).is_empty())
+        {
+            return (leads(index, &whole), whole);
+        }
+    }
+    (leads(index, &link), link)
 }
 
 /// Where `link` leads in `index`: an id; else a key as written; else a name, file name, path or

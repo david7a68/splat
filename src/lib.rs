@@ -1145,19 +1145,39 @@ impl Splat {
             if let Some(added) = self.timeline.event_mut(&event) {
                 added.title = title.clone();
             }
-            self.trackers.added = Some(trackers::Added {
-                entry,
-                event,
-                title,
-                at: std::time::Instant::now(),
-                not_saved: None,
-            });
+            // One Undo, owned by the event: the Timeline keeps it, and Trackers holds its ticket.
+            self.trackers.added =
+                self.timeline
+                    .record_added(&event)
+                    .map(|ticket| trackers::Added {
+                        entry,
+                        event,
+                        title,
+                        not_saved: None,
+                        ticket,
+                        refused: None,
+                        seen: None,
+                    });
+        }
+        if let Some(event) = self.trackers.wants_undo_add.take()
+            && let Some(added) = &self.trackers.added
+            && added.event == event
+        {
+            self.timeline.undo_added(&added.ticket);
+        }
+        // Read the Timeline's result again only when its events' acts changed.
+        let revision = self.timeline.acts_revision();
+        if let Some(added) = &mut self.trackers.added
+            && added.seen != Some(revision)
+        {
+            added.seen = Some(revision);
+            match self.timeline.added_by(&added.ticket) {
+                Some(refused) => added.refused = refused,
+                None => self.trackers.added = None,
+            }
         }
         if let Some(added) = &mut self.trackers.added {
             added.not_saved = self.timeline.event_not_saved(&added.event);
-        }
-        if let Some(event) = self.trackers.wants_undo_add.take() {
-            self.timeline.undo_add(&event);
         }
     }
 
