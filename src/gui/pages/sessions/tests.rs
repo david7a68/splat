@@ -7252,6 +7252,7 @@ fn find_in_the_note() {
         !painted(&mut shell, "Lantern line 1 of the night watch."),
         "the section is folded"
     );
+    capture(&mut shell, "session-fold__01-folded__960x1080");
     assert!(shell.bounds("Find").is_none(), "the bar is closed");
     shell.press("ctrl-f");
     assert!(
