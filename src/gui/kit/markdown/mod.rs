@@ -2490,26 +2490,24 @@ impl Draw {
         focus
     }
 
-    /// Whether a control's ring was shown in the last frame it was drawn in, keeping whether it
-    /// is now. Kept under the control's element while it is drawn: a control that was not
-    /// drawn shows its ring anew, and comes into view as it takes the keyboard.
-    /// The column a control scrolls into view (`reveal::reveal`): a control that takes the
-    /// keyboard by Tab comes into its column's view, in the frame it takes it, and only then, so
-    /// a wheel scroll while it keeps the keyboard is the DM's. Every control of the reader asks
-    /// this one function.
+    /// Whether a link or a figure comes into its column's view in this frame: it took the
+    /// keyboard by Tab, in this frame and only then, so a wheel scroll while it keeps the
+    /// keyboard is the DM's. A link is cut into lines, so it asks on its first line, not by
+    /// `kit::focus::tab_stop`; every other control of the reader is a `tab_stop`.
     fn reveal_on_tab(
         &self,
         id: ControlId,
         focus: &gpui::FocusHandle,
         window: &mut Window,
         cx: &mut App,
-    ) -> Option<gpui::ScrollHandle> {
+    ) -> bool {
         let ring = focus.is_focused(window) && window.last_input_was_keyboard();
-        (ring && !self.shown(id, ring, window, cx))
-            .then(|| self.column.clone())
-            .flatten()
+        ring && !self.shown(id, ring, window, cx) && self.column.is_some()
     }
 
+    /// Whether a control's ring was shown in the last frame it was drawn in, keeping whether it
+    /// is now. Kept under the control's element while it is drawn: a control that was not
+    /// drawn shows its ring anew, and comes into view as it takes the keyboard.
     fn shown(&self, id: ControlId, ring: bool, window: &mut Window, cx: &mut App) -> bool {
         let shown = window.use_keyed_state(self.part(Part::Shown(id)), cx, |_, _| false);
         let was = *shown.read(cx);
@@ -2862,9 +2860,6 @@ impl Draw {
         self.report_stop_row(at);
         let name = fold_name(&paragraph.words.text);
         let caret = if fold.open { icons::DOWN } else { icons::NEXT };
-        let reveal = self.reveal_on_tab(id, &focus, window, cx).map(|_| {
-            super::reveal::reveal(super::reveal::Align::Least).into_any_element()
-        });
         let control = div()
             .id(self.part(Part::Fold(id)))
             .relative()
@@ -2878,18 +2873,22 @@ impl Draw {
             .cursor_pointer()
             .text_color(c.muted)
             .hover(|style| style.text_color(c.text))
-            .track_focus(&focus)
-            .focusable()
             .role(gpui::Role::Button)
             .aria_label(SharedString::from(name.clone()))
-            .focus_visible(|style| style.border(FOCUS_WIDTH).border_color(c.focus))
             .child(
                 div()
                     .icon_font(Type::Small)
                     .child(SharedString::new_static(caret)),
             )
-            .children(reveal)
             .map(|control| source::control(control, self.presses.as_ref()));
+        // A Tab stop as every control is (`kit::focus`): the ring, and into view on Tab.
+        let control = crate::gui::kit::focus::tab_stop(
+            control,
+            &focus,
+            crate::gui::kit::focus::Ring::Border,
+            window,
+            cx,
+        );
         let control = super::expanded(control, &name, fold.open);
         let (kept, open, key) = (self.kept.clone(), fold.open, fold.key);
         let control = acts_at_release(control, &self.kept, fold.control, move |window, cx| {
@@ -3268,7 +3267,7 @@ impl Draw {
                         element = element.tooltip(super::tooltip::tip(tip.clone()));
                     }
                     if line == 0 {
-                        if reveal.is_some() {
+                        if reveal {
                             element =
                                 element.child(super::reveal::reveal(super::reveal::Align::Least));
                         }
@@ -3332,9 +3331,9 @@ impl Draw {
                 let id = self.id_of(control);
                 let focus = self.focus_of(id, window, cx);
                 let ring = focus.is_focused(window) && window.last_input_was_keyboard();
-                let reveal = self.reveal_on_tab(id, &focus, window, cx).map(|_| {
-                    super::reveal::reveal(super::reveal::Align::Least).into_any_element()
-                });
+                let reveal = self
+                    .reveal_on_tab(id, &focus, window, cx)
+                    .then(|| super::reveal::reveal(super::reveal::Align::Least).into_any_element());
                 let open = {
                     let kept = self.kept.clone();
                     let viewing = (path.clone(), name.clone(), focus.clone());
