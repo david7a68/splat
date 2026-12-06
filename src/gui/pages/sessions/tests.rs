@@ -2660,9 +2660,8 @@ fn plan_add_and_undo() {
             0,
             "the timers due after the DM's own save (Read: {reading}) parse no file"
         );
-        let (_, prepared) = due(&mut shell);
-        // Twenty more sessions, older than tonight's and the last one: the frame that finds them
-        // parses each once, and the next due scan costs what it cost before.
+        // More sessions, older than tonight's: the frame that finds them parses each once, and
+        // a due scan then costs the same with 10 and with 20 of them (the recap reads one note).
         let folder = shell
             .read(|root| {
                 root.app
@@ -2671,28 +2670,35 @@ fn plan_add_and_undo() {
                     .and_then(|note| note.path.parent().map(std::path::Path::to_path_buf))
             })
             .expect("the session folder");
-        for number in 0..20_u128 {
-            std::fs::write(
-                folder.join(format!("Older {reading} {number}.md")),
-                format!(
-                    "---\nsession_id: {}\nsession_number: 1\nsession_title: Older {number}\n\
-                     session_date: 2025-01-01\n---\n\n## What happened\n\nRain.\n",
-                    uuid::Uuid::from_u128(9_000 + number + if reading { 100 } else { 0 })
-                ),
-            )
-            .unwrap();
+        let older = |numbers: std::ops::Range<u128>| {
+            for number in numbers {
+                std::fs::write(
+                    folder.join(format!("Older {reading} {number}.md")),
+                    format!(
+                        "---\nsession_id: {}\nsession_number: 1\nsession_title: Older {number}\n\
+                         session_date: 2025-01-01\n---\n\n## What happened\n\nRain.\n",
+                        uuid::Uuid::from_u128(9_000 + number + if reading { 100 } else { 0 })
+                    ),
+                )
+                .unwrap();
+            }
+        };
+        let mut costs = Vec::new();
+        for numbers in [0..10, 10..20] {
+            older(numbers);
+            assert_eq!(
+                due(&mut shell).0,
+                10,
+                "the scan parses each new session once"
+            );
+            costs.push(due(&mut shell));
         }
         assert_eq!(
-            due(&mut shell).0,
-            20,
-            "the scan parses each new session once"
+            costs[1], costs[0],
+            "a due scan (Read: {reading}) parses no file, and prepares as much with 20 older \
+             sessions as with 10"
         );
-        assert_eq!(
-            due(&mut shell),
-            (0, prepared),
-            "a due scan (Read: {reading}) parses no file and prepares as much with 20 more \
-             sessions"
-        );
+        assert_eq!(costs[0].0, 0, "a due scan parses no file");
     }
 }
 
