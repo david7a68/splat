@@ -4334,6 +4334,15 @@ mod tests {
         fs::write(&path, "# Wolf\n\nA changed creature.\n").unwrap();
         let edited = walk_stamps(&modules, None);
         assert_ne!(before, edited);
+        // A file that moved between a load's first and last stamp keeps no stamp: the next
+        // check follows it although it holds the same bytes as at the load's end. One that did
+        // not move is not followed.
+        let seen = FilesSeen::around(before.clone(), &edited);
+        assert_eq!(seen.changed(&edited), vec![path.clone()]);
+        assert_eq!(
+            FilesSeen::around(edited.clone(), &edited).changed(&edited),
+            Vec::<std::path::PathBuf>::new()
+        );
         fs::remove_file(path).unwrap();
         assert_ne!(edited, walk_stamps(&modules, None));
     }
