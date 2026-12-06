@@ -639,6 +639,18 @@ fn arrivals_made_up(shell: &mut Shell) {
     assert!(with_run(shell, |run| run.panel == Panel::Groups));
 }
 
+/// Arrivals' Find a group: the group named `name` is chosen, and shows as a row.
+fn choose_group(shell: &mut Shell, name: &str) {
+    shell.click("Find a group");
+    shell.type_text(name);
+    shell.press("enter");
+    assert!(
+        has_target(shell, &format!("Initiative total for {name}")),
+        "{name} is chosen: {:?}",
+        kit::probe::names()
+    );
+}
+
 /// The target `name` in the run panel ends clear of the scroll bar's lane at the window's
 /// right (the page's `M` gutter, then the track).
 fn clear_of_bar(shell: &mut Shell, name: &str) {
@@ -659,6 +671,9 @@ fn clear_of_bar(shell: &mut Shell, name: &str) {
 fn run_add_creature() {
     let mut shell = Shell::new("run-add-creature", Seed::Groups);
     arrivals_made_up(&mut shell);
+    for name in ["Goblin Wave", "Rival Team"] {
+        choose_group(&mut shell, name);
+    }
     shell.capture("run-add-creature__01-arrivals-empty__1200x800");
 
     shell.click(FIELD);
@@ -794,12 +809,14 @@ fn run_add_creature() {
         }
     });
     arrivals_made_up(&mut shell);
+    choose_group(&mut shell, RIDERS);
     let add = format!("Add {RIDERS} to the initiative list");
     assert!(has_target(&mut shell, &add), "Arrivals lists {RIDERS}");
     shell.capture("run-add-creature__11-arrivals-add-waits-for-a-total__1200x800");
 
     let mut shell = small("run-add-creature", Seed::Groups);
     arrivals_made_up(&mut shell);
+    choose_group(&mut shell, "Goblin Wave");
     shell.click(FIELD);
     shell.type_text("Ghost of the Mill");
     for name in [

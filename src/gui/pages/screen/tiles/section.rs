@@ -1012,8 +1012,9 @@ pub(super) fn view(
                     root,
                     &room.key,
                     cx,
-                    move |root: &mut SplatRoot, note: &str, _, cx| {
-                        root.app.lookup.open_note_link(note, Some(id), &root.ctx);
+                    move |root: &mut SplatRoot, to: &crate::lookup::card::Destination, _, cx| {
+                        root.app.lookup.open_destination(to);
+                        root.ctx.request_repaint();
                         cx.notify();
                     },
                 ));

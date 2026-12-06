@@ -47,6 +47,25 @@ impl State {
             .or_default()
             .clone()
     }
+
+    /// Arrivals' list of `count` items, laid out again when the offer's rows changed (`serial`).
+    pub(super) fn arrivals_list(&self, serial: u64, count: usize) -> gpui::ListState {
+        let mut kept = self.arrivals.borrow_mut();
+        match kept.as_mut() {
+            Some((at, state)) if *at == serial && state.item_count() == count => state.clone(),
+            Some((at, state)) => {
+                let old = state.item_count();
+                state.splice(0..old, count);
+                *at = serial;
+                state.clone()
+            }
+            None => {
+                let state = gpui::ListState::new(count, gpui::ListAlignment::Top, px(400.0));
+                *kept = Some((serial, state.clone()));
+                state
+            }
+        }
+    }
 }
 
 /// This area's GPUI-only state, kept in `root.pages.run`.
@@ -77,6 +96,8 @@ pub struct State {
     begin_focus: Option<gpui::FocusHandle>,
     /// The Conditions tab's first toggle: `C` puts the keyboard there.
     conditions_focus: Option<gpui::FocusHandle>,
+    /// Arrivals' list, with the offer's `serial` it was laid out for.
+    arrivals: std::cell::RefCell<Option<(u64, gpui::ListState)>>,
     /// The Groups panel's creature matches, a key list (`panel::creature_list`), and their
     /// index by the search they were found for.
     creature_keys: kit::KeyList,
@@ -270,18 +291,6 @@ pub(super) fn side_width(side: Side, room: Pixels, window: Pixels, cx: &App) -> 
 /// footer's lines (`arrival_lines`), which the run works out and keeps as it reads them.
 fn arrivals_prepare(
     root: &mut SplatRoot,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> panel::Arrivals {
-    let creatures = panel::creature_list(root, window, cx);
-    panel::Arrivals {
-        lines: arrival_lines(root),
-        creatures,
-    }
-}
-
-fn arrival_lines(
-    root: &mut SplatRoot,
 ) -> Vec<crate::design::outcome::plain::PlainLine<view::ArrivalPress>> {
     let Some(run) = root
         .app
@@ -292,6 +301,7 @@ fn arrival_lines(
         return Vec::new();
     };
     run.keep_offered_lines();
+    run.keep_arrival_offer();
     let _ = run.arrival_words();
     let frame = design::outcome::PaneFrame::new();
     let mut messages = design::outcome::Messages::new();
