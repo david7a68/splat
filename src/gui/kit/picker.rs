@@ -759,13 +759,8 @@ impl<V: 'static, S: PickerSource<V>> Part<V, S> {
                 state.close();
             }),
             Answer::Refused(why) => {
-                self.state.update(cx, |state, _| {
-                    state.refused = Some(why);
-                    // A popup opens again, and its search takes the keyboard as it draws.
-                    if self.popup {
-                        state.was_open = false;
-                    }
-                });
+                self.state.update(cx, |state, _| state.refused = Some(why));
+                // A popup opens again as it was; its search keeps the keyboard.
                 if self.popup {
                     super::menu::open_popup(self.id.clone(), window, cx);
                 }
