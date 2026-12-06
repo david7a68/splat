@@ -622,7 +622,7 @@ pub(super) struct HoleRow {
 pub(super) struct Jump {
     pub row: usize,
     pub below: Pixels,
-    pub key: splat_content_ui::note_draft::headings::HeadingKey,
+    pub key: splat_content_ui::note_draft::headings::LinkHeading,
     /// The note the document is (`Markdown::document`): a jump is landed only by its note.
     pub document: Option<uuid::Uuid>,
     pub landing: super::Landing,

@@ -1758,14 +1758,14 @@ impl ContentIndex {
     /// The wiki link that a note can use for a search result. A bare name is best, as
     /// Obsidian also reads it, when it names the file and nothing else. Otherwise the link
     /// names the item exactly and shows its name: the DM's own by path, a book's by key.
-    /// A heading is named by its link words (`headings::link_words`: `Room #3` is `Room 3`),
+    /// A heading is named by its link words (`headings::link_heading_words`: `Room #3` is `Room 3`),
     /// which the Reader reads back to it; one with no such words links to its note. Of two
     /// headings with the same words, a link finds the first, in Obsidian too.
     pub fn link_to(&self, position: usize) -> String {
         let (at, heading) = self.target_of(position);
         let linked = heading
             .as_deref()
-            .map(crate::note_draft::headings::link_words)
+            .map(crate::note_draft::headings::link_heading_words)
             .filter(|words| !words.is_empty());
         let heading = heading.filter(|_| linked.is_some());
         let item = &self.items[at];
@@ -5682,9 +5682,9 @@ mod tests {
         );
         assert_eq!(link("fire | ice"), "[[Verori#Fire Ice]]");
         // Round trip, by the Reader's rule: every heading's link leads to its note, and its
-        // heading's key is the heading's own (`HeadingKey`, what the Reader's jump compares).
+        // heading's key is the heading's own (`LinkHeading`, what the Reader's jump compares).
         // A heading of link breaks only (`#`) links to its note.
-        use crate::note_draft::headings::HeadingKey;
+        use crate::note_draft::headings::LinkHeading;
         let verori = index.position(world::note_id("Powers/Verori.md")).unwrap();
         let mut checked = 0;
         for heading in [
@@ -5714,8 +5714,8 @@ mod tests {
                 Go::Item(found, Some(words)) => {
                     assert_eq!(found, verori, "{link}");
                     assert_eq!(
-                        HeadingKey::of(&words),
-                        HeadingKey::of(heading),
+                        LinkHeading::of(&words),
+                        LinkHeading::of(heading),
                         "{link} reads back to the heading {heading:?}"
                     );
                 }
@@ -5734,7 +5734,7 @@ mod tests {
                 let target = link.trim_start_matches("[[").trim_end_matches("]]");
                 let target = target.split('|').next().unwrap_or(target);
                 let (want, heading) = index.target_of(position);
-                let key = |heading: Option<String>| heading.map(|words| HeadingKey::of(&words));
+                let key = |heading: Option<String>| heading.map(|words| LinkHeading::of(&words));
                 match index.resolve_link(target, None) {
                     Go::Item(at, found) => {
                         assert_eq!((at, key(found)), (want, key(heading)), "{link}");

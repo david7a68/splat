@@ -46,18 +46,38 @@ pub struct Heading {
     pub key: HeadingKey,
 }
 
-/// The name a section is found by: its words as a link names them (`link_words`), in lower case,
-/// as Obsidian resolves a heading link. Made only from words that are already words
-/// (`HeadingKey::of`): a heading's shown words (`Heading::words`), a fixed section name, a name
-/// the DM typed or chose, or a link's heading. Nothing reads a name as Markdown, so `*Traps*` is
-/// never `Traps`.
+/// The name a section is found by: words with each run of blanks (a no-break space too) one
+/// space, in lower case. Made only from words that are already words (`HeadingKey::of`): a
+/// heading's shown words (`Heading::words`), a fixed section name, or a name the DM typed or
+/// chose. Nothing reads a name as Markdown, so `*Traps*` is never `Traps`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct HeadingKey(String);
 
 impl HeadingKey {
     /// The key of `words`.
     pub fn of(words: &str) -> Self {
-        Self(link_words(words).to_lowercase())
+        Self(
+            words
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_lowercase(),
+        )
+    }
+}
+
+/// The name a LINK finds a heading by (the Reader's jump, `kit::markdown::jump`): its words as a
+/// link names them (`link_heading_words`), in lower case, as Obsidian resolves a heading link. The jump
+/// keys every heading it draws and every link's heading by it, and the link writer writes
+/// `link_heading_words`, so a written link finds the heading it was written for. A section found by its
+/// name is a `HeadingKey`: `What happened ##` is not the section `What happened`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct LinkHeading(String);
+
+impl LinkHeading {
+    /// The key of `words`, a heading's shown words or a link's heading.
+    pub fn of(words: &str) -> Self {
+        Self(link_heading_words(words).to_lowercase())
     }
 }
 
@@ -67,10 +87,10 @@ const LINK_BREAKS: [char; 5] = ['#', '|', '[', ']', '^'];
 
 /// A heading's words as a link names them: each character a link cannot hold (`LINK_BREAKS`) is
 /// a blank, and each run of blanks (a no-break space too) is one space (`Room #3` is `Room 3`).
-/// The one rule for both directions: the link writer writes these words, and `HeadingKey::of`
+/// The one rule for both directions: the link writer writes these words, and `LinkHeading::of`
 /// reads every heading and every link's heading through them, so a written link finds the
 /// heading it was written for.
-pub fn link_words(words: &str) -> String {
+pub fn link_heading_words(words: &str) -> String {
     words
         .split(|c: char| c.is_whitespace() || LINK_BREAKS.contains(&c))
         .filter(|word| !word.is_empty())

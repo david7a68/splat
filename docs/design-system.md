@@ -3699,8 +3699,8 @@ when the campaign or the events are read again.
   Timeline's own form, `[[Timeline#^<id>|<name>]]`, and reads back through the same rule
   (`Destination::Timeline`).
 - A heading's part of a link is its words with the marks a link cannot hold (`#`, `|`, `[`, `]`, `^`)
-  taken out (`link_words`); the Reader finds a heading by the same rule (`HeadingKey`), so every heading
-  that has a word is linked as a heading.
+  taken out (`link_heading_words`); the Reader's jump finds a heading by the same rule (`LinkHeading`), so
+  every heading that has a word is linked as a heading.
 - `Create “words”` plans a World note of the words first (the World's create path; it never writes over a
   file), writes the link, then makes the file. When the file cannot be made, the picker says why and the
   link is taken back. A made note leaves a line under the editor, `Added “X” to the World and linked it.`,
@@ -4180,7 +4180,8 @@ caret change, it is read again from them:
   `HeadingKey`s, made only by `HeadingKey::of`). Marks and blanks around the text do not count, inline marks are no
   words, a run of blanks (a no-break space too) is one space, and case does not count, as Obsidian resolves a
   heading link: `## What happened `, `### what happened`, `## **What happened**` and `## WHAT HAPPENED` match
-  and `## What happened later` does not. A Reader jump to a heading names it by the same rule. With no such heading, the part is the whole note. A heading is one as the Reader parses it: a block of
+  and `## What happened later` does not. A Reader jump to a heading names it by this rule, with the marks a link
+  cannot hold also taken out (`LinkHeading`). With no such heading, the part is the whole note. A heading is one as the Reader parses it: a block of
   the note itself, so a `#` line in a code block, a quote, a list item or an HTML block is not one, and a
   setext heading (`What happened` over `---`) is. Its section ends at the next such heading of its level or
   higher. One function (`sessions::section`, on `sessions::headings`) gives a section's heading and its words

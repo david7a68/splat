@@ -1379,8 +1379,8 @@ fn a_typed_jump_scrolls_to_its_heading() {
     );
     let prepares = crate::gui::kit::markdown::PREPARES.with(std::cell::Cell::get);
     shell.update(|_, _, cx| {
-        // A request names the heading by the one rule that names a section
-        // (`headings::HeadingKey`): a no-break space is a space, and case does not count.
+        // A request names the heading by the one rule that names a link's heading
+        // (`headings::LinkHeading`): a no-break space is a space, and case does not count.
         pane_ask("Later\u{a0}that NIGHT", &scroll);
         cx.notify();
     });
