@@ -13,6 +13,7 @@ use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::sessions::page::gpui_facade::{
     EventRow, FightRow, GroupRow, ManyRow, PlanAct, PlanRow, PlanView, SceneRow, SecondLine,
 };
+use crate::sessions::page::{PlanMove, RowId, RowOrder};
 use crate::timeline::Kind;
 use gpui::{
     AnyElement, Context, Div, ElementId, IntoElement, ParentElement, Pixels, ScrollHandle,
@@ -27,6 +28,9 @@ use theme::{Density, L, M, S, Type, XS, colors};
 pub(crate) struct State {
     pub(super) scroll: ScrollHandle,
     probes: Rc<RefCell<Probes>>,
+    /// Each moving row's menu button keyboard, by the row (`RowId`): a moved row keeps it at
+    /// its new place.
+    pub(super) row_focus: std::collections::HashMap<RowId, gpui::FocusHandle>,
 }
 
 /// What this frame measures (`now`) and what the last frame did (`then`).
@@ -234,11 +238,33 @@ pub(super) fn render(
             cx.notify();
         }
     }
-    let Some(view) = with_plan(root, |sessions, _, book, plan| {
+    let Some(mut view) = with_plan(root, |sessions, _, book, plan| {
         sessions.gv_plan(book, plan, index.as_deref())
     }) else {
         return div().into_any_element();
     };
+    // Each moving row's menu button keyboard, by the row: kept from frame to frame, so a row
+    // that moved keeps it at its new place; the row a move or its Undo moved takes it now.
+    let orders = std::mem::take(&mut view.orders);
+    let state = &mut root.pages.sessions.plan;
+    let mut kept = std::mem::take(&mut state.row_focus);
+    let focus: Vec<Option<gpui::FocusHandle>> = orders
+        .iter()
+        .map(|order| {
+            let row = order.as_ref()?.row.clone();
+            let handle = kept
+                .remove(&row)
+                .or_else(|| state.row_focus.get(&row).cloned())
+                .unwrap_or_else(|| cx.focus_handle());
+            state.row_focus.insert(row, handle.clone());
+            Some(handle)
+        })
+        .collect();
+    if let Some(row) = root.app.sessions.gv_take_plan_row_focus()
+        && let Some(handle) = root.pages.sessions.plan.row_focus.get(&row)
+    {
+        window.focus(handle, cx);
+    }
     {
         let mut probes = probes.borrow_mut();
         probes.now.rows = vec![None; view.rows.len()];
@@ -274,6 +300,7 @@ pub(super) fn render(
     ];
     let body = body(
         view,
+        (orders, focus),
         menus,
         Opened { travel, fight },
         Measures {
@@ -356,6 +383,7 @@ struct Measures<'a> {
 
 fn body(
     view: PlanView,
+    (orders, focus): (Vec<Option<RowOrder>>, Vec<Option<gpui::FocusHandle>>),
     menus: [AnyElement; 2],
     mut opened: Opened,
     measures: Measures<'_>,
@@ -387,6 +415,12 @@ fn body(
             ),
             _ => (RowKind::Other, false),
         };
+        let order = orders.get(at).and_then(Option::as_ref);
+        let moves = RowMoves {
+            up: order.and_then(RowOrder::up),
+            down: order.and_then(RowOrder::down),
+            focus: focus.get(at).cloned().flatten(),
+        };
         let element = match row {
             PlanRow::Event(row) => {
                 let block = opened
@@ -394,10 +428,19 @@ fn body(
                     .take_if(|(journey, _)| *journey == row.id)
                     .or_else(|| opened.fight.take_if(|(event, _)| *event == row.id))
                     .map(|(_, block)| block);
-                event_row(at, row, block, (probes, at), &primary_free, window, cx)
+                event_row(
+                    (at, row),
+                    moves,
+                    block,
+                    (probes, at),
+                    &primary_free,
+                    window,
+                    cx,
+                )
             }
             PlanRow::Fight(row) => fight_row(
                 row,
+                moves,
                 &primary_free,
                 &view.fight_blocked,
                 (probes, at, measures.width),
@@ -407,10 +450,13 @@ fn body(
             PlanRow::Group(row) => group_row(row, &view.group_blocked, cx),
             PlanRow::Many(row) => {
                 let blocked = row.remove_blocked(&view.group_blocked);
-                many_row(row, blocked, cx)
+                many_row(row, moves, blocked, cx)
             }
-            PlanRow::Scene(row) => scene_row(row, &view.fight_blocked, measures.width, window, cx),
+            PlanRow::Scene(row) => {
+                scene_row(row, moves, &view.fight_blocked, measures.width, window, cx)
+            }
         };
+        let element = ordered(element, at, order, cx);
         let element = probed(element, probes, move |probe, bounds| {
             if let Some(row) = probe.rows.get_mut(at) {
                 *row = Some((kind, bounds.size.height));
@@ -883,18 +929,156 @@ fn in_notes() -> AnyElement {
 /// A row's menu. Its element ids are by `key`, the row's own identity (an event's id, a plan
 /// line's kind and place), never by its name: two rows of one name (a fight played tonight and
 /// planned again) each keep their own menu.
-fn row_menu(key: &str, name: &str, items: Vec<kit::MenuItem>) -> AnyElement {
-    let mut menu = kit::MenuButton::new(
-        id(format!("plan-menu-{key}")),
-        kit::Button::quiet(id(format!("plan-menu-button-{key}")), "")
-            .icon(icons::EXPAND)
-            .name(format!("More actions for {name}"))
-            .density(Density::Read),
-    );
+fn row_menu(
+    key: &str,
+    name: &str,
+    mut items: Vec<kit::MenuItem>,
+    moves: &RowMoves,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    let mut button = kit::Button::quiet(id(format!("plan-menu-button-{key}")), "")
+        .icon(icons::EXPAND)
+        .name(format!("More actions for {name}"))
+        .density(Density::Read);
+    if let Some(focus) = &moves.focus {
+        button = button.track(focus);
+    }
+    // `Move up` and `Move down` before the row's removal, which stays last.
+    let at = items.len().saturating_sub(1);
+    let move_items = [
+        (moves.up.clone(), "Move up", icons::UP),
+        (moves.down.clone(), "Move down", icons::DOWN),
+    ]
+    .into_iter()
+    .filter_map(|(plan_move, words, icon)| {
+        let plan_move = plan_move?;
+        Some(
+            kit::MenuItem::new(words)
+                .icon(icon)
+                .key(order_key_words(if plan_move.up() {
+                    OrderKey::Up
+                } else {
+                    OrderKey::Down
+                }))
+                .on_click(on(cx, PlanAct::Move(plan_move))),
+        )
+    })
+    .collect::<Vec<_>>();
+    items.splice(at..at, move_items);
+    let mut menu = kit::MenuButton::new(id(format!("plan-menu-{key}")), button);
     for item in items {
         menu = menu.item(item);
     }
     menu.into_any_element()
+}
+
+/// What a key of a plan row does: it moves the row (`Sessions::move_plan_row`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OrderKey {
+    Up,
+    Down,
+}
+
+/// The keys of a plan row while it holds the keyboard (its menu button, its links, its box):
+/// the Keys panel lists them, the row acts on them (`ordered`), and its menu shows them.
+pub(crate) const ORDER_KEYS: &[kit::KeyRow<OrderKey>] = &[
+    kit::KeyRow {
+        action: OrderKey::Up,
+        chords: &[kit::Chord::Alt("up")],
+        words: "Move the row up in the plan",
+    },
+    kit::KeyRow {
+        action: OrderKey::Down,
+        chords: &[kit::Chord::Alt("down")],
+        words: "Move the row down in the plan",
+    },
+];
+
+/// A row key's words, as its menu item shows them.
+fn order_key_words(key: OrderKey) -> String {
+    ORDER_KEYS
+        .iter()
+        .find(|row| row.action == key)
+        .map(kit::KeyRow::keys)
+        .unwrap_or_default()
+}
+
+/// What a drag of a plan row carries: its order (its identity and its place in its part).
+#[derive(Clone)]
+struct RowDrag {
+    order: RowOrder,
+}
+
+/// A row in the plan's order (`RowOrder`): `Alt+Up` and `Alt+Down` while it holds the keyboard,
+/// a drag of it (`kit::drag`), and a drop of another row of its part on it, which puts that
+/// row in its place. One function does each (`PlanAct::Move`). A row with no order is as it was.
+fn ordered(
+    element: AnyElement,
+    at: usize,
+    order: Option<&RowOrder>,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    let Some(order) = order else {
+        return element;
+    };
+    let keys = order.clone();
+    let row = div()
+        .id(id(format!("plan-order-{at}")))
+        .w_full()
+        .on_key_down(cx.listener(move |root, event: &gpui::KeyDownEvent, _, cx| {
+            let keystroke = &event.keystroke;
+            let ctrl = keystroke.modifiers.secondary(cx);
+            let plan_move =
+                match kit::key_table::find(ORDER_KEYS, &keystroke.key, keystroke.modifiers, ctrl) {
+                    Some(OrderKey::Up) => keys.up(),
+                    Some(OrderKey::Down) => keys.down(),
+                    None => return,
+                };
+            cx.stop_propagation();
+            if let Some(plan_move) = plan_move {
+                act(root, PlanAct::Move(plan_move));
+                cx.notify();
+            }
+        }))
+        .child(element);
+    let ghost = kit::drag::Ghost::new(icons::DRAG, order.name.clone());
+    let row = kit::drag::source(
+        row,
+        Some((
+            RowDrag {
+                order: order.clone(),
+            },
+            ghost,
+        )),
+    );
+    let (accepts, mark, drop) = (order.clone(), order.clone(), order.clone());
+    kit::drag::target(
+        row,
+        move |drag: &RowDrag| drag.order.lands_on(&accepts),
+        move |drag| {
+            if drag.order.lands_after(&mark) {
+                kit::drag::Mark::After
+            } else {
+                kit::drag::Mark::Before
+            }
+        },
+        cx.listener(move |root: &mut SplatRoot, drag: &RowDrag, _, cx| {
+            if let Some(plan_move) = drag.order.onto(&drop) {
+                act(root, PlanAct::Move(plan_move));
+                cx.notify();
+            }
+        }),
+    )
+    .into_any_element()
+}
+
+/// A row's place in the plan's order, as its menu offers it (`RowOrder`): `Move up` and
+/// `Move down`, and its menu button's keyboard, which the row keeps when it moves.
+#[derive(Default)]
+struct RowMoves {
+    up: Option<PlanMove>,
+    down: Option<PlanMove>,
+    focus: Option<gpui::FocusHandle>,
 }
 
 fn primary_or_secondary(
@@ -910,8 +1094,8 @@ fn primary_or_secondary(
 }
 
 fn event_row(
-    at: usize,
-    row: EventRow,
+    (at, row): (usize, EventRow),
+    moves: RowMoves,
     checks: Option<AnyElement>,
     probe: (&Rc<RefCell<Probes>>, usize),
     primary_free: &std::cell::Cell<bool>,
@@ -1022,7 +1206,13 @@ fn event_row(
                 .on_click(on(cx, PlanAct::Resume(saved.path.clone())))
                 .into_any_element(),
         );
-        actions.push(row_menu(&format!("event-{event}"), &label, items));
+        actions.push(row_menu(
+            &format!("event-{event}"),
+            &label,
+            items,
+            &moves,
+            cx,
+        ));
     } else {
         if let Some(run) = ended {
             actions.push(if listed {
@@ -1058,7 +1248,13 @@ fn event_row(
                 .blocked(running.then_some("This run is open. Close it first."))
                 .on_click(on(cx, PlanAct::RemoveEvent(event.clone()))),
         );
-        actions.push(row_menu(&format!("event-{event}"), &label, items));
+        actions.push(row_menu(
+            &format!("event-{event}"),
+            &label,
+            items,
+            &moves,
+            cx,
+        ));
     }
     let details = details.map(|details| {
         (
@@ -1358,6 +1554,7 @@ fn fight_block(
 
 fn fight_row(
     row: FightRow,
+    moves: RowMoves,
     primary_free: &std::cell::Cell<bool>,
     blocked: &Option<String>,
     (probes, at, width): (&Rc<RefCell<Probes>>, usize, Option<Pixels>),
@@ -1469,7 +1666,13 @@ fn fight_row(
                 .into_any_element(),
         );
     }
-    actions.push(row_menu(&format!("fight-{position}"), &name, items));
+    actions.push(row_menu(
+        &format!("fight-{position}"),
+        &name,
+        items,
+        &moves,
+        cx,
+    ));
     let details = open.then(|| {
         (
             // A link under the open row: it opens the encounter in Lookup.
@@ -1559,7 +1762,13 @@ fn group_row(row: GroupRow, blocked: &Option<String>, cx: &mut Context<SplatRoot
         Some(second.into_any_element()),
         vec![
             action.into_any_element(),
-            row_menu(&format!("group-{position}"), &name, items),
+            row_menu(
+                &format!("group-{position}"),
+                &name,
+                items,
+                &RowMoves::default(),
+                cx,
+            ),
         ],
         None,
     )
@@ -1568,7 +1777,12 @@ fn group_row(row: GroupRow, blocked: &Option<String>, cx: &mut Context<SplatRoot
 /// A line whose link names several files: its name with no link (no file is the one), and
 /// the files under a warning (`ManyRow::words`). It acts on neither; the line can still go.
 /// Its removal is held back only by `blocked` (`ManyRow::remove_blocked`).
-fn many_row(row: ManyRow, blocked: Option<String>, cx: &mut Context<SplatRoot>) -> AnyElement {
+fn many_row(
+    row: ManyRow,
+    moves: RowMoves,
+    blocked: Option<String>,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let c = colors();
     let lead = kit::icon(icons::WARN, Type::Body, c.result.warning).into_any_element();
     let title = kit::text(Type::Body, c.text, row.name.clone()).into_any_element();
@@ -1598,6 +1812,8 @@ fn many_row(row: ManyRow, blocked: Option<String>, cx: &mut Context<SplatRoot>) 
             &format!("many-{}-{}", row.group, row.position),
             &row.name,
             items,
+            &moves,
+            cx,
         )],
         None,
     )
@@ -1605,6 +1821,7 @@ fn many_row(row: ManyRow, blocked: Option<String>, cx: &mut Context<SplatRoot>) 
 
 fn scene_row(
     row: SceneRow,
+    moves: RowMoves,
     blocked: &Option<String>,
     width: Option<Pixels>,
     window: &Window,
@@ -1675,6 +1892,8 @@ fn scene_row(
         &format!("scene-{}-{}", slot.0, slot.1),
         &plain,
         items,
+        &moves,
+        cx,
     ));
     row_frame(Some(lead), title, second, actions, None)
 }

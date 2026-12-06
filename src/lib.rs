@@ -1129,6 +1129,12 @@ impl Splat {
         self.lookup.toggle();
     }
 
+    /// Open the entry `id` in Lookup, beside the page (a row's Ctrl+click or middle click).
+    pub(crate) fn open_in_lookup(&mut self, id: uuid::Uuid) {
+        self.notes_give_way();
+        self.lookup.open_id(id);
+    }
+
     fn notes_give_way(&mut self) {
         self.notes_gave_way |= self.sessions.notes_open;
         self.sessions.notes_open = false;

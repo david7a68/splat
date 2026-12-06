@@ -2532,6 +2532,64 @@ pub fn check_destination(root: &Path, id: Uuid, private: bool) -> Result<(), Str
     Ok(())
 }
 
+/// A fresh copy of the note `source_text` (whose entry is `entry`) named `name`, and its new id:
+/// the ONE list of what a copy does not keep. It gets a new id and no key (a key names one
+/// entry), its own name, its source as its origin, its first heading renamed, its references to
+/// its own id or key pointed at itself, and `\n` line endings; an encounter's `Keep in Ready when
+/// played` is not copied. Copy to campaign and an encounter's Duplicate both make a copy through
+/// it.
+pub fn fresh_copy(source_text: &str, entry: &Entry, name: &str) -> Result<(Uuid, String), String> {
+    let new_id = crate::hermetic::new_uuid();
+    let normalized = source_text.replace("\r\n", "\n");
+    // A were-creature's curse makes more of this creature, and the copy's makes more of the
+    // copy. Prose that only names the original keeps its words.
+    let normalized = if let Some((generated, tail)) =
+        normalized.rsplit_once("\n<!-- splat-generated-sha256:")
+        && let Some((_, notes)) = tail.split_once(" -->\n")
+    {
+        format!("{generated}{notes}")
+    } else {
+        normalized
+    };
+    let source_text = own_references_to(&normalized, entry, new_id);
+    let mut text = patch_fields(
+        &source_text,
+        &[
+            ("splat_id", Some(new_id.to_string().into())),
+            ("splat_key", None),
+            ("splat_name", Some(name.into())),
+            ("splat_origin", Some(entry.id.to_string().into())),
+        ],
+    )?;
+    // An encounter's own setting: the copy starts as any new encounter does. The setup is
+    // written where the note keeps it (`patch_model`: its table and its data block).
+    if let Some(mut setup) = Entry::parse(&entry.path, &text)?
+        .fields
+        .get("splat_encounter")
+        .cloned()
+        && setup
+            .as_mapping_mut()
+            .and_then(|setup| setup.remove("repeatable"))
+            .is_some()
+    {
+        text = content::formats::patch_model(&text, &[("splat_encounter", Some(setup))])?;
+    }
+    // Rename only the first matching H1. Keep all other prose and citations.
+    let body_start = text.find("\n---").map(|at| at + "\n---".len()).unwrap_or(0);
+    let mut offset = body_start;
+    for line in text[body_start..].split_inclusive('\n') {
+        if let Some(heading) = line.trim_end().strip_prefix("# ") {
+            if heading.trim() == entry.name {
+                let end = offset + line.trim_end().len();
+                text.replace_range(offset..end, &format!("# {name}"));
+            }
+            break;
+        }
+        offset += line.len();
+    }
+    Ok((new_id, text))
+}
+
 /// A note's text, with each line that refers to the note itself now referring to another id.
 fn own_references_to(text: &str, entry: &Entry, new_id: Uuid) -> String {
     let own_id = entry.id.to_string();
@@ -2852,41 +2910,7 @@ impl CopyPlan {
                 }
             }
         }
-        let new_id = crate::hermetic::new_uuid();
-        // A were-creature's curse makes more of this creature, and the copy's makes more of the
-        // copy. Prose that only names the original keeps its words.
-        let normalized = source.text.clone();
-        let normalized = if let Some((generated, tail)) =
-            normalized.rsplit_once("\n<!-- splat-generated-sha256:")
-            && let Some((_, notes)) = tail.split_once(" -->\n")
-        {
-            format!("{generated}{notes}")
-        } else {
-            normalized
-        };
-        let source_text = own_references_to(&normalized, &source.entry, new_id);
-        let mut text = patch_fields(
-            &source_text,
-            &[
-                ("splat_id", Some(new_id.to_string().into())),
-                ("splat_key", None),
-                ("splat_name", Some(name.trim().into())),
-                ("splat_origin", Some(source.entry.id.to_string().into())),
-            ],
-        )?;
-        // Rename only the first matching H1. Keep all other prose and citations.
-        let body_start = text.find("\n---").map(|at| at + "\n---".len()).unwrap_or(0);
-        let mut offset = body_start;
-        for line in text[body_start..].split_inclusive('\n') {
-            if let Some(heading) = line.trim_end().strip_prefix("# ") {
-                if heading.trim() == source.entry.name {
-                    let end = offset + line.trim_end().len();
-                    text.replace_range(offset..end, &format!("# {}", name.trim()));
-                }
-                break;
-            }
-            offset += line.len();
-        }
+        let (_, mut text) = fresh_copy(&source.text, &source.entry, name.trim())?;
         // Preserve the full original body and source citations; append attribution for bundled material.
         if source
             .entry
