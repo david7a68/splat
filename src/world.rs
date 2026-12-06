@@ -2877,6 +2877,9 @@ pub struct Reader {
     /// Whether the entry on show has prose, for the entry and the index's load: its body is
     /// parsed for it once, not in every frame (layout PR 9b-R1a).
     prose: Option<(Uuid, u64, bool)>,
+    /// The place loop's warning of the entry on show, for the entry and the index's load: made
+    /// once, not in every frame (#1100).
+    loop_words: Option<(Uuid, u64, Option<String>)>,
 }
 
 /// A reader's `Add to fight`: what joins the open run, by the run's own add

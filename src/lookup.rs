@@ -2165,15 +2165,20 @@ impl ContentIndex {
                     .trim()
                     .trim_end_matches(".md")
                     .to_lowercase();
+                // A campaign file first; else any file of that name or path, found among the
+                // items that a link opens by it (`link_names` holds each one's file keys).
                 let matches = self.files.get(&name).cloned().unwrap_or_else(|| {
-                    self.items
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, item)| {
+                    self.link_names
+                        .get(&name)
+                        .into_iter()
+                        .flatten()
+                        .copied()
+                        .filter(|&at| {
+                            named_target_visited();
+                            let item = &self.items[at];
                             !matches!(item.source, Source::Heading(..))
                                 && item.file_keys().contains(&name)
                         })
-                        .map(|(at, _)| at)
                         .collect()
                 });
                 return match matches.as_slice() {
@@ -2187,12 +2192,21 @@ impl ContentIndex {
             if let Ok(id) = Uuid::parse_str(raw) {
                 return self.by_id.get(&id).copied();
             }
-            // A heading in a note has a name too, and it is not an entry.
-            let mut matches = self.items.iter().enumerate().filter(|(_, item)| {
-                !matches!(item.source, Source::Heading(..))
-                    && item.entry.name.eq_ignore_ascii_case(raw)
-            });
-            let (at, _) = matches.next()?;
+            // A heading in a note has a name too, and it is not an entry. The items of that
+            // name in lower case hold every one of that name in any ASCII case.
+            let mut matches = self
+                .by_lower
+                .get(&raw.to_lowercase())
+                .into_iter()
+                .flatten()
+                .copied()
+                .filter(|&at| {
+                    named_target_visited();
+                    let item = &self.items[at];
+                    !matches!(item.source, Source::Heading(..))
+                        && item.entry.name.eq_ignore_ascii_case(raw)
+                });
+            let at = matches.next()?;
             return matches.next().is_none().then_some(at);
         }
         if let Some(key) = value.get("key").and_then(serde_yaml_ng::Value::as_str) {
@@ -2296,6 +2310,8 @@ impl ContentIndex {
     /// `A is in B, and B is in A. Change one of them.` Made for the one note asked about.
     pub(crate) fn place_loop_words(&self, id: Uuid) -> Option<String> {
         let &(number, start) = self.place_loop.get(&id)?;
+        #[cfg(any(test, feature = "test-support"))]
+        LOOP_WORDS_MADE.with(|made| made.set(made.get() + 1));
         let notes = &self.place_loops[number];
         let name = |turn: usize| {
             self.items[notes[(start + turn) % notes.len()]]
@@ -2320,8 +2336,12 @@ impl ContentIndex {
             OnPath(usize),
             Done,
         }
-        // A place that is not a World note ends a walk.
-        let doc_of = |at: usize| self.world.binary_search(&at).ok();
+        // A place that is not a World note ends a walk. Each item's World place, made once.
+        let mut docs = vec![None; self.items.len()];
+        for (doc, &at) in self.world.iter().enumerate() {
+            docs[at] = Some(doc);
+        }
+        let doc_of = |at: usize| docs[at];
         let mut seen = vec![Seen::Not; self.world.len()];
         let mut path: Vec<usize> = Vec::new();
         for start in 0..self.world.len() {
@@ -3376,6 +3396,25 @@ struct Matches {
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
     pub static NAMES_LOOKED_UP: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+// The place loop warnings made (`place_loop_words`), on this thread.
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    pub static LOOP_WORDS_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+// The items looked at to find the note a place or a group names (`world_value_target`), on
+// this thread: a test counts that a name is found among its own items, not among all.
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    pub static TARGETS_VISITED_BY_NAME: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Count one item looked at for a named place or group (`TARGETS_VISITED_BY_NAME`).
+fn named_target_visited() {
+    #[cfg(any(test, feature = "test-support"))]
+    TARGETS_VISITED_BY_NAME.with(|visited| visited.set(visited.get() + 1));
 }
 
 /// Count one exact-name look-up (`NAMES_LOOKED_UP`).
@@ -6027,8 +6066,10 @@ mod tests {
             )
         };
         // A and B are each in the other; a chain of rooms leads into the loop, each in the one
-        // before. Each note is walked once, whatever the chain's length (#1100).
+        // before. Each note is walked once, whatever the chain's length (#1100). As many notes
+        // name a place that no note has: each name is looked for among its own items only.
         let mut walked = Vec::new();
+        let mut visited = Vec::new();
         for rooms in [10, 200] {
             let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
             let ids: Vec<Uuid> = (0..rooms).map(|_| Uuid::new_v4()).collect();
@@ -6042,6 +6083,14 @@ mod tests {
                     format!("Locations/Room {at}.md"),
                     note(*id, &format!("Room {at}"), parent),
                 ));
+                notes.push((
+                    format!("Locations/Lost {at}.md"),
+                    entry_note(
+                        Uuid::new_v4(),
+                        &format!("Lost {at}"),
+                        &format!("  type: location\n  in: '[[Nowhere {at}]]'"),
+                    ),
+                ));
             }
             let notes: Vec<(&str, &str)> = notes
                 .iter()
@@ -6049,8 +6098,31 @@ mod tests {
                 .collect();
             let (_dir, campaign) = campaign_with(&notes);
             let before = PLACES_WALKED.with(std::cell::Cell::get);
+            let looked = TARGETS_VISITED_BY_NAME.with(std::cell::Cell::get);
             let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
             walked.push(PLACES_WALKED.with(std::cell::Cell::get) - before);
+            visited.push(TARGETS_VISITED_BY_NAME.with(std::cell::Cell::get) - looked);
+            // The reader makes the loop's warning once for the note and the index, however
+            // many frames draw it.
+            let made = LOOP_WORDS_MADE.with(std::cell::Cell::get);
+            let mut reader = crate::world::Reader::default();
+            let item = &index.items[index.position(a).unwrap()];
+            for _ in 0..3 {
+                let facts = reader.body_facts(item, &index, Some(&campaign));
+                assert!(
+                    facts
+                        .warnings
+                        .iter()
+                        .any(|words| words.starts_with("A is in B")),
+                    "the reader shows the loop: {:?}",
+                    facts.warnings
+                );
+            }
+            assert_eq!(
+                LOOP_WORDS_MADE.with(std::cell::Cell::get) - made,
+                1,
+                "the warning is made once, not in each frame"
+            );
             assert!(index.errors.is_empty(), "{:?}", index.errors);
             assert_eq!(
                 index.place_loop_words(a).as_deref(),
@@ -6067,7 +6139,8 @@ mod tests {
             );
             assert_eq!(
                 index.world_groups("")[&(1, "Locations".to_owned())].len(),
-                rooms + 2
+                2 * rooms + 2,
+                "the loop, the rooms and the notes with a missing place are all listed"
             );
         }
         // Each note is stepped on once, and a walk that meets one again steps once more.
@@ -6075,8 +6148,15 @@ mod tests {
             walked
                 .iter()
                 .zip([10, 200])
-                .all(|(&walked, rooms)| walked <= 2 * (rooms + 2)),
+                .all(|(&walked, rooms)| walked <= 2 * (2 * rooms + 2)),
             "the place check walks each note a bounded number of times: {walked:?}"
+        );
+        assert!(
+            visited
+                .iter()
+                .zip([10, 200])
+                .all(|(&visited, rooms)| visited <= 2 * rooms),
+            "a name no note has is looked for among its own items, not among all: {visited:?}"
         );
     }
 
