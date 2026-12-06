@@ -66,6 +66,8 @@ pub struct State {
     pub(super) template_keys: crate::gui::kit::KeyList,
     /// The build of the list the active row is a place in (`ListModel::made`, `list::render`).
     pub(super) list_seen: Option<u64>,
+    /// The list's rows by their sessions, for its keys (`list::keys`).
+    pub(super) list_index: crate::gui::kit::KeptIndex,
     /// The Add strip's Fight button: a new session's keyboard starts there.
     pub(super) add_fight_focus: Option<gpui::FocusHandle>,
     /// The campaign's saved runs as the plan reads them, kept while they and the open run's
