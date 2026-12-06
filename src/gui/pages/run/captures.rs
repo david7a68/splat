@@ -780,6 +780,14 @@ fn run_add_creature() {
         (twins[1].entry.name.as_str(), &twins[1].detail),
         "the two rows read the same"
     );
+    // The matches are kept by the search words and the catalogue: frames with neither changed
+    // search no creature again.
+    shell.settle();
+    let (again, _) = with_run(&mut shell, |run| run.creature_matches());
+    assert!(
+        std::sync::Arc::ptr_eq(&twins, &again),
+        "frames with the same words and catalogue keep the matches"
+    );
     shell.press("down");
     shell.press("down");
     shell.press("enter");
