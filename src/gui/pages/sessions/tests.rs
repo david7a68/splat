@@ -3200,6 +3200,22 @@ fn template_delete_and_undo() {
         Some(words),
         "Undo puts the template back at its own path, byte for byte"
     );
+
+    // The list's keys (`kit::Keys`). While Downtime shows, the row menu of another template
+    // deletes that template, not the shown one: it shows first, so its own draft is read.
+    let downtime = file();
+    shell.click("id:template-row-Downtime");
+    shell.right_click("id:template-row-Town  notes");
+    shell.click("Delete");
+    assert!(!hand.exists(), "the row menu deleted its own template");
+    assert_eq!(file(), downtime, "the shown template keeps its file");
+    shell.click("Undo delete Town  notes");
+    assert!(hand.exists());
+    // Delete on the keyboard's row does the same.
+    shell.click("id:template-row-Town  notes");
+    shell.press("delete");
+    assert!(!hand.exists(), "Delete deleted the keyboard's template");
+    assert_eq!(file(), downtime);
 }
 
 fn review_saved_body(shell: &mut Shell) -> String {

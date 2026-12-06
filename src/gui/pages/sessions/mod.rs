@@ -62,6 +62,8 @@ pub struct State {
     pub(super) add_menu: [crate::gui::kit::KeyList; 2],
     /// The session list's scroll, its active row and its keyboard (`list::render`).
     pub(super) list_keys: crate::gui::kit::KeyList,
+    /// The templates list's keys (`kit::Keys`).
+    pub(super) template_keys: crate::gui::kit::KeyList,
     /// The build of the list the active row is a place in (`ListModel::made`, `list::render`).
     pub(super) list_seen: Option<u64>,
     /// The Add strip's Fight button: a new session's keyboard starts there.

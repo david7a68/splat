@@ -3997,6 +3997,35 @@ impl Sessions {
         }
     }
 
+    /// The word of the delete that template `name` offers (`Delete`, or `Go back to built-in`
+    /// for a customized built-in), or None: a built-in template has no file to delete.
+    pub fn gv_template_delete_word(&self, name: &str) -> Option<&'static str> {
+        let template = self.templates.iter().find(|t| t.name == name)?;
+        template.path.as_ref()?;
+        let built_in = crate::sessions::BUILT_IN_TEMPLATES
+            .iter()
+            .any(|(other, _)| *other == name);
+        Some(if built_in {
+            "Go back to built-in"
+        } else {
+            "Delete"
+        })
+    }
+
+    /// `Delete` of template `name` from its row: the template shows first, so its own draft is
+    /// the one saved and read (`delete_template` reads the shown template's draft).
+    pub fn gv_delete_template_named(&mut self, name: &str) {
+        if self.gv_template_delete_word(name).is_none() {
+            return;
+        }
+        if self.template.as_deref() != Some(name) || self.new_template.is_some() {
+            self.gv_choose_template(name);
+        }
+        if self.template.as_deref() == Some(name) {
+            self.gv_delete_template();
+        }
+    }
+
     pub fn gv_delete_template(&mut self) {
         if let Some(index) = self
             .template
