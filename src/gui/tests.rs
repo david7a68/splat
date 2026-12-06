@@ -799,7 +799,10 @@ fn the_picker_works(shell: &mut Shell) {
         "two fights of one name are two rows, told apart by their folders"
     );
     shell.expect_no_target("Fight 7", "typing filters");
-    shell.capture("gpui-kit__04-picker-matches__1200x800");
+    shell.press("tab");
+    let path = shell.capture("gpui-kit__04-picker-matches__1200x800");
+    shell.expect_focus_ring(&path, "Fight choices");
+    shell.press("shift-tab");
     shell.press("down enter");
     assert_eq!(
         picked(shell),
@@ -2017,20 +2020,7 @@ fn dialogs() {
     let path = shell.capture("dialogs__06-unsaved-changes-on-close__1200x800");
     // The safe default that has the keyboard shows the focus ring, though a press opened the
     // prompt, so the DM sees what Enter does.
-    let keep = shell.expect_bounds("Keep editing", "Keep editing");
-    let picture = image::open(&path).expect("the capture").to_rgba8();
-    let scale = picture.width() as f32 / f32::from(shell.size().width);
-    // A target's box lies inside its border: the ring is the pixel left of it.
-    let edge = picture.get_pixel(
-        ((f32::from(keep.left()) - 1.0) * scale) as u32,
-        (f32::from(keep.center().y) * scale) as u32,
-    );
-    let ring = gpui::Rgba::from(super::theme::colors().focus);
-    let ring = [ring.r, ring.g, ring.b].map(|channel| (channel * 255.0).round() as i32);
-    assert!(
-        (0..3).all(|at| (i32::from(edge[at]) - ring[at]).abs() <= 8),
-        "Keep editing's edge {edge:?} at {keep:?} is the focus ring {ring:?}"
-    );
+    shell.expect_focus_ring(&path, "Keep editing");
     shell.press("escape");
     assert!(
         !shell.read_app(|app| app.confirm_close),

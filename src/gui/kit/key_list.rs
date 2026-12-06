@@ -131,7 +131,9 @@ impl KeyList {
         }
     }
 
-    /// Draw the rows that fit. The caller supplies a handler for this list's keys.
+    /// Draw the rows that fit. The caller supplies a handler for this list's keys. The list
+    /// shows the focus ring while it has the keyboard: these rows have no ring of their own
+    /// (a picker's choices, the DM screen's headings).
     pub fn draw<R: IntoElement + 'static>(
         &self,
         id: impl Into<ElementId>,
@@ -141,26 +143,22 @@ impl KeyList {
         rows: impl Fn(Range<usize>, &mut Window, &mut App) -> Vec<R> + 'static,
         handler: impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static,
     ) -> AnyElement {
-        let c = colors();
+        self.draw_with(id, name, row_height, (count, page, true), rows, handler)
+    }
+
+    fn draw_with<R: IntoElement + 'static>(
+        &self,
+        id: impl Into<ElementId>,
+        name: impl Into<SharedString>,
+        row_height: Pixels,
+        (count, page, ring): (usize, usize, bool),
+        rows: impl Fn(Range<usize>, &mut Window, &mut App) -> Vec<R> + 'static,
+        handler: impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static,
+    ) -> AnyElement {
         let id = id.into();
         let name = name.into();
-        let list = div()
-            .id(ElementId::NamedChild(
-                std::sync::Arc::new(id.clone()),
-                "keys".into(),
-            ))
-            .focusable()
-            .tab_stop(true)
-            .when_some(self.focus.as_ref(), |list, focus| list.track_focus(focus))
-            .role(gpui::Role::ListBox)
-            .aria_label(name.clone())
-            .rounded(RADIUS_CONTROL)
-            .border(FOCUS_WIDTH)
-            .border_color(gpui::transparent_black())
-            .when(self.active(count).is_none(), |list| {
-                list.focus_visible(|style| style.border_color(c.focus))
-            })
-            .capture_key_down(handler)
+        let list = self
+            .list_box(&id, &name, ring, handler)
             .h(row_height * count.min(page) as f32 + FOCUS_WIDTH * 2.0)
             .child(uniform_column(id, &self.scroll, count, rows));
         super::target(list, name).into_any_element()
@@ -177,10 +175,24 @@ impl KeyList {
         rows: impl Fn(Range<usize>, &mut Window, &mut App) -> Vec<R> + 'static,
         handler: impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static,
     ) -> AnyElement {
-        let c = colors();
         let id = id.into();
         let name = name.into();
-        let list = div()
+        let list = self
+            .list_box(&id, &name, self.active(count).is_none(), handler)
+            .size_full()
+            .child(uniform_column(id, &self.scroll, count, rows));
+        super::target(list, name).into_any_element()
+    }
+
+    fn list_box(
+        &self,
+        id: &ElementId,
+        name: &SharedString,
+        ring: bool,
+        handler: impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static,
+    ) -> gpui::Stateful<Div> {
+        let c = colors();
+        div()
             .id(ElementId::NamedChild(
                 std::sync::Arc::new(id.clone()),
                 "keys".into(),
@@ -193,13 +205,10 @@ impl KeyList {
             .rounded(RADIUS_CONTROL)
             .border(FOCUS_WIDTH)
             .border_color(gpui::transparent_black())
-            .when(self.active(count).is_none(), |list| {
+            .when(ring, |list| {
                 list.focus_visible(|style| style.border_color(c.focus))
             })
             .capture_key_down(handler)
-            .size_full()
-            .child(uniform_column(id, &self.scroll, count, rows));
-        super::target(list, name).into_any_element()
     }
 
     /// Whether the list holds the keyboard now.
@@ -909,7 +918,16 @@ impl<V: 'static> Keys<V> {
         (self.owner)(view).objects.id = Some(id.clone());
         let rows = self.framed(&id, view, Holder::Frame, rows, cx);
         let handler = self.handler(false, cx);
-        (self.owner)(view).draw(id, name, row_height, (self.count, self.page), rows, handler)
+        let list = (self.owner)(view);
+        let ring = list.active(self.count).is_none();
+        list.draw_with(
+            id,
+            name,
+            row_height,
+            (self.count, self.page, ring),
+            rows,
+            handler,
+        )
     }
 
     /// `list`, for a page's list that fills its column (World, Timeline, Party): its height is

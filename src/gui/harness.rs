@@ -1119,6 +1119,23 @@ impl Shell {
         path
     }
 
+    pub(crate) fn expect_focus_ring(&mut self, path: &std::path::Path, target: &str) {
+        let bounds = self.expect_bounds(target, target);
+        let picture = image::open(path).expect("the capture").to_rgba8();
+        let scale = picture.width() as f32 / f32::from(self.size().width);
+        // A target's box lies inside its border: the ring is the pixel left of it.
+        let edge = picture.get_pixel(
+            ((f32::from(bounds.left()) - 1.0) * scale) as u32,
+            (f32::from(bounds.center().y) * scale) as u32,
+        );
+        let ring = gpui::Rgba::from(super::theme::colors().focus);
+        let ring = [ring.r, ring.g, ring.b].map(|channel| (channel * 255.0).round() as i32);
+        assert!(
+            (0..3).all(|at| (i32::from(edge[at]) - ring[at]).abs() <= 8),
+            "{target}'s edge {edge:?} at {bounds:?} is the focus ring {ring:?}"
+        );
+    }
+
     /// The mean time of `frames` whole frames with nothing changed (the root's render, layout,
     /// prepaint and paint): what a frame costs while the DM only looks.
     pub(crate) fn frame_cost(&mut self, frames: u32) -> Duration {

@@ -7156,7 +7156,9 @@ fn section_tabs_keep_their_carets_and_the_original_composition() {
         "the picked heading becomes the new tab",
     );
     shell.click("Change section");
-    shell.capture("screen-section-picker__02-change__960x1080");
+    shell.press("up down");
+    let path = shell.capture("screen-section-picker__02-change__960x1080");
+    shell.expect_focus_ring(&path, "Headings");
     shell.click("Section settings…");
     shell.expect_bounds("Heading", "the Play picker opens the full form");
     shell.click_through(&["Cancel", "Change section"]);
