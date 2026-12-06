@@ -2882,7 +2882,8 @@ fn headings_the_reader_draws_anywhere() {
             "## The **old** mill\n\nThe wheel.",
             "The old mill",
         ),
-        // A block id is a landing too (`[[Block Note#^ford-1]]`).
+        // A block id is a landing too (`[[Block Note#^ford-1]]`), and never a heading: the note
+        // also opens with a heading `Ford-1`, which the link does not take.
         ("Block Note", "The ford is deep. ^ford-1", "^ford-1"),
         // A relative Markdown link to a note and its heading opens it there: the path is read
         // from the linking note's folder (`NPCs`), and of two notes with one file name the one
@@ -2912,9 +2913,13 @@ fn headings_the_reader_draws_anywhere() {
     .unwrap();
     let mut links = String::from("\n# Linker\n\n");
     for (name, heading, words) in cases {
+        let top = match name {
+            "Block Note" => "## Ford-1\n\nThe bank.\n\n",
+            _ => "",
+        };
         std::fs::write(
             root(&mut shell).join(file_of(name)),
-            format!("# {name}\n\n{filler}{heading}\n\n{filler}"),
+            format!("# {name}\n\n{top}{filler}{heading}\n\n{filler}"),
         )
         .unwrap();
         match name {

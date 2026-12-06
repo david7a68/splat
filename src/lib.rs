@@ -629,7 +629,9 @@ impl Splat {
             .as_ref()
             .and_then(|campaign| self.encounters.run_directory(campaign));
         // The folder comes with a background read, so a restart gets here before it does. The
-        // key holds the Timeline's revision, so an unchanged frame walks no event.
+        // key holds the Timeline's revision, so an unchanged frame walks no event. A word edit
+        // that changed nothing the carry reads (`CarryInput`: not a fight's notes, nor any
+        // event's place) reads nothing again (`Book::word_edits_since`).
         let key = (
             session,
             self.timeline.revision(),
@@ -637,10 +639,26 @@ impl Splat {
             self.page,
             directory.is_some(),
         );
+        let only_words = self.carry_key.as_ref().is_some_and(|kept| {
+            (&kept.0, &kept.2, &kept.3, &kept.4) == (&key.0, &key.2, &key.3, &key.4)
+                && self
+                    .timeline
+                    .word_edits_since(kept.1)
+                    .is_some_and(|edits| edits.iter().all(|edit| !edit.carry))
+        });
+        if only_words {
+            self.carry_key = Some(key);
+            return;
+        }
         if self.carry_key.as_ref() == Some(&key) {
             return;
         }
         self.carry_key = Some(key);
+        if session.is_some() {
+            // One walk of the events (`party_state`), counted: a test sees that a word edit
+            // reads nothing again.
+            timeline::walked(self.timeline.events().len());
+        }
         let state = timeline::party_state(self.timeline.events(), session);
         let carry = active
             .filter(|_| state.rested || !state.fights.is_empty())
@@ -1839,6 +1857,14 @@ impl Splat {
         self.screen
             .follow(root.as_deref(), self.page == Page::Screen, activated, ctx);
         self.lookup.poll(ctx, &self.campaigns);
+        // The portraits of the members made by hand, found through the index's images: only
+        // when the index or the members changed.
+        let index = self.lookup.index();
+        self.party
+            .by_hand
+            .find_portraits(index.as_ref().map(|index| index.generation()), |text| {
+                index.as_ref()?.portrait(text)
+            });
         if std::mem::take(&mut self.lookup.files_changed) {
             let roots: Vec<_> = self
                 .campaigns

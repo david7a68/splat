@@ -41,6 +41,56 @@ pub fn tip(words: SharedString) -> impl Fn(&mut Window, &mut App) -> AnyView + '
     move |_, cx| cx.new(|_| Tip(words.clone())).into()
 }
 
+/// A keyboard stop whose words show on hover and, the same box, while it holds keyboard focus
+/// (GPUI's tooltip shows on hover only): `element` takes `focus` (else a handle the kit keeps
+/// under `id`) as a Tab stop with `ring`
+/// (`kit::focus::tab_stop`), `words` as its accessible name and hover, and while focused draws
+/// the box (named `box_name`) under it, opening from its `anchor` corner so it stays in the
+/// window. The one way to give hover words a key path.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one call gives each part of the stop"
+)]
+pub fn on_focus(
+    element: gpui::Stateful<gpui::Div>,
+    (id, focus): (gpui::ElementId, Option<&gpui::FocusHandle>),
+    ring: super::focus::Ring,
+    words: impl Into<SharedString>,
+    (box_name, anchor): (impl Into<SharedString>, gpui::Anchor),
+    window: &mut Window,
+    cx: &mut App,
+) -> gpui::Stateful<gpui::Div> {
+    use gpui::{InteractiveElement as _, prelude::FluentBuilder as _};
+    // A caller with no handle of its own gets the kit's, kept under `id`.
+    let focus = focus
+        .cloned()
+        .unwrap_or_else(|| super::focus::own_handle(&id, window, cx).tab_stop(true));
+    let focus = &focus;
+    let words: SharedString = words.into();
+    let focused = focus.is_focused(window);
+    let shown = words.clone();
+    super::focus::tab_stop(element, focus, ring, window, cx)
+        .aria_label(words.clone())
+        .with_tooltip(words)
+        .when(focused, move |element| {
+            let corner = div().absolute().bottom_0();
+            let corner = match anchor {
+                gpui::Anchor::TopRight | gpui::Anchor::BottomRight => corner.right_0(),
+                _ => corner.left_0(),
+            };
+            element.relative().child(
+                corner.child(
+                    gpui::deferred(
+                        gpui::anchored()
+                            .anchor(anchor)
+                            .child(super::target(tip_box(shown), box_name)),
+                    )
+                    .with_priority(1),
+                ),
+            )
+        })
+}
+
 /// `.with_tooltip(words)` on any element with an id.
 pub trait WithTooltip: StatefulInteractiveElement + Sized {
     /// Show `words` on hover.

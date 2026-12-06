@@ -359,6 +359,8 @@ thread_local! {
     /// The rows this thread's key lists asked about (an id, a position) or drew: a test counts
     /// the work of a key press itself.
     static VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The rows this thread's row indexes were made with (`RowIndex::new`).
+    pub static ROWS_INDEXED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Count one row of work (`VISITS`).
@@ -400,6 +402,8 @@ impl RowIndex {
     /// build stops; a release build keeps the id on its first row only).
     pub fn new(ids: impl IntoIterator<Item = Option<SharedString>>) -> Self {
         let ids: Vec<Option<SharedString>> = ids.into_iter().collect();
+        #[cfg(test)]
+        ROWS_INDEXED.with(|indexed| indexed.set(indexed.get() + ids.len()));
         let mut rows = std::collections::HashMap::with_capacity(ids.len());
         for (row, id) in ids.iter().enumerate() {
             if let Some(id) = id {

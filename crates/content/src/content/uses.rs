@@ -31,6 +31,10 @@ impl UseTarget {
     /// `links::leads`; the index keeps each, so a question about one entry reads only its own.
     pub fn of_link(target: &str) -> Vec<Self> {
         let link = LinkText::of(target);
+        // A Timeline event's link names no entry (`LinkText::event`).
+        if link.event().is_some() {
+            return Vec::new();
+        }
         let (Some(exact), Some(lower)) = (link.exact(), link.lower()) else {
             return Vec::new();
         };
@@ -182,7 +186,8 @@ mod tests {
             "See [[Cinder Wolf]] and ![[wolf den#Map]].\n\
              %% [[Hidden Wolf]] %%\n<!-- [[Old Wolf]] -->\n\
              `[[Code Wolf]]`\n```\n[[Fenced Wolf]]\n```\n\
-             [[{id}|by id]] [[srd:creatures/ash_wraith|by key]] [[#Own heading]]\n"
+             [[{id}|by id]] [[srd:creatures/ash_wraith|by key]] [[#Own heading]]\n\
+             [[Timeline#^t-1|Storm]]\n"
         );
         let names = visible_links(&text);
         assert_eq!(
@@ -192,7 +197,8 @@ mod tests {
                 "wolf den#Map",
                 id.to_string().as_str(),
                 "srd:creatures/ash_wraith",
-                "#Own heading"
+                "#Own heading",
+                "Timeline#^t-1"
             ]
         );
         let targets = of_file(&text, "", None);
@@ -201,6 +207,11 @@ mod tests {
         assert!(targets.contains(&UseTarget::Name("cinder wolf".into())));
         assert!(targets.contains(&UseTarget::Name("wolf den".into())));
         assert!(!targets.contains(&UseTarget::Name("hidden wolf".into())));
+        // A Timeline event's link names no note, not even one named Timeline.
+        assert!(
+            !targets.contains(&UseTarget::Name("timeline".into())),
+            "an event's link is no use of a note named Timeline"
+        );
         assert_eq!(targets.len(), 7, "{targets:?}");
     }
 }

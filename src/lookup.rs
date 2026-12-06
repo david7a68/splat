@@ -1512,6 +1512,11 @@ impl ContentIndex {
             let item = &items[at];
             if item.searched() {
                 note_words(item, add);
+            } else if matches!(item.source, Source::Note(Role::Session)) {
+                // A session note by its name, for the link picker (`search_best`); Lookup's
+                // search leaves it out (`searched`) and finds past play its own way. A patch
+                // never reaches it: a note in the sessions folder is a full load (`follow_step`).
+                add(&item.lower);
             }
         });
         let world = &self.world;
@@ -2447,9 +2452,7 @@ impl ContentIndex {
         use splat::content::links::{Leads, LinkText, leads};
         let target = target.split('|').next().unwrap_or(target);
         let link = LinkText::of(target);
-        if link.name.eq_ignore_ascii_case("timeline")
-            && let Some(id) = link.heading.and_then(|h| h.strip_prefix('^'))
-        {
+        if let Some(id) = link.event() {
             return Go::Timeline(id.into());
         }
         // A block id (`^id`) is kept: the Reader lands on its block as on a heading.
@@ -2469,14 +2472,19 @@ impl ContentIndex {
     /// The wiki link that a note can use for a search result. A bare name is best, as
     /// Obsidian also reads it, when it names the file and nothing else. Otherwise the link
     /// names the item exactly and shows its name: the DM's own by path, a book's by key.
-    /// A heading that a link cannot name, such as `Room #3`, links to its note. Of two
+    /// A heading is named by its link words (`headings::link_heading_words`: `Room #3` is `Room 3`),
+    /// which the Reader reads back to it; one with no such words links to its note. Of two
     /// headings with the same words, a link finds the first, in Obsidian too.
     pub fn link_to(&self, position: usize) -> String {
         let (at, heading) = self.target_of(position);
-        let heading = heading.filter(|heading| !heading.contains(['#', '|', '[', ']', '^']));
+        let linked = heading
+            .as_deref()
+            .map(crate::note_draft::headings::link_heading_words)
+            .filter(|words| !words.is_empty());
+        let heading = heading.filter(|_| linked.is_some());
         let item = &self.items[at];
         let finds = |target: &str| matches!(self.resolve_link(target, None), Go::Item(found, _) if found == at);
-        let section = heading
+        let section = linked
             .as_deref()
             .map_or_else(String::new, |heading| format!("#{heading}"));
         let name = item.entry.name.trim();
@@ -2494,12 +2502,13 @@ impl ContentIndex {
             key.or(path)
         }
         .map_or_else(|| item.entry.id.to_string(), str::to_owned);
-        let shown: String = heading
+        let shown = heading
             .as_deref()
             .unwrap_or(name)
-            .chars()
-            .filter(|c| !matches!(c, '|' | '[' | ']'))
-            .collect();
+            .split(|c: char| c.is_whitespace() || matches!(c, '|' | '[' | ']'))
+            .filter(|word| !word.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
         format!("[[{target}{section}|{shown}]]")
     }
 
@@ -2605,6 +2614,16 @@ impl ContentIndex {
 
     pub fn generation(&self) -> u64 {
         self.generation
+    }
+
+    /// The portrait of a note with `text`: the file of its first embedded image
+    /// (`world::first_image`), found as Obsidian finds it (`world::Images`). An embed that
+    /// names no image, or one that two images answer to, gives none: the initials show.
+    pub fn portrait(&self, text: &str) -> Option<std::path::PathBuf> {
+        match self.images.find(&world::first_image(text)?) {
+            world::ImageFound::Found(path) => Some(path.to_path_buf()),
+            world::ImageFound::Several(..) | world::ImageFound::Missing => None,
+        }
     }
 
     /// How the Reader draws one `[[link]]` of a note (`target` as the parse gives it, `embed`
@@ -5858,6 +5877,15 @@ mod tests {
         assert_eq!(names("reliability")[0], "Reliability");
         // A body match comes after every name match. A session note has its own results.
         assert_eq!(names("quartz"), ["Gate Mechanics"]);
+        // The link picker finds a session note by its name.
+        assert!(
+            index
+                .search_best("session 1", 8)
+                .0
+                .iter()
+                .any(|&at| index.items[at].note_role() == Some(Role::Session)),
+            "the link picker finds the session note"
+        );
         let hit = index.search("reliability")[0];
         let (note, heading) = index.target_of(hit);
         assert_eq!(index.items[note].entry.name, "Gate Mechanics");
@@ -7292,6 +7320,19 @@ mod tests {
         assert!(
             matches!(index.resolve_link(&rule.id.to_string(), None), Go::Item(position, _) if position == at)
         );
+        // The link picker still finds such a Library entry (one the campaign does not use), and
+        // the link it writes reads back to it, by its key or id.
+        assert!(index.search_best("campaign rule", 8).0.contains(&at));
+        let link = index.link_to(at);
+        let target = link
+            .trim_start_matches("[[")
+            .split(['|', ']'])
+            .next()
+            .unwrap();
+        assert!(
+            matches!(index.resolve_link(target, None), Go::Item(position, _) if position == at),
+            "{link} reads back to the Library entry"
+        );
         // A wiki link to nothing goes to `splat-missing:`, one to a note to the note.
         let destination = |target: &str| match index.wiki_link(target, false, None) {
             WikiLink::Link { destination, .. } => destination,
@@ -7546,7 +7587,7 @@ mod tests {
         let (_dir, campaign) = campaign_with(&[
             (
                 "Powers/Verori.md",
-                "# Verori\n\n## Culture\n\n## Fire | Ice\n",
+                "# Verori\n\n## Culture\n\n## Fire | Ice\n\n## Room #3\n\n## [Secret] door\n\n## Bell ^ref\n\n## Rest:  Day\u{a0}2\n\n## Straße #1|b\n\n## #\n",
             ),
             ("A/Twin.md", "One\n"),
             ("B/Twin.md", "Two\n"),
@@ -7555,12 +7596,74 @@ mod tests {
         let link = |query: &str| index.link_to(index.search(query)[0]);
         assert_eq!(link("verori"), "[[Verori]]");
         assert_eq!(link("culture"), "[[Verori#Culture]]");
-        // A link cannot name this heading, so it names the note.
+        // A heading a link cannot hold as it is is named by its link words, and reads back.
         assert_eq!(
             index.items[index.search("fire | ice")[0]].entry.name,
             "Fire | Ice"
         );
-        assert_eq!(link("fire | ice"), "[[Verori]]");
+        assert_eq!(link("fire | ice"), "[[Verori#Fire Ice]]");
+        // Round trip, by the Reader's rule: every heading's link leads to its note, and its
+        // heading's key is the heading's own (`LinkHeading`, what the Reader's jump compares).
+        // A heading of link breaks only (`#`) links to its note.
+        use crate::note_draft::headings::LinkHeading;
+        let verori = index.position(world::note_id("Powers/Verori.md")).unwrap();
+        let mut checked = 0;
+        for heading in [
+            "Culture",
+            "Fire | Ice",
+            "Room #3",
+            "[Secret] door",
+            "Bell ^ref",
+            "Rest:  Day\u{a0}2",
+            "Straße #1|b",
+            "#",
+        ] {
+            let Some(at) = (0..index.items.len()).find(|&at| {
+                matches!(&index.items[at].source, Source::Heading(_, words) if words == heading)
+            }) else {
+                continue;
+            };
+            checked += 1;
+            let link = index.link_to(at);
+            let (target, _) = link
+                .trim_start_matches("[[")
+                .trim_end_matches("]]")
+                .split_once('|')
+                .unwrap_or((link.trim_start_matches("[[").trim_end_matches("]]"), ""));
+            match index.resolve_link(target, None) {
+                Go::Item(found, None) if heading == "#" => assert_eq!(found, verori, "{link}"),
+                Go::Item(found, Some(words)) => {
+                    assert_eq!(found, verori, "{link}");
+                    assert_eq!(
+                        LinkHeading::of_link(&words),
+                        LinkHeading::heading(heading),
+                        "{link} reads back to the heading {heading:?}"
+                    );
+                }
+                _ => panic!("{link} does not lead to {heading:?}"),
+            }
+        }
+        assert!(checked >= 7, "the headings were found as items: {checked}");
+        // Links already in the DM's notes, as Obsidian writes them for these headings, jump to
+        // them: the marks a link cannot hold are blanks there too.
+        for (written, heading) in [
+            ("Verori#Room 3", "Room #3"),
+            ("Verori#Fire Ice", "Fire | Ice"),
+            ("Verori#Secret door", "[Secret] door"),
+            ("verori#room 3", "Room #3"),
+        ] {
+            match index.resolve_link(written, None) {
+                Go::Item(found, Some(words)) => {
+                    assert_eq!(found, verori, "{written}");
+                    assert_eq!(
+                        LinkHeading::of_link(&words),
+                        LinkHeading::heading(heading),
+                        "[[{written}]] jumps to {heading:?}"
+                    );
+                }
+                _ => panic!("[[{written}]] does not lead to Verori"),
+            }
+        }
         let twin = index.position(world::note_id("A/Twin.md")).unwrap();
         assert_eq!(index.link_to(twin), "[[A/Twin|Twin]]");
         // Every result's link leads back to it, a book's too.
@@ -7570,11 +7673,13 @@ mod tests {
             for position in index.search(query).into_iter().take(5) {
                 let link = index.link_to(position);
                 let target = link.trim_start_matches("[[").trim_end_matches("]]");
+                let target = target.split('|').next().unwrap_or(target);
                 let (want, heading) = index.target_of(position);
-                let heading = heading.filter(|heading| !heading.contains('|'));
+                let key =
+                    |heading: Option<String>| heading.map(|words| LinkHeading::of_link(&words));
                 match index.resolve_link(target, None) {
                     Go::Item(at, found) => {
-                        assert_eq!((at, found), (want, heading), "{link}");
+                        assert_eq!((at, key(found)), (want, key(heading)), "{link}");
                     }
                     _ => panic!("{link} does not lead to its result"),
                 }

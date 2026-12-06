@@ -109,15 +109,17 @@ pub(crate) fn render(
                         view.days[index],
                         session,
                         view.flagged.get(&event.id).copied(),
-                        view.road.get(&event.id).map(String::as_str),
+                        root.app.timeline_page.road(&event.id),
                     );
                     let selected =
                         root.app.timeline_page.selected.as_deref() == Some(event.id.as_str());
+                    // The one answer the event's title and save word read too (issue #1155).
+                    let unsaved = root.app.timeline.event_unsaved(&event.id);
                     Some(row_element(
                         event.id.clone(),
                         event.kind,
                         words,
-                        selected,
+                        (selected, unsaved),
                         (&row_keys, row),
                         cx,
                     ))
@@ -261,7 +263,7 @@ fn row_element(
     id: String,
     kind: Kind,
     words: RowWords,
-    selected: bool,
+    (selected, unsaved): (bool, bool),
     (keys, at): (&kit::Keys<SplatRoot>, usize),
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -361,6 +363,7 @@ fn row_element(
     .listed(keys.listed())
     .height(ROW)
     .selected(selected)
+    .unsaved(unsaved)
     .on_click(cx.listener(move |root, _, window, cx| keys.act(root, at, window, cx)))
     .child(icon)
     .child(text);
