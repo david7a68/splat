@@ -94,28 +94,47 @@ fn encounter_list() {
     let (run_walks, other_walks) = (walked().0 - before.0, walked().1 - before.1);
     // The long ledger is a measured column, which makes only the rows in view: Tab carries it
     // on to the rows past the view, and Shift+Tab back to its top. Each control that a key gives
-    // the keyboard comes whole into the window.
+    // the keyboard comes whole into the window. A control is named by its target.
     let height = shell.size().height;
-    for key in ["tab", "shift-tab"] {
-        let mut ledger = 0;
-        for _ in 0..100 {
-            shell.press(key);
-            let (bounds, _) =
-                crate::gui::kit::probe::focused().expect("a control has the keyboard");
-            if bounds.top() > px(120.0) {
-                ledger += 1;
-            }
-            assert!(
-                bounds.top() >= px(0.0) && bounds.bottom() <= height,
-                "the control with the keyboard is in the window: {bounds:?}"
-            );
+    let focused_name = |shell: &mut Shell| {
+        let (bounds, _) = crate::gui::kit::probe::focused().expect("a control has the keyboard");
+        assert!(
+            bounds.top() >= px(0.0) && bounds.bottom() <= height,
+            "the control with the keyboard is in the window: {bounds:?}"
+        );
+        let name = crate::gui::kit::probe::names()
+            .into_iter()
+            .find(|name| shell.bounds(name) == Some(bounds));
+        (bounds, name)
+    };
+    let drawn: std::collections::HashSet<String> =
+        crate::gui::kit::probe::names().into_iter().collect();
+    let mut stops = Vec::new();
+    for _ in 0..100 {
+        shell.press("tab");
+        let (bounds, name) = focused_name(&mut shell);
+        if bounds.top() > px(120.0)
+            && let Some(name) = name
+        {
+            stops.push(name);
         }
-        assert!(ledger > 60, "{key} walked the ledger: {ledger} stops");
     }
+    let first = stops.first().cloned().expect("Tab reached the ledger");
+    let beyond = stops.iter().find(|name| !drawn.contains(*name));
     assert!(
-        shell.bounds("More actions for Bridge Ambush").is_some(),
-        "Shift+Tab walked the ledger back to its top"
+        stops.len() > 60 && beyond.is_some(),
+        "Tab walked the ledger to a control that was out of view before: {} stops, {beyond:?}",
+        stops.len()
     );
+    let mut back = false;
+    for _ in 0..100 {
+        shell.press("shift-tab");
+        if focused_name(&mut shell).1.as_ref() == Some(&first) {
+            back = true;
+            break;
+        }
+    }
+    assert!(back, "Shift+Tab walked the ledger back to {first}");
     let rows = encounters + runs;
     assert!(
         run_walks <= 6 * rows,
