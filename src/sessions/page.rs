@@ -807,8 +807,6 @@ pub struct Sessions {
     pub restored_session: Option<(Uuid, Option<Uuid>)>,
     /// The Add menus' lists, kept for the read of the fights they are (`plan::AddNames`).
     add_names: design::memo::Memo<design::memo::Revision, std::sync::Arc<plan::AddNames>>,
-    /// The lists the plan view was last made with: the Add menus' pickers read them.
-    add_names_shown: Option<std::sync::Arc<plan::AddNames>>,
     draft: Option<Draft>,
     form: Option<Form>,
     /// The template the last session made in this run of the app used, by campaign. The New
@@ -4259,18 +4257,24 @@ impl Sessions {
 
     /// Words at the end of the plan in this session's note, so that the file holds the plan.
     pub fn add_to_plan(&mut self, name: &str) {
-        self.add_link_to_plan(&format!("[[{name}]]"));
+        if self.draft.is_none() || self.selected.is_none() {
+            return;
+        }
+        if let Err(why) = self.add_link_to_plan(&format!("[[{name}]]")) {
+            self.say(Tone::Warning, why, None);
+        }
     }
 
-    /// A plan line of `link` (`[[…]]`), added to the open note's plan.
-    pub fn add_link_to_plan(&mut self, link: &str) {
+    /// A plan line of `link` (`[[…]]`), added to the open note's plan. `Err`: nothing was
+    /// written, and why.
+    pub fn add_link_to_plan(&mut self, link: &str) -> Result<(), String> {
         let (Some(draft), Some(session)) = (&mut self.draft, self.selected) else {
-            return;
+            return Err("Open a session first, then add it.".to_owned());
         };
         let line = format!("- {link}");
         // A picker's line: no result line, no Undo of its own. The note's own write: Ctrl+Z takes
         // it back. Read back (`insert_in_plan`): a line that would not show in the plan is not
-        // written, and the page says why.
+        // written, and the caller says why.
         let mut not_shown = None;
         let result = draft.apply_own(session, Apply::WithTyping, |words| {
             let mut words = words.to_owned();
@@ -4279,10 +4283,9 @@ impl Sessions {
                 .ok()?;
             Some(words)
         });
-        if let Err(fault @ crate::sessions::ActFault::NotShown(_)) =
-            crate::sessions::with_shown(result, not_shown)
-        {
-            self.say(Tone::Warning, fault.words().to_owned(), None);
+        match crate::sessions::with_shown(result, not_shown) {
+            Err(fault @ crate::sessions::ActFault::NotShown(_)) => Err(fault.words().to_owned()),
+            _ => Ok(()),
         }
     }
 

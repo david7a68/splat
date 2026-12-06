@@ -272,6 +272,10 @@ pub(crate) fn render(
             .clear("No fight")
             .create("Create")
             .on_pick(|root, pick, _, cx| {
+                // A pick the act refuses: the picker stays open and says why.
+                if pick == kit::Pick::Row(7) {
+                    return kit::Answer::Refused("Fight 7 is in use. Pick another.".into());
+                }
                 if let Some(gallery) = &mut root.gallery {
                     gallery.fight = match &pick {
                         kit::Pick::Row(key) => Some(*key),
@@ -280,6 +284,7 @@ pub(crate) fn render(
                     gallery.picked = Some(pick);
                 }
                 cx.notify();
+                kit::Answer::Took
             }),
     ));
     let rematch = div().w(px(240.0)).child(kit::field(
@@ -303,6 +308,7 @@ pub(crate) fn render(
                     };
                 }
                 cx.notify();
+                kit::Answer::Took
             }),
     ));
     let fields = fields.child(fights).child(rematch);

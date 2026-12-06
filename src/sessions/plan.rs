@@ -88,86 +88,136 @@ fn as_sentence(words: &str) -> Sentence {
 /// A list longer than this gets a search, and it scrolls instead of leaving the window.
 pub const FIGHT_SEARCH_FROM: usize = 8;
 
-/// What the Add menus list: the campaign's fights and groups, each list by id with its names'
-/// index and its file (`matching::choices::ChoiceList`), so two of one name are two rows. Made
-/// once for each read of them (`Plan::fights_revision`), where the plan view's data is made
+/// One file an Add menu lists: a fight's or a group's id and its path from the campaign's root.
+/// A menu's row is this file, so a pick names the file the DM saw, never only its id (a sync
+/// copy keeps the id) or its name.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct AddFile {
+    pub id: Uuid,
+    pub path: Arc<str>,
+}
+
+/// What the Add menus list: the campaign's fights and groups, each list by file with its names'
+/// index (`matching::choices::ChoiceList`), so two of one name are two rows. Made once for each
+/// read of them (`Plan::fights_revision`), where the plan view's data is made
 /// (`Sessions::gv_plan`), never at a menu's open or a keystroke. A menu's search reads only the
-/// names its words can be in.
+/// names its words can be in. What a pick writes is decided at the pick (`plan_link_to`).
 pub struct AddNames {
     /// The read of the fights and groups these are.
     revision: design::memo::Revision,
     /// The Fight menu's list, then the Group menu's.
-    lists: [splat_content::matching::choices::ChoiceList<Uuid>; 2],
-    /// Each fight's, then each group's name, by id.
-    targets: [std::collections::HashMap<Uuid, String>; 2],
-    /// The ids each name (in lower case) names, of both kinds: a plan link by a name that
-    /// another fight or group shares names none (`PlanNames`).
-    named: std::collections::HashMap<String, Vec<Uuid>>,
+    lists: [splat_content::matching::choices::ChoiceList<AddFile>; 2],
 }
 
 impl AddNames {
     pub(super) fn new(plan: &Plan<'_>) -> Self {
-        let fights: Vec<(Uuid, String, String)> = plan
+        let list = |items: Vec<(Uuid, &str, &str)>| {
+            splat_content::matching::choices::ChoiceList::new(items.into_iter().map(
+                |(id, name, path)| {
+                    (
+                        AddFile {
+                            id,
+                            path: path.into(),
+                        },
+                        name.to_owned(),
+                        Some(path.to_owned()),
+                    )
+                },
+            ))
+        };
+        let fights = plan
             .fights
             .iter()
-            .map(|fight| (fight.id, fight.name.clone(), fight.path.clone()))
+            .map(|fight| (fight.id, fight.name.as_str(), fight.path.as_str()))
             .collect();
-        let groups: Vec<(Uuid, String, String)> = plan
+        let groups = plan
             .groups
             .iter()
-            .map(|group| (group.id, group.name.clone(), group.path.clone()))
+            .map(|group| (group.id, group.name.as_str(), group.path.as_str()))
             .collect();
-        let mut named: std::collections::HashMap<String, Vec<Uuid>> =
-            std::collections::HashMap::new();
-        for (id, name, _) in fights.iter().chain(&groups) {
-            named.entry(name.to_lowercase()).or_default().push(*id);
-        }
-        let list = |items: &[(Uuid, String, String)]| {
-            splat_content::matching::choices::ChoiceList::new(
-                items
-                    .iter()
-                    .map(|(id, name, path)| (*id, name.clone(), Some(path.clone()))),
-            )
-        };
-        let targets = |items: Vec<(Uuid, String, String)>| {
-            items.into_iter().map(|(id, name, _)| (id, name)).collect()
-        };
         Self {
             revision: plan.fights_revision,
-            lists: [list(&fights), list(&groups)],
-            targets: [targets(fights), targets(groups)],
-            named,
+            lists: [list(fights), list(groups)],
         }
     }
 
     /// The Group menu's list when `group`, else the Fight menu's.
-    pub fn choices(&self, group: bool) -> &splat_content::matching::choices::ChoiceList<Uuid> {
+    pub fn choices(&self, group: bool) -> &splat_content::matching::choices::ChoiceList<AddFile> {
         &self.lists[usize::from(group)]
-    }
-
-    /// The plan link that names the fight (or the group, when `group`) of `id` and nothing else:
-    /// its name. The plan links by name (`PlanNames`), so a name that another fight or group
-    /// shares can plan neither; why, for that one.
-    pub fn link(&self, group: bool, id: Uuid) -> Result<String, String> {
-        let name = self.targets[usize::from(group)]
-            .get(&id)
-            .ok_or_else(|| "That is no longer in the campaign.".to_owned())?;
-        let name = name.trim();
-        let alone = self
-            .named
-            .get(&name.to_lowercase())
-            .is_some_and(|ids| ids.iter().all(|other| *other == id));
-        if !alone {
-            return Err(format!(
-                "More than one fight or group is named {name}, so the plan cannot link this one. Rename one of them, then add it."
-            ));
-        }
-        Ok(format!("[[{name}]]"))
     }
 
     /// The read of the fights and groups these are.
     pub fn revision(&self) -> design::memo::Revision {
         self.revision
+    }
+}
+
+/// The plan line's link for the fight (or the group, when `group`) in `file`, decided at the
+/// pick against the newest lists the app holds (`plan`). The ONE rule of what a pick may write:
+/// the link it would write is read by the plan's own reader (`each_link`) and resolved by the
+/// plan's own match (`Lines`, `PlanNames`), and it is written only when that names exactly this
+/// file. Anything else is refused, and why: a file that is gone, a name that another file has
+/// (or a copy that keeps the id), or a name that a link reads as something else (`#`, `|`).
+pub(super) fn plan_link_to(plan: &Plan<'_>, group: bool, file: &AddFile) -> Result<String, String> {
+    let items: Vec<(Uuid, &str, &str)> = if group {
+        plan.groups
+            .iter()
+            .map(|group| (group.id, group.name.as_str(), group.path.as_str()))
+            .collect()
+    } else {
+        plan.fights
+            .iter()
+            .map(|fight| (fight.id, fight.name.as_str(), fight.path.as_str()))
+            .collect()
+    };
+    let Some(at) = items
+        .iter()
+        .position(|(id, _, path)| *id == file.id && *path == &*file.path)
+    else {
+        return Err(format!(
+            "{} is no longer in the campaign, or it changed. Look at the list again.",
+            file.path
+        ));
+    };
+    let name = items[at].1.trim();
+    let link = format!("[[{name}]]");
+    let read = crate::sessions::each_link(&format!("- {link}"));
+    let resolved = match read.as_slice() {
+        [(linked, _)] => Lines::new(plan).resolve(linked, plan),
+        _ => Resolved::None,
+    };
+    let picked = if group {
+        Target::Group(at)
+    } else {
+        Target::Fight(at)
+    };
+    match resolved {
+        Resolved::One(target) if target == picked => Ok(link),
+        Resolved::Many(targets) => {
+            // Another file of this name, else a copy that keeps this file's id.
+            let shared_name = targets.iter().any(|target| {
+                let other = match *target {
+                    Target::Fight(at) => plan.fights.get(at).map(|fight| fight.name.as_str()),
+                    Target::Group(at) => plan.groups.get(at).map(|group| group.name.as_str()),
+                };
+                *target != picked
+                    && other.is_some_and(|other| other.trim().eq_ignore_ascii_case(name))
+            });
+            Err(if shared_name {
+                format!(
+                    "More than one fight or group is named {name}, so the plan cannot link this one. Rename one of them, then add it."
+                )
+            } else {
+                format!(
+                    "Another file has the id of {}, so the plan cannot link it. Remove the copy, then add it.",
+                    file.path
+                )
+            })
+        }
+        Resolved::One(_) | Resolved::None => Err(format!(
+            "A link to {name} would not lead to {}, so the plan cannot link it. Rename it without # | [ ] ^, then add it.",
+            file.path
+        )),
     }
 }
 
@@ -6804,6 +6854,27 @@ mod tests {
                 id: Uuid::new_v4(),
                 ..planned_fight(&format!("Saltrunner Raid {at}"), "")
             }));
+            // A name a link reads as a heading of another fight's (`Bridge #2` → `Bridge`), and a
+            // sync copy that keeps its fight's id under a new name.
+            let copied = Uuid::new_v4();
+            fights.extend([
+                PlanFight {
+                    id: Uuid::new_v4(),
+                    ..planned_fight("Bridge", "Encounters/Bridge.md")
+                },
+                PlanFight {
+                    id: Uuid::new_v4(),
+                    ..planned_fight("Bridge #2", "Encounters/Bridge #2.md")
+                },
+                PlanFight {
+                    id: copied,
+                    ..planned_fight("Wolf Den", "Encounters/Wolf Den.md")
+                },
+                PlanFight {
+                    id: copied,
+                    ..planned_fight("Wolf Den Copy", "Encounters/Wolf Den Copy.md")
+                },
+            ]);
             let group = |name: String| {
                 std::sync::Arc::new(crate::encounter_run::RunGroup {
                     id: Uuid::new_v4(),
@@ -6826,7 +6897,7 @@ mod tests {
                 .map(|at| group(format!("{} Pack {at}", words[at % 8])))
                 .collect();
             groups.push(group("Saltrunner Crew".into()));
-            // A group that shares a fight's name: a pick of either links it by its path.
+            // A group that shares a fight's name: a pick of either is refused.
             groups.push(group("Bridge Bridge 0".into()));
             let read = crate::design::memo::Revised::new(()).revision();
             let plan = Plan {
@@ -6900,18 +6971,47 @@ mod tests {
                 asked.push((read, listed.len().min(3)));
             }
             reads.push(asked);
-            // A pick is by id: a name of its own links by the name; a name a group shares can
-            // plan neither, and the pick says why.
-            let id_of = |name: &str| fights.iter().find(|fight| fight.name == name).unwrap().id;
+            // A pick is of a file: its link is written only when the plan's own reader and match
+            // read it as that file, and anything else is refused with its reason.
+            let file_of = |name: &str| {
+                let fight = fights.iter().find(|fight| fight.name == name).unwrap();
+                AddFile {
+                    id: fight.id,
+                    path: fight.path.as_str().into(),
+                }
+            };
+            let pick = |name: &str| plan_link_to(&plan, false, &file_of(name));
             assert_eq!(
-                view.menus.link(false, id_of("Ambush Bridge 1")),
+                pick("Ambush Bridge 1"),
                 Ok("[[Ambush Bridge 1]]".to_owned())
             );
+            assert_eq!(pick("Bridge"), Ok("[[Bridge]]".to_owned()));
+            for (name, why) in [
+                ("Bridge Bridge 0", "More than one fight or group is named"),
+                ("Bridge #2", "would not lead to Encounters/Bridge #2.md"),
+                (
+                    "Wolf Den",
+                    "Another file has the id of Encounters/Wolf Den.md",
+                ),
+                (
+                    "Wolf Den Copy",
+                    "Another file has the id of Encounters/Wolf Den Copy.md",
+                ),
+            ] {
+                let picked = pick(name);
+                assert!(
+                    picked.as_ref().is_err_and(|words| words.contains(why)),
+                    "{name}: refused, {why:?}: {picked:?}"
+                );
+            }
+            let gone = AddFile {
+                id: Uuid::new_v4(),
+                path: "Encounters/Gone.md".into(),
+            };
             assert!(
-                view.menus
-                    .link(false, id_of("Bridge Bridge 0"))
-                    .is_err_and(|why| why.contains("More than one fight or group is named")),
-                "a shared name is refused with its reason"
+                plan_link_to(&plan, false, &gone)
+                    .is_err_and(|why| why.contains("Encounters/Gone.md is no longer")),
+                "a file that left the lists is refused"
             );
         }
         assert_eq!(reads[0], reads[1], "the same reads at 1,000 and at 10,000");

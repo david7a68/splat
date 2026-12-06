@@ -886,16 +886,17 @@ impl Sessions {
         plan.group_open && self.group_session == self.selected
     }
 
-    /// The fight (or the group, when `group`) of `id`, chosen in an Add menu, joins the plan by a
-    /// link that names it and nothing else (`AddNames::link`).
-    pub fn gv_menu_choose(&mut self, group: bool, id: Uuid) {
-        let Some(names) = self.add_names_shown.clone() else {
-            return;
-        };
-        match names.link(group, id) {
-            Ok(link) => self.add_link_to_plan(&link),
-            Err(why) => self.say(crate::design::Tone::Warning, why, None),
-        }
+    /// The fight (or the group, when `group`) in `file`, chosen in an Add menu, joins the plan by
+    /// a link that names that file and nothing else (`plan::plan_link_to`), decided against the
+    /// newest lists (`plan`). `Err`: nothing was written, and why, for the menu to show.
+    pub fn gv_menu_choose(
+        &mut self,
+        group: bool,
+        file: &super::plan::AddFile,
+        plan: &Plan<'_>,
+    ) -> Result<(), String> {
+        let link = super::plan::plan_link_to(plan, group, file)?;
+        self.add_link_to_plan(&link)
     }
 }
 
@@ -2174,7 +2175,7 @@ pub struct PlanView {
     pub orders: Vec<Option<super::RowOrder>>,
 }
 
-pub use super::plan::{AddNames, FightCell, log_notice, log_room};
+pub use super::plan::{AddFile, AddNames, FightCell, log_notice, log_room};
 
 /// How an open played fight ended (`Sessions::fight_block`): its players' final HP in the
 /// party's order, `Log`, `Whole run` and `Timeline`, and the Log's rows while it is open; or
@@ -2444,14 +2445,9 @@ impl Sessions {
                 .then_some("The timeline file must be repaired first."),
             fight_blocked: plan.blocked.map(str::to_owned),
             group_blocked: plan.group_blocked.map(str::to_owned),
-            menus: {
-                let menus =
-                    std::sync::Arc::clone(self.add_names.get_or(plan.fights_revision, || {
-                        std::sync::Arc::new(super::plan::AddNames::new(plan))
-                    }));
-                self.add_names_shown = Some(std::sync::Arc::clone(&menus));
-                menus
-            },
+            menus: std::sync::Arc::clone(self.add_names.get_or(plan.fights_revision, || {
+                std::sync::Arc::new(super::plan::AddNames::new(plan))
+            })),
             scene_field: self.scenes.field.as_ref().map(|field| field.words.clone()),
             scene_link_error: self.scenes.link_error.clone(),
             scene_focus: std::mem::take(&mut self.scenes.focus_now),

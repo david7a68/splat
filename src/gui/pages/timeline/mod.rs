@@ -722,6 +722,7 @@ fn filters(root: &SplatRoot, page_width: Pixels, cx: &mut Context<SplatRoot>) ->
             kit::Pick::Clear | kit::Pick::Create(_) => None,
         };
         cx.notify();
+        kit::Answer::Took
     });
     let mut new_events = kit::Picker::new(
         "timeline-new-events-session",
@@ -753,6 +754,7 @@ fn filters(root: &SplatRoot, page_width: Pixels, cx: &mut Context<SplatRoot>) ->
                 root.app.timeline_page.new_events_to = Some(chosen);
             }
             cx.notify();
+            kit::Answer::Took
         }));
     let wide = page_width >= LIST_MEASURE;
     let row = div()

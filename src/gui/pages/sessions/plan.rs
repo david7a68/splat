@@ -11,7 +11,8 @@
 use super::{footer, with_plan};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::sessions::page::gpui_facade::{
-    EventRow, FightRow, GroupRow, ManyRow, PlanAct, PlanRow, PlanView, SceneRow, SecondLine,
+    AddFile, EventRow, FightRow, GroupRow, ManyRow, PlanAct, PlanRow, PlanView, SceneRow,
+    SecondLine,
 };
 use crate::sessions::page::{PlanMove, RowId, RowOrder};
 use crate::timeline::Kind;
@@ -667,8 +668,9 @@ fn add_menu(
     let at = usize::from(group);
     // The picker's search and list (`kit::picker::Hosted`), made new as the menu opens, so its
     // words start empty. It reads the lists from its own small view (`AddView`), which this
-    // frame gives the plan view's lists; a pick is by the fight's or the group's id, and acts
-    // once the picker's own update ends.
+    // frame gives the plan view's lists. A pick is of the row's file, decided at once against
+    // the newest lists (`gv_menu_choose`): a refusal keeps the menu, its words and its rows, and
+    // the picker shows why.
     if !was_open || root.pages.sessions.add_menu[at].is_none() {
         let names = cx.new(|_| AddView { names: None });
         let host = cx.weak_entity();
@@ -678,17 +680,22 @@ fn add_menu(
             (AddChoices { group }, names.clone()),
             None,
             move |_: &mut AddView, pick, window, cx| {
-                let kit::picker::Pick::Row(chosen) = pick else {
-                    return;
+                let kit::picker::Pick::Row(file) = pick else {
+                    return kit::Answer::Took;
                 };
-                let host = host.clone();
-                window.defer(cx, move |window, cx| {
-                    let _ = host.update(cx, |root, cx| {
-                        root.app.sessions.gv_menu_choose(group, chosen);
-                        kit::menu::close_open_popup(window, cx);
-                        cx.notify();
-                    });
+                let answer = host.update(cx, |root, cx| {
+                    cx.notify();
+                    with_plan(root, |sessions, _, _, plan| {
+                        sessions.gv_menu_choose(group, &file, plan)
+                    })
                 });
+                match answer {
+                    Ok(Some(Err(why))) => kit::Answer::Refused(why.into()),
+                    Ok(Some(Ok(()))) | Ok(None) | Err(_) => {
+                        kit::menu::close_open_popup(window, cx);
+                        kit::Answer::Took
+                    }
+                }
             },
             cx,
         );
@@ -754,14 +761,14 @@ pub(in crate::gui::pages) struct AddView {
     names: Option<std::sync::Arc<crate::sessions::page::gpui_facade::AddNames>>,
 }
 
-/// An Add menu's rows: the campaign's fights, or its groups (`AddNames`), each by its id; two of
+/// An Add menu's rows: the campaign's fights, or its groups (`AddNames`), each by its file; two of
 /// one name show their files.
 pub(in crate::gui::pages) struct AddChoices {
     group: bool,
 }
 
 impl kit::PickerSource<AddView> for AddChoices {
-    type Key = uuid::Uuid;
+    type Key = AddFile;
     type Matches = Option<splat_content::matching::choices::Found>;
     type Revision = Option<crate::design::memo::Revision>;
 
@@ -785,7 +792,7 @@ impl kit::PickerSource<AddView> for AddChoices {
         view: &AddView,
         found: &Self::Matches,
         range: std::ops::Range<usize>,
-    ) -> Vec<kit::PickerRow<uuid::Uuid>> {
+    ) -> Vec<kit::PickerRow<AddFile>> {
         let (Some(names), Some(found)) = (view.names.as_ref(), found) else {
             return Vec::new();
         };
@@ -806,7 +813,7 @@ impl kit::PickerSource<AddView> for AddChoices {
             .collect()
     }
 
-    fn position(&self, view: &AddView, found: &Self::Matches, key: &uuid::Uuid) -> Option<usize> {
+    fn position(&self, view: &AddView, found: &Self::Matches, key: &AddFile) -> Option<usize> {
         let names = view.names.as_ref()?;
         names.choices(self.group).position(found.as_ref()?, key)
     }
@@ -1974,6 +1981,7 @@ fn scene_field(
             Err(_) => {}
         }
         cx.notify();
+        kit::Answer::Took
     });
     let field = kit::TextField::new("plan-scene-field", words)
         .focus(focus)
