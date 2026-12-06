@@ -19,8 +19,8 @@ use crate::gui::theme::{
     Density, FOCUS_WIDTH, RADIUS_CONTROL, S, SCROLL_BAR_WIDTH, Type, TypeExt, XS, colors,
 };
 use gpui::{
-    AnyElement, App, ElementId, IntoElement, ParentElement, RenderOnce, SharedString, Styled,
-    Window, div, prelude::*, px,
+    AnyElement, App, ElementId, FocusHandle, IntoElement, ParentElement, RenderOnce, SharedString,
+    Styled, Window, div, prelude::*, px,
 };
 use gpui_component::scroll::ScrollableElement as _;
 use splat_content::content::creature_filter::{Facet, Filter, challenge_value};
@@ -46,6 +46,27 @@ const MENU_WIDTH: gpui::Pixels = px(280.0);
 struct OpenFacts(std::collections::HashMap<ElementId, Vec<Facet>>);
 
 impl gpui::Global for OpenFacts {}
+
+/// The keyboard focus of a fact's heading in `bar`'s menu.
+fn heading_focus(bar: &ElementId, facet: Facet, window: &mut Window, cx: &mut App) -> FocusHandle {
+    super::focus::own_handle(&child(bar, format!("fact:{}", facet.label())), window, cx)
+}
+
+/// The one way a fact closes (its heading's press, or Escape inside the menu): its values go, and
+/// its heading takes the keyboard, so a value that had it never leaves the open menu without it.
+fn collapse(
+    bar: &ElementId,
+    facet: Facet,
+    heading: &FocusHandle,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if let Some(open) = cx.default_global::<OpenFacts>().0.get_mut(bar) {
+        open.retain(|f| *f != facet);
+    }
+    window.focus(heading, cx);
+    window.refresh();
+}
 
 fn open_facts(id: &ElementId, cx: &App) -> Vec<Facet> {
     cx.try_global::<OpenFacts>()
@@ -159,20 +180,21 @@ impl RenderOnce for FilterBar {
                 // it.
                 let bar = self.id.clone();
                 let facts = self.facts;
-                let shown: Vec<Facet> = choices
+                let shown: Vec<(Facet, FocusHandle)> = choices
                     .keys()
                     .copied()
                     .filter(|facet| facts.contains(facet))
+                    .map(|facet| (facet, heading_focus(&self.id, facet, window, cx)))
                     .collect();
                 super::menu::on_inner_escape(
                     &Self::menu_id(&self.id),
-                    move |_, cx| {
-                        let Some(open) = cx.default_global::<OpenFacts>().0.get_mut(&bar) else {
-                            return false;
-                        };
-                        match open.iter().rposition(|facet| shown.contains(facet)) {
-                            Some(at) => {
-                                open.remove(at);
+                    move |window, cx| {
+                        let last = open_facts(&bar, cx).into_iter().rev().find_map(|open| {
+                            shown.iter().find(|(facet, _)| *facet == open).cloned()
+                        });
+                        match last {
+                            Some((facet, heading)) => {
+                                collapse(&bar, facet, &heading, window, cx);
                                 true
                             }
                             None => false,
@@ -263,7 +285,8 @@ fn menu(
         let bar = id.clone();
         let word: SharedString = facet_word(filter, facet).into();
         let row_id = child(id, format!("fact:{}", facet.label()));
-        let keyboard = super::focus::own_handle(&row_id, window, cx).tab_stop(true);
+        let keyboard = heading_focus(id, facet, window, cx).tab_stop(true);
+        let heading = keyboard.clone();
         let row =
             div()
                 .id(row_id.clone())
@@ -288,17 +311,13 @@ fn menu(
                     SharedString::new_static(if here { icons::DOWN } else { icons::NEXT }),
                 ))
                 .on_click(move |_, window, cx| {
-                    let open = cx
-                        .default_global::<OpenFacts>()
-                        .0
-                        .entry(bar.clone())
-                        .or_default();
-                    if let Some(at) = open.iter().position(|f| *f == facet) {
-                        open.remove(at);
+                    if open_facts(&bar, cx).contains(&facet) {
+                        collapse(&bar, facet, &heading, window, cx);
                     } else {
-                        open.push(facet);
+                        let open = cx.default_global::<OpenFacts>();
+                        open.0.entry(bar.clone()).or_default().push(facet);
+                        window.refresh();
                     }
-                    window.refresh();
                 });
         let row = super::focus::tab_stop(row, &keyboard, super::focus::Ring::Border, window, cx);
         let row = target(row, word);

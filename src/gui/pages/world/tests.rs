@@ -429,6 +429,18 @@ fn list_tools(mut shell: Shell, size: &str) {
     assert_eq!(types(&mut shell), 1, "Enter, Down and Space choose a type");
     shell.press("escape");
     assert!(menu_open(&mut shell), "Escape closes the open fact first");
+    // The value with the keyboard went with its fact: the keyboard is on the fact's heading, so
+    // Enter opens Type again, and Down and Space take the type back.
+    shell.press("enter");
+    shell.press("down");
+    shell.press("space");
+    assert_eq!(
+        types(&mut shell),
+        0,
+        "after Escape the keyboard is on Type: Enter opens it again"
+    );
+    shell.press("escape");
+    assert!(menu_open(&mut shell), "Escape closes the open fact first");
     shell.press("escape");
     assert!(!menu_open(&mut shell), "then the menu");
     shell.press("enter");
