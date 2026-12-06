@@ -383,14 +383,17 @@ pub(crate) enum CampaignSave {
     Details,
     /// Link and folder's Save folder.
     SessionFolder,
+    /// Link and folder's Save run folder.
+    RunFolder,
     /// No campaign form on screen.
     Nothing,
 }
 
 /// The owner of Ctrl+S now. On Settings, the details form while it is open on the Account tab
 /// (on another tab it is not on screen). On Link and folder, the details form while it holds
-/// changes, else the session folder: an open, unchanged details form does not take the key
-/// from the folder the DM edits. The add form takes Enter instead.
+/// changes, else the run folder while it alone holds changes, else the session folder: an
+/// open, unchanged form does not take the key from the folder the DM edits. The add form takes
+/// Enter instead.
 pub(crate) fn campaign_save(root: &SplatRoot) -> CampaignSave {
     let editing = root.app.campaigns.editing().is_some();
     match root.app.page {
@@ -402,6 +405,8 @@ pub(crate) fn campaign_save(root: &SplatRoot) -> CampaignSave {
         crate::Page::Campaign if root.app.campaign_tab() == crate::CampaignTab::Link => {
             if editing && !root.app.campaigns.form_unchanged() {
                 CampaignSave::Details
+            } else if root.app.encounters.folder_unsaved() && !root.app.sessions.folder_unsaved() {
+                CampaignSave::RunFolder
             } else {
                 CampaignSave::SessionFolder
             }

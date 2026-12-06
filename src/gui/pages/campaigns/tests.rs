@@ -523,13 +523,8 @@ fn packages_choose_and_discard() {
     assert!(shell.closed_after_a_frame(), "then the window closes");
 }
 
-/// Rules and runs: an edit makes the form Unsaved; Discard brings the saved settings back with
-/// its Undo in the footer, and the Undo puts the edit back.
-#[test]
-fn rules_and_runs_discard_and_undo() {
-    let mut shell = campaign("campaign-rules");
-    shell.click("Rules and runs");
-    assert!(shell.read(|root| root.app.campaign_tab() == CampaignTab::RunSettings));
+/// Wait for the run settings' read (it runs on a thread, in real time).
+fn run_settings_read(shell: &mut Shell) {
     for _ in 0..200 {
         if shell.read(|root| root.app.encounters.run_form().is_some()) {
             break;
@@ -537,6 +532,19 @@ fn rules_and_runs_discard_and_undo() {
         shell.wait(std::time::Duration::from_millis(50));
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
+    assert!(shell.read(|root| root.app.encounters.run_form().is_some()));
+}
+
+/// The rules on Rules and runs and the run folder on Link and folder are two drafts (issue
+/// #1130). An edit makes its own form Unsaved; its Discard brings the saved value back with its
+/// own Undo, which puts the edit back and leaves the other draft as it is; each Save writes its
+/// own value, and the read after it keeps the other draft.
+#[test]
+fn rules_and_runs_discard_and_undo() {
+    let mut shell = campaign("campaign-rules");
+    shell.click("Rules and runs");
+    assert!(shell.read(|root| root.app.campaign_tab() == CampaignTab::RunSettings));
+    run_settings_read(&mut shell);
     shell.capture("campaign-rules__01-rules-and-runs__1200x800");
     // Row 10: the stated party a fight is weighed for, while the campaign has none. Its switch
     // starts it at four at level 1, and its steppers change it.
@@ -549,24 +557,144 @@ fn rules_and_runs_discard_and_undo() {
     shell.click("Increase Level");
     assert_eq!(stated(&mut shell), Some((4, 2)));
     shell.capture("campaign-rules__01b-stated-party__1200x800");
-    let saved = shell.read(|root| root.app.encounters.run_form().expect("the form").folder);
+    let ties = |shell: &mut Shell| {
+        shell.read(|root| {
+            root.app
+                .encounters
+                .run_form()
+                .expect("the form")
+                .roster_ties
+        })
+    };
+    let folder = |shell: &mut Shell| {
+        shell.read(|root| {
+            root.app
+                .encounters
+                .run_folder()
+                .expect("the folder")
+                .to_owned()
+        })
+    };
+    let saved_ties = ties(&mut shell);
+    shell.click("Break initiative ties in roster order");
+    assert_eq!(ties(&mut shell), !saved_ties);
+    shell.click("Discard");
+    assert_eq!(ties(&mut shell), saved_ties);
+    shell.capture("campaign-rules__02-discarded__1200x800");
+    shell.click("Undo discard of Rules and runs");
+    assert_eq!(ties(&mut shell), !saved_ties);
+    // The run folder is with the Session folder, a draft of its own.
+    shell.click("Link and folder");
+    let saved = folder(&mut shell);
     let id = shell.read(|root| root.app.campaigns.active_campaign().expect("a campaign").id);
     shell.click(&format!("id:run_folder-{id}"));
     shell.type_text(" 2");
-    assert_eq!(
-        shell.read(|root| root.app.encounters.run_form().expect("the form").folder),
-        format!("{saved} 2")
+    assert_eq!(folder(&mut shell), format!("{saved} 2"));
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(text, _)| text == "Run folder draft"),
+        "the rail names the run folder's draft"
     );
-    shell.click("Discard");
+    shell.click("id:run-folder-discard");
+    assert_eq!(folder(&mut shell), saved);
+    shell.capture("campaign-rules__03-run-folder-discarded__1200x800");
+    shell.click("Undo discard of run folder");
+    assert_eq!(folder(&mut shell), format!("{saved} 2"));
     assert_eq!(
-        shell.read(|root| root.app.encounters.run_form().expect("the form").folder),
-        saved
+        ties(&mut shell),
+        !saved_ties,
+        "the folder's Discard and Undo leave the rules draft as it is"
     );
-    shell.capture("campaign-rules__02-discarded__1200x800");
-    shell.click("Undo discard of Rules and runs");
+    // Ctrl+S here is the run folder's while it alone holds a change. The campaign's paused run
+    // stays in the old folder, so Save waits for the warning's choices (ruling M4) and the key
+    // writes nothing.
+    use crate::gui::pages::settings::campaign_list::{CampaignSave, campaign_save};
+    assert!(shell.read(|root| campaign_save(root) == CampaignSave::RunFolder));
+    shell.press("ctrl-s");
+    assert!(
+        shell.read(|root| root.app.encounters.folder_unsaved()),
+        "Save waits for the folder warning's choices"
+    );
+    // A choice saves the folder. Until the read after it lands, closing still asks for the
+    // rules draft: it stays where it lives.
+    let name = shell.read(|root| {
+        root.app
+            .campaigns
+            .active_campaign()
+            .expect("a campaign")
+            .name
+    });
+    let asks = |shell: &mut Shell, line: &str| {
+        let asked = !shell.update(|root, window, cx| root.should_close(window, cx));
+        let said = shell.texts().iter().any(|(text, _)| text == line);
+        if asked {
+            shell.click("Keep editing");
+        }
+        asked && said
+    };
+    let held = |shell: &mut Shell, on: bool| {
+        shell.update(move |root, _, _| root.app.encounters.hold_reads = on);
+    };
+    held(&mut shell, true);
+    shell.click("Save without moving");
+    assert!(
+        shell.read(|root| root.app.encounters.run_folder().is_none()),
+        "the read after the save is held"
+    );
+    assert!(
+        asks(
+            &mut shell,
+            &format!("Run settings for {name} have unsaved changes.")
+        ),
+        "closing during the folder's save asks for the rules draft"
+    );
+    held(&mut shell, false);
+    run_settings_read(&mut shell);
+    assert!(
+        !shell.read(|root| root.app.encounters.folder_unsaved()),
+        "the choice saved the run folder"
+    );
+    assert_eq!(folder(&mut shell), format!("{saved} 2"));
     assert_eq!(
-        shell.read(|root| root.app.encounters.run_form().expect("the form").folder),
-        format!("{saved} 2")
+        ties(&mut shell),
+        !saved_ties,
+        "the folder's Save kept the rules draft"
+    );
+    shell.capture("campaign-rules__04-run-folder-saved__1200x800");
+    // The other order: the rules save while the folder holds a change.
+    shell.click("Link and folder");
+    shell.click(&format!("id:run_folder-{id}"));
+    shell.press("end");
+    shell.type_text(" 3");
+    shell.click("Rules and runs");
+    held(&mut shell, true);
+    shell.click("Save run settings");
+    assert!(
+        asks(
+            &mut shell,
+            &format!("The run folder for {name} has unsaved changes.")
+        ),
+        "closing during the rules' save asks for the folder draft"
+    );
+    held(&mut shell, false);
+    run_settings_read(&mut shell);
+    assert!(!shell.read(|root| root.app.encounters.settings_unsaved()));
+    assert_eq!(ties(&mut shell), !saved_ties, "the rules saved");
+    // The new folder holds no run: the folder's change leaves none, and Ctrl+S saves it.
+    shell.click("Link and folder");
+    assert!(shell.read(|root| campaign_save(root) == CampaignSave::RunFolder));
+    shell.press("ctrl-s");
+    run_settings_read(&mut shell);
+    assert!(
+        !shell.read(|root| root.app.encounters.folder_unsaved()),
+        "Ctrl+S saved the run folder"
+    );
+    assert_eq!(
+        (ties(&mut shell), folder(&mut shell)),
+        (!saved_ties, format!("{saved} 2 3")),
+        "the file holds both saves"
     );
 }
 
@@ -1583,12 +1711,43 @@ fn data_integrity() {
     );
     assert!(shell.bounds("Resume").is_none(), "no Resume");
     shell.capture("data-integrity__06-run-folder-gone__1200x800");
-    // The folder back, its runs show again, byte for byte.
+    // Choose folder opens the run folder, with the Session folder on Link and folder.
+    shell.click("Choose folder");
+    assert!(
+        shell
+            .read(|root| root.app.page == Page::Campaign
+                && root.app.campaign_tab() == CampaignTab::Link),
+        "Choose folder opens Link and folder"
+    );
+    assert!(
+        shell.bounds("Save run folder").is_some(),
+        "with the run folder"
+    );
+    // The keyboard is in the run folder field: the DM types there at once.
+    let before = shell.read(|root| root.app.encounters.run_folder().map(str::to_owned));
+    shell.type_text(" x");
+    assert_eq!(
+        shell.read(|root| root.app.encounters.run_folder().map(str::to_owned)),
+        before.map(|folder| format!("{folder} x")),
+        "Choose folder puts the keyboard in the run folder field"
+    );
+    shell.click("id:run-folder-discard");
+    // The folder back: Encounters shows its runs again, with Resume, and their files keep
+    // their bytes.
     fs::rename(&moved, &run_folder).unwrap();
+    shell.click("id:nav-Encounters");
     let active = campaign.clone();
     shell.update(move |root, _, _| root.app.encounters.read_runs_again(&active));
     shell.settle();
-    assert!(!shown(&mut shell, UNFINISHED_GONE));
+    assert!(
+        !shown(&mut shell, UNFINISHED_GONE) && !shown(&mut shell, ENDED_GONE),
+        "Encounters no longer says the folder is gone: {:?}",
+        all_texts(&mut shell)
+    );
+    assert!(
+        shell.bounds("Resume").is_some(),
+        "the paused run's row and its Resume are back"
+    );
     assert_eq!(run_bytes(&run_folder), bytes_before);
     // 07: the session folder moved away: the page says so, with Choose folder, and no New
     // session.

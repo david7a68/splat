@@ -1,9 +1,9 @@
-//! Campaign → Rules and runs: the run folder, how NPCs roll
-//! initiative, ties in roster order, the inspiration rule when there are several, the house
-//! rules in play, then the save row; the tab's footer holds the discard's Undo, the unread rule
-//! choices, the runs a folder change leaves with their two choices, and the errors.
+//! Campaign → Rules and runs: how NPCs roll initiative, ties in roster order, the inspiration
+//! rule when there are several, the house rules in play, then the save row; the tab's footer
+//! holds the discard's Undo, the unread rule choices and the errors. The run folder is on Link
+//! and folder, with the Session folder (`link.rs`).
 use crate::gui::SplatRoot;
-use crate::gui::kit::{self, Checkbox, Dropdown, Pane, TextField};
+use crate::gui::kit::{self, Checkbox, Dropdown, Pane};
 use crate::gui::pages::settings;
 use crate::gui::theme::{FORM_WIDTH, L, S, Type, XS, colors};
 use gpui::{
@@ -45,11 +45,7 @@ pub(super) fn render(
         .encounters
         .draft_dirty()
         .then_some("Save or discard the open encounter first.");
-    let lines = {
-        let SplatRoot { app, ctx, .. } = root;
-        app.encounters
-            .run_settings_lines(ctx, &active, &app.campaigns)
-    };
+    let lines = root.app.encounters.run_settings_lines(&active);
     let row = root.app.encounters.run_row(&active);
     let mut column = div()
         .flex()
@@ -59,18 +55,6 @@ pub(super) fn render(
         .pt(S)
         .pb(L);
     let id = |name: &str| ElementId::Name(SharedString::from(format!("{name}-{}", active.id)));
-    column = column.child(kit::field(
-        "Run folder",
-        Some("Relative to the campaign folder, or an absolute path.".into()),
-        None,
-        TextField::new(id("run_folder"), form.folder.clone())
-            .name("Run folder")
-            .disabled(closed.is_some())
-            .on_change(cx.listener(|root, words: &str, _, cx| {
-                root.app.encounters.set_run_folder(words);
-                cx.notify();
-            })),
-    ));
     column = column.child(kit::field(
         "Roll NPC initiative",
         Some(INITIATIVE_HELP.into()),
@@ -248,9 +232,7 @@ pub(super) fn render(
             .key(true)
             .discard_locked(closed.is_some())
             .on_save(cx.listener(move |root, _, _, cx| {
-                let SplatRoot { app, ctx, .. } = root;
-                app.encounters
-                    .save_run_settings(ctx, &save_active, &app.campaigns);
+                root.app.encounters.save_run_settings(&save_active);
                 cx.notify();
             }))
             .on_discard(cx.listener(|root, _, _, cx| {

@@ -470,9 +470,7 @@ impl Encounters {
         let loading = self.reading.busy();
         let blocked = self.draft_dirty().then_some(BLOCKED_BY_DRAFT);
         let reading = loading.then_some("Still reading this campaign.");
-        let reload_blocked = blocked.or(reading).or(self
-            .settings_unsaved()
-            .then_some("Save or discard the changes in Campaign, Rules and runs first."));
+        let reload_blocked = blocked.or(reading).or(self.settings_draft_waits());
         Header {
             context: self.snapshot.is_none().then_some("Reading encounters…"),
             new_blocked: blocked.or(reading),

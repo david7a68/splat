@@ -186,6 +186,8 @@ pub struct Markdown {
     managed: Option<splat_content_ui::note_editor::Managed>,
     /// The find whose matches the document marks (`find`).
     find: Option<super::find::FindHandle>,
+    /// How the find's replace changes the document's words (`replace`).
+    replace: Option<super::find::Replacer>,
     /// The notes shown around this document, the outermost first, when it is an embed's words
     /// (`Draw::embed`): its own embeds are found inside them (`lookup::embed::shown`).
     embedded_in: Rc<[uuid::Uuid]>,
@@ -415,6 +417,7 @@ impl Markdown {
             landing: None,
             entry: None,
             find: None,
+            replace: None,
             embedded_in: Rc::from([]),
             kept_in: None,
             given: None,
@@ -619,7 +622,8 @@ impl Markdown {
     }
 
     /// Fill `probe` at each layout, so the source byte at a point can be asked outside a mouse
-    /// event (a note's vertical move). Needs `on_press_source`.
+    /// event (a note's vertical move, the line at Read's top). The document tracks its source
+    /// bytes and the geometry of the rows it builds.
     pub fn source_probe(mut self, probe: &SourceProbe) -> Self {
         self.probe = Some(probe.clone());
         self
@@ -688,6 +692,14 @@ impl Markdown {
     /// (`jump::PaneJump`): only that pane's jump lands on this document's headings.
     pub fn lands(mut self, landing: &Landing) -> Self {
         self.landing = Some(landing.clone());
+        self
+    }
+
+    /// How the find's replace (Ctrl+H) changes the words: the owner of the words makes each
+    /// replace an edit of its own (the note editor in Write). Without it, the find bar shows no
+    /// replace row for this document.
+    pub fn replace(mut self, replace: super::find::Replacer) -> Self {
+        self.replace = Some(replace);
         self
     }
 
@@ -1204,6 +1216,8 @@ impl Markdown {
             || self.on_task_press.is_some()
             || self.hole.is_some()
             || self.written
+            // A probe answers source bytes at points (`source_probe`).
+            || self.probe.is_some()
             // The start and the end are found by source ranges.
             || self.start > 0
             || self.end.is_some();
@@ -1660,14 +1674,21 @@ impl RenderOnce for Markdown {
                     None => {
                         let mut reported = HashMap::new();
                         for part in &parts {
-                            let segments: Vec<(&ElementId, &super::find::Found)> = match part {
-                                FindPart::Own { id, found, .. } => vec![(id, found)],
-                                FindPart::Embed { segments, .. } => {
-                                    segments.iter().map(|(id, found)| (id, found)).collect()
-                                }
-                            };
+                            // Only the document's own words take its replace: an embed's words
+                            // are another note's.
+                            let (segments, replace): (Vec<(&ElementId, &super::find::Found)>, _) =
+                                match part {
+                                    FindPart::Own { id, found, .. } => {
+                                        (vec![(id, found)], self.replace.clone())
+                                    }
+                                    FindPart::Embed { segments, .. } => (
+                                        segments.iter().map(|(id, found)| (id, found)).collect(),
+                                        None,
+                                    ),
+                                };
                             for (id, found) in segments {
-                                let marks = find.report(id, found.clone(), window, cx);
+                                let marks =
+                                    find.report(id, found.clone(), replace.clone(), window, cx);
                                 reported.insert(id.clone(), marks);
                             }
                         }
@@ -1707,8 +1728,11 @@ impl RenderOnce for Markdown {
             _ => (None, None),
         };
         // The drawn rows' geometry: for presses, and for a selection or matches to show on them.
-        let presses = (on_press_source.is_some() || !self.selection.is_empty() || marks.is_some())
-            .then(|| Rc::new(source::Presses::default()));
+        let presses = (on_press_source.is_some()
+            || !self.selection.is_empty()
+            || marks.is_some()
+            || self.probe.is_some())
+        .then(|| Rc::new(source::Presses::default()));
         if let Some(probe) = &self.probe {
             *probe.0.borrow_mut() = presses.clone();
             *probe.1.borrow_mut() = Some(kept.downgrade());
@@ -1827,10 +1851,33 @@ impl RenderOnce for Markdown {
         // A typed jump to one of the drawn headings: its row's top comes from the heights, and
         // it is taken once they are complete (`placed::Jump`).
         let jump = self.landing.as_ref().and_then(|landing| {
-            let key = landing.wanted(self.document)?;
+            let want = landing.wanted(self.document)?;
+            let key = match &want {
+                jump::Want::Heading(key) => key,
+                // The row whose source holds the byte; the line's own top comes from the drawn
+                // words once the row is built (`placed::Jump::line`).
+                jump::Want::Line(at) => {
+                    let row = rows
+                        .partition_point(|row| {
+                            row.source
+                                .as_ref()
+                                .is_some_and(|source| source.start <= *at)
+                        })
+                        .saturating_sub(1)
+                        .clamp(first, end.max(first + 1) - 1);
+                    return (first < end).then(|| placed::Jump {
+                        row,
+                        below: px(0.0),
+                        line: Some(*at),
+                        want: want.clone(),
+                        document: self.document,
+                        landing: landing.clone(),
+                    });
+                }
+            };
             // The first of the headings with its name that this document draws: from the
             // start on, and not under the hole.
-            let (row, below) = *kept.read(cx).headings.get(&key)?.iter().find(|(row, _)| {
+            let (row, below) = *kept.read(cx).headings.get(key)?.iter().find(|(row, _)| {
                 #[cfg(test)]
                 HEADING_VISITS.with(|n| n.set(n.get() + 1));
                 *row >= first
@@ -1842,7 +1889,8 @@ impl RenderOnce for Markdown {
             Some(placed::Jump {
                 row,
                 below,
-                key,
+                line: None,
+                want: want.clone(),
                 document: self.document,
                 landing: landing.clone(),
             })
@@ -2094,11 +2142,12 @@ pub fn jump_here(
     document: Option<uuid::Uuid>,
     heading: SharedString,
 ) -> impl IntoElement {
-    let key = splat_content_ui::note_draft::headings::LinkHeading::heading(&heading);
+    let want =
+        jump::Want::Heading(splat_content_ui::note_draft::headings::LinkHeading::heading(&heading));
     canvas(
         move |bounds: Bounds<Pixels>, window, cx| {
             let settled = landing.settled_so_far();
-            landing.found(document, &key, bounds.top(), settled, window, cx);
+            landing.found(document, &want, bounds.top(), settled, window, cx);
         },
         |_, _, _, _| {},
     )

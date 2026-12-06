@@ -64,6 +64,8 @@ actions!(
         ToggleTrackers,
         /// Ctrl+\: the Session page's list.
         ToggleSessionList,
+        /// Ctrl+E: the session note's Read or Write.
+        ToggleReading,
         /// Escape: close the open layer, then the notes panel or Lookup.
         Dismiss,
         /// Ctrl+S: save the draft the DM is working on (`SplatRoot::save`).
@@ -160,7 +162,7 @@ pub fn init(cx: &mut App) {
     // The app's keys and the page tables GPUI binds, from their rows only (`keys`).
     keys::bind(cx);
     cx.bind_keys(kit::markdown_source::bindings());
-    cx.bind_keys(kit::find::bindings());
+    cx.bind_keys(kit::find::bindings(cx));
     cx.bind_keys(kit::virtual_list::bindings());
     // Every close of a window passes here, whatever closed it (the title bar, Ctrl+Q, a close
     // after an Apply): what the kit kept for it goes.
@@ -713,6 +715,15 @@ impl SplatRoot {
         }
     }
 
+    /// Ctrl+E on the Session page, while it offers Read or Write (`sessions::note::toggle_reading`).
+    fn toggle_reading(&mut self, _: &ToggleReading, window: &mut Window, cx: &mut Context<Self>) {
+        if self.modal_open(window, cx) || self.app.page != Page::Sessions {
+            return;
+        }
+        pages::sessions::toggle_reading(self, cx);
+        cx.notify();
+    }
+
     /// Ctrl+S, with one owner for the whole window, side panels before the page: nothing
     /// under a modal (the close prompt, the copy dialog, a kit dialog or menu); the Notes panel's
     /// note when it had the keyboard; a DM screen tile's note when it has the keyboard
@@ -1209,6 +1220,7 @@ impl Render for SplatRoot {
             .on_action(cx.listener(Self::toggle_notes))
             .on_action(cx.listener(Self::toggle_trackers))
             .on_action(cx.listener(Self::toggle_session_list))
+            .on_action(cx.listener(Self::toggle_reading))
             .on_action(cx.listener(Self::dismiss))
             .on_action(cx.listener(Self::save))
             .on_action(cx.listener(keys::toggle_keys))
