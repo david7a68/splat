@@ -948,6 +948,54 @@ fn hand_link(path: &str, line: &str) -> usize {
     code.matches(".underline()").count()
 }
 
+/// A kit button made by hand in a Reader entry part (`reader-button`): Tab to a button in a
+/// long stat block must scroll it into view, so each one is made with its keyboard
+/// (`Keyboard::quiet` in `gui::pages::reader::entry`, the rule's one owner). The armed
+/// action's buttons under a tile row are in the allowlist.
+fn reader_button(path: &str, line: &str) -> usize {
+    if !path.starts_with("src/gui/pages/reader/entry/")
+        || path == "src/gui/pages/reader/entry/mod.rs"
+    {
+        return 0;
+    }
+    let code = line.split("//").next().unwrap_or("");
+    code.matches("Button::").count()
+}
+
+/// A participant's plain name read on one line of the run's display code (`plain-name`):
+/// the run shows a participant by `Participant::shown_name`, its name with its tag, so a
+/// row matched to a miniature reads the same in the heading, the Log, the panel and the
+/// reminders. The rule finds `p.name`, `participant.name`, `other.name` and
+/// `participants[…].name`. Its counts are staged: each file's left uses (accessible names
+/// that tests find a row's controls by, a hash, the arrivals' members) only shrink.
+fn plain_name(path: &str, line: &str) -> usize {
+    let run_display = (path.starts_with("src/gui/pages/run/") && !path.ends_with("captures.rs"))
+        || path == "src/encounter_run/notice.rs"
+        || path == "src/gui/pages/screen/tiles/run.rs";
+    if !run_display {
+        return 0;
+    }
+    let code = line.split("//").next().unwrap_or("");
+    code.match_indices(".name")
+        .filter(|(at, _)| {
+            let after = code[at + ".name".len()..].chars().next();
+            if after.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '(') {
+                return false;
+            }
+            let before = &code[..*at];
+            if before.ends_with(']') {
+                return before.contains("participants[");
+            }
+            let word = before
+                .rsplit(|c: char| !(c.is_alphanumeric() || c == '_'))
+                .next()
+                .unwrap_or("");
+            matches!(word, "p" | "participant" | "other")
+                && !before[..before.len() - word.len()].ends_with('.')
+        })
+        .count()
+}
+
 /// The selected fill written by hand on one line of code (`selected-fill`). A selected list row
 /// takes its look from the kit (`kit::Row`, `kit::selected_look`: the fill and its mark), so no
 /// page can draw the fill and leave the mark out. The kit's parts are outside the rule; a page's
@@ -1519,6 +1567,14 @@ fn scan(folder: &Path, counts: &mut BTreeMap<String, usize>) {
             let focus: usize = code.lines().map(|line| page_focus(key, line)).sum();
             if focus > 0 {
                 *counts.entry(format!("{key} page-focus")).or_default() += focus;
+            }
+            let plain: usize = code.lines().map(|line| plain_name(key, line)).sum();
+            if plain > 0 {
+                *counts.entry(format!("{key} plain-name")).or_default() += plain;
+            }
+            let buttons: usize = code.lines().map(|line| reader_button(key, line)).sum();
+            if buttons > 0 {
+                *counts.entry(format!("{key} reader-button")).or_default() += buttons;
             }
             let rings: usize = code.lines().map(|line| ring_by_hand(key, line)).sum();
             if rings > 0 {

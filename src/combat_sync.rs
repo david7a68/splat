@@ -758,8 +758,32 @@ fn act(
 struct Pending {
     receiver: mpsc::Receiver<Result<(Outcome, ActionResult), String>>,
     sent: Groups,
-    /// The sheet action in this exchange, for its message.
-    action: Option<&'static str>,
+}
+
+/// A sheet action's way to D&D Beyond (#1099): asked for, then sent with one exchange. Each
+/// end has its words in the panel (`CombatSync::move_action`, the one function for its moves).
+#[derive(Debug, Default)]
+enum ActionState {
+    #[default]
+    Idle,
+    /// The DM asked for it; the next exchange takes it.
+    Queued(SheetAction),
+    /// It went with the exchange in flight (its name, for the message).
+    Sent(&'static str),
+}
+
+/// A move of the sheet action (`CombatSync::move_action`).
+enum ActionMove {
+    /// The DM asked for it (`request`, which checks first that nothing waits).
+    Queue(SheetAction),
+    /// The next exchange takes it: it is sent once, whatever the result.
+    Send,
+    /// The exchange came back: what D&D Beyond said of the action, if it went.
+    Replied(Option<Result<(), String>>),
+    /// The exchange failed: the action's result is that failure.
+    Lost(String),
+    /// Sync stopped: an action that waits is dropped, and one in flight is not heard back.
+    Stop,
 }
 /// The sync states the brief names. Each has a word and an icon on the participant row.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
@@ -931,8 +955,8 @@ pub struct CombatSync {
     unsent: Groups,
     /// A first read arrived, and the run has not compared it with its values yet.
     first_read: bool,
-    /// A sheet action the DM asked for. The next exchange takes it and sends it once.
-    action: Option<SheetAction>,
+    /// The sheet action the DM asked for, on its way (`ActionState`, moved by `move_action`).
+    action: ActionState,
     /// What happened to the last sheet action: one kept result, with the order its action took.
     action_notice: crate::design::Results<SyncPanel, ActionNotice>,
     /// A rest the DM is setting up in the panel, before they send it.
@@ -999,17 +1023,10 @@ impl CombatSync {
         if let Some(gate) = &self.gate {
             gate.store(false, Ordering::SeqCst);
         }
-        // A rest on its way may have reached D&D Beyond. Splat will not hear back.
-        if let Some(name) = self.pending.as_ref().and_then(|pending| pending.action) {
-            self.action_notice.record(ActionNotice::Failed(format!(
-                "Sync stopped before Splat heard back about the {name}. Check the sheet on D&D Beyond before you try again."
-            )));
-        }
+        self.move_action(ActionMove::Stop);
         self.pending = None;
         self.gate = None;
         self.enabled = false;
-        // A rest that has not gone does not go later, when sync starts again.
-        self.action = None;
         self.rest_form = None;
     }
     /// Why a sheet action cannot go now, or `None` when it can.
@@ -1018,7 +1035,7 @@ impl CombatSync {
             Some("Wait for the first sheet read.")
         } else if self.read_only() {
             Some("This sign-in cannot edit this character on D&D Beyond.")
-        } else if self.busy() || self.action.is_some() {
+        } else if self.busy() || !matches!(self.action, ActionState::Idle) {
             Some("Wait for the current sheet read.")
         } else if !self.blocked.is_empty() {
             Some("Settle the conflicts first.")
@@ -1033,9 +1050,51 @@ impl CombatSync {
         if let Some(reason) = self.action_blocker() {
             return Err(reason);
         }
-        self.action = Some(action);
+        self.move_action(ActionMove::Queue(action));
         self.end_action_notice();
         Ok(())
+    }
+    /// The one move of the sheet action, and the words of each end: D&D Beyond took it, it
+    /// failed, sync stopped before it went (dropped), or sync stopped before Splat heard back.
+    /// It gives the action to send for `Send`.
+    fn move_action(&mut self, to: ActionMove) -> Option<SheetAction> {
+        use ActionState::{Idle, Queued, Sent};
+        let (next, end, send) = match (std::mem::take(&mut self.action), to) {
+            (Idle, ActionMove::Queue(action)) => (Queued(action), None, None),
+            (Queued(action), ActionMove::Send) => (Sent(action.name()), None, Some(action)),
+            (Sent(name), ActionMove::Replied(Some(Ok(())))) => {
+                (Idle, Some(ActionNotice::Taken(name)), None)
+            }
+            (Sent(_), ActionMove::Replied(Some(Err(error))) | ActionMove::Lost(error)) => {
+                (Idle, Some(ActionNotice::Failed(error)), None)
+            }
+            (Sent(_), ActionMove::Replied(None)) => (Idle, None, None),
+            // A rest that has not gone does not go later, when sync starts again.
+            (Queued(action), ActionMove::Stop) => (
+                Idle,
+                Some(ActionNotice::Failed(format!(
+                    "Sync stopped. The {} did not go to D&D Beyond.",
+                    action.name()
+                ))),
+                None,
+            ),
+            // A rest on its way may have reached D&D Beyond. Splat will not hear back.
+            (Sent(name), ActionMove::Stop) => (
+                Idle,
+                Some(ActionNotice::Failed(format!(
+                    "Sync stopped before Splat heard back about the {name}. Check the sheet on D&D Beyond before you try again."
+                ))),
+                None,
+            ),
+            // Any other move leaves it as it is: an exchange with no action came back, or a
+            // second action was asked for while one waits (`request` refuses that first).
+            (state, _) => (state, None, None),
+        };
+        self.action = next;
+        if let Some(end) = end {
+            self.action_notice.record(end);
+        }
+        send
     }
     /// Each class's hit dice, from the last read.
     pub fn hit_dice(&self) -> &[HitDice] {
@@ -1220,27 +1279,19 @@ impl CombatSync {
                 Err(mpsc::TryRecvError::Empty) => None,
             };
             if let Some(result) = result {
-                let Pending { sent, action, .. } = self.pending.take().unwrap();
+                let Pending { sent, .. } = self.pending.take().unwrap();
+                let had_action = matches!(self.action, ActionState::Sent(_));
                 match result {
                     Ok((outcome, taken)) => {
                         self.accept(outcome, &sent);
                         // A success says so until the next read. An error stays until closed.
-                        if action.is_none() && matches!(self.notice(), Some(ActionNotice::Taken(_)))
-                        {
+                        if !had_action && matches!(self.notice(), Some(ActionNotice::Taken(_))) {
                             self.end_action_notice();
                         }
-                        if let (Some(name), Some(taken)) = (action, taken) {
-                            self.action_notice.record(match taken {
-                                Ok(()) => ActionNotice::Taken(name),
-                                Err(e) => ActionNotice::Failed(e),
-                            });
-                        }
+                        self.move_action(ActionMove::Replied(taken));
                     }
                     Err(error) => {
-                        if action.is_some() {
-                            self.action_notice
-                                .record(ActionNotice::Failed(error.clone()));
-                        }
+                        self.move_action(ActionMove::Lost(error.clone()));
                         self.error = Some(error);
                         if let Some(remote) = &self.remote {
                             for (key, value) in self.desired.iter() {
@@ -1268,7 +1319,7 @@ impl CombatSync {
                     && self.remote.as_ref().and_then(|r| r.groups.get(k)) != Some(v)
             });
         let due = self.next.is_none_or(|t| t <= Instant::now())
-            || self.action.is_some()
+            || matches!(self.action, ActionState::Queued(_))
             || (pending_edits
                 && self
                     .changed
@@ -1279,7 +1330,7 @@ impl CombatSync {
             let blocked = self.blocked.keys().cloned().collect();
             let read_only = std::mem::take(&mut self.refresh_only);
             // Taken here, so it goes once, whatever the result.
-            let action = self.action.take();
+            let action = self.move_action(ActionMove::Send);
             let id = id.to_owned();
             let campaign = campaign.to_owned();
             let session = session.unwrap();
@@ -1289,7 +1340,6 @@ impl CombatSync {
             self.pending = Some(Pending {
                 receiver: rx,
                 sent: desired.clone(),
-                action: action.as_ref().map(SheetAction::name),
             });
             let ctx = ctx.waker();
             std::thread::spawn(move || {
@@ -2067,7 +2117,6 @@ mod tests {
         sync.pending = Some(Pending {
             receiver: rx,
             sent: old.groups.clone(),
-            action: None,
         });
         assert!(sync.busy() && !sync.unconfirmed());
         let mut sent = old.groups.clone();
@@ -2379,16 +2428,23 @@ mod tests {
         assert!(sync.request(long.clone()).is_ok());
         // One is queued, so another waits.
         assert!(sync.request(long).is_err());
-        // Stopping sync drops a rest that has not gone, and says nothing about it.
+        // #1099: stopping sync drops a rest that has not gone, and the panel says so.
         sync.stop();
-        assert!(sync.action.is_none() && sync.action_notice.is_empty());
+        assert!(matches!(sync.action, ActionState::Idle));
+        assert_eq!(
+            sync.notice(),
+            Some(&ActionNotice::Failed(
+                "Sync stopped. The long rest did not go to D&D Beyond.".into()
+            )),
+            "a dropped rest has its words"
+        );
         // A rest on its way when sync stops has an unknown result, and the panel says so.
         let (_tx, rx) = mpsc::channel();
         sync.pending = Some(Pending {
             receiver: rx,
             sent: r.groups.clone(),
-            action: Some("long rest"),
         });
+        sync.action = ActionState::Sent("long rest");
         sync.stop();
         assert!(
             matches!(sync.notice(), Some(ActionNotice::Failed(words)) if words.contains("Check the sheet"))
