@@ -528,6 +528,7 @@ fn form(
                 };
                 edit(root, &owner, |event| event.set_own_session(session));
                 cx.notify();
+                kit::Answer::Took
             }),
         )
         .pb(XS),
@@ -649,16 +650,17 @@ fn form(
             let place = match pick {
                 kit::Pick::Row(after) => Place::After(after),
                 kit::Pick::Clear => Place::Start,
-                kit::Pick::Create(_) => return,
+                kit::Pick::Create(_) => return kit::Answer::Took,
             };
             if place == before {
-                return;
+                return kit::Answer::Took;
             }
             let acts = DetailActs {
                 placed: Some(place),
                 ..DetailActs::default()
             };
             apply(root, &owner, acts, cx);
+            kit::Answer::Took
         }),
     ));
     form.into_any_element()
