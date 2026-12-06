@@ -81,8 +81,14 @@ fn encounter_list() {
                 .run = Some(run);
         }
     });
+    shell.settle();
     assert!(
-        shell.bounds("More actions for Scale fight 198").is_some(),
+        shell.read(|root| root
+            .pages
+            .encounters
+            .ledger
+            .as_ref()
+            .is_some_and(|column| column.lists("Scale fight 198"))),
         "the ledger lists the new encounters"
     );
     let (run_walks, other_walks) = (walked().0 - before.0, walked().1 - before.1);
@@ -102,9 +108,11 @@ fn encounter_list() {
     // each of the 600 rows (200 encounters, 200 groups and 200 runs), and the frame after it,
     // with nothing changed, searches nothing.
     let tested = || splat_content::matching::NAMES_TESTED.with(|tested| tested.replace(0));
-    shell.click("Groups section");
     shell.click("Search encounters, groups and runs by name");
     shell.type_text("group 1");
+    // The search leaves no run, so Groups' heading is in view.
+    shell.click("Groups section");
+    shell.click("Search encounters, groups and runs by name");
     tested();
     shell.type_text("9");
     let names = tested();
@@ -113,17 +121,26 @@ fn encounter_list() {
         "a key of the search tests the names its words can be in, not a quarter of the rows: \
          {names} of 600"
     );
+    // The rows the column lists, in view or not.
+    let lists = |shell: &mut Shell, name: &str| {
+        shell.settle();
+        shell.read(|root| {
+            root.pages
+                .encounters
+                .ledger
+                .as_ref()
+                .is_some_and(|column| column.lists(name))
+        })
+    };
+    assert!(
+        shell.bounds("Edit group Scale group 19").is_some(),
+        "the search's first group is in view"
+    );
     for name in ["Scale group 19", "Scale group 190", "Scale group 199"] {
-        assert!(
-            shell.bounds(&format!("Edit group {name}")).is_some(),
-            "the search keeps {name}"
-        );
+        assert!(lists(&mut shell, name), "the search keeps {name}");
     }
     for name in ["Scale group 1", "Scale group 20"] {
-        assert!(
-            shell.bounds(&format!("Edit group {name}")).is_none(),
-            "the search leaves out {name}"
-        );
+        assert!(!lists(&mut shell, name), "the search leaves out {name}");
     }
     shell.settle();
     tested();
@@ -133,6 +150,17 @@ fn encounter_list() {
         0,
         "a frame where nothing changed searches nothing"
     );
+    // A quiet frame of the ledger makes only the blocks in view, measures no row, lists no
+    // block and makes no session link, at 600 rows and at 1,200 (after the renames below).
+    let quiet = |shell: &mut Shell| {
+        shell.settle();
+        let work = || super::list::LEDGER_WORK.with(|work| work.take());
+        work();
+        shell.frame_cost(1);
+        work()
+    };
+    shell.press("escape");
+    let small_frame = quiet(&mut shell);
     // One changed note costs the index its own entry, at 600 rows and at 1,200: a renamed
     // encounter is indexed once in the page's list and once in the list's search.
     let indexed = || splat_content::matching::NAMES_INDEXED.with(|indexed| indexed.replace(0));
@@ -152,6 +180,14 @@ fn encounter_list() {
         (small_cost, large_cost),
         (2, 2),
         "a rename indexes its one name, whatever the count of rows"
+    );
+    let large_frame = quiet(&mut shell);
+    assert!(
+        (1..=120).contains(&small_frame.made)
+            && large_frame == small_frame
+            && (small_frame.measured, small_frame.listed, small_frame.links) == (0, 0, 0),
+        "a quiet frame makes the ledger's blocks in view only, the same at 600 rows and at \
+         1,200, and measures, lists and links nothing: {small_frame:?} and {large_frame:?}"
     );
     shell.press("escape");
     shell.click("Search encounters, groups and runs by name");

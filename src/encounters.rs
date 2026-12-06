@@ -3776,7 +3776,9 @@ pub use splat_session_records::encounters::PlanFight;
 pub struct Story<'a> {
     /// The Timeline's events, with each run's looked up (`Book::events_by_run`).
     pub events: crate::timeline::RunEvents<'a>,
-    pub sessions: &'a [crate::timeline::SessionLink],
+    /// The session notes' links (`Sessions::links`), made only when the ledger is made again:
+    /// a frame whose `revision` is the kept one makes none.
+    pub sessions: &'a dyn Fn() -> Vec<crate::timeline::SessionLink>,
     /// Which sessions plan each fight (`Sessions::planned`): a Ready row's `Planned in
     /// Session 4`.
     pub planned: &'a splat_session_records::encounters::PlannedIn,
@@ -10345,7 +10347,7 @@ mod tests {
         let mut book = crate::timeline::Book::default();
         let story = Story {
             events: book.run_events(),
-            sessions: &[],
+            sessions: &Vec::new,
             planned: &Default::default(),
             revision: None,
         };

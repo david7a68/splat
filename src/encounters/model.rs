@@ -594,7 +594,8 @@ impl Encounters {
         {
             return (Body::Empty { issues }, None);
         }
-        let told = history::Told::new(story.events, story.sessions);
+        let sessions = (story.sessions)();
+        let told = history::Told::new(story.events, &sessions);
         let mut page = history::arrange(&snapshot.templates, runs.rows(), runs.open(), &told);
         page.runs_unread = snapshot.runs_unread.as_ref();
         let mut until = Soonest::default();
