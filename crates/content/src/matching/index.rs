@@ -119,6 +119,30 @@ impl WordIndex {
         }
     }
 
+    /// Each word that a document has, with its documents, and each mark with its documents, in
+    /// order: what the index finds, apart from how it keeps it. Two indexes of the same
+    /// documents give the same, however each was made (`new`, or `apply` after a change).
+    #[cfg(any(test, feature = "test-support"))]
+    #[allow(clippy::type_complexity)]
+    pub fn postings(&self) -> (Vec<(&str, &[u32])>, Vec<(char, &[u32])>) {
+        let mut words: Vec<(&str, &[u32])> = self
+            .words
+            .iter()
+            .zip(&self.docs)
+            .filter(|(_, docs)| !docs.is_empty())
+            .map(|(word, docs)| (&**word, docs.as_slice()))
+            .collect();
+        words.sort_unstable();
+        let mut marks: Vec<(char, &[u32])> = self
+            .marks
+            .iter()
+            .filter(|(_, docs)| !docs.is_empty())
+            .map(|(mark, docs)| (*mark, docs.as_slice()))
+            .collect();
+        marks.sort_unstable();
+        (words, marks)
+    }
+
     /// Document `doc`'s texts change from those `old` gives to those `new` gives (each calls its
     /// `add` with every text, in lower case, as [`WordIndex::new`]'s `texts` does). A `doc` past
     /// the last is a new document. Only these texts are read: the words they lose and gain

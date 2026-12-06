@@ -4,6 +4,7 @@
 //! footer. Every act is the reader's own (`world::model`).
 use super::{SplatRoot, act, footer, on_key, on_words};
 use crate::gui::{icons, kit, theme};
+use crate::lookup::card::Destination;
 use crate::lookup::{ContentIndex, Item};
 use crate::persistence::Campaign;
 use crate::world::Nav;
@@ -437,17 +438,10 @@ pub(crate) fn render_reader(
         .map(|shared| (shared, at));
     if facts.plain_note {
         column = column.children(properties(host, item));
-        column = column.children(shared.map(|shown| {
-            note_text(
-                host,
-                item,
-                shown,
-                &facts,
-                compact,
-                (&scroll, &landing, &find),
-                cx,
-            )
-        }));
+        column =
+            column.children(shared.map(|shown| {
+                note_text(host, shown, &facts, compact, (&scroll, &landing, &find), cx)
+            }));
         column = column.child(related(host, item, index, cx));
         if facts.make_type {
             column = column.child(make_type(root, host, item, cx));
@@ -534,14 +528,11 @@ fn entry_text(
             cx.notify();
         },
     );
-    let follow = cx.listener(move |root: &mut SplatRoot, note: &str, _, cx| {
+    let follow = cx.listener(move |root: &mut SplatRoot, to: &Destination, _, cx| {
         if let Some((_, index)) = super::world(root)
-            && let Some(position) = index.position(id)
+            && let Some(nav) = host.reader(root).follow_to(&index, to)
         {
-            let reader = host.reader(root);
-            if let Some(nav) = reader.follow(&index.items[position], &index, note) {
-                host.take_nav(root, nav, &index);
-            }
+            host.take_nav(root, nav, &index);
         }
         cx.notify();
     });
@@ -643,6 +634,7 @@ fn text_editor(
         TextState::Failed(words) => (Some(words), false),
         TextState::Writing => (None, false),
     };
+    // Write's links are the note's own (Write draws every embed as a link).
     let follow = cx.listener(move |root: &mut SplatRoot, note: &str, _, cx| {
         if let Some((_, index)) = super::world(root)
             && let Some(position) = index.position(id)
@@ -1897,7 +1889,6 @@ fn duplicate_values(
 /// a followed link's heading scrolls into view.
 fn note_text(
     host: Host,
-    item: &Item,
     shown: (std::sync::Arc<ContentIndex>, usize),
     facts: &BodyFacts,
     compact: bool,
@@ -1908,7 +1899,6 @@ fn note_text(
     ),
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let id = item.entry.id;
     // In Lookup, a plain note's prose has the reader's gap below the kind line, as every
     // entry's has. World's follows its file line.
     let column = div()
@@ -1920,12 +1910,9 @@ fn note_text(
         } else {
             theme::S
         });
-    let follow = cx.listener(move |root: &mut SplatRoot, note: &str, _, cx| {
+    let follow = cx.listener(move |root: &mut SplatRoot, to: &Destination, _, cx| {
         if let Some((_, index)) = super::world(root)
-            && let Some(position) = index.position(id)
-            && let Some(nav) = host
-                .reader(root)
-                .follow(&index.items[position], &index, note)
+            && let Some(nav) = host.reader(root).follow_to(&index, to)
         {
             host.take_nav(root, nav, &index);
         }
@@ -1988,7 +1975,7 @@ pub(crate) struct Links {
     /// Follows a note link.
     pub on_note: crate::gui::pages::reader::entry::OnNote,
     /// Takes a bold name, when given (else it goes to Lookup).
-    pub on_named: Option<crate::gui::pages::reader::entry::OnNote>,
+    pub on_named: Option<crate::gui::pages::reader::entry::OnNamed>,
     /// Acts on a press under a roll table, when given (`Markdown::on_table`): with none, a
     /// table offers neither `Add to roll tables` nor `Add to Log`.
     pub on_table: Option<OnTable>,

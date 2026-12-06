@@ -305,6 +305,82 @@ fn history_opens_a_run_in_place() {
     assert!(shell.read(|root| root.app.encounters.history_open()));
     shell.click(&open);
     assert!(!shell.read(|root| root.app.encounters.history_open()));
+    // Issue #1165: a file of the run folder that does not read is named beside In progress,
+    // outside its count, and in History's Unreadable group: its base name and a short sentence,
+    // the reader's whole words on hover, and Show file for that path. The search keeps it by
+    // its name, in both places.
+    let folder = shell.read(|root| {
+        let campaign = root.app.campaigns.active_campaign().unwrap();
+        root.app.encounters.run_directory(&campaign).unwrap()
+    });
+    let broken = folder.join("Broken run.json");
+    std::fs::write(&broken, "{ not a run").unwrap();
+    reload(&mut shell);
+    let words = "Splat cannot read Broken run.json in the run folder as a run of this campaign. \
+                 Whether it holds an unfinished fight is unknown.";
+    // The words above History's heading (In progress, beside its rows) and under it (its
+    // Unreadable group), and in all.
+    let places = |shell: &mut Shell| {
+        shell.settle();
+        let history = shell.bounds("History section").expect("History").origin.y;
+        let found: Vec<_> = shell
+            .texts()
+            .into_iter()
+            .filter(|(shown, _)| shown == words)
+            .map(|(_, bounds)| bounds.origin.y)
+            .collect();
+        let above = found.iter().filter(|y| **y < history).count();
+        (above, found.len() - above, found.len())
+    };
+    assert_eq!(
+        places(&mut shell),
+        (1, 1, 2),
+        "the file's words, once under In progress and once in History's Unreadable group"
+    );
+    assert!(shell.bounds("Resume").is_some(), "the paused run stays");
+    let show = crate::gui::kit::button::element_name(&gpui::ElementId::NamedChild(
+        std::sync::Arc::new(gpui::ElementId::Path(broken.as_path().into())),
+        "show".into(),
+    ));
+    assert!(shell.bounds(&show).is_some(), "Show file for that path");
+    let detail = shell
+        .read(|_| crate::gui::kit::probe::names())
+        .into_iter()
+        .find(|name| name.starts_with("Broken run.json: Invalid saved run"));
+    assert!(
+        detail.is_some(),
+        "the reader's whole words are the words' hover"
+    );
+    shell.capture("encounter-history__03-unreadable-run__1200x800");
+    // The search keeps the file by its name, in both places, and leaves it out by another.
+    shell.click("Search encounters, groups and runs by name");
+    shell.type_text("broken");
+    assert_eq!(
+        places(&mut shell),
+        (1, 1, 2),
+        "a search of its name keeps it"
+    );
+    shell.press("escape");
+    shell.click("Search encounters, groups and runs by name");
+    shell.type_text("goblin");
+    assert_eq!(
+        places(&mut shell).2,
+        0,
+        "a search of another name leaves it out"
+    );
+    shell.press("escape");
+    // With no unfinished run, In progress says so, and the file is still named beside it.
+    let paused = shell.read(|root| root.app.encounters.paused_run().unwrap().path.clone());
+    std::fs::remove_file(paused).unwrap();
+    reload(&mut shell);
+    assert!(
+        shown(
+            &mut shell,
+            "No unfinished runs. Start a fight from Ready to run."
+        ),
+        "no unfinished run is known"
+    );
+    assert_eq!(places(&mut shell), (1, 1, 2), "the file is named beside it");
 }
 
 /// The first target whose name starts with `prefix`, after a frame.

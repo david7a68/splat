@@ -81,6 +81,52 @@ fn list_and_sheet() {
         Some(members[0].clone()),
         "Up and Enter open the first member"
     );
+    // Issue 1119: the compare headings' whole names are their names, and the row the keys reach
+    // names each value with its whole name; no hover is needed.
+    for whole in ["Passive Perception", "Passive Insight", "Spell save DC"] {
+        assert!(
+            crate::gui::kit::probe::names()
+                .iter()
+                .any(|name| name == whole),
+            "the heading {whole}"
+        );
+    }
+    // Tab reaches each heading, and focus shows its whole name, as hover does: the keys press
+    // Tab until the box with the words shows.
+    for (word, whole) in [("PER", "Passive Perception"), ("DC", "Spell save DC")] {
+        let box_name = format!("party-compare-{word}-words");
+        assert!(
+            shell.bounds(&box_name).is_none(),
+            "{whole}: no box before focus"
+        );
+        let mut presses = 0;
+        while shell.bounds(&box_name).is_none() && presses < 80 {
+            shell.press("tab");
+            presses += 1;
+        }
+        let shown = shell.bounds(&box_name).expect("focus shows the whole name");
+        let heading = shell.bounds(&format!("party-compare-{word}")).unwrap();
+        assert!(shown.top() >= heading.bottom(), "{whole} under its heading");
+        assert!(
+            shell
+                .texts()
+                .iter()
+                .any(|(words, at)| words == whole && shown.contains(&at.center())),
+            "the box says {whole}"
+        );
+        if word == "PER" {
+            shell.capture("party__03-heading-focused__1200x800");
+        }
+    }
+    let first = shell.read(|root| root.app.party.reader.members[0].name.clone());
+    let row = crate::gui::kit::probe::names()
+        .into_iter()
+        .find(|name| name.starts_with(&format!("{first} · ")))
+        .expect("the first member's row");
+    assert!(
+        row.contains(" · Passive Perception ") && row.contains(" · Passive Insight "),
+        "the row's whole names: {row}"
+    );
     shell.press("shift-f10");
     assert!(
         !shell.update(|_, window, cx| crate::gui::kit::menu::any_open(window, cx)),
@@ -219,6 +265,17 @@ fn a_party_made_by_hand() {
                 .any(|name| name.starts_with("Ana Brightwater · Guest · Fighter · Level 3")),
             "the list's row"
         );
+        // Issue 1119: too narrow for the compare columns, the row's own line names the values
+        // in whole words, with no heading to hover.
+        if w < 1000.0 {
+            assert!(
+                shell
+                    .texts()
+                    .iter()
+                    .any(|(words, _)| words == "Perception 13 · Insight —"),
+                "the narrow line's words"
+            );
+        }
         shell.capture(&format!("party__14-character-saved__{w}x{h}"));
 
         // An edit, then an outside change of the file: Save keeps the outside words.
@@ -376,7 +433,227 @@ fn a_party_made_by_hand() {
             );
             shell.capture(&format!("party__18-lookup-list__{w}x{h}"));
         }
+        if w > 1000.0 {
+            delete_by_hand(&mut shell, &file);
+        }
     }
+}
+
+/// Issue 1120: Delete of a member made by hand, by the list's keys. It waits while the
+/// member's form has unsaved values. Delete A, delete an unrelated B, Undo A: A's note has its
+/// exact bytes back and its row, and B stays deleted. A file that stands at A's path after the
+/// Delete stays, and the Undo says why.
+fn delete_by_hand(shell: &mut Shell, ana: &std::path::Path) {
+    let focus_list = |shell: &mut Shell| {
+        shell.update(|root, window, cx| {
+            let list = root.pages.party.members.focus_handle(cx);
+            window.focus(&list, cx);
+        });
+    };
+    // Ana's form has the undone level 4: Delete waits, and the note stays.
+    assert!(shell.read(|root| root.app.party.by_hand.dirty()));
+    focus_list(shell);
+    shell.press("home delete");
+    assert!(ana.exists(), "Delete waits for the unsaved form");
+    shell.click("Discard");
+    // The portrait: the first image the note embeds, found as Obsidian finds it (a short link
+    // to a file in another folder of the campaign).
+    let mut png = Vec::new();
+    image::DynamicImage::new_rgb8(8, 8)
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    let picture = ana.with_file_name("ana.png");
+    splat_campaign::file_batch::outside::write(&picture, &png).unwrap();
+    // An image in a comment or in code is not shown, so it is not the portrait; the first
+    // shown one is, also in Markdown's own form.
+    splat_campaign::file_batch::outside::write(ana.with_file_name("old.png"), &png).unwrap();
+    let mut text = std::fs::read_to_string(ana).unwrap();
+    text.push_str(
+        "\n%% ![[old.png]] %%\n\n`![[old.png]]` in code.\n\n![Ana](ana.png)\n\n![[old.png]]\n",
+    );
+    shell.synced_change_of("Characters/Ana Brightwater.md", text.as_bytes(), |root| {
+        root.app.party.by_hand.members()[0].portrait.is_some()
+    });
+    let (found, glance) = shell.read(|root| {
+        let party = &root.app.party;
+        (
+            party.by_hand.members()[0].portrait.clone(),
+            party.glances(&Default::default())[0].portrait.clone(),
+        )
+    });
+    assert_eq!(
+        found.as_deref(),
+        Some(picture.as_path()),
+        "the embedded image"
+    );
+    assert_eq!(glance, found, "the party bar's portrait is the same file");
+    shell.capture("party__19-portrait__1200x800");
+    // B: a second member, made by hand.
+    shell.click("Add a character");
+    for (field, words) in [
+        ("Name", "Bram Oakes"),
+        ("Level", "2"),
+        ("Class", "Rogue"),
+        ("Armor class", "14"),
+        ("Hit points", "15"),
+        ("Initiative", "+3"),
+        ("Passive Perception", "12"),
+    ] {
+        shell.click(field);
+        shell.press("ctrl-a");
+        shell.type_text(words);
+    }
+    // Review P1-1 of PR 1179: Ana stays selected while the new form is open. Her Delete and
+    // its Undo leave the new form, its owner another (`FormOf::New`), with its typed values.
+    let ana_id = shell.read(|root| root.app.party.by_hand.members()[0].id);
+    assert_eq!(
+        shell.read(|root| root.app.party.by_hand.selected),
+        Some(ana_id)
+    );
+    let typed = |shell: &mut Shell| {
+        shell.read(|root| {
+            root.app.party.by_hand.form.as_ref().map(|draft| {
+                (
+                    draft.of(),
+                    draft.form.name.clone(),
+                    draft.form.level.clone(),
+                )
+            })
+        })
+    };
+    let bram_typed = Some((
+        splat_party::members::FormOf::New,
+        "Bram Oakes".to_owned(),
+        "2".to_owned(),
+    ));
+    focus_list(shell);
+    shell.press("home delete");
+    assert!(!ana.exists(), "Delete removes A's note");
+    assert_eq!(
+        typed(shell),
+        bram_typed,
+        "Delete of A keeps B's typed values"
+    );
+    shell.click("Undo delete Ana Brightwater");
+    assert!(ana.exists(), "Undo puts A back");
+    assert_eq!(typed(shell), bram_typed, "Undo of A keeps B's typed values");
+    shell.click("Name");
+    shell.press("ctrl-s");
+    let bram = ana.with_file_name("Bram Oakes.md");
+    assert!(
+        bram.exists(),
+        "B is saved: {:?}",
+        shell.read(|root| root
+            .app
+            .party
+            .by_hand
+            .form
+            .as_ref()
+            .and_then(|d| d.error.clone()))
+    );
+    let ana_bytes = std::fs::read(ana).unwrap();
+    // The rows sort by name: Ana, then Bram. Home and Delete remove Ana; again, Bram.
+    focus_list(shell);
+    shell.press("home delete");
+    assert!(!ana.exists(), "Delete removes A's note");
+    assert!(bram.exists(), "B stays");
+    focus_list(shell);
+    shell.press("home delete");
+    assert!(!bram.exists(), "Delete removes B's note");
+    let names = |shell: &mut Shell| {
+        shell.read(|root| {
+            root.app
+                .party
+                .by_hand
+                .members()
+                .iter()
+                .map(|m| m.facts.name.clone())
+                .collect::<Vec<_>>()
+        })
+    };
+    assert!(names(shell).is_empty());
+    shell.capture("party__20-deleted__1200x800");
+    shell.click("Undo delete Ana Brightwater");
+    assert_eq!(
+        std::fs::read(ana).unwrap(),
+        ana_bytes,
+        "Undo puts back A's exact bytes"
+    );
+    assert!(!bram.exists(), "B stays deleted");
+    assert_eq!(names(shell), ["Ana Brightwater"], "A's row is back");
+    assert!(
+        crate::gui::kit::probe::names()
+            .iter()
+            .any(|name| name.starts_with("Ana Brightwater · Guest · ")),
+        "A's row is on screen"
+    );
+    // Review P1-2 of PR 1179: a second note with A's id (a sync conflict). First it comes just
+    // before Delete, before the list knows it: Delete reads the folder, removes nothing and
+    // says why.
+    let copy = ana.with_file_name("Ana (sync copy).md");
+    splat_campaign::file_batch::outside::write(&copy, &ana_bytes).unwrap();
+    focus_list(shell);
+    shell.press("home delete");
+    assert!(
+        ana.exists() && copy.exists(),
+        "Delete waits while two notes hold A"
+    );
+    assert!(
+        shell.texts().iter().any(|(words, _)| words
+            .contains("Two notes hold Ana Brightwater. Keep one and delete the other.")),
+        "Delete says why"
+    );
+    #[allow(clippy::disallowed_methods, reason = "the DM keeps one copy")]
+    std::fs::remove_file(&copy).unwrap();
+    shell.update(|root, _, _| root.app.check_files());
+    shell.settle();
+    assert_eq!(names(shell), ["Ana Brightwater"]);
+    // Then it comes after Delete: A is back in the party from the copy, and A's Undo, which
+    // would make two notes with one id, waits with its reason.
+    focus_list(shell);
+    shell.press("home delete");
+    assert!(!ana.exists());
+    shell.synced_change_of("Characters/Ana (sync copy).md", &ana_bytes, |root| {
+        !root.app.party.by_hand.members().is_empty()
+    });
+    shell.click("Undo delete Ana Brightwater");
+    assert!(!ana.exists(), "no second note with A's id");
+    assert_eq!(std::fs::read(&copy).unwrap(), ana_bytes, "the copy stays");
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(words, _)| words.contains("Another note now holds Ana Brightwater.")),
+        "the Undo says why"
+    );
+    shell.capture("party__21-undo-waits-for-copy__1200x800");
+    #[allow(clippy::disallowed_methods, reason = "the DM removes the copy")]
+    std::fs::remove_file(&copy).unwrap();
+    shell.update(|root, _, _| root.app.check_files());
+    shell.settle();
+    shell.click("Undo delete Ana Brightwater");
+    assert_eq!(
+        std::fs::read(ana).unwrap(),
+        ana_bytes,
+        "then Undo puts A back"
+    );
+    // Delete A again; another program writes a file at its path; Undo refuses, and that
+    // file stays.
+    focus_list(shell);
+    shell.press("home delete");
+    assert!(!ana.exists());
+    let outside = b"Words from another program.\n";
+    splat_campaign::file_batch::outside::write(ana, outside).unwrap();
+    shell.click("Undo delete Ana Brightwater");
+    assert_eq!(std::fs::read(ana).unwrap(), outside, "the other file stays");
+    assert!(
+        shell.texts().iter().any(|(words, _)| words.contains(
+            "The character Ana Brightwater was not put back into Characters. Another file now \
+             stands where the character note was."
+        )),
+        "the Undo says why"
+    );
+    shell.capture("party__22-undo-refused__1200x800");
 }
 
 /// The selected member's sheet is read, and a signed-in Party page's sync has started.

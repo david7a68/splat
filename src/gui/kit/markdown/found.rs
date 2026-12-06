@@ -206,7 +206,9 @@ pub(super) fn matches(shown: &Shown<'_>, within: Range<usize>, query: &Needle) -
             }
             // A figure's caption is its paragraph's words, searched there; a managed block's
             // name, a heading's jump words, rules, gaps and hidden lines are not the note's words.
-            Block::Gap(_)
+            // An embed's words are its own reader's, which the find searches too (`Draw::embed`).
+            Block::Embed(_)
+            | Block::Gap(_)
             | Block::Blank
             | Block::Hidden { .. }
             | Block::Managed(_)
@@ -244,6 +246,8 @@ mod tests {
                 art: &|_| None,
                 managed: None,
                 sections: None,
+                folds: &crate::gui::kit::markdown::parse::as_written,
+                embeds: None,
                 source: if written {
                     Source::Written
                 } else {

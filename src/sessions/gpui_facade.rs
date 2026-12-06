@@ -1776,6 +1776,18 @@ impl Sessions {
         self.open_note_link(target.to_owned());
     }
 
+    /// A note link pressed in Read, by where it goes (`Destination`), as the reader of its
+    /// words found it: an event opens in the Timeline, a link that names nothing says so, and
+    /// anything else opens in Lookup.
+    pub fn gv_open_destination(&mut self, to: &crate::lookup::card::Destination) {
+        use crate::lookup::card::Destination;
+        match to {
+            Destination::Timeline(id) => self.wants_event = Some(id.clone()),
+            Destination::Nothing { words } => self.no_entry_named(words),
+            to => self.wants_destination = Some(to.clone()),
+        }
+    }
+
     /// A conflict's two texts: the draft and the file as it is now (`show_disk`).
     pub fn gv_conflict_texts(&mut self) -> Option<(String, String)> {
         let draft = self.draft.as_mut()?;

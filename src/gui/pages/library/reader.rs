@@ -594,7 +594,7 @@ fn read_body(
     // The Library draws no value block above the entry.
     .empty_value_block(false)
     .on_open(move |link, window, cx| open(link, window, cx))
-    .on_note(follow)
+    .on_own_note(follow)
     .destinations(library_destination(index, cx))
     .jump_in(&root.pages.library.reader_scroll)
     .lands(root.pages.library.asked.landing())
