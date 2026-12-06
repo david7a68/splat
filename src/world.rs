@@ -6084,7 +6084,8 @@ mod tests {
         assert!(reader.wait_for_rename());
         assert_eq!(
             reader.follow_rename(Some(&campaign)),
-            Some(model::RenameEnd::Refused)
+            Some(model::RenameEnd::Refused),
+            "refused-at-press"
         );
         assert_eq!(
             reader.rename_refused(item.entry.id),
@@ -6108,7 +6109,8 @@ mod tests {
         };
         assert_eq!(
             reader.follow_rename(Some(&other)),
-            Some(model::RenameEnd::Refused)
+            Some(model::RenameEnd::Refused),
+            "refused-other-campaign"
         );
         assert_eq!(
             reader.rename_refused(item.entry.id),
