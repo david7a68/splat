@@ -2771,6 +2771,11 @@ impl Snapshot {
         }
         self.keep(old.edited());
     }
+    /// The folder of the campaign's runs: the one the file names, never an unsaved folder
+    /// draft. Every read and write of runs goes through it.
+    fn runs_directory(&self, campaign: &Campaign) -> Result<std::path::PathBuf, String> {
+        self.saved_options.directory(campaign)
+    }
     /// The run folder draft holds a change.
     fn folder_changed(&self) -> bool {
         self.folder != self.saved_options.folder
@@ -4497,10 +4502,9 @@ impl Encounters {
         splat_session_records::encounters::resolve_unsourced(&mut fights, &runs);
         fights
     }
-    /// The folder that holds this campaign's saved runs: the one the file names, never an
-    /// unsaved folder draft.
+    /// The folder that holds this campaign's saved runs (`Snapshot::runs_directory`).
     pub fn run_directory(&self, active: &Campaign) -> Option<std::path::PathBuf> {
-        self.snapshot.as_ref()?.saved_options.directory(active).ok()
+        self.snapshot.as_ref()?.runs_directory(active).ok()
     }
     /// Why no fight can start now, in words.
     pub fn plan_blocked(&self) -> Option<&'static str> {
@@ -5798,10 +5802,9 @@ impl Encounters {
         )?;
         run.came_from(entry.id);
         run.set_inspiration(snapshot.rules.inspiration());
-        // A run goes to the folder the file holds, never to an unsaved folder draft.
         run.configure_storage(
             campaign.id,
-            &snapshot.saved_options.directory(campaign)?,
+            &snapshot.runs_directory(campaign)?,
             snapshot.rules.initiative,
         )?;
         run.guard_campaign(&campaign.path);
@@ -5902,7 +5905,7 @@ impl Encounters {
         let Some(mut s) = self.snapshot.take() else {
             return;
         };
-        let directory = s.saved_options.directory(active);
+        let directory = s.runs_directory(active);
         // Noted before the list is read, so a run saved while it reads is counted.
         s.runs_seen = splat_campaign::changes::Seen::begin(
             directory
@@ -10333,6 +10336,11 @@ mod tests {
         editor.snapshot = Some(Snapshot::load(&campaign, &[]).unwrap());
         assert_eq!(editor.paused_run_count(), 1);
         editor.snapshot.as_mut().unwrap().folder = "Unsaved folder".into();
+        assert_eq!(
+            editor.run_directory(&campaign).as_deref(),
+            Some(folder.as_path()),
+            "runs go to the folder the file names, not to an unsaved folder draft"
+        );
         editor.read_runs_again(&campaign);
         assert_eq!(
             editor.paused_run_count(),
