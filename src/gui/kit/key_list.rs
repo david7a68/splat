@@ -376,9 +376,20 @@ pub fn take_visits() -> usize {
     VISITS.with(|visits| visits.replace(0))
 }
 
-/// A page list's objects by row: each row's object id (`None`: a heading, no stop for the
-/// keys), and each id's row. The one way a key list finds an object's row: a page builds it once
-/// when its rows change (O(rows)), and a lookup then reads one id, however long the list.
+/// A page list's objects by row, as a key list reads them: each row's object id (`None`: a
+/// heading, no stop for the keys), and each id's row. A lookup must not read the rows one by
+/// one: [`RowIndex`] keeps a map, built once when the rows change; a page whose own index already
+/// finds a row by its object (the Library's) gives that.
+pub trait RowIds {
+    /// The object on row `row`.
+    fn id(&self, row: usize) -> Option<SharedString>;
+    /// The row of object `id` now.
+    fn row_of(&self, id: &str) -> Option<usize>;
+}
+
+/// A page list's objects by row, in a map: the one way most key lists find an object's row. A
+/// page builds it once when its rows change (O(rows)), and a lookup then reads one id, however
+/// long the list.
 #[derive(Default)]
 pub struct RowIndex {
     ids: Vec<Option<SharedString>>,
@@ -407,14 +418,16 @@ impl RowIndex {
         self.ids.is_empty()
     }
 
-    /// The object on row `row`.
-    pub fn id(&self, row: usize) -> Option<SharedString> {
+}
+
+impl RowIds for RowIndex {
+    fn id(&self, row: usize) -> Option<SharedString> {
         visit();
         self.ids.get(row).cloned().flatten()
     }
 
-    /// The row of object `id` now; each id it reads counts one visit (`take_visits`).
-    pub fn row_of(&self, id: &str) -> Option<usize> {
+    /// Each id it reads counts one visit (`take_visits`).
+    fn row_of(&self, id: &str) -> Option<usize> {
         visit();
         self.rows.get(id).copied()
     }
@@ -454,7 +467,7 @@ struct Rows<V> {
 }
 
 /// The page's current index of its rows (`Keys::rows`).
-type RowIndexOf<V> = Box<dyn Fn(&mut V) -> Rc<RowIndex>>;
+type RowIndexOf<V> = Box<dyn Fn(&mut V) -> Rc<dyn RowIds>>;
 /// An object's commands, by its id (`Keys::rows`).
 type RowCommands<V> = Box<dyn Fn(&mut V, &str) -> Vec<RowCommand<V>>>;
 
@@ -466,6 +479,8 @@ pub struct Keys<V> {
     page: usize,
     rows: Option<Rc<Rows<V>>>,
     start: Option<SharedString>,
+    /// A move opens the row it lands on (`opens_as_it_moves`).
+    live: bool,
 }
 
 impl<V> Clone for Keys<V> {
@@ -477,6 +492,7 @@ impl<V> Clone for Keys<V> {
             page: self.page,
             rows: self.rows.clone(),
             start: self.start.clone(),
+            live: self.live,
         }
     }
 }
@@ -523,6 +539,7 @@ impl<V: 'static> Keys<V> {
             page,
             rows: None,
             start: None,
+            live: false,
         }
     }
 
@@ -534,15 +551,22 @@ impl<V: 'static> Keys<V> {
     /// went. A command reaches its object by id, never by a row number. The commands' keys work
     /// from the list, and the row's menu (Shift+F10, the Menu key, a right-click) lists them; a
     /// row with no commands opens no menu.
-    pub fn rows(
+    pub fn rows<I: RowIds + 'static>(
         mut self,
-        index: impl Fn(&mut V) -> Rc<RowIndex> + 'static,
+        index: impl Fn(&mut V) -> Rc<I> + 'static,
         commands: impl Fn(&mut V, &str) -> Vec<RowCommand<V>> + 'static,
     ) -> Self {
         self.rows = Some(Rc::new(Rows {
-            index: Box::new(index),
+            index: Box::new(move |view| index(view) as Rc<dyn RowIds>),
             commands: Box::new(commands),
         }));
+        self
+    }
+
+    /// Each move opens the row it lands on, as a press does (Lookup's results: the reader shows
+    /// each match as the arrows reach it). The keyboard stays where it is.
+    pub fn opens_as_it_moves(mut self) -> Self {
+        self.live = true;
         self
     }
 
@@ -756,6 +780,9 @@ impl<V: 'static> Keys<V> {
             if let Some(row) = start {
                 // The first move starts at the open object's row.
                 keys.choose(view, row);
+                if keys.live {
+                    keys.act_on(view, row, window, cx);
+                }
             } else {
                 let list = (keys.owner)(view);
                 match list.key(keystroke, keys.count, keys.page, from_field) {
@@ -765,6 +792,9 @@ impl<V: 'static> Keys<V> {
                         if let Some(row) = (keys.owner)(view).active {
                             let row = keys.object_row(view, row, down);
                             keys.choose(view, row);
+                            if keys.live {
+                                keys.act_on(view, row, window, cx);
+                            }
                         }
                     }
                     Some(ListKey::Act(row)) => keys.act_on(view, row, window, cx),

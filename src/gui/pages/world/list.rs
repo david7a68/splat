@@ -6,6 +6,7 @@
 //! its rows are data (`Flat`), made again only when what they say changes (a new load of the
 //! notes, new search words, a check or repair row), and only the rows in view are laid out. A
 //! row reads whether it is chosen from the page when it draws, so a press moves nothing.
+use crate::gui::kit::RowIds as _;
 use super::{SplatRoot, on_words};
 use crate::gui::{icons, kit, theme};
 use crate::lookup::ContentIndex;
