@@ -33,7 +33,7 @@ pub fn stored(sessions: &Path) -> Vec<Stored> {
         .into_iter()
         .flatten()
         .flatten()
-        .filter(|file| file.path().extension().is_some_and(|e| e == "md"))
+        .filter(|file| splat::content::is_note_file(&file.path()))
         .filter_map(|file| {
             let path = file.path();
             Some(Stored {

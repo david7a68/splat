@@ -1058,20 +1058,32 @@ fn faults(
             message = message.action(
                 kit::Button::secondary(
                     host.id("world-rename-file"),
-                    format!("Rename the file to {name}"),
+                    if facts.renaming {
+                        "Checking the files…".to_owned()
+                    } else {
+                        format!("Rename the file to {name}")
+                    },
                 )
                 .density(theme::Density::Read)
-                .on_click(on_item(
-                    cx,
-                    host,
-                    id,
-                    move |page, item, index, campaign| {
-                        page.reader.rename_file(campaign, item, index, &to)
-                    },
-                )),
+                .blocked(facts.rename_blocked)
+                .on_click(act(cx, move |root, campaign, _, _, _| {
+                    let Some(index) = root.app.lookup.index() else {
+                        return;
+                    };
+                    let Some(at) = index.position(id) else {
+                        return;
+                    };
+                    let item = std::sync::Arc::clone(&index.items[at]);
+                    let waker = root.ctx.waker();
+                    host.reader(root)
+                        .rename_file(campaign, &item, index, &to, waker);
+                })),
             );
         }
         column = column.child(message);
+        if let Some(reason) = &facts.rename_refused {
+            column = column.child(kit::Message::new(kit::Tone::Error, reason.clone()));
+        }
     }
     if !facts.duplicates.is_empty() {
         let mut block = div()
