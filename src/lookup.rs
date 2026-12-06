@@ -2446,20 +2446,22 @@ impl ContentIndex {
 
     /// Shared Obsidian link rule for every reader. Only World notes and entries
     /// this campaign can use are name targets. Explicit reference keys still work.
-    /// The note is chosen by the one link rule (`links::leads`), which the use index also
+    /// The note is chosen by the one link rule (`links::leads_to`), which the use index also
     /// follows: a campaign copy stands for the entry it was copied from.
     pub fn resolve_link(&self, target: &str, from: Option<Uuid>) -> Go {
-        use splat::content::links::{Leads, LinkText, leads};
+        use splat::content::links::{Leads, LinkText, leads_to};
         let target = target.split('|').next().unwrap_or(target);
         let link = LinkText::of(target);
         if let Some(id) = link.event() {
             return Go::Timeline(id.into());
         }
+        // The whole words as a note's name first (`Room #3`), else the note and its heading.
+        let (leads, link) = leads_to(self, target);
         // A block id (`^id`) is kept: the Reader lands on its block as on a heading.
         let heading = link
             .heading
             .map(|h| h.rsplit('#').next().unwrap_or(h).to_owned());
-        match leads(self, &link) {
+        match leads {
             Leads::Own => from
                 .and_then(|id| self.position(id))
                 .map_or_else(|| Go::Missing(target.into()), |at| Go::Item(at, heading)),
@@ -3280,6 +3282,9 @@ const KIND_TAGS: [&str; 5] = [
 /// note, an entry, or nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum OnScreen {
+    /// The choice of a link to several notes (`Reader::link_choices`), until the DM picks one
+    /// or Lookup shows something else.
+    Choice,
     Generated,
     Written(usize),
     Entry(usize),
@@ -3657,6 +3662,8 @@ impl Lookup {
                     match result {
                         Ok(index) => {
                             self.current = identity.and_then(|id| index.position(id));
+                            // A link's choice names places in the old index.
+                            self.reader.drop_choice();
                             if let Some(id) = self.waiting_for.take() {
                                 self.current = index.position(id);
                                 self.generated_shown = false;
@@ -3776,13 +3783,17 @@ impl Lookup {
             reading.and_then(|place| self.written.iter().position(|note| note.place == place));
     }
 
-    /// An entry named in a note's link, if there is one by that name (`card::Destination::
-    /// exact_name`, which its card shows too).
+    /// The note a session's or a plan's link leads to by the one link rule
+    /// (`ContentIndex::note_link`, which its card shows too), or the choice of the notes that
+    /// share its name. False when it leads to nothing.
     pub fn open_name(&mut self, name: &str) -> bool {
-        let Some(to) = self.index.as_ref().map(|index| index.exact_name(name)) else {
+        let Some(to) = self.index.as_ref().map(|index| index.note_link(name, None)) else {
             return false;
         };
-        matches!(to, card::Destination::Object { .. }) && self.open_destination(&to)
+        matches!(
+            to,
+            card::Destination::Object { .. } | card::Destination::Several { .. }
+        ) && self.open_destination(&to)
     }
 
     /// Bold prose opens a unique name, or leaves the choice to the DM in Lookup
@@ -4197,12 +4208,13 @@ impl Lookup {
                 .get(at)
                 .map(|note| Shown::Written(note.place.clone(), note.title.clone())),
             OnScreen::Entry(_) => self.current_id().map(Shown::Entry),
-            OnScreen::Nothing => None,
+            OnScreen::Choice | OnScreen::Nothing => None,
         }
     }
 
     /// Show `landing` in the reader, with no step on the trail.
     fn land(&mut self, landing: Landing) {
+        self.reader.drop_choice();
         match landing {
             Landing::Entry(position) => {
                 self.current = Some(position);
@@ -4260,7 +4272,10 @@ impl Lookup {
     /// What the reader shows: the one answer for the body and for the title line's open
     /// button, so the button never acts on an entry that is not on screen (FL4).
     fn on_screen(&self) -> OnScreen {
-        if self.held.is_held() && self.generated_shown {
+        // A link's choice is the newest thing asked for: every landing ends it (`land`).
+        if !self.reader.link_choices().is_empty() {
+            OnScreen::Choice
+        } else if self.held.is_held() && self.generated_shown {
             OnScreen::Generated
         } else if let Some(at) = self.reading_written {
             OnScreen::Written(at)
@@ -4844,31 +4859,47 @@ mod tests {
             index.position(world::note_id("Places/Room #3.md")),
             "a bold name with a # opens the note of that whole name"
         );
-        // A plan's or a session note's link opens the searched item of exactly its name, in any
-        // case: a heading's name too, a part of a name never. The name index finds what the
-        // whole search found.
-        for name in [
-            "docket",
-            "Ledger",
-            "Room #3",
-            "room",
-            "dock",
-            "Twin",
-            "Unknown name",
-        ] {
-            let wanted = name.to_lowercase();
-            let searched = index
-                .search(&wanted)
-                .into_iter()
-                .find(|&at| index.items[at].lower == wanted)
-                .map(|at| index.items[at].entry.id);
-            assert_eq!(index.exact_name(name).object(), searched, "{name:?}");
-        }
+        // #1172: a plan's or a session note's link goes by the one link rule (`note_link`), as
+        // in World and Lookup: a heading's name alone and a part of a name open nothing, and a
+        // name that two notes have is a choice.
+        // A link's whole words name a note first, then the note and heading (#1172, P1): from a
+        // session (its card and its press), and through `resolve_link`, which World's reader
+        // and Lookup follow. With no note of that name, the words split at `#`.
+        let room3 = world::note_id("Places/Room #3.md");
+        let room = world::note_id("Places/Room.md");
         assert!(
-            index.exact_name("Ledger").object().is_some(),
-            "a heading's name is found"
+            matches!(index.resolve_link("Room #3", None), Go::Item(at, None) if index.items[at].entry.id == room3),
+            "[[Room #3]] opens the note Room #3"
+        );
+        assert!(
+            matches!(index.note_link("Room #3", None), card::Destination::Object { id, .. } if id == room3),
+            "a session card of [[Room #3]] shows the note Room #3"
+        );
+        lookup.current = None;
+        assert!(lookup.open_name("Room #3"));
+        assert_eq!(
+            lookup.current,
+            index.position(room3),
+            "a session link opens Room #3"
+        );
+        assert!(
+            matches!(index.resolve_link("Room#3", None), Go::Item(at, Some(heading)) if index.items[at].entry.id == room && heading == "3"),
+            "[[Room#3]] opens heading 3 of Room"
+        );
+        assert!(lookup.open_name("docket"));
+        assert_eq!(
+            lookup.current,
+            index.position(world::note_id("NPCs/Docket.md"))
+        );
+        assert!(
+            !lookup.open_name("Ledger"),
+            "a heading's name alone opens nothing"
         );
         assert!(!lookup.open_name("dock"), "a part of a name opens nothing");
+        assert!(
+            lookup.open_name("Twin"),
+            "a name that two notes have is a choice"
+        );
         lookup.set_query("old search");
         lookup.open_words("docket");
         assert!(lookup.open);
@@ -7418,7 +7449,7 @@ mod tests {
                 ),
                 (
                     "aliases",
-                    Some(serde_yaml_ng::from_str("[Pack Hunter]").unwrap()),
+                    Some(serde_yaml_ng::from_str("[Pack Hunter, Écho Runner]").unwrap()),
                 ),
             ],
         )
@@ -7435,6 +7466,12 @@ mod tests {
             ("By file name", "[[Grey Wolf]]".to_owned(), copy.id),
             ("By path", "[[Beasts/Grey Wolf.md]]".to_owned(), copy.id),
             ("By alias", "[[pack hunter]]".to_owned(), copy.id),
+            // #1172: one case fold for link words and aliases, also for a capital outside ASCII.
+            (
+                "By alias in other case",
+                "[[écho RUNNER]]".to_owned(),
+                copy.id,
+            ),
             ("Copy by id", format!("[[{}]]", copy.id), copy.id),
         ];
         for (name, link, _) in &forms {
@@ -7447,6 +7484,11 @@ mod tests {
         let mut index = ContentIndex::load(&[], Some(&campaign)).unwrap();
         // The campaign can use the original too, so its name is a link target.
         index.usable.as_mut().unwrap().insert(original.id);
+        let index = Arc::new(index);
+        let mut lookup = Lookup {
+            index: Some(Arc::clone(&index)),
+            ..Default::default()
+        };
         for (name, link, expected) in &forms {
             let target = link.trim_start_matches('!');
             let target = &target[2..target.len() - 2];
@@ -7454,7 +7496,39 @@ mod tests {
                 matches!(index.resolve_link(target, None), Go::Item(at, _) if index.items[at].entry.id == *expected),
                 "{name}: {target} leads to another note, or to none or several"
             );
+            // #1172: a session's or a plan's link press (`Lookup::open_name`) opens the same
+            // note.
+            lookup.current = None;
+            assert!(
+                lookup.open_name(target),
+                "{name}: a session link opens nothing"
+            );
+            assert_eq!(
+                lookup.current.map(|at| index.items[at].entry.id),
+                Some(*expected),
+                "{name}: from a session, {target} opens another note"
+            );
         }
+        // A requirement by that alias, read by a load (`formats::Readable`), folds the same way.
+        let needs = splat::content::formats::patch_model(
+            &crate::library::note_text("Runner Trail", "rule", None),
+            &[(
+                "splat_requires",
+                Some(serde_yaml_ng::from_str("['[[ÉCHO runner]]']").unwrap()),
+            )],
+        )
+        .unwrap();
+        let needs_id = Entry::parse("Runner Trail.md", &needs).unwrap().id;
+        std::fs::write(dir.path().join("Runner Trail.md"), needs).unwrap();
+        let loaded = Catalogue::load(&[], Some(&campaign)).unwrap();
+        assert!(
+            matches!(
+                splat::content::required_references(&loaded.entries[&needs_id].entry),
+                splat::content::Requirements::Known(found) if found == [splat::content::Reference::Id(copy.id)]
+            ),
+            "a requirement by a non-ASCII alias in another case finds the copy"
+        );
+        std::fs::remove_file(dir.path().join("Runner Trail.md")).unwrap();
         // The reverse: the DM shares a campaign entry into a package under the same name, and
         // the package's copy names it as its origin. Only the campaign's own copy wins, so
         // the name is a choice of both.
@@ -7546,7 +7620,8 @@ mod tests {
                         || item.file_keys().contains(&key.to_owned())
                         || world::aliases(&item.entry)
                             .iter()
-                            .any(|alias| alias.eq_ignore_ascii_case(key))
+                            // #1172: the one case fold (`ÉLAN` is `élan`).
+                            .any(|alias| splat::content::links::fold(alias) == *key)
                 })
                 .map(|(at, _)| at)
                 .collect()

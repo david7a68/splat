@@ -1185,15 +1185,19 @@ impl Library {
         let written = write_note(&package.path, &note.path, Some(&note.text), &after);
         if let Err(error) = written {
             // The copy goes only while it holds the words the plan wrote.
-            use splat_campaign::file_batch::{Refusal, Written, write};
+            use splat_campaign::file_batch::{OwnFile, Refusal, Written, remove_read};
             let copy = package.path.join(&plan.relative);
-            return Err(match write(&copy, Some(plan.text.as_bytes()), None) {
-                Written::Done(()) | Written::Refused(Refusal::Changed | Refusal::Exists) => error,
-                outcome => match outcome.words(&copy) {
-                    Some(more) => format!("{error} {more}"),
-                    None => error,
+            return Err(
+                match remove_read(&copy, plan.text.as_bytes()).forget_own(OwnFile::RolledBack) {
+                    Written::Done(()) | Written::Refused(Refusal::Changed | Refusal::Exists) => {
+                        error
+                    }
+                    outcome => match outcome.words(&copy) {
+                        Some(more) => format!("{error} {more}"),
+                        None => error,
+                    },
                 },
-            });
+            );
         }
         kept.push_copy(DependencyUndo {
             root: package.path.clone(),
@@ -2578,9 +2582,9 @@ impl Library {
         if let Some(error) = outcome.words(&path) {
             self.error = Some(error.into());
         }
-        if let Written::Done(bytes) | Written::Unsynced(bytes, _) = outcome {
+        if let Written::Done(removed) | Written::Unsynced(removed, _) = outcome {
             self.kept
-                .set_deleted((path, bytes, words, name, campaign_id, file));
+                .set_deleted((path, removed.into_undo(), words, name, campaign_id, file));
             self.stale = true;
             self.content_changed = Some(campaign_path);
         }
@@ -2596,7 +2600,7 @@ impl Library {
             return;
         };
         let (path, file) = (path.clone(), file.clone());
-        let outcome = write(&path, None, Some(bytes));
+        let outcome = write(&path, None, bytes);
         let words = outcome.words(&path);
         match outcome {
             Written::Done(()) | Written::Unsynced(..) => {

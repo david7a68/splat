@@ -1719,8 +1719,8 @@ draws again from the file. It never looks for another line that reads the same (
   other change of the text, in Splat or on disk, ends it, and so does a change of session.
 - **A World note act:** until the entry's text changes or the reader shows another entry.
 - **A Timeline act of this design** (`Undo checks`, `Undo roll`, `Undo clear`): until that event changes again
-  or the DM leaves the page. It has no time limit. Today's `Undo add` of an event keeps its 30 seconds
-  (`UNDO_ADD_FOR`, `src/sessions/plan.rs:22`, `src/timeline/page.rs:13`).
+  or the DM leaves the page. It has no time limit. `Undo add` of an event has none either: it is the
+  event's own result (`timeline::Added`), on each page that shows it (#1093).
 - **`Undo remove encounter <name>`:** as a saved group's `Undo remove group <name>`. It writes the file back
   only when no file has that path and no note has its id. Each removed note keeps its own Undo: removing another
   encounter or group does not end it; a read that finds its id or its path again does.

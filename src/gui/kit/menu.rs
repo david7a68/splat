@@ -1040,7 +1040,16 @@ pub struct MenuButton {
     trigger: MenuTrigger,
     heading: Option<SharedString>,
     items: Vec<MenuItem>,
+    /// Items made only while the menu is open (`items_when_open`).
+    made: Option<Box<dyn FnOnce() -> Vec<MenuItem>>>,
     match_width: bool,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many items menus made from data on this thread (`MenuButton::items_when_open`): a
+    /// closed menu makes none.
+    pub(crate) static ITEMS_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 enum MenuTrigger {
@@ -1056,6 +1065,7 @@ impl MenuButton {
             trigger: MenuTrigger::Button(trigger),
             heading: None,
             items: Vec::new(),
+            made: None,
             match_width: false,
         }
     }
@@ -1067,6 +1077,7 @@ impl MenuButton {
             trigger: MenuTrigger::Icon(trigger),
             heading: None,
             items: Vec::new(),
+            made: None,
             match_width: false,
         }
     }
@@ -1085,6 +1096,14 @@ impl MenuButton {
 
     pub fn item(mut self, item: MenuItem) -> Self {
         self.items.push(item);
+        self
+    }
+
+    /// Items made from data (a note's headings) after those given by `item`: `make` runs only
+    /// in a frame that draws the menu open, so a closed menu costs nothing however long its
+    /// list would be.
+    pub fn items_when_open(mut self, make: impl FnOnce() -> Vec<MenuItem> + 'static) -> Self {
+        self.made = Some(Box::new(make));
         self
     }
 }
@@ -1109,6 +1128,13 @@ impl RenderOnce for MenuButton {
         });
         let menu = div().flex().flex_col().child(trigger);
         if open {
+            let mut shown = self.items;
+            if let Some(make) = self.made {
+                let made = make();
+                #[cfg(test)]
+                ITEMS_MADE.with(|count| count.set(count.get() + made.len()));
+                shown.extend(made);
+            }
             open_from(
                 menu,
                 &self.id,
@@ -1117,7 +1143,7 @@ impl RenderOnce for MenuButton {
                     .flex()
                     .flex_col()
                     .children(heading)
-                    .child(items(&self.id, self.items, window, cx)),
+                    .child(items(&self.id, shown, window, cx)),
                 window,
                 cx,
             )

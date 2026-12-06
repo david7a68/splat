@@ -28,6 +28,7 @@ pub struct ResultRow {
 }
 
 /// What the reader part of the panel shows now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Showing {
     /// The held NPC's card.
     Generated,
@@ -35,6 +36,8 @@ pub enum Showing {
     Written(usize),
     /// An entry of the index (its position).
     Entry(usize),
+    /// The choice of a link to several notes.
+    Choice,
     Nothing,
 }
 
@@ -326,6 +329,7 @@ impl Lookup {
             OnScreen::Generated => Showing::Generated,
             OnScreen::Written(at) => Showing::Written(at),
             OnScreen::Entry(at) => Showing::Entry(at),
+            OnScreen::Choice => Showing::Choice,
             OnScreen::Nothing => Showing::Nothing,
         }
     }

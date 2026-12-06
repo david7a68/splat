@@ -48,6 +48,7 @@ pub(crate) enum AppKey {
     Notes,
     Trackers,
     Find,
+    Replace,
     Save,
     Back,
     Forward,
@@ -97,6 +98,11 @@ pub(crate) const APP_KEYS: &[KeyRow<AppKey>] = &[
         AppKey::Find,
         &[Chord::Ctrl("f")],
         "Find in the note or the reader, or go to the page\u{2019}s search",
+    ),
+    row(
+        AppKey::Replace,
+        &[Chord::Ctrl("h")],
+        "Find and replace in the note you are writing",
     ),
     row(
         AppKey::Save,
@@ -183,6 +189,7 @@ fn bound(key: AppKey) -> Vec<Bound> {
         AppKey::Notes => one(Box::new(super::ToggleNotes), None),
         AppKey::Trackers => one(Box::new(super::ToggleTrackers), None),
         AppKey::Find => one(Box::new(kit::find::Find), None),
+        AppKey::Replace => one(Box::new(kit::find::FindReplace), None),
         AppKey::Save => one(Box::new(super::Save), Some("SplatRoot")),
         AppKey::Back => vec![
             (Box::new(places::Back), Some("SplatRoot")),
@@ -258,6 +265,18 @@ pub(crate) fn sections(page: Page) -> Vec<Section> {
         "On a row of tabs",
         "a tab has the keyboard",
         kit::tabs::KEYS,
+    ));
+    // A find bar's own keys, while it has the keyboard; its `Replace with` field (Ctrl+H, in
+    // Write) has its own Enter.
+    all.push(Section::in_field(
+        "In the find bar",
+        "a find bar has the keyboard",
+        kit::find::KEYS,
+    ));
+    all.push(Section::in_field(
+        "In Replace with",
+        "the find bar’s Replace with field has the keyboard",
+        kit::find::REPLACE_KEYS,
     ));
     all.push(Section::new("On every page", APP_KEYS).orders(ORDERED));
     all
@@ -415,7 +434,10 @@ pub(crate) fn layer(
     )
 }
 
-/// The Keys panel: the shown page's keys and the app's, then `Report a problem`.
+/// The Keys panel: `Report a problem`, then the shown page's keys and the app's. The button is
+/// the panel's one Tab stop, and the keyboard goes to it as the panel opens (`kit::menu`'s first
+/// stop), so it stands at the top: the panel opens at its top, with the page's own keys in view,
+/// however long the list is.
 fn panel(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let c = colors();
     kit::target(
@@ -426,8 +448,8 @@ fn panel(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
             .p(XS)
             .w(px(520.0))
             .child(kit::text(Type::Heading, c.text, "Keys"))
-            .child(key_table::panel(&sections(root.app.page)))
-            .child(report_section(root, "keys-report-problem", cx)),
+            .child(report_section(root, "keys-report-problem", cx))
+            .child(key_table::panel(&sections(root.app.page))),
         "Keys panel",
     )
     .into_any_element()

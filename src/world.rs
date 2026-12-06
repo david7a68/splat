@@ -611,6 +611,14 @@ pub fn with_links(body: &str, images: &Images) -> String {
     with_named_links(body, images, &HashMap::new())
 }
 
+/// `with_links`, with the parts of `body` it replaced and the length each became.
+pub fn with_links_recorded(
+    body: &str,
+    images: &Images,
+) -> (String, Vec<(std::ops::Range<usize>, usize)>) {
+    with_named_links_recorded(body, images, &HashMap::new(), |_| NOTE_LINK)
+}
+
 /// The words a link with no words of its own shows: a session note's name as the Sessions page
 /// gives it (`Session 1: The Crossing`, from `names`, `ContentIndex::session_names`), else its
 /// heading or its target. A link to a heading of a session shows that heading.
@@ -2515,13 +2523,14 @@ fn renamed_path(path: &str, name: &str) -> Option<String> {
 struct Moves {
     rename: fn(&Path, &Path) -> std::io::Result<()>,
     link: fn(&Path, &Path) -> std::io::Result<()>,
-    remove: fn(&Path, &batch::Print) -> batch::Written<Vec<u8>>,
+    /// The removed name's bytes stay at the other name of the same file (`OwnFile::Moved`).
+    remove: fn(&Path, &batch::Print) -> batch::Written,
 }
 
 const SYSTEM_MOVES: Moves = Moves {
     rename: |source, target| batch::move_new(source, target),
     link: |source, target| batch::link_new(source, target),
-    remove: |path, seen| batch::remove_seen(path, seen),
+    remove: |path, seen| batch::remove_seen(path, seen).forget_own(batch::OwnFile::Moved),
 };
 
 /// The words when this folder's file system has no move that is safe for an existing file.
@@ -3666,6 +3675,12 @@ impl Reader {
             });
     }
 
+    /// The choice of a link to several notes ends: the reader shows something else.
+    pub fn drop_choice(&mut self) {
+        self.many.clear();
+        self.many_heading = None;
+    }
+
     /// Show this heading the next time the item is drawn.
     pub fn show_heading(&mut self, heading: Option<String>) {
         self.heading_document = None;
@@ -4462,7 +4477,7 @@ mod tests {
         let link_moves = Moves {
             rename: einval,
             link: |source, target| std::fs::hard_link(source, target),
-            remove: |path, seen| batch::remove_seen(path, seen),
+            remove: |path, seen| batch::remove_seen(path, seen).forget_own(batch::OwnFile::Moved),
         };
         move_note_with(
             &link_moves,
@@ -4514,7 +4529,7 @@ mod tests {
                 std::fs::write(&sync, "Synced during the move.")?;
                 std::fs::rename(&sync, source)
             },
-            remove: |path, seen| batch::remove_seen(path, seen),
+            remove: |path, seen| batch::remove_seen(path, seen).forget_own(batch::OwnFile::Moved),
         };
         assert_eq!(
             move_note_with(
@@ -4540,7 +4555,7 @@ mod tests {
         let no_moves = Moves {
             rename: einval,
             link: |_, _| Err(std::io::Error::from_raw_os_error(libc::EPERM)),
-            remove: |path, seen| batch::remove_seen(path, seen),
+            remove: |path, seen| batch::remove_seen(path, seen).forget_own(batch::OwnFile::Moved),
         };
         assert_eq!(
             move_note_with(
@@ -4573,7 +4588,7 @@ mod tests {
                         std::io::Error::from(std::io::ErrorKind::PermissionDenied),
                     )))
                 } else {
-                    batch::remove_seen(path, seen)
+                    batch::remove_seen(path, seen).forget_own(batch::OwnFile::Moved)
                 }
             },
         };

@@ -3,6 +3,7 @@
 //! which Read draws by its target.
 use super::{Plan, Sessions, written_prose};
 use crate::note_editor::comments::Commented;
+use crate::sessions::spliced::{Splicer, Splices};
 use crate::{
     content_workspace::patch_fields,
     design::{self},
@@ -832,13 +833,6 @@ impl Carries {
             return;
         };
         let revision = draft.revision();
-        // A later save writes the note without a change of its words, so an act whose save
-        // failed learns of it on any frame, until it does.
-        if let Some(Outcome::Done { undo, .. }) = self.results.get_mut(&session)
-            && !undo.written()
-        {
-            undo.follow_save(draft);
-        }
         let ended = match self.results.get_mut(&session) {
             Some(Outcome::Done { undo, seen, .. }) if *seen != revision => {
                 *seen = revision;
@@ -1288,7 +1282,8 @@ impl SessionPaths {
 /// One part of Read's words: Markdown, or the embed with this place in the list.
 #[derive(Debug)]
 enum Chunk {
-    Words(String),
+    /// Words to read, with their lines that are lines of the note (`lines_at`).
+    Words(String, Arc<[super::gpui_facade::LineAt]>),
     Embed(usize),
 }
 
@@ -1309,24 +1304,44 @@ pub(super) struct Prepared {
 /// plan model it used, and whether the plan stands beside the note.
 pub(super) type ReadKey = (u64, Option<u64>, usize, bool);
 
-/// The parts of `text`, split at its embed lines marked by `mark`.
-fn chunks(text: &str, mark: Option<Mark>) -> Vec<Chunk> {
+/// The parts of `text`, split at its embed lines marked by `mark`. Each line of words keeps
+/// the note's byte it came from (`LineAt`): `note_at` takes a byte of `text` back to the note
+/// through each step that made Read's words (`spliced::Splices`), so no line is looked for by
+/// its words.
+fn chunks(text: &str, mark: Option<Mark>, note_at: &dyn Fn(usize) -> usize) -> Vec<Chunk> {
+    use super::gpui_facade::LineAt;
     let mut out = Vec::new();
     let mut part = String::new();
+    let mut places = Vec::new();
+    let mut at = 0;
     for line in text.split_inclusive('\n') {
+        let start = at;
+        at += line.len();
         match mark.and_then(|mark| mark.embed_at(line)) {
-            Some(at) => {
+            Some(embed) => {
                 if !part.trim().is_empty() {
-                    out.push(Chunk::Words(std::mem::take(&mut part)));
+                    out.push(Chunk::Words(
+                        std::mem::take(&mut part),
+                        std::mem::take(&mut places).into(),
+                    ));
                 }
                 part.clear();
-                out.push(Chunk::Embed(at));
+                places.clear();
+                out.push(Chunk::Embed(embed));
             }
-            None => part.push_str(line),
+            None => {
+                if !line.trim().is_empty() {
+                    places.push(LineAt {
+                        read: part.len(),
+                        note: note_at(start),
+                    });
+                }
+                part.push_str(line);
+            }
         }
     }
     if !part.trim().is_empty() {
-        out.push(Chunk::Words(part));
+        out.push(Chunk::Words(part, places.into()));
     }
     out
 }
@@ -1532,7 +1547,16 @@ impl Sessions {
         }
         // Read shows no comment: they go first, once, so no step after (an embed, the plan's
         // summary, a chunk) can split one or see a line inside one.
-        let body = crate::note_editor::comments::without_comments(&self.note_body()).into_owned();
+        // Each step below records what it replaced (`spliced::Splices`): a line of Read's words
+        // keeps the note's byte it came from. The note's words are the draft's after its own
+        // heading.
+        let note = self.note_body();
+        let own_heading = Splices::of([(0..draft.body.as_str().len() - note.len(), 0)]);
+        let mut uncommented = Splicer::new(&note);
+        for comment in crate::note_editor::comments::comments(&note) {
+            uncommented.replace(comment, "");
+        }
+        let (body, comments) = uncommented.finish();
         // A mark the note's words do not hold stands for what Read draws on its own.
         let mark = Mark::absent_from(&body);
         let found = crate::sessions::headings(&body);
@@ -1540,26 +1564,24 @@ impl Sessions {
             Some(_) => self.embeds(&body, &found, index, book),
             None => Embeds::default(),
         };
-        let marked = match mark {
+        let (marked, marks) = match mark {
             Some(mark) if !embeds.lines.is_empty() => {
                 // The same blocks as `embeds` read: a line in a code block stays as it is.
-                found
-                    .blocks(&body, 0..body.len())
-                    .map(|block| {
-                        let embed = match block.kind {
-                            Kind::Words(line) => embeds.by_line.get(line.trim_end()).copied(),
-                            Kind::Heading | Kind::Code { .. } => None,
-                        };
-                        match embed {
-                            Some(at) => mark.embed(at),
-                            None => body[block.lines].to_owned(),
-                        }
-                    })
-                    .collect()
+                let mut marked = Splicer::new(&body);
+                for block in found.blocks(&body, 0..body.len()) {
+                    let embed = match block.kind {
+                        Kind::Words(line) => embeds.by_line.get(line.trim_end()).copied(),
+                        Kind::Heading | Kind::Code { .. } => None,
+                    };
+                    if let Some(at) = embed {
+                        marked.replace(block.lines, &mark.embed(at));
+                    }
+                }
+                marked.finish()
             }
-            _ => body,
+            _ => (body, Splices::default()),
         };
-        let (mut compact, summary_at) = super::compact_plan(
+        let (mut compact, summary_at, plan_cut) = super::compact_plan(
             &marked,
             plan.fights,
             plan.groups,
@@ -1570,22 +1592,35 @@ impl Sessions {
         // The summary's place, from the range the compacting gave: the mark stands there while
         // the words are prepared, and Read splits at it. The note's words do not hold the mark,
         // so the text holds this summary mark once.
+        let mut summary_cut = Splices::default();
         let summary = mark.zip(summary_at).map(|(mark, range)| {
             let words = compact[range.clone()].trim().to_owned();
+            summary_cut = Splices::of([(range.clone(), mark.summary().len())]);
             compact.replace_range(range, &mark.summary());
             (mark, words)
         });
-        let text = super::words_to_read(&compact, book);
+        let (text, [links, sections]) = super::words_to_read_spliced(&compact, book);
+        // The map's note bytes are the draft's words (the editor's bytes), its own heading too.
+        let steps = [
+            &own_heading,
+            &comments,
+            &marks,
+            &plan_cut,
+            &summary_cut,
+            &links,
+            &sections,
+        ];
+        let from = |base: usize| move |at: usize| Splices::back_through(&steps, base + at);
         let (before, after, summary) = match summary {
             Some((mark, words)) => match text.split_once(&mark.summary()) {
                 Some((before, after)) => (
-                    chunks(before, Some(mark)),
-                    chunks(after, Some(mark)),
+                    chunks(before, Some(mark), &from(0)),
+                    chunks(after, Some(mark), &from(text.len() - after.len())),
                     Some(words),
                 ),
-                None => (chunks(&text, Some(mark)), Vec::new(), None),
+                None => (chunks(&text, Some(mark), &from(0)), Vec::new(), None),
             },
-            None => (chunks(&text, mark), Vec::new(), None),
+            None => (chunks(&text, mark, &from(0)), Vec::new(), None),
         };
         let prepared = Arc::new(Prepared {
             written,
@@ -1612,7 +1647,10 @@ impl Sessions {
         chunks
             .iter()
             .filter_map(|chunk| match chunk {
-                Chunk::Words(words) => Some(ReadPart::Words(words.clone())),
+                Chunk::Words(words, lines) => Some(ReadPart::Words {
+                    words: words.clone(),
+                    lines: Arc::clone(lines),
+                }),
                 Chunk::Embed(at) => match prepared.embeds.get(*at).map(|embed| &embed.shown) {
                     Some(Shown::Words { from, label, words }) => Some(ReadPart::Embed {
                         from: from.clone(),
@@ -1816,8 +1854,11 @@ mod tests {
         let mut text = fs::read_to_string(&tonight.path).unwrap();
         text.push_str(&format!(
             "\n![[Gate]]\n\n![[Gate#Guards]]\n\n![[Gate#Nobody]]\n\n![[Twin]]\n\n\
-             ![[Nowhere]]\n\n![[{}]]\n\n%%\n![[Secret]]\n%%\n\nAfter the comment.\n",
-            tonight.link()
+             ![[Nowhere]]\n\n![[{}]]\n\n%%\n![[Secret]]\nAfter the comment.\n{}%%\n\n\
+             After the comment.\n",
+            tonight.link(),
+            // A comment longer than any window a search would look in.
+            "A hidden line.\n".repeat(80),
         ));
         fs::write(&tonight.path, text).unwrap();
         let carried = fs::read_to_string(&tonight.path).unwrap();
@@ -1840,7 +1881,7 @@ mod tests {
                     .into_iter()
                     .chain(view.after)
                     .map(|part| match part {
-                        ReadPart::Words(words) | ReadPart::Gone(words) => words,
+                        ReadPart::Words { words, .. } | ReadPart::Gone(words) => words,
                         ReadPart::Embed { label, words, .. } => format!("{label}\n{words}"),
                     })
                     .collect::<Vec<_>>()
@@ -1890,6 +1931,55 @@ mod tests {
         }
         assert!(shown.contains("Session 1: The Road"), "{shown}");
         assert!(shown.contains("Wolves at the ford."));
+        // Read's place and the note's byte go both ways through the lines Read took from the
+        // note (`LineAt`), across the embeds between and after a long comment: a line Read does
+        // not show (one in a comment, even with the words of a line Read shows) stands at a line
+        // before it.
+        let view = with_plan(&[], |plan| {
+            page.gv_read(Some(&index), plan, true, &Book::default())
+                .expect("the Read view")
+        });
+        let body = page
+            .draft
+            .as_ref()
+            .expect("the draft")
+            .body
+            .as_str()
+            .to_owned();
+        let words_at = |place: crate::sessions::page::gpui_facade::ReadPlace| match view
+            .before
+            .iter()
+            .chain(&view.after)
+            .nth(place.part)
+        {
+            Some(ReadPart::Words { words, .. }) => words[place.at..].to_owned(),
+            _ => String::new(),
+        };
+        for line in ["After the comment.", "Rune \u{E000} here."] {
+            let at = body.rfind(line).expect("in the note");
+            let place = view.read_place(at).expect("Read shows it");
+            assert!(
+                words_at(place).starts_with(line),
+                "{line}: {}",
+                words_at(place)
+            );
+            assert_eq!(view.note_byte(place), Some(at), "{line}");
+        }
+        let secret = body.find("![[Secret]]").expect("in the note");
+        let hidden = view.read_place(secret).expect("a line before it");
+        let after = view.read_place(body.rfind("After the comment.").expect("in the note"));
+        assert_ne!(
+            Some(hidden),
+            after,
+            "a hidden line is not the line after it"
+        );
+        assert!(view.note_byte(hidden).is_some_and(|at| at < secret));
+        let twin = body.find("After the comment.").expect("in the comment");
+        let hidden_twin = view.read_place(twin).expect("a line before it");
+        assert_eq!(
+            hidden_twin, hidden,
+            "the hidden twin stands at the line before the comment"
+        );
         // The DM's own private-use letters are words, not marks: Read shows them, and a line of
         // them that looks like an embed's mark is a line of words.
         assert!(

@@ -86,48 +86,138 @@ fn as_sentence(words: &str) -> Sentence {
     Sentence::outside(words).unwrap_or(crate::sentence!("Something changed."))
 }
 /// A list longer than this gets a search, and it scrolls instead of leaving the window.
-pub(super) const FIGHT_SEARCH_FROM: usize = 8;
+pub const FIGHT_SEARCH_FROM: usize = 8;
 
-/// The names the Add menus list: the campaign's fights and groups, each list with its words
-/// (`matching::NameList`). Made once for each read of them (`Plan::fights_revision`), where the
-/// plan view's data is made (`Sessions::gv_plan`), never at a menu's open or a keystroke. A
-/// menu's search reads only the names its words can be in (`Sessions::gv_menu_search`).
+/// One file an Add menu lists: a fight's or a group's id and its path from the campaign's root.
+/// A menu's row is this file, so a pick names the file the DM saw, never only its id (a sync
+/// copy keeps the id) or its name.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct AddFile {
+    pub id: Uuid,
+    pub path: Arc<str>,
+}
+
+/// What the Add menus list: the campaign's fights and groups, each list by file with its names'
+/// index (`matching::choices::ChoiceList`), so two of one name are two rows. Made once for each
+/// read of them (`Plan::fights_revision`), where the plan view's data is made
+/// (`Sessions::gv_plan`), never at a menu's open or a keystroke. A menu's search reads only the
+/// names its words can be in. What a pick writes is decided at the pick (`plan_link_to`).
 pub struct AddNames {
     /// The read of the fights and groups these are.
     revision: design::memo::Revision,
-    /// The Fight menu's names, then the Group menu's.
-    names: [Vec<String>; 2],
-    lists: [splat_content::matching::NameList; 2],
+    /// The Fight menu's list, then the Group menu's.
+    lists: [splat_content::matching::choices::ChoiceList<AddFile>; 2],
 }
 
 impl AddNames {
     pub(super) fn new(plan: &Plan<'_>) -> Self {
-        let fights: Vec<String> = plan.fights.iter().map(|fight| fight.name.clone()).collect();
-        let groups: Vec<String> = plan.groups.iter().map(|group| group.name.clone()).collect();
-        let list = |names: &[String]| {
-            splat_content::matching::NameList::new(names.iter().map(String::as_str))
+        let list = |items: Vec<(Uuid, &str, &str)>| {
+            splat_content::matching::choices::ChoiceList::new(items.into_iter().map(
+                |(id, name, path)| {
+                    (
+                        AddFile {
+                            id,
+                            path: path.into(),
+                        },
+                        name.to_owned(),
+                        Some(path.to_owned()),
+                    )
+                },
+            ))
         };
+        let fights = plan
+            .fights
+            .iter()
+            .map(|fight| (fight.id, fight.name.as_str(), fight.path.as_str()))
+            .collect();
+        let groups = plan
+            .groups
+            .iter()
+            .map(|group| (group.id, group.name.as_str(), group.path.as_str()))
+            .collect();
         Self {
             revision: plan.fights_revision,
-            lists: [list(&fights), list(&groups)],
-            names: [fights, groups],
+            lists: [list(fights), list(groups)],
         }
     }
 
-    /// The Group menu's names when `group`, else the Fight menu's, in their order.
-    pub fn names(&self, group: bool) -> &[String] {
-        &self.names[usize::from(group)]
+    /// The Group menu's list when `group`, else the Fight menu's.
+    pub fn choices(&self, group: bool) -> &splat_content::matching::choices::ChoiceList<AddFile> {
+        &self.lists[usize::from(group)]
     }
 
-    /// The names of the Group menu when `group`, else the Fight menu's, that hold `words` (in
-    /// lower case): those that hold them, any case.
-    pub(super) fn holding(&self, group: bool, words: &str) -> splat_content::matching::Shown {
-        self.lists[usize::from(group)].holding(words)
-    }
-
-    /// The read of the fights and groups these names are.
-    pub(super) fn revision(&self) -> design::memo::Revision {
+    /// The read of the fights and groups these are.
+    pub fn revision(&self) -> design::memo::Revision {
         self.revision
+    }
+}
+
+/// The plan line's link for the fight (or the group, when `group`) in `file`, decided at the
+/// pick against the newest lists the app holds (`plan`). The ONE rule of what a pick may write:
+/// the link it would write is read by the plan's own reader (`each_link`) and resolved by the
+/// plan's own match (`Lines`, `PlanNames`), and it is written only when that names exactly this
+/// file. Anything else is refused, and why: a file that is gone, a name that another file has
+/// (or a copy that keeps the id), or a name that a link reads as something else (`#`, `|`).
+pub(super) fn plan_link_to(plan: &Plan<'_>, group: bool, file: &AddFile) -> Result<String, String> {
+    let items: Vec<(Uuid, &str, &str)> = if group {
+        plan.groups
+            .iter()
+            .map(|group| (group.id, group.name.as_str(), group.path.as_str()))
+            .collect()
+    } else {
+        plan.fights
+            .iter()
+            .map(|fight| (fight.id, fight.name.as_str(), fight.path.as_str()))
+            .collect()
+    };
+    let Some(at) = items
+        .iter()
+        .position(|(id, _, path)| *id == file.id && *path == &*file.path)
+    else {
+        return Err(format!(
+            "{} is no longer in the campaign, or it changed. Look at the list again.",
+            file.path
+        ));
+    };
+    let name = items[at].1.trim();
+    let link = format!("[[{name}]]");
+    let read = crate::sessions::each_link(&format!("- {link}"));
+    let resolved = match read.as_slice() {
+        [(linked, _)] => Lines::new(plan).resolve(linked, plan),
+        _ => Resolved::None,
+    };
+    let picked = if group {
+        Target::Group(at)
+    } else {
+        Target::Fight(at)
+    };
+    match resolved {
+        Resolved::One(target) if target == picked => Ok(link),
+        Resolved::Many(targets) => {
+            // Another file of this name, else a copy that keeps this file's id.
+            let shared_name = targets.iter().any(|target| {
+                let other = match *target {
+                    Target::Fight(at) => plan.fights.get(at).map(|fight| fight.name.as_str()),
+                    Target::Group(at) => plan.groups.get(at).map(|group| group.name.as_str()),
+                };
+                *target != picked
+                    && other.is_some_and(|other| other.trim().eq_ignore_ascii_case(name))
+            });
+            Err(if shared_name {
+                format!(
+                    "More than one fight or group is named {name}, so the plan cannot link this one. Rename one of them, then add it."
+                )
+            } else {
+                format!(
+                    "Another file has the id of {}, so the plan cannot link it. Remove the copy, then add it.",
+                    file.path
+                )
+            })
+        }
+        Resolved::One(_) | Resolved::None => Err(format!(
+            "A link to {name} would not lead to {}, so the plan cannot link it. Rename it without # | [ ] ^, then add it.",
+            file.path
+        )),
     }
 }
 
@@ -634,9 +724,12 @@ impl ProjectionCache {
                 || Arc::new(crate::sessions::headings(note.text)),
                 |words| words.headings(),
             );
+            // The Timeline events the words link, read once for them: the draft's
+            // (`NoteBody::mentions`), or the played note's, with its read (`PlayedRead::Note`).
+            let mentions = note.words.map_or(note.mentions, |words| words.mentions());
             Arc::new(PlanProjection::build(
                 model,
-                (note.as_str(), &headings),
+                (note.as_str(), &headings, mentions),
                 book,
                 note.session,
                 plan,
@@ -653,6 +746,7 @@ fn selected_words(draft: Option<&crate::sessions::Draft>, session: Option<Uuid>)
         path: draft.map(|draft| draft.path.as_path()),
         words: draft.map(|draft| &draft.body),
         text: "",
+        mentions: &[],
         revision: draft.map_or(0, crate::sessions::Draft::revision),
     }
 }
@@ -666,6 +760,8 @@ pub(super) struct NoteWords<'a> {
     pub(super) path: Option<&'a std::path::Path>,
     pub(super) words: Option<&'a splat_content_ui::note_draft::NoteBody>,
     pub(super) text: &'a str,
+    /// The ids of the events `text` links, read with it (`PlayedRead::Note`).
+    pub(super) mentions: &'a [String],
     pub(super) revision: u64,
 }
 
@@ -701,8 +797,13 @@ pub(super) struct PlayedPlan {
 
 /// What one read of the played session's note found.
 pub(super) enum PlayedRead {
-    /// The note, with `\n` line endings, and where its words start after the properties.
-    Note { text: String, body: usize },
+    /// The note, with `\n` line endings, where its words start after the properties, and the
+    /// ids of the events its words link (`timeline::referenced_ids`, once per read).
+    Note {
+        text: String,
+        body: usize,
+        mentions: Vec<String>,
+    },
     /// The file cannot be read, or it is not this session's note now.
     Unreadable(PlayedFault),
     /// Two files claim the session (a sync conflict's copy): each file, as the campaign names
@@ -804,7 +905,12 @@ impl PlayedPlan {
             return PlayedRead::Unreadable(PlayedFault::Properties { file: shown(path) });
         }
         let body = text.len() - crate::sessions::body_of(&text).len();
-        PlayedRead::Note { text, body }
+        let mentions = crate::timeline::referenced_ids(&text[body..]);
+        PlayedRead::Note {
+            text,
+            body,
+            mentions,
+        }
     }
 
     /// This read's revision, which no other read of any note has.
@@ -840,7 +946,7 @@ impl PlayedPlan {
     /// The note's words after its properties, or why the plan cannot be read.
     pub(super) fn body(&self) -> Result<&str, PlayedFault> {
         match &self.read {
-            PlayedRead::Note { text, body } => Ok(&text[*body..]),
+            PlayedRead::Note { text, body, .. } => Ok(&text[*body..]),
             PlayedRead::Unreadable(fault) => Err(fault.clone()),
             PlayedRead::TwoFiles(files) => Err(PlayedFault::TwoFiles(files.clone())),
         }
@@ -854,7 +960,12 @@ impl PlayedPlan {
         plan: &Plan<'_>,
         index: Option<&ContentIndex>,
     ) -> Result<(Arc<PlanProjection>, Option<design::memo::Revision>), PlayedFault> {
-        let PlayedRead::Note { text, body } = &self.read else {
+        let PlayedRead::Note {
+            text,
+            body,
+            mentions,
+        } = &self.read
+        else {
             return Err(self.body().expect_err("a read with no note is a fault"));
         };
         let words = NoteWords {
@@ -862,6 +973,7 @@ impl PlayedPlan {
             path: Some(&self.path),
             words: None,
             text: &text[*body..],
+            mentions,
             revision: self.revision,
         };
         let projection = self
@@ -934,7 +1046,8 @@ pub(super) struct PlanProjection {
     pub(super) planned_groups: Vec<Planned>,
     /// The Timeline's events in this session.
     pub(super) events_here: usize,
-    /// The ids of the events the note links (`^id`).
+    /// The ids of the events the note links (`timeline::referenced_ids`, read once per change of
+    /// the words: `NoteBody::mentions`).
     pub(super) linked: std::collections::HashSet<String>,
     pub(super) days: Vec<u32>,
     /// Each planned fight's name, and whether its saved run ended.
@@ -992,7 +1105,7 @@ impl Lines {
 impl PlanProjection {
     fn build(
         model: Arc<PlanModel>,
-        (body, headings): (&str, &crate::sessions::Headings),
+        (body, headings, mentions): (&str, &crate::sessions::Headings, &[String]),
         book: &Book,
         session: Option<Uuid>,
         plan: &Plan<'_>,
@@ -1090,12 +1203,8 @@ impl PlanProjection {
                 .iter()
                 .filter(|event| event.is_in(session))
                 .count(),
-            linked: book
-                .events()
-                .iter()
-                .filter(|event| body.contains(&format!("^{}", event.id)))
-                .map(|event| event.id.clone())
-                .collect(),
+            // The words' own links, read once per change of the words: no search per event.
+            linked: mentions.iter().cloned().collect(),
             days: timeline::day_numbers(book.events()),
             model,
             planned,
@@ -1298,16 +1407,6 @@ impl Scenes {
             })
         }) {
             self.fault = None;
-        }
-        // A scene act whose save failed is written once a later save wrote the note.
-        if let Some(draft) = draft {
-            for undo in self
-                .added
-                .iter_mut()
-                .chain(self.removed.iter_mut().map(|(.., undo)| undo))
-            {
-                undo.follow_save(draft);
-            }
         }
         let live = |undo: &NoteUndo| draft.is_some_and(|draft| undo.live(draft));
         if self.added.as_ref().is_some_and(|undo| !live(undo)) {
@@ -2406,26 +2505,21 @@ impl Sessions {
         self.travel
             .planned
             .undo_or_refuse(ticket, |planned| {
-                // Final review point 1: a line whose own save failed and that a later save of its
-                // note wrote is taken back from the file, by the checked path: the Undo learns that
-                // from the note's draft (the open one, or one read now) before it runs.
-                let mut undo = planned.undo.clone();
+                // A line whose own save failed and that a later save of its note wrote is taken
+                // back from the file, by the checked path: the Undo holds that write's record.
+                let undo = &planned.undo;
                 let result = if let Some(draft) = draft {
                     // A draft that waits for a move or a choice refuses through `undo` itself. R45:
                     // when the draft holds the reversal and only its save failed, the note no longer
                     // holds the line, so the refusal ends at once (`follow_plan_line`, below); the
                     // failed save is the note's own fault, which its warning says.
-                    undo.follow_save(draft);
                     undo.undo(draft)
                 } else {
                     // R45: only the exact file the act recorded (its path, its session's id and the
                     // words the act left), through the note's checked path.
                     let other = crate::sessions::Draft::open(&planned.path, planned.note);
                     match other.map(|other| other.in_campaign(root.as_deref())) {
-                        Ok(mut other) => {
-                            undo.follow_save(&other);
-                            undo.undo(&mut other)
-                        }
+                        Ok(mut other) => undo.undo(&mut other),
                         Err(error) => Err(ActFault::opening(&error)),
                     }
                 };
@@ -2626,24 +2720,6 @@ impl Sessions {
     /// live ends for good (reopening a view never brings it back), unless its Undo was refused:
     /// that answer stays, with its Undo waiting, until its own events end it (the refused
     /// attempt's life is not its Undo's). A quiet frame compares no words.
-    /// The open draft was just saved: a plan line of its note whose own save failed is written
-    /// now, and its Undo is made from what this save's writer did (`NoteUndo::follow_save`),
-    /// before the draft can be dropped. Call it at the save.
-    pub(super) fn plan_lines_follow_save(&mut self) {
-        let Some(draft) = self.draft.as_ref() else {
-            return;
-        };
-        if self.travel.planned.is_empty() || draft.unsaved() {
-            return;
-        }
-        self.travel.planned.source_changed(|planned| {
-            if planned.path == draft.path && !planned.undo.written() {
-                planned.undo.follow_save(draft);
-            }
-            true
-        });
-    }
-
     pub(super) fn follow_plan_line(&mut self) {
         self.reconcile_plan_owners();
         let campaign = self.campaign.as_ref().map(|campaign| campaign.id);
@@ -3250,7 +3326,7 @@ impl Sessions {
                 }),
                 FooterAct::UndoAdd => {
                     if let Some(ticket) = press.ticket {
-                        book.undo_added(ticket);
+                        book.undo_added(&ticket);
                     }
                 }
                 FooterAct::UndoRemove => {
@@ -6754,10 +6830,37 @@ mod tests {
             let mut fights: Vec<PlanFight> = (0..count)
                 .map(|at| {
                     let name = format!("{} {} {at}", words[at % 8], words[(at / 8) % 8]);
-                    planned_fight(&name, &format!("{name}.md"))
+                    PlanFight {
+                        id: Uuid::new_v4(),
+                        ..planned_fight(&name, &format!("{name}.md"))
+                    }
                 })
                 .collect();
-            fights.extend((0..3).map(|at| planned_fight(&format!("Saltrunner Raid {at}"), "")));
+            fights.extend((0..3).map(|at| PlanFight {
+                id: Uuid::new_v4(),
+                ..planned_fight(&format!("Saltrunner Raid {at}"), "")
+            }));
+            // A name a link reads as a heading of another fight's (`Bridge #2` → `Bridge`), and a
+            // sync copy that keeps its fight's id under a new name.
+            let copied = Uuid::new_v4();
+            fights.extend([
+                PlanFight {
+                    id: Uuid::new_v4(),
+                    ..planned_fight("Bridge", "Encounters/Bridge.md")
+                },
+                PlanFight {
+                    id: Uuid::new_v4(),
+                    ..planned_fight("Bridge #2", "Encounters/Bridge #2.md")
+                },
+                PlanFight {
+                    id: copied,
+                    ..planned_fight("Wolf Den", "Encounters/Wolf Den.md")
+                },
+                PlanFight {
+                    id: copied,
+                    ..planned_fight("Wolf Den Copy", "Encounters/Wolf Den Copy.md")
+                },
+            ]);
             let group = |name: String| {
                 std::sync::Arc::new(crate::encounter_run::RunGroup {
                     id: Uuid::new_v4(),
@@ -6780,6 +6883,8 @@ mod tests {
                 .map(|at| group(format!("{} Pack {at}", words[at % 8])))
                 .collect();
             groups.push(group("Saltrunner Crew".into()));
+            // A group that shares a fight's name: a pick of either is refused.
+            groups.push(group("Bridge Bridge 0".into()));
             let read = crate::design::memo::Revised::new(()).revision();
             let plan = Plan {
                 fights: &fights,
@@ -6857,36 +6962,79 @@ mod tests {
                 (true, "saltrunner"),
                 (true, "zzz"),
             ] {
-                page.gv_set_menu_search(group, search);
-                let (field, shown) = page.gv_menu_search(group, &view.menus);
+                let choices = view.menus.choices(group);
+                let found = choices.find(&search.trim().to_lowercase(), &[]);
                 let read = tested();
-                let names = view.menus.names(group);
-                let listed: Vec<&str> = (0..shown.len())
-                    .map(|row| names[shown.at(row).unwrap()].as_str())
+                let listed: Vec<String> = choices
+                    .rows(&found, 0..found.len())
+                    .into_iter()
+                    .map(|row| row.words)
                     .collect();
                 let query = search.trim().to_lowercase();
-                let every: Vec<&str> = names
-                    .iter()
-                    .map(String::as_str)
+                let all = choices.find("", &[]);
+                let every: Vec<String> = choices
+                    .rows(&all, 0..all.len())
+                    .into_iter()
+                    .map(|row| row.words)
                     .filter(|name| name.to_lowercase().contains(&query))
                     .collect();
+                tested();
                 assert_eq!(listed, every, "{search:?}: the names that hold the words");
-                assert_eq!(field.as_deref(), Some(search), "a long list has a search");
+                assert!(
+                    choices.len() > FIGHT_SEARCH_FROM,
+                    "a long list has a search"
+                );
                 if !search.is_empty() {
                     assert!(
                         read <= 3,
                         "{search:?}: names its words are not in cost nothing ({read} at {count})"
                     );
                 }
-                let _ = page.gv_menu_search(group, &view.menus);
-                assert_eq!(
-                    tested(),
-                    0,
-                    "{search:?}: a frame with the menu open searches nothing"
-                );
                 asked.push((read, listed.len().min(3)));
             }
             reads.push(asked);
+            // A pick is of a file: its link is written only when the plan's own reader and match
+            // read it as that file, and anything else is refused with its reason.
+            let file_of = |name: &str| {
+                let fight = fights.iter().find(|fight| fight.name == name).unwrap();
+                AddFile {
+                    id: fight.id,
+                    path: fight.path.as_str().into(),
+                }
+            };
+            let pick = |name: &str| plan_link_to(&plan, false, &file_of(name));
+            assert_eq!(
+                pick("Ambush Bridge 1"),
+                Ok("[[Ambush Bridge 1]]".to_owned())
+            );
+            assert_eq!(pick("Bridge"), Ok("[[Bridge]]".to_owned()));
+            for (name, why) in [
+                ("Bridge Bridge 0", "More than one fight or group is named"),
+                ("Bridge #2", "would not lead to Encounters/Bridge #2.md"),
+                (
+                    "Wolf Den",
+                    "Another file has the id of Encounters/Wolf Den.md",
+                ),
+                (
+                    "Wolf Den Copy",
+                    "Another file has the id of Encounters/Wolf Den Copy.md",
+                ),
+            ] {
+                let picked = pick(name);
+                assert!(
+                    picked.as_ref().is_err_and(|words| words.contains(why)),
+                    "{name}: refused, {why:?}: {picked:?}"
+                );
+            }
+            let gone = AddFile {
+                id: Uuid::new_v4(),
+                path: "Encounters/Gone.md".into(),
+            };
+            assert!(
+                plan_link_to(&plan, false, &gone)
+                    .is_err_and(|why| why.contains("Encounters/Gone.md is no longer")),
+                "a file that left the lists is refused"
+            );
         }
         assert_eq!(reads[0], reads[1], "the same reads at 1,000 and at 10,000");
     }

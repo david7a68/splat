@@ -1091,7 +1091,8 @@ impl TimelinePage {
     pub fn record_added(&mut self, id: String, book: &mut Book) {
         self.reveal(&id, book);
         self.focus_title = true;
-        book.record_added(&id);
+        // The Timeline page finds its add by its event (`added_shown`), not by a ticket.
+        let _ticket = book.record_added(&id);
     }
 
     /// What the DM chose in the list's message footer, done after the footer is drawn: an Undo
@@ -1126,7 +1127,7 @@ impl TimelinePage {
             }
             ListAct::UndoAdd => {
                 if let Some(ticket) = press.ticket
-                    && let Some(id) = book.undo_added(ticket)
+                    && let Some(id) = book.undo_added(&ticket)
                     && self.selected.as_deref() == Some(id.as_str())
                 {
                     self.select(None);

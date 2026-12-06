@@ -87,7 +87,7 @@ pub use note_editor::{
 };
 pub use outcome::{Message, Tone};
 pub use panes::{Columns, Pane};
-pub use picker::{Pick, Picker, PickerRow, PickerSource};
+pub use picker::{Answer, Pick, Picker, PickerRow, PickerSource};
 pub use portrait::portrait;
 pub use quiet_section::QuietSection;
 pub use roll_link::RollNumber;

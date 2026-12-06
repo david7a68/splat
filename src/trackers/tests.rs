@@ -160,13 +160,16 @@ fn race() -> Race {
     // The switch in Campaign → Rules and runs puts the note in play.
     let catalogue = crate::content_workspace::Catalogue::load(&[], Some(&campaign)).unwrap();
     let mut options = Options::load(&campaign, &catalogue).unwrap();
-    assert_eq!(options.house_rules, vec![(id, "Tournament".to_owned())]);
-    assert!(options.in_play.is_empty());
-    options.in_play.push(id);
+    assert_eq!(
+        options.rules.house_rules,
+        vec![(id, "Tournament".to_owned())]
+    );
+    assert!(options.rules.in_play.is_empty());
+    options.rules.in_play.push(id);
     let document = CampaignDocument::load(&campaign).unwrap();
     options.save(&campaign, &document.text).unwrap();
     assert_eq!(
-        Options::load(&campaign, &catalogue).unwrap().in_play,
+        Options::load(&campaign, &catalogue).unwrap().rules.in_play,
         vec![id]
     );
     let index = Arc::new(ContentIndex::load(&[], Some(&campaign)).unwrap());
@@ -1862,6 +1865,67 @@ fn each_write_path_of_the_ledger_holds() {
             .map(|added| added.not_saved.clone()),
         Some(None)
     );
+    // #1093: `Undo add` is the Timeline's own result, held by its ticket. It has no timer:
+    // `Added` holds no time, and only a plain notice can end by time (`record_timed`'s
+    // `compile_fail` example). A second unchanged frame reads no entry of the Timeline's
+    // results.
+    app.add_tracker_act_to_timeline();
+    let before = crate::design::results::projection_work().looked;
+    app.add_tracker_act_to_timeline();
+    assert_eq!(
+        crate::design::results::projection_work().looked,
+        before,
+        "an unchanged frame visits no Add result"
+    );
+    let entry = app
+        .trackers
+        .added
+        .as_ref()
+        .map(|added| added.entry.clone())
+        .expect("the Undo add stands");
+    // An outside change of that event in the Timeline's file ends it on both pages.
+    let timeline = app.timeline.path().unwrap().to_owned();
+    let text = fs::read_to_string(&timeline).unwrap();
+    assert!(text.contains("Crowd loves it"), "{text}");
+    fs::write(&timeline, text.replace("Crowd loves it", "Crowd roars")).unwrap();
+    app.timeline.reload();
+    app.add_tracker_act_to_timeline();
+    assert!(
+        app.trackers.added.is_none(),
+        "an outside change of its event ends the Undo"
+    );
+    // The act added again. An Undo pressed while the file holds other words for the event is
+    // refused: the reason shows on Trackers, with the Undo to press again, which works once
+    // the file holds the event's words.
+    app.trackers.wants_timeline = Some((entry, "Crowd cheers".into()));
+    app.add_tracker_act_to_timeline();
+    app.timeline.save();
+    let saved = fs::read_to_string(&timeline).unwrap();
+    assert!(saved.contains("Crowd cheers"), "{saved}");
+    fs::write(&timeline, saved.replace("Crowd cheers", "Crowd hushes")).unwrap();
+    let event = app.trackers.added.as_ref().unwrap().event.clone();
+    // The DM's press on Trackers' own line: its footer ticket, then the act.
+    fn press_undo_add(trackers: &mut Trackers) {
+        let line = trackers.test_newest_ticket().expect("the act's line");
+        let from = trackers.asker(TRACKERS);
+        trackers.press_footer(super::view::TrackerPress::UndoAdd, &line, from);
+        trackers.apply_pressed();
+    }
+    press_undo_add(&mut app.trackers);
+    app.add_tracker_act_to_timeline();
+    let added = app.trackers.added.as_ref().expect("a refused Undo stays");
+    assert!(
+        added.refused.is_some(),
+        "a refused Undo add keeps its reason on Trackers"
+    );
+    assert!(app.timeline.added_by(&added.ticket) == Some(added.refused.clone()));
+    fs::write(&timeline, &saved).unwrap();
+    press_undo_add(&mut app.trackers);
+    app.add_tracker_act_to_timeline();
+    assert!(
+        app.trackers.added.is_none() && app.timeline.event_mut(&event).is_none(),
+        "the Undo pressed again removes the event"
+    );
     race.trackers = std::mem::take(&mut app.trackers);
 
     // A restart: the values, the result line and its Undo come from the file.
@@ -2093,9 +2157,12 @@ fn no_note_in_play_reads_no_ledger_and_shows_nothing() {
         &crate::content_workspace::Catalogue::load(&[], Some(&race.campaign)).unwrap(),
     )
     .unwrap();
-    let id = options.in_play[0];
-    assert_eq!(options.house_rules, [(id, format!("{id} (not found)"))]);
-    options.in_play.clear();
+    let id = options.rules.in_play[0];
+    assert_eq!(
+        options.rules.house_rules,
+        [(id, format!("{id} (not found)"))]
+    );
+    options.rules.in_play.clear();
     let document = CampaignDocument::load(&race.campaign).unwrap();
     options.save(&race.campaign, &document.text).unwrap();
     assert!(

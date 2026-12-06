@@ -542,8 +542,28 @@ impl Sessions {
         self.recordings.len()
     }
 
+    /// The note's outline: its headings and how many words it shows, each read once per
+    /// revision of its words (`NoteBody::headings`, `NoteBody::word_count`).
+    pub fn gv_note_outline(&self) -> Option<(std::sync::Arc<crate::sessions::Headings>, usize)> {
+        let body = &self.draft.as_ref()?.body;
+        Some((body.headings(), body.word_count()))
+    }
+
     pub fn gv_reading_note(&self) -> bool {
         self.reading_note
+    }
+
+    /// Write, with the caret at byte `at` of the whole note, shown once by the page's editor
+    /// (`gv_take_caret_to_show`): the place the DM read last.
+    pub fn gv_show_in_write(&mut self, at: usize) {
+        let Some(session) = self.selected else {
+            return;
+        };
+        self.caret_to_show = self
+            .draft
+            .as_ref()
+            .and_then(|draft| draft.body.place_now(at..at))
+            .map(|place| (session, place));
     }
 
     pub fn gv_toggle_reading(&mut self) {
@@ -886,48 +906,17 @@ impl Sessions {
         plan.group_open && self.group_session == self.selected
     }
 
-    /// An Add menu's search, of the Group menu when `group`, else the Fight menu's: its words
-    /// while the menu lists more than `FIGHT_SEARCH_FROM` names (`None`: no search), and the
-    /// rows it lists for them (places in `names`), kept for these names and words.
-    pub fn gv_menu_search(
+    /// The fight (or the group, when `group`) in `file`, chosen in an Add menu, joins the plan by
+    /// a link that names that file and nothing else (`plan::plan_link_to`), decided against the
+    /// newest lists (`plan`). `Err`: nothing was written, and why, for the menu to show.
+    pub fn gv_menu_choose(
         &mut self,
         group: bool,
-        names: &super::plan::AddNames,
-    ) -> (Option<String>, splat_content::matching::Shown) {
-        let search = if group {
-            &self.group_search
-        } else {
-            &self.fight_search
-        };
-        let field =
-            (names.names(group).len() > super::plan::FIGHT_SEARCH_FROM).then(|| search.clone());
-        let words = search.trim().to_lowercase();
-        let kept = &mut self.menu_shown[usize::from(group)];
-        if let Some((revision, kept_words, shown)) = kept.as_ref()
-            && *revision == names.revision()
-            && *kept_words == words
-        {
-            return (field, shown.clone());
-        }
-        let shown = names.holding(group, &words);
-        *kept = Some((names.revision(), words, shown.clone()));
-        (field, shown)
-    }
-
-    /// The DM typed in an Add menu's search.
-    pub fn gv_set_menu_search(&mut self, group: bool, words: &str) {
-        let search = if group {
-            &mut self.group_search
-        } else {
-            &mut self.fight_search
-        };
-        words.clone_into(search);
-    }
-
-    /// A name chosen in an Add menu: it joins the plan, and the menu's search empties.
-    pub fn gv_menu_choose(&mut self, group: bool, name: &str) {
-        self.add_to_plan(name);
-        self.gv_set_menu_search(group, "");
+        file: &super::plan::AddFile,
+        plan: &Plan<'_>,
+    ) -> Result<(), String> {
+        let link = super::plan::plan_link_to(plan, group, file)?;
+        self.add_link_to_plan(&link)
     }
 }
 
@@ -1396,8 +1385,11 @@ impl Sessions {
 
 /// One part of the note's Read view.
 pub enum ReadPart {
-    /// Markdown to read.
-    Words(String),
+    /// Markdown to read, with its lines that are lines of the note (`LineAt`), in order.
+    Words {
+        words: String,
+        lines: std::sync::Arc<[LineAt]>,
+    },
     /// An embedded note, or a note's heading, under `From <note>`.
     Embed {
         from: EmbedFrom,
@@ -1418,6 +1410,22 @@ pub enum EmbedFrom {
     Note(Uuid),
 }
 
+/// A line of Read's words that is a line of the note: its start in the part's words (`read`)
+/// and in the note (`note`). Read's place and the note's byte go both ways through these
+/// (`ReadView::note_byte`, `ReadView::read_place`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LineAt {
+    pub read: usize,
+    pub note: usize,
+}
+
+/// A place in Read: a part (counted over `before`, then `after`) and a byte of its words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReadPlace {
+    pub part: usize,
+    pub at: usize,
+}
+
 /// The note's Read view.
 pub struct ReadView {
     pub written: bool,
@@ -1425,6 +1433,42 @@ pub struct ReadView {
     /// The plan's count line in the tab layout, and what follows it.
     pub summary: Option<String>,
     pub after: Vec<ReadPart>,
+}
+
+impl ReadView {
+    /// Each part, `before` then `after`, with its lines that are lines of the note.
+    fn lined(&self) -> impl Iterator<Item = (usize, &[LineAt])> {
+        self.before
+            .iter()
+            .chain(&self.after)
+            .enumerate()
+            .map(|(part, words)| match words {
+                ReadPart::Words { lines, .. } => (part, &lines[..]),
+                ReadPart::Embed { .. } | ReadPart::Gone(_) => (part, &[][..]),
+            })
+    }
+
+    /// The note's byte at Read's place `place`: the line of the note that the part's line at or
+    /// before it is (a line Read did not take from the note stands at the line before it). `None`
+    /// before the first such line of the part.
+    pub fn note_byte(&self, place: ReadPlace) -> Option<usize> {
+        let (_, lines) = self.lined().nth(place.part)?;
+        let line = lines[..lines.partition_point(|line| line.read <= place.at)].last()?;
+        Some(line.note)
+    }
+
+    /// Read's place of the note's byte `at`: the start of the last line of Read's words that is
+    /// a line of the note at or before `at`. `None` when Read shows none before it.
+    pub fn read_place(&self, at: usize) -> Option<ReadPlace> {
+        self.lined()
+            .flat_map(|(part, lines)| lines.iter().map(move |line| (part, line)))
+            .take_while(|(_, line)| line.note <= at)
+            .last()
+            .map(|(part, line)| ReadPlace {
+                part,
+                at: line.read,
+            })
+    }
 }
 
 /// The rule of the first key after a step of the run: after a step of the run, the DM's next
@@ -2206,7 +2250,7 @@ pub struct PlanView {
     pub orders: Vec<Option<super::RowOrder>>,
 }
 
-pub use super::plan::{AddNames, FightCell, log_notice, log_room};
+pub use super::plan::{AddFile, AddNames, FightCell, log_notice, log_room};
 
 /// How an open played fight ended (`Sessions::fight_block`): its players' final HP in the
 /// party's order, `Log`, `Whole run` and `Timeline`, and the Log's rows while it is open; or

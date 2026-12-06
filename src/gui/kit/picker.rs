@@ -132,8 +132,17 @@ pub enum Pick<K> {
     Create(String),
 }
 
+/// What the act of a pick answers. `Refused`: it did nothing, and why. The picker stays open
+/// with its words, its rows and its active row, and shows the reason over its list, so the DM
+/// can pick again or leave by Escape.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Answer {
+    Took,
+    Refused(SharedString),
+}
+
 /// The act of a pick, on the view that owns the data.
-type OnPick<V, K> = Rc<dyn Fn(&mut V, Pick<K>, &mut Window, &mut Context<V>)>;
+type OnPick<V, K> = Rc<dyn Fn(&mut V, Pick<K>, &mut Window, &mut Context<V>) -> Answer>;
 
 /// A searchable picker. Make it in the view's render with [`Picker::new`] and draw it as a child.
 #[derive(IntoElement)]
@@ -229,10 +238,11 @@ impl<V: 'static, S: PickerSource<V>> Picker<V, S> {
         self
     }
 
-    /// What a pick does. The layer has closed when it runs.
+    /// What a pick does. The layer has closed when it runs; a refusal opens it again as it was
+    /// (`Answer::Refused`).
     pub fn on_pick(
         mut self,
-        handler: impl Fn(&mut V, Pick<S::Key>, &mut Window, &mut Context<V>) + 'static,
+        handler: impl Fn(&mut V, Pick<S::Key>, &mut Window, &mut Context<V>) -> Answer + 'static,
     ) -> Self {
         self.on_pick = Some(Rc::new(handler));
         self
@@ -312,6 +322,9 @@ struct PickerState<K, M, R> {
     active: Option<Active<K>>,
     /// The layer was open in the last frame: the search takes the keyboard once, as it opens.
     was_open: bool,
+    /// Why the last pick was refused (`Answer::Refused`), until the words change or the next
+    /// pick.
+    refused: Option<SharedString>,
 }
 
 impl<K, M, R> Default for PickerState<K, M, R> {
@@ -324,6 +337,7 @@ impl<K, M, R> Default for PickerState<K, M, R> {
             list: KeyList::default(),
             active: None,
             was_open: false,
+            refused: None,
         }
     }
 }
@@ -488,6 +502,7 @@ impl<K: Clone + PartialEq, M, R: Clone + PartialEq> PickerState<K, M, R> {
 
     /// The layer closed: the next open starts with no words and no active row.
     fn close(&mut self) {
+        self.refused = None;
         self.words.clear();
         self.found = None;
         self.layout = Layout::default();
@@ -585,7 +600,10 @@ impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
             .name(self.search_name.clone())
             .focus(first)
             .on_change(move |words: &str, _, cx| {
-                field_state.update(cx, |state, _| words.clone_into(&mut state.words));
+                field_state.update(cx, |state, _| {
+                    state.refused = None;
+                    words.clone_into(&mut state.words);
+                });
                 field_view.update(cx, |_, cx| cx.notify());
             });
         let keys = part.clone();
@@ -595,6 +613,9 @@ impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
             .flex_col()
             .min_w(MIN_WIDTH)
             .child(div().py(XS).child(field));
+        if let Some(why) = part.state.read(cx).refused.clone() {
+            content = content.child(super::menu::blocked_reason(why));
+        }
         if layout.matches == 0 && !words.trim().is_empty() {
             content = content.child(div().px(S).py(XS).child(super::text(
                 Type::Small,
@@ -718,22 +739,34 @@ impl<V: 'static, S: PickerSource<V>> Part<V, S> {
         }
     }
 
-    /// The one way a pick ends: the layer closes, then the caller's act runs.
+    /// The one way a pick ends: the layer closes, then the caller's act runs. A refusal
+    /// (`Answer::Refused`) keeps the words, the rows and the active row, opens the layer again
+    /// with the keyboard in its search, and shows why.
     fn choose(&self, pick: Pick<S::Key>, window: &mut Window, cx: &mut App) {
         if self.popup {
             close_open_popup(window, cx);
         }
-        self.state.update(cx, |state, _| {
-            state.was_open = false;
-            state.close();
-        });
+        self.state.update(cx, |state, _| state.refused = None);
         let on_pick = self.on_pick.clone();
-        self.view.update(cx, |view, cx| {
-            if let Some(on_pick) = on_pick {
-                on_pick(view, pick, window, cx);
-            }
+        let answer = self.view.update(cx, |view, cx| {
+            let answer = on_pick.map_or(Answer::Took, |on_pick| on_pick(view, pick, window, cx));
             cx.notify();
+            answer
         });
+        match answer {
+            Answer::Took => self.state.update(cx, |state, _| {
+                state.was_open = false;
+                state.close();
+            }),
+            Answer::Refused(why) => {
+                self.state.update(cx, |state, _| state.refused = Some(why));
+                // A popup opens again as it was; its search keeps the keyboard.
+                if self.popup {
+                    super::menu::open_popup(self.id.clone(), window, cx);
+                }
+                self.view.update(cx, |_, cx| cx.notify());
+            }
+        }
     }
 
     /// The rows in `range`: the optional rows, then the matches the source gives for the rest.
@@ -893,7 +926,7 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         name: impl Into<SharedString>,
         (source, view): (S, Entity<V>),
         create: Option<SharedString>,
-        on_pick: impl Fn(&mut V, Pick<S::Key>, &mut Window, &mut Context<V>) + 'static,
+        on_pick: impl Fn(&mut V, Pick<S::Key>, &mut Window, &mut Context<V>) -> Answer + 'static,
         cx: &mut App,
     ) -> Self {
         Self {
@@ -921,6 +954,7 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
     pub fn set_words(&self, words: &str, cx: &mut App) {
         self.part.state.update(cx, |state, _| {
             if state.words != words {
+                state.refused = None;
                 words.clone_into(&mut state.words);
             }
         });
@@ -944,7 +978,10 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
             .name(search_name.to_owned())
             .focus(focus)
             .on_change(move |words: &str, _, cx| {
-                field_state.update(cx, |state, _| words.clone_into(&mut state.words));
+                field_state.update(cx, |state, _| {
+                    state.refused = None;
+                    words.clone_into(&mut state.words);
+                });
                 field_view.update(cx, |_, cx| cx.notify());
             })
             .list_keys(move |event, window, cx| keys.key(event, true, window, cx))
@@ -966,23 +1003,40 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         })
     }
 
-    /// The list, as the words find it now: the rows in view, or `None` when no row shows.
+    /// The list, as the words find it now: the rows in view, with why the last pick was refused
+    /// over them (`Answer::Refused`); `None` when neither shows.
     pub fn list(&self, cx: &mut App) -> Option<AnyElement> {
         let count = self.count(cx);
+        let refused = self
+            .part
+            .state
+            .read(cx)
+            .refused
+            .clone()
+            .map(super::menu::blocked_reason);
         if count == 0 {
-            return None;
+            return refused;
         }
         let rows = self.part.clone();
         let keys = self.part.clone();
         let create = self.create.clone();
-        Some(self.part.state.read(cx).list.draw(
+        let list = self.part.state.read(cx).list.draw(
             child(&self.part.id, "list"),
             format!("{} choices", self.name),
             self.part.row_height,
             (count, PAGE),
             move |range, _, cx| rows.rows(range, (&None, &create, &None), cx),
             move |event, window, cx| keys.key(event, false, window, cx),
-        ))
+        );
+        Some(match refused {
+            Some(refused) => div()
+                .flex()
+                .flex_col()
+                .child(refused)
+                .child(list)
+                .into_any_element(),
+            None => list,
+        })
     }
 }
 

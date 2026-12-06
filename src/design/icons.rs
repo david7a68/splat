@@ -119,6 +119,8 @@ pub const TEMP_HP: &str = "\u{E40A}";
 pub const SAVE_DC: &str = "\u{E40C}";
 /// Phosphor `SIDEBAR_SIMPLE`.
 pub const SESSION_LIST: &str = "\u{EC24}";
+/// Phosphor `LIST_BULLETS`.
+pub const OUTLINE: &str = "\u{E2F2}";
 /// Phosphor `SPARKLE`.
 pub const CONCENTRATING: &str = "\u{E6A2}";
 /// Phosphor `SPINNER`.
