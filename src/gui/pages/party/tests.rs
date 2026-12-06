@@ -10,13 +10,9 @@ fn party(name: &str) -> Shell {
     shell.click("Party");
     assert_eq!(shell.read(|root| root.app.page), Page::Party);
     // The party's sheets are read in the background.
-    for _ in 0..400 {
-        if shell.read(|root| !root.app.party.reader.members.is_empty() && sheet_ready(root)) {
-            break;
-        }
-        shell.wait(std::time::Duration::from_millis(50));
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    shell.wait_until("the party's members and the first sheet", |root| {
+        !root.app.party.reader.members.is_empty() && sheet_ready(root)
+    });
     shell
 }
 
@@ -670,13 +666,7 @@ fn signed_in(name: &str, window: gpui::Size<gpui::Pixels>) -> Shell {
             .simulate(crate::settings::Account::Connected);
     });
     shell.click("Party");
-    for _ in 0..400 {
-        if shell.read(sheet_ready) {
-            break;
-        }
-        shell.wait(std::time::Duration::from_millis(50));
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    shell.wait_until("the first sheet and its combat sync", sheet_ready);
     shell
 }
 
@@ -719,8 +709,8 @@ fn values(shell: &mut Shell, key: &str, field: &str) -> serde_json::Value {
 fn party_sync_editor() {
     for (w, h) in [(1200.0, 800.0), (960.0, 640.0)] {
         let size = format!("{w}x{h}");
+        // Signed in: `signed_in` waits until the combat sync is on (`sheet_ready`).
         let mut shell = signed_in("signed-in", gpui::size(gpui::px(w), gpui::px(h)));
-        assert!(shell.read(|root| root.app.party.combat.enabled));
         shell.click("Combat sync · Waiting for the first sheet read");
         assert!(shell.bounds("Sync this sheet with D&D Beyond").is_some());
         assert!(shell.bounds("id:party-sync-settings").is_some());
@@ -1163,13 +1153,7 @@ fn technical_details() {
         gpui::size(gpui::px(1200.0), gpui::px(2000.0)),
     );
     shell.click("Party");
-    for _ in 0..400 {
-        if shell.read(sheet_ready) {
-            break;
-        }
-        shell.wait(std::time::Duration::from_millis(50));
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    shell.wait_until("the first sheet", sheet_ready);
     shell.click("Technical details");
     assert!(shell.read(|root| root.pages.party.checked.is_some()));
     assert!(
