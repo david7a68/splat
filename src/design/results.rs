@@ -146,6 +146,25 @@
 //! let undone = offers.undo(&a, |_| Ok::<(), String>(())); // <- an offer has no Undo
 //! ```
 //!
+//! Only a plain notice ends by time: a result with an Undo stays until the next action on its
+//! object, a change of its files, or the end of the session (#1093):
+//!
+//! ```compile_fail
+//! # use splat_design::ownership::{DiskChanged, Ends, Kept, Owner, OwnerChanged, Press, Results};
+//! # #[derive(Clone, PartialEq, Eq)] struct Entry { id: u32, root: String }
+//! # impl Owner for Entry { type Scope = str; fn scope(&self) -> &str { &self.root } }
+//! struct Added { entry: Entry }
+//! impl Kept for Added {
+//!     type Owner = Entry;
+//!     const ENDS: Ends = Ends { owner_changed: OwnerChanged::Ends, disk_changed: DiskChanged::Checked, press: Press::Undo };
+//!     const LIFE: Option<std::time::Duration> = Some(std::time::Duration::from_secs(30)); // <- an Undo with a timer
+//!     fn owner(&self) -> Entry { self.entry.clone() }
+//! }
+//! let mut added: Results<Entry, Added> = Results::new();
+//! let entry = Entry { id: 1, root: "campaign".into() };
+//! added.record_timed(Added { entry }, &splat_design::state_context::StateContext::new());
+//! ```
+//!
 //! Each kind says what every end event does to it; a kind that leaves one out does not compile,
 //! so a new end event makes every kind decide:
 //!
@@ -208,10 +227,13 @@ pub trait Kept {
     /// The object this result belongs to. The store reads it once, when the result is recorded.
     fn owner(&self) -> Self::Owner;
     /// How long the result lives on the frame clock (`crate::frame_clock`) after its act, for a
-    /// result that ends by itself (an Add's Undo). Such a kind is recorded with
-    /// [`Results::record_timed`], which arms its end, and its owner ends it with
-    /// [`Results::expire`] in its update, before any projection of it is made or shown. `None`:
-    /// it has no timer, and it is recorded with [`Results::record`].
+    /// plain notice that ends by itself: a kind with no action (`Press::Nothing`). A result
+    /// with an Undo or an offer never ends by time (AGENTS.md, Undo: the next action on its
+    /// object, a change of its files, or the end of the session), and
+    /// [`Results::record_timed`] does not compile for one. Such a kind is recorded with
+    /// `record_timed`, which arms its end, and its owner ends it with [`Results::expire`] in its
+    /// update, before any projection of it is made or shown. `None`: it has no timer, and it is
+    /// recorded with [`Results::record`].
     const LIFE: Option<Duration> = None;
 }
 
@@ -499,6 +521,26 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
         Hold { order }
     }
 
+    /// `record`, and a [`Ticket`] for the act's own Undo control on another page that is not
+    /// this store's kept line (Trackers' `Undo add` of a Timeline event). The holder presses
+    /// with [`Results::undo_or_refuse_kept`], which keeps a refusal on the entry, and reads the
+    /// entry with [`Results::get_by`] only when the store's revision changed.
+    pub fn record_ticketed(&mut self, value: T) -> Ticket {
+        const {
+            assert!(
+                T::LIFE.is_none(),
+                "this kind has a life: record it with `record_timed`, which arms its end"
+            )
+        };
+        self.keep(value);
+        let order = self
+            .entries
+            .last()
+            .map(|entry| entry.order)
+            .expect("the entry just kept");
+        Ticket { order }
+    }
+
     /// Change the value of the entry `hold` names, in place, as `revise_by` does for a ticket:
     /// the same entry, place and owner; only the value changes, and no order is issued. An
     /// entry replaced or ended since is [`Gone`], and `change` does not run.
@@ -525,7 +567,11 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
             assert!(
                 T::LIFE.is_some(),
                 "this kind has no life: record it with `record`"
-            )
+            );
+            assert!(
+                matches!(T::ENDS.press, Press::Nothing),
+                "only a plain notice ends by time: a result with an Undo or an offer stays"
+            );
         };
         self.keep(value);
         self.expire(ctx);
@@ -629,10 +675,20 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
 
     /// The entry `ticket` names, if it still stands.
     pub fn get_by(&self, ticket: &Ticket) -> Option<Shown<'_, T>> {
+        self.at_order(ticket.order)
+            .map(|at| Self::shown(&self.entries[at]))
+    }
+
+    /// The place of the entry with this order. `keep` appends each entry with a newer order and
+    /// nothing else adds one, so the entries are in order: a binary search, which visits
+    /// O(log n) entries.
+    fn at_order(&self, order: ResultOrder) -> Option<usize> {
         self.entries
-            .iter()
-            .find(|entry| entry.order == ticket.order)
-            .map(Self::shown)
+            .binary_search_by(|entry| {
+                projection::count(|work| work.looked += 1);
+                entry.order.cmp(&order)
+            })
+            .ok()
     }
 
     /// The results of one scope, newest first.
@@ -719,17 +775,24 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
         ticket: Ticket,
         run: impl FnOnce(&T) -> Result<R, Refusal>,
     ) -> Result<(T, R), ByTicket<()>> {
+        self.undo_or_refuse_kept(&ticket, run)
+    }
+
+    /// [`Results::undo_or_refuse`] by a ticket its holder keeps ([`Results::record_ticketed`]):
+    /// after a refusal the entry and the ticket stay, so the holder shows the refusal and can
+    /// press again.
+    pub fn undo_or_refuse_kept<R>(
+        &mut self,
+        ticket: &Ticket,
+        run: impl FnOnce(&T) -> Result<R, Refusal>,
+    ) -> Result<(T, R), ByTicket<()>> {
         const {
             assert!(
                 matches!(T::ENDS.press, Press::Undo),
                 "this kind has no Undo: its press is not `Press::Undo`"
             )
         };
-        let at = self
-            .entries
-            .iter()
-            .position(|entry| entry.order == ticket.order)
-            .ok_or(ByTicket::Gone)?;
+        let at = self.at_order(ticket.order).ok_or(ByTicket::Gone)?;
         let result = run(&self.entries[at].value);
         let order = act_order();
         // Either way its line changes: it goes, or it opens with the refusal's words.
@@ -1794,14 +1857,15 @@ mod tests {
     /// entry once, ends them, and advances the revision.
     #[test]
     fn a_timed_store_does_no_entry_work_before_its_end() {
-        use super::super::outcome::{Said, UndoStep, Verb};
+        use super::super::outcome::Said;
         struct Timed(Note, String);
         impl Kept for Timed {
             type Owner = Note;
             const ENDS: Ends = Ends {
                 owner_changed: OwnerChanged::Ends,
                 disk_changed: DiskChanged::Stays,
-                press: Press::Undo,
+                // A plain notice: only a kind with no action ends by time.
+                press: Press::Nothing,
             };
             const LIFE: Option<Duration> = Some(Duration::from_secs(30));
             fn owner(&self) -> Note {
@@ -1813,7 +1877,6 @@ mod tests {
                 "{}.",
                 shown.value().1.trim_end_matches('.')
             ))
-            .undo(UndoStep::verb(Verb::Add).pressed_as(1_u8))
             .into()
         }
         let ctx = StateContext::new();

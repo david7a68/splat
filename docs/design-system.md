@@ -1753,7 +1753,7 @@ under a hairline while the scroll area fills the panel: the last act of the sess
 Guard: Moves one room on.`), then `Undo: <label>` (`line_start`: its words at the message's words, its icon in the
 message's icon column), which names the act, and `Add to Timeline` (a bordered `MessageChoice::Choice`) `L` after it,
 or on its own line under it, at the words, when both do not fit. `Add to Timeline` makes a Major event
-whose title is the act's label with the line it changed (`Take seal: Old Guard`). After `Add to Timeline` it says `Added to the Timeline.` with `Undo add` for 30 seconds; while the Timeline cannot save that event, it says the Timeline's own words as an error (`The timeline was not saved. <reason>`) with `Undo add`, and the event waits in the Timeline's draft. Why an act pressed in Trackers recorded nothing shows on
+whose title is the act's label with the line it changed (`Take seal: Old Guard`). After `Add to Timeline` it says `Added to the Timeline.` with `Undo add`. That Undo is the Timeline's own result for the event (the Timeline shows it too): it ends at the next act on that event, a change of the event in the file, or the end of the session, never by time; while the Timeline cannot save that event, it says the Timeline's own words as an error (`The timeline was not saved. <reason>`) with `Undo add`, and the event waits in the Timeline's draft. Why an act pressed in Trackers recorded nothing shows on
 the result line too, above the last act, until the next act or until the ledger is read again: a refusal as a
 warning, and a failed save as the error `Trackers.md was not saved: <reason>. Nothing was recorded.` A press is
 for the session its view was drawn for (an amount, for the session its field opened in: `trackers::view::Asker`);
@@ -4146,7 +4146,7 @@ session's edit, opening a note, a run's new round and a reload that leaves that 
 newer removal replaces them. One step gives one result in the plan: after a removal, Delete the saved run
 replaces the removal's message there, and Timeline keeps its Undo remove until the book's removal changes.
 Undo puts the event back after the event that was before it. Plan additions offer Undo add. An Add result
-belongs to its event, and the book keeps it (`Book::results.added`): the plan (for an event of its session) and
+belongs to its event, and the book keeps it as that event's one act (`Book::results.acts`): the plan (for an event of its session), Trackers (for an add it made) and
 Timeline show the same one, the newest that stands. It stays until the next act on that event in Splat (an
 edit, its ruling, a removal) or a change of the event in `Timeline.md`; another event's change, another
 selection, another session, a page change and the clock leave it. At the press, Undo add looks at the event in

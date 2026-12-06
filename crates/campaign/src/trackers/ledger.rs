@@ -324,7 +324,7 @@ pub fn commit(
         Err(error) => return Err(Fault::NotSaved(error)),
     };
     use crate::file_batch::{Written, write};
-    match write(path, before.as_deref(), Some(text.as_bytes())) {
+    match write(path, before.as_deref(), text.as_bytes()) {
         // The act is on disk either way. A folder sync that failed is not shown here: the
         // ledger has no notice for a done act (a gap the PR names).
         Written::Done(()) | Written::Unsynced((), _) => {}

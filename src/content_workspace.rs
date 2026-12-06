@@ -639,9 +639,14 @@ impl ManifestWrite {
         // A broken manifest cannot pass write_note's parse check.
         let path = note_path(&self.root, &self.path)?;
         // The one conditional write: it checks the very file it replaces or removes.
-        use crate::file_batch::{Refusal, Written, write};
-        let before = self.before.as_deref().map(str::as_bytes);
-        match write(&path, Some(self.after.as_bytes()), before) {
+        use crate::file_batch::{OwnFile, Refusal, Written, remove_read, write};
+        let after = self.after.as_bytes();
+        let written = match self.before.as_deref() {
+            Some(before) => write(&path, Some(after), before.as_bytes()),
+            // The Undo of an act that made the file: it goes while it holds the act's bytes.
+            None => remove_read(&path, after).forget_own(OwnFile::Undone),
+        };
+        match written {
             // Undone either way; the caller drops this write's result. A folder the system did
             // not confirm is not shown (a gap the PR names).
             Written::Done(()) | Written::Unsynced((), _) => Ok(self.root.clone()),
@@ -853,21 +858,16 @@ impl PackageSelection {
                 .filter_map(|id| Some(&catalogue.entries.get(id)?.entry))
                 .collect(),
         };
-        // The campaign's copies of these entries, by the entry each was copied from: one read
-        // of the campaign's entries for the package.
-        let mut copies: BTreeMap<Uuid, Vec<&Entry>> = BTreeMap::new();
-        let ids: BTreeSet<Uuid> = entries.iter().map(|entry| entry.id).collect();
-        for copy in catalogue.entries.values().filter(|item| item.private) {
-            if let Some(origin) = content::links::copy_origin(&copy.entry)
-                && let Ok(origin) = catalogue.resolve(&origin)
-                && ids.contains(&origin)
-            {
-                copies.entry(origin).or_default().push(&copy.entry);
-            }
-        }
         let mut targets: Vec<UseTarget> = Vec::new();
         for entry in entries {
-            let copied = copies.get(&entry.id).map_or(&[][..], Vec::as_slice);
+            // The campaign's copies of this entry: the load's index (`Catalogue::copies`).
+            let copied: Vec<&Entry> = catalogue
+                .copies
+                .get(&entry.id)
+                .into_iter()
+                .flatten()
+                .filter_map(|id| Some(&catalogue.entries.get(id)?.entry))
+                .collect();
             targets.extend(UseTarget::of_entry(entry).into_iter().filter(|target| {
                 // A name that a campaign copy also has opens the copy
                 // (`links::campaign_copies_first`),
@@ -1044,6 +1044,9 @@ pub struct Catalogue {
     /// The load's one index of every entry by path, file name, key, id, name and alias: each
     /// readable link or requirement is a lookup (#1087).
     links: content::formats::Readable,
+    /// The campaign's own copies, by the entry each was copied from (`links::copy_origin`):
+    /// made once at the load, so a package's use targets read no other entry (#1172).
+    copies: BTreeMap<Uuid, Vec<Uuid>>,
 }
 
 /// The campaign's notes that use a package's entries (`PackageSelection::campaign_users`).
@@ -1847,6 +1850,15 @@ impl Catalogue {
             }
         }
         result.links = readable;
+        let mut copies: BTreeMap<Uuid, Vec<Uuid>> = BTreeMap::new();
+        for copy in result.entries.values().filter(|item| item.private) {
+            if let Some(origin) = content::links::copy_origin(&copy.entry)
+                && let Ok(origin) = result.resolve(&origin)
+            {
+                copies.entry(origin).or_default().push(copy.entry.id);
+            }
+        }
+        result.copies = copies;
         Ok(result)
     }
     /// The load's one index of every entry, for readable links and requirements.
@@ -2973,7 +2985,8 @@ impl CopyPlan {
             let mut words = vec![error];
             for (path, text) in written {
                 // A note that changed since this save made it stays, and so do its words.
-                let outcome = crate::file_batch::write(&path, Some(text.as_bytes()), None);
+                let outcome = crate::file_batch::remove_read(&path, text.as_bytes())
+                    .forget_own(crate::file_batch::OwnFile::RolledBack);
                 if let crate::file_batch::Written::Refused(_)
                 | crate::file_batch::Written::Done(()) = outcome
                 {

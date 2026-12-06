@@ -509,10 +509,8 @@ fn apply(trackers: &mut Trackers, act: Act, asker: Asker) {
         Act::Undo(entries) => trackers.undo(&entries, from),
         Act::UndoSet(line) => trackers.undo_set(&line, from),
         Act::AddToTimeline(entry, label) => trackers.wants_timeline = Some((entry, label)),
-        Act::UndoAdd(event) => {
-            trackers.added = None;
-            trackers.wants_undo_add = Some(event);
-        }
+        // The Timeline's result answers: it goes, or it holds the refusal (`Added::refused`).
+        Act::UndoAdd(event) => trackers.wants_undo_add = Some(event),
         Act::ReadAgain => {
             trackers.baseline = None;
             trackers.read_disk();
@@ -1044,12 +1042,17 @@ pub fn kept<'f>(
         .and_then(|owner| trackers.results.get(&owner))?;
     let line = shown.outcome(frame, |_| match added {
         // The event waits in the Timeline's draft when its save failed: say so, not success.
-        Some(added) => match &added.not_saved {
-            Some(words) => KeptOutcome::Fault(
+        Some(added) => match (&added.refused, &added.not_saved) {
+            // The Timeline refused the Undo: its reason, and the Undo to press again.
+            (Some(refusal), _) => KeptOutcome::Fault(
+                FaultMessage::new(&TrackerFault::Refused(refusal.clone())),
+                UndoStep::of(Verb::Add, added.title.clone()).pressed_as(TrackerPress::UndoAdd),
+            ),
+            (None, Some(words)) => KeptOutcome::Fault(
                 FaultMessage::new(&TrackerFault::TimelineNotSaved(words.clone())),
                 UndoStep::of(Verb::Add, added.title.clone()).pressed_as(TrackerPress::UndoAdd),
             ),
-            None => Said::new(crate::sentence!("Added to the Timeline."))
+            (None, None) => Said::new(crate::sentence!("Added to the Timeline."))
                 .undo(
                     UndoStep::of(Verb::Add, added.title.clone()).pressed_as(TrackerPress::UndoAdd),
                 )
