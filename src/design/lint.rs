@@ -2132,7 +2132,8 @@ fn the_lint_finds_what_it_should() {
             page,
             "fn f() { kit::virtual_list::measured_column(i, s, r); }"
         ),
-        1
+        1,
+        "a page's own measured column"
     );
     assert_eq!(
         rows(
