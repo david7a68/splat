@@ -3831,7 +3831,7 @@ impl Reader {
     /// Keep a note's result under its owner (`NoteOwner::of` the item the action was on). World
     /// writes only a campaign's own notes, so every write has an owner.
     fn keep(&mut self, owner: Option<NoteOwner>, result: impl FnOnce(NoteOwner) -> ReaderResult) {
-        debug_assert!(owner.is_some(), "World writes only a campaign's own notes");
+        debug_assert!(owner.is_some(), "World writes only the notes of a campaign");
         if let Some(owner) = owner {
             self.held.results.record(result(owner));
         }
