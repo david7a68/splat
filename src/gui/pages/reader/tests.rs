@@ -3174,7 +3174,7 @@ fn a_link_card_names_what_its_press_opens() {
         root.app
             .lookup
             .index()
-            .map(|index| crate::sessions::note_link_destination(&index, "Nowhere Hall"))
+            .map(|index| index.note_link("Nowhere Hall", None))
     });
     show_scrolled(&mut shell, f32::from(READER_MEASURE), move |column| {
         div()

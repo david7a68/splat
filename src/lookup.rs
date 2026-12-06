@@ -2830,13 +2830,17 @@ impl Lookup {
             reading.and_then(|place| self.written.iter().position(|note| note.place == place));
     }
 
-    /// An entry named in a note's link, if there is one by that name (`card::Destination::
-    /// exact_name`, which its card shows too).
+    /// The note a session's or a plan's link leads to by the one link rule
+    /// (`ContentIndex::note_link`, which its card shows too), or the choice of the notes that
+    /// share its name. False when it leads to nothing.
     pub fn open_name(&mut self, name: &str) -> bool {
-        let Some(to) = self.index.as_ref().map(|index| index.exact_name(name)) else {
+        let Some(to) = self.index.as_ref().map(|index| index.note_link(name, None)) else {
             return false;
         };
-        matches!(to, card::Destination::Object { .. }) && self.open_destination(&to)
+        matches!(
+            to,
+            card::Destination::Object { .. } | card::Destination::Several { .. }
+        ) && self.open_destination(&to)
     }
 
     /// Bold prose opens a unique name, or leaves the choice to the DM in Lookup
@@ -3801,31 +3805,23 @@ mod tests {
             index.position(world::note_id("Places/Room #3.md")),
             "a bold name with a # opens the note of that whole name"
         );
-        // A plan's or a session note's link opens the searched item of exactly its name, in any
-        // case: a heading's name too, a part of a name never. The name index finds what the
-        // whole search found.
-        for name in [
-            "docket",
-            "Ledger",
-            "Room #3",
-            "room",
-            "dock",
-            "Twin",
-            "Unknown name",
-        ] {
-            let wanted = name.to_lowercase();
-            let searched = index
-                .search(&wanted)
-                .into_iter()
-                .find(|&at| index.items[at].lower == wanted)
-                .map(|at| index.items[at].entry.id);
-            assert_eq!(index.exact_name(name).object(), searched, "{name:?}");
-        }
+        // #1172: a plan's or a session note's link goes by the one link rule (`note_link`), as
+        // in World and Lookup: a heading's name alone and a part of a name open nothing, and a
+        // name that two notes have is a choice.
+        assert!(lookup.open_name("docket"));
+        assert_eq!(
+            lookup.current,
+            index.position(world::note_id("NPCs/Docket.md"))
+        );
         assert!(
-            index.exact_name("Ledger").object().is_some(),
-            "a heading's name is found"
+            !lookup.open_name("Ledger"),
+            "a heading's name alone opens nothing"
         );
         assert!(!lookup.open_name("dock"), "a part of a name opens nothing");
+        assert!(
+            lookup.open_name("Twin"),
+            "a name that two notes have is a choice"
+        );
         lookup.set_query("old search");
         lookup.open_words("docket");
         assert!(lookup.open);
@@ -5519,7 +5515,7 @@ mod tests {
                 ),
                 (
                     "aliases",
-                    Some(serde_yaml_ng::from_str("[Pack Hunter]").unwrap()),
+                    Some(serde_yaml_ng::from_str("[Pack Hunter, Écho Runner]").unwrap()),
                 ),
             ],
         )
@@ -5536,6 +5532,12 @@ mod tests {
             ("By file name", "[[Grey Wolf]]".to_owned(), copy.id),
             ("By path", "[[Beasts/Grey Wolf.md]]".to_owned(), copy.id),
             ("By alias", "[[pack hunter]]".to_owned(), copy.id),
+            // #1172: one case fold for link words and aliases, also for a capital outside ASCII.
+            (
+                "By alias in other case",
+                "[[écho RUNNER]]".to_owned(),
+                copy.id,
+            ),
             ("Copy by id", format!("[[{}]]", copy.id), copy.id),
         ];
         for (name, link, _) in &forms {
@@ -5548,6 +5550,11 @@ mod tests {
         let mut index = ContentIndex::load(&[], Some(&campaign)).unwrap();
         // The campaign can use the original too, so its name is a link target.
         index.usable.as_mut().unwrap().insert(original.id);
+        let index = Arc::new(index);
+        let mut lookup = Lookup {
+            index: Some(Arc::clone(&index)),
+            ..Default::default()
+        };
         for (name, link, expected) in &forms {
             let target = link.trim_start_matches('!');
             let target = &target[2..target.len() - 2];
@@ -5555,7 +5562,39 @@ mod tests {
                 matches!(index.resolve_link(target, None), Go::Item(at, _) if index.items[at].entry.id == *expected),
                 "{name}: {target} leads to another note, or to none or several"
             );
+            // #1172: a session's or a plan's link press (`Lookup::open_name`) opens the same
+            // note.
+            lookup.current = None;
+            assert!(
+                lookup.open_name(target),
+                "{name}: a session link opens nothing"
+            );
+            assert_eq!(
+                lookup.current.map(|at| index.items[at].entry.id),
+                Some(*expected),
+                "{name}: from a session, {target} opens another note"
+            );
         }
+        // A requirement by that alias, read by a load (`formats::Readable`), folds the same way.
+        let needs = splat::content::formats::patch_model(
+            &crate::library::note_text("Runner Trail", "rule", None),
+            &[(
+                "splat_requires",
+                Some(serde_yaml_ng::from_str("['[[écho RUNNER]]']").unwrap()),
+            )],
+        )
+        .unwrap();
+        let needs_id = Entry::parse("Runner Trail.md", &needs).unwrap().id;
+        std::fs::write(dir.path().join("Runner Trail.md"), needs).unwrap();
+        let loaded = Catalogue::load(&[], Some(&campaign)).unwrap();
+        assert!(
+            matches!(
+                splat::content::required_references(&loaded.entries[&needs_id].entry),
+                splat::content::Requirements::Known(found) if found == [splat::content::Reference::Id(copy.id)]
+            ),
+            "a requirement by a non-ASCII alias in another case finds the copy"
+        );
+        std::fs::remove_file(dir.path().join("Runner Trail.md")).unwrap();
         // The reverse: the DM shares a campaign entry into a package under the same name, and
         // the package's copy names it as its origin. Only the campaign's own copy wins, so
         // the name is a choice of both.

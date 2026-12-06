@@ -835,9 +835,8 @@ fn scene_words(line: usize, words: &str, cx: &mut Context<SplatRoot>) -> AnyElem
         let inner = &rest[start + 2..start + end];
         let (target, shown) = inner.split_once('|').unwrap_or((inner, inner));
         let target = target.split('#').next().unwrap_or(target).to_owned();
-        // A scene's link opens as the session note's own links do: by its exact name.
-        let to = kit::markdown::link_index_of(cx)
-            .map(|index| crate::sessions::note_link_destination(&index, &target));
+        // A scene's link opens as every note's links do: by the one link rule.
+        let to = kit::markdown::link_index_of(cx).map(|index| index.note_link(&target, None));
         let link = kit::Link::object(
             id(format!("plan-scene-link-{line}-{at}")),
             shown.to_owned(),

@@ -599,14 +599,29 @@ fn retire_plan(
         })
         .chain(planned)
         .collect();
+    // What a requirement names a candidate by: its id, its key, or the entry it was copied
+    // from (`links::copy_origin`), which the campaign's own copy stands for.
+    let mut answers: BTreeMap<String, Vec<uuid::Uuid>> = BTreeMap::new();
+    for (id, (_, _, entry)) in &candidates {
+        let names = [
+            Some(Reference::Id(*id)),
+            entry.key.clone().map(Reference::Key),
+        ]
+        .into_iter()
+        .chain([crate::content::links::copy_origin(entry)])
+        .flatten();
+        for name in names {
+            answers.entry(name.to_string()).or_default().push(*id);
+        }
+    }
     let mut retained = BTreeSet::new();
     while let Some(entry) = queue.pop() {
+        // The one requirement answer: a note whose requirements are unknown stops the save.
         for reference in crate::content::required_references(entry).or_stop()? {
-            if let Reference::Id(id) = reference
-                && let Some((_, _, dependency)) = candidates.get(&id)
-                && retained.insert(id)
-            {
-                queue.push(dependency);
+            for id in answers.get(&reference.to_string()).into_iter().flatten() {
+                if retained.insert(*id) {
+                    queue.push(&candidates[id].2);
+                }
             }
         }
     }
@@ -784,7 +799,14 @@ mod tests {
         let (referenced, original, id) =
             old_copy(&record, root.path(), "dnd2024:spells/shield", "");
         custom_entry_requiring(root.path(), id);
+        // A note that requires the copy's original by key needs the campaign's own copy, which
+        // stands for its original: the copy stays.
+        let (keyed, keyed_text, _) =
+            old_copy(&record, root.path(), "dnd2024:spells/keyed_ward", "");
+        fs::write(root.path().join("Keyed.md"), crate::content::formats::fixture("Fixture.md", &format!("splat_id: {}\nsplat_name: Keyed rule\nsplat_kind: rule\nsplat_rule: {{}}\nsplat_requires:\n- key: dnd2024:spells/keyed_ward\n", uuid::Uuid::new_v4()), "").expect("schema-2 fixture")).unwrap();
         record.save_campaign_copy(root.path()).unwrap();
+        assert_eq!(fs::read_to_string(&keyed).unwrap(), keyed_text);
+        assert!(!keyed.with_extension("md.splat-archive").exists());
         assert!(!retire.exists());
         assert_eq!(
             fs::read_to_string(retire.with_extension("md.splat-archive")).unwrap(),
