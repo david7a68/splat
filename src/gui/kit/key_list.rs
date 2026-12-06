@@ -7,6 +7,7 @@
 //! - Home and End move it from the list (in the field they move the caret).
 //! - Enter acts on the active row, from the field and from the list; Space from the list.
 //! - Tab leaves the list. The active row always comes into view.
+use super::key_table::{Chord, Held, KeyRow};
 use super::virtual_list::uniform_column;
 use crate::gui::theme::{FOCUS_WIDTH, RADIUS_CONTROL, colors};
 use gpui::prelude::FluentBuilder as _;
@@ -24,6 +25,25 @@ pub struct KeyList {
     scroll: UniformListScrollHandle,
     active: Option<usize>,
     focus: Option<FocusHandle>,
+    /// A page list's objects (`Keys::rows`), kept apart so a list stays small in a page's state.
+    objects: Box<Objects>,
+}
+
+/// What a page list (`Keys::rows`) keeps beside its active row.
+#[derive(Default)]
+struct Objects {
+    /// The active row's object: when the rows change under it (a sync edit, a new note), the
+    /// active row follows its object, or goes when the object went.
+    active_id: Option<SharedString>,
+    /// The object whose row menu this list opened.
+    menu: Option<SharedString>,
+    /// The list's element id, as it last drew: its rows' menus are named from it.
+    id: Option<ElementId>,
+    /// The search field over the list (`Keys::field`), as its last key found it: while it has
+    /// the keyboard, the active row shows its mark.
+    field: Option<FocusHandle>,
+    /// A list of rows of their own heights (`Keys::measured`): its state, which a move scrolls.
+    measured: Option<gpui::ListState>,
 }
 
 /// What a key did to the list.
@@ -44,6 +64,7 @@ impl KeyList {
     /// No row is active: the rows changed (a new search, the list opened again).
     pub fn reset(&mut self) {
         self.active = None;
+        self.objects.active_id = None;
     }
 
     /// What `keystroke` does to a list of `count` rows with `page` rows in view, typed in the
@@ -96,8 +117,24 @@ impl KeyList {
     /// Open a list on this row and bring it into view.
     pub fn select(&mut self, row: usize) {
         self.active = Some(row);
-        self.scroll
-            .scroll_to_item(row, gpui::ScrollStrategy::Nearest);
+        match &self.objects.measured {
+            // A row the list has measured comes into view at the nearest edge. GPUI counts a row
+            // it has not measured yet as no height, so its reveal stops short: such a row comes
+            // to the top, by its index, which is exact.
+            Some(state)
+                if row > state.logical_scroll_top().item_ix
+                    && state.bounds_for_item(row).is_none() =>
+            {
+                state.scroll_to(gpui::ListOffset {
+                    item_ix: row,
+                    offset_in_item: Pixels::ZERO,
+                });
+            }
+            Some(state) => state.scroll_to_reveal_item(row),
+            None => self
+                .scroll
+                .scroll_to_item(row, gpui::ScrollStrategy::Nearest),
+        }
     }
 
     /// A dialog can choose this list as its first focus.
@@ -117,27 +154,26 @@ impl KeyList {
         rows: impl Fn(Range<usize>, &mut Window, &mut App) -> Vec<R> + 'static,
         handler: impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static,
     ) -> AnyElement {
-        let c = colors();
         let id = id.into();
         let name = name.into();
+        let keys = ElementId::NamedChild(std::sync::Arc::new(id.clone()), "keys".into());
         let list = div()
-            .id(ElementId::NamedChild(
-                std::sync::Arc::new(id.clone()),
-                "keys".into(),
-            ))
-            .focusable()
-            .tab_stop(true)
-            .when_some(self.focus.as_ref(), |list, focus| list.track_focus(focus))
+            .id(keys.clone())
             .role(gpui::Role::ListBox)
             .aria_label(name.clone())
             .rounded(RADIUS_CONTROL)
             .border(FOCUS_WIDTH)
             .border_color(gpui::transparent_black())
-            .focus_visible(|style| style.border_color(c.focus))
             .capture_key_down(handler)
             .h(row_height * count.min(page) as f32 + FOCUS_WIDTH * 2.0)
             .child(uniform_column(id, &self.scroll, count, rows));
-        super::target(list, name).into_any_element()
+        // The list's ring shows while no row is active; then the active row shows it.
+        let ring = match self.active(count) {
+            None => super::focus::Ring::Edge,
+            Some(_) => super::focus::Ring::None,
+        };
+        let list = super::target(list, name);
+        super::focus::stop(list, keys, self.focus.clone(), ring).into_any_element()
     }
 
     /// `draw`, for a list that fills its parent's height (a page's list column) in place of a
@@ -151,29 +187,26 @@ impl KeyList {
         rows: impl Fn(Range<usize>, &mut Window, &mut App) -> Vec<R> + 'static,
         handler: impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static,
     ) -> AnyElement {
-        let c = colors();
         let id = id.into();
         let name = name.into();
+        let keys = ElementId::NamedChild(std::sync::Arc::new(id.clone()), "keys".into());
         let list = div()
-            .id(ElementId::NamedChild(
-                std::sync::Arc::new(id.clone()),
-                "keys".into(),
-            ))
-            .focusable()
-            .tab_stop(true)
-            .when_some(self.focus.as_ref(), |list, focus| list.track_focus(focus))
+            .id(keys.clone())
             .role(gpui::Role::ListBox)
             .aria_label(name.clone())
             .rounded(RADIUS_CONTROL)
             .border(FOCUS_WIDTH)
             .border_color(gpui::transparent_black())
-            .when(self.active(count).is_none(), |list| {
-                list.focus_visible(|style| style.border_color(c.focus))
-            })
             .capture_key_down(handler)
             .size_full()
             .child(uniform_column(id, &self.scroll, count, rows));
-        super::target(list, name).into_any_element()
+        // The list's ring shows while no row is active; then the active row shows it.
+        let ring = match self.active(count) {
+            None => super::focus::Ring::Edge,
+            Some(_) => super::focus::Ring::None,
+        };
+        let list = super::target(list, name);
+        super::focus::stop(list, keys, self.focus.clone(), ring).into_any_element()
     }
 
     /// Whether the list holds the keyboard now.
@@ -187,12 +220,246 @@ impl KeyList {
 /// What a row of a view's key list does.
 type RowAct<V> = Rc<dyn Fn(&mut V, usize, &mut Window, &mut Context<V>)>;
 
+/// What a key, a row's menu or a pointer gesture asks of a key list's row: the rows of
+/// [`ROW_KEYS`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowAction {
+    /// Up, Down, Page Up, Page Down, Home and End: the active row moves ([`KeyList::key`]).
+    Move,
+    /// Enter, or Space in the list: the row's own act (`Keys::new`).
+    Open,
+    /// Shift+F10 or the Menu key: the row's menu, which a right-click opens too.
+    Menu,
+    /// F2: the row's object takes a new name.
+    Rename,
+    /// Ctrl+C: a `[[link]]` to the row's object, in the form the Reader resolves.
+    CopyLink,
+    /// Delete: the row's object is removed, with its Undo or its question.
+    Delete,
+    /// Ctrl+click, or a middle click: the row's object opens beside, in Lookup.
+    Beside,
+}
+
+/// The one table of a key list's row keys (`kit::key_table`): every list built by [`Keys`]
+/// takes them, and a Keys panel lists them from here.
+pub const ROW_KEYS: &[KeyRow<RowAction>] = &[
+    KeyRow {
+        action: RowAction::Move,
+        chords: &[
+            Chord::Plain("up"),
+            Chord::Plain("down"),
+            Chord::Plain("pageup"),
+            Chord::Plain("pagedown"),
+            Chord::Plain("home"),
+            Chord::Plain("end"),
+        ],
+        words: "Move in the list",
+    },
+    KeyRow {
+        action: RowAction::Open,
+        chords: &[Chord::Plain("enter"), Chord::Plain("space")],
+        words: "Open the row",
+    },
+    KeyRow {
+        action: RowAction::Menu,
+        chords: &[Chord::Shift("f10"), Chord::Plain("menu")],
+        words: "The row’s menu (or a right-click)",
+    },
+    KeyRow {
+        action: RowAction::Rename,
+        chords: &[Chord::Plain("f2")],
+        words: "Rename",
+    },
+    KeyRow {
+        action: RowAction::CopyLink,
+        chords: &[Chord::Ctrl("c")],
+        words: "Copy a link to it",
+    },
+    KeyRow {
+        action: RowAction::Delete,
+        chords: &[Chord::Plain("delete")],
+        words: "Remove or delete it",
+    },
+    KeyRow {
+        action: RowAction::Beside,
+        chords: &[Chord::Click(Held::Ctrl)],
+        words: "Open it beside, in Lookup (or a middle click)",
+    },
+];
+
+/// The keys of `key` as a menu item shows them (`Shift+F10 or Menu`).
+fn keys_of(key: RowAction) -> Option<String> {
+    ROW_KEYS
+        .iter()
+        .find(|row| row.action == key)
+        .map(KeyRow::keys)
+}
+
+/// One thing a row's object can do, as the page already offers it (a button, a menu item): its
+/// words in the row's menu, the key that does it (`RowAction`), and why it cannot now.
+pub struct RowCommand<V> {
+    key: Option<RowAction>,
+    words: SharedString,
+    blocked: Option<SharedString>,
+    destructive: bool,
+    act: CommandAct<V>,
+}
+
+/// What a row command does.
+type CommandAct<V> = Rc<dyn Fn(&mut V, &mut Window, &mut Context<V>)>;
+
+impl<V: 'static> RowCommand<V> {
+    /// A command that `key` does from the list, and that the row's menu lists with its key.
+    pub fn keyed(
+        key: RowAction,
+        words: impl Into<SharedString>,
+        act: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+    ) -> Self {
+        Self {
+            key: Some(key),
+            words: words.into(),
+            blocked: None,
+            destructive: false,
+            act: Rc::new(act),
+        }
+    }
+
+    /// A command only the row's menu lists.
+    pub fn menu(
+        words: impl Into<SharedString>,
+        act: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+    ) -> Self {
+        Self {
+            key: None,
+            words: words.into(),
+            blocked: None,
+            destructive: false,
+            act: Rc::new(act),
+        }
+    }
+
+    /// Why it cannot now: its key does nothing and its menu item shows the reason.
+    pub fn blocked(mut self, reason: Option<impl Into<SharedString>>) -> Self {
+        self.blocked = reason.map(Into::into);
+        self
+    }
+
+    /// Red words in the menu (Remove, Delete).
+    pub fn destructive(mut self) -> Self {
+        self.destructive = true;
+        self
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The rows this thread's key lists asked about (an id, a position) or drew: a test counts
+    /// the work of a key press itself.
+    static VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Count one row of work (`VISITS`).
+fn visit() {
+    #[cfg(test)]
+    VISITS.with(|visits| visits.set(visits.get() + 1));
+}
+
+/// The rows visited since the last call, and start counting again.
+#[cfg(test)]
+pub fn take_visits() -> usize {
+    VISITS.with(|visits| visits.replace(0))
+}
+
+/// A page list's objects by row: each row's object id (`None`: a heading, no stop for the
+/// keys), and each id's row. The one way a key list finds an object's row: a page builds it once
+/// when its rows change (O(rows)), and a lookup then reads one id, however long the list.
+#[derive(Default)]
+pub struct RowIndex {
+    ids: Vec<Option<SharedString>>,
+    rows: std::collections::HashMap<SharedString, usize>,
+}
+
+impl RowIndex {
+    /// The index of rows whose objects are `ids`, in row order.
+    pub fn new(ids: impl IntoIterator<Item = Option<SharedString>>) -> Self {
+        let ids: Vec<Option<SharedString>> = ids.into_iter().collect();
+        let rows = ids
+            .iter()
+            .enumerate()
+            .filter_map(|(row, id)| Some((id.clone()?, row)))
+            .collect();
+        Self { ids, rows }
+    }
+
+    /// How many rows it has.
+    pub fn len(&self) -> usize {
+        self.ids.len()
+    }
+
+    /// True when it has no row.
+    pub fn is_empty(&self) -> bool {
+        self.ids.is_empty()
+    }
+
+    /// The object on row `row`.
+    pub fn id(&self, row: usize) -> Option<SharedString> {
+        visit();
+        self.ids.get(row).cloned().flatten()
+    }
+
+    /// The row of object `id` now; each id it reads counts one visit (`take_visits`).
+    pub fn row_of(&self, id: &str) -> Option<usize> {
+        visit();
+        self.rows.get(id).copied()
+    }
+}
+
+/// A [`RowIndex`] kept for the rows a page keeps in an `Arc` (a view it builds again when its
+/// data changes): made again only when the `Arc` is another one.
+#[derive(Default)]
+pub struct KeptIndex {
+    source: Option<std::sync::Arc<dyn std::any::Any>>,
+    index: Rc<RowIndex>,
+}
+
+impl KeptIndex {
+    /// The index of `source`'s rows, whose ids `ids` gives, in row order.
+    pub fn of<T: 'static>(
+        &mut self,
+        source: &std::sync::Arc<T>,
+        ids: impl FnOnce(&T) -> Vec<Option<SharedString>>,
+    ) -> Rc<RowIndex> {
+        let same = self.source.as_ref().is_some_and(|kept| {
+            std::ptr::addr_eq(std::sync::Arc::as_ptr(kept), std::sync::Arc::as_ptr(source))
+        });
+        if !same {
+            self.index = Rc::new(RowIndex::new(ids(source)));
+            self.source = Some(source.clone());
+        }
+        Rc::clone(&self.index)
+    }
+}
+
+/// A page list's rows by their objects: the page's current [`RowIndex`], and what an object can
+/// do, asked by its id.
+struct Rows<V> {
+    index: RowIndexOf<V>,
+    commands: RowCommands<V>,
+}
+
+/// The page's current index of its rows (`Keys::rows`).
+type RowIndexOf<V> = Box<dyn Fn(&mut V) -> Rc<RowIndex>>;
+/// An object's commands, by its id (`Keys::rows`).
+type RowCommands<V> = Box<dyn Fn(&mut V, &str) -> Vec<RowCommand<V>>>;
+
 /// Where a view keeps a key list, and what its rows do: the keys' one way in.
 pub struct Keys<V> {
     owner: Rc<dyn Fn(&mut V) -> &mut KeyList>,
     act: RowAct<V>,
     count: usize,
     page: usize,
+    rows: Option<Rc<Rows<V>>>,
+    start: Option<SharedString>,
 }
 
 impl<V> Clone for Keys<V> {
@@ -202,8 +469,36 @@ impl<V> Clone for Keys<V> {
             act: Rc::clone(&self.act),
             count: self.count,
             page: self.page,
+            rows: self.rows.clone(),
+            start: self.start.clone(),
         }
     }
+}
+
+/// What holds a key list's keyboard place (its focus handle).
+enum Holder {
+    /// The list's frame: a list as tall as its rows (`Keys::list`).
+    Frame,
+    /// A row in view (`Keys::fill`): so a press on the blank room under the rows is the page's.
+    FirstInRange,
+    /// A row of a list of rows of their own heights (`Keys::measured`), chosen as the list is
+    /// built (its layout reads one row at a time): the active row at or under the top row, else
+    /// the top row.
+    Top(usize),
+}
+
+impl Holder {
+    fn is_row(&self) -> bool {
+        !matches!(self, Self::Frame)
+    }
+}
+
+/// The id of the menu of the row of object `id` in the list `list`.
+fn menu_id(list: &ElementId, id: &str) -> ElementId {
+    ElementId::NamedChild(
+        std::sync::Arc::new(list.clone()),
+        SharedString::from(format!("menu:{id}")),
+    )
 }
 
 impl<V: 'static> Keys<V> {
@@ -220,7 +515,35 @@ impl<V: 'static> Keys<V> {
             act: Rc::new(act),
             count,
             page,
+            rows: None,
+            start: None,
         }
+    }
+
+    /// The rows are objects (a page's list of notes, events, members): `index` is the page's
+    /// current [`RowIndex`] of them (built once when its rows change), and `commands` what an
+    /// object can do, asked by its id: the page finds the object in its own data, and gives
+    /// nothing when it is gone. The active row and a row's menu belong to the object, not to the
+    /// place: when the rows change, the active row follows its object, and goes when the object
+    /// went. A command reaches its object by id, never by a row number. The commands' keys work
+    /// from the list, and the row's menu (Shift+F10, the Menu key, a right-click) lists them; a
+    /// row with no commands opens no menu.
+    pub fn rows(
+        mut self,
+        index: impl Fn(&mut V) -> Rc<RowIndex> + 'static,
+        commands: impl Fn(&mut V, &str) -> Vec<RowCommand<V>> + 'static,
+    ) -> Self {
+        self.rows = Some(Rc::new(Rows {
+            index: Box::new(index),
+            commands: Box::new(commands),
+        }));
+        self
+    }
+
+    /// The object the arrows start from while no row is active: the open object.
+    pub fn start_at(mut self, id: Option<impl Into<SharedString>>) -> Self {
+        self.start = id.map(Into::into);
+        self
     }
 
     /// The active row, as the page draws it.
@@ -229,8 +552,155 @@ impl<V: 'static> Keys<V> {
     }
 
     /// What row `row` does: a press on the row calls it, as Enter on the active row does.
+    /// A press on a row gives the list the keyboard, so the arrows go on from that row.
     pub fn act(&self, view: &mut V, row: usize, window: &mut Window, cx: &mut Context<V>) {
+        let focus = (self.owner)(view).focus_handle(cx);
+        window.focus(&focus, cx);
+        self.act_on(view, row, window, cx);
+    }
+
+    /// What row `row` does, from a key: the keyboard stays where it is (the list, or its search).
+    fn act_on(&self, view: &mut V, row: usize, window: &mut Window, cx: &mut Context<V>) {
+        self.choose(view, row);
         (self.act)(view, row, window, cx);
+    }
+
+    /// Row `row` becomes the active one, known by its object.
+    fn choose(&self, view: &mut V, row: usize) {
+        let id = self
+            .rows
+            .as_ref()
+            .and_then(|rows| (rows.index)(view).id(row));
+        let list = (self.owner)(view);
+        list.select(row);
+        list.objects.active_id = id;
+    }
+
+    /// The active row's object, now: its row in the page's current index, or no active row when
+    /// it went. Costs one lookup in the index.
+    fn follow(&self, view: &mut V) {
+        let Some(rows) = &self.rows else {
+            return;
+        };
+        let Some(id) = (self.owner)(view).objects.active_id.clone() else {
+            return;
+        };
+        let now = (rows.index)(view).row_of(&id);
+        let list = (self.owner)(view);
+        match now {
+            Some(row) if list.active != Some(row) => list.select(row),
+            Some(_) => {}
+            None => list.reset(),
+        }
+    }
+
+    /// The nearest row from `row` that is an object, going `down` first, then the other way: a
+    /// group's heading is no stop for the keyboard. Costs the headings it passes.
+    fn object_row(&self, view: &mut V, row: usize, down: bool) -> usize {
+        let Some(rows) = self.rows.clone() else {
+            return row;
+        };
+        let index = (rows.index)(view);
+        let is_object = |_: &mut V, at: usize| index.id(at).is_some();
+        if is_object(view, row) {
+            return row;
+        }
+        let ahead: Box<dyn Iterator<Item = usize>> = if down {
+            Box::new(row + 1..self.count)
+        } else {
+            Box::new((0..row).rev())
+        };
+        let behind: Box<dyn Iterator<Item = usize>> = if down {
+            Box::new((0..row).rev())
+        } else {
+            Box::new(row + 1..self.count)
+        };
+        ahead
+            .chain(behind)
+            .find(|&at| is_object(view, at))
+            .unwrap_or(row)
+    }
+
+    /// Do `key` to object `id` (the active row's object when `None`); true when the list took
+    /// it. The object is found by its id in the page's current rows, never by a row number: a
+    /// key pressed again before the list draws again cannot reach the object that moved into
+    /// the row.
+    fn command(
+        &self,
+        view: &mut V,
+        key: RowAction,
+        id: Option<SharedString>,
+        window: &mut Window,
+        cx: &mut Context<V>,
+    ) -> bool {
+        let Some(rows) = self.rows.clone() else {
+            return false;
+        };
+        let Some(id) = id.or_else(|| (self.owner)(view).objects.active_id.clone()) else {
+            return false;
+        };
+        let Some(row) = (rows.index)(view).row_of(&id) else {
+            return false;
+        };
+        let mut commands = (rows.commands)(view, &id);
+        if key == RowAction::Menu {
+            if commands.is_empty() {
+                return false;
+            }
+            self.choose(view, row);
+            let list = (self.owner)(view);
+            let Some(list_id) = list.objects.id.clone() else {
+                return false;
+            };
+            list.objects.menu = Some(id.clone());
+            super::menu::open_popup(menu_id(&list_id, &id), window, cx);
+            return true;
+        }
+        let Some(at) = commands.iter().position(|command| command.key == Some(key)) else {
+            return false;
+        };
+        let command = commands.swap_remove(at);
+        if command.blocked.is_none() {
+            (command.act)(view, window, cx);
+        }
+        true
+    }
+
+    /// The menu of the row whose menu is open, if it is row `row`: its commands, each with its
+    /// key.
+    fn menu(
+        &self,
+        view: &mut V,
+        list_id: &ElementId,
+        row: usize,
+        cx: &mut Context<V>,
+    ) -> Option<AnyElement> {
+        let rows = self.rows.clone()?;
+        let open = (self.owner)(view).objects.menu.clone()?;
+        let id = menu_id(list_id, &open);
+        if !super::menu::is_open(&id, cx) {
+            (self.owner)(view).objects.menu = None;
+            return None;
+        }
+        if (rows.index)(view).id(row).as_deref() != Some(open.as_str()) {
+            return None;
+        }
+        let mut menu = super::LayerMenu::new(id);
+        for command in (rows.commands)(view, &open) {
+            let act = Rc::clone(&command.act);
+            let mut item =
+                super::MenuItem::keyed(format!("{open}:{}", command.words), command.words.clone())
+                    .blocked(command.blocked.clone())
+                    .on_click(cx.listener(move |view, _, window, cx| act(view, window, cx)));
+            if let Some(keys) = command.key.and_then(keys_of) {
+                item = item.key(keys);
+            }
+            if command.destructive {
+                item = item.destructive();
+            }
+            menu = menu.item(item);
+        }
+        Some(menu.into_any_element())
     }
 
     /// The handler of keys typed in the field (`from_field`) or in the list.
@@ -242,10 +712,57 @@ impl<V: 'static> Keys<V> {
         let keys = self.clone();
         cx.listener(move |view, event: &KeyDownEvent, window, cx| {
             let list = (keys.owner)(view);
-            match list.key(&event.keystroke, keys.count, keys.page, from_field) {
-                None => return,
-                Some(ListKey::Moved) => {}
-                Some(ListKey::Act(row)) => (keys.act)(view, row, window, cx),
+            if from_field {
+                // The field that controls the list: while it has the keyboard, the active row
+                // shows its mark (`framed`).
+                list.objects.field = window.focused(cx);
+            } else if !list.focus_handle(cx).is_focused(window) {
+                // A control inside a row (a link, a button) has the keyboard: its Enter and
+                // Space are its own, and no row command acts.
+                return;
+            }
+            // The active row is its object's row now, before any key reads it.
+            keys.follow(view);
+            let keystroke = &event.keystroke;
+            // The row commands work from the list. In the search field only the menu does (on
+            // the active row): Delete, F2 and Ctrl+C are the field's.
+            let ctrl = keystroke.modifiers.secondary(cx);
+            let found = super::key_table::find(ROW_KEYS, &keystroke.key, keystroke.modifiers, ctrl)
+                .filter(|key| !matches!(key, RowAction::Move | RowAction::Open))
+                .filter(|key| !from_field || *key == RowAction::Menu);
+            if let Some(key) = found {
+                if keys.command(view, key, None, window, cx) {
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+                return;
+            }
+            let moves = matches!(
+                keystroke.key.as_str(),
+                "up" | "down" | "pageup" | "pagedown"
+            ) && !keystroke.modifiers.modified();
+            let idle = keys.active(view).is_none();
+            let start = match (&keys.rows, &keys.start) {
+                (Some(rows), Some(id)) if moves && idle => (rows.index)(view).row_of(id),
+                _ => None,
+            }
+            .filter(|&row| row < keys.count);
+            if let Some(row) = start {
+                // The first move starts at the open object's row.
+                keys.choose(view, row);
+            } else {
+                let list = (keys.owner)(view);
+                match list.key(keystroke, keys.count, keys.page, from_field) {
+                    None => return,
+                    Some(ListKey::Moved) => {
+                        let down = !matches!(keystroke.key.as_str(), "up" | "pageup" | "home");
+                        if let Some(row) = (keys.owner)(view).active {
+                            let row = keys.object_row(view, row, down);
+                            keys.choose(view, row);
+                        }
+                    }
+                    Some(ListKey::Act(row)) => keys.act_on(view, row, window, cx),
+                }
             }
             cx.stop_propagation();
             cx.notify();
@@ -258,9 +775,124 @@ impl<V: 'static> Keys<V> {
         div().child(field.list_keys(self.handler(true, cx)))
     }
 
-    /// The list: `rows` makes the rows in view (`Row::listed`, the active one `selected`), each
-    /// `row_height` tall; the list is as tall as its rows, `page` rows at most. Its name is its
-    /// accessible name.
+    /// Each row as the list draws it: the page's row, the ring of the active row while the list
+    /// has the keyboard, the row's menu while it is open (under the row), and the pointer's
+    /// gestures: a right-click opens the same menu Shift+F10 does, and a middle click or a
+    /// Ctrl+click opens the row's object beside, in Lookup, where it has that command. One
+    /// function for every key list, so a list cannot lack them or do them differently.
+    fn framed<R: IntoElement + 'static>(
+        &self,
+        list_id: &ElementId,
+        view: &mut V,
+        holder: Holder,
+        rows: impl Fn(Range<usize>, &mut Window, &mut App) -> Vec<R> + 'static,
+        cx: &mut Context<V>,
+    ) -> impl Fn(Range<usize>, &mut Window, &mut App) -> Vec<AnyElement> + 'static {
+        let keys = self.clone();
+        let list_id = list_id.clone();
+        let entity = cx.entity().downgrade();
+        let focus = (self.owner)(view).focus_handle(cx);
+        let field = (self.owner)(view).objects.field.clone();
+        let active = self.active(view);
+        let index = self.rows.as_ref().map(|rows| (rows.index)(view));
+        move |range, window, cx| {
+            // The keyboard's row shows its ring while the list has the keyboard, or its search
+            // field does (the field moves the active row: the DM sees which one Enter takes).
+            let typed = window.last_input_was_keyboard();
+            let listed = typed && focus.is_focused(window);
+            let searched = typed
+                && active.is_some()
+                && field.as_ref().is_some_and(|field| field.is_focused(window));
+            let ring = listed || searched;
+            // The row that holds the list's keyboard place: the active row in view, else the
+            // first row in view.
+            let holds = match &holder {
+                Holder::Frame => None,
+                Holder::FirstInRange => Some(
+                    active
+                        .filter(|row| range.contains(row))
+                        .unwrap_or(range.start),
+                ),
+                Holder::Top(row) => Some(*row),
+            };
+            let drawn = rows(range.clone(), window, cx);
+            range
+                .zip(drawn)
+                .map(|(at, row)| {
+                    visit();
+                    let c = colors();
+                    let mut frame = div()
+                        .id(ElementId::NamedChild(
+                            std::sync::Arc::new(list_id.clone()),
+                            SharedString::from(format!("row-{at}")),
+                        ))
+                        .relative()
+                        .w_full()
+                        .child(row);
+                    if holds == Some(at) {
+                        frame = frame.track_focus(&focus);
+                    }
+                    let keyboard = active.or(holds.filter(|_| holder.is_row()));
+                    if ring && keyboard == Some(at) {
+                        // The keyboard's row: the ring inside its edge, over its content.
+                        frame = frame.child(super::target(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .rounded(RADIUS_CONTROL)
+                                .border(FOCUS_WIDTH)
+                                .border_color(c.focus),
+                            "Keyboard row",
+                        ));
+                    }
+                    let Some(object) = index.as_ref().and_then(|index| index.id(at)) else {
+                        return frame.into_any_element();
+                    };
+                    let gesture = |key: RowAction| {
+                        let (keys, entity, object) = (keys.clone(), entity.clone(), object.clone());
+                        move |window: &mut Window, cx: &mut App| {
+                            let _ = entity.update(cx, |view, cx| {
+                                if keys.command(view, key, Some(object.clone()), window, cx) {
+                                    cx.notify();
+                                }
+                            });
+                        }
+                    };
+                    let (menu, beside, held) = (
+                        gesture(RowAction::Menu),
+                        gesture(RowAction::Beside),
+                        gesture(RowAction::Beside),
+                    );
+                    frame = frame
+                        .on_mouse_down(gpui::MouseButton::Right, move |_, window, cx| {
+                            menu(window, cx);
+                        })
+                        .on_mouse_up(gpui::MouseButton::Middle, move |_, window, cx| {
+                            beside(window, cx);
+                        })
+                        // Ctrl+click is the row's beside, before the row's own press hears it.
+                        .capture_any_mouse_down(move |event, window, cx| {
+                            if event.button == gpui::MouseButton::Left
+                                && event.modifiers.secondary(cx)
+                            {
+                                held(window, cx);
+                                cx.stop_propagation();
+                            }
+                        });
+                    let menu = entity
+                        .update(cx, |view, cx| keys.menu(view, &list_id, at, cx))
+                        .ok()
+                        .flatten();
+                    frame.children(menu).into_any_element()
+                })
+                .collect()
+        }
+    }
+
+    /// The list: `rows` makes the rows in view (`Row::listed`, the active one `selected` where
+    /// it is not an open object's row), one row for each index of its range, each `row_height`
+    /// tall; the list is as tall as its rows, `page` rows at most. Its name is its accessible
+    /// name.
     pub fn list<R: IntoElement + 'static>(
         &self,
         id: impl Into<ElementId>,
@@ -270,14 +902,106 @@ impl<V: 'static> Keys<V> {
         rows: impl Fn(Range<usize>, &mut Window, &mut App) -> Vec<R> + 'static,
         cx: &mut Context<V>,
     ) -> AnyElement {
-        (self.owner)(view).draw(
+        let id = id.into();
+        self.follow(view);
+        (self.owner)(view).objects.id = Some(id.clone());
+        let rows = self.framed(&id, view, Holder::Frame, rows, cx);
+        let handler = self.handler(false, cx);
+        (self.owner)(view).draw(id, name, row_height, (self.count, self.page), rows, handler)
+    }
+
+    /// `list`, for a page's list that fills its column (World, Timeline, Party): its height is
+    /// its parent's.
+    pub fn fill<R: IntoElement + 'static>(
+        &self,
+        id: impl Into<ElementId>,
+        name: impl Into<SharedString>,
+        view: &mut V,
+        rows: impl Fn(Range<usize>, &mut Window, &mut App) -> Vec<R> + 'static,
+        cx: &mut Context<V>,
+    ) -> AnyElement {
+        let id = id.into();
+        self.follow(view);
+        (self.owner)(view).objects.id = Some(id.clone());
+        let rows = self.framed(&id, view, Holder::FirstInRange, rows, cx);
+        let handler = self.handler(false, cx);
+        let name = name.into();
+        let element = self.frame(view, &id, &name, handler).child(uniform_column(
             id,
-            name,
-            row_height,
-            (self.count, self.page),
+            (self.owner)(view).scroll(),
+            self.count,
             rows,
-            self.handler(false, cx),
-        )
+        ));
+        super::target(element, name).into_any_element()
+    }
+
+    /// A page list's frame: the list's keys and its accessible name. A row in view holds the
+    /// list's keyboard place (`Holder`), so a press on the blank room under the rows does not
+    /// take the keyboard: it goes to the page area, as a press on any blank room does. A press on
+    /// a row does take it (`act`), and the keyboard's row has the ring.
+    fn frame(
+        &self,
+        _view: &mut V,
+        id: &ElementId,
+        name: &SharedString,
+        handler: impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static,
+    ) -> gpui::Stateful<Div> {
+        div()
+            .id(ElementId::NamedChild(
+                std::sync::Arc::new(id.clone()),
+                "keys".into(),
+            ))
+            .role(gpui::Role::ListBox)
+            .aria_label(name.clone())
+            .border(FOCUS_WIDTH)
+            .border_color(gpui::transparent_black())
+            .capture_key_down(handler)
+            .size_full()
+    }
+
+    /// `fill`, for rows of their own heights (World's headings and notes): `state` is the
+    /// page's `ListState`, spliced when the rows change; `row` makes one row as it comes into
+    /// view. A row whose object is `None` (a heading) is no stop for the keys.
+    pub fn measured(
+        &self,
+        id: impl Into<ElementId>,
+        name: impl Into<SharedString>,
+        view: &mut V,
+        state: &gpui::ListState,
+        row: impl Fn(usize, &mut Window, &mut App) -> AnyElement + 'static,
+        cx: &mut Context<V>,
+    ) -> AnyElement {
+        let id = id.into();
+        let name = name.into();
+        let list = (self.owner)(view);
+        list.objects.measured = Some(state.clone());
+        list.objects.id = Some(id.clone());
+        self.follow(view);
+        // Read before the list lays out: the active row at or under the top, else the top row.
+        let top = state.logical_scroll_top().item_ix;
+        let holder = Holder::Top(self.active(view).filter(|&row| row >= top).unwrap_or(top));
+        let rows = self.framed(
+            &id,
+            view,
+            holder,
+            move |range: Range<usize>, window: &mut Window, cx: &mut App| {
+                range.map(|at| row(at, window, cx)).collect::<Vec<_>>()
+            },
+            cx,
+        );
+        let handler = self.handler(false, cx);
+        let element =
+            self.frame(view, &id, &name, handler)
+                .child(super::virtual_list::measured_column(
+                    id,
+                    state,
+                    move |at, window, cx| {
+                        rows(at..at + 1, window, cx)
+                            .pop()
+                            .unwrap_or_else(|| div().into_any_element())
+                    },
+                ));
+        super::target(element, name).into_any_element()
     }
 }
 

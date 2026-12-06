@@ -270,21 +270,51 @@ pub(crate) struct Table {
     pub columns: Vec<usize>,
     /// An inventory table, shown by its item, quantity, equipment and attunement.
     pub compact: bool,
-    pub rolls: Option<Result<crate::roll_table::Marker, String>>,
+    /// How it rolls, made once when it is read (`Rolls::of`): its marker and checked rows, or
+    /// the warning drawn in their place.
+    pub rolls: Option<Result<Rolls, String>>,
+    /// Its marker is read from its rows (`roll_table::implied_marker`), not written above it:
+    /// it rolls in the reader, and `Add to roll tables` can write its marker.
+    pub implied: bool,
     /// Its Roll button's control, when it has a roll marker: the table's first byte.
     pub control: Option<Control>,
 }
 
+/// A marked table as it rolls: its marker, and its rows checked against its dice, each with its
+/// row as written (`roll_table::table_rows_at`). Made once when the table is read, and shared
+/// with the Roll's handler, so a draw builds nothing.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Rolls {
+    pub marker: crate::roll_table::Marker,
+    pub rows: std::rc::Rc<[(usize, crate::roll_table::RollRow)]>,
+}
+
+impl Rolls {
+    /// The one place a table's roll rows are made.
+    fn of(
+        marker: Result<crate::roll_table::Marker, String>,
+        rows: &[Vec<String>],
+    ) -> Result<Self, String> {
+        #[cfg(test)]
+        ROLLS_MADE.with(|made| made.set(made.get() + 1));
+        let marker = marker?;
+        let rows = crate::roll_table::table_rows_at(&marker.dice, rows)?.into();
+        Ok(Self { marker, rows })
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread made a table's roll rows (`Rolls::of`).
+    pub(crate) static ROLLS_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl Table {
-    /// What a marked table offers under it: its marker when the marker reads and the rows cover
-    /// its dice (the Roll button and a typed roll), else the warning drawn in their place. The
-    /// one decision between controls and a warning (`Draw::roll_control`, `rows::Stops`).
-    pub(crate) fn roll(&self) -> Option<Result<&crate::roll_table::Marker, String>> {
-        let marker = match self.rolls.as_ref()? {
-            Ok(marker) => marker,
-            Err(error) => return Some(Err(error.clone())),
-        };
-        Some(crate::roll_table::table_rows(&marker.dice, &self.rows).map(|_| marker))
+    /// What a marked table offers under it: how it rolls when the marker reads and the rows
+    /// cover its dice (the Roll button and a typed roll), else the warning drawn in their place.
+    /// The one decision between controls and a warning (`Draw::roll_control`, `rows::Stops`).
+    pub(crate) fn roll(&self) -> Option<Result<&Rolls, &str>> {
+        Some(self.rolls.as_ref()?.as_ref().map_err(String::as_str))
     }
 
     /// A cell's words as the table shows them.
@@ -421,12 +451,14 @@ impl Block {
                     columns,
                     compact,
                     rolls,
+                    implied,
                     control: _,
                 } = &**a;
                 *rows == b.rows
                     && *columns == b.columns
                     && *compact == b.compact
                     && *rolls == b.rolls
+                    && *implied == b.implied
             }
             (Block::Fields(a), Block::Fields(b)) => a == b,
             (
@@ -1401,6 +1433,8 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
             paragraph(&mut blocks, &mut words, &mut target, size);
             blocks.push_at(Block::Managed(name), Some(range.clone()));
             skip_to = range.end;
+            // A roll marker drawn as a managed line still belongs to the table after it.
+            rolls = crate::roll_table::rolls_marker(&parsed[range.clone()]);
             continue;
         }
         if let Some(title) = section.as_mut() {
@@ -1621,7 +1655,20 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                     } else {
                         (0..rows.first().map_or(0, Vec::len)).collect()
                     };
+                    // A table with no marker that reads safely as a die table rolls as it stands.
+                    let implied = if rolls.is_none()
+                        && !compact
+                        && let Some(marker) = crate::roll_table::implied_marker(&rows)
+                    {
+                        rolls = Some(Ok(marker));
+                        true
+                    } else {
+                        false
+                    };
+                    // A marked table's empty first header shows its dice; an implied table's
+                    // header is as written, since its marker is read from it.
                     if let Some(Ok(crate::roll_table::Marker { dice, .. })) = &rolls
+                        && !implied
                         && let Some(header) = rows.first_mut().and_then(|row| row.first_mut())
                         && header.trim().is_empty()
                     {
@@ -1634,10 +1681,12 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                             .unwrap_or(dice)
                             .to_owned();
                     }
-                    let control = rolls
-                        .is_some()
-                        .then(|| blocks.control(range.clone()))
-                        .flatten();
+                    // The table's own words end at its last row: the line break after it is
+                    // the next block's edge, so words added after the table (a Log line) leave
+                    // its place certain and its roll state with it (`Controls::carry`).
+                    let own = range.start..range.start + parsed[range.clone()].trim_end().len();
+                    let control = rolls.is_some().then(|| blocks.control(own)).flatten();
+                    let rolls = rolls.take().map(|marker| Rolls::of(marker, &rows));
                     blocks.push_with_source(
                         Block::Table(Box::new(Table {
                             rows,
@@ -1645,7 +1694,8 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                             columns,
                             compact,
                             control,
-                            rolls: rolls.take(),
+                            rolls,
+                            implied,
                         })),
                         Some(range),
                         std::mem::take(&mut row_starts),

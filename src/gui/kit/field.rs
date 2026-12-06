@@ -474,6 +474,9 @@ impl RenderOnce for TextField {
                 }
             });
         }
+        // In the frame a key gives it the keyboard, the whole field comes into view.
+        let keyboard = input.read(cx).focus_handle(cx);
+        let frame = frame.children(super::focus::field_ask(&keyboard, window, cx));
         let frame = target(frame, name);
         target(frame, element_name(&self.id))
     }
@@ -497,6 +500,7 @@ pub struct TextEditor {
     read_only: bool,
     own_write: bool,
     links: Option<Links>,
+    indent: bool,
 }
 
 /// What Ctrl+click on a link in a text editor does (`TextEditor::follow_links`).
@@ -506,6 +510,8 @@ pub(super) struct Links {
     pub(super) from: Option<uuid::Uuid>,
     /// The caller's own way to open a note link; else the Reader's (Lookup opens it).
     pub(super) on_note: Option<OnChange>,
+    /// The caller's acts under a roll table, in a note's drawn words (`Markdown::on_table`).
+    pub(super) on_table: Option<super::markdown::OnTable>,
 }
 
 /// A link that Ctrl+press found under the pointer in a Markdown source field, followed if the
@@ -682,7 +688,16 @@ impl TextEditor {
             read_only: false,
             own_write: false,
             links: None,
+            indent: false,
         }
+    }
+
+    /// Tab and Shift+Tab indent and outdent the line, for words where a tab is part of the text.
+    /// Escape, then Tab or Shift+Tab, still moves the keyboard on (`tab_keys`). Without it, Tab and
+    /// Shift+Tab move the keyboard, as in every other field.
+    pub fn indent(mut self, indent: bool) -> Self {
+        self.indent = indent;
+        self
     }
 
     /// With Ctrl held (Cmd on a Mac), a click on a link in the words follows it: a note link opens
@@ -691,7 +706,11 @@ impl TextEditor {
     /// the note being edited.
     pub fn follow_links(mut self, from: Option<uuid::Uuid>) -> Self {
         let on_note = self.links.take().and_then(|links| links.on_note);
-        self.links = Some(Links { from, on_note });
+        self.links = Some(Links {
+            from,
+            on_note,
+            on_table: None,
+        });
         self
     }
 
@@ -702,6 +721,7 @@ impl TextEditor {
         self.links = Some(Links {
             from,
             on_note: Some(Rc::new(handler)),
+            on_table: None,
         });
         self
     }
@@ -812,7 +832,8 @@ impl RenderOnce for TextEditor {
         if self.focus {
             input.update(cx, |input, cx| input.focus(window, cx));
         }
-        let focused = input.read(cx).focus_handle(cx).is_focused(window);
+        let keyboard = input.read(cx).focus_handle(cx);
+        let focused = keyboard.is_focused(window);
         let ty = self.ty.unwrap_or(if self.mono {
             Type::Mono
         } else if self.markdown {
@@ -853,6 +874,7 @@ impl RenderOnce for TextEditor {
         if let Some(links) = self.links.clone() {
             frame = follow_links_in(frame, &input, &state.read(cx).press, links, None);
         }
+        frame = tab_keys(frame, &self.id, self.indent, window, cx);
         if self.markdown {
             frame = super::markdown_source::keys(frame, &input);
             frame = frame.relative().child(section_rules(
@@ -861,6 +883,8 @@ impl RenderOnce for TextEditor {
                 gpui::px(0.0),
             ));
         }
+        // In the frame a key gives it the keyboard, the whole field comes into view.
+        let frame = frame.children(super::focus::field_ask(&keyboard, window, cx));
         let frame = target(frame, name);
         target(frame, element_name(&self.id))
     }
@@ -873,6 +897,53 @@ const CLICK_SLOP: gpui::Pixels = gpui::px(3.0);
 /// of a click, a link's in the source and the note editor's alike.
 pub(super) fn past_slop(at: gpui::Point<gpui::Pixels>, now: gpui::Point<gpui::Pixels>) -> bool {
     (now.x - at.x).abs().max((now.y - at.y).abs()) > CLICK_SLOP
+}
+
+/// Tab and Shift+Tab in a text editor move the keyboard to the next and the last control, so
+/// the keyboard is never caught in a field of several lines. With `indent`, they indent and
+/// outdent, and Escape, then Tab or Shift+Tab, moves the keyboard on. They are gpui-base's
+/// indent actions, taken here before the text area acts on them.
+fn tab_keys(frame: Div, id: &ElementId, indent: bool, window: &mut Window, cx: &mut App) -> Div {
+    // Escape opened the way out: the next Tab or Shift+Tab moves the keyboard on.
+    let out = window
+        .use_keyed_state(
+            ElementId::NamedChild(std::sync::Arc::new(id.clone()), "tab-out".into()),
+            cx,
+            |_, _| Rc::new(std::cell::Cell::new(false)),
+        )
+        .read(cx)
+        .clone();
+    let moves = {
+        let out = out.clone();
+        Rc::new(move |back: bool, window: &mut Window, cx: &mut App| {
+            if indent && !out.replace(false) {
+                // The text area indents.
+                return;
+            }
+            if back {
+                window.focus_prev(cx);
+            } else {
+                window.focus_next(cx);
+            }
+            cx.stop_propagation();
+        })
+    };
+    let back = moves.clone();
+    let escaped = out.clone();
+    frame
+        .capture_action(move |_: &gpui_component::input::IndentInline, window, cx| {
+            moves(false, window, cx)
+        })
+        .capture_action(
+            move |_: &gpui_component::input::OutdentInline, window, cx| back(true, window, cx),
+        )
+        .capture_action(move |_: &gpui_component::input::Escape, _, _| escaped.set(true))
+        // A key that types closes the way out again.
+        .capture_key_down(move |event, _, _| {
+            if event.keystroke.key != "escape" {
+                out.set(false);
+            }
+        })
 }
 
 /// Ctrl+click on a link in the Markdown source of `input`, inside `frame`: a completed click with
@@ -1196,7 +1267,12 @@ pub fn typing(window: &Window) -> bool {
 /// held pointer moves when a press gives it the keyboard.
 pub(super) fn frame(focused: bool, height: gpui::Pixels) -> Div {
     let c = colors();
+    #[cfg(test)]
+    let probe = focused.then(super::focus::probe_focused);
+    #[cfg(not(test))]
+    let probe: Option<gpui::Empty> = None;
     div()
+        .children(probe)
         .key_context(TYPING)
         .relative()
         .flex()
