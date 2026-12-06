@@ -92,22 +92,30 @@ fn encounter_list() {
         "the ledger lists the new encounters"
     );
     let (run_walks, other_walks) = (walked().0 - before.0, walked().1 - before.1);
-    // The long ledger is a kept column: each control that Tab gives the keyboard comes whole
-    // into the window.
+    // The long ledger is a measured column, which makes only the rows in view: Tab carries it
+    // on to the rows past the view, and Shift+Tab back to its top. Each control that a key gives
+    // the keyboard comes whole into the window.
     let height = shell.size().height;
-    let mut ledger = 0;
-    for _ in 0..100 {
-        shell.press("tab");
-        let (bounds, _) = crate::gui::kit::probe::focused().expect("a control has the keyboard");
-        if bounds.top() > px(120.0) {
-            ledger += 1;
+    for key in ["tab", "shift-tab"] {
+        let mut ledger = 0;
+        for _ in 0..100 {
+            shell.press(key);
+            let (bounds, _) =
+                crate::gui::kit::probe::focused().expect("a control has the keyboard");
+            if bounds.top() > px(120.0) {
+                ledger += 1;
+            }
+            assert!(
+                bounds.top() >= px(0.0) && bounds.bottom() <= height,
+                "the control with the keyboard is in the window: {bounds:?}"
+            );
         }
-        assert!(
-            bounds.top() >= px(0.0) && bounds.bottom() <= height,
-            "the control with the keyboard is in the window: {bounds:?}"
-        );
+        assert!(ledger > 60, "{key} walked the ledger: {ledger} stops");
     }
-    assert!(ledger > 60, "Tab walked the ledger: {ledger} stops");
+    assert!(
+        shell.bounds("More actions for Bridge Ambush").is_some(),
+        "Shift+Tab walked the ledger back to its top"
+    );
     let rows = encounters + runs;
     assert!(
         run_walks <= 6 * rows,

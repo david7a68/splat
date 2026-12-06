@@ -159,6 +159,7 @@ pub fn init(cx: &mut App) {
     keys::bind(cx);
     cx.bind_keys(kit::markdown_source::bindings());
     cx.bind_keys(kit::find::bindings());
+    cx.bind_keys(kit::virtual_list::bindings());
 }
 
 /// What the rail says about the D&D Beyond account (`crate::Connection`).
