@@ -192,7 +192,10 @@ folder and takes those runs out of the list.
 
 Runs save as JSON. If the run file has changed on disk, choose **Replace the
 file with this run** or **Save as a new run**. The new copy keeps your changes
-without replacing the disk version. Undo usually survives close and restart.
+without replacing the disk version. Undo and Redo put back the run file as it
+was, with any fields another tool added, unless you changed the run since in a
+way that is not a step. Undo usually survives close and restart; after a
+restart, Undo writes the run as Splat saves it.
 If old steps cannot be read, the run still opens and tells you that Undo
 starts again from there.
 

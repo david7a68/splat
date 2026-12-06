@@ -2,7 +2,7 @@
 use super::EntitySnapshot;
 use super::campaign_package::{self, Destinations};
 use super::disk;
-use crate::content::{Entry, Reference, note_id};
+use crate::content::{Entry, Reference, file_id};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::{
@@ -110,17 +110,14 @@ impl EntitySnapshot {
             let Ok(text) = fs::read_to_string(&path) else {
                 continue;
             };
-            if !text.contains(&self.definition.splat_id.to_string()) {
-                continue;
-            }
             // A copy whose properties name this sheet is its file, whatever Splat can read of
             // it. The checksum then decides, as for any copy: a refresh writes unchanged
-            // generated words again, and Replace archives changed ones first.
-            if note_id(&text) == Some(self.definition.splat_id) {
+            // generated words again, and Replace archives changed ones first. Words below the
+            // properties never make a file this sheet's, and a broken neighbour property does
+            // not hide its id (`file_id`).
+            if file_id(&text).named() == Some(self.definition.splat_id) {
                 paths.push(path);
-                continue;
             }
-            return Err(format!("{}: {}", path.display(), error.message).into());
         }
         match paths.len() {
             0 => {
@@ -151,7 +148,7 @@ impl EntitySnapshot {
                 if named.exists()
                     && fs::read_to_string(&named)
                         .ok()
-                        .and_then(|text| note_id(&text))
+                        .and_then(|text| file_id(&text).named())
                         .is_some_and(|id| id != self.definition.splat_id)
                 {
                     return Ok(named.with_file_name(format!(
@@ -304,7 +301,7 @@ impl EntitySnapshot {
                 }
             };
             let copy = previous.as_deref().map(parts);
-            let occupant = previous.as_deref().and_then(note_id);
+            let occupant = previous.as_deref().and_then(|text| file_id(text).named());
             if path == character_path && occupant.is_some_and(|id| id != self.definition.splat_id) {
                 return Err(
                     "A different character already uses this file name. No file was replaced."
@@ -314,7 +311,7 @@ impl EntitySnapshot {
             // A file that Splat cannot read is this note's generated copy only when its
             // properties name this note. Any other one is the DM's, whatever its checksum. So
             // is a note of another id at this path, also when it parses: it is not overwritten.
-            let foreign = occupant != note_id(markdown)
+            let foreign = occupant != file_id(markdown).named()
                 && previous.as_deref().is_some_and(|text| {
                     occupant.is_some() || Entry::parse("note.md", text).is_err()
                 });
@@ -604,7 +601,7 @@ fn retire_plan(
         .collect();
     let mut retained = BTreeSet::new();
     while let Some(entry) = queue.pop() {
-        for reference in crate::content::required_references(entry)? {
+        for reference in crate::content::required_references(entry).or_stop()? {
             if let Reference::Id(id) = reference
                 && let Some((_, _, dependency)) = candidates.get(&id)
                 && retained.insert(id)
@@ -924,21 +921,14 @@ mod tests {
         assert_eq!(fs::read_to_string(&rule).unwrap(), foreign);
 
         // A copy whose properties name another character is the DM's file, whatever its notes
-        // say. A refresh or Replace names the file and changes nothing.
+        // say: only its properties name a file's id (`file_id`). A refresh stops on the
+        // dependency above and changes nothing.
         let another = unreadable_copy(uuid::Uuid::new_v4(), true, &format!("splat_id: {id}\n"));
         let kept = another;
         fs::write(&creature, &kept).unwrap();
-        let expected = format!(
-            "{}: Unsupported content schema; expected 2",
-            creature.display()
-        );
         assert_eq!(
             record.save_campaign_copy(root.path()),
-            Err(expected.clone().into())
-        );
-        assert_eq!(
-            record.overwrite_campaign_copy(root.path()),
-            Err(expected.into())
+            Err(CampaignCopyError::Conflict(rule.clone()))
         );
         assert_eq!(fs::read_to_string(&creature).unwrap(), kept);
         assert!(!creature.with_extension("md.splat-archive").exists());
@@ -960,6 +950,36 @@ mod tests {
         assert_eq!(fs::read_to_string(&archive).unwrap(), changed);
         let replaced = fs::read_to_string(&creature).unwrap();
         assert!(Entry::parse("sheet.md", &replaced).is_ok() && replaced.ends_with("Kept note.\n"));
+
+        // The DM moves the copy, and a tool writes its id without hyphens in upper case, or
+        // leaves a neighbour property unfinished. The copy is still this sheet's file: a
+        // refresh writes it there, and the old path stays empty.
+        let moved = root.path().join("Characters/Moved.md");
+        fs::remove_file(&creature).unwrap();
+        let simple = id.simple().to_string().to_uppercase();
+        for properties in [
+            format!(
+                "splat_schema: 1\nsplat_id: {simple}\nsplat_kind: creature\nsplat_name: Copy\n"
+            ),
+            format!("splat_schema: 2\nsplat_id: {id}\nsplat_kind: creature\nsplat_name: [\n"),
+        ] {
+            let generated = format!("---\n{properties}---\n\nSheet.\n");
+            let text = format!(
+                "{generated}{MARKER}{} -->\n{PERSONAL_NOTES}",
+                checksum(&generated)
+            );
+            let _ = fs::remove_file(record.path_record(root.path()));
+            fs::write(&moved, &text).unwrap();
+            assert_eq!(
+                record.save_campaign_copy(root.path()).unwrap(),
+                moved,
+                "{properties}"
+            );
+            assert!(
+                !creature.exists(),
+                "a second copy of the sheet: {properties}"
+            );
+        }
     }
 
     #[test]
