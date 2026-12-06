@@ -611,7 +611,7 @@ impl Sessions {
     pub fn gv_conflict(&self) -> bool {
         self.draft
             .as_ref()
-            .is_some_and(|draft| draft.state == DraftState::Conflict)
+            .is_some_and(|draft| draft.state.is_conflict())
     }
 
     /// The session page's own footer (`session_messages`), as plain lines.
@@ -984,9 +984,7 @@ fn draft_warning(draft: &super::Draft, name: Option<&str>, template: bool) -> Ve
     use plain::ChoiceForm as Kind;
     let words = |text: &str| super::owned_words(name, text);
     let mut messages = Vec::new();
-    if draft.state == DraftState::Missing
-        && let Some(error) = &draft.save_again_error
-    {
+    if let Some(error) = draft.save_again_error() {
         messages.push(BannerMessage {
             tone: Tone::Error,
             words: words(error),
@@ -995,8 +993,8 @@ fn draft_warning(draft: &super::Draft, name: Option<&str>, template: bool) -> Ve
         });
     }
     let act = |act| BannerAct::Draft(template, act);
-    let message = match draft.state.clone() {
-        DraftState::Conflict => Some((
+    let message = match &draft.state {
+        DraftState::Conflict { .. } => Some((
             Tone::Warning,
             words(
                 "This note changed on disk. Your draft is safe until you choose. Other sessions open after that.",
@@ -1014,17 +1012,19 @@ fn draft_warning(draft: &super::Draft, name: Option<&str>, template: bool) -> Ve
                 ),
             ],
         )),
-        DraftState::Missing if matches!(draft.dropped, Some(Dropped::Discarded(_))) => Some((
-            Tone::Warning,
-            words(super::DISCARDED_GONE),
-            vec![choice(
-                "Save these words as a new file",
-                Kind::Choice,
-                act(DraftAct::SaveAgain),
-            )],
-        )),
-        DraftState::Missing => {
-            let moved = draft.moved_to.as_ref().map(|path| {
+        DraftState::Missing { .. } if matches!(draft.dropped, Some(Dropped::Discarded(_))) => {
+            Some((
+                Tone::Warning,
+                words(super::DISCARDED_GONE),
+                vec![choice(
+                    "Save these words as a new file",
+                    Kind::Choice,
+                    act(DraftAct::SaveAgain),
+                )],
+            ))
+        }
+        DraftState::Missing { moved_to, .. } => {
+            let moved = moved_to.as_ref().map(|path| {
                 path.strip_prefix(&draft.search_folder)
                     .unwrap_or(path)
                     .display()
@@ -1052,7 +1052,7 @@ fn draft_warning(draft: &super::Draft, name: Option<&str>, template: bool) -> Ve
         }
         DraftState::Failed(error) => Some((
             Tone::Error,
-            words(&error),
+            words(error),
             vec![choice(
                 "Try to save again",
                 Kind::Choice,
@@ -1832,16 +1832,10 @@ impl Sessions {
         }
     }
 
-    /// A conflict's two texts: the draft and the file as it is now (`show_disk`).
+    /// A conflict's two texts: the draft and the file's bytes the save met (`disk_words`).
     pub fn gv_conflict_texts(&mut self) -> Option<(String, String)> {
-        let draft = self.draft.as_mut()?;
-        if draft.state != DraftState::Conflict {
-            return None;
-        }
-        if draft.on_disk.is_none() {
-            draft.show_disk();
-        }
-        let disk = draft.on_disk.clone()?;
+        let draft = self.draft.as_ref()?;
+        let disk = draft.disk_words()?;
         Some((draft.body.as_str().to_owned(), disk))
     }
 }
@@ -4160,12 +4154,18 @@ mod tests {
         let path = folder.path().join("Session 1 - Ash.md");
         std::fs::write(&path, "---\nsession_id: 1\n---\n# Ash\n").unwrap();
         const NAME: &str = "Session 1: Ash on the Road";
+        // A conflict holds the bytes it met: this draft's file, read as a conflict.
+        let conflict = {
+            let mut draft = super::super::Draft::without_id(&path).unwrap();
+            draft.conflict_with_file();
+            draft.state.clone()
+        };
         let shows = |state: DraftState, discarded: bool, name: Option<&str>, words: &str| {
             let mut draft = super::super::Draft::without_id(&path).unwrap();
             draft.state = state;
             if discarded {
                 draft.discard();
-                draft.state = DraftState::Missing;
+                draft.state = DraftState::MISSING;
             }
             let said: Vec<String> = draft_warning(&draft, name, name.is_none())
                 .into_iter()
@@ -4179,17 +4179,17 @@ mod tests {
         };
         for (state, discarded, cause) in [
             (
-                DraftState::Conflict,
+                conflict.clone(),
                 false,
                 "The note of Session 1: Ash on the Road changed on disk.",
             ),
             (
-                DraftState::Missing,
+                DraftState::MISSING,
                 false,
                 "The note of Session 1: Ash on the Road is gone from the folder.",
             ),
             (
-                DraftState::Missing,
+                DraftState::MISSING,
                 true,
                 "The note of Session 1: Ash on the Road is gone from the folder.",
             ),
@@ -4205,12 +4205,7 @@ mod tests {
                 "{state:?} (discarded {discarded}) names its note: {cause}"
             );
         }
-        let (named, unnamed) = shows(
-            DraftState::Conflict,
-            false,
-            None,
-            "This note changed on disk.",
-        );
+        let (named, unnamed) = shows(conflict, false, None, "This note changed on disk.");
         assert!(named && unnamed, "a template's warning keeps its words");
     }
 }

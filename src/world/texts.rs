@@ -185,18 +185,18 @@ impl Text {
         match &self.draft.state {
             // The bytes the save met (`FileDraft::disk`), as Splat reads them: a `\r\n` file
             // does not show every line as different.
-            DraftState::Conflict => TextState::Conflict {
+            DraftState::Conflict { disk } => TextState::Conflict {
                 draft: self.draft.body.as_str().to_owned(),
-                disk: self.draft.disk().map_or_else(String::new, |bytes| {
-                    let text = crate::note_editor::normalise_line_endings(bytes);
+                disk: {
+                    let text = crate::note_editor::normalise_line_endings(disk.as_str());
                     self.draft
                         .file
                         .split(&text)
                         .map_or(text.as_ref(), |(_, words)| words)
                         .to_owned()
-                }),
+                },
             },
-            DraftState::Missing => TextState::Missing,
+            DraftState::Missing { .. } => TextState::Missing,
             DraftState::Failed(words) => TextState::Failed(words.clone()),
             _ => TextState::Writing,
         }
@@ -705,7 +705,7 @@ impl Texts {
                 (
                     text.id,
                     text.draft.file.name.clone(),
-                    text.draft.state == DraftState::Missing,
+                    text.draft.state.is_missing(),
                 )
             })
             .collect();
@@ -889,7 +889,7 @@ impl Texts {
         // the path: a draft whose note left the path is not this file's.
         let note = splat::content::file_id(undo.written()).whole();
         if let Some(text) = note.and_then(|note| store.find(campaign.id, note)) {
-            if text.draft.state == DraftState::Conflict {
+            if text.draft.state.is_conflict() {
                 return Err(CHOOSE_FIRST.to_owned());
             }
             // The Undo is an act's write: the note's typing history ends here, and nothing
@@ -943,7 +943,7 @@ impl Texts {
         };
         // While the note's text is in conflict, nothing else writes the note: the DM chooses
         // first, so no act is made from bytes the DM has not seen.
-        if text.draft.state == DraftState::Conflict {
+        if text.draft.state.is_conflict() {
             return Err(CHOOSE_FIRST.to_owned());
         }
         if !matches!(
@@ -961,7 +961,7 @@ impl Texts {
         match &text.draft.state {
             DraftState::Saved => Ok(()),
             DraftState::Failed(words) => Err(words.clone()),
-            DraftState::Conflict => Err(CHOOSE_FIRST.to_owned()),
+            DraftState::Conflict { .. } => Err(CHOOSE_FIRST.to_owned()),
             // The file went: its read says so.
             _ => Ok(()),
         }
