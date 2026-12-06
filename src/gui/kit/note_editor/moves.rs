@@ -610,9 +610,10 @@ pub struct NoteState {
     /// The note's file, as the caller last gave it (`NoteEditor::file`): where a pasted or
     /// dropped image is saved beside (`links::attach`).
     file: Option<std::rc::Rc<std::path::Path>>,
-    /// Files from another program held over the note now (`hold_drop`): the release drops
-    /// them here (`drop_files`). It ends at the release, and when they move off the note.
-    held_drop: Option<gpui::ExternalPaths>,
+    /// Files from another program held in the window now, and where this note was at the last
+    /// move (`hold_drop`): the release drops them here only when it is inside the note
+    /// (`drop_files`). It ends with the drag.
+    held_drop: Option<HeldDrop>,
     /// The link picker (`links`): `[[`, `/` and Ctrl+K.
     links_state: links::Links,
     _subscriptions: Vec<Subscription>,
@@ -818,17 +819,29 @@ impl NoteState {
         }
     }
 
-    /// Files from another program are held over the note (`Some`), or moved off it.
-    pub(super) fn hold_drop(&mut self, paths: Option<gpui::ExternalPaths>, cx: &mut Context<Self>) {
-        if self.held_drop != paths {
-            self.held_drop = paths;
-            cx.notify();
+    /// Files from another program moved in the window: the note keeps them with its bounds,
+    /// so a release inside it takes them, wherever the last move was.
+    pub(super) fn hold_drop(&mut self, held: HeldDrop, cx: &mut Context<Self>) {
+        let over = held.over();
+        if self.held_drop.as_ref() != Some(&held) {
+            let was_over = self.holds_drop();
+            self.held_drop = Some(held);
+            if was_over != over {
+                cx.notify();
+            }
         }
     }
 
-    /// Whether files from another program are held over the note now.
+    /// Whether files from another program are held over the note now (its ring).
     pub(super) fn holds_drop(&self) -> bool {
-        self.held_drop.is_some()
+        self.held_drop.as_ref().is_some_and(HeldDrop::over)
+    }
+
+    /// Whether a release at `at` drops held files on this note.
+    pub(super) fn drops_at(&self, at: gpui::Point<gpui::Pixels>) -> bool {
+        self.held_drop
+            .as_ref()
+            .is_some_and(|held| held.bounds.contains(&at))
     }
 
     /// The caller's snapshot, window and routing for this frame, then what the frame draws.
@@ -1946,7 +1959,6 @@ impl NoteState {
                         gpui::ClipboardEntry::Image(image) if item.text().is_none() => {
                             Some(super::NewImage::Pasted {
                                 bytes: image.bytes.clone(),
-                                extension: image.format.extension().to_owned(),
                             })
                         }
                         _ => None,
@@ -2950,12 +2962,29 @@ fn take<A: Action>(frame: Div, state: &Entity<NoteState>, key: Key) -> Div {
 
 /// Whether the link picker is open.
 /// The files held over the note land: each embedded as an image (`links::attach`).
+/// Files from another program held in the window (`NoteState::hold_drop`), as the last move
+/// of the drag gave them: the files, and the note's bounds and the pointer's place then.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct HeldDrop {
+    pub(super) paths: gpui::ExternalPaths,
+    pub(super) bounds: gpui::Bounds<gpui::Pixels>,
+    pub(super) at: gpui::Point<gpui::Pixels>,
+}
+
+impl HeldDrop {
+    /// Whether the pointer was over the note at the last move.
+    fn over(&self) -> bool {
+        self.bounds.contains(&self.at)
+    }
+}
+
 pub(super) fn drop_files(state: &Entity<NoteState>, window: &mut Window, cx: &mut App) {
     state.update(cx, |state, cx| {
-        let Some(paths) = state.held_drop.take() else {
+        let Some(held) = state.held_drop.take() else {
             return;
         };
-        let images = paths
+        let images = held
+            .paths
             .paths()
             .iter()
             .map(|path| super::NewImage::File(path.clone()))

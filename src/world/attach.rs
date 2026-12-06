@@ -62,8 +62,9 @@ fn stays_under(relative: &Path) -> bool {
 }
 
 /// The folder a new image for the note at `note` (its file) goes in: Obsidian's attachment
-/// folder for the campaign's vault when Splat can show an image there (inside the campaign, or
-/// inside the note's own folder), else the note's own folder.
+/// folder for the campaign's vault when the scan reads images there (`super::scan_reaches`:
+/// in the campaign, not hidden, no folder link on the way), else the note's own folder. So
+/// the place an image goes and the places Splat reads images from cannot drift apart.
 pub fn folder_for(campaign_root: &Path, note: &Path) -> PathBuf {
     let beside = note.parent().unwrap_or(campaign_root).to_path_buf();
     let Some(vault) = vault_of(campaign_root) else {
@@ -75,7 +76,7 @@ pub fn folder_for(campaign_root: &Path, note: &Path) -> PathBuf {
         Setting::Folder(folder) if stays_under(&folder) => vault.join(folder),
         Setting::BesideNote(_) | Setting::Folder(_) => return beside,
     };
-    if wanted.starts_with(campaign_root) || wanted.starts_with(&beside) {
+    if super::scan_reaches(campaign_root, &wanted) {
         wanted
     } else {
         beside
@@ -96,16 +97,165 @@ pub fn vault_attachments(campaign_root: &Path) -> Option<PathBuf> {
     (!folder.starts_with(campaign_root)).then_some(folder)
 }
 
-/// The extension Splat writes for an image file of this extension, in lower case, when Splat
-/// shows that kind (`FORMATS`).
+/// The extension Splat reads as an image of a kind it shows, in lower case (`FORMATS`): the
+/// test the scan makes of a file's name.
 pub fn shown_extension(extension: &str) -> Option<String> {
     let extension = extension.to_lowercase();
     FORMATS.contains(&extension.as_str()).then_some(extension)
 }
 
-/// The words for an image Splat does not show, by what it is (`PNG`, `a .gif file`).
-pub fn not_shown(kind: &str) -> String {
-    format!("Splat shows PNG, JPEG and WebP images. This is {kind}, so nothing was added.")
+/// What an image file is, by its first bytes (never by its name): the kinds Splat shows, and
+/// the common kinds it does not, so a refusal can name them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Format {
+    Png,
+    Jpeg,
+    Webp,
+    Gif,
+    Bmp,
+    Tiff,
+}
+
+/// How many first bytes `Format::of` reads.
+pub const HEAD: usize = 12;
+
+impl Format {
+    /// The kind of image `bytes` start with, when they start like one.
+    pub fn of(bytes: &[u8]) -> Option<Self> {
+        if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+            Some(Self::Png)
+        } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+            Some(Self::Jpeg)
+        } else if bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP" {
+            Some(Self::Webp)
+        } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+            Some(Self::Gif)
+        } else if bytes.starts_with(b"BM") {
+            Some(Self::Bmp)
+        } else if bytes.starts_with(b"II*\0") || bytes.starts_with(b"MM\0*") {
+            Some(Self::Tiff)
+        } else {
+            None
+        }
+    }
+
+    /// The kind in words (`a GIF image`).
+    fn words(self) -> &'static str {
+        match self {
+            Self::Png => "a PNG image",
+            Self::Jpeg => "a JPEG image",
+            Self::Webp => "a WebP image",
+            Self::Gif => "a GIF image",
+            Self::Bmp => "a BMP image",
+            Self::Tiff => "a TIFF image",
+        }
+    }
+
+    /// The extension Splat writes for this kind, when Splat shows it.
+    pub fn shown(self) -> Option<&'static str> {
+        match self {
+            Self::Png => Some("png"),
+            Self::Jpeg => Some("jpg"),
+            Self::Webp => Some("webp"),
+            Self::Gif | Self::Bmp | Self::Tiff => None,
+        }
+    }
+
+    /// Whether a file name's extension (in any case) names this kind.
+    fn named(self, extension: &str) -> bool {
+        let extension = extension.to_lowercase();
+        match self {
+            Self::Png => extension == "png",
+            Self::Jpeg => extension == "jpg" || extension == "jpeg",
+            Self::Webp => extension == "webp",
+            Self::Gif | Self::Bmp | Self::Tiff => false,
+        }
+    }
+}
+
+/// The words for an image Splat does not show: `subject` (`This`, `“map.png”`) is `format`, or
+/// no image kind Splat knows.
+fn not_shown(subject: &str, format: Option<Format>) -> String {
+    format!(
+        "Splat shows PNG, JPEG and WebP images. {subject} is {}, so nothing was added.",
+        format.map_or("not one of them", Format::words)
+    )
+}
+
+/// The extension a pasted image is saved with, from its bytes; else why nothing was added.
+pub fn pasted(bytes: &[u8]) -> Result<&'static str, String> {
+    let format = Format::of(bytes);
+    format
+        .and_then(Format::shown)
+        .ok_or_else(|| not_shown("This", format))
+}
+
+/// Whether a dropped file named `name`, whose first bytes are `head` (`HEAD` of them), is an
+/// image Splat shows, and its name says the kind it is; else why nothing was added.
+pub fn dropped(name: &str, head: &[u8]) -> Result<(), String> {
+    let subject = format!("“{name}”");
+    let format = Format::of(head);
+    let Some(shown) = format.and_then(Format::shown) else {
+        return Err(not_shown(&subject, format));
+    };
+    let extension = Path::new(name)
+        .extension()
+        .map(|extension| extension.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if format.is_some_and(|format| format.named(&extension)) {
+        Ok(())
+    } else {
+        Err(format!(
+            "{subject} is {}, but its name does not end in .{shown}, so nothing was added. Rename \
+             it, then drop it again.",
+            format.map_or("", Format::words)
+        ))
+    }
+}
+
+/// The characters that end or cut a `[[link]]`'s target: a name that holds one cannot be
+/// embedded as it is.
+const LINK_MARKS: [char; 5] = ['|', '#', '^', '[', ']'];
+
+/// The embed that names exactly the file at `file` (`![[Art/map.png]]`): its path from the
+/// campaign's folder, which the reader finds before any other image (`Images::find`), whatever
+/// the index knows of other images. The one maker of an image embed: it gives one only when the
+/// reader's own parse (`first_image`) reads it back as an embed of that path; else why not.
+pub fn embed_for(campaign_root: &Path, file: &Path) -> Result<String, String> {
+    let name = file
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let Ok(inside) = file.strip_prefix(campaign_root) else {
+        return Err(format!(
+            "“{name}” is outside the campaign folder, so Splat cannot embed it."
+        ));
+    };
+    let parts: Option<Vec<&str>> = inside
+        .components()
+        .map(|part| match part {
+            Component::Normal(part) => part.to_str(),
+            _ => None,
+        })
+        .collect();
+    let target = parts.map(|parts| parts.join("/")).unwrap_or_default();
+    if let Some(mark) = target.chars().find(|c| LINK_MARKS.contains(c)) {
+        return Err(format!(
+            "“{target}” has a “{mark}” in its path, and a link ends there, so nothing was added. \
+             Rename it, then try again."
+        ));
+    }
+    let embed = format!("![[{target}]]");
+    if target.is_empty()
+        || target.trim() != target
+        || super::first_image(&embed).as_deref() != Some(target.as_str())
+    {
+        return Err(format!(
+            "An embed cannot name “{name}” exactly, so nothing was added. Rename it, then try \
+             again."
+        ));
+    }
+    Ok(embed)
 }
 
 /// An image file Splat saved, as it saved it: what its Undo checks before it removes the file.
@@ -115,38 +265,50 @@ pub struct MadeImage {
     /// The file's name (`Pasted image 20261206153000.png`).
     pub name: String,
     pub path: PathBuf,
-    print: batch::Print,
+    /// The embed that names it (`embed_for`).
+    pub embed: String,
+    print: batch::BytesPrint,
 }
 
-/// A new image file holding `bytes` in `folder`, named `stem.extension`, or `stem 1.extension`
-/// and on while that name is `taken` (another image of the campaign has it, so an embed by the
-/// name would find two) or a file of the folder has it. Written whole: a temporary file, then a
-/// rename that never replaces a file.
+/// A new image file holding `bytes` in `folder` of the campaign at `campaign_root`, named
+/// `stem.extension`, or `stem 1.extension` and on while a file of the folder has that name. A
+/// mark that cuts a link (`LINK_MARKS`) becomes `-` in the name Splat chooses. Nothing is
+/// written when no embed names the file exactly (`embed_for`). Written whole: a temporary file,
+/// then a rename that never replaces a file.
 pub fn save(
+    campaign_root: &Path,
     folder: &Path,
     stem: &str,
     extension: &str,
     bytes: &[u8],
-    taken: impl Fn(&str) -> bool,
 ) -> Result<MadeImage, String> {
     let failed = |path: &Path, error: &io::Error| FileFault::write(path, error).message();
+    let stem: String = stem
+        .trim()
+        .chars()
+        .map(|c| if LINK_MARKS.contains(&c) { '-' } else { c })
+        .collect();
+    let stem = if stem.trim().is_empty() {
+        "image".to_owned()
+    } else {
+        stem.trim().to_owned()
+    };
+    embed_for(campaign_root, &folder.join(format!("{stem}.{extension}")))?;
     std::fs::create_dir_all(folder).map_err(|error| failed(folder, &error))?;
-    let stem = stem.trim();
     for count in 0..1000 {
         let name = match count {
             0 => format!("{stem}.{extension}"),
             count => format!("{stem} {count}.{extension}"),
         };
-        if taken(&name) {
-            continue;
-        }
         let path = folder.join(&name);
+        let embed = embed_for(campaign_root, &path)?;
         match batch::create(&path, bytes) {
             Ok(()) => {
                 return Ok(MadeImage {
                     name,
                     path,
-                    print: batch::Print::of(bytes),
+                    embed,
+                    print: batch::BytesPrint::of(bytes),
                 });
             }
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
@@ -167,19 +329,19 @@ fn changed(made: &MadeImage) -> String {
     )
 }
 
-/// Whether the saved image still holds the bytes Splat wrote: the check before its Undo acts.
-/// It reads and changes nothing else.
+/// Whether the saved image still holds exactly the bytes Splat wrote: the check before its Undo
+/// acts. It reads and changes nothing else.
 pub fn unchanged(made: &MadeImage) -> Result<(), String> {
     match std::fs::read(&made.path) {
-        Ok(bytes) if batch::Print::of(&bytes) == made.print => Ok(()),
+        Ok(bytes) if batch::BytesPrint::of(&bytes) == made.print => Ok(()),
         _ => Err(changed(made)),
     }
 }
 
 /// Undo of a saved image (or the take-back of one whose embed did not go in): the file goes only
-/// while it holds the bytes Splat wrote; else it stays, and the reason says why.
+/// while it holds exactly the bytes Splat wrote; else it stays, and the reason says why.
 pub fn unmake(made: &MadeImage) -> Result<(), String> {
-    match batch::remove_seen(&made.path, &made.print).forget_own(batch::OwnFile::Undone) {
+    match batch::remove_seen_bytes(&made.path, &made.print).forget_own(batch::OwnFile::Undone) {
         batch::Written::Done(()) | batch::Written::Unsynced((), _) => Ok(()),
         batch::Written::Refused(batch::Refusal::Changed) => Err(changed(made)),
         other => Err(other
@@ -244,32 +406,137 @@ mod tests {
         app_json(vault, Some("Shared"));
         assert_eq!(folder_for(&campaign, &note), beside);
         assert_eq!(vault_attachments(&campaign), Some(vault.join("Shared")));
+        // A folder the scan does not read is no place for an image: a link to a shared folder,
+        // a hidden folder.
+        fs::create_dir_all(vault.join("Shared")).unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(vault.join("Shared"), campaign.join("Linked")).unwrap();
+            app_json(vault, Some("Campaign/Linked"));
+            assert_eq!(
+                folder_for(&campaign, &note),
+                beside,
+                "a folder link is not scanned"
+            );
+            app_json(vault, Some("Campaign/Linked/Maps"));
+            assert_eq!(folder_for(&campaign, &note), beside);
+        }
+        app_json(vault, Some("Campaign/.hidden"));
+        assert_eq!(folder_for(&campaign, &note), beside, "a hidden folder");
+        app_json(vault, Some("Campaign/Art/New"));
+        assert_eq!(
+            folder_for(&campaign, &note),
+            campaign.join("Art/New"),
+            "a folder not made yet is scanned once made"
+        );
     }
 
-    /// A save takes a name no image of the campaign has and no file of the folder has; its Undo
-    /// removes the file only while it holds the saved bytes.
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\nours";
+
+    /// A save takes a name no file of the folder has, and its embed names that file by its
+    /// path; its Undo removes the file only while it holds exactly the saved bytes: a
+    /// byte-order mark or a line ending added is a change.
     #[test]
     fn a_saved_image_has_a_free_name_and_its_undo_keeps_a_changed_file() {
         let temp = tempfile::tempdir().unwrap();
-        let folder = temp.path().join("Art");
+        let campaign = temp.path();
+        let folder = campaign.join("Art");
         fs::create_dir_all(&folder).unwrap();
         fs::write(folder.join("map.png"), b"theirs").unwrap();
-        let taken = |name: &str| name == "map 1.png";
-        let made = save(&folder, "map", "png", b"ours", taken).unwrap();
-        assert_eq!(made.name, "map 2.png");
+        let made = save(campaign, &folder, "map", "png", PNG).unwrap();
+        assert_eq!(made.name, "map 1.png");
+        assert_eq!(made.embed, "![[Art/map 1.png]]");
         assert_eq!(fs::read(folder.join("map.png")).unwrap(), b"theirs");
-        assert_eq!(fs::read(&made.path).unwrap(), b"ours");
+        assert_eq!(fs::read(&made.path).unwrap(), PNG);
         assert_eq!(unchanged(&made), Ok(()));
         // An outside change: the Undo keeps the file and says why.
+        let kept = "“map 1.png” changed or moved since Splat saved it, so it stays.";
+        let same_words: [(&[u8], &[u8]); 2] = [
+            (b"words\n", b"\xef\xbb\xbfwords\n"),
+            (b"line\nline\n", b"line\r\nline\r\n"),
+        ];
+        for (bytes, edited) in same_words {
+            let saved = save(campaign, &folder, "words", "png", bytes).unwrap();
+            fs::write(&saved.path, edited).unwrap();
+            let why = format!(
+                "“{}” changed or moved since Splat saved it, so it stays.",
+                saved.name
+            );
+            assert_eq!(unchanged(&saved), Err(why.clone()), "{edited:?}");
+            assert_eq!(unmake(&saved), Err(why), "{edited:?}");
+            assert_eq!(fs::read(&saved.path).unwrap(), edited);
+        }
         fs::write(&made.path, b"edited").unwrap();
-        let kept = "“map 2.png” changed or moved since Splat saved it, so it stays.";
-        assert_eq!(unchanged(&made), Err(kept.to_owned()));
         assert_eq!(unmake(&made), Err(kept.to_owned()));
-        assert_eq!(fs::read(&made.path).unwrap(), b"edited");
-        fs::write(&made.path, b"ours").unwrap();
+        fs::write(&made.path, PNG).unwrap();
         assert_eq!(unmake(&made), Ok(()));
         assert!(!made.path.exists());
-        assert_eq!(shown_extension("PNG").as_deref(), Some("png"));
-        assert_eq!(shown_extension("gif"), None);
+        // At the campaign's root the path is the name; a mark that cuts a link is not kept.
+        let root = save(campaign, campaign, "Ford|night #2", "png", PNG).unwrap();
+        assert_eq!(root.embed, "![[Ford-night -2.png]]");
+    }
+
+    /// An image's kind comes from its bytes, never its name: a kind Splat does not show, or a
+    /// name that says another kind, is refused with the true reason. An embed names exactly
+    /// its file, or there is none.
+    #[test]
+    fn an_image_is_what_its_bytes_say_and_its_embed_names_it() {
+        let gif = b"GIF89a....";
+        assert_eq!(pasted(PNG), Ok("png"));
+        assert_eq!(pasted(b"\xff\xd8\xff\xe0"), Ok("jpg"));
+        assert_eq!(pasted(b"RIFF\0\0\0\0WEBPVP8 "), Ok("webp"));
+        assert_eq!(
+            pasted(gif),
+            Err(
+                "Splat shows PNG, JPEG and WebP images. This is a GIF image, so nothing was \
+                 added."
+                    .to_owned()
+            )
+        );
+        assert_eq!(
+            pasted(b"<svg"),
+            Err(
+                "Splat shows PNG, JPEG and WebP images. This is not one of them, so nothing \
+                 was added."
+                    .to_owned()
+            )
+        );
+        assert_eq!(dropped("map.PNG", PNG), Ok(()));
+        assert_eq!(dropped("map.jpeg", b"\xff\xd8\xff\xe0"), Ok(()));
+        assert_eq!(
+            dropped("map.png", gif),
+            Err(
+                "Splat shows PNG, JPEG and WebP images. “map.png” is a GIF image, so nothing \
+                 was added."
+                    .to_owned()
+            )
+        );
+        assert_eq!(
+            dropped("map.jpg", PNG),
+            Err(
+                "“map.jpg” is a PNG image, but its name does not end in .png, so nothing was \
+                 added. Rename it, then drop it again."
+                    .to_owned()
+            )
+        );
+        let campaign = Path::new("/c");
+        assert_eq!(
+            embed_for(campaign, Path::new("/c/Art/map.png")).as_deref(),
+            Ok("![[Art/map.png]]")
+        );
+        assert_eq!(
+            embed_for(campaign, Path::new("/c/map.png")).as_deref(),
+            Ok("![[map.png]]")
+        );
+        assert_eq!(
+            embed_for(campaign, Path::new("/c/Art/Ford|night.png")),
+            Err(
+                "“Art/Ford|night.png” has a “|” in its path, and a link ends there, so nothing \
+                 was added. Rename it, then try again."
+                    .to_owned()
+            )
+        );
+        assert!(embed_for(campaign, Path::new("/c/Clues #1/map.png")).is_err());
+        assert!(embed_for(campaign, Path::new("/elsewhere/map.png")).is_err());
     }
 }

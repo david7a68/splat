@@ -555,11 +555,12 @@ impl RenderOnce for NoteEditor {
                     );
                     let ups = state.clone();
                     window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, window, cx| {
-                        // Files held over the note land as the release comes.
+                        // Files held in the window land on the note the release is inside,
+                        // wherever the last move was (a drop's release comes with no move).
                         if phase.capture()
                             && event.button == gpui::MouseButton::Left
                             && cx.has_active_drag()
-                            && ups.read(cx).holds_drop()
+                            && ups.read(cx).drops_at(event.position)
                         {
                             cx.stop_active_drag(window);
                             moves::drop_files(&ups, window, cx);
@@ -598,11 +599,11 @@ impl RenderOnce for NoteEditor {
             .absolute()
             .size_0()
         });
-        // Files from another program held over the note, and dropped on it: they go in as
-        // images at the caret (`moves::drop_files`). GPUI's own drop asks for the pointer's
+        // Files from another program held in the window, and dropped on the note: they go in
+        // as images at the caret (`moves::drop_files`). GPUI's own drop asks for the pointer's
         // hover, which it gives no element after a key until the mouse moves, and a drag from
-        // another program sends no mouse move; so the note keeps the files while they are held
-        // over it (`hold_drop`), and its release takes them (`watch`).
+        // another program sends no mouse move; so the note keeps the files and its bounds at
+        // each move of the drag (`hold_drop`), and a release inside it takes them (`watch`).
         let held = state.clone();
         let content = div()
             .relative()
@@ -610,9 +611,12 @@ impl RenderOnce for NoteEditor {
             .cursor_text()
             .on_drag_move(
                 move |event: &gpui::DragMoveEvent<gpui::ExternalPaths>, _, cx| {
-                    let inside = event.bounds.contains(&event.event.position);
-                    let paths = inside.then(|| event.drag(cx).clone());
-                    held.update(cx, |state, cx| state.hold_drop(paths, cx));
+                    let drop = moves::HeldDrop {
+                        paths: event.drag(cx).clone(),
+                        bounds: event.bounds,
+                        at: event.event.position,
+                    };
+                    held.update(cx, |state, cx| state.hold_drop(drop, cx));
                 },
             )
             .child(column)

@@ -709,6 +709,12 @@ impl Shell {
         self.file_drop(gpui::FileDropEvent::Pending { position: at });
     }
 
+    /// The held files are released at `at`, with no move there first (a drop from another
+    /// program ends so). Then settle.
+    pub(crate) fn release_files(&mut self, at: Point<Pixels>) {
+        self.file_drop(gpui::FileDropEvent::Submit { position: at });
+    }
+
     /// The held files leave the window with no drop. Then settle.
     pub(crate) fn files_leave(&mut self) {
         self.file_drop(gpui::FileDropEvent::Exited);

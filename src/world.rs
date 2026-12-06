@@ -161,6 +161,25 @@ impl Images {
         }
     }
 
+    /// The image at `path` under the campaign's folder is gone: the one change `add` undoes.
+    pub fn remove(&mut self, path: &str) {
+        let path = path.replace('\\', "/");
+        let Some(file) = self.exact.remove(&path) else {
+            return;
+        };
+        let lower = path.to_lowercase();
+        let starts = std::iter::once(0).chain(lower.match_indices('/').map(|(at, _)| at + 1));
+        for start in starts {
+            let tail = &lower[start..];
+            if let Some(files) = self.tails.get_mut(tail) {
+                files.retain(|other| *other != file);
+                if files.is_empty() {
+                    self.tails.remove(tail);
+                }
+            }
+        }
+    }
+
     /// An image file named `name` in the vault's attachment folder outside the campaign.
     pub fn add_outside(&mut self, name: &str) {
         self.outside.insert(name.to_lowercase());
@@ -208,6 +227,47 @@ pub fn image_words(found: &ImageFound, target: &str, name: impl Fn(&str) -> Stri
     }
 }
 
+/// Whether the scan reads the file or folder at `path`, and what it is: not a hidden name (a
+/// vault's `.obsidian` and `.trash` hold Markdown that is nobody's world), not a symbolic link.
+/// The one rule for which files hold the campaign's notes and images (`walk`, `scan_reaches`).
+fn scanned(path: &Path) -> Option<fs::Metadata> {
+    if hidden(path) {
+        return None;
+    }
+    let meta = fs::symlink_metadata(path).ok()?;
+    (!meta.file_type().is_symlink()).then_some(meta)
+}
+
+/// Whether `path`'s name is hidden (starts with `.`).
+fn hidden(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|name| name.to_string_lossy().starts_with('.'))
+}
+
+/// Whether the scan of the campaign at `root` reads the images of `folder`, now or once it is
+/// made: it is under `root`, and the scan enters each folder from `root` down to it
+/// (`scanned`). A part not made yet is entered once made, as a folder of its own. So a folder
+/// the scan does not reach is never where Splat saves an image (`attach::folder_for`).
+pub fn scan_reaches(root: &Path, folder: &Path) -> bool {
+    let Ok(inside) = folder.strip_prefix(root) else {
+        return false;
+    };
+    let mut at = root.to_path_buf();
+    for part in inside.components() {
+        let std::path::Component::Normal(part) = part else {
+            return false;
+        };
+        at.push(part);
+        if hidden(&at) {
+            return false;
+        }
+        if fs::symlink_metadata(&at).is_ok() && !scanned(&at).is_some_and(|meta| meta.is_dir()) {
+            return false;
+        }
+    }
+    true
+}
+
 fn walk(current: &Path, files: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(current) else {
         return;
@@ -215,19 +275,9 @@ fn walk(current: &Path, files: &mut Vec<PathBuf>) {
     let mut paths: Vec<_> = entries.flatten().map(|entry| entry.path()).collect();
     paths.sort();
     for path in paths {
-        // A vault's `.obsidian` and `.trash` hold Markdown that is nobody's world.
-        if path
-            .file_name()
-            .is_some_and(|name| name.to_string_lossy().starts_with('.'))
-        {
-            continue;
-        }
-        let Ok(meta) = fs::symlink_metadata(&path) else {
+        let Some(meta) = scanned(&path) else {
             continue;
         };
-        if meta.file_type().is_symlink() {
-            continue;
-        }
         if meta.is_dir() {
             walk(&path, files);
         } else {

@@ -4032,6 +4032,72 @@ fn section_tiles_are_views_of_the_notes_one_draft() {
         "the tile on the note's file by its path shows the one draft"
     );
     shell.capture("screen-section-draft__01-one-edit-three-views__1920x1080");
+    // Files held over tile B, then released over tile A2, which has no caret: A2 takes them,
+    // at the end of its own section (never the note's end, under another heading), and B's
+    // hold ends. Its Undo takes the image back.
+    let outside = tempfile::tempdir().expect("a folder outside the campaign");
+    let ford = outside.path().join("Ford.png");
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a test's file outside the campaign"
+    )]
+    fs::write(&ford, b"\x89PNG\r\n\x1a\nford").expect("the dropped file");
+    let ford = ford.to_string_lossy().into_owned();
+    let before = session_words(&mut shell);
+    // A painted line of each tile: inside its editor.
+    let line_in = |shell: &mut Shell, words: &str, inside: Bounds<Pixels>| {
+        shell
+            .texts()
+            .into_iter()
+            .find(|(text, bounds)| text.contains(words) && inside.contains(&bounds.center()))
+            .map(|(_, bounds)| bounds.center())
+            .expect("the line")
+    };
+    let b_tile = tile(&mut shell, "Open threads");
+    let b_tile = line_in(&mut shell, "Who cut the ropes?", b_tile);
+    let a2_line = line_in(&mut shell, "Hobb paid the toll.", a2);
+    let b_note = section_note(&mut shell, "b");
+    let held = b_note.clone();
+    shell.hold_files(b_tile, &[ford.as_str()]);
+    assert!(
+        shell.update(move |_, _, cx| held.holds_drop(cx)),
+        "B holds the files"
+    );
+    shell.release_files(a2_line);
+    let now = session_words(&mut shell);
+    let inside = path
+        .parent()
+        .and_then(|folder| folder.strip_prefix(&campaign).ok())
+        .expect("the note is in the campaign")
+        .to_string_lossy()
+        .into_owned();
+    let embed = format!("![[{inside}/Ford.png]]");
+    let at = now.find(&embed).expect("A2 took the files");
+    assert_eq!(
+        format!("{}{}", &now[..at], &now[at + embed.len()..]),
+        before,
+        "one embed went in, and nothing else changed"
+    );
+    assert!(
+        at < now.find("## Open threads").unwrap() && now[..at].ends_with("Rain."),
+        "the embed is at the end of A2's own section: {now:?}"
+    );
+    assert!(
+        !shell.update(move |_, _, cx| b_note.holds_drop(cx)),
+        "B's hold ended"
+    );
+    shell.update(|root, _, _| root.app.sessions.save_pending());
+    assert!(
+        fs::read_to_string(&path).unwrap().ends_with(&now),
+        "the saved note is the draft"
+    );
+    shell.click("Undo add “Ford.png”");
+    assert_eq!(
+        session_words(&mut shell),
+        before,
+        "Undo took the embed back"
+    );
+    shell.update(|root, _, _| root.app.sessions.save_pending());
     // The capture saved the note, as the autosave would.
     let file = fs::read_to_string(&path).unwrap();
     let a = section_read(&mut shell, "a");

@@ -104,6 +104,27 @@ impl Print {
     }
 }
 
+/// The fingerprint of a file of bytes that are not words (an image, an attachment): the length
+/// and SHA-256 of its exact bytes. A byte-order mark or a line ending is a change here: an
+/// attachment holds no words, so the rule of [`Print`] does not apply to it. Only
+/// [`remove_seen_bytes`] takes one, so a caller cannot give an attachment's removal the words'
+/// print.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct BytesPrint {
+    len: u64,
+    digest: [u8; 32],
+}
+
+impl BytesPrint {
+    /// The print of exactly `bytes`.
+    pub fn of(bytes: &[u8]) -> Self {
+        Self {
+            len: bytes.len() as u64,
+            digest: Sha256::digest(bytes).into(),
+        }
+    }
+}
+
 /// What Splat saw of a large file (a recording) without reading its bytes: the file's identity
 /// on the file system (its device and inode: a rename keeps them, and a file that a sync puts at
 /// the path is a new inode), its length and its time of change (an editor that writes the file in
@@ -142,6 +163,7 @@ impl Identity {
 enum Seen<'a> {
     Bytes(&'a [u8]),
     Print(&'a Print),
+    BytesPrint(&'a BytesPrint),
     Identity(&'a Identity),
 }
 
@@ -165,11 +187,12 @@ impl Seen<'_> {
                     Found::Other
                 });
             }
-            Self::Bytes(_) | Self::Print(_) => fs::read(at)?,
+            Self::Bytes(_) | Self::Print(_) | Self::BytesPrint(_) => fs::read(at)?,
         };
         let holds = match self {
             Self::Bytes(seen) => seen == held,
             Self::Print(seen) => *seen == Print::of(&held),
+            Self::BytesPrint(seen) => *seen == BytesPrint::of(&held),
             Self::Identity(_) => false,
         };
         Ok(if holds {
@@ -351,6 +374,12 @@ pub fn remove_read(path: &Path, read: &[u8]) -> Written<Removed> {
 /// reads the file to make its own baseline.
 pub fn remove_seen(path: &Path, seen: &Print) -> Written<Removed> {
     removed(write_seen(path, Some(Seen::Print(seen)), None))
+}
+
+/// Removes the attachment at `path` (an image Splat saved) only while it holds exactly the bytes
+/// `seen` was made from, and gives back the exact bytes it removed in a [`Removed`].
+pub fn remove_seen_bytes(path: &Path, seen: &BytesPrint) -> Written<Removed> {
+    removed(write_seen(path, Some(Seen::BytesPrint(seen)), None))
 }
 
 impl Written<Removed> {

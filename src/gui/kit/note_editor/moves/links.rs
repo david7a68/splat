@@ -734,14 +734,18 @@ impl NoteState {
         // The model takes the text area before the place is read.
         self.dm(window, cx, |_, _, _| ());
         let model = self.note.read();
-        let (range, shown) = match chosen(model) {
-            Some(Chosen { range, shown, .. }) => (range, Some(shown)),
-            None => {
-                let at = model
-                    .selection()
-                    .map_or(model.source().len(), |selection| selection.head.get());
-                (at..at, None)
-            }
+        let (range, shown, (before, then)) = match chosen(model) {
+            Some(Chosen { range, shown, .. }) => (range, Some(shown), ("", "")),
+            None => match model.selection() {
+                Some(selection) => {
+                    let at = selection.head.get();
+                    (at..at, None, ("", ""))
+                }
+                None => {
+                    let place = model.insert_place();
+                    (place.range, None, (place.before, place.then))
+                }
+            },
         };
         let context = model.link_context(range.start).ok_or_else(|| {
             "No link can go here: it is code, a comment or the front matter.".to_owned()
@@ -749,7 +753,8 @@ impl NoteState {
         let link = links
             .link(key, shown.as_deref(), context)
             .ok_or_else(|| "That note is gone from the campaign.".to_owned())?;
-        if self.write_exact(range, link.text(), window, cx) {
+        let written = format!("{before}{}{then}", link.text());
+        if self.write_exact(range, &written, window, cx) {
             Ok(())
         } else {
             Err("The note changed as the link went in, so nothing was written.".to_owned())
@@ -839,12 +844,14 @@ impl NoteState {
         cx.notify();
     }
 
-    /// Images the DM pasted or dropped: each saved for this note (`LinkSource::attach`) and
-    /// embedded over the selected words, else at the caret, else at the end of a note at rest,
-    /// as one step of its own (`write_exact`), with its result line and Undo (`links_made`). A
-    /// dropped file already in the campaign is embedded as it is, with no file and no line: its
-    /// Ctrl+Z is the step's. An image saved whose embed the draft did not take goes again. Why
-    /// one went in as no embed goes on the notice line (`refused`).
+    /// Images the DM pasted or dropped: each saved for this note (`LinkSource::attach`), then
+    /// all embedded over the selected words, else at the caret, else at the end of what this
+    /// view shows (`NoteModel::insert_place`), parted by the block's joiner
+    /// (`NoteModel::joiner`), as ONE edit of the model: one step of Ctrl+Z, and each saved
+    /// image's range stamped from that one edit, with its result line and Undo (`links_made`).
+    /// A dropped file already in the campaign is embedded as it is, with no file and no line.
+    /// Saved images whose embeds the draft did not take go again. Why one went in as nothing
+    /// goes on the notice line (`refused`).
     pub(super) fn attach(
         &mut self,
         images: Vec<NewImage>,
@@ -854,70 +861,95 @@ impl NoteState {
         self.links_state.refused = None;
         // The model takes the text area before the place is read.
         self.dm(window, cx, |_, _, _| ());
-        let source = self.links_source(cx);
-        let file = self.file.clone();
-        for (count, image) in images.into_iter().enumerate() {
-            let done = match (&source, &file) {
-                (None, _) => {
-                    Err("The campaign is still loading. Try again in a moment.".to_owned())
-                }
-                (_, None) => {
-                    Err("Images go into a note’s file, and this text has none.".to_owned())
-                }
-                (Some(source), Some(file)) => {
-                    self.attach_one(source, file, image, count > 0, window, cx)
-                }
-            };
-            if let Err(why) = done {
-                self.links_state.refused = Some(why);
-            }
+        if let Err(why) = self.attach_all(images, window, cx) {
+            self.links_state.refused = Some(why);
         }
         cx.notify();
     }
 
-    /// One image of `attach`: `after` puts it on a line of its own after the one before.
-    fn attach_one(
+    /// `attach`'s work: why the last image that went in as nothing did.
+    fn attach_all(
         &mut self,
-        source: &NoteLinks,
-        file: &std::path::Path,
-        image: NewImage,
-        after: bool,
+        images: Vec<NewImage>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
+        let source = self
+            .links_source(cx)
+            .ok_or_else(|| "The campaign is still loading. Try again in a moment.".to_owned())?;
+        let file = self
+            .file
+            .clone()
+            .ok_or_else(|| "Images go into a note’s file, and this text has none.".to_owned())?;
         let model = self.note.read();
-        let range = model
-            .selection()
-            .map_or(model.source().len()..model.source().len(), |selection| {
-                selection.range()
-            });
-        let context = model.link_context(range.start).ok_or_else(|| {
+        let place = model.insert_place();
+        model.link_context(place.range.start).ok_or_else(|| {
             "No image can go here: it is code, a comment or the front matter.".to_owned()
         })?;
-        let replaced = model.source()[range.clone()].to_owned();
-        let attached = source.attach(file, image, cx)?;
-        // In a table cell a line break would end the table: a space parts two embeds there.
-        let gap = match (after, context) {
-            (false, _) => "",
-            (true, splat_content_ui::note_editor::LinkContext::Prose) => "\n",
-            (true, splat_content_ui::note_editor::LinkContext::Table) => " ",
-        };
-        let written = format!("{gap}{}", attached.embed);
-        if !self.write_exact(range.clone(), &written, window, cx) {
-            let took_back = attached.made.as_ref().map(|made| (made.unmake)(cx));
-            return Err(match took_back {
-                Some(Err(kept)) => {
-                    format!("The note changed as the image went in, so no embed was added. {kept}")
-                }
-                _ => "The note changed as the image went in, so nothing was added.".to_owned(),
+        let joiner = model.joiner(place.range.start);
+        let replaced = model.source()[place.range.clone()].to_owned();
+        let mut refused = None;
+        let mut attached = Vec::new();
+        for image in images {
+            match source.attach(&file, image, cx) {
+                Ok(done) => attached.push(done),
+                Err(why) => refused = Some(why),
+            }
+        }
+        // The words of the one edit, and each embed's bytes in them: the first takes the
+        // words before it, the last the words after it, so its Undo leaves no stray break.
+        let mut written = place.before.to_owned();
+        let mut spans = Vec::new();
+        for (count, done) in attached.iter().enumerate() {
+            let start = if count == 0 { 0 } else { written.len() };
+            if count > 0 {
+                written.push_str(&joiner);
+            }
+            written.push_str(&done.embed);
+            spans.push(start..written.len());
+        }
+        if attached.is_empty() {
+            return refused.map_or(Ok(()), Err);
+        }
+        written.push_str(place.then);
+        if let Some(last) = spans.last_mut() {
+            last.end = written.len();
+        }
+        if !self.write_exact(place.range.clone(), &written, window, cx) {
+            let kept: Vec<String> = attached
+                .iter()
+                .filter_map(|done| done.made.as_ref())
+                .filter_map(|made| (made.unmake)(cx).err())
+                .collect();
+            return Err(if kept.is_empty() {
+                "The note changed as the images went in, so nothing was added.".to_owned()
+            } else {
+                format!(
+                    "The note changed as the images went in, so no embed was added. {}",
+                    kept.join(" ")
+                )
             });
         }
-        if let Some(made) = attached.made {
-            let model = self.note.read();
-            let at = model.stamp(model.byte(range.start)..model.byte(range.start + written.len()));
-            self.links_made(made, written, replaced, at);
+        let model = self.note.read();
+        let at = place.range.start;
+        let stamped: Vec<_> = spans
+            .iter()
+            .map(|span| model.stamp(model.byte(at + span.start)..model.byte(at + span.end)))
+            .collect();
+        for (count, ((done, span), stamp)) in
+            attached.into_iter().zip(spans).zip(stamped).enumerate()
+        {
+            if let Some(made) = done.made {
+                // The replaced words go back with the first embed's Undo.
+                let replaced = if count == 0 {
+                    replaced.clone()
+                } else {
+                    String::new()
+                };
+                self.links_made(made, written[span].to_owned(), replaced, stamp);
+            }
         }
-        Ok(())
+        refused.map_or(Ok(()), Err)
     }
 
     /// The notice line goes (its Dismiss).

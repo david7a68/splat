@@ -3883,19 +3883,32 @@ Timeline work.
   Each made note has its own line until its Undo; a line whose Undo ended goes with its Dismiss or at the
   next make.
 - An image pasted (Ctrl+V of a clipboard that holds an image and no words) or files dropped on the note
-  go in as embeds, `![[name.png]]`, over the selected words, else at the caret (`NoteState::attach`).
-  Each image is saved first through the campaign's one create path (`world::attach::save`: a free name,
-  a temporary file, then a rename that never replaces a file) where Obsidian puts the vault's
-  attachments (`attachmentFolderPath` in `.obsidian/app.json`), while Splat can show an image there;
-  else beside the note. A pasted image is named as Obsidian names one, `Pasted image 20261206153000.png`;
-  a dropped file keeps its name. The image's line under the editor is a made file's, `Saved “X” in Art
-  and embedded it.`, with `Undo add “X”`, which takes back the embed and removes the file only while it
-  holds the bytes Splat wrote. A dropped file already in the campaign is embedded as it is, with no copy
-  and no line (Ctrl+Z takes it back). Splat shows PNG, JPEG and WebP: another kind, a write that
-  fails, or a place with no embed (code, a comment, the front matter) puts nothing in, and a warning
-  line under the editor says why until its Dismiss or the next image. Ctrl+Shift+V pastes words only.
-  Files held over the note show its ring; the note keeps them while they are held over it, and takes
-  them at the release, so a drop right after typing lands too (`moves::drop_files`).
+  go in as embeds over the selected words, else at the caret, else at the end of what the editor shows (a
+  section tile's own section, never another part of the note; `NoteModel::insert_place`, the one place for
+  the link insertion, the paste and the drop). All the images of one paste or drop are one edit of the
+  note: one step of Ctrl+Z. Two embeds are parted by the block's joiner (`NoteModel::joiner`): a space in
+  a table or a list item, else a line break that repeats the line's quote marks, so a quote or a callout
+  keeps them. An image's kind is read from its first bytes, never its name (`world::attach::Format`):
+  Splat shows PNG, JPEG and WebP, and refuses another kind, or a file whose name says another kind, with
+  the true reason. Each image is saved first through the campaign's one create path
+  (`world::attach::save`: a free name, a temporary file, then a rename that never replaces a file) where
+  Obsidian puts the vault's attachments (`attachmentFolderPath` in `.obsidian/app.json`), while the scan
+  reads images there (`world::scan_reaches`: in the campaign, not hidden, no folder link on the way); else
+  beside the note. A pasted image is named as Obsidian names one, `Pasted image 20261206153000.png`; a
+  dropped file keeps its name, with `-` for a mark that cuts a link (`|`, `#`, `^`, `[`, `]`). The embed
+  names the file by its path from the campaign folder (`![[Art/map.png]]`; `world::attach::embed_for`, the
+  one maker, which the reader's own parse must read back as that file), so another image of the name never
+  shows in its place. The index takes the one image in (`ContentIndex::follow_image`), so the embed shows
+  at once. The image's line under the editor is a made file's, `Saved “X” in Art and embedded it.`, with
+  `Undo add “X”`, which takes back the embed and removes the file only while it holds exactly the bytes
+  Splat wrote (`file_batch::BytesPrint`: a byte-order mark or a line ending added is a change). A dropped
+  file the scan already reads is embedded as it is, with no copy and no line (Ctrl+Z takes it back); one
+  whose path holds a mark that cuts a link is refused with the reason. A write that fails, or a place
+  with no embed (code, a comment, the front matter), puts nothing in, and a warning line under the editor
+  says why until its Dismiss or the next image. Ctrl+Shift+V pastes words only. Files held over the note
+  show its ring. Each note keeps the held files and its bounds at each move of the drag, and the note the
+  release is inside takes them, wherever the last move was, so a drop right after typing lands too
+  (`moves::drop_files`).
 - `/` where a line or a word starts lists the commands: `Link a note` (the `/` becomes `[[`) and
   `Generate NPC` (a card with `Save to World`, `Roll again` and `Discard`; Enter saves it and links it).
   The letters typed after the `/` narrow the list (`/generate n` too); with only the `/`, Enter ends the
@@ -3913,8 +3926,8 @@ Timeline work.
 - The written link is one step of its own: one Ctrl+Z takes it back, and leaves the marks and the
   words as typed.
 - `NoteHandle::insert_link(key)` is the one way to put a note's link in a note from elsewhere: at the
-  caret, over the words selected on one line (they are the words shown), or at the end of a note at
-  rest, by the same write as a pick.
+  caret, over the words selected on one line (they are the words shown), or, at rest, at the end of what
+  the editor shows (`NoteModel::insert_place`: a section tile's own section), by the same write as a pick.
 
 ### The session's plan
 
