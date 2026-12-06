@@ -1106,7 +1106,7 @@ impl Run {
     pub fn toggle_party_sync(&mut self) {
         let plan = self.party_sync_plan();
         self.keep_party_synced = matches!(plan, PartySync::Start(_));
-        self.dirty = true;
+        self.changed();
         match plan {
             PartySync::Stop(indexes) => {
                 for index in indexes {

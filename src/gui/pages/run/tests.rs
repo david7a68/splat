@@ -1750,6 +1750,25 @@ fn run_arrivals_add_tie_and_drag() {
         let run = root.app.encounters.run().unwrap();
         run.state.participants[run.state.order[0]].name.clone()
     });
+    // Escape during the drag ends it: the release adds nothing.
+    let grip = shell
+        .bounds(&format!("Drag {second} to the initiative list"))
+        .expect("the group's grip")
+        .center();
+    let list = shell.bounds(&row).expect("the initiative row").center();
+    shell.hold_and_move(grip, list);
+    assert!(shell.update(|_, _, cx| cx.has_active_drag()), "a drag held");
+    shell.press("escape");
+    assert!(
+        !shell.update(|_, _, cx| cx.has_active_drag()),
+        "Escape ends a held group drag"
+    );
+    shell.release(list);
+    assert_eq!(
+        shell.read(|root| root.app.encounters.run().unwrap().state.participants.len()),
+        before,
+        "a drag ended by Escape adds nothing"
+    );
     shell.drag_target(&format!("Drag {second} to the initiative list"), &row);
     assert_eq!(
         shell.read(|root| root.app.encounters.run().unwrap().state.participants.len()),
