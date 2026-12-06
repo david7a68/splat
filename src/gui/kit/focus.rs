@@ -81,17 +81,6 @@ pub fn note_focus(window: &Window, cx: &mut App) {
     seen.page_ask = None;
 }
 
-/// The control with the keyboard now got it from a layer that opened (its first Tab stop,
-/// `menu::begin_frame`), not from a key that moved it: it is not due to come into view, so the
-/// layer opens at its top and not scrolled to that stop (the Keys panel's one stop is its last
-/// part). Call it before `note_focus` in the frame.
-pub(super) fn opened_on(window: &Window, cx: &mut App) {
-    let now = window.focused(cx);
-    let id = window.window_handle().window_id();
-    let seen = cx.default_global::<Focus>().0.entry(id).or_default();
-    seen.last = now.as_ref().map(FocusHandle::downgrade);
-}
-
 /// Keep `ask` as the page's ask in this frame (`reveal::ask`).
 pub(super) fn note_page_ask(ask: (Bounds<Pixels>, Align), window: &Window, cx: &mut App) {
     let id = window.window_handle().window_id();
