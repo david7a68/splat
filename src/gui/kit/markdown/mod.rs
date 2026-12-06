@@ -2408,8 +2408,10 @@ impl Draw {
                 let handlers = (on_link.as_ref(), on_target.as_ref(), ctx.as_ref());
                 follow(&target, opens.as_ref(), from, handlers, window, cx);
             });
+        // Its links resolve, and a roll in it is named, from the embedded note, not from this one.
         let mut words = Markdown::new(self.part(Part::Embed(control)), words.clone())
             .document(id)
+            .entry(label.clone())
             .full_width();
         words.embedded_in = self.embeds.clone().unwrap_or_else(|| Rc::from([]));
         words.on_link = self.on_link.clone();
