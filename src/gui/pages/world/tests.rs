@@ -178,6 +178,60 @@ fn small_size() -> gpui::Size<gpui::Pixels> {
     size(px(960.0), px(640.0))
 }
 
+/// A save of one note is followed in the index (#1168), and the page follows it too: the work
+/// on the page's own thread, from the save through the frames drawn after it lands, is the
+/// same at 20 notes and at 200. The World checks are made with the index on its own thread.
+#[test]
+fn a_saved_note_costs_the_page_the_same_at_any_size() {
+    let mut work = Vec::new();
+    for count in [20, 200] {
+        let mut shell = world(&format!("world-save-cost-{count}"), default_size());
+        let crates: Vec<Uuid> = (0..count)
+            .map(|at| {
+                flat_entry(
+                    &mut shell,
+                    &format!("Crates/Crate {at}.md"),
+                    &format!("Crate {at}"),
+                    "splat_type: cargo",
+                    "Salt, stacked high.\n",
+                )
+            })
+            .collect();
+        let first = crates[0];
+        reload(&mut shell, Some(first));
+        shell.update(move |root, _, _| root.app.world_page.press_note(first));
+        shell.settle();
+        let counts = || {
+            (
+                super::list::ROWS_MADE.with(std::cell::Cell::get),
+                crate::lookup::RANKED.with(std::cell::Cell::get),
+                crate::world::checks::PAGES_CHECKED.with(std::cell::Cell::get),
+            )
+        };
+        let before = counts();
+        shell.click("Edit Crate 0");
+        shell.click("Status");
+        shell.type_text("full");
+        shell.press("ctrl-s");
+        until(&mut shell, "the save lands in the index", move |root| {
+            root.app.lookup.index().is_some_and(|index| {
+                index.position(first).is_some_and(|at| {
+                    format!("{:?}", index.items[at].entry.fields).contains("full")
+                })
+            })
+        });
+        shell.update(|_, window, _| window.refresh());
+        shell.settle();
+        let after = counts();
+        work.push((after.0 - before.0, after.1 - before.1, after.2 - before.2));
+    }
+    assert_eq!(
+        work[0], work[1],
+        "the page's work after a save is the same at 20 notes and at 200: (rows made, notes \
+         ranked for the groups, pages checked) {work:?}"
+    );
+}
+
 /// The list, New's menu, an NPC's form and the note it makes (scenario `world`).
 #[test]
 fn world_list_and_new_npc() {
@@ -401,6 +455,58 @@ fn list_tools(mut shell: Shell, size: &str) {
         row_shown(&mut shell, "Old Mill"),
         "the chip's press ends it"
     );
+    // The same with keys only (#1167): Tab from the search reaches the filter button and Enter
+    // opens its menu, whose first fact takes the keyboard. Enter opens Type, Down reaches its first
+    // value and Space chooses it; Escape closes the fact, then the menu, and the keyboard is back on
+    // the button: Enter opens the menu again.
+    let menu = crate::gui::kit::FilterBar::menu_id(&"world-filter".into());
+    let menu_open = |shell: &mut Shell| {
+        shell.update(|_, window, cx| crate::gui::kit::menu::is_open(&menu, window, cx))
+    };
+    let types = |shell: &mut Shell| {
+        shell.read(|root| {
+            root.app
+                .world_page
+                .filter()
+                .chosen
+                .get(&splat::content::creature_filter::Facet::WorldType)
+                .map_or(0, std::collections::BTreeSet::len)
+        })
+    };
+    shell.click("Search the world");
+    shell.press("tab");
+    shell.press("enter");
+    assert!(menu_open(&mut shell), "Tab and Enter open the filter menu");
+    shell.press("enter");
+    shell.press("down");
+    shell.press("space");
+    assert_eq!(types(&mut shell), 1, "Enter, Down and Space choose a type");
+    shell.press("escape");
+    assert!(menu_open(&mut shell), "Escape closes the open fact first");
+    // The value with the keyboard went with its fact: the keyboard is on the fact's heading, so
+    // Enter opens Type again, and Down and Space take the type back.
+    shell.press("enter");
+    shell.press("down");
+    shell.press("space");
+    assert_eq!(
+        types(&mut shell),
+        0,
+        "after Escape the keyboard is on Type: Enter opens it again"
+    );
+    shell.press("escape");
+    assert!(menu_open(&mut shell), "Escape closes the open fact first");
+    shell.press("escape");
+    assert!(!menu_open(&mut shell), "then the menu");
+    shell.press("enter");
+    assert!(
+        menu_open(&mut shell),
+        "the keyboard went back to the filter button: Enter opens the menu again"
+    );
+    shell.press("escape");
+    shell.update(|root, _, cx| {
+        root.app.world_page.set_filter(Default::default());
+        cx.notify();
+    });
     // A search: each row's second line holds the words around the match in its text, read for
     // the rows drawn only, and once.
     let read = || crate::lookup::MATCH_LINES.with(std::cell::Cell::get);
@@ -542,6 +648,13 @@ fn world_places_change_and_undo() {
         "# Visitors\n\nRook Ambry guards [[Ashfall Keep]].\n",
     )
     .unwrap();
+    let vell = entry(
+        &mut shell,
+        "NPCs/Vell Orrin.md",
+        "Vell Orrin",
+        "npc",
+        "  in: '[[The Keep]]'\n",
+    );
     reload(&mut shell, Some(rook));
     shell.update(|root, _, _| root.app.world_page.press_note(rook));
     shell.capture("world-places__01-npc-place__1200x800");
@@ -572,11 +685,52 @@ fn world_places_change_and_undo() {
     );
     reload(&mut shell, None);
     shell.capture("world-places__02-npc-stat-block-changed__1200x800");
+    // An unrelated change of another note leaves Rook's Undo (#1160): each note keeps the
+    // result of its own last action, also when another note opens.
+    shell.update(|root, _, _| root.app.world_page.press_note(vell));
+    shell.settle();
+    assert!(
+        shell.bounds("Undo change to Stat block").is_none(),
+        "Rook's Undo shows on Rook only"
+    );
+    let vell_path = root(&mut shell).join("NPCs/Vell Orrin.md");
+    shell.click("Change Stat block");
+    shell.type_text("Guard");
+    shell.click("Guard");
+    reload(&mut shell, None);
+    let vell_changed = std::fs::read(&vell_path).unwrap();
+    assert!(String::from_utf8_lossy(&vell_changed).contains("splat_stat_block:"));
+    shell.update(|root, _, _| root.app.world_page.press_note(rook));
+    shell.settle();
+    assert!(
+        shell.bounds("Guard").is_some(),
+        "Rook's stat block shows before the Undo"
+    );
+    // The app's own path brings the note back after the Undo: no reload by the test.
+    let before = shell.read(|root| root.app.lookup.index().map(|index| index.generation()));
     shell.click("Undo change to Stat block");
+    until(&mut shell, "the Undo's note loads again", |root| {
+        root.app.lookup.index().map(|index| index.generation()) != before
+    });
     assert_eq!(
         std::fs::read(&path).unwrap(),
         original,
         "Undo restores the bytes"
+    );
+    assert!(
+        shell.bounds("Guard").is_none(),
+        "Rook's stat block goes from the screen with its Undo"
+    );
+    assert_eq!(
+        std::fs::read(&vell_path).unwrap(),
+        vell_changed,
+        "the other note's change stays"
+    );
+    shell.update(|root, _, _| root.app.world_page.press_note(vell));
+    shell.settle();
+    assert!(
+        shell.bounds("Undo change to Stat block").is_some(),
+        "the other note keeps its own Undo"
     );
 }
 
@@ -2766,7 +2920,8 @@ fn headings_the_reader_draws_anywhere() {
             "## The **old** mill\n\nThe wheel.",
             "The old mill",
         ),
-        // A block id is a landing too (`[[Block Note#^ford-1]]`).
+        // A block id is a landing too (`[[Block Note#^ford-1]]`), and never a heading: the note
+        // also opens with a heading `Ford-1`, which the link does not take.
         ("Block Note", "The ford is deep. ^ford-1", "^ford-1"),
         // A relative Markdown link to a note and its heading opens it there: the path is read
         // from the linking note's folder (`NPCs`), and of two notes with one file name the one
@@ -2796,9 +2951,13 @@ fn headings_the_reader_draws_anywhere() {
     .unwrap();
     let mut links = String::from("\n# Linker\n\n");
     for (name, heading, words) in cases {
+        let top = match name {
+            "Block Note" => "## Ford-1\n\nThe bank.\n\n",
+            _ => "",
+        };
         std::fs::write(
             root(&mut shell).join(file_of(name)),
-            format!("# {name}\n\n{filler}{heading}\n\n{filler}"),
+            format!("# {name}\n\n{top}{filler}{heading}\n\n{filler}"),
         )
         .unwrap();
         match name {

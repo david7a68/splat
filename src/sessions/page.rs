@@ -861,10 +861,9 @@ pub struct Sessions {
     job_warned: bool,
     alerts: Vec<Alert>,
     /// The footer line of the book's newest Add result in the open session
-    /// (`Book::results.added`, owned by its event), kept as data across frames (ruling L9):
+    /// (`Book::results.acts`, owned by its event), kept as data across frames (ruling L9):
     /// made again only when the store, the book or the saved-run facts changed.
-    added_view:
-        design::results::Retained<crate::timeline::AddedEvent, SessionAct, plan::AddedInputs>,
+    added_view: design::results::Retained<crate::timeline::OfEvent, SessionAct, plan::AddedInputs>,
     /// A marker's `Add` result, by the session whose recording holds the marker.
     markers: design::Results<kept::OfSession, kept::MarkerAdd>,
     /// `Recording saved: …`, by the session whose recording it names.
@@ -1202,7 +1201,9 @@ fn updated_event_links(body: &str, book: &Book) -> (String, usize) {
                 .is_some_and(|old| old.iter().any(|old| old == label))
             && label != timeline::reference_label(event, days[at])
         {
-            out.push_str(&timeline::reference(event, days[at]));
+            // A link in a table keeps its `\|` (`links::Inside`).
+            let bar = splat::content::links::Inside::of(&body[start + 2..end - 2]).bar();
+            out.push_str(&timeline::reference(event, days[at]).replacen('|', bar, 1));
             count += 1;
         } else {
             out.push_str(&body[start..end]);
@@ -6023,6 +6024,11 @@ mod tests {
             .collect();
         book.events_mut()[0].title = "Rest at the mill".into();
         book.touch();
+        assert_eq!(
+            updated_event_links(&format!("| [[Timeline#^{id}\\|Long rest]] |\n"), &book).0,
+            format!("| [[Timeline#^{id}\\|Rest at the mill]] |\n"),
+            "a link in a table keeps its escaped bar"
+        );
         // Merely renaming never writes a note.
         for (note, before) in notes.iter().zip(&original) {
             assert_eq!(fs::read(&note.path).unwrap(), *before);

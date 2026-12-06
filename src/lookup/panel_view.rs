@@ -498,10 +498,24 @@ impl Lookup {
         self.made(made);
     }
 
-    /// `Discard` on the card.
+    /// `Discard` on the card. Its Undo brings the NPC back (`undo_discard_generated`).
     pub fn discard_generated(&mut self) {
-        self.held.end(super::HeldEnd::Discarded);
+        self.held
+            .discard(self.campaign.as_ref().map(|campaign| campaign.id));
         self.create_error = None;
+    }
+
+    /// The name of the NPC that Discard let go, while its `Undo discard` stands.
+    pub fn discarded_name(&self) -> Option<&str> {
+        self.held.discarded().map(|npc| npc.name.as_str())
+    }
+
+    /// `Undo discard of <name>`: the NPC is held again, whole, and its card is the view.
+    pub fn undo_discard_generated(&mut self) {
+        if self.held.undo_discard() {
+            self.show_now(Landing::Card);
+            self.create_error = None;
+        }
     }
 
     /// `Use your own names`: the NPC moves to the World page.

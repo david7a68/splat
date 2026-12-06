@@ -10,6 +10,8 @@ pub mod edit;
 mod fields;
 #[path = "world/file_fault.rs"]
 pub mod file_fault;
+#[path = "world/kept.rs"]
+mod kept;
 #[path = "world/lines.rs"]
 pub mod lines;
 #[path = "world/model.rs"]
@@ -54,7 +56,7 @@ use splat_campaign::timeline;
 use std::{
     collections::HashMap,
     fs,
-    hash::{Hash, Hasher},
+    hash::Hash,
     path::{Component, Path, PathBuf},
     sync::Arc,
 };
@@ -242,6 +244,76 @@ fn transcript_name(path: &Path) -> Option<String> {
         .then(|| format!("{stem}, transcript"))
 }
 
+/// The plain note at `path` as a scan reads it: None for a file that is not one (an image, a
+/// Splat file, a recording's other files). The one reading of a plain note, for the scan of the
+/// campaign and for one changed file (`ContentIndex::followed`).
+pub fn plain_note(root: &Path, sessions_folder: &Path, path: &Path) -> Option<PlainNote> {
+    let extension = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let file_name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let recordings = sessions_folder.join(sessions::RECORDINGS);
+    if extension != "md"
+        || (file_name.eq_ignore_ascii_case(timeline::FILE)
+            && path.parent() == Some(sessions_folder))
+    {
+        return None;
+    }
+    // A recording leaves several files. Only one is worth reading.
+    let transcript = if path.starts_with(&recordings) {
+        match transcript_name(path) {
+            Some(name) => Some(name),
+            None => return None,
+        }
+    } else {
+        None
+    };
+    let Ok(text) = fs::read_to_string(path) else {
+        return None;
+    };
+    let text = text.trim_start_matches('\u{feff}').replace("\r\n", "\n");
+    let (front, body) =
+        sessions::split_note(&text).map_or((None, text.as_str()), |(f, b)| (Some(f), b));
+    // The tracker ledger is Splat's own file, not a world note. A note of the DM's that has
+    // that name and is no ledger stays a world note.
+    if path.parent() == Some(root) && splat_campaign::trackers::ledger::is_ledger(&file_name, front)
+    {
+        return None;
+    }
+    let (name, role) = match transcript {
+        Some(name) => (name, Role::Transcript),
+        None => {
+            let role = role_of(front, path.strip_prefix(sessions_folder).ok())?;
+            let stem = path
+                .file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            (stem, role)
+        }
+    };
+    let properties = if role == Role::World {
+        properties::Properties::read(front)
+    } else {
+        properties::Properties::None
+    };
+    Some(PlainNote {
+        path: path
+            .strip_prefix(root)
+            .unwrap_or(path)
+            .to_string_lossy()
+            .replace('\\', "/"),
+        name,
+        role,
+        body: body.to_owned(),
+        properties,
+    })
+}
+
 pub fn scan(root: &Path, sessions_folder: &Path) -> Scan {
     let mut scan = Scan::default();
     let mut files = Vec::new();
@@ -250,15 +322,10 @@ pub fn scan(root: &Path, sessions_folder: &Path) -> Scan {
     if !sessions_folder.starts_with(root) {
         walk(sessions_folder, &mut files);
     }
-    let recordings = sessions_folder.join(sessions::RECORDINGS);
     for path in files {
         let extension = path
             .extension()
             .map(|e| e.to_string_lossy().to_lowercase())
-            .unwrap_or_default();
-        let file_name = path
-            .file_name()
-            .map(|n| n.to_string_lossy().to_lowercase())
             .unwrap_or_default();
         if FORMATS.contains(&extension.as_str()) {
             let place = path
@@ -270,73 +337,37 @@ pub fn scan(root: &Path, sessions_folder: &Path) -> Scan {
             scan.images.add(&place, path.clone());
             continue;
         }
-        if extension != "md"
-            || (file_name.eq_ignore_ascii_case(timeline::FILE)
-                && path.parent() == Some(sessions_folder))
-        {
-            continue;
-        }
-        // A recording leaves several files. Only one is worth reading.
-        let transcript = if path.starts_with(&recordings) {
-            match transcript_name(&path) {
-                Some(name) => Some(name),
-                None => continue,
-            }
-        } else {
-            None
-        };
-        let Ok(text) = fs::read_to_string(&path) else {
-            continue;
-        };
-        let text = text.trim_start_matches('\u{feff}').replace("\r\n", "\n");
-        let (front, body) =
-            sessions::split_note(&text).map_or((None, text.as_str()), |(f, b)| (Some(f), b));
-        // The tracker ledger is Splat's own file, not a world note. A note of the DM's that has
-        // that name and is no ledger stays a world note.
-        if path.parent() == Some(root)
-            && splat_campaign::trackers::ledger::is_ledger(&file_name, front)
-        {
-            continue;
-        }
-        let (name, role) = match transcript {
-            Some(name) => (name, Role::Transcript),
-            None => {
-                let Some(role) = role_of(front, path.strip_prefix(sessions_folder).ok()) else {
-                    continue;
-                };
-                let stem = path
-                    .file_stem()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned();
-                (stem, role)
-            }
-        };
-        let properties = if role == Role::World {
-            properties::Properties::read(front)
-        } else {
-            properties::Properties::None
-        };
-        scan.notes.push(PlainNote {
-            path: path
-                .strip_prefix(root)
-                .unwrap_or(&path)
-                .to_string_lossy()
-                .replace('\\', "/"),
-            name,
-            role,
-            body: body.to_owned(),
-            properties,
-        });
+        scan.notes.extend(plain_note(root, sessions_folder, &path));
     }
     scan
 }
 
 /// Changes when a note is edited, so returning from Obsidian can refresh what Splat shows.
-pub fn fingerprint(root: &Path) -> u64 {
+/// What one file looked like: its length and its last change. The content index keeps one for
+/// each file it read, taken with the read (`lookup::FilesSeen`), and reads a file again when its
+/// stamp moves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stamp {
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+}
+
+impl Stamp {
+    /// The file's stamp now; `None` when it cannot be read.
+    pub fn of(path: &Path) -> Option<Self> {
+        let meta = fs::metadata(path).ok()?;
+        Some(Self {
+            len: meta.len(),
+            modified: meta.modified().ok(),
+        })
+    }
+}
+
+/// Each file under `root` whose change the content index must see, with its stamp: notes, run
+/// files (`.json`) and images.
+pub fn stamps(root: &Path, into: &mut HashMap<PathBuf, Stamp>) {
     let mut files = Vec::new();
     walk(root, &mut files);
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
     for path in files {
         // Images count too: an image that sync adds, moves or removes changes what a short
         // embed finds (`Images`).
@@ -345,15 +376,10 @@ pub fn fingerprint(root: &Path) -> u64 {
                 || e == "json"
                 || FORMATS.contains(&e.to_string_lossy().to_lowercase().as_str())
         });
-        if counted && let Ok(meta) = fs::metadata(&path) {
-            path.hash(&mut hasher);
-            meta.len().hash(&mut hasher);
-            if let Ok(modified) = meta.modified() {
-                modified.hash(&mut hasher);
-            }
+        if counted && let Some(stamp) = Stamp::of(&path) {
+            into.insert(path, stamp);
         }
     }
-    hasher.finish()
 }
 
 /// A note has no UUID. This one is stable for its path, and it never reaches a file.
@@ -426,9 +452,9 @@ pub fn each_link(text: &str) -> Vec<(std::ops::Range<usize>, bool, String, Optio
             break;
         };
         let embed = text[..start].ends_with('!');
-        let mut parts = text[inner..end].splitn(2, '|');
-        let target = parts.next().unwrap_or("").trim_end_matches('\\').trim();
-        let words = parts.next().map(|words| words.trim().to_owned());
+        let inside = splat::content::links::Inside::of(&text[inner..end]);
+        let target = inside.target.trim();
+        let words = inside.label.map(|words| words.trim().to_owned());
         if !target.is_empty() && !target.contains('\n') {
             let at = if embed { start - 1 } else { start };
             found.push((at..end + 2, embed, target.to_owned(), words));
@@ -438,11 +464,52 @@ pub fn each_link(text: &str) -> Vec<(std::ops::Range<usize>, bool, String, Optio
     found
 }
 
+/// The first image the note `body` shows, as the reader parses it (`note_editor::parse`): an
+/// embed (`![[ana.png]]`) or a Markdown image (`![Ana](ana.png)`), never one in code or in a
+/// comment (`%% … %%`), and only a local file (no address with a scheme). The target is the
+/// image's name as written: only the campaign's image index resolves it (`world::Images`), so
+/// no path outside the campaign is read. A party member's portrait (`ContentIndex::portrait`).
+pub fn first_image(body: &str) -> Option<String> {
+    let comments = crate::note_editor::comments::comments(body);
+    crate::note_editor::parse(body)
+        .into_iter()
+        .find_map(|(event, range)| {
+            let Event::Start(Tag::Image {
+                link_type,
+                dest_url,
+                ..
+            }) = event
+            else {
+                return None;
+            };
+            if comments
+                .iter()
+                .any(|comment| comment.start <= range.start && range.start < comment.end)
+            {
+                return None;
+            }
+            let target = match link_type {
+                LinkType::WikiLink { .. } => dest_url.to_string(),
+                _ if dest_url.contains(':') => return None,
+                _ => splat::content::links::percent_decoded(&dest_url)
+                    .unwrap_or_else(|| dest_url.to_string()),
+            };
+            is_image(&target).then_some(target)
+        })
+}
+
 /// The file or note each link in a body names, in lower case, without its heading.
 pub fn links_in(body: &str) -> Vec<String> {
     let mut links = Vec::new();
     outside_code(body, |part, _| {
         for (_, _, target, _) in each_link(part) {
+            // A Timeline event's link names no note (`LinkText::event`).
+            if splat::content::links::LinkText::of(&target)
+                .event()
+                .is_some()
+            {
+                continue;
+            }
             let name = target.split('#').next().unwrap_or("").trim().to_lowercase();
             if !name.is_empty() {
                 links.push(name);
@@ -513,13 +580,20 @@ pub fn rename_links_with(
                 .map_or((target.as_str(), String::new()), |(name, heading)| {
                     (name, format!("#{heading}"))
                 });
-            match new_name(name) {
-                // An embed stays one: its `!` is in the link's range.
+            // A Timeline event's link names no note (`LinkText::event`): it keeps its name.
+            let event = splat::content::links::LinkText::of(&target)
+                .event()
+                .is_some();
+            match (!event).then(|| new_name(name)).flatten() {
+                // An embed stays one: its `!` is in the link's range. A table's `\|` stays.
                 Some(new) => {
+                    let written = part[range.clone()].trim_start_matches('!');
+                    let bar =
+                        splat::content::links::Inside::of(&written[2..written.len() - 2]).bar();
                     output.push_str(&format!(
                         "{}[[{new}{heading}{}]]",
                         if embed { "!" } else { "" },
-                        words.map_or(String::new(), |words| format!("|{words}"))
+                        words.map_or(String::new(), |words| format!("{bar}{words}"))
                     ));
                     count += 1;
                 }
@@ -1317,26 +1391,54 @@ impl NoteFault {
 /// The faults of one index's World notes, worked out once per index
 /// (`ContentIndex::note_faults`): the list rows, the header's count and the count's menu read
 /// these records, so they never disagree and nothing that grows with the notes runs each frame.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct NoteFaults {
     by_position: HashMap<usize, NoteFault>,
     /// The notes with a fault, in the World list's order: the count's menu.
     listed: Vec<usize>,
     /// Every World note in the list, for the header's note count.
     notes: usize,
+    /// Each listed note's row in the World list, so one note's changed fault goes to its place
+    /// in `listed` (`changed`). Shared by the faults of later indexes: a change that moves a row
+    /// makes a new load.
+    rows: std::sync::Arc<HashMap<usize, usize>>,
 }
 
 impl NoteFaults {
     pub fn of(index: &ContentIndex) -> Self {
         let mut faults = Self::default();
+        let mut rows = HashMap::new();
         for &(at, _) in index.world_groups("").values().flatten() {
+            rows.insert(at, faults.notes);
             faults.notes += 1;
             if let Some(fault) = NoteFault::of(at, index) {
                 faults.by_position.insert(at, fault);
                 faults.listed.push(at);
             }
         }
+        faults.rows = std::sync::Arc::new(rows);
         faults
+    }
+
+    /// The note at `at` changed, and its row did not move: its fault is read again from
+    /// `index`, which holds the changed note.
+    pub(crate) fn changed(&mut self, at: usize, index: &ContentIndex) {
+        let Some(&row) = self.rows.get(&at) else {
+            return;
+        };
+        self.listed.retain(|&listed| listed != at);
+        match NoteFault::of(at, index) {
+            Some(fault) => {
+                self.by_position.insert(at, fault);
+                let place = self
+                    .listed
+                    .partition_point(|listed| self.rows[listed] < row);
+                self.listed.insert(place, at);
+            }
+            None => {
+                self.by_position.remove(&at);
+            }
+        }
     }
 
     /// The fault of the note at `at` in the index.
@@ -1510,7 +1612,61 @@ fn create_with_details(
     kind: &WorldType,
     details: &str,
 ) -> Result<Uuid, String> {
-    create_at(campaign, name, kind, details).map(|(id, _, _)| id)
+    create_at(campaign, name, kind, details).map(|made| made.id)
+}
+
+/// A new note's file as Splat made it (`create_made`): what its Undo checks before it removes
+/// the file (`unmake`). Only the create makes one, from the bytes it wrote.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MadeNote {
+    pub id: Uuid,
+    pub name: String,
+    /// Its path from the campaign's root.
+    pub relative: String,
+    /// The words it wrote.
+    pub text: String,
+    print: batch::Print,
+}
+
+/// `create_entry` (or `create_generated`, with the NPC's `details`), giving back what it made,
+/// for an Undo.
+pub fn create_made(
+    campaign: &Campaign,
+    name: &str,
+    kind: &WorldType,
+    details: &str,
+) -> Result<MadeNote, String> {
+    create_at(campaign, name, kind, details)
+}
+
+/// Why a made note's file is not as Splat made it, in the DM's words.
+fn made_changed(made: &MadeNote) -> String {
+    format!(
+        "“{}” changed or moved since Splat made it, so it stays.",
+        made.name
+    )
+}
+
+/// Whether the made note's file still holds the bytes Splat wrote: the check before its Undo
+/// acts. It reads and changes nothing else.
+pub fn made_unchanged(campaign_root: &Path, made: &MadeNote) -> Result<(), String> {
+    match file_fault::read_note(campaign_root, &made.relative) {
+        Ok(text) if batch::Print::of(text.as_bytes()) == made.print => Ok(()),
+        _ => Err(made_changed(made)),
+    }
+}
+
+/// Undo of a made note: the file goes only while it holds the bytes Splat wrote; else it stays,
+/// and the reason says why.
+pub fn unmake(campaign_root: &Path, made: &MadeNote) -> Result<(), String> {
+    let path = note_path(campaign_root, &made.relative)?;
+    match batch::remove_seen(&path, &made.print) {
+        batch::Written::Done(_) | batch::Written::Unsynced(..) => Ok(()),
+        batch::Written::Refused(batch::Refusal::Changed) => Err(made_changed(made)),
+        other => Err(other
+            .words(&path)
+            .unwrap_or_else(|| format!("“{}” could not be removed.", made.name))),
+    }
 }
 
 /// Where a new entry named `name` of `kind` would go, from the campaign's root: the path
@@ -1535,7 +1691,7 @@ fn create_at(
     name: &str,
     kind: &WorldType,
     details: &str,
-) -> Result<(Uuid, String, String), String> {
+) -> Result<MadeNote, String> {
     let relative = planned_entry(campaign, name, kind)?;
     let name = name.trim();
     let folder = folder_for(campaign, kind);
@@ -1567,7 +1723,13 @@ fn create_at(
     } else {
         id
     };
-    Ok((id, relative, text))
+    Ok(MadeNote {
+        id,
+        name: name.to_owned(),
+        relative,
+        print: batch::Print::of(text.as_bytes()),
+        text,
+    })
 }
 
 /// What giving a note a type gives the DM, in the DM's words. It does not repeat the section
@@ -1660,7 +1822,8 @@ impl NewNote {
     ) -> Result<(Value, Created), String> {
         let relative = planned_entry(campaign, &self.name, &self.kind)?;
         let link = new_note_link(index, &self.name, &relative)?;
-        let (_, path, text) = create_at(campaign, &self.name, &self.kind, "")?;
+        let made = create_at(campaign, &self.name, &self.kind, "")?;
+        let (path, text) = (made.relative, made.text);
         if path != relative {
             return Err(format!(
                 "{path} was made in place of {relative}, so the value was not set."
@@ -1921,7 +2084,8 @@ pub fn make_npc_note(
     campaign: &Campaign,
     entry: &Entry,
 ) -> Result<Uuid, String> {
-    let (id, path, _) = create_at(campaign, &entry.name, &WorldType::NPC, "")?;
+    let made = create_at(campaign, &entry.name, &WorldType::NPC, "")?;
+    let (id, path) = (made.id, made.relative);
     let text = file_fault::read_note(&campaign.path, &path)?;
     let npc = Entry::parse(&path, &text)?;
     set_world_field(
@@ -2014,11 +2178,6 @@ impl Change {
 
     pub fn message(&self) -> &str {
         &self.word
-    }
-
-    /// Whether this change's result belongs on this campaign's note at `path`.
-    pub(crate) fn shows_on(&self, campaign: &Campaign, path: &str) -> bool {
-        self.campaign == campaign.id && self.path == path
     }
 
     /// Put back exactly the bytes the change replaced, through the one World Undo
@@ -2269,9 +2428,9 @@ impl FileRename {
         })
     }
 
-    /// Whether this rename's result belongs on this campaign's note at `path`.
-    fn shows_on(&self, campaign: &Campaign, path: &str) -> bool {
-        self.campaign == campaign.id && self.to == path
+    /// Whether `text`, read at the new path, is still what the rename left there.
+    pub(crate) fn holds(&self, text: &str) -> bool {
+        self.links.wrote(&self.to).unwrap_or(&self.text) == text
     }
 
     /// The files were read again: each linking file that holds other bytes leaves its Undo.
@@ -2847,7 +3006,7 @@ pub struct Held {
     dismissed: design::Results<GoneOwner, DismissedLog>,
     /// The kept results with an Undo, one of each kind (`Slot`), each with its order. A
     /// discarded draft's Undo holds the only copy of its words.
-    results: design::Results<Slot, ReaderResult>,
+    results: kept::Kept,
     /// The world entries' text drafts, the same store in both readers (`Reader::use_texts_of`):
     /// the DM's typed words, and the one path of every World write (`texts::Texts::write`).
     texts: texts::Texts,
@@ -2859,7 +3018,7 @@ impl Default for Held {
             log_fields: LogFields::default(),
             gone_log_lines: Vec::new(),
             dismissed: design::Results::default(),
-            results: design::Results::default(),
+            results: kept::Kept::default(),
             texts: texts::Texts::new(),
         }
     }
@@ -2964,6 +3123,9 @@ pub struct Reader {
     /// Whether the entry on show has prose, for the entry and the index's load: its body is
     /// parsed for it once, not in every frame (layout PR 9b-R1a).
     prose: Option<(Uuid, u64, bool)>,
+    /// The place loop's warning of the entry on show, for the entry and the index's load: made
+    /// once, not in every frame (#1100).
+    loop_words: Option<(Uuid, u64, Option<String>)>,
 }
 
 /// A reader's `Add to fight`: what joins the open run, by the run's own add
@@ -3119,28 +3281,80 @@ pub trait TrackerUi {
     fn undo_remove(&mut self, ticket: Option<design::results::Ticket>);
 }
 
-/// The reader's kinds of kept result, one each: a later one of a kind replaces the earlier
-/// (`Results::record`). A reader is one pane (World's or Lookup's), so its results are its own.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Whose a World note's kept result is: the campaign whose folder holds the note, and the
+/// note's identity and path there. Only `of` makes one, from the item on screen, so no code
+/// keys a result by a bare relative path: a package's entry, or another note at the same path,
+/// is another owner.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct NoteOwner {
+    campaign: Uuid,
+    id: Uuid,
+    path: String,
+}
+
+impl NoteOwner {
+    /// The owner of `item`, a note of `campaign`'s own folder. None for what World never
+    /// writes (a package's or a built-in entry, a heading).
+    pub(crate) fn of(item: &Item, campaign: &Campaign) -> Option<Self> {
+        (item.is_private() && !item.is_heading()).then(|| Self {
+            campaign: campaign.id,
+            id: item.entry.id,
+            path: item.entry.path.clone(),
+        })
+    }
+
+    /// The same note after its file moved to `to` (`Rename the file`).
+    fn moved_to(&self, to: &str) -> Self {
+        Self {
+            path: to.to_owned(),
+            ..self.clone()
+        }
+    }
+}
+
+/// The owners of the reader's kept results: a later result of an owner replaces the earlier
+/// (`Results::record`). A note's own results are one per note (`Note`, `Discarded`,
+/// `Recovery`). A reader is one pane (World's or Lookup's), so its results are its own.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Slot {
-    /// A value, edit-form, row or Log change.
-    Change,
-    FileRename,
-    Name,
+    /// The last action on one note (`NoteOwner`): a value, edit-form, row, Log or roll-table
+    /// change, a name change or a file rename. One per note, so an action on another note
+    /// leaves it (#1160); the next action on this note replaces it.
+    Note(NoteOwner),
     Identity,
-    /// An edit draft that Discard let go.
-    Discarded,
+    /// An edit draft that Discard let go: its campaign and note.
+    Discarded(Uuid, Uuid),
     /// An edit draft that a disk conflict's Reload replaced.
     Reloaded,
     /// A recovery of a world entry's text (`recovery`): one per kind, campaign and note, so
     /// each note keeps its own Undo.
     Recovery(Recovery, Uuid, Uuid),
-    /// A change with its own Undo per campaign and note (`ReaderResult::NoteChange`).
-    NoteChange(Uuid, Uuid),
+}
+
+impl Slot {
+    /// The campaign whose files the owner's result is about, if one.
+    fn campaign(&self) -> Option<Uuid> {
+        match self {
+            Self::Note(owner) => Some(owner.campaign),
+            Self::Discarded(campaign, _) | Self::Recovery(_, campaign, _) => Some(*campaign),
+            Self::Identity | Self::Reloaded => None,
+        }
+    }
+
+    /// The campaign on any of whose notes the owner's result may show (a text or an edit draft
+    /// let go, whose note may be gone), if so.
+    fn shows_anywhere_in(&self) -> Option<Uuid> {
+        match self {
+            Self::Discarded(campaign, _) | Self::Recovery(Recovery::Discard, campaign, _) => {
+                Some(*campaign)
+            }
+            _ => None,
+        }
+    }
 }
 
 /// What a recovery of a world entry's text did (`Slot::Recovery`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Recovery {
     Discard,
     Reload,
@@ -3161,12 +3375,13 @@ impl design::results::Owner for Slot {
 }
 
 /// A kept result of the reader, with what its Undo needs. Each shows only on its own campaign's
-/// note (`shows_on`). End events: its own Undo; a later result of its kind; the owner's ends
-/// that `Reader::end` names (another note opens, an Edit, a repair).
+/// note (`NoteOwner`). End events: its own Undo; the next action on its note (`Slot::Note`); a
+/// change of its file (`Reader::check_disk`); the owner's ends that `Reader::end` names (an
+/// Edit of its note, a repair). Another note opening leaves it.
 enum ReaderResult {
-    Change(Change),
-    FileRename(FileRename),
-    Name(Change),
+    Change(NoteOwner, Change),
+    FileRename(NoteOwner, FileRename),
+    Name(NoteOwner, Change),
     /// The campaign it was made in, and the change.
     Identity(Uuid, Change),
     /// The entry and the draft let go.
@@ -3180,9 +3395,6 @@ enum ReaderResult {
     TextDiscarded(texts::Discarded),
     /// `Overwrite with my draft` of a world entry's text (its campaign and note), with its Undo.
     TextOverwritten(Uuid, Uuid, Change),
-    /// A change of one note (its campaign and note) whose Undo is that note's own: a change of
-    /// another note, or another note opening, leaves it (`Add to roll tables`).
-    NoteChange(Uuid, Uuid, Change),
 }
 
 impl design::results::Kept for ReaderResult {
@@ -3196,18 +3408,17 @@ impl design::results::Kept for ReaderResult {
     };
     fn owner(&self) -> Slot {
         match self {
-            Self::Change(_) => Slot::Change,
-            Self::FileRename(_) => Slot::FileRename,
-            Self::Name(_) => Slot::Name,
+            Self::Change(owner, _) | Self::Name(owner, _) | Self::FileRename(owner, _) => {
+                Slot::Note(owner.clone())
+            }
             Self::Identity(..) => Slot::Identity,
-            Self::Discarded(..) => Slot::Discarded,
+            Self::Discarded(id, draft) => Slot::Discarded(draft.campaign, *id),
             Self::Reloaded(_) => Slot::Reloaded,
             Self::TextReloaded(campaign, id) => recovery(Recovery::Reload, *campaign, *id),
             Self::TextDiscarded(discarded) => {
                 recovery(Recovery::Discard, discarded.campaign(), discarded.id())
             }
             Self::TextOverwritten(campaign, id, _) => recovery(Recovery::Overwrite, *campaign, *id),
-            Self::NoteChange(campaign, id, _) => Slot::NoteChange(*campaign, *id),
         }
     }
 }
@@ -3482,7 +3693,6 @@ impl Reader {
     /// error and pickers end here. Both the footer and the body call it first.
     fn prepare(&mut self, item: &Item) {
         if self.showing != Some(item.entry.id) {
-            self.end(Slot::Change);
             self.kept = None;
             if let Some(previous) = self.showing
                 && self.status_unsaved_now()
@@ -3719,7 +3929,7 @@ impl Reader {
             Ok(Some(change)) => Ok(change.with_created(made.into_iter().collect())),
             Err(error) => Err(kept(error)),
         };
-        let go = self.written(result, item.entry.id);
+        let go = self.written(result, (item, campaign));
         if go.is_some() {
             self.picker = None;
             self.place_choices_open = None;
@@ -3750,7 +3960,7 @@ impl Reader {
                 ChangeKind::Log,
             )
         })();
-        let go = self.written(result, item.entry.id);
+        let go = self.written(result, (item, campaign));
         if go.is_some() {
             self.held.log_fields.remove(&(campaign.id, item.entry.id));
         }
@@ -3801,26 +4011,41 @@ impl Reader {
                 ChangeKind::RollTable,
             )
         })();
-        // Its Undo is this note's own (`NoteChange`): a change of another note leaves it.
+        // Its Undo is this note's own (`Slot::Note`): a change of another note leaves it.
         let change = result.map_err(|error| self.error = Some(error)).ok()?;
         self.error = None;
-        self.held
-            .results
-            .record(ReaderResult::NoteChange(campaign.id, item.entry.id, change));
+        self.keep(NoteOwner::of(item, campaign), |owner| {
+            ReaderResult::Change(owner, change)
+        });
         Some(Go::Reload(item.entry.id))
+    }
+
+    /// Keep a note's result under its owner (`NoteOwner::of` the item the action was on). World
+    /// writes only a campaign's own notes, so every write has an owner.
+    fn keep(&mut self, owner: Option<NoteOwner>, result: impl FnOnce(NoteOwner) -> ReaderResult) {
+        debug_assert!(owner.is_some(), "World writes only the notes of a campaign");
+        if let Some(owner) = owner {
+            self.held.results.record(result(owner));
+        }
     }
 
     /// A change to one World note, written or not: its result and Undo, or its error, in the
     /// reader's one place for each.
-    fn written(&mut self, result: Result<Change, String>, id: Uuid) -> Option<Go> {
+    fn written(
+        &mut self,
+        result: Result<Change, String>,
+        (item, campaign): (&Item, &Campaign),
+    ) -> Option<Go> {
         match result {
             Ok(change) => {
                 self.error = None;
                 self.group_error = false;
                 self.group_error_unread_file = false;
-                self.held.results.record(ReaderResult::Change(change));
+                self.keep(NoteOwner::of(item, campaign), |owner| {
+                    ReaderResult::Change(owner, change)
+                });
                 self.kept = None;
-                Some(Go::Reload(id))
+                Some(Go::Reload(item.entry.id))
             }
             Err(error) => {
                 self.error = Some(error);
@@ -3838,17 +4063,43 @@ impl Reader {
             .map(|unread| unread.reason.clone())
     }
 
+    /// A change of page: the notice that the form held every change ends. Each note's Undo
+    /// stays: it is that note's, until the next action on it (`Slot::Note`).
     pub fn clear_notice(&mut self) {
-        self.end(Slot::Change);
         self.kept = None;
     }
 
-    /// The change whose result the reader keeps, for the checks.
+    /// The newest change whose result the reader keeps, for the checks.
     #[cfg(test)]
     pub fn last_change(&self) -> Option<Change> {
-        match self.result(Slot::Change)? {
-            ReaderResult::Change(change) => Some(change.clone()),
-            _ => None,
+        self.held
+            .results
+            .newest_first()
+            .into_iter()
+            .find_map(|shown| match shown.value() {
+                ReaderResult::Change(_, change) => Some(change.clone()),
+                _ => None,
+            })
+    }
+
+    /// The newest kept result, for the checks.
+    #[cfg(test)]
+    fn newest_result(&self) -> Option<&ReaderResult> {
+        self.held
+            .results
+            .newest_first()
+            .first()
+            .map(|shown| shown.value())
+    }
+
+    /// End the note's change result, when it is a change (not a name change or a file rename):
+    /// an Edit of the note, or a form that saved nothing.
+    pub(super) fn end_change_of(&mut self, item: &Item, campaign: &Campaign) {
+        let Some(slot) = NoteOwner::of(item, campaign).map(Slot::Note) else {
+            return;
+        };
+        if matches!(self.result(slot.clone()), Some(ReaderResult::Change(..))) {
+            self.end(slot);
         }
     }
 
@@ -3859,16 +4110,16 @@ impl Reader {
 
     /// End the reader's result of this kind (its owner changed: another note, an Edit).
     fn end(&mut self, slot: Slot) {
-        self.held.results.owner_changed(&slot);
+        self.held.results.end(&slot);
     }
 
-    /// A repair of the note at `path` ends a name change's result on it: it has nothing left
-    /// to undo.
-    pub fn end_name_change_on(&mut self, campaign: &Campaign, path: &str) {
-        if matches!(self.result(Slot::Name), Some(ReaderResult::Name(change)) if change.shows_on(campaign, path))
-        {
-            self.end(Slot::Name);
-        }
+    /// A repair of the note `id` ends a name change's result on it: it has nothing left to
+    /// undo. A repair is rare: it asks each kept note result of the campaign.
+    pub fn end_name_change_of(&mut self, campaign: &Campaign, id: Uuid) {
+        self.held.results.end_where(
+            campaign.id,
+            |result| matches!(result, ReaderResult::Name(owner, _) if owner.id == id),
+        );
     }
 
     /// This reader's messages for the open note, for its pane's footer (round 26): every result
@@ -3945,27 +4196,15 @@ impl Reader {
             self.end(Slot::Identity);
         }
         let duplicate = index.duplicate_world.contains_key(&item.entry.path);
-        let path = item.entry.path.as_str();
-        for slot in [
-            Slot::Change,
-            Slot::Reloaded,
-            Slot::Discarded,
-            Slot::FileRename,
-            Slot::Name,
-            Slot::Identity,
-        ] {
+        // The open note's own results and the page's two, each a look-up by its owner
+        // (`NoteOwner::of` the item on screen): the other notes' results wait for their notes,
+        // and a package's entry has none.
+        let own = NoteOwner::of(item, campaign).map(Slot::Note);
+        for slot in own.into_iter().chain([Slot::Reloaded, Slot::Identity]) {
             let Some(shown) = self.held.results.get(&slot) else {
                 continue;
             };
             let shows = match shown.value() {
-                // A draft let go whose note is gone keeps its Undo while another entry is edited
-                // (the next Edit ends the Undo of its own entry).
-                ReaderResult::Discarded(..) => self.discarded_shows(campaign, id, index).is_some(),
-                // Drawn below, one per note.
-                ReaderResult::TextDiscarded(_)
-                | ReaderResult::TextReloaded(..)
-                | ReaderResult::TextOverwritten(..)
-                | ReaderResult::NoteChange(..) => false,
                 // Its own entry's open form, while the draft still holds what Undo restores.
                 ReaderResult::Reloaded(at) => {
                     *at == id
@@ -3976,57 +4215,55 @@ impl Reader {
                             .is_some_and(edit::EditDraft::was_reloaded)
                 }
                 _ if editing => false,
-                ReaderResult::Change(change) => change.shows_on(campaign, path),
-                ReaderResult::FileRename(rename) => {
-                    item.entry.kind == "world" && !duplicate && rename.shows_on(campaign, path)
+                ReaderResult::Change(..) | ReaderResult::Identity(..) => true,
+                ReaderResult::FileRename(..) | ReaderResult::Name(..) => {
+                    item.entry.kind == "world" && !duplicate
                 }
-                ReaderResult::Name(change) => {
-                    item.entry.kind == "world" && !duplicate && change.shows_on(campaign, path)
-                }
-                ReaderResult::Identity(..) => true,
+                // Drawn below.
+                ReaderResult::Discarded(..)
+                | ReaderResult::TextDiscarded(_)
+                | ReaderResult::TextReloaded(..)
+                | ReaderResult::TextOverwritten(..) => false,
             };
             if !shows {
                 continue;
             }
-            messages.kept(shown.outcome(frame, |result| {
-                match result {
-                    ReaderResult::Change(change) | ReaderResult::Name(change) => {
-                        Said::new(said(&change.word))
-                            .undo(change.undo_step(&item.entry.name).pressed_as(FooterAct::Undo))
-                            .into()
-                    }
-                    ReaderResult::Identity(_, change) => Said::new(said(change.message()))
+            messages.kept(shown.outcome(frame, |result| match result {
+                ReaderResult::Change(_, change) | ReaderResult::Name(_, change) => {
+                    Said::new(said(&change.word))
                         .undo(change.undo_step(&item.entry.name).pressed_as(FooterAct::Undo))
-                        .into(),
-                    ReaderResult::FileRename(rename) => Said::new(said(&rename.message()))
-                        .undo(UndoStep::of(Verb::Rename, "file").pressed_as(FooterAct::Undo))
-                        .into(),
-                    ReaderResult::Discarded(_, draft) => {
-                        discarded_outcome(&draft.name, FooterAct::Undo)
-                    }
-                    ReaderResult::Reloaded(_) => KeptOutcome::Notice(
-                        Notice::new(crate::sentence!(
-                            "Reloaded from disk. Your previous draft is kept until you edit or the file changes again."
-                        )),
-                        UndoStep::of(Verb::Reload, &item.entry.name).pressed_as(FooterAct::Undo),
-                    ),
-                    ReaderResult::TextDiscarded(_)
-                    | ReaderResult::TextReloaded(..)
-                    | ReaderResult::TextOverwritten(..)
-                    | ReaderResult::NoteChange(..) => unreachable!("drawn below, per note"),
+                        .into()
                 }
+                ReaderResult::Identity(_, change) => Said::new(said(change.message()))
+                    .undo(change.undo_step(&item.entry.name).pressed_as(FooterAct::Undo))
+                    .into(),
+                ReaderResult::FileRename(_, rename) => Said::new(said(&rename.message()))
+                    .undo(UndoStep::of(Verb::Rename, "file").pressed_as(FooterAct::Undo))
+                    .into(),
+                ReaderResult::Reloaded(_) => KeptOutcome::Notice(
+                    Notice::new(crate::sentence!(
+                        "Reloaded from disk. Your previous draft is kept until you edit or the file changes again."
+                    )),
+                    UndoStep::of(Verb::Reload, &item.entry.name).pressed_as(FooterAct::Undo),
+                ),
+                _ => unreachable!("drawn below"),
             }));
         }
-        // Each note's text recovery keeps its own Undo (`recovery`): a discard whatever note
-        // is open, a reload and an overwrite on their own note, in their own campaign.
-        for shown in self.held.results.newest_first(&()) {
+        // Each note's text recovery keeps its own Undo (`recovery`): a reload and an overwrite on
+        // their own note, a text let go whatever note is open, and an edit draft let go on its
+        // own note or, when its note is gone, on any note; all in their own campaign. The ones
+        // that show on any note have their own index (`kept::Kept::anywhere_in`).
+        let recoveries = [Recovery::Reload, Recovery::Overwrite]
+            .into_iter()
+            .filter_map(|kind| self.held.results.get(&recovery(kind, campaign.id, id)))
+            .chain(self.held.results.anywhere_in(campaign.id));
+        for shown in recoveries {
             let shows = match shown.value() {
-                ReaderResult::TextDiscarded(discarded) => discarded.campaign() == campaign.id,
-                ReaderResult::TextReloaded(owner, at) => {
-                    *owner == campaign.id && *at == id && self.held.texts.reloaded(*owner, *at)
-                }
-                ReaderResult::TextOverwritten(owner, at, _)
-                | ReaderResult::NoteChange(owner, at, _) => *owner == campaign.id && *at == id,
+                ReaderResult::TextDiscarded(_) | ReaderResult::TextOverwritten(..) => true,
+                ReaderResult::TextReloaded(owner, at) => self.held.texts.reloaded(*owner, *at),
+                // A draft let go whose note is gone keeps its Undo while another entry is edited
+                // (the next Edit ends the Undo of its own entry).
+                ReaderResult::Discarded(at, _) => *at == id || index.position(*at).is_none(),
                 _ => false,
             };
             if !shows {
@@ -4036,17 +4273,17 @@ impl Reader {
                 ReaderResult::TextDiscarded(discarded) => {
                     discarded_outcome(discarded.name(), FooterAct::Undo)
                 }
+                ReaderResult::Discarded(_, draft) => discarded_outcome(&draft.name, FooterAct::Undo),
                 ReaderResult::TextReloaded(..) => KeptOutcome::Notice(
                     Notice::new(crate::sentence!(
                         "Reloaded from disk. Your previous text is kept until you type in it again."
                     )),
                     UndoStep::of(Verb::Reload, &item.entry.name).pressed_as(FooterAct::Undo),
                 ),
-                ReaderResult::TextOverwritten(_, _, change)
-                | ReaderResult::NoteChange(_, _, change) => Said::new(said(&change.word))
+                ReaderResult::TextOverwritten(_, _, change) => Said::new(said(&change.word))
                     .undo(change.undo_step(&item.entry.name).pressed_as(FooterAct::Undo))
                     .into(),
-                _ => unreachable!("a text recovery or a change of one note"),
+                _ => unreachable!("a recovery"),
             }));
         }
         // The form closed because the note already held every change. Nothing to undo.
@@ -4076,18 +4313,17 @@ impl Reader {
         // The linking files a rename's Undo left, named with why.
         let kept_links = std::cell::RefCell::new(None);
         match self.held.results.undo_by(ticket, |result| match result {
-            ReaderResult::Change(change) | ReaderResult::Name(change) => {
+            ReaderResult::Change(_, change) | ReaderResult::Name(_, change) => {
                 change.undo(&texts, campaign)
             }
             ReaderResult::Identity(_, change) => change.undo(&texts, campaign),
-            ReaderResult::FileRename(rename) => rename
+            ReaderResult::FileRename(_, rename) => rename
                 .undo(&texts, campaign)
                 .map(|kept| *kept_links.borrow_mut() = kept),
             ReaderResult::Discarded(..)
             | ReaderResult::Reloaded(_)
             | ReaderResult::TextReloaded(..) => Ok(()),
-            ReaderResult::TextOverwritten(_, _, change)
-            | ReaderResult::NoteChange(_, _, change) => change.undo(&texts, campaign),
+            ReaderResult::TextOverwritten(_, _, change) => change.undo(&texts, campaign),
             // Consumed only when it can be made: the words never drop.
             ReaderResult::TextDiscarded(discarded) => texts.can_restore(discarded),
         }) {
@@ -4497,7 +4733,7 @@ mod tests {
             "unread-named: {message}"
         );
         // Review repair 3: the Undo belongs to its campaign. Another campaign with a note at the
-        // same relative path neither shows it nor moves anything.
+        // same relative path moves nothing (where it shows is its owner's: `NoteOwner`).
         let other_dir = tempfile::tempdir().unwrap();
         let other = Campaign {
             id: Uuid::new_v4(),
@@ -4506,11 +4742,6 @@ mod tests {
         };
         std::fs::create_dir_all(other_dir.path().join("Notes")).unwrap();
         std::fs::write(other_dir.path().join("Notes/Rook.md"), text).unwrap();
-        assert!(
-            !rename.shows_on(&other, "Notes/Rook.md")
-                && rename.shows_on(&campaign, "Notes/Rook.md"),
-            "review-3-owner"
-        );
         assert!(
             rename
                 .undo(&crate::world::texts::Texts::new(), &other)
@@ -5037,6 +5268,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let runs = dir.path().join("Encounter Runs");
         fs::create_dir_all(&runs).unwrap();
+        let fingerprint = |root: &Path| {
+            let mut seen = HashMap::new();
+            stamps(root, &mut seen);
+            seen
+        };
         let before = fingerprint(dir.path());
         let path = runs.join("fight.json");
         fs::write(&path, "run").unwrap();
@@ -5062,6 +5298,20 @@ mod tests {
             text.replacen("[[Cinder Wolf]]", "[[Ash Wolf]]", 1)
                 .replace("[[Cinder Wolf#Bite|fang]]", "[[Ash Wolf#Bite|fang]]")
                 .replace("![[cinder wolf#^den]]", "![[Ash Wolf#^den]]")
+        );
+        // A note named Timeline: its own links follow it; an event's link keeps its name.
+        let text = "[[Timeline]] [[Timeline#Days]] [[Timeline#^t-1|Storm]]\n";
+        let (after, count) = rename_note_links(text, "Timeline", "Calendar");
+        assert_eq!(
+            after, "[[Calendar]] [[Calendar#Days]] [[Timeline#^t-1|Storm]]\n",
+            "an event's link is not a link to the note named Timeline"
+        );
+        assert_eq!(count, 2, "two links to the note named Timeline");
+        let (after, _) =
+            rename_note_links("| [[Cinder Wolf\\|fang]] |\n", "Cinder Wolf", "Ash Wolf");
+        assert_eq!(
+            after, "| [[Ash Wolf\\|fang]] |\n",
+            "a link in a table keeps its escaped bar"
         );
     }
 
@@ -5311,6 +5561,11 @@ mod tests {
             links_in(body),
             ["verori", "gate mechanics", "kaun", "map.png", "gone.png"]
         );
+        assert_eq!(
+            links_in("[[Timeline#^t-1|Storm]] [[Timeline]]"),
+            ["timeline"],
+            "an event's link names no note"
+        );
     }
 
     #[test]
@@ -5524,15 +5779,12 @@ mod tests {
             .unwrap();
         let after = change.after().to_owned();
         // Lead ruling, round 24 review: a change belongs to its campaign. Another campaign with a
-        // note at the same path neither shows it nor has it undone, and keeps its bytes.
+        // note at the same path does not have it undone, and keeps its bytes (where it shows is
+        // its owner's: `NoteOwner`).
         let other_dir = tempfile::tempdir().unwrap();
         let other = sample_campaign(other_dir.path());
         fs::create_dir_all(other_dir.path().join("NPCs")).unwrap();
         fs::write(other_dir.path().join(path), &after).unwrap();
-        assert!(
-            !change.shows_on(&other, path) && change.shows_on(&campaign, path),
-            "owner-shows-on"
-        );
         assert!(
             change
                 .undo(&crate::world::texts::Texts::new(), &other)
@@ -5724,6 +5976,39 @@ mod tests {
             "Hob guards [[Hob]].\n",
             "a bare link that means two notes now stays"
         );
+        // Review finding 3: a sync puts another note (another id) at the new path. The next load
+        // reads the file again, and the rename's result ends: no other note inherits it.
+        let moved = dir.path().join(&to);
+        let left = fs::read_to_string(&moved).unwrap();
+        let file_rename = |reader: &Reader| {
+            reader
+                .held
+                .results
+                .newest_first()
+                .iter()
+                .any(|shown| matches!(shown.value(), ReaderResult::FileRename(..)))
+        };
+        reader.check_disk(
+            &ContentIndex::load(&[], Some(&campaign)).unwrap(),
+            Some(&campaign),
+        );
+        assert!(file_rename(&reader), "finding-3-rename-stands");
+        #[allow(clippy::disallowed_methods, reason = "an outside edit")]
+        fs::write(
+            &moved,
+            format!(
+                "---\nsplat_schema: 2\nsplat_id: {}\nsplat_kind: world\nsplat_name: Rook\n---\n",
+                Uuid::new_v4()
+            ),
+        )
+        .unwrap();
+        reader.check_disk(
+            &ContentIndex::load(&[], Some(&campaign)).unwrap(),
+            Some(&campaign),
+        );
+        assert!(!file_rename(&reader), "finding-3-replaced-note-ends-it");
+        #[allow(clippy::disallowed_methods, reason = "the note comes back")]
+        fs::write(&moved, &left).unwrap();
         // `Rename the note to Rook` (the file's name now) changes no link by the old name, and
         // its result says so, as Gate names Hob.
         let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
@@ -5733,8 +6018,8 @@ mod tests {
                 .rename_note(&campaign, item, &index, "Rook")
                 .is_some()
         );
-        match reader.result(Slot::Name) {
-            Some(ReaderResult::Name(change)) => assert_eq!(
+        match reader.newest_result() {
+            Some(ReaderResult::Name(_, change)) => assert_eq!(
                 change.word, "Name changed to Rook. Links that use the old name were not changed.",
                 "name-rename-words"
             ),
@@ -5815,8 +6100,8 @@ mod tests {
                             .rename_note(&campaign, item, &index, "Hobb")
                             .is_some()
                     );
-                    match reader.result(Slot::Name) {
-                        Some(ReaderResult::Name(change)) => Some(change.clone()),
+                    match reader.newest_result() {
+                        Some(ReaderResult::Name(_, change)) => Some(change.clone()),
                         _ => None,
                     }
                 }
@@ -6359,7 +6644,10 @@ mod tests {
         texts.edited(campaign.id, hob, Place::World, &format!("{}y", view.words));
         let now = std::time::Instant::now();
         for _ in 0..3 {
-            assert!(!texts.poll(now), "X3: no reload while the DM writes");
+            assert!(
+                matches!(texts.poll(now), crate::lookup::Changed::Nothing),
+                "X3: no reload while the DM writes"
+            );
         }
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
@@ -6676,8 +6964,7 @@ mod tests {
         let load = |campaign: &Campaign| {
             std::sync::Arc::new(ContentIndex::load(&[], Some(campaign)).unwrap())
         };
-        let stands =
-            |reader: &Reader| matches!(reader.result(Slot::Change), Some(ReaderResult::Change(_)));
+        let stands = |reader: &Reader| reader.last_change().is_some();
         // Each frame of the reader checks the disk (`check_disk`, the GPUI pane's call).
         let mut reader = Reader::default();
         let mut index = load(&campaign);
@@ -6696,6 +6983,25 @@ mod tests {
         }
         index = load(&campaign);
         frames(&mut reader, &index, 3);
+        // Another campaign with a note at the same relative path is read: its check reads none
+        // of this campaign's owners, so Hob's result stays (#1186 review, 4).
+        {
+            let other_dir = tempfile::tempdir().unwrap();
+            let other = Campaign {
+                id: Uuid::new_v4(),
+                ..sample_campaign(other_dir.path())
+            };
+            let _ = create_entry(&other, "Hob", &WorldType::NPC).unwrap();
+            let reads_before = READER_FILE_READS.with(std::cell::Cell::get);
+            reader.check_disk(&load(&other), Some(&other));
+            assert!(
+                READER_FILE_READS.with(std::cell::Cell::get) == reads_before && stands(&reader),
+                "another campaign's load reads none of this campaign's files, and the result stands"
+            );
+            // Back in this campaign, its own load checks its own owners again.
+            frames(&mut reader, &index, 1);
+            assert!(stands(&reader), "back home, the result stands");
+        }
         let reads = || READER_FILE_READS.with(std::cell::Cell::get);
         let before = reads();
         frames(&mut reader, &index, 5);
@@ -6718,6 +7024,30 @@ mod tests {
             reads() == before + 1 && !stands(&reader),
             "9b-R1c-load: at the new load, one read ({}), and the result ends",
             reads() - before
+        );
+        // Many notes' results kept: an unchanged draw of one note's footer looks up its own
+        // owners and looks at no other note's result (#1186 review, 5).
+        let at = index.position(hob).unwrap();
+        let item = &index.items[at];
+        let _ = reader.change(&campaign, item, &index, "status", "home".into());
+        let change = reader.last_change().expect("Hob's change");
+        for n in 0..300 {
+            reader.held.results.record(ReaderResult::Change(
+                NoteOwner {
+                    campaign: campaign.id,
+                    id: Uuid::new_v4(),
+                    path: format!("NPCs/Other {n}.md"),
+                },
+                change.clone(),
+            ));
+        }
+        let _ = reader.footer_plain(item, &index, Some(&campaign), |_, _| {});
+        let looked = crate::design::results::projection_work().looked;
+        let lines = reader.footer_plain(item, &index, Some(&campaign), |_, _| {});
+        let looked = crate::design::results::projection_work().looked - looked;
+        assert!(
+            !lines.is_empty() && looked <= 4,
+            "an unchanged draw looks at its own note's results only, not the 300 others ({looked})"
         );
     }
 
@@ -7218,5 +7548,23 @@ mod tests {
             fs::read_to_string(dir.path().join("NPCs/Varra.md")).unwrap(),
             text
         );
+    }
+}
+
+#[cfg(test)]
+mod first_image_tests {
+    /// The portrait's image: the first one the reader shows, so not one in a comment or in
+    /// code, in both forms of an image (PR 1179 review).
+    #[test]
+    fn the_first_image_shown() {
+        let shown = "`![[code.png]]`\n\n![Ana](ana.png)\n\n![[later.png]]\n";
+        assert_eq!(super::first_image(shown).as_deref(), Some("ana.png"));
+        let commented = format!("%% ![[old.png]] %%\n\n{shown}");
+        assert_eq!(super::first_image(&commented).as_deref(), Some("ana.png"));
+        assert_eq!(
+            super::first_image("![[a map.png|200]] ![x](https://a/b.png)").as_deref(),
+            Some("a map.png")
+        );
+        assert_eq!(super::first_image("![x](https://a/b.png)"), None);
     }
 }

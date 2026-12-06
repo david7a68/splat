@@ -354,7 +354,11 @@ enum BlockRows {
 
 fn block_rows(block: &Block) -> BlockRows {
     match block {
-        Block::Gap(_) | Block::QuoteStart | Block::QuoteEnd | Block::Heading(_) => BlockRows::None,
+        Block::Gap(_)
+        | Block::QuoteStart
+        | Block::QuoteEnd
+        | Block::Heading(_)
+        | Block::Anchor(_) => BlockRows::None,
         Block::Section { .. } => BlockRows::OneRow,
         Block::Blank | Block::Hidden { .. } => BlockRows::SourceLines(source::Look::Blank),
         Block::Rule { .. } => BlockRows::SourceLines(source::Look::Whole),
@@ -962,7 +966,8 @@ struct Prepared {
     heights: Rc<std::cell::RefCell<placed::Heights>>,
     /// Each heading's row and how far below the row's top a typed jump to it lands, by its
     /// words in lower case: every one of equal ones, in order.
-    headings: Rc<HashMap<splat_content_ui::note_draft::headings::HeadingKey, Vec<(usize, Pixels)>>>,
+    headings:
+        Rc<HashMap<splat_content_ui::note_draft::headings::LinkHeading, Vec<(usize, Pixels)>>>,
     /// The drawn rows that hold a Tab stop, for the stops the document has (its links and
     /// figures, its task boxes): made again with the rows.
     tab_rows: Option<KeptTabRows>,
@@ -2089,7 +2094,7 @@ pub fn jump_here(
     document: Option<uuid::Uuid>,
     heading: SharedString,
 ) -> impl IntoElement {
-    let key = splat_content_ui::note_draft::headings::HeadingKey::of(&heading);
+    let key = splat_content_ui::note_draft::headings::LinkHeading::heading(&heading);
     canvas(
         move |bounds: Bounds<Pixels>, window, cx| {
             let settled = landing.settled_so_far();
@@ -2122,11 +2127,11 @@ pub fn push_section(words: &mut String, title: &str, body: &str) {
 }
 
 /// Each heading's row and how far below the row's top its jump lands (the gaps drawn before it
-/// in the row), by its words' key (`headings::HeadingKey`); every one of equal ones, in order.
+/// in the row), by its words' key (`headings::LinkHeading`); every one of equal ones, in order.
 fn headings(
     rows: &[Row],
     blocks: &[Block],
-) -> HashMap<splat_content_ui::note_draft::headings::HeadingKey, Vec<(usize, Pixels)>> {
+) -> HashMap<splat_content_ui::note_draft::headings::LinkHeading, Vec<(usize, Pixels)>> {
     let mut headings = HashMap::new();
     for (at, row) in rows.iter().enumerate() {
         let mut below = px(0.0);
@@ -2135,8 +2140,14 @@ fn headings(
                 Block::Gap(gap) => below += *gap,
                 Block::Heading(words) => {
                     headings
-                        .entry(splat_content_ui::note_draft::headings::HeadingKey::of(
-                            words,
+                        .entry(splat_content_ui::note_draft::headings::LinkHeading::heading(words))
+                        .or_insert_with(Vec::new)
+                        .push((at, below));
+                }
+                Block::Anchor(id) => {
+                    headings
+                        .entry(splat_content_ui::note_draft::headings::LinkHeading::block(
+                            id,
                         ))
                         .or_insert_with(Vec::new)
                         .push((at, below));

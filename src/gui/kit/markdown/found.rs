@@ -214,6 +214,7 @@ pub(super) fn matches(shown: &Shown<'_>, within: Range<usize>, query: &Needle) -
             | Block::Managed(_)
             | Block::Rule { .. }
             | Block::Heading(_)
+            | Block::Anchor(_)
             | Block::Figures(..)
             | Block::QuoteStart
             | Block::QuoteEnd => {}
