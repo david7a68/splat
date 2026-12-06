@@ -63,11 +63,18 @@ type Placed<A> = Vec<(usize, PlainLine<A>)>;
 
 /// The lines a footer shows at once, and the kept results it folds (`KEPT_SHOWN`): those
 /// older than the newest `KEPT_SHOWN` by their tickets. Each keeps its place in `lines`, for
-/// its id (`line_id`). A line that is not a kept result always shows.
+/// its id (`line_id`). A line that is not a kept result always shows. One pass, with no sort:
+/// it keeps only the newest `KEPT_SHOWN` tickets it has met.
 fn fold<A>(lines: Vec<PlainLine<A>>) -> (Placed<A>, Placed<A>) {
-    let mut orders: Vec<_> = lines.iter().filter_map(PlainLine::ticket_order).collect();
-    orders.sort_unstable_by(|a, b| b.cmp(a));
-    let oldest_shown = orders.get(KEPT_SHOWN - 1).copied();
+    let mut newest = Vec::with_capacity(KEPT_SHOWN + 1);
+    for order in lines.iter().filter_map(PlainLine::ticket_order) {
+        let at = newest.partition_point(|kept| *kept > order);
+        if at < KEPT_SHOWN {
+            newest.insert(at, order);
+            newest.truncate(KEPT_SHOWN);
+        }
+    }
+    let oldest_shown = newest.get(KEPT_SHOWN - 1).copied();
     lines
         .into_iter()
         .enumerate()
@@ -77,9 +84,13 @@ fn fold<A>(lines: Vec<PlainLine<A>>) -> (Placed<A>, Placed<A>) {
         })
 }
 
-/// The quiet section that holds the folded results (`fold`), when there are any.
-fn folded(id: &ElementId, lines: Vec<AnyElement>) -> Option<AnyElement> {
-    let count = lines.len();
+/// The quiet section that holds the `count` folded results (`fold`), when there are any. `make`
+/// makes their messages only while it is open: a closed section costs a frame none of them.
+fn folded(
+    id: &ElementId,
+    count: usize,
+    make: impl FnOnce(&mut Window, &mut App) -> Vec<AnyElement> + 'static,
+) -> Option<AnyElement> {
     (count > 0).then(|| {
         let title = if count == 1 {
             "1 older result".to_owned()
@@ -90,7 +101,7 @@ fn folded(id: &ElementId, lines: Vec<AnyElement>) -> Option<AnyElement> {
             ElementId::NamedChild(std::sync::Arc::new(id.clone()), "older".into()),
             title,
         )
-        .children(lines)
+        .children_when_open(make)
         .into_any_element()
     })
 }
@@ -106,17 +117,23 @@ pub fn lines<A: Clone + 'static>(
     let id: ElementId = id.into();
     let on_press: OnPress<A> = Rc::new(on_press);
     let (shown, older) = fold(lines);
-    let make = |(at, line): (usize, PlainLine<A>)| {
-        message(
-            line_id(&id, at, &line),
-            scope,
-            line,
-            on_press.clone(),
-            false,
-        )
-        .into_any_element()
+    let make = {
+        let (id, scope, on_press) = (id.clone(), scope.clone(), on_press.clone());
+        move |(at, line): (usize, PlainLine<A>)| {
+            message(
+                line_id(&id, at, &line),
+                &scope,
+                line,
+                on_press.clone(),
+                false,
+            )
+            .into_any_element()
+        }
     };
-    let older = folded(&id, older.into_iter().map(make).collect());
+    let older = folded(&id, older.len(), {
+        let make = make.clone();
+        move |_, _| older.into_iter().map(make).collect()
+    });
     shown.into_iter().map(make).chain(older).collect()
 }
 
@@ -148,8 +165,23 @@ pub fn lines_in<A: Clone + 'static>(
         message_in(id, scope, line, on_press.clone(), false, label).into_any_element()
     };
     let mut made: Vec<AnyElement> = shown.into_iter().map(&mut make).collect();
-    let older: Vec<AnyElement> = older.into_iter().map(&mut make).collect();
-    made.extend(folded(&id, older));
+    // The folded results' Undos are fitted when the DM opens them, with widths of their own.
+    let older = folded(&id, older.len(), {
+        let (id, scope) = (id.clone(), scope.clone());
+        move |window, cx| {
+            let mut widths = UndoWidths::default();
+            older
+                .into_iter()
+                .map(|(at, line)| {
+                    let id = line_id(&id, at, &line);
+                    let keyed = super::undo_key::shows_key(&undo_id(&id), window, cx);
+                    let label = label_of(&line, window, &mut widths, width, keyed);
+                    message_in(id, &scope, line, on_press.clone(), false, label).into_any_element()
+                })
+                .collect()
+        }
+    });
+    made.extend(older);
     made
 }
 
@@ -222,6 +254,8 @@ fn label_of<A>(
 thread_local! {
     /// How many widths an `UndoWidths` measured.
     pub(crate) static MEASURED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many messages `message_in` made.
+    pub(crate) static MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// The widths of visible Undo buttons and the message's lead. An unchanged frame measures
@@ -333,6 +367,8 @@ fn message_in<A: Clone + 'static>(
     small: bool,
     undo_label: UndoLabel,
 ) -> Message {
+    #[cfg(test)]
+    MADE.with(|made| made.set(made.get() + 1));
     let c = colors();
     let child = |name: &str| {
         ElementId::NamedChild(
