@@ -1127,28 +1127,39 @@ impl Splat {
             if let Some(added) = self.timeline.event_mut(&event) {
                 added.title = title.clone();
             }
-            // One Undo, owned by the event: the Timeline keeps it, and Trackers shows it.
-            self.timeline.record_added(&event);
-            self.trackers.added = Some(trackers::Added {
-                entry,
-                event,
-                title,
-                not_saved: None,
-            });
+            // One Undo, owned by the event: the Timeline keeps it, and Trackers holds its ticket.
+            self.trackers.added =
+                self.timeline
+                    .record_added(&event)
+                    .map(|ticket| trackers::Added {
+                        entry,
+                        event,
+                        title,
+                        not_saved: None,
+                        ticket,
+                        refused: None,
+                        seen: None,
+                    });
         }
-        if self
-            .trackers
-            .added
-            .as_ref()
-            .is_some_and(|added| !self.timeline.add_stands(&added.event))
+        if let Some(event) = self.trackers.wants_undo_add.take()
+            && let Some(added) = &self.trackers.added
+            && added.event == event
         {
-            self.trackers.added = None;
+            self.timeline.undo_added_kept(&added.ticket);
+        }
+        // Read the Timeline's result again only when its Add results changed.
+        let revision = self.timeline.added_revision();
+        if let Some(added) = &mut self.trackers.added
+            && added.seen != Some(revision)
+        {
+            added.seen = Some(revision);
+            match self.timeline.added_by(&added.ticket) {
+                Some(refused) => added.refused = refused,
+                None => self.trackers.added = None,
+            }
         }
         if let Some(added) = &mut self.trackers.added {
             added.not_saved = self.timeline.event_not_saved(&added.event);
-        }
-        if let Some(event) = self.trackers.wants_undo_add.take() {
-            self.timeline.undo_added_event(&event);
         }
     }
 

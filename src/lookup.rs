@@ -1695,22 +1695,24 @@ impl ContentIndex {
 
     /// Shared Obsidian link rule for every reader. Only World notes and entries
     /// this campaign can use are name targets. Explicit reference keys still work.
-    /// The note is chosen by the one link rule (`links::leads`), which the use index also
+    /// The note is chosen by the one link rule (`links::leads_to`), which the use index also
     /// follows: a campaign copy stands for the entry it was copied from.
     pub fn resolve_link(&self, target: &str, from: Option<Uuid>) -> Go {
-        use splat::content::links::{Leads, LinkText, leads};
+        use splat::content::links::{Leads, LinkText, leads_to};
         let target = target.split('|').next().unwrap_or(target);
-        let link = LinkText::of(target);
-        if link.name.eq_ignore_ascii_case("timeline")
-            && let Some(id) = link.heading.and_then(|h| h.strip_prefix('^'))
+        let split = LinkText::of(target);
+        if split.name.eq_ignore_ascii_case("timeline")
+            && let Some(id) = split.heading.and_then(|h| h.strip_prefix('^'))
         {
             return Go::Timeline(id.into());
         }
+        // The whole words as a note's name first (`Room #3`), else the note and its heading.
+        let (leads, link) = leads_to(self, target);
         // A block id (`^id`) is kept: the Reader lands on its block as on a heading.
         let heading = link
             .heading
             .map(|h| h.rsplit('#').next().unwrap_or(h).to_owned());
-        match leads(self, &link) {
+        match leads {
             Leads::Own => from
                 .and_then(|id| self.position(id))
                 .map_or_else(|| Go::Missing(target.into()), |at| Go::Item(at, heading)),
@@ -2499,6 +2501,9 @@ const KIND_TAGS: [&str; 5] = [
 /// note, an entry, or nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum OnScreen {
+    /// The choice of a link to several notes (`Reader::link_choices`), until the DM picks one
+    /// or Lookup shows something else.
+    Choice,
     Generated,
     Written(usize),
     Entry(usize),
@@ -2792,6 +2797,8 @@ impl Lookup {
                     match result {
                         Ok(index) => {
                             self.current = identity.and_then(|id| index.position(id));
+                            // A link's choice names places in the old index.
+                            self.reader.drop_choice();
                             if let Some(id) = self.waiting_for.take() {
                                 self.current = index.position(id);
                                 self.generated_shown = false;
@@ -3287,12 +3294,13 @@ impl Lookup {
                 .get(at)
                 .map(|note| Shown::Written(note.place.clone(), note.title.clone())),
             OnScreen::Entry(_) => self.current_id().map(Shown::Entry),
-            OnScreen::Nothing => None,
+            OnScreen::Choice | OnScreen::Nothing => None,
         }
     }
 
     /// Show `landing` in the reader, with no step on the trail.
     fn land(&mut self, landing: Landing) {
+        self.reader.drop_choice();
         match landing {
             Landing::Entry(position) => {
                 self.current = Some(position);
@@ -3350,7 +3358,10 @@ impl Lookup {
     /// What the reader shows: the one answer for the body and for the title line's open
     /// button, so the button never acts on an entry that is not on screen (FL4).
     fn on_screen(&self) -> OnScreen {
-        if self.held.is_held() && self.generated_shown {
+        // A link's choice is the newest thing asked for: every landing ends it (`land`).
+        if !self.reader.link_choices().is_empty() {
+            OnScreen::Choice
+        } else if self.held.is_held() && self.generated_shown {
             OnScreen::Generated
         } else if let Some(at) = self.reading_written {
             OnScreen::Written(at)
@@ -3918,6 +3929,30 @@ mod tests {
         // #1172: a plan's or a session note's link goes by the one link rule (`note_link`), as
         // in World and Lookup: a heading's name alone and a part of a name open nothing, and a
         // name that two notes have is a choice.
+        // A link's whole words name a note first, then the note and heading (#1172, P1): from a
+        // session (its card and its press), and through `resolve_link`, which World's reader
+        // and Lookup follow. With no note of that name, the words split at `#`.
+        let room3 = world::note_id("Places/Room #3.md");
+        let room = world::note_id("Places/Room.md");
+        assert!(
+            matches!(index.resolve_link("Room #3", None), Go::Item(at, None) if index.items[at].entry.id == room3),
+            "[[Room #3]] opens the note Room #3"
+        );
+        assert!(
+            matches!(index.note_link("Room #3", None), card::Destination::Object { id, .. } if id == room3),
+            "a session card of [[Room #3]] shows the note Room #3"
+        );
+        lookup.current = None;
+        assert!(lookup.open_name("Room #3"));
+        assert_eq!(
+            lookup.current,
+            index.position(room3),
+            "a session link opens Room #3"
+        );
+        assert!(
+            matches!(index.resolve_link("Room#3", None), Go::Item(at, Some(heading)) if index.items[at].entry.id == room && heading == "3"),
+            "[[Room#3]] opens heading 3 of Room"
+        );
         assert!(lookup.open_name("docket"));
         assert_eq!(
             lookup.current,

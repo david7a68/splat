@@ -16,37 +16,70 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
-/// Puts `after` at `path` (`None`: removes the file) only while the file holds `expected`
-/// (`None`: no file): the one conditional write (`splat_campaign::file_batch::write`, and
-/// `remove_read` for a removal), which checks the very file it replaces or removes. The
-/// recording keeps the bytes a removal took (`Removed`), for the Apply's Undo.
-pub(super) fn write(path: &Path, expected: Option<&[u8]>, after: Option<&[u8]>) -> Written {
+/// Puts `after` at `path` only while the file holds `expected` (`None`: no file): the one
+/// conditional write (`splat_campaign::file_batch::write`), which checks the very file it
+/// replaces.
+pub(super) fn write(path: &Path, expected: Option<&[u8]>, after: &[u8]) -> Written {
     if let Err(error) = point() {
         return Written::Refused(Refusal::Io(splat_campaign::file_batch::Failed::new(
             splat_campaign::file_batch::Act::Save,
         )(error)));
     }
-    let (written, before) = match (after, expected) {
-        (Some(after), expected) => (
-            file_batch::write(path, expected, after),
-            Before::of(expected),
-        ),
-        (None, Some(expected)) => match file_batch::remove_read(path, expected) {
-            Written::Done(removed) => (Written::Done(()), Before::Bytes(removed.into_undo())),
-            Written::Unsynced(removed, error) => (
-                Written::Unsynced((), error),
-                Before::Bytes(removed.into_undo()),
-            ),
-            Written::Refused(refusal) => (Written::Refused(refusal), Before::Absent),
-            Written::NotRestored { kept, error } => {
-                (Written::NotRestored { kept, error }, Before::Absent)
-            }
-        },
-        // No file wanted, and none read.
-        (None, None) => return Written::Done(()),
+    let written = file_batch::write(path, expected, after);
+    noted(path, &written, || Before::of(expected), Some(after));
+    written
+}
+
+/// What keeps the words of a file that [`remove`] takes away: the archive that holds its exact
+/// bytes (only `campaign::archive_copy` makes one), or why the file is Splat's own.
+pub(super) enum Kept<'a> {
+    Archive(&'a super::campaign::Archive),
+    Own(file_batch::OwnFile),
+}
+
+/// Removes `path` only while it holds `expected` (`file_batch::remove_read`). The caller says
+/// what keeps its words ([`Kept`]). While Apply's record is open, the removed bytes go to it,
+/// for Apply's Undo; with no record open, the archive or the file's own reason stands for them.
+pub(super) fn remove(path: &Path, expected: &[u8], kept: Kept<'_>) -> Written {
+    if let Err(error) = point() {
+        return Written::Refused(Refusal::Io(splat_campaign::file_batch::Failed::new(
+            splat_campaign::file_batch::Act::Save,
+        )(error)));
+    }
+    // The archive must hold the words now, or the removal waits: the next read archives again.
+    if let Kept::Archive(archive) = &kept
+        && !archive.holds(expected)
+    {
+        return Written::Refused(Refusal::Changed);
+    }
+    let (written, removed) = match file_batch::remove_read(path, expected) {
+        Written::Done(removed) => (Written::Done(()), Some(removed)),
+        Written::Unsynced(removed, error) => (Written::Unsynced((), error), Some(removed)),
+        Written::Refused(refusal) => (Written::Refused(refusal), None),
+        Written::NotRestored { kept, error } => (Written::NotRestored { kept, error }, None),
     };
-    match &written {
+    if let Some(removed) = removed {
+        match OPEN.with(|open| open.borrow().is_some()) {
+            true => {
+                let bytes = removed.into_undo();
+                noted(path, &written, || Before::Bytes(bytes), None);
+            }
+            false => removed.forget_own(match kept {
+                Kept::Archive(_) => file_batch::OwnFile::Archived,
+                Kept::Own(why) => why,
+            }),
+        }
+    } else {
+        noted(path, &written, || Before::Absent, None);
+    }
+    written
+}
+
+/// Adds a write's outcome to the open record.
+fn noted(path: &Path, written: &Written, before: impl FnOnce() -> Before, after: Option<&[u8]>) {
+    match written {
         Written::Done(()) | Written::Unsynced((), _) => {
+            let before = before();
             record(|writes| writes.note(path, before, after, Made::File));
         }
         // What is at the path now is not known: an Undo cannot say what it would put back.
@@ -55,7 +88,6 @@ pub(super) fn write(path: &Path, expected: Option<&[u8]>, after: Option<&[u8]>) 
         }
         Written::Refused(_) => {}
     }
-    written
 }
 
 /// Puts `bytes` in a file Splat owns and no person edits (a path record, `file_batch::owned`),
@@ -552,13 +584,17 @@ mod tests {
         std::fs::write(&record, "old place").unwrap();
         let done = |written: Written| assert!(matches!(written, Written::Done(())));
         let ((), outer) = recording(|| {
-            done(write(&one, Some(b"A"), Some(b"X")));
-            done(write(&one, Some(b"X"), Some(b"Y")));
-            done(write(&gone, None, Some(b"held")));
-            done(write(&gone, Some(b"held"), None));
+            done(write(&one, Some(b"A"), b"X"));
+            done(write(&one, Some(b"X"), b"Y"));
+            done(write(&gone, None, b"held"));
+            done(super::remove(
+                &gone,
+                b"held",
+                super::Kept::Own(splat_campaign::file_batch::OwnFile::Generated),
+            ));
             owned(path_record(), b"new place").unwrap();
             create(&archive, b"A").unwrap();
-            let ((), inner) = recording(|| done(write(&two, Some(b"B"), Some(b"P"))));
+            let ((), inner) = recording(|| done(write(&two, Some(b"B"), b"P")));
             assert_eq!(
                 inner.paths().collect::<Vec<_>>(),
                 [two.as_path()],
@@ -619,9 +655,9 @@ mod tests {
         // R1: a sync writes two.md between two writes of one record. What two.md held before
         // the record is not known, so the record has no Undo that writes.
         let ((), synced) = recording(|| {
-            done(write(&two, Some(b"B"), Some(b"P")));
+            done(write(&two, Some(b"B"), b"P"));
             std::fs::write(&two, "S").unwrap();
-            done(write(&two, Some(b"S"), Some(b"Q")));
+            done(write(&two, Some(b"S"), b"Q"));
         });
         assert_eq!(
             synced.not_known(),

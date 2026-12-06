@@ -3429,6 +3429,12 @@ impl Reader {
             });
     }
 
+    /// The choice of a link to several notes ends: the reader shows something else.
+    pub fn drop_choice(&mut self) {
+        self.many.clear();
+        self.many_heading = None;
+    }
+
     /// Show this heading the next time the item is drawn.
     pub fn show_heading(&mut self, heading: Option<String>) {
         self.heading_document = None;

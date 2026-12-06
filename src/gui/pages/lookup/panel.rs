@@ -261,7 +261,7 @@ pub(crate) fn view(
     let body = match lookup.showing() {
         Showing::Written(at) => written(root, at, &query, cx),
         Showing::Entry(position) => super::entry::render(root, position, window, cx),
-        Showing::Generated | Showing::Nothing => {
+        Showing::Generated | Showing::Choice | Showing::Nothing => {
             let help = query.is_empty().then(|| {
                 kit::help(match host {
                     Host::Panel => format!(
@@ -273,7 +273,7 @@ pub(crate) fn view(
                 })
                 .pt(S)
             });
-            // A link to several notes followed with no entry open: its choice is the body.
+            // A link to several notes (`Showing::Choice`): its choice is the body.
             let choices = root.app.lookup.index().and_then(|index| {
                 crate::gui::pages::world::reader::link_choices(
                     root,

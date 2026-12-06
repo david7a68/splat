@@ -1862,18 +1862,24 @@ fn each_write_path_of_the_ledger_holds() {
             .map(|added| added.not_saved.clone()),
         Some(None)
     );
-    // #1093: `Undo add` has no timer. On a frame an hour on it still stands: it is the
-    // Timeline's own result for the event, which ends at the next act on that event, a change
-    // of the event in the file, or the end of the session.
-    splat_design::frame_clock::set(1.0e6);
+    // #1093: `Undo add` is the Timeline's own result, held by its ticket. It has no timer:
+    // `Added` holds no time, and only a plain notice can end by time (`record_timed`'s
+    // `compile_fail` example). A second unchanged frame reads no entry of the Timeline's
+    // results.
     app.add_tracker_act_to_timeline();
-    let event = app
+    let before = crate::design::results::projection_work().looked;
+    app.add_tracker_act_to_timeline();
+    assert_eq!(
+        crate::design::results::projection_work().looked,
+        before,
+        "an unchanged frame visits no Add result"
+    );
+    let entry = app
         .trackers
         .added
         .as_ref()
-        .map(|added| added.event.clone())
-        .expect("Undo add stays after an hour");
-    assert!(app.timeline.add_stands(&event));
+        .map(|added| added.entry.clone())
+        .expect("the Undo add stands");
     // An outside change of that event in the Timeline's file ends it on both pages.
     let timeline = app.timeline.path().unwrap().to_owned();
     let text = fs::read_to_string(&timeline).unwrap();
@@ -1882,8 +1888,33 @@ fn each_write_path_of_the_ledger_holds() {
     app.timeline.reload();
     app.add_tracker_act_to_timeline();
     assert!(
-        app.trackers.added.is_none() && !app.timeline.add_stands(&event),
+        app.trackers.added.is_none(),
         "an outside change of its event ends the Undo"
+    );
+    // The act added again. An Undo pressed while the file holds other words for the event is
+    // refused: the reason shows on Trackers, with the Undo to press again, which works once
+    // the file holds the event's words.
+    app.trackers.wants_timeline = Some((entry, "Crowd cheers".into()));
+    app.add_tracker_act_to_timeline();
+    app.timeline.save();
+    let saved = fs::read_to_string(&timeline).unwrap();
+    assert!(saved.contains("Crowd cheers"), "{saved}");
+    fs::write(&timeline, saved.replace("Crowd cheers", "Crowd hushes")).unwrap();
+    let event = app.trackers.added.as_ref().unwrap().event.clone();
+    app.trackers.wants_undo_add = Some(event.clone());
+    app.add_tracker_act_to_timeline();
+    let added = app.trackers.added.as_ref().expect("a refused Undo stays");
+    assert!(
+        added.refused.is_some(),
+        "a refused Undo add keeps its reason on Trackers"
+    );
+    assert!(app.timeline.added_by(&added.ticket) == Some(added.refused.clone()));
+    fs::write(&timeline, &saved).unwrap();
+    app.trackers.wants_undo_add = Some(event.clone());
+    app.add_tracker_act_to_timeline();
+    assert!(
+        app.trackers.added.is_none() && app.timeline.event_mut(&event).is_none(),
+        "the Undo pressed again removes the event"
     );
     race.trackers = std::mem::take(&mut app.trackers);
 

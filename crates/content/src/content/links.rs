@@ -201,6 +201,27 @@ pub enum Leads<At> {
     Missing,
 }
 
+/// Where a link's words (`target`, the part before `|` at most) lead in `index`, and the link as
+/// read: first the whole words as one note's name (a `#` can be part of a name: `[[Room #3]]`
+/// opens the note `Room #3`); only when no note has that name, the words split at the first `#`
+/// into the note and its heading ([`LinkText::of`]). The one resolve step of every reader.
+pub fn leads_to<'a, I: LinkIndex>(index: &I, target: &'a str) -> (Leads<I::At>, LinkText<'a>) {
+    let link = LinkText::of(target);
+    if link.heading.is_some() {
+        let whole = LinkText {
+            name: target.split('|').next().unwrap_or(target).trim(),
+            heading: None,
+        };
+        if whole
+            .lower()
+            .is_some_and(|lower| !index.named(&lower).is_empty())
+        {
+            return (leads(index, &whole), whole);
+        }
+    }
+    (leads(index, &link), link)
+}
+
 /// Where `link` leads in `index`: an id; else a key as written; else a name, file name, path or
 /// alias in any case. When a name finds the campaign's own copy and the entry it was copied
 /// from, it leads to the copy (`CONTEXT.md`, Campaign copy); any other two notes with the name

@@ -760,20 +760,18 @@ impl Book {
     }
 
     /// Keep the add of `id`, as the event is now, with its Undo (`Added`).
-    pub fn record_added(&mut self, id: &str) {
-        let Some(at) = self.events.iter().position(|event| event.id == id) else {
-            return;
-        };
+    pub fn record_added(&mut self, id: &str) -> Option<crate::design::results::Ticket> {
+        let at = self.events.iter().position(|event| event.id == id)?;
         let event = self.events[at].clone();
         let label = event.label(day_numbers(&self.events)[at]);
-        self.results.added.record(Added {
+        Some(self.results.added.record_ticketed(Added {
             owner: AddedEvent {
                 file: self.file(),
                 id: id.to_owned(),
             },
             event,
             label,
-        });
+        }))
     }
 
     /// The newest Add result in this book's file whose event `wanted` takes, to show.
@@ -802,38 +800,36 @@ impl Book {
         Some(id)
     }
 
-    /// The add of the event `id` still stands: no act on that event and no change of it in the
-    /// file since (`Added`). Another page that offers that add's Undo (Trackers) shows it only
-    /// while this holds, so the Undo has one owner and one end.
-    pub fn add_stands(&self, id: &str) -> bool {
-        self.results
-            .added
-            .get(&AddedEvent {
-                file: self.file(),
-                id: id.to_owned(),
-            })
-            .is_some()
+    /// The version of the Add results (`Results::revision`): another page that holds an add's
+    /// ticket (Trackers) reads it again only when this changed, so an unchanged frame visits no
+    /// entry.
+    pub fn added_revision(&self) -> crate::design::memo::Revision {
+        self.results.added.revision()
     }
 
-    /// `Undo add` of the event `id`, pressed on another page that shows its add (Trackers): the
-    /// same check as [`Self::undo_added`]. The event's id, when it went; else the result stays
-    /// with why, on the Timeline.
-    pub fn undo_added_event(&mut self, id: &str) -> Option<String> {
-        let owner = AddedEvent {
-            file: self.file(),
-            id: id.to_owned(),
-        };
+    /// The add that `ticket` names, while it stands (no act on that event and no change of it in
+    /// the file since): `Some` with the refusal of its last Undo, if any.
+    pub fn added_by(
+        &self,
+        ticket: &crate::design::results::Ticket,
+    ) -> Option<Option<crate::design::results::Refusal>> {
+        self.results
+            .added
+            .get_by(ticket)
+            .map(|shown| shown.refusal().cloned())
+    }
+
+    /// The Undo of the add that `ticket` names, from another page that holds it (Trackers): the
+    /// same check as the Timeline's own press. A refusal stays on the result, with its words, on
+    /// both pages; the ticket stays for another press.
+    pub fn undo_added_kept(&mut self, ticket: &crate::design::results::Ticket) -> Option<String> {
         let on_disk = self.on_disk();
         let events = &self.events;
-        #[allow(
-            clippy::disallowed_methods,
-            reason = "an event is added once (a new add is a new event), so its owner names one result, never a newer one"
-        )]
-        let undone = self
+        let (_, id) = self
             .results
             .added
-            .undo(&owner, |added| as_added(added, events, on_disk.as_deref()));
-        let (_, id) = undone?.ok()?;
+            .undo_or_refuse_kept(ticket, |added| as_added(added, events, on_disk.as_deref()))
+            .ok()?;
         self.remove(&id);
         Some(id)
     }

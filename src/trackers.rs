@@ -565,10 +565,11 @@ pub fn refusal(
 }
 
 /// `Add to Timeline` made this event for this entry. Its `Undo add` is the Timeline's own result
-/// for that event (`timeline::Added`): it shows while that result stands
-/// (`Timeline::add_stands`), so it ends at the next act on the event, a change of the event in
-/// the file, or the end of the session, never by time.
-#[derive(Clone, Debug)]
+/// for that event (`timeline::Added`), held by its ticket: it shows while that result stands
+/// (`Timeline::added_by`), so it ends at the next act on the event, a change of the event in
+/// the file, or the end of the session, never by time. A press goes the Timeline's way
+/// (`Timeline::undo_added_kept`): a refusal stays on the result, and shows here too.
+#[derive(Debug)]
 pub struct Added {
     pub entry: String,
     pub event: String,
@@ -576,6 +577,13 @@ pub struct Added {
     pub title: String,
     /// The Timeline's words while this event is not saved in `Timeline.md`.
     pub not_saved: Option<String>,
+    /// The Timeline's result for the add (`Results::record_ticketed`).
+    pub ticket: crate::design::results::Ticket,
+    /// Why its last Undo was refused, as the Timeline's result holds it.
+    pub refused: Option<crate::design::results::Refusal>,
+    /// The Timeline's Add results as last read (`Timeline::added_revision`): an unchanged
+    /// frame reads nothing.
+    pub seen: Option<crate::design::memo::Revision>,
 }
 
 /// The trackers of the active campaign: the definitions in play, the ledger as read, and the

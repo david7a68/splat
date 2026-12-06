@@ -318,6 +318,12 @@ pub enum OwnFile {
     Generated,
     /// A recording that holds no sound.
     EmptyRecording,
+    /// A copy Splat generated, whose exact bytes an archive beside it holds now (the sheet
+    /// refresh's and the package review's retired copies).
+    Archived,
+    /// A second name Splat gave a file for one step of a removal, while the file it names is
+    /// still at its first name (an edit in place changed both names).
+    SecondName,
 }
 
 impl Removed {

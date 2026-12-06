@@ -3220,6 +3220,65 @@ fn a_link_card_names_what_its_press_opens() {
     for path in ["Places/North/Twin Ford.md", "Places/South/Twin Ford.md"] {
         assert!(drawn(&mut shell, path), "the choice {path:?}");
     }
+    // #1172 (P2): the choice is a view of Lookup in its own right. A session link to the two
+    // notes, pressed while Lookup reads a found note (a Timeline event), shows the choice, and
+    // the keyboard picks each note.
+    shell.update(|root, _, cx| {
+        let id = root.app.timeline.add(crate::timeline::Kind::Event, None);
+        if let Some(event) = root.app.timeline.event_mut(&id) {
+            event.title = "Kestrel crossing".into();
+        }
+        cx.notify();
+    });
+    // Lookup reads its found notes again when it opens.
+    shell.press("escape");
+    shell.click("Lookup");
+    shell.settle();
+    for path in ["Places/North/Twin Ford.md", "Places/South/Twin Ford.md"] {
+        shell.update(|root, _, cx| {
+            root.app.lookup.set_query("kestrel crossing");
+            cx.notify();
+        });
+        shell.settle();
+        let showing = shell.read(|root| root.app.lookup.showing());
+        assert!(
+            matches!(showing, crate::lookup::panel_view::Showing::Written(_)),
+            "Lookup reads the event: {showing:?}"
+        );
+        shell.update(|root, _, cx| {
+            assert!(root.app.lookup.open_name("Twin Ford"));
+            cx.notify();
+        });
+        shell.settle();
+        assert_eq!(
+            shell.read(|root| root.app.lookup.showing()),
+            crate::lookup::panel_view::Showing::Choice
+        );
+        assert!(
+            drawn(&mut shell, &format!("{LINK_MANY} Choose one.")),
+            "the choice is drawn over the event"
+        );
+        let choice = shell
+            .bounds(path)
+            .unwrap_or_else(|| panic!("the choice {path:?}"));
+        let mut reached = false;
+        for _ in 0..80 {
+            shell.press("tab");
+            if crate::gui::kit::probe::focused()
+                .is_some_and(|(bounds, _)| bounds.intersects(&choice))
+            {
+                reached = true;
+                break;
+            }
+        }
+        assert!(reached, "Tab reaches the choice {path:?}");
+        shell.press("enter");
+        assert_eq!(
+            shell.read(crate::gui::pages::lookup::reading),
+            Some(crate::world::note_id(path)),
+            "Enter on {path:?} opens it"
+        );
+    }
     shell.press("escape");
     rest_pointer(&mut shell, gpui::point(px(1800.0), px(1000.0)));
     for (words, kind, facts, line) in [

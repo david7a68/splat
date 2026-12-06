@@ -367,7 +367,7 @@ impl EntitySnapshot {
             if !put(
                 &write.path,
                 previous,
-                Some(&write.text),
+                &write.text,
                 "Could not update a package note.",
             )? {
                 return Ok(false);
@@ -376,7 +376,7 @@ impl EntitySnapshot {
         if let Some((previous, text)) = &routed.manifest {
             let path = campaign.join(campaign_package::FOLDER).join("Package.md");
             let words = "Could not save the campaign package.";
-            if !put(&path, previous.as_deref(), Some(text), words)? {
+            if !put(&path, previous.as_deref(), text, words)? {
                 return Ok(false);
             }
         }
@@ -403,16 +403,11 @@ impl EntitySnapshot {
                     return Ok(false);
                 }
                 if note.edited {
-                    report(archived, archive_copy(&note.path, previous)?);
+                    report(archived, archive_copy(&note.path, previous)?.into_path());
                 }
                 words = "Could not replace campaign copy.";
             }
-            if !put(
-                &note.path,
-                note.previous.as_deref(),
-                Some(&note.text),
-                words,
-            )? {
+            if !put(&note.path, note.previous.as_deref(), &note.text, words)? {
                 return Ok(false);
             }
         }
@@ -430,22 +425,23 @@ impl EntitySnapshot {
                 let copy = parts(&former.text);
                 let text = stamped(copy.generated, copy.notes);
                 let words = "Could not replace campaign copy.";
-                if !put(&former.path, Some(&former.text), Some(&text), words)? {
+                if !put(&former.path, Some(&former.text), &text, words)? {
                     return Ok(false);
                 }
                 continue;
             }
             let archive = archive_copy(&former.path, &former.text)?;
-            if former.edited {
-                report(archived, archive);
-            }
-            if !put(
+            // The archive holds the copy's exact bytes: the copy that stays.
+            if !put_away(
                 &former.path,
-                Some(&former.text),
-                None,
+                &former.text,
+                &archive,
                 "Could not remove campaign copy.",
             )? {
                 return Ok(false);
+            }
+            if former.edited {
+                report(archived, archive.into_path());
             }
         }
         let relative = character_path
@@ -689,17 +685,39 @@ fn checksum(generated: &str) -> String {
 pub(super) fn stamped(generated: &str, notes: &str) -> String {
     format!("{generated}{MARKER}{} -->\n{notes}", checksum(generated))
 }
-/// Puts `after` at `path` (`None`: removes it) only while the file holds `expected`, through the
-/// one conditional write (`disk::write`). `Ok(false)`: the file changed since it was read, and
-/// the save reads it again; `words` say what failed otherwise.
+/// Puts `after` at `path` only while the file holds `expected`, through the one conditional
+/// write (`disk::write`). `Ok(false)`: the file changed since it was read, and the save reads it
+/// again; `words` say what failed otherwise.
 fn put(
     path: &Path,
     expected: Option<&str>,
-    after: Option<&str>,
+    after: &str,
+    words: &'static str,
+) -> Result<bool, CampaignCopyError> {
+    answer(
+        path,
+        disk::write(path, expected.map(str::as_bytes), after.as_bytes()),
+        words,
+    )
+}
+/// Removes a retired copy at `path` only while it holds `expected`, whose exact bytes `archive`
+/// holds (`disk::remove`); answers as `put`.
+fn put_away(
+    path: &Path,
+    expected: &str,
+    archive: &Archive,
+    words: &'static str,
+) -> Result<bool, CampaignCopyError> {
+    let removed = disk::remove(path, expected.as_bytes(), disk::Kept::Archive(archive));
+    answer(path, removed, words)
+}
+fn answer(
+    path: &Path,
+    written: splat_campaign::file_batch::Written,
     words: &'static str,
 ) -> Result<bool, CampaignCopyError> {
     use splat_campaign::file_batch::{Refusal, Written};
-    match disk::write(path, expected.map(str::as_bytes), after.map(str::as_bytes)) {
+    match written {
         // The change is on disk. A failed folder sync is not shown: a save of the campaign
         // copy has no notice for a done write (a gap the PR names).
         Written::Done(()) | Written::Unsynced((), _) => Ok(true),
@@ -712,9 +730,24 @@ fn put(
     }
 }
 /// A temporary file beside `path`, holding `bytes` on disk, ready to persist.
+/// An archive that holds a campaign copy's exact bytes (`archive_copy`): what keeps its words
+/// when Splat removes the copy (`disk::Kept::Archive`). Only `archive_copy` makes one.
+pub(super) struct Archive(PathBuf);
+
+impl Archive {
+    pub(super) fn into_path(self) -> PathBuf {
+        self.0
+    }
+
+    /// The archive still holds `bytes`: an archive may be deleted at any time.
+    pub(super) fn holds(&self, bytes: &[u8]) -> bool {
+        fs::read(&self.0).is_ok_and(|held| held == bytes)
+    }
+}
+
 /// Keeps `text` in the first archive name that holds it or is unused, and never overwrites an
 /// archive. These names do not end in `.md`, so the content reader skips them.
-pub(super) fn archive_copy(path: &Path, text: &str) -> Result<PathBuf, CampaignCopyError> {
+pub(super) fn archive_copy(path: &Path, text: &str) -> Result<Archive, CampaignCopyError> {
     let base = path.with_extension("md.splat-archive");
     let parent = path.parent().ok_or("Invalid campaign copy path")?;
     fs::create_dir_all(parent).map_err(|_| "Could not create campaign character folder.")?;
@@ -722,13 +755,13 @@ pub(super) fn archive_copy(path: &Path, text: &str) -> Result<PathBuf, CampaignC
         .chain((1u32..).map(|n| PathBuf::from(format!("{}.{n}", base.display()))))
     {
         match fs::read(&archive) {
-            Ok(bytes) if bytes == text.as_bytes() => return Ok(archive),
+            Ok(bytes) if bytes == text.as_bytes() => return Ok(Archive(archive)),
             Ok(_) => continue,
             Err(e) if e.kind() == ErrorKind::NotFound => {}
             Err(e) => return Err(splat_content::file_fault::on_read(&archive)(e).into()),
         }
         match disk::create(&archive, text.as_bytes()) {
-            Ok(()) => return Ok(archive),
+            Ok(()) => return Ok(Archive(archive)),
             Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
             Err(e) => return Err(splat_content::file_fault::on_write(&archive)(e).into()),
         }

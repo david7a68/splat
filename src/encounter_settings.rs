@@ -287,7 +287,16 @@ impl Options {
             return Err(words.join(" "));
         }
         let mut warnings = Vec::new();
-        for (source, _, bytes) in copied {
+        for (source, destination, bytes) in copied {
+            // `OwnFile::Moved` is true only while the copy holds these bytes: a sync or the DM
+            // may have taken it away or changed it since.
+            if fs::read(&destination).ok().as_deref() != Some(bytes.as_slice()) {
+                warnings.push(format!(
+                    "{} stays in the old folder: its copy in the new folder is gone or changed.",
+                    source.display()
+                ));
+                continue;
+            }
             match remove_read(&source, &bytes).forget_own(OwnFile::Moved) {
                 Written::Done(()) => {}
                 Written::Refused(refusal @ (Refusal::Io(_) | Refusal::Unreadable(_))) => {

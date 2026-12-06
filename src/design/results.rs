@@ -521,6 +521,26 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
         Hold { order }
     }
 
+    /// `record`, and a [`Ticket`] for the act's own Undo control on another page that is not
+    /// this store's kept line (Trackers' `Undo add` of a Timeline event). The holder presses
+    /// with [`Results::undo_or_refuse_kept`], which keeps a refusal on the entry, and reads the
+    /// entry with [`Results::get_by`] only when the store's revision changed.
+    pub fn record_ticketed(&mut self, value: T) -> Ticket {
+        const {
+            assert!(
+                T::LIFE.is_none(),
+                "this kind has a life: record it with `record_timed`, which arms its end"
+            )
+        };
+        self.keep(value);
+        let order = self
+            .entries
+            .last()
+            .map(|entry| entry.order)
+            .expect("the entry just kept");
+        Ticket { order }
+    }
+
     /// Change the value of the entry `hold` names, in place, as `revise_by` does for a ticket:
     /// the same entry, place and owner; only the value changes, and no order is issued. An
     /// entry replaced or ended since is [`Gone`], and `change` does not run.
@@ -655,10 +675,20 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
 
     /// The entry `ticket` names, if it still stands.
     pub fn get_by(&self, ticket: &Ticket) -> Option<Shown<'_, T>> {
+        self.at_order(ticket.order)
+            .map(|at| Self::shown(&self.entries[at]))
+    }
+
+    /// The place of the entry with this order. `keep` appends each entry with a newer order and
+    /// nothing else adds one, so the entries are in order: a binary search, which visits
+    /// O(log n) entries.
+    fn at_order(&self, order: ResultOrder) -> Option<usize> {
         self.entries
-            .iter()
-            .find(|entry| entry.order == ticket.order)
-            .map(Self::shown)
+            .binary_search_by(|entry| {
+                projection::count(|work| work.looked += 1);
+                entry.order.cmp(&order)
+            })
+            .ok()
     }
 
     /// The results of one scope, newest first.
@@ -745,17 +775,24 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
         ticket: Ticket,
         run: impl FnOnce(&T) -> Result<R, Refusal>,
     ) -> Result<(T, R), ByTicket<()>> {
+        self.undo_or_refuse_kept(&ticket, run)
+    }
+
+    /// [`Results::undo_or_refuse`] by a ticket its holder keeps ([`Results::record_ticketed`]):
+    /// after a refusal the entry and the ticket stay, so the holder shows the refusal and can
+    /// press again.
+    pub fn undo_or_refuse_kept<R>(
+        &mut self,
+        ticket: &Ticket,
+        run: impl FnOnce(&T) -> Result<R, Refusal>,
+    ) -> Result<(T, R), ByTicket<()>> {
         const {
             assert!(
                 matches!(T::ENDS.press, Press::Undo),
                 "this kind has no Undo: its press is not `Press::Undo`"
             )
         };
-        let at = self
-            .entries
-            .iter()
-            .position(|entry| entry.order == ticket.order)
-            .ok_or(ByTicket::Gone)?;
+        let at = self.at_order(ticket.order).ok_or(ByTicket::Gone)?;
         let result = run(&self.entries[at].value);
         let order = act_order();
         // Either way its line changes: it goes, or it opens with the refusal's words.
