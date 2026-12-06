@@ -1785,15 +1785,24 @@ fn world_note_renamed_takes_the_file_name() {
     // the files check that follows lets the next press read the change.
     shell.update(|root, _, _| root.app.world_page.reader.hold_rename = true);
     shell.click("Rename the file to Rook Ambry.md");
-    assert!(shell.bounds("Checking the files…").is_some(), "the row says the check runs");
+    assert!(
+        shell.bounds("Checking the files…").is_some(),
+        "the row says the check runs"
+    );
     shell.capture("world-note-renamed__01a-checking-the-files__1200x800");
     let harbor_id = note_id(&mut shell, "Harbor");
     shell.update(|root, _, _| root.app.world_page.press_note(harbor_id));
     assert!(shell.bounds("Checking the files…").is_none());
     shell.update(|root, _, _| root.app.world_page.press_note(rook));
-    assert!(shell.bounds("Checking the files…").is_some(), "the check is the note's");
+    assert!(
+        shell.bounds("Checking the files…").is_some(),
+        "the check is the note's"
+    );
     let vale = root_path.join("NPCs/Rook Vale.md");
-    let outside = format!("{}An outside edit.\n", std::fs::read_to_string(&vale).unwrap());
+    let outside = format!(
+        "{}An outside edit.\n",
+        std::fs::read_to_string(&vale).unwrap()
+    );
     std::fs::write(&vale, &outside).unwrap();
     shell.update(|root, _, _| root.app.world_page.reader.hold_rename = false);
     assert!(

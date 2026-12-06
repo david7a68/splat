@@ -6186,7 +6186,10 @@ mod tests {
             crate::state_context::Waker::default(),
         );
         assert!(reader.wait_for_rename());
-        append(&dir.path().join("Broken.md"), "An edit before the writes.\n");
+        append(
+            &dir.path().join("Broken.md"),
+            "An edit before the writes.\n",
+        );
         assert_eq!(
             reader.follow_rename(Some(&campaign)),
             Some(model::RenameEnd::Refused)
