@@ -865,6 +865,7 @@ fn stream(
             Block::Hidden { comment: true } => Other::Drawn("comment".into()),
             Block::Managed(name) => Other::Drawn(format!("managed {name}")),
             Block::Heading(words) => Other::Drawn(format!("heading {words}")),
+            Block::Anchor(id) => Other::Drawn(format!("block ^{id}")),
             Block::Section { title, .. } => Other::Drawn(format!("section {title}")),
             Block::Figures(figures, caption) => Other::Drawn(format!(
                 "figures {:?} {caption}",

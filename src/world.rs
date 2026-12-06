@@ -450,9 +450,9 @@ pub fn each_link(text: &str) -> Vec<(std::ops::Range<usize>, bool, String, Optio
             break;
         };
         let embed = text[..start].ends_with('!');
-        let mut parts = text[inner..end].splitn(2, '|');
-        let target = parts.next().unwrap_or("").trim_end_matches('\\').trim();
-        let words = parts.next().map(|words| words.trim().to_owned());
+        let inside = splat::content::links::Inside::of(&text[inner..end]);
+        let target = inside.target.trim();
+        let words = inside.label.map(|words| words.trim().to_owned());
         if !target.is_empty() && !target.contains('\n') {
             let at = if embed { start - 1 } else { start };
             found.push((at..end + 2, embed, target.to_owned(), words));
@@ -501,6 +501,13 @@ pub fn links_in(body: &str) -> Vec<String> {
     let mut links = Vec::new();
     outside_code(body, |part, _| {
         for (_, _, target, _) in each_link(part) {
+            // A Timeline event's link names no note (`LinkText::event`).
+            if splat::content::links::LinkText::of(&target)
+                .event()
+                .is_some()
+            {
+                continue;
+            }
             let name = target.split('#').next().unwrap_or("").trim().to_lowercase();
             if !name.is_empty() {
                 links.push(name);
@@ -571,13 +578,20 @@ pub fn rename_links_with(
                 .map_or((target.as_str(), String::new()), |(name, heading)| {
                     (name, format!("#{heading}"))
                 });
-            match new_name(name) {
-                // An embed stays one: its `!` is in the link's range.
+            // A Timeline event's link names no note (`LinkText::event`): it keeps its name.
+            let event = splat::content::links::LinkText::of(&target)
+                .event()
+                .is_some();
+            match (!event).then(|| new_name(name)).flatten() {
+                // An embed stays one: its `!` is in the link's range. A table's `\|` stays.
                 Some(new) => {
+                    let written = part[range.clone()].trim_start_matches('!');
+                    let bar =
+                        splat::content::links::Inside::of(&written[2..written.len() - 2]).bar();
                     output.push_str(&format!(
                         "{}[[{new}{heading}{}]]",
                         if embed { "!" } else { "" },
-                        words.map_or(String::new(), |words| format!("|{words}"))
+                        words.map_or(String::new(), |words| format!("{bar}{words}"))
                     ));
                     count += 1;
                 }
@@ -1596,7 +1610,61 @@ fn create_with_details(
     kind: &WorldType,
     details: &str,
 ) -> Result<Uuid, String> {
-    create_at(campaign, name, kind, details).map(|(id, _, _)| id)
+    create_at(campaign, name, kind, details).map(|made| made.id)
+}
+
+/// A new note's file as Splat made it (`create_made`): what its Undo checks before it removes
+/// the file (`unmake`). Only the create makes one, from the bytes it wrote.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MadeNote {
+    pub id: Uuid,
+    pub name: String,
+    /// Its path from the campaign's root.
+    pub relative: String,
+    /// The words it wrote.
+    pub text: String,
+    print: batch::Print,
+}
+
+/// `create_entry` (or `create_generated`, with the NPC's `details`), giving back what it made,
+/// for an Undo.
+pub fn create_made(
+    campaign: &Campaign,
+    name: &str,
+    kind: &WorldType,
+    details: &str,
+) -> Result<MadeNote, String> {
+    create_at(campaign, name, kind, details)
+}
+
+/// Why a made note's file is not as Splat made it, in the DM's words.
+fn made_changed(made: &MadeNote) -> String {
+    format!(
+        "“{}” changed or moved since Splat made it, so it stays.",
+        made.name
+    )
+}
+
+/// Whether the made note's file still holds the bytes Splat wrote: the check before its Undo
+/// acts. It reads and changes nothing else.
+pub fn made_unchanged(campaign_root: &Path, made: &MadeNote) -> Result<(), String> {
+    match file_fault::read_note(campaign_root, &made.relative) {
+        Ok(text) if batch::Print::of(text.as_bytes()) == made.print => Ok(()),
+        _ => Err(made_changed(made)),
+    }
+}
+
+/// Undo of a made note: the file goes only while it holds the bytes Splat wrote; else it stays,
+/// and the reason says why.
+pub fn unmake(campaign_root: &Path, made: &MadeNote) -> Result<(), String> {
+    let path = note_path(campaign_root, &made.relative)?;
+    match batch::remove_seen(&path, &made.print) {
+        batch::Written::Done(_) | batch::Written::Unsynced(..) => Ok(()),
+        batch::Written::Refused(batch::Refusal::Changed) => Err(made_changed(made)),
+        other => Err(other
+            .words(&path)
+            .unwrap_or_else(|| format!("“{}” could not be removed.", made.name))),
+    }
 }
 
 /// Where a new entry named `name` of `kind` would go, from the campaign's root: the path
@@ -1621,7 +1689,7 @@ fn create_at(
     name: &str,
     kind: &WorldType,
     details: &str,
-) -> Result<(Uuid, String, String), String> {
+) -> Result<MadeNote, String> {
     let relative = planned_entry(campaign, name, kind)?;
     let name = name.trim();
     let folder = folder_for(campaign, kind);
@@ -1653,7 +1721,13 @@ fn create_at(
     } else {
         id
     };
-    Ok((id, relative, text))
+    Ok(MadeNote {
+        id,
+        name: name.to_owned(),
+        relative,
+        print: batch::Print::of(text.as_bytes()),
+        text,
+    })
 }
 
 /// What giving a note a type gives the DM, in the DM's words. It does not repeat the section
@@ -1746,7 +1820,8 @@ impl NewNote {
     ) -> Result<(Value, Created), String> {
         let relative = planned_entry(campaign, &self.name, &self.kind)?;
         let link = new_note_link(index, &self.name, &relative)?;
-        let (_, path, text) = create_at(campaign, &self.name, &self.kind, "")?;
+        let made = create_at(campaign, &self.name, &self.kind, "")?;
+        let (path, text) = (made.relative, made.text);
         if path != relative {
             return Err(format!(
                 "{path} was made in place of {relative}, so the value was not set."
@@ -2007,7 +2082,8 @@ pub fn make_npc_note(
     campaign: &Campaign,
     entry: &Entry,
 ) -> Result<Uuid, String> {
-    let (id, path, _) = create_at(campaign, &entry.name, &WorldType::NPC, "")?;
+    let made = create_at(campaign, &entry.name, &WorldType::NPC, "")?;
+    let (id, path) = (made.id, made.relative);
     let text = file_fault::read_note(&campaign.path, &path)?;
     let npc = Entry::parse(&path, &text)?;
     set_world_field(
@@ -5157,6 +5233,20 @@ mod tests {
                 .replace("[[Cinder Wolf#Bite|fang]]", "[[Ash Wolf#Bite|fang]]")
                 .replace("![[cinder wolf#^den]]", "![[Ash Wolf#^den]]")
         );
+        // A note named Timeline: its own links follow it; an event's link keeps its name.
+        let text = "[[Timeline]] [[Timeline#Days]] [[Timeline#^t-1|Storm]]\n";
+        let (after, count) = rename_note_links(text, "Timeline", "Calendar");
+        assert_eq!(
+            after, "[[Calendar]] [[Calendar#Days]] [[Timeline#^t-1|Storm]]\n",
+            "an event's link is not a link to the note named Timeline"
+        );
+        assert_eq!(count, 2, "two links to the note named Timeline");
+        let (after, _) =
+            rename_note_links("| [[Cinder Wolf\\|fang]] |\n", "Cinder Wolf", "Ash Wolf");
+        assert_eq!(
+            after, "| [[Ash Wolf\\|fang]] |\n",
+            "a link in a table keeps its escaped bar"
+        );
     }
 
     #[test]
@@ -5404,6 +5494,11 @@ mod tests {
         assert_eq!(
             links_in(body),
             ["verori", "gate mechanics", "kaun", "map.png", "gone.png"]
+        );
+        assert_eq!(
+            links_in("[[Timeline#^t-1|Storm]] [[Timeline]]"),
+            ["timeline"],
+            "an event's link names no note"
         );
     }
 
