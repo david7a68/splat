@@ -542,8 +542,28 @@ impl Sessions {
         self.recordings.len()
     }
 
+    /// The note's outline: its headings and how many words it shows, each read once per
+    /// revision of its words (`NoteBody::headings`, `NoteBody::word_count`).
+    pub fn gv_note_outline(&self) -> Option<(std::sync::Arc<crate::sessions::Headings>, usize)> {
+        let body = &self.draft.as_ref()?.body;
+        Some((body.headings(), body.word_count()))
+    }
+
     pub fn gv_reading_note(&self) -> bool {
         self.reading_note
+    }
+
+    /// Write, with the caret at byte `at` of the whole note, shown once by the page's editor
+    /// (`gv_take_caret_to_show`): the place the DM read last.
+    pub fn gv_show_in_write(&mut self, at: usize) {
+        let Some(session) = self.selected else {
+            return;
+        };
+        self.caret_to_show = self
+            .draft
+            .as_ref()
+            .and_then(|draft| draft.body.place_now(at..at))
+            .map(|place| (session, place));
     }
 
     pub fn gv_toggle_reading(&mut self) {
@@ -1396,8 +1416,11 @@ impl Sessions {
 
 /// One part of the note's Read view.
 pub enum ReadPart {
-    /// Markdown to read.
-    Words(String),
+    /// Markdown to read, with its lines that are lines of the note (`LineAt`), in order.
+    Words {
+        words: String,
+        lines: std::sync::Arc<[LineAt]>,
+    },
     /// An embedded note, or a note's heading, under `From <note>`.
     Embed {
         from: EmbedFrom,
@@ -1418,6 +1441,22 @@ pub enum EmbedFrom {
     Note(Uuid),
 }
 
+/// A line of Read's words that is a line of the note: its start in the part's words (`read`)
+/// and in the note (`note`). Read's place and the note's byte go both ways through these
+/// (`ReadView::note_byte`, `ReadView::read_place`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LineAt {
+    pub read: usize,
+    pub note: usize,
+}
+
+/// A place in Read: a part (counted over `before`, then `after`) and a byte of its words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReadPlace {
+    pub part: usize,
+    pub at: usize,
+}
+
 /// The note's Read view.
 pub struct ReadView {
     pub written: bool,
@@ -1425,6 +1464,42 @@ pub struct ReadView {
     /// The plan's count line in the tab layout, and what follows it.
     pub summary: Option<String>,
     pub after: Vec<ReadPart>,
+}
+
+impl ReadView {
+    /// Each part, `before` then `after`, with its lines that are lines of the note.
+    fn lined(&self) -> impl Iterator<Item = (usize, &[LineAt])> {
+        self.before
+            .iter()
+            .chain(&self.after)
+            .enumerate()
+            .map(|(part, words)| match words {
+                ReadPart::Words { lines, .. } => (part, &lines[..]),
+                ReadPart::Embed { .. } | ReadPart::Gone(_) => (part, &[][..]),
+            })
+    }
+
+    /// The note's byte at Read's place `place`: the line of the note that the part's line at or
+    /// before it is (a line Read did not take from the note stands at the line before it). `None`
+    /// before the first such line of the part.
+    pub fn note_byte(&self, place: ReadPlace) -> Option<usize> {
+        let (_, lines) = self.lined().nth(place.part)?;
+        let line = lines[..lines.partition_point(|line| line.read <= place.at)].last()?;
+        Some(line.note)
+    }
+
+    /// Read's place of the note's byte `at`: the start of the last line of Read's words that is
+    /// a line of the note at or before `at`. `None` when Read shows none before it.
+    pub fn read_place(&self, at: usize) -> Option<ReadPlace> {
+        self.lined()
+            .flat_map(|(part, lines)| lines.iter().map(move |line| (part, line)))
+            .take_while(|(_, line)| line.note <= at)
+            .last()
+            .map(|(part, line)| ReadPlace {
+                part,
+                at: line.read,
+            })
+    }
 }
 
 /// The rule of the first key after a step of the run: after a step of the run, the DM's next

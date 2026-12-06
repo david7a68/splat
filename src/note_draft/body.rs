@@ -51,6 +51,8 @@ pub struct NoteBody {
     /// The Timeline event ids this revision's words link to, read once when a feature asks
     /// (`mentions`).
     mentions: OnceLock<Vec<String>>,
+    /// How many words this revision's words show, counted once when a view asks (`word_count`).
+    counted: OnceLock<usize>,
 }
 
 impl NoteBody {
@@ -62,6 +64,7 @@ impl NoteBody {
             snapshot: OnceLock::new(),
             headings: OnceLock::new(),
             mentions: OnceLock::new(),
+            counted: OnceLock::new(),
         };
         let text = text.into();
         let _ = body.loaded(move |draft| draft.replace(text));
@@ -112,6 +115,7 @@ impl NoteBody {
         self.snapshot = OnceLock::new();
         self.headings = OnceLock::new();
         self.mentions = OnceLock::new();
+        self.counted = OnceLock::new();
     }
 
     /// The headings of the words now (`crate::sessions::headings`): read once per revision, so
@@ -120,6 +124,12 @@ impl NoteBody {
         std::sync::Arc::clone(self.headings.get_or_init(|| {
             std::sync::Arc::new(crate::note_draft::headings::headings(self.as_str()))
         }))
+    }
+
+    /// How many words the note shows now (`word_count`), counted once per revision: a frame
+    /// that changes nothing reads the kept count.
+    pub fn word_count(&self) -> usize {
+        *self.counted.get_or_init(|| word_count(self.as_str()))
     }
 
     /// The Timeline event ids the words now link to (`referenced_ids`), read once per revision.
@@ -277,6 +287,7 @@ impl Clone for NoteBody {
             snapshot: self.snapshot.clone(),
             headings: self.headings.clone(),
             mentions: self.mentions.clone(),
+            counted: self.counted.clone(),
         }
     }
 }
@@ -299,5 +310,97 @@ impl NoteBody {
     /// The words, as the body ends.
     pub fn into_string(self) -> String {
         self.text.into_string()
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    static COUNTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many times a note's words were counted on this thread (`word_count`): a test reads it,
+/// and a frame where nothing changed counts none.
+#[cfg(any(test, feature = "test-support"))]
+pub fn words_counted() -> usize {
+    COUNTED.with(std::cell::Cell::get)
+}
+
+/// The words `body` shows, as the Reader's parse reads them (`note_editor::parse`): the runs of
+/// letters between blanks in its text and code. The marks are no words, so `**bold** word` is
+/// two and a link counts its label, not its target; a block's end and a line break end a word.
+/// O(the words), once per revision (`NoteBody::word_count`).
+pub fn word_count(body: &str) -> usize {
+    #[cfg(any(test, feature = "test-support"))]
+    COUNTED.with(|counted| counted.set(counted.get() + 1));
+    use pulldown_cmark::Event;
+    let mut count = 0;
+    // Whether the last letter read was inside a word: a mark between two letters joins them.
+    let mut inside = false;
+    for (event, _) in crate::note_editor::parse(body) {
+        let text = match &event {
+            Event::Text(text) | Event::Code(text) => text,
+            Event::Start(_) | Event::End(_) => {
+                // A block's edges end a word; an inline mark (`**`, a link) does not.
+                if !matches!(
+                    &event,
+                    Event::Start(
+                        pulldown_cmark::Tag::Emphasis
+                            | pulldown_cmark::Tag::Strong
+                            | pulldown_cmark::Tag::Strikethrough
+                            | pulldown_cmark::Tag::Link { .. }
+                    ) | Event::End(
+                        pulldown_cmark::TagEnd::Emphasis
+                            | pulldown_cmark::TagEnd::Strong
+                            | pulldown_cmark::TagEnd::Strikethrough
+                            | pulldown_cmark::TagEnd::Link
+                    )
+                ) {
+                    inside = false;
+                }
+                continue;
+            }
+            _ => {
+                inside = false;
+                continue;
+            }
+        };
+        for letter in text.chars() {
+            if letter.is_whitespace() {
+                inside = false;
+            } else if !inside {
+                inside = true;
+                count += 1;
+            }
+        }
+    }
+    count
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The words a note shows: the marks are no words and join none, a link counts its label,
+    /// a block's end ends a word, and another script's words count as their blanks part them.
+    #[test]
+    fn the_words_a_note_shows_are_counted_once_a_revision() {
+        assert_eq!(word_count(""), 0);
+        assert_eq!(word_count("# The Ford\n\nThe **bold** word."), 5);
+        assert_eq!(
+            word_count("**half**way and [the gate](https://gate.example)"),
+            4
+        );
+        assert_eq!(
+            word_count("- one\n- two\n\n| a | b |\n| - | - |\n| c | d |"),
+            6
+        );
+        assert_eq!(word_count("Café 東京 🐉"), 3);
+        let mut body = NoteBody::new("One two.");
+        let counted = words_counted();
+        assert_eq!(body.word_count(), 2);
+        assert_eq!(body.word_count(), 2);
+        assert_eq!(words_counted(), counted + 1, "once for the revision");
+        assert!(body.own_words("One two three.", None));
+        assert_eq!(body.word_count(), 3, "counted again after an edit");
     }
 }

@@ -463,7 +463,7 @@ fn shown_words(parts: &[crate::sessions::page::gpui_facade::ReadPart]) -> String
     parts
         .iter()
         .map(|part| match part {
-            ReadPart::Words(words) | ReadPart::Gone(words) => words.as_str(),
+            ReadPart::Words { words, .. } | ReadPart::Gone(words) => words.as_str(),
             ReadPart::Embed { words, .. } => words.as_str(),
         })
         .collect()
@@ -6865,6 +6865,51 @@ fn find_in_the_note() {
     }
     shell.click("Note text");
     let note = note_handle(&mut shell);
+    // The note's outline, beside its state: its word count, and its headings, a choice
+    // putting the caret on one.
+    let shown = note_words(&mut shell);
+    let count = splat_content_ui::note_draft::body::word_count(&shown);
+    assert!(count > 300, "{count}");
+    // A closed Outline makes none of its items, however often the page is drawn.
+    crate::gui::kit::menu::ITEMS_MADE.with(|made| made.set(0));
+    shell.update(|_, _, cx| cx.refresh_windows());
+    shell.settle();
+    assert_eq!(
+        crate::gui::kit::menu::ITEMS_MADE.with(std::cell::Cell::get),
+        0,
+        "a closed menu makes no items"
+    );
+    shell.click("Outline");
+    assert!(
+        crate::gui::kit::menu::ITEMS_MADE.with(std::cell::Cell::get) > 0,
+        "the open menu makes its items"
+    );
+    // The menu's heading is the count (`session-outline__01-open`), read once per revision.
+    let counted = splat_content_ui::note_draft::body::words_counted();
+    assert_eq!(
+        shell.read(|root| root.app.sessions.gv_note_outline().map(|(_, words)| words)),
+        Some(count)
+    );
+    shell.update(|_, _, cx| cx.refresh_windows());
+    shell.settle();
+    assert_eq!(
+        splat_content_ui::note_draft::body::words_counted(),
+        counted,
+        "frames that change nothing count no words"
+    );
+    assert!(
+        shell.bounds("Recap of last time").is_some(),
+        "the menu lists the headings"
+    );
+    capture(&mut shell, "session-outline__01-open__960x1080");
+    shell.click("What happened");
+    let heading = shown.find("What happened").expect("the heading");
+    let outlined = note.clone();
+    assert_eq!(
+        shell.update(move |_, _, cx| outlined.read(cx).caret()),
+        heading,
+        "the outline puts the caret on the heading"
+    );
     assert!(shell.bounds("Find").is_none(), "the bar is closed");
     shell.press("ctrl-f");
     assert!(
@@ -6907,7 +6952,10 @@ fn find_in_the_note() {
     shell.press("escape");
     assert!(shell.bounds("Find").is_none(), "Escape closes the bar");
     assert!(
-        shell.update(move |_, window, cx| note.focused(window, cx)),
+        {
+            let note = note.clone();
+            shell.update(move |_, window, cx| note.focused(window, cx))
+        },
         "the keyboard is back in the note"
     );
     assert!(
@@ -6916,8 +6964,186 @@ fn find_in_the_note() {
             .is_empty(),
         "no mark stays after the bar closes"
     );
+    // Ctrl+H in Write: the bar opens with its replace row. Enter in the row replaces the
+    // current match, Ctrl+Alt+Enter every match, each through the note's edit path: each is one
+    // Ctrl+Z in the note, which puts back the exact words.
+    let original = note_words(&mut shell);
+    shell.press("ctrl-h");
+    assert!(
+        shell.bounds("Replace with").is_some(),
+        "Ctrl+H shows the replace row"
+    );
+    shell.click("Replace with");
+    shell.type_text("Lamp");
+    shell.press("enter");
+    assert_eq!(
+        note_words(&mut shell).matches("Lamp line").count(),
+        1,
+        "Enter replaces the current match"
+    );
+    assert!(painted(&mut shell, "Replaced 1"), "{:?}", shell.texts());
+    capture(&mut shell, "session-find__03-replace__960x1080");
+    shell.press("ctrl-alt-enter");
+    let all = note_words(&mut shell);
+    assert!(
+        !all.to_lowercase().contains("lantern") && all.contains("Lamp line 7 "),
+        "Replace all replaces every match: {all}"
+    );
+    assert!(painted(&mut shell, "Replaced 39"), "{:?}", shell.texts());
+    shell.press("escape");
+    shell.press("ctrl-z");
+    assert_eq!(
+        note_words(&mut shell).matches("Lamp line").count(),
+        1,
+        "one Ctrl+Z takes back Replace all"
+    );
+    shell.press("ctrl-z");
+    assert_eq!(
+        note_words(&mut shell),
+        original,
+        "and one more the first replace"
+    );
+    // A replace is made from the matches drawn, on the words they were drawn on: a second
+    // Enter before the next frame is refused whole, as is Replace all after a typed letter.
+    let find = shell.read(|root| root.pages.sessions.note.page_find());
+    shell.press("ctrl-h");
+    shell.click("Replace with");
+    shell.press("ctrl-a");
+    shell.type_text("Lanterns");
+    let twice = find.clone();
+    shell.in_window(move |window, cx| {
+        twice.replace_one(window, cx);
+        twice.replace_one(window, cx);
+    });
+    let replaced = note_words(&mut shell);
+    assert!(
+        replaced.matches("Lanterns").count() == 1 && !replaced.contains("Lanternss"),
+        "the second Enter replaces nothing: {replaced}"
+    );
+    assert!(
+        painted(&mut shell, "Not replaced: the note changed"),
+        "{:?}",
+        shell.texts()
+    );
+    shell.press("escape");
+    shell.press("ctrl-z");
+    assert_eq!(note_words(&mut shell), original, "one Ctrl+Z takes it back");
+    let at = original.find("Lantern line 3 ").expect("line 3");
+    let placed = note.clone();
+    shell.update(move |_, window, cx| placed.set_caret(at, window, cx));
+    shell.press("ctrl-h");
+    shell.click("Replace with");
+    shell.press("ctrl-a");
+    shell.type_text("Lanterns");
+    let (typing, all) = (note.clone(), find.clone());
+    // The letter's effects end before the next key, as two events do; no frame comes between.
+    shell.in_window(move |window, cx| {
+        typing.commit("Q", window, cx);
+        window.defer(cx, move |window, cx| all.replace_all(window, cx));
+    });
+    let typed = note_words(&mut shell);
+    assert!(
+        typed.contains("QLantern line 3 ") && !typed.contains("Lanterns"),
+        "Replace all after a typed letter replaces nothing: {typed}"
+    );
+    assert!(
+        painted(&mut shell, "Not replaced: the note changed"),
+        "{:?}",
+        shell.texts()
+    );
+    shell.press("escape");
+    shell.press("ctrl-z");
+    assert_eq!(
+        note_words(&mut shell),
+        original,
+        "one Ctrl+Z takes the letter back"
+    );
+    // Ctrl+E switches Read and Write at the DM's place. Write to Read: the caret's line comes to
+    // Read's top. Read to Write: the caret goes to the line at Read's top.
+    let line_12 = "Lantern line 12 of the night watch.";
+    let at = note_words(&mut shell).find(line_12).expect("line 12");
+    let placed = note.clone();
+    shell.update(move |_, window, cx| placed.set_caret(at, window, cx));
+    shell.settle();
+    shell.press("ctrl-e");
+    shell.settle();
+    let tabs = shell.bounds("Write").expect("Read offers Write");
+    let top = |shell: &mut Shell, words: &str| {
+        shell
+            .texts()
+            .into_iter()
+            .find(|(text, _)| text == words)
+            .map(|(_, at)| at.top())
+    };
+    let shown = top(&mut shell, line_12).expect("line 12 is in Read's view");
+    assert!(
+        shown > tabs.bottom() && shown < tabs.bottom() + px(64.0),
+        "line 12 is at Read's top: {shown:?} below the tabs at {:?}",
+        tabs.bottom()
+    );
+    shell.press("ctrl-e");
+    shell.settle();
+    let back = note.clone();
+    assert_eq!(
+        shell.update(move |_, _, cx| back.read(cx).caret()),
+        at,
+        "Read showed the caret's line: Write keeps the caret"
+    );
+    assert!(
+        painted(&mut shell, "Lantern line 13 of the night watch."),
+        "and Write shows it"
+    );
+    // The DM scrolls Read on: Write's caret goes to the line at Read's top.
+    shell.press("ctrl-e");
+    shell.settle();
+    let in_read = top(&mut shell, line_12).expect("line 12 at Read's top");
+    shell.scroll(
+        gpui::point(tabs.center().x, in_read + px(100.0)),
+        gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-230.0))),
+        gpui::Modifiers::default(),
+    );
+    shell.settle();
+    let first = shell
+        .texts()
+        .into_iter()
+        .filter(|(text, at)| text.starts_with("Lantern line") && at.top() >= tabs.bottom())
+        .min_by(|a, b| f32::from(a.1.top()).total_cmp(&f32::from(b.1.top())))
+        .map(|(text, _)| text)
+        .expect("a line in Read's view");
+    assert_ne!(first, line_12, "Read scrolled on");
+    shell.press("ctrl-e");
+    shell.settle();
+    let back = note.clone();
+    let caret = shell.update(move |_, _, cx| back.read(cx).caret());
+    let written = note_words(&mut shell);
+    assert!(
+        written[caret..].starts_with("Lantern line") && written[..caret].ends_with('\n'),
+        "Write's caret is at a line's start: {caret}"
+    );
+    let line = written[caret..]
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .to_owned();
+    // The line at Read's top: the first whole line, or the one cut by the column's top.
+    let number = |line: &str| {
+        line.split(' ')
+            .nth(2)
+            .and_then(|n| n.parse::<i32>().ok())
+            .expect("a numbered line")
+    };
+    assert!(
+        caret > at && [0, 1].contains(&(number(&first) - number(&line))),
+        "Write's caret is on the line at Read's top: {line:?}, {first:?}"
+    );
     // Read: a press in the text, then Ctrl+F with the keyboard on the page. The bar opens with
-    // its words.
+    // its words. The button keeps the place too: Read opens at the caret's line.
+    let ferryman = note_words(&mut shell)
+        .find("The ferryman waits")
+        .expect("the line");
+    let placed = note.clone();
+    shell.update(move |_, window, cx| placed.set_caret(ferryman, window, cx));
+    shell.settle();
     shell.click("Read");
     let line = shell
         .texts()
@@ -7072,4 +7298,45 @@ fn find_in_the_note() {
         "twice the embeds is twice the find's work: {four}, then {eight}"
     );
     shell.press("escape");
+    // The bar is its note's (this session's, in this view): with it open here, another
+    // session's note drawn in the page has its own, and nothing found here replaces its words.
+    let earlier = shell
+        .read(|root| {
+            root.app
+                .sessions
+                .gv_notes()
+                .iter()
+                .find(|note| note.title == "The Ferry Road")
+                .map(|note| note.id)
+        })
+        .expect("the earlier session");
+    shell.press("ctrl-e");
+    shell.click("Note text");
+    shell.press("ctrl-h");
+    shell.press("ctrl-a");
+    shell.type_text("the");
+    assert!(
+        shell.bounds("Replace with").is_some(),
+        "the bar replaces in this note"
+    );
+    shell.update(move |root, _, _| root.app.sessions.gv_choose(earlier));
+    // In Write there too, where a replace could reach its words.
+    shell.update(|root, _, _| root.app.sessions.gv_write());
+    let theirs = note_words(&mut shell);
+    assert!(theirs.contains("The ferry waits"), "{theirs}");
+    assert!(
+        shell.bounds("Note text").is_some() && shell.bounds("Find").is_none(),
+        "the other note is in Write, with its own bar, closed"
+    );
+    let theirs_find = shell.read(|root| root.pages.sessions.note.page_find());
+    // Enter in the find field, then in Replace with.
+    shell.in_window(move |window, cx| {
+        theirs_find.go(true, window);
+        theirs_find.replace_one(window, cx);
+    });
+    assert_eq!(
+        note_words(&mut shell),
+        theirs,
+        "another session's words stay as they are"
+    );
 }

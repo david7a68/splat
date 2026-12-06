@@ -611,6 +611,14 @@ pub fn with_links(body: &str, images: &Images) -> String {
     with_named_links(body, images, &HashMap::new())
 }
 
+/// `with_links`, with the parts of `body` it replaced and the length each became.
+pub fn with_links_recorded(
+    body: &str,
+    images: &Images,
+) -> (String, Vec<(std::ops::Range<usize>, usize)>) {
+    with_named_links_recorded(body, images, &HashMap::new(), |_| NOTE_LINK)
+}
+
 /// The words a link with no words of its own shows: a session note's name as the Sessions page
 /// gives it (`Session 1: The Crossing`, from `names`, `ContentIndex::session_names`), else its
 /// heading or its target. A link to a heading of a session shows that heading.

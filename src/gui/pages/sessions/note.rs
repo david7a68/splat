@@ -8,6 +8,7 @@
 use super::NoteView;
 use super::with_plan;
 use crate::gui::{SplatRoot, kit, theme};
+use crate::sessions::page::gpui_facade::{ReadPart, ReadPlace};
 use gpui::{
     AnyElement, App, Context, ElementId, InputHandler as _, InteractiveElement, IntoElement,
     ParentElement, SharedString, Styled, Window, div,
@@ -28,9 +29,20 @@ pub(crate) struct State {
     plan_focus: Option<gpui::FocusHandle>,
     /// The Read view's column: its links are Tab stops that come into its view.
     read_scroll: gpui::ScrollHandle,
-    /// The find in the page's note, in Write and in Read, and in the Notes panel's (`kit::find`).
-    find: kit::FindHandle,
-    panel_find: kit::FindHandle,
+    /// Read's jump to the line Write's caret was on (`toggle_reading`), and the part of Read's
+    /// words it is in: only that part's reader lands it.
+    read_jump: kit::markdown::PaneJump<Uuid>,
+    read_jump_part: usize,
+    /// Each of Read's parts, `before` then `after`: a word part's source byte at a point of its
+    /// last layout, for the line at Read's top (`toggle_reading`).
+    read_probes: Vec<kit::markdown::SourceProbe>,
+    /// The session page drew `Read` or `Write` in the last frame, beside the plan or not
+    /// (`session::render`): what Ctrl+E acts on.
+    pub(super) read_toggle: Option<bool>,
+    /// The find in the page's note, in Write and in Read, and in the Notes panel's (`kit::find`),
+    /// each owned by the session note it is drawn on.
+    find: OwnedFind,
+    panel_find: OwnedFind,
     /// Where words typed or pasted while the keyboard is with the page go in this frame: the
     /// Notes panel's editor, only while the panel drew an editable note (`panel::render`). The
     /// shell writes it once a frame (`set_page_text`), so it never outlives the editor it names.
@@ -39,6 +51,37 @@ pub(crate) struct State {
     /// what the platform sends an input method's composition to (tests).
     #[cfg(test)]
     pub(crate) platform_text: Option<NoteText>,
+}
+
+/// A find bar and its owner: one session's note in one view (the page's, or the Notes
+/// panel's). Its words, current match, held place and the replace of its matches are that
+/// note's only: when the view draws another session's note, the bar is that note's, a new one,
+/// so nothing found in one note can replace words in another.
+#[derive(Default)]
+struct OwnedFind {
+    owner: Option<Uuid>,
+    find: kit::FindHandle,
+}
+
+impl State {
+    /// The page's find bar, for the note drawn in the page now (tests).
+    #[cfg(test)]
+    pub(super) fn page_find(&self) -> kit::FindHandle {
+        self.find.find.clone()
+    }
+}
+
+impl OwnedFind {
+    /// The bar of `owner`'s note: this one while it is that note's, else a new one.
+    fn of(&mut self, owner: Option<Uuid>) -> kit::FindHandle {
+        if self.owner != owner {
+            *self = Self {
+                owner,
+                find: kit::FindHandle::default(),
+            };
+        }
+        self.find.clone()
+    }
 }
 
 /// The words the DM types or pastes while the keyboard is with the page (the shell's page area,
@@ -217,6 +260,17 @@ pub(super) fn handle(root: &SplatRoot, view: &NoteView) -> Option<kit::NoteHandl
         NoteView::Tile(key) => crate::gui::pages::screen::session_editor(root, key),
         NoteView::Page | NoteView::Panel => page_editor(),
     }
+}
+
+/// The page's editor of the open note, if it was drawn (the outline's caret, Ctrl+E).
+pub(super) fn page_editor(root: &SplatRoot) -> Option<kit::NoteHandle> {
+    let session = root.app.sessions.gv_selected();
+    root.pages
+        .sessions
+        .note
+        .editors
+        .get(&(session, NoteView::Page))
+        .cloned()
 }
 
 /// The plan column's focus handle, made once (`session::render` tracks it on the plan).
@@ -521,13 +575,14 @@ fn drawn_editor(
                 .flatten()
         });
     let find = match frame {
-        Frame::Page => root.pages.sessions.note.find.clone(),
-        Frame::Panel => root.pages.sessions.note.panel_find.clone(),
+        Frame::Page => root.pages.sessions.note.find.of(session),
+        Frame::Panel => root.pages.sessions.note.panel_find.of(session),
     };
     let editor = editor.find(&find);
     let drawn = div()
         .key_context("SessionNote")
         .on_action(find.on_find())
+        .on_action(find.on_replace())
         .child(find.region())
         .relative()
         .size_full()
@@ -564,6 +619,83 @@ fn follow_link(cx: &mut Context<SplatRoot>) -> impl Fn(&str, &mut Window, &mut A
     })
 }
 
+/// Read or Write, by the tab row's button or Ctrl+E, while the page offers it: the other view
+/// opens at the DM's place. Write to Read: Read's line of the note's line the caret is on comes
+/// to Read's top (`ReadView::read_place`, Read's jump). Read to Write: the caret goes to the
+/// note's line at Read's top (`ReadView::note_byte`), and the editor shows it.
+pub(crate) fn toggle_reading(root: &mut SplatRoot, cx: &mut App) {
+    let Some(beside) = root.pages.sessions.note.read_toggle else {
+        return;
+    };
+    let index = root.app.lookup.index();
+    let view = with_plan(root, |sessions, _, book, plan| {
+        sessions.gv_read(index.as_deref(), plan, beside, book)
+    })
+    .flatten();
+    let caret = page_editor(root)
+        .and_then(|handle| handle.read(cx).whole_caret())
+        .map(|(_, caret)| caret);
+    if root.app.sessions.gv_reading_note() {
+        // The caret stays while Read shows its line: the DM read where they wrote.
+        let state = &root.pages.sessions.note;
+        let top = view
+            .filter(|view| caret.is_none_or(|caret| !read_shows(state, view, caret)))
+            .and_then(|view| read_top(state, &view));
+        root.app.sessions.gv_toggle_reading();
+        if let Some(byte) = top {
+            root.app.sessions.gv_show_in_write(byte);
+        }
+    } else {
+        root.app.sessions.gv_toggle_reading();
+        let place = view
+            .zip(caret)
+            .and_then(|(view, caret)| view.read_place(caret));
+        let note = &mut root.pages.sessions.note;
+        match (place, root.app.sessions.gv_selected()) {
+            (Some(ReadPlace { part, at }), Some(session)) => {
+                note.read_jump_part = part;
+                note.read_jump
+                    .ask_line(session, None, at, &note.read_scroll);
+            }
+            // Read opens at its top.
+            _ => note
+                .read_scroll
+                .set_offset(gpui::point(gpui::px(0.), gpui::px(0.))),
+        }
+    }
+}
+
+/// Whether Read's column shows Read's line of the note's byte `at`, from its parts' last layout.
+fn read_shows(
+    state: &State,
+    view: &crate::sessions::page::gpui_facade::ReadView,
+    at: usize,
+) -> bool {
+    let column = state.read_scroll.bounds();
+    view.read_place(at)
+        .and_then(|place| state.read_probes.get(place.part)?.point(place.at))
+        .is_some_and(|point| column.top() <= point.y && point.y < column.bottom())
+}
+
+/// The note's byte at the top of Read's column, from its parts' last layout: the line of the
+/// first part that reaches below the column's top.
+fn read_top(state: &State, view: &crate::sessions::page::gpui_facade::ReadView) -> Option<usize> {
+    let column = state.read_scroll.bounds();
+    state
+        .read_probes
+        .iter()
+        .enumerate()
+        .find_map(|(part, probe)| {
+            let (top, bottom) = probe.document_extent()?;
+            if bottom <= column.top() {
+                return None;
+            }
+            let y = top.max(column.top()) + gpui::px(1.);
+            let at = probe.at(gpui::point(column.left(), y))?;
+            view.note_byte(ReadPlace { part, at })
+        })
+}
+
 /// A note link pressed in Read, by where it goes, as the reader of its words found it
 /// (`kit::markdown::OnNote`): an embedded note's own links go where that note says.
 fn follow_destination(
@@ -586,7 +718,8 @@ fn read(root: &mut SplatRoot, beside: bool, cx: &mut Context<SplatRoot>) -> AnyE
         return div().into_any_element();
     };
     let measure = frame_width(cx) - frame_edges();
-    let find = root.pages.sessions.note.find.clone();
+    let session = root.app.sessions.gv_selected();
+    let find = root.pages.sessions.note.find.of(session);
     let mut column = div().flex().flex_col().gap(S).max_w(measure);
     if !view.written {
         column = column.child(
@@ -606,12 +739,23 @@ fn read(root: &mut SplatRoot, beside: bool, cx: &mut Context<SplatRoot>) -> AnyE
                 ),
         );
     } else {
-        let scroll = root.pages.sessions.note.read_scroll.clone();
-        column = column.children(parts(view.before, "before", (&scroll, &find), cx));
+        let note = &mut root.pages.sessions.note;
+        note.read_jump
+            .shown(root.app.sessions.gv_selected().as_ref());
+        note.read_probes
+            .resize_with(view.before.len() + view.after.len(), Default::default);
+        let read = Read {
+            scroll: note.read_scroll.clone(),
+            find: find.clone(),
+            probes: note.read_probes.clone(),
+            landing: (note.read_jump_part, note.read_jump.landing().clone()),
+        };
+        let after = view.before.len();
+        column = column.children(parts(view.before, "before", 0, &read, cx));
         if let Some(summary) = view.summary {
             column = column
                 .child(kit::text(Type::Small, c.muted, summary))
-                .children(parts(view.after, "after", (&scroll, &find), cx));
+                .children(parts(view.after, "after", after, &read, cx));
         }
     }
     let column = kit::scroll::scroll_column_with(
@@ -658,13 +802,26 @@ fn session_destination(
     }
 }
 
+/// What each of Read's documents is drawn with.
+struct Read {
+    scroll: gpui::ScrollHandle,
+    find: kit::FindHandle,
+    /// One per part, in Read's order.
+    probes: Vec<kit::markdown::SourceProbe>,
+    /// The part that lands Read's jump, and the jump's landing.
+    landing: (usize, kit::markdown::Landing),
+}
+
+/// Read's parts from part `first` on (`ReadPlace::part`).
 fn parts(
-    parts: Vec<crate::sessions::page::gpui_facade::ReadPart>,
+    parts: Vec<ReadPart>,
     place: &str,
-    (scroll, find): (&gpui::ScrollHandle, &kit::FindHandle),
+    first: usize,
+    read: &Read,
     cx: &mut Context<SplatRoot>,
 ) -> Vec<AnyElement> {
-    use crate::sessions::page::gpui_facade::{EmbedFrom, ReadPart};
+    use crate::sessions::page::gpui_facade::EmbedFrom;
+    let (scroll, find) = (&read.scroll, &read.find);
     parts
         .into_iter()
         .enumerate()
@@ -673,14 +830,21 @@ fn parts(
             let link = follow_destination(cx);
             match part {
                 // The frame sets the measure (`frame_width`): the words fill it.
-                ReadPart::Words(words) => {
-                    kit::markdown::Markdown::new(ElementId::Name(id.into()), words)
-                        .full_width()
-                        .jump_in(scroll)
-                        .find(find)
-                        .on_note(link)
-                        .destinations(session_destination)
-                        .into_any_element()
+                ReadPart::Words { words, .. } => {
+                    let mut document =
+                        kit::markdown::Markdown::new(ElementId::Name(id.into()), words)
+                            .full_width()
+                            .jump_in(scroll)
+                            .find(find)
+                            .on_note(link)
+                            .destinations(session_destination);
+                    if let Some(probe) = read.probes.get(first + at) {
+                        document = document.source_probe(probe);
+                    }
+                    if read.landing.0 == first + at {
+                        document = document.lands(&read.landing.1);
+                    }
+                    document.into_any_element()
                 }
                 ReadPart::Embed { from, label, words } => {
                     let object = match &from {
