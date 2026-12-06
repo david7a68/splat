@@ -5038,9 +5038,9 @@ mod tests {
                 )),
             ),
             ("session_names", sorted(session_names.iter())),
-            ("words", word_rows(&words)),
+            ("words", word_rows(words)),
             ("sections", sorted(sections.iter())),
-            ("world_words", word_rows(&world_words)),
+            ("world_words", word_rows(world_words)),
             ("world_facets", one(format!("{:?}", world_facets))),
             (
                 "world_facts",
