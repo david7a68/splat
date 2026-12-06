@@ -697,14 +697,17 @@ impl NoteState {
         }
     }
 
-    /// `Undo reroll all`: the NPC from before the last `Reroll all`.
-    fn links_undo_reroll(&mut self, cx: &mut Context<Self>) {
+    /// `Undo reroll all`: the NPC from before the last `Reroll all`. The button goes with its
+    /// Undo, so the note takes the keyboard back first: a focused control that goes takes the
+    /// keyboard out of the note, and that closes the card. Enter there then saves.
+    fn links_undo_reroll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(open) = &mut self.links_state.open
             && let Stage::Npc(npc) = &mut open.stage
             && let Some(before) = open.rerolled.take()
         {
             *npc = Ok(before);
             open.error = None;
+            self.keyboard_to_note(window, cx);
             cx.notify();
         }
     }
@@ -902,6 +905,8 @@ pub(super) fn layer(
                         div()
                             .flex()
                             .flex_row()
+                            // Four buttons are wider than the card: they wrap.
+                            .flex_wrap()
                             .gap(S)
                             .child(
                                 crate::gui::kit::Button::primary(
@@ -931,9 +936,9 @@ pub(super) fn layer(
                                         "npc-undo-reroll",
                                     ))
                                     .on_click(
-                                        move |_, _, cx| {
+                                        move |_, window, cx| {
                                             undo.update(cx, |state, cx| {
-                                                state.links_undo_reroll(cx)
+                                                state.links_undo_reroll(window, cx)
                                             });
                                         },
                                     ),

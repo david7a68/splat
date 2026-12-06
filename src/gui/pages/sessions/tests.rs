@@ -4274,7 +4274,7 @@ fn link_picker_in_the_note() {
     shell.click("Reroll all");
     shell.click(undo);
     assert!(shell.bounds(undo).is_none(), "the Undo is used up");
-    shell.click("NPC name");
+    // The note has the keyboard back, with the card open: Enter saves the DM's NPC.
     shell.press("enter");
     assert_eq!(count(), made + 1, "the NPC is written to the World");
     assert!(
