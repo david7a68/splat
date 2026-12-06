@@ -1534,9 +1534,8 @@ impl Catalogue {
         let neighbours = neighbouring_packages(modules);
         let folders: Folders = modules
             .iter()
-            .map(|module| &module.path)
-            .chain(campaign.map(|campaign| &campaign.path))
-            .map(|root| content::read_folder(root))
+            .map(|module| content::read_folder(&module.path))
+            .chain(campaign.map(|campaign| read_campaign_folder(&campaign.path)))
             .collect();
         let built = BUILT.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some((_, catalogue)) = built.iter().find(|((m, c, n, f), _)| {
@@ -2098,6 +2097,19 @@ pub struct Closure {
     pub direct: BTreeSet<Uuid>,
     pub required: BTreeMap<Uuid, BTreeSet<String>>,
     pub errors: Vec<String>,
+}
+
+/// The campaign's folder as a load reads it. Saved formats advance once: the load converts each
+/// encounter note whose Roster has the former header (`splat_campaign::roster_former`), then
+/// reads the folder again when one changed. A note that does not convert stays as it is, a
+/// wrong file that its own flag names.
+pub fn read_campaign_folder(root: &Path) -> Result<Arc<content::Folder>, String> {
+    let folder = content::read_folder(root)?;
+    if splat_campaign::roster_former::convert(root, &folder).changed > 0 {
+        content::read_folder(root)
+    } else {
+        Ok(folder)
+    }
 }
 
 fn campaign_manifest(root: &Path, expected: Option<Uuid>) -> Result<Option<Entry>, String> {

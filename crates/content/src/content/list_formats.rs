@@ -32,16 +32,6 @@ const ROSTER_COLUMNS: &[Column] = &[
     Column::Changes,
     Column::Note,
 ];
-/// The Roster's earlier header, without `Count`. It stays readable, and a row of it counts 1;
-/// Splat's next save of the note writes `ROSTER_COLUMNS`.
-const ROSTER_UNCOUNTED: &[Column] = &[
-    Column::Side,
-    Column::Creature,
-    Column::Name,
-    Column::Changes,
-    Column::Note,
-];
-
 impl Column {
     fn word(self) -> &'static str {
         match self {
@@ -76,10 +66,6 @@ impl Owned {
     pub fn whole(&self, row: &[Cell]) -> bool {
         row.len() == self.columns.len()
     }
-    /// Whether this Roster has the `Count` column (a group's Members always has it).
-    fn counted(&self) -> bool {
-        self.columns.contains(&Column::Count)
-    }
 }
 
 /// The header the writer writes: a group's Members (`group`) or an encounter's Roster.
@@ -88,22 +74,16 @@ pub fn owned_header(group: bool) -> Vec<&'static str> {
     columns.iter().map(|c| c.word()).collect()
 }
 
-/// The table a list note owns: a group's Members (`group`) or an encounter's Roster, in a form
-/// the reader takes. Any other header is not this table. A group's Members may also stand
-/// outside its section.
+/// The table a list note owns: a group's Members (`group`) or an encounter's Roster, with the
+/// header the writer writes (`owned_header`). Any other header is not this table. A group's
+/// Members may also stand outside its section.
 pub fn owned_table(text: &str, group: bool) -> Option<Owned> {
-    let forms: &[&'static [Column]] = if group {
-        &[GROUP_COLUMNS]
-    } else {
-        &[ROSTER_COLUMNS, ROSTER_UNCOUNTED]
-    };
-    forms.iter().find_map(|columns| {
-        let headers: Vec<&str> = columns.iter().map(|c| c.word()).collect();
-        let section = if group { "Members" } else { "Roster" };
-        table(text, section, &headers)
-            .or_else(|| group.then(|| Document::new(text).table(&headers)).flatten())
-            .map(|table| Owned { table, columns })
-    })
+    let columns = if group { GROUP_COLUMNS } else { ROSTER_COLUMNS };
+    let headers: Vec<&str> = columns.iter().map(|c| c.word()).collect();
+    let section = if group { "Members" } else { "Roster" };
+    table(text, section, &headers)
+        .or_else(|| group.then(|| Document::new(text).table(&headers)).flatten())
+        .map(|table| Owned { table, columns })
 }
 
 /// A Count cell, as Members and the Roster read it: empty is 1.
@@ -892,6 +872,8 @@ pub fn read(text: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
                 )),
             }
         }
+    } else if !group && former::holds(text) {
+        flags.push(former::flag());
     } else {
         flags.push(Flag::new(1, "Member table not found".into()));
     }
@@ -1305,46 +1287,6 @@ pub(super) fn write(entry: &Entry, fields: &Mapping, body: &str) -> Result<Strin
     Ok(formats::folded_data(&after))
 }
 
-/// The note with its Roster in the form the writer writes: a Roster without the Count column
-/// gets it after Side, each row's cell `1` (the count that row had). Any other table is as it was.
-fn with_count_column(text: &str, group: bool) -> Result<String, String> {
-    let Some(owned) = owned_table(text, group).filter(|owned| !group && !owned.counted()) else {
-        return Ok(text.to_owned());
-    };
-    // After the `|` that ends a line's first cell, from `from` on.
-    let after_first = |from: usize| -> Result<usize, String> {
-        text[from..]
-            .find('|')
-            .map(|n| from + n + 1)
-            .ok_or_else(|| "Member table not found".to_owned())
-    };
-    let mut inserts = Vec::new();
-    let header = &owned.table.header[0];
-    inserts.push((after_first(header.range.end)?, " Count |"));
-    // The delimiter row: its first cell ends at its second `|`, or its first when the line has
-    // no leading `|`.
-    let line = text[header.range.end..]
-        .find('\n')
-        .map(|n| header.range.end + n + 1)
-        .ok_or("Member table not found")?;
-    let lead = text[line..].trim_start_matches([' ', '\t']);
-    let from = if lead.starts_with('|') {
-        line + (text[line..].len() - lead.len()) + 1
-    } else {
-        line
-    };
-    inserts.push((after_first(from)?, " --- |"));
-    for row in &owned.table.rows {
-        let first = row.first().ok_or("Member table not found")?;
-        inserts.push((after_first(first.range.end)?, " 1 |"));
-    }
-    let mut out = text.to_owned();
-    for (at, words) in inserts.into_iter().rev() {
-        out.insert_str(at, words);
-    }
-    Ok(out)
-}
-
 pub fn patch(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, String> {
     let original = Entry::parse("note.md", text)?;
     let mut expected = (*original.fields).clone();
@@ -1611,9 +1553,6 @@ pub fn patch(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, St
             if !original.flags.is_empty() {
                 return Err("Repair flagged table rows before saving this list.".into());
             }
-            // A Roster in its earlier form takes the Count column first, each row's cell as
-            // the writer writes 1; then only changed cells change.
-            after = with_count_column(&after, group)?;
             let old = owned_table(&after, group).ok_or("Member table not found")?;
             let next = owned_table(&proposed, group).ok_or("Member table not found")?;
             let old_model = original.fields[*key]
@@ -2314,6 +2253,9 @@ pub fn package_section_lines(text: &str) -> Vec<super::layout::Cell> {
         })
         .collect()
 }
+
+#[path = "list_formats_former.rs"]
+pub mod former;
 
 #[cfg(test)]
 mod iter6_b {

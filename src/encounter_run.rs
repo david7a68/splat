@@ -6520,7 +6520,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let id = Uuid::new_v4();
         let text = format!(
-            "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: encounter\nsplat_name: Ambush\n---\n\n## Roster\n\n| Side | Creature | Name | Changes | Note |\n| --- | --- | --- | --- | --- |\n| Enemies | [[Guard]] | Scout | HP lots | Keep this row %% splat slot=slot0 %% |\n| Enemies | [[Guard]] | Captain | AC lots | Second fault %% splat slot=slot1 %% |\n"
+            "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: encounter\nsplat_name: Ambush\n---\n\n## Roster\n\n| Side | Count | Creature | Name | Changes | Note |\n| --- | --- | --- | --- | --- | --- |\n| Enemies | 1 | [[Guard]] | Scout | HP lots | Keep this row %% splat slot=slot0 %% |\n| Enemies | 1 | [[Guard]] | Captain | AC lots | Second fault %% splat slot=slot1 %% |\n"
         );
         fs::write(dir.path().join("Ambush.md"), &text).unwrap();
         let mut run = run();

@@ -10573,7 +10573,7 @@ mod tests {
         let fight = uuid::Uuid::new_v4();
         let note = |id: uuid::Uuid, name: &str| {
             format!(
-                "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: encounter\nsplat_name: {name}\n---\n\n## Roster\n\n| Side | Creature | Name | Changes | Note |\n| --- | --- | --- | --- | --- |\n"
+                "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: encounter\nsplat_name: {name}\n---\n\n## Roster\n\n| Side | Count | Creature | Name | Changes | Note |\n| --- | --- | --- | --- | --- | --- |\n"
             )
         };
         let index = |campaign: &crate::persistence::Campaign| {
@@ -10831,8 +10831,9 @@ mod tests {
             .extra
             .insert("initial_presence".into(), "absent".into());
         d.save(&campaign, &[]).unwrap();
-        // The Roster without Count, as Splat wrote it before: it opens, each row counts 1, and
-        // opening writes nothing.
+        // The Roster with the former header, without Count, as Splat wrote it before. Saved
+        // formats advance once: the campaign's load converts it (`roster_former`), each row's
+        // Count 1, and nothing else changes; a second load changes no bytes.
         let file = dir.path().join(&d.path);
         let counted = fs::read_to_string(&file).unwrap();
         let uncounted = counted
@@ -10844,18 +10845,29 @@ mod tests {
             .replace("| enemies | 1 |", "| enemies |");
         assert_ne!(uncounted, counted);
         fs::write(&file, &uncounted).unwrap();
-        let opened = Draft::open(dir.path(), &d.path).unwrap();
+        // A file that changed since the load read it stays as it is, and is named.
+        let read = splat::content::read_folder(dir.path()).unwrap();
+        let edited = format!("{uncounted}\nThe DM's edit.\n");
+        fs::write(&file, &edited).unwrap();
+        let kept = splat_campaign::roster_former::convert(dir.path(), &read);
         assert_eq!(
-            opened.setup, d.setup,
-            "the earlier form reads as the same rows"
+            (kept.changed, kept.kept.len()),
+            (0, 1),
+            "the changed file is named: {kept:?}"
         );
-        assert!(opened.setup.roster.iter().all(|slot| slot.count() == 1));
-        assert!(!opened.dirty());
+        assert_eq!(fs::read_to_string(&file).unwrap(), edited, "its words stay");
+        fs::write(&file, &uncounted).unwrap();
+        Snapshot::load(&campaign, &[]).unwrap();
         assert_eq!(
             fs::read_to_string(&file).unwrap(),
-            uncounted,
-            "opening writes nothing"
+            counted,
+            "the load adds the Count column, and nothing else"
         );
+        Snapshot::load(&campaign, &[]).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), counted, "once");
+        let opened = Draft::open(dir.path(), &d.path).unwrap();
+        assert_eq!(opened.setup, d.setup, "the rows read as before");
+        assert!(opened.setup.roster.iter().all(|slot| slot.count() == 1));
         // Count 3: the row brings three, by the rule a group's member has (`keyed`). The save
         // writes the Count column.
         let mut d = opened;

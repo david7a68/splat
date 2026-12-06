@@ -76,7 +76,11 @@ creatures in one fight) is exempt, and needs no test for it.
 **Setting: `advance once`.** The owner changes this line; the other value is `keep reading`.
 
 - `advance once`: a change to a saved format (a note's fields, `Package.md`, a run file, the UI state)
-  converts the existing campaigns one time, and the code reads the new form only. Say in the PR how a
+  converts the existing campaigns one time, and the code reads the new form only. The reader of the old form
+  lives only in a `former` module with its one conversion (`campaign_package_former.rs`,
+  `list_formats_former.rs`). The conversion runs when the campaign loads, over the files that load read, and
+  replaces a file only while it holds the bytes Splat read. A file that does not convert stays as it is and
+  is named; after the conversion, a file of the old form is an ordinary wrong file. Say in the PR how a
   campaign gets converted.
 - `keep reading`: every form that was on `main` stays readable. A change adds reading code for the old form
   and a test with an old file.
