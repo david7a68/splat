@@ -732,8 +732,13 @@ impl Run {
         };
         let mut messages = Messages::new();
         let disk = self.has_disk_conflict();
-        let rest = setup && self.rest_filled_saved_hp();
-        let used = setup && !rest && self.saved_hp_used();
+        let saved_hp = if setup {
+            self.saved_hp()
+        } else {
+            super::SavedHp::None
+        };
+        let rest = saved_hp == super::SavedHp::Offered;
+        let used = saved_hp == super::SavedHp::Used;
         // The result of the DM's own press, with its Undo: the newest step's kept result.
         if used && let Some(shown) = self.newest_step_result() {
             messages.kept(shown.outcome(frame, |_| {
