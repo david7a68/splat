@@ -7260,13 +7260,13 @@ fn find_in_the_note() {
     );
     shell.type_text("lantern");
     assert!(
+        painted(&mut shell, "Lantern line 1 of the night watch."),
+        "the find opens the fold that holds its words"
+    );
+    assert!(
         painted(&mut shell, "1 of 40"),
         "the count: {:?}",
         shell.texts()
-    );
-    assert!(
-        painted(&mut shell, "Lantern line 1 of the night watch."),
-        "the find opens the fold that holds its words"
     );
     let marks = crate::gui::kit::markdown::FOUND.with(|marks| marks.take());
     assert!(
