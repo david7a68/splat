@@ -4753,7 +4753,9 @@ a change it did not see.
   only state a kind keeps in its tile is view state: what lives while the tile lives (a scroll place, a
   caret, the keyboard), caches keyed by revisions, and values that name something in the tile's data (the
   shown tab's pin, a chosen item), which are stamped with what they were made from and read as empty once
-  that changed (`tile::Stamped`). A source check (`a_tile_kind_keeps_only_view_state`) holds the kinds to it.
+  that changed (`tile::Stamped`). The types hold the kinds to it: each kept state is declared with
+  `view_state!`, which takes only fields of a type with a `tile::ViewState` impl, and each such impl, the
+  list of types a kind may keep, is a count in the design lint (`hand-view-state`).
 - **Settings.** A kind that has settings gives a draft of them and its form (`tiles::Draft`,
   `tiles::settings_form`). `Settings` in Arrange mode, and `Add tile` for such a kind, open the form in a
   dialog titled `<Title> settings` with `Cancel` and `Save`. The draft holds its tile as it was; `Save`

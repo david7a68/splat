@@ -27,12 +27,19 @@ use std::sync::Arc;
 
 const PORTRAIT: f32 = 24.0;
 
-/// What the party tile keeps from frame to frame.
-#[derive(Default)]
-pub(crate) struct Kept {
-    inputs: Option<Revised<Inputs>>,
-    projection: Memo<(Revision, Revision, Revision, Revision), Arc<Projection>>,
+crate::view_state! {
+    /// What the party tile keeps from frame to frame.
+    #[derive(Default)]
+    pub(crate) struct Kept {
+        inputs: Option<Revised<Inputs>>,
+        projection: Memo<(Revision, Revision, Revision, Revision), Arc<Projection>>,
+    }
 }
+
+/// The party's inputs of its last projection.
+impl super::super::ViewState for Option<Revised<Inputs>> {}
+/// The projection, by the revisions of the party, its inputs and the sheets.
+impl super::super::ViewState for Memo<(Revision, Revision, Revision, Revision), Arc<Projection>> {}
 
 /// What the glances and their fit read besides the party's own revisions.
 #[derive(Clone, PartialEq, Eq)]

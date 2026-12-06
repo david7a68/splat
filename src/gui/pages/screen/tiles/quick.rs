@@ -43,12 +43,17 @@ use std::sync::Arc;
 /// The words of a quick-action tile with no action chosen.
 pub(crate) const NONE_CHOSEN: &str = "No quick actions chosen";
 
-/// What the quick-action tile keeps from frame to frame: its chosen actions as they resolve, by
-/// the trackers' revision and the DM screen file's.
-#[derive(Default)]
-pub(crate) struct Kept {
-    chosen: Memo<(Revision, Revision), Arc<Chosen>>,
+crate::view_state! {
+    /// What the quick-action tile keeps from frame to frame: its chosen actions as they resolve,
+    /// by the trackers' revision and the DM screen file's.
+    #[derive(Default)]
+    pub(crate) struct Kept {
+        chosen: Memo<(Revision, Revision), Arc<Chosen>>,
+    }
 }
+
+/// The chosen actions as they resolve, by revision.
+impl super::super::ViewState for Memo<(Revision, Revision), Arc<Chosen>> {}
 
 /// The tile's chosen actions as they resolve now, in its order, and whether the trackers' newest
 /// act is one of them (then its result is in the shared footer).

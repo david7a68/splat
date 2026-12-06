@@ -14,13 +14,17 @@ use std::rc::Rc;
 
 const TAB_MOST: Pixels = px(160.0);
 
-#[derive(Default)]
-pub(super) struct State {
-    scroll: ScrollHandle,
-    width: Rc<Cell<Pixels>>,
-    revealed: Option<(Tabs, TabId, i32)>,
-    pub(super) search: entries::Picker,
-    pub(super) search_rows: gpui::UniformListScrollHandle,
+crate::view_state! {
+    /// The tab strip's view state: its scroll and measure, its stamped reveal, and the entry
+    /// picker.
+    #[derive(Default)]
+    pub(super) struct State {
+        scroll: ScrollHandle,
+        width: Rc<Cell<Pixels>>,
+        revealed: Option<(Tabs, TabId, i32)>,
+        pub(super) search: entries::Picker,
+        pub(super) search_rows: gpui::UniformListScrollHandle,
+    }
 }
 
 impl State {

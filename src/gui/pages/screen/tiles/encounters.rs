@@ -49,11 +49,13 @@ pub(crate) const NAME_LEAST: f32 = 96.0;
 /// the row's accessible name.
 const ACT_WORDS_FROM: f32 = 240.0;
 
-/// The tile's view state: the rows it declared, while the plan's list is the one it declared
-/// them for (by the list's revision).
-#[derive(Default)]
-pub(crate) struct Kept {
-    list: Memo<Revision, RowList>,
+crate::view_state! {
+    /// The tile's view state: the rows it declared, while the plan's list is the one it declared
+    /// them for (by the list's revision).
+    #[derive(Default)]
+    pub(crate) struct Kept {
+        list: Memo<Revision, RowList>,
+    }
 }
 
 /// The tile.

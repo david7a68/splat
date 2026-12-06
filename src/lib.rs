@@ -53,6 +53,12 @@ pub use design::layout;
 /// The ownership and cost parts of `design` (kept results, the save row, per-change caches),
 /// public only so that their compile-fail doc tests can name them. The app uses them through
 /// `design`.
+/// The DM screen's rule of a tile kind's kept state (`view_state!`), public only so that its
+/// macro and its compile-fail doc tests can name it.
+#[doc(hidden)]
+pub mod tile_state {
+    pub use crate::gui::pages::screen::ViewState;
+}
 #[doc(hidden)]
 pub mod ownership {
     pub use crate::design::components::ResultOrder;

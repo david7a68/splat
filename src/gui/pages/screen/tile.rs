@@ -9,7 +9,9 @@
 //! - **View state.** A kind keeps only view state in its tile's state (`tiles::Kept`): what lives
 //!   while the tile lives (a scroll place, a caret), caches keyed by revisions, and values that
 //!   name something in the tile's data, which are [`Stamped`] with what they were made from and
-//!   read as empty once that changed. A source check holds the kinds to it.
+//!   read as empty once that changed. The types hold the kinds to it: each kept state is
+//!   declared with [`view_state!`](crate::view_state), and only a type with a [`ViewState`]
+//!   impl fits in one.
 //! - **Nothing to show, or a wrong reference.** [`Body::Empty`] and [`Body::Missing`] stand at
 //!   the empty state's place; every other tile works.
 //! - **Rows.** A tile's list is made only by [`rows`]: its rows are built only while in view,
@@ -129,6 +131,79 @@ impl<S: PartialEq, T> Stamped<S, T> {
         (self.stamp == *now).then_some(&mut self.value)
     }
 }
+
+/// A type a tile kind may keep from frame to frame (`tiles::Kept`, each kind's `Kept`, the tab
+/// strip's state): a handle that lives while the tile lives, a cache keyed by revisions, or a
+/// [`Stamped`] value. Each impl names its type whole, with what its value holds, not only its
+/// wrapper: a cache or a stamp of a chosen index (`Option<Revised<usize>>`) has none. An index,
+/// a reference into the tile's data, a result, an Undo, a draft or a message of a kind's own has
+/// none either.
+///
+/// An impl by hand is the list of allowed types: the design lint counts each file's
+/// (`hand-view-state` in `src/design/lint_allowlist.txt`), so a new one is a reviewed decision.
+/// A kept state declared with [`view_state!`](crate::view_state) gets its impl from the macro,
+/// after each of its fields was checked.
+pub trait ViewState {}
+
+/// Declares a tile kind's kept state: the struct, a check at compile time that each field's type
+/// is [`ViewState`], and the struct's own impl, so it fits in the kept state that holds it.
+///
+/// A field of a type with no impl does not compile (its twin below compiles and differs only in
+/// the field's type):
+///
+/// ```compile_fail
+/// splat::view_state! {
+///     struct Kept {
+///         chosen: Option<splat::ownership::Revised<usize>>, // <- a chosen index
+///     }
+/// }
+/// ```
+///
+/// ```
+/// splat::view_state! {
+///     struct Kept {
+///         scroll: gpui::ScrollHandle,
+///     }
+/// }
+/// ```
+#[doc(hidden)]
+#[macro_export]
+macro_rules! view_state {
+    (
+        $(#[$meta:meta])*
+        $vis:vis struct $name:ident {
+            $(
+                $(#[$field_meta:meta])*
+                $field_vis:vis $field:ident: $ty:ty
+            ),* $(,)?
+        }
+    ) => {
+        $(#[$meta])*
+        $vis struct $name {
+            $(
+                $(#[$field_meta])*
+                $field_vis $field: $ty,
+            )*
+        }
+        const _: () = {
+            const fn view_state<T: $crate::tile_state::ViewState>() {}
+            $(view_state::<$ty>();)*
+        };
+        impl $crate::tile_state::ViewState for $name {}
+    };
+}
+
+// The view state that more than one kind keeps; a kind's own is beside its type.
+/// The encounters' rows, by the revision of what they were laid from.
+impl ViewState for crate::design::memo::Memo<crate::design::memo::Revision, RowList> {}
+/// The tab strip's scroll.
+impl ViewState for gpui::ScrollHandle {}
+/// The tab strip's measure.
+impl ViewState for std::rc::Rc<std::cell::Cell<Pixels>> {}
+/// The tab strip's stamped reveal: the tabs and the tab it brought into view, and where.
+impl ViewState for Option<(crate::screen::Tabs, crate::screen::TabId, i32)> {}
+/// The entry picker's rows' scroll.
+impl ViewState for gpui::UniformListScrollHandle {}
 
 /// A tile's body.
 pub(super) enum Body {

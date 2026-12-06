@@ -185,24 +185,35 @@ struct Of {
     heading: String,
 }
 
-/// What a section tile keeps with its state (`tiles::Kept`): view state only, each value
-/// stamped with what it was made from (`tile::Stamped`), so it reads as nothing once that
-/// changed. The draft owns the words, their autosave and their history; the tile keeps none.
-#[derive(Default)]
-pub(crate) struct Kept {
-    /// The editor of the note's one draft under one heading: kept, so a change of grid keeps
-    /// its caret, its selection and its scroll place. Another note (the next session) or
-    /// another heading reads none, so no caret is carried from one note into another.
-    editor: Option<Stamped<(NoteDraft, String), kit::NoteHandle>>,
-    /// What the heading finds in the note's words ([`Resolved`]): read once per revision of
-    /// the words and heading, never per frame.
-    resolved: Option<Stamped<Of, Resolved>>,
-    /// A read note's words, as the index read them: made once per load of the index, and
-    /// shared with each frame's draw.
-    text: Option<Stamped<(Uuid, u64), SharedString>>,
-    /// The note and heading the body's scroll place belongs to: another starts at the top.
-    scroll: Option<Stamped<(NoteId, String), ()>>,
+crate::view_state! {
+    /// What a section tile keeps with its state (`tiles::Kept`): view state only, each value
+    /// stamped with what it was made from (`tile::Stamped`), so it reads as nothing once that
+    /// changed. The draft owns the words, their autosave and their history; the tile keeps none.
+    #[derive(Default)]
+    pub(crate) struct Kept {
+        /// The editor of the note's one draft under one heading: kept, so a change of grid keeps
+        /// its caret, its selection and its scroll place. Another note (the next session) or
+        /// another heading reads none, so no caret is carried from one note into another.
+        editor: Option<Stamped<(NoteDraft, String), kit::NoteHandle>>,
+        /// What the heading finds in the note's words ([`Resolved`]): read once per revision of
+        /// the words and heading, never per frame.
+        resolved: Option<Stamped<Of, Resolved>>,
+        /// A read note's words, as the index read them: made once per load of the index, and
+        /// shared with each frame's draw.
+        text: Option<Stamped<(Uuid, u64), SharedString>>,
+        /// The note and heading the body's scroll place belongs to: another starts at the top.
+        scroll: Option<Stamped<(NoteId, String), ()>>,
+    }
 }
+
+/// The editor of the note's draft under its heading.
+impl super::super::ViewState for Option<Stamped<(NoteDraft, String), kit::NoteHandle>> {}
+/// What the heading finds in the note's words.
+impl super::super::ViewState for Option<Stamped<Of, Resolved>> {}
+/// A read note's words, by its load.
+impl super::super::ViewState for Option<Stamped<(Uuid, u64), SharedString>> {}
+/// The note and heading the scroll place belongs to.
+impl super::super::ViewState for Option<Stamped<(NoteId, String), ()>> {}
 
 /// A section tile's editor while the input method holds a composition in it: the tile, and the
 /// draft and heading the editor is of. The one guard of a composition: while it holds, no event

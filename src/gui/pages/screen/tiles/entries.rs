@@ -26,6 +26,9 @@ enum Purpose {
 #[derive(Default)]
 pub(in crate::gui::pages::screen) struct Picker(Option<(Tabs, Search)>);
 
+/// The entry picker: its search, stamped with the tabs it was opened over.
+impl super::super::ViewState for Picker {}
+
 impl Picker {
     pub(in crate::gui::pages::screen) fn close(&mut self) {
         self.0 = None;

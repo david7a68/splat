@@ -25,6 +25,7 @@ pub(crate) use keys::{key_down, save_key};
 mod settings;
 mod tabs;
 mod tile;
+pub use tile::ViewState;
 mod tiles;
 pub(crate) use tiles::lookup::take_keyboard as lookup_take_keyboard;
 #[cfg(test)]
