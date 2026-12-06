@@ -1716,6 +1716,10 @@ fn run_arrivals_add_tie_and_drag() {
     shell.hold_and_move(grip, list);
     assert!(shell.update(|_, _, cx| cx.has_active_drag()), "a drag held");
     shell.press("escape");
+    assert!(
+        !shell.update(|_, _, cx| cx.has_active_drag()),
+        "Escape ends a held group drag"
+    );
     shell.release(list);
     assert_eq!(
         shell.read(|root| root.app.encounters.run().unwrap().state.participants.len()),

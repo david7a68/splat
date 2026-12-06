@@ -2200,6 +2200,13 @@ fn plan_order(shell: &mut Shell) {
         "Undo move put back the bytes from before"
     );
     assert_eq!(read(&second_path), after_b, "B's move stays");
+    // The Undo's button is gone: the keyboard goes to the row it moved back.
+    let back = shell.read(|root| root.pages.sessions.plan.row_focus.get(&dusk_row).cloned());
+    let back = back.expect("the row's focus");
+    assert!(
+        shell.update(move |_, window, _| back.is_focused(window)),
+        "Undo move gives the keyboard to the row it moved back"
+    );
 
     // Two moves in one note: the second ends the first's Undo, and its own Undo is exact.
     let handle = focus_row(shell, dusk_row.clone());
