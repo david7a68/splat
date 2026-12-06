@@ -3677,7 +3677,8 @@ pub fn load_all(modules: &[Module], campaign: Option<&Campaign>) -> Result<Loade
     }
     if let Some(campaign) = campaign {
         let owner = Owner::Campaign(campaign.clone());
-        match content::read_folder(&campaign.path) {
+        let read = crate::content_workspace::read_campaign_folder(&campaign.path);
+        match read {
             Ok(folder) => {
                 let (entries, errors) = (folder.entries.clone(), folder.errors.clone());
                 let text_of = |path: &str| loaded_text(&campaign.path, &folder, path);

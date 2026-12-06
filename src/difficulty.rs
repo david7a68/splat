@@ -60,6 +60,8 @@ pub struct Scale {
     /// from that saved sheet now. `None` is a level not known: a copy that cannot be read, or
     /// a sheet with no level. A member is never left out because its sheet cannot be read.
     pub party: BTreeMap<uuid::Uuid, Option<u64>>,
+    /// The party the campaign's settings state, for while it has no party (`Stated`).
+    pub stated: Option<Stated>,
 }
 
 /// The four words, in rising order.
@@ -234,8 +236,28 @@ pub struct Rating {
     /// How many characters, at which lowest and highest level.
     pub characters: usize,
     pub levels: (u64, u64),
+    /// Whose levels these are (`Scale::weighed_party`).
+    pub party: Weighed,
+}
+
+/// Whom a fight is weighed for (`Scale::weighed_party`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Weighed {
+    /// The characters on the roster's party side.
+    #[default]
+    Roster,
     /// The roster has no character, so the campaign's party stands in.
-    pub campaign_party: bool,
+    Campaign,
+    /// The campaign has no party yet, so the party its settings state stands in.
+    Stated,
+}
+
+/// A party the DM states for weighing fights while the campaign has none yet: `count`
+/// characters at `level` (Campaign → Rules and runs, `splat_weigh_for_characters` and `splat_weigh_for_level`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Stated {
+    pub count: u64,
+    pub level: u64,
 }
 
 impl Scale {
@@ -265,16 +287,10 @@ impl Scale {
             }
         }
         let unknown_count = unknown.len() as u64;
-        let campaign_party = party.is_empty();
-        let saved: Vec<_>;
-        let party = if campaign_party {
-            saved = self.party.values().copied().collect();
-            &saved
-        } else {
-            party
-        };
+        let (party, weighed) = self.weighed_party(party);
+        let party = party.as_slice();
         let rating = (any && unknown.is_empty())
-            .then(|| self.rate(party, xp, campaign_party))
+            .then(|| self.rate(party, xp, weighed))
             .flatten();
         // Only an input that the DM could fill in to bring the word: with a party and a table.
         let levels = || {
@@ -301,9 +317,25 @@ impl Scale {
         }
     }
 
+    /// The one choice of whom a fight is weighed for: the roster's characters; with none, the
+    /// campaign's party; with no party at all, the party its settings state. Each level, with
+    /// whose they are. With none of these, no one, and the fight has no word.
+    pub fn weighed_party(&self, roster: &[Option<u64>]) -> (Vec<Option<u64>>, Weighed) {
+        if !roster.is_empty() {
+            (roster.to_vec(), Weighed::Roster)
+        } else if !self.party.is_empty() {
+            (self.party.values().copied().collect(), Weighed::Campaign)
+        } else if let Some(stated) = self.stated {
+            let count = usize::try_from(stated.count).unwrap_or(0);
+            (vec![Some(stated.level); count], Weighed::Stated)
+        } else {
+            (Vec::new(), Weighed::Campaign)
+        }
+    }
+
     /// The word for a fight whose XP is all known. `None` when the party is empty, a level is
     /// not known or not in the table, or there is no table.
-    fn rate(&self, party: &[Option<u64>], xp: u64, campaign_party: bool) -> Option<Rating> {
+    fn rate(&self, party: &[Option<u64>], xp: u64, weighed: Weighed) -> Option<Rating> {
         if party.is_empty() {
             return None;
         }
@@ -329,7 +361,7 @@ impl Scale {
             xp,
             characters: party.len(),
             levels: (low, high),
-            campaign_party,
+            party: weighed,
         })
     }
 }
@@ -338,15 +370,19 @@ impl Scale {
 /// other parts are muted).
 pub type Part = (String, bool);
 
+/// The one form of an XP value, `XP 1,100`: a fight's, and a creature's beside its CR.
+pub fn xp_words(xp: u64) -> String {
+    format!("XP {}", crate::encounter_run::grouped_number(xp))
+}
+
 /// T5.7, FB6, FH7: the one form of a fight's difficulty, on every screen that shows it:
 /// `XP 400 · Low (up to 2,800)`. The number in brackets is the word's limit; Above High has
 /// none. `limit: false` leaves it out, where the line names what the XP is for (Arrivals'
 /// `Fight after: XP 450 · Low`).
 impl Rating {
     pub fn parts(&self, limit: bool) -> Vec<Part> {
-        let xp = crate::encounter_run::grouped_number(self.xp);
         let mut parts = vec![
-            (format!("XP {xp} · "), false),
+            (format!("{} · ", xp_words(self.xp)), false),
             (self.word.text().to_owned(), true),
         ];
         if limit && self.word != Word::AboveHigh {
@@ -372,10 +408,10 @@ impl Rating {
     /// The hover and accessible description of the word:
     /// `Budget for 5 at level 3: Low 750 · Moderate 1,125 · High 2,000`.
     pub fn budget_line(&self) -> String {
-        let who = if self.campaign_party {
-            format!("the party of {}", self.characters)
-        } else {
-            self.characters.to_string()
+        let who = match self.party {
+            Weighed::Roster => self.characters.to_string(),
+            Weighed::Campaign => format!("the party of {}", self.characters),
+            Weighed::Stated => format!("a stated party of {}", self.characters),
         };
         let levels = match self.levels {
             (low, high) if low == high => format!("level {low}"),
@@ -1044,7 +1080,7 @@ mod tests {
                 xp: 400,
                 characters: 5,
                 levels: (3, 3),
-                campaign_party: false,
+                party: Weighed::Roster,
             }),
             ..Difficulty::default()
         };
@@ -1341,6 +1377,7 @@ mod tests {
         let scale = Scale {
             budgets: Some(builtin_budgets()),
             party: party_of(&[3; 5]),
+            stated: Some(Stated { count: 2, level: 9 }),
         };
         let weigh =
             |party: &[Option<u64>], foes: &[Option<u64>]| scale.weigh(party, foes.iter().copied());
@@ -1383,8 +1420,40 @@ mod tests {
         assert!(
             stand_in
                 .budget_line()
-                .starts_with("Budget for the party of 5 at level 3:")
+                .starts_with("Budget for the party of 5 at level 3:"),
+            "the campaign's party comes before a stated one"
         );
+        // Row 10: with no party at all, the party the settings state stands in, and the budget
+        // line says so. With none stated, no one, and no word.
+        let stated = Scale {
+            party: BTreeMap::new(),
+            ..scale.clone()
+        };
+        let weighed = stated.weigh(&[], [Some(50)]).rating.unwrap();
+        assert_eq!(
+            weighed.budgets,
+            weigh(&[Some(9), Some(9)], &[Some(50)])
+                .rating
+                .unwrap()
+                .budgets,
+            "as two at level 9 on the roster"
+        );
+        assert!(
+            weighed
+                .budget_line()
+                .starts_with("Budget for a stated party of 2 at level 9:"),
+            "{}",
+            weighed.budget_line()
+        );
+        assert_eq!(
+            stated.weigh(&[Some(3)], [Some(50)]).rating.unwrap().party,
+            Weighed::Roster
+        );
+        let none = Scale {
+            stated: None,
+            ..stated
+        };
+        assert_eq!(none.weigh(&[], [Some(50)]).rating, None);
     }
 
     #[test]
@@ -1392,6 +1461,7 @@ mod tests {
         let scale = Scale {
             budgets: Some(builtin_budgets()),
             party: BTreeMap::new(),
+            stated: None,
         };
         let five = [Some(3); 5];
         // A creature with no XP and no CR keeps its place and the XP that is known.
@@ -1468,6 +1538,7 @@ mod tests {
         let no_table = Scale {
             budgets: None,
             party: party_of(&[3]),
+            stated: None,
         };
         assert_eq!(no_table.weigh(&five, [Some(100)]).rating, None);
         // No word could show without the table, so no input is named as the reason.

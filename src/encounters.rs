@@ -18,7 +18,9 @@ use serde_yaml_ng::{Mapping, Value};
 use splat::content::{
     self, Entry,
     creature_filter::{Facets, Filter, Query},
+    list_formats::Column,
     overrides::{Overrides, Resolved},
+    row_count::{self, RowCount},
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -387,6 +389,9 @@ struct Slot {
     #[serde(skip_serializing_if = "Option::is_none")]
     party_slot: Option<String>,
     side: String,
+    /// The Roster's Count, 1 when it has none. Only `Slot::count` reads it (`RowCount`).
+    #[serde(default, skip_serializing_if = "RowCount::is_one")]
+    count: RowCount,
     controller: Value,
     #[serde(default, skip_serializing_if = "Mapping::is_empty")]
     initial: Mapping,
@@ -416,6 +421,20 @@ struct Setup {
 }
 fn sync_by_default() -> bool {
     true
+}
+impl Slot {
+    /// The side the row fights on: its change's, else its own.
+    fn side_now(&self) -> &str {
+        self.overrides
+            .get("side")
+            .and_then(Value::as_str)
+            .unwrap_or(&self.side)
+    }
+    /// How many of its creature the row brings to a fight (`RowCount::brings`): Start fight
+    /// makes that many participants, as a group's member does. A party row brings one.
+    fn count(&self) -> u64 {
+        self.count.brings(self.side_now())
+    }
 }
 fn is_true(value: &bool) -> bool {
     *value
@@ -651,14 +670,12 @@ fn row_fault_words(name: &str, line: usize, problem: &str) -> String {
 
 /// Read rejected rows from a fresh parse, before catalogue reference resolution.
 pub(crate) fn roster_faults(entry: &Entry, known: &BTreeMap<String, String>) -> Vec<RosterFault> {
-    let Some(table) = splat::content::layout::Document::new(&entry.body)
-        .table(splat::content::list_formats::ROSTER)
-    else {
+    let Some(owned) = splat::content::list_formats::owned_table(&entry.body, false) else {
         return Vec::new();
     };
     let mut read = 0;
     let mut faults = Vec::new();
-    for row in &table.rows {
+    for row in &owned.table.rows {
         let Some(first) = row.first() else {
             continue;
         };
@@ -668,7 +685,7 @@ pub(crate) fn roster_faults(entry: &Entry, known: &BTreeMap<String, String>) -> 
             continue;
         };
         // A row with missing cells is a fault too; never index past its end.
-        let label = row.get(1).map_or("", |cell| cell.value.as_str());
+        let label = owned.value(row, Column::Creature);
         let target = label
             .split("%%")
             .next()
@@ -676,7 +693,7 @@ pub(crate) fn roster_faults(entry: &Entry, known: &BTreeMap<String, String>) -> 
             .trim()
             .trim_start_matches("[[")
             .trim_end_matches("]]");
-        let named = row.get(2).map_or("", |cell| cell.value.as_str());
+        let named = owned.value(row, Column::Name);
         let name = if !named.is_empty() {
             named.to_owned()
         } else if target.is_empty() {
@@ -903,7 +920,7 @@ impl Draft {
         let id = Uuid::new_v4();
         let name = "New encounter".to_owned();
         let source = format!(
-            "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: encounter\nsplat_name: New encounter\n---\n\n## Roster\n\n| Side | Creature | Name | Changes | Note |\n| --- | --- | --- | --- | --- |\n"
+            "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: encounter\nsplat_name: New encounter\n---\n\n## Roster\n\n| Side | Count | Creature | Name | Changes | Note |\n| --- | --- | --- | --- | --- | --- |\n"
         );
         Self {
             recovery: Default::default(),
@@ -1168,6 +1185,7 @@ impl Draft {
             creature: Some(EntryRef::id(id)),
             party_slot: None,
             side: if party { "party" } else { "enemies" }.into(),
+            count: RowCount::ONE,
             controller: yaml(if party {
                 "{kind: manual, role: player}"
             } else {
@@ -1964,6 +1982,8 @@ struct Creature {
     character: Option<String>,
     /// Habitat, type, size and the other facts that search and the filter use.
     facets: Option<Facets>,
+    /// Its challenge rating as a number, for the results' CR order (`ResultSort::Cr`).
+    cr: Option<f64>,
 }
 
 impl Creature {
@@ -1992,8 +2012,8 @@ fn creature_detail(
     changed: Option<&Resolved>,
 ) -> String {
     let stat = |name: &str| entry.fields.stat(name);
-    let cr = crate::library::presentation::challenge_text(entry)
-        .and_then(|text| text.split_whitespace().next());
+    let challenge = crate::library::presentation::challenge_text(entry);
+    let cr = challenge.and_then(|text| text.split_whitespace().next());
     let mut parts = Vec::new();
     match member {
         Some(splat_party::members::Source::Linked { .. }) => parts.push("Party copy".to_owned()),
@@ -2007,6 +2027,10 @@ fn creature_detail(
     }
     if let Some(cr) = cr {
         parts.push(format!("CR {cr}"));
+        // XP beside CR, as the note prints it or as its rating gives it.
+        if let Some(xp) = challenge.and_then(splat::content::stat_blocks::challenge_xp) {
+            parts.push(crate::difficulty::xp_words(xp));
+        }
     }
     if let Some(hp) = max_hp(entry, changed) {
         parts.push(format!("HP {hp}"));
@@ -2063,7 +2087,8 @@ fn campaign_party(
 /// The roster's difficulty: each character on the party's side by level, and each creature
 /// against the party by XP. Allies on the party's side count for neither. A participant whose
 /// entry is gone counts as not known. An input that is not known is named as the roster's
-/// summary names it, so an opened row can say whose it is.
+/// summary names it, so an opened row can say whose it is. A row counts as many times as its
+/// Count, as Start fight makes that many participants.
 fn roster_difficulty(
     setup: &Setup,
     catalogue: &Catalogue,
@@ -2073,42 +2098,40 @@ fn roster_difficulty(
     let (mut party, mut party_names) = (Vec::new(), Vec::new());
     let (mut foes, mut foe_names) = (Vec::new(), Vec::new());
     for slot in &setup.roster {
-        let side = slot
-            .overrides
-            .get("side")
-            .and_then(Value::as_str)
-            .unwrap_or(&slot.side);
+        let side = slot.side_now();
         let entry = slot
             .creature
             .as_ref()
             .and_then(|reference| catalogue.resolve_ref(reference).ok())
             .and_then(|id| catalogue.entries.get(&id))
             .map(|entry| &entry.entry);
-        if side.trim() == "party" {
+        let count = usize::try_from(slot.count()).unwrap_or(1);
+        if row_count::is_party(side) {
             match entry {
                 Some(entry) => {
                     if let Some(level) = crate::difficulty::character_level(entry) {
-                        party.push(level);
-                        party_names.push(Some(entry.name.clone()));
+                        party.extend(std::iter::repeat_n(level, count));
+                        party_names.extend(std::iter::repeat_n(Some(entry.name.clone()), count));
                     }
                 }
                 // A sheet that cannot be read keeps its file's name, as the campaign's party
                 // does, so the reason can say whose level is not known.
                 None => {
-                    party.push(None);
-                    party_names.push(
-                        slot.creature
-                            .as_ref()
-                            .and_then(|reference| catalogue.unreadable_ref(reference))
-                            .and_then(|note| {
-                                Some(note.path.file_stem()?.to_string_lossy().into_owned())
-                            }),
-                    );
+                    party.extend(std::iter::repeat_n(None, count));
+                    let name = slot
+                        .creature
+                        .as_ref()
+                        .and_then(|reference| catalogue.unreadable_ref(reference))
+                        .and_then(|note| {
+                            Some(note.path.file_stem()?.to_string_lossy().into_owned())
+                        });
+                    party_names.extend(std::iter::repeat_n(name, count));
                 }
             }
         } else {
-            foes.push(entry.and_then(crate::difficulty::creature_xp));
-            foe_names.push(roster_name(slot, entry, known));
+            let xp = entry.and_then(crate::difficulty::creature_xp);
+            foes.extend(std::iter::repeat_n(xp, count));
+            foe_names.extend(std::iter::repeat_n(roster_name(slot, entry, known), count));
         }
     }
     let roster_party = !party.is_empty();
@@ -2141,13 +2164,10 @@ fn roster_summary(
     // creature named `Wolf (as Bat)` and `Bat` renamed `Wolf` stay two members.
     let mut creatures = std::collections::BTreeMap::<(String, String, bool), usize>::new();
     for slot in &setup.roster {
-        let side = slot
-            .overrides
-            .get("side")
-            .and_then(Value::as_str)
-            .unwrap_or(&slot.side);
-        if side.trim() == "party" {
-            party += 1;
+        let side = slot.side_now();
+        let count = usize::try_from(slot.count()).unwrap_or(1);
+        if row_count::is_party(side) {
+            party += count;
         } else {
             let entry = slot
                 .creature
@@ -2162,7 +2182,7 @@ fn roster_summary(
             let name = roster_base_name(slot, entry, known);
             // FL2: a renamed creature names its base, as a group's member summary does.
             let shown = groups::shown_name(&slot.overrides, name.clone());
-            *creatures.entry((shown, name, no_xp)).or_default() += 1;
+            *creatures.entry((shown, name, no_xp)).or_default() += count;
         }
     }
     // G118: typed parts, never built words, so the difficulty line knows which members the
@@ -2617,6 +2637,17 @@ struct SearchKey {
     unlinked: bool,
     query: String,
     filter: Filter,
+    sort: ResultSort,
+}
+
+/// The order of Add participants' results: by name (the search's ranking), or by challenge
+/// rating, lowest first, with the name's order inside one rating and a creature with no rating
+/// last.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ResultSort {
+    #[default]
+    Name,
+    Cr,
 }
 
 /// A search's ranking, kept for its view (the field's id) until its key changes: the creatures
@@ -2673,7 +2704,14 @@ impl SearchRanked {
             ranked.sort_by_key(|&(rank, at)| (rank, list.creatures[at].origin));
         }
         let as_typed = ranked.iter().take_while(|(rank, _)| !rank.typo).count();
-        let found: Vec<usize> = ranked.into_iter().map(|(_, at)| at).collect();
+        let mut found: Vec<usize> = ranked.into_iter().map(|(_, at)| at).collect();
+        if key.sort == ResultSort::Cr {
+            // Stable: the name's order stays inside one rating.
+            found.sort_by(|&a, &b| {
+                let cr = |at: usize| list.creatures[at].cr.unwrap_or(f64::INFINITY);
+                cr(a).total_cmp(&cr(b))
+            });
+        }
         Self {
             key,
             on_roster,
@@ -2690,6 +2728,8 @@ thread_local! {
     static SEARCH_RANKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many times a search copied the roster's creatures for its ranking (issue #518).
     static ROSTER_COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many times the creature filter's choices were made (issue #1149).
+    pub static FILTER_CHOICES_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 struct Snapshot {
@@ -2905,6 +2945,9 @@ impl Snapshot {
                     lower: e.entry.name.to_lowercase(),
                     facets: Facets::of(&e.entry),
                     detail: creature_detail(&e.entry, member.as_ref(), None),
+                    cr: crate::library::presentation::challenge_text(&e.entry)
+                        .and_then(|text| text.split_whitespace().next())
+                        .and_then(splat::content::creature_filter::challenge_value),
                     hp_missing: max_hp(&e.entry, None).is_none(),
                     origin: crate::lookup::entry_origin(Some(&e.entry), e.private),
                     source: match (party, e.private) {
@@ -2963,6 +3006,7 @@ impl Snapshot {
                     ),
                     hp_missing: stat.is_some_and(|stat| stat.hp_missing),
                     facets: stat.and_then(|stat| stat.facets.clone()),
+                    cr: stat.and_then(|stat| stat.cr),
                     origin: crate::lookup::entry_origin(Some(npc), entry.private),
                     source: None,
                     party: false,
@@ -2974,9 +3018,11 @@ impl Snapshot {
             .collect();
         creatures.extend(npcs);
         creatures.sort_by_key(|c| (!c.party, c.name.to_lowercase(), c.origin, c.id));
+        let options = crate::encounter_settings::Options::load(campaign, &catalogue)?;
         let scale = crate::difficulty::Scale {
             budgets: crate::encounter_settings::xp_budgets(campaign, &catalogue, &document),
             party: campaign_party(campaign, &catalogue, &creatures),
+            stated: options.rules.weigh_for,
         };
         let mut known_creature_names = BTreeMap::new();
         for creature in &creatures {
@@ -3031,7 +3077,6 @@ impl Snapshot {
             .chain(&closure.errors)
             .cloned()
             .collect();
-        let options = crate::encounter_settings::Options::load(campaign, &catalogue)?;
         let directory = options.directory(campaign)?;
         // Noted before the list is read, so a run saved while it reads is counted.
         let runs_seen = splat_campaign::changes::Seen::begin([(
@@ -3615,12 +3660,18 @@ pub struct Encounters {
     ledger_inputs: crate::design::memo::Revised<Option<model::LedgerInputs>>,
     /// The ledger's data (`ledger_data`), made once for each change of its inputs. This page
     /// owns it; a new revision of `ledger_inputs` ends it.
-    ledger: crate::design::memo::Memo<crate::design::memo::Revision, Arc<model::Body>>,
+    ledger: crate::design::memo::Memo<
+        crate::design::memo::Revision,
+        crate::design::memo::Revised<Arc<model::Body>>,
+    >,
     /// The clock the kept ledger's age words (`Saved 5 min ago`) were made at, and the time the
     /// first of them changes: while the clock is between the two, it stays an unchanged input.
     ledger_clock: crate::encounter_run::WordsClock,
     /// The list's search: its index of the rows' names and its last result (`LedgerSearch`).
     ledger_search: model::LedgerSearch,
+    /// The creature filter's choices, by the campaign read and the search they were made for
+    /// (`filter_choices`).
+    filter_choices: Option<((Uuid, bool), Arc<splat::content::creature_filter::Choices>)>,
     /// G118: the Ready rows' difficulty lines, by template id, each under its `Roster::key`,
     /// room, font and scale. The page owns them; a new key replaces an entry, and a template
     /// that leaves the snapshot loses its entry at the next snapshot revision.
@@ -3631,6 +3682,8 @@ pub struct Encounters {
     reading: reading::Reading,
     draft: Option<Draft>,
     search: String,
+    /// The order of Add participants' results.
+    result_sort: ResultSort,
     /// The campaign whose run folder this page has seen hold runs, or fail to read (AB1).
     runs_known: Option<Uuid>,
     error: Option<String>,
@@ -3825,7 +3878,9 @@ pub use splat_session_records::encounters::PlanFight;
 pub struct Story<'a> {
     /// The Timeline's events, with each run's looked up (`Book::events_by_run`).
     pub events: crate::timeline::RunEvents<'a>,
-    pub sessions: &'a [crate::timeline::SessionLink],
+    /// The session notes' links (`Sessions::links`), made only when the ledger is made again:
+    /// a frame whose `revision` is the kept one makes none.
+    pub sessions: &'a dyn Fn() -> Vec<crate::timeline::SessionLink>,
     /// Which sessions plan each fight (`Sessions::planned`): a Ready row's `Planned in
     /// Session 4`.
     pub planned: &'a splat_session_records::encounters::PlannedIn,
@@ -3873,6 +3928,21 @@ thread_local! {
 }
 
 const BLOCKED_BY_RUN: &str = "Close the open run first.";
+/// Start fight's hint while the open run has ended: Start closes it first.
+const CLOSES_ENDED_RUN: &str =
+    "Close the ended fight (History keeps it), save this encounter and start a run.";
+
+/// What the open run does to a new Start fight (`Encounters::open_fight`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OpenFight {
+    /// No run is open.
+    None,
+    /// The open run has ended and closes with nothing to ask: Start fight closes it first, and
+    /// History keeps it.
+    Ended,
+    /// The open run goes on, or asks something before it closes: it blocks Start fight.
+    Going,
+}
 /// The open encounter's draft holds the page (the same words as its back line's reason).
 const BLOCKED_BY_DRAFT: &str = design::Unsaved::Encounter.reason();
 /// The rail's words for this page's drafts; the rail opens Encounters for each (FF2).
@@ -4092,15 +4162,24 @@ impl Encounters {
 
     /// Issue #1048: `encounters` more encounters, each with a group of its own, and `runs` saved
     /// runs of them (every other one ended), as if the last read found them: a test of the
-    /// ledger's cost at scale. Returns the new runs' ids.
+    /// ledger's cost at scale. Returns the new runs' ids. A second call adds new files, numbered
+    /// on from the first call's, as a folder holds one file of a path.
     #[cfg(any(test, feature = "test-support"))]
     pub fn simulate_scale(&mut self, encounters: usize, runs: usize) -> Vec<Uuid> {
         let snapshot = self.snapshot.as_mut().expect("a read of the encounters");
         let mut templates = std::mem::take(&mut snapshot.templates).into_rows();
         let mut groups: Vec<_> = snapshot.groups.shared().iter().cloned().collect();
         let mut rows: Vec<_> = snapshot.runs.iter().cloned().collect();
+        let made = groups
+            .iter()
+            .filter(|group| group.path.starts_with("Scale group "))
+            .count();
+        let ran = rows
+            .iter()
+            .filter(|run| run.path.to_string_lossy().starts_with("scale-"))
+            .count();
         let mut ids = Vec::new();
-        for n in 0..encounters {
+        for n in made..made + encounters {
             let (id, name) = (Uuid::new_v4(), format!("Scale fight {n}"));
             groups.push(Arc::new(crate::encounter_run::RunGroup {
                 id: Uuid::new_v4(),
@@ -4134,7 +4213,7 @@ impl Encounters {
             let id = Uuid::new_v4();
             ids.push(id);
             rows.push(crate::encounter_run::SavedRunInfo {
-                path: format!("scale-{n}.json").into(),
+                path: format!("scale-{}.json", ran + n).into(),
                 id: Some(id),
                 source: Some(template.id),
                 encounter: template.name.clone(),
@@ -4268,6 +4347,33 @@ impl Encounters {
 
     pub fn has_run(&self) -> bool {
         self.run.is_some()
+    }
+    /// What the open run does to a new Start fight: the one reading of it for every Start.
+    pub(crate) fn open_fight(&self) -> OpenFight {
+        match &self.run {
+            None => OpenFight::None,
+            Some(run) if run.ended() && run.closes_without_asking() => OpenFight::Ended,
+            Some(_) => OpenFight::Going,
+        }
+    }
+    /// Close the open run when it has ended, before a new fight starts; History keeps it. A run
+    /// that goes on is kept, with Start's reason.
+    fn close_ended_run(&mut self, active: &Campaign) -> Result<(), String> {
+        match self.open_fight() {
+            OpenFight::None => Ok(()),
+            OpenFight::Going => Err(BLOCKED_BY_RUN.to_owned()),
+            OpenFight::Ended => {
+                let run = self.run.as_mut().expect("an open run");
+                if !run.close_run() {
+                    return Err(run
+                        .error
+                        .clone()
+                        .unwrap_or_else(|| BLOCKED_BY_RUN.to_owned()));
+                }
+                self.close_shown_run(active);
+                Ok(())
+            }
+        }
     }
     pub fn run_mut(&mut self) -> Option<&mut crate::encounter_run::Run> {
         self.run.as_mut()
@@ -4510,8 +4616,11 @@ impl Encounters {
                 self.history_reveal = true;
                 self.error = None;
             }
-            Ok(_) if self.has_run() => self.error = Some(BLOCKED_BY_RUN.to_owned()),
-            Ok(_) => match crate::encounter_run::Run::open(path, active.id) {
+            // The saved run is read first, as at Start fight; then an ended fight still open
+            // closes (History keeps it). A run that does not open leaves the ended one open.
+            Ok(_) => match crate::encounter_run::Run::open(path, active.id)
+                .and_then(|run| self.close_ended_run(active).map(|()| run))
+            {
                 Ok(mut run) => {
                     run.guard_campaign(&active.path);
                     if let Some(carry) = &self.carry {
@@ -5014,6 +5123,7 @@ impl Encounters {
                             .and_then(|reference| snapshot.catalogue.resolve_ref(reference).ok()),
                         slot.party_slot.clone(),
                         slot.side.clone(),
+                        slot.count(),
                         text(&slot.controller),
                         text(&Value::Mapping(slot.initial.clone())),
                         text(&Value::Mapping(slot.overrides.clone())),
@@ -5669,7 +5779,7 @@ impl Encounters {
         campaign: &Campaign,
         modules: &[Module],
     ) -> Result<crate::encounter_run::Run, String> {
-        if self.has_run() {
+        if self.open_fight() == OpenFight::Going {
             return Err(BLOCKED_BY_RUN.to_owned());
         }
         let draft = self
@@ -5685,7 +5795,9 @@ impl Encounters {
         }
         let snapshot = Snapshot::load(campaign, modules)?;
         fresh.validate(&snapshot)?;
-        let mut participants = Vec::new();
+        let mut rows = Vec::new();
+        // The participants the rows before this one make (`encounter_run::keyed`).
+        let mut placed = 0usize;
         // What each carried value would have been from the sheet, by place in the roster.
         let mut sheets = Vec::new();
         for (index, slot) in fresh.setup.roster.iter().enumerate() {
@@ -5742,10 +5854,13 @@ impl Encounters {
                 && let Some(carry) = &self.carry
                 && let Some(sheet) = participant.carry_over(carry)
             {
-                sheets.push((participants.len(), sheet.0, sheet.1));
+                sheets.push((placed, sheet.0, sheet.1));
             }
-            participants.push(participant);
+            let count = slot.count();
+            placed += usize::try_from(count.max(1)).unwrap_or(1);
+            rows.push((participant, count));
         }
+        let participants = crate::encounter_run::keyed(&[], rows);
         let mut run_setup = fresh.setup.clone();
         for slot in &mut run_setup.roster {
             if let Some(reference) = &mut slot.creature
@@ -5894,7 +6009,7 @@ impl Encounters {
     }
 
     fn start_blocked(&self) -> Option<&'static str> {
-        if self.has_run() {
+        if self.open_fight() == OpenFight::Going {
             Some(BLOCKED_BY_RUN)
         } else if self.creature_dirty() {
             Some(BLOCKED_BY_CREATURE)
@@ -7127,8 +7242,17 @@ impl Encounters {
             self.start_refused(Some(error));
             return;
         }
+        // The new fight is decided first, with every refusal; then an ended fight still open
+        // closes (History keeps it). A refused Start leaves the ended fight open.
         match self.start_run(active, modules) {
             Ok(run) => {
+                if let Err(error) = self.close_ended_run(active) {
+                    // The new fight's untouched setup goes: it would only be a line to remove.
+                    let fault = run.remove_untouched_setup();
+                    self.error =
+                        Some(fault.map_or_else(|| error.clone(), |f| format!("{error} {f}")));
+                    return;
+                }
                 self.install_run(run);
                 self.go_to_run = true;
                 self.error = None;
@@ -7604,8 +7728,11 @@ pub use list::run_state_word;
 fn roster_detail(detail: &str) -> String {
     let parts: Vec<_> = detail.split(" · ").collect();
     let mut result = Vec::new();
-    if let Some(cr) = parts.iter().find(|p| p.starts_with("CR ")) {
-        result.push((*cr).to_owned());
+    // CR and XP beside it, as search shows them.
+    for stat in ["CR ", "XP "] {
+        if let Some(part) = parts.iter().find(|p| p.starts_with(stat)) {
+            result.push((*part).to_owned());
+        }
     }
     if let Some(hp) = parts.iter().find(|p| p.starts_with("HP ")) {
         let mut hp = (*hp).to_owned();
@@ -7622,6 +7749,7 @@ fn roster_detail(detail: &str) -> String {
             .iter()
             .filter(|p| {
                 !p.starts_with("CR ")
+                    && !p.starts_with("XP ")
                     && !p.starts_with("HP ")
                     && !p.starts_with("AC ")
                     && !p.starts_with("Temp ")
@@ -8382,8 +8510,11 @@ mod tests {
     #[test]
     fn roster_stats_use_the_search_order_and_keep_other_details_last() {
         assert_eq!(
-            roster_detail("HP 11 · AC 12 · CR 1/4 · Temp 5 · as Guard"),
-            format!("CR 1/4 · HP 11 {} +5 · AC 12 · as Guard", icons::TEMP_HP)
+            roster_detail("HP 11 · AC 12 · CR 1/4 · Temp 5 · XP 50 · as Guard"),
+            format!(
+                "CR 1/4 · XP 50 · HP 11 {} +5 · AC 12 · as Guard",
+                icons::TEMP_HP
+            )
         );
         assert_eq!(roster_detail("HP 11 · AC 12"), "HP 11 · AC 12");
     }
@@ -8882,6 +9013,22 @@ mod tests {
         encounters.start_fight_with(&with_bandit, &active, &[]);
         assert!(encounters.run.is_some());
         assert!(encounter("Fight with Bandit 2").exists());
+        // An encounter that was never run, with three bandits, is another fight: its rows bring
+        // more than the press would save (`Slot::count`).
+        let mut three = Draft::new();
+        three.add(party, true);
+        three.add(bandit, false);
+        three.setup.roster[1].count = RowCount::new(3);
+        three.name = "Fight with Bandit 3".into();
+        three.save(&active, &[]).unwrap();
+        let mut encounters = fresh();
+        encounters.start_fight_with(&with_bandit, &active, &[]);
+        assert_ne!(
+            encounters.run.as_ref().and_then(|run| run.source()),
+            Some(three.id),
+            "Start fight does not reuse the fight with three bandits"
+        );
+        assert!(encounter("Fight with Bandit 4").exists());
 
         // An NPC with no stat block: the party, and the made-up form with its name.
         let mut encounters = fresh();
@@ -9300,6 +9447,15 @@ mod tests {
             .unwrap();
         }
         let monster = creature(dir.path(), "Monster", false);
+        // A creature of CR 1 (200 XP), for a row's Count in the difficulty.
+        let scout = Uuid::new_v4();
+        splat_content_ui::test_support::write_note_fixture(
+            dir.path(),
+            "Scout.md",
+            None,
+            &splat::content::formats::fixture("Fixture.md", &format!("splat_id: {scout}\nsplat_kind: creature\nsplat_name: Scout\nsplat_creature: {{cr_text: '1'}}\nsplat_stats:\n  max_hp: {{value: 9}}\n  armor_class: {{value: 12}}\n"), "").unwrap(),
+        )
+        .unwrap();
         let snapshot = Snapshot::load(&campaign, &[]).unwrap();
         let party: Vec<_> = snapshot
             .creatures
@@ -9326,6 +9482,27 @@ mod tests {
                 .unwrap()
                 .budgets,
             [300, 450, 800]
+        );
+        // A row's Count weighs that many of its creature, as Start fight makes that many: three
+        // scouts are 600 XP, and the summary says `3 × Scout`.
+        let mut scouts = Draft::new();
+        scouts.add(scout, false);
+        scouts.setup.roster[0].count = RowCount::new(3);
+        let weighed = roster_difficulty(
+            &scouts.setup,
+            &snapshot.catalogue,
+            &snapshot.known_creature_names,
+            &snapshot.scale,
+        );
+        assert_eq!(weighed.rating.map(|rating| rating.xp), Some(600));
+        assert_eq!(
+            roster_summary(
+                &scouts.setup,
+                &snapshot.catalogue,
+                &snapshot.known_creature_names
+            )
+            .text(),
+            "3 × Scout"
         );
         let mut editor = Encounters {
             active: Some(campaign.clone()),
@@ -9759,11 +9936,18 @@ mod tests {
             ..Default::default()
         };
         assert!(editor.start_run(&campaign, &[]).is_err());
+        // A party row brings its one character, whatever its Count says (`RowCount::brings`).
+        editor.draft.as_mut().unwrap().setup.roster[0].count = RowCount::new(2);
         editor.draft.as_mut().unwrap().save(&campaign, &[]).unwrap();
         let path = dir.path().join(&editor.draft.as_ref().unwrap().path);
         let original = fs::read_to_string(&path).unwrap();
         let character = fs::read_to_string(dir.path().join("Hero.md")).unwrap();
         let run = editor.start_run(&campaign, &[]).unwrap();
+        assert_eq!(
+            run.participant_count(),
+            1,
+            "a party row brings one character"
+        );
         assert!(!editor.dirty());
         editor.run = Some(run);
         assert!(editor.dirty());
@@ -9791,6 +9975,50 @@ mod tests {
         assert_eq!(run.prep().1.map(str::to_owned), technical);
         assert_eq!(run.participant_stats(0), stats);
         assert_eq!(run.combat_state_for_test(0), combat);
+        // Row 6: a fight that goes on blocks the next Start fight, with its reason. Once it has
+        // ended, Start fight closes it (History keeps it) and starts the next one.
+        assert_eq!(editor.open_fight(), OpenFight::Going);
+        assert_eq!(
+            editor.start_run(&campaign, &[]).err().as_deref(),
+            Some(BLOCKED_BY_RUN)
+        );
+        {
+            use crate::encounter_run::Command;
+            let run = editor.run.as_mut().unwrap();
+            run.apply(Command::Initiative(0, Some(12))).unwrap();
+            run.apply(Command::Begin).unwrap();
+            run.apply(Command::End("Won".into())).unwrap();
+            run.autosave();
+        }
+        assert_eq!(editor.open_fight(), OpenFight::Ended);
+        let ended = editor.run().unwrap().path().unwrap().to_path_buf();
+        // A Start that the new fight refuses leaves the ended fight open: the new one is
+        // decided first.
+        let body = std::mem::replace(
+            &mut editor.draft.as_mut().unwrap().body,
+            "Unsaved words.".into(),
+        );
+        editor.open_run(&campaign, &[]);
+        assert_eq!(
+            editor.error.as_deref(),
+            Some("Save the encounter before running it.")
+        );
+        assert_eq!(
+            editor.run().and_then(crate::encounter_run::Run::path),
+            Some(ended.as_path()),
+            "a refused Start keeps the ended fight open"
+        );
+        editor.draft.as_mut().unwrap().body = body;
+        editor.open_run(&campaign, &[]);
+        assert_eq!(editor.error, None);
+        let next = editor.run().expect("the next fight");
+        assert!(!next.ended() && next.path() != Some(ended.as_path()));
+        assert!(
+            crate::encounter_run::fight_summary(&ended, campaign.id)
+                .unwrap()
+                .ended,
+            "History keeps the ended fight"
+        );
         editor.run = None;
         assert!(!editor.dirty());
         fs::write(&path, format!("{original}External edit\n")).unwrap();
@@ -10081,9 +10309,9 @@ mod tests {
         draft.save(&active, &[]).unwrap();
         let path = draft.path.clone();
         let saved = fs::read_to_string(dir.path().join(&path)).unwrap();
-        let table = splat::content::layout::Document::new(&saved)
-            .table(splat::content::list_formats::ROSTER)
-            .unwrap();
+        let table = splat::content::list_formats::owned_table(&saved, false)
+            .unwrap()
+            .table;
         // Cut the row back to two cells, as a hand edit in Obsidian can.
         let row = &table.rows[0];
         let short = format!("| {} | {} |", row[0].value, row[1].value);
@@ -10111,13 +10339,18 @@ mod tests {
         draft.save(&active, &[]).unwrap();
         let path = draft.path.clone();
         let saved = fs::read_to_string(dir.path().join(&path)).unwrap();
-        let table = splat::content::layout::Document::new(&saved)
-            .table(splat::content::list_formats::ROSTER)
-            .unwrap();
+        let owned = splat::content::list_formats::owned_table(&saved, false).unwrap();
+        let row = &owned.table.rows[1];
         let mut flagged = saved.clone();
-        flagged.replace_range(table.rows[1][3].range.clone(), "HP lots");
+        flagged.replace_range(
+            owned.cell(row, Column::Changes).unwrap().range.clone(),
+            "HP lots",
+        );
         // A link can show a UUID. The warning still names the creature.
-        flagged.replace_range(table.rows[1][1].range.clone(), &format!("[[{wolf}]]"));
+        flagged.replace_range(
+            owned.cell(row, Column::Creature).unwrap().range.clone(),
+            &format!("[[{wolf}]]"),
+        );
         fs::write(dir.path().join(&path), &flagged).unwrap();
         let permissions = fs::metadata(dir.path().join(&path)).unwrap().permissions();
         let mut read_only = permissions.clone();
@@ -10352,7 +10585,7 @@ mod tests {
         let fight = uuid::Uuid::new_v4();
         let note = |id: uuid::Uuid, name: &str| {
             format!(
-                "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: encounter\nsplat_name: {name}\n---\n\n## Roster\n\n| Side | Creature | Name | Changes | Note |\n| --- | --- | --- | --- | --- |\n"
+                "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: encounter\nsplat_name: {name}\n---\n\n## Roster\n\n| Side | Count | Creature | Name | Changes | Note |\n| --- | --- | --- | --- | --- | --- |\n"
             )
         };
         let index = |campaign: &crate::persistence::Campaign| {
@@ -10610,14 +10843,67 @@ mod tests {
             .extra
             .insert("initial_presence".into(), "absent".into());
         d.save(&campaign, &[]).unwrap();
+        // The Roster with the former header, without Count, as Splat wrote it before. Saved
+        // formats advance once: the campaign's load converts it (`roster_former`), each row's
+        // Count 1, and nothing else changes; a second load changes no bytes.
+        let file = dir.path().join(&d.path);
+        let counted = fs::read_to_string(&file).unwrap();
+        let uncounted = counted
+            .replace("| Side | Count | Creature |", "| Side | Creature |")
+            .replace(
+                "| --- | --- | --- | --- | --- | --- |",
+                "| --- | --- | --- | --- | --- |",
+            )
+            .replace("| enemies | 1 |", "| enemies |");
+        assert_ne!(uncounted, counted);
+        fs::write(&file, &uncounted).unwrap();
+        // A file that changed since the load read it stays as it is, and is named.
+        let read = splat::content::read_folder(dir.path()).unwrap();
+        let edited = format!("{uncounted}\nThe DM's edit.\n");
+        fs::write(&file, &edited).unwrap();
+        let kept = splat_campaign::roster_former::convert(dir.path(), &read);
+        assert_eq!(
+            (kept.changed, kept.kept.len()),
+            (0, 1),
+            "the changed file is named: {kept:?}"
+        );
+        assert_eq!(fs::read_to_string(&file).unwrap(), edited, "its words stay");
+        fs::write(&file, &uncounted).unwrap();
+        Snapshot::load(&campaign, &[]).unwrap();
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            counted,
+            "the load adds the Count column, and nothing else"
+        );
+        Snapshot::load(&campaign, &[]).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), counted, "once");
+        let opened = Draft::open(dir.path(), &d.path).unwrap();
+        assert_eq!(opened.setup, d.setup, "the rows read as before");
+        assert!(opened.setup.roster.iter().all(|slot| slot.count() == 1));
+        // Count 3: the row brings three, by the rule a group's member has (`keyed`). The save
+        // writes the Count column.
+        let mut d = opened;
+        d.setup.roster[1].count = RowCount::new(3);
+        // The Captain's row has the key the Rivals' first copy would have: the run still gives
+        // each participant its own key (`encounter_run::keyed`), so each rolls on its own.
+        d.setup.roster[0].key = format!("{}_1", d.setup.roster[1].key);
+        d.save(&campaign, &[]).unwrap();
         let reopened = Draft::open(dir.path(), &d.path).unwrap();
         assert_eq!(reopened.setup, d.setup, "the block survives its note");
+        assert!(
+            fs::read_to_string(dir.path().join(&d.path))
+                .unwrap()
+                .contains("| Side | Count | Creature | Name | Changes | Note |")
+        );
         let editor = Encounters {
             active: Some(campaign.clone()),
             draft: Some(reopened),
             ..Default::default()
         };
         let mut run = editor.start_run(&campaign, &[]).unwrap();
+        let rolls = run.individual_roll_keys();
+        let apart: BTreeSet<&String> = rolls.iter().collect();
+        assert_eq!(apart.len(), 4, "four participants, four rolls: {rolls:?}");
         let path = dir.path().join(&d.path);
         let text = fs::read_to_string(&path).unwrap();
         // The run holds what it began with. A later edit of the file changes nothing in it.
@@ -10638,9 +10924,13 @@ mod tests {
             ("Captain".to_owned(), Some(30), true)
         );
         assert_eq!(
-            campaign_run.participant_stats(1),
-            ("Rival".to_owned(), Some(20), false),
-            "an absent slot, with no change"
+            (1..4)
+                .map(|at| campaign_run.participant_stats(at))
+                .collect::<Vec<_>>(),
+            ["Rival 1", "Rival 2", "Rival 3"]
+                .map(|name| (name.to_owned(), Some(20), false))
+                .to_vec(),
+            "an absent slot of three, with no change, each named apart"
         );
         // Nothing is written back.
         assert_eq!(
@@ -10756,12 +11046,12 @@ mod tests {
         let mut book = crate::timeline::Book::default();
         let story = Story {
             events: book.run_events(),
-            sessions: &[],
+            sessions: &Vec::new,
             planned: &Default::default(),
             revision: None,
         };
         let body = page.ledger_data(&story);
-        let model::Body::Ledger(ledger) = &*body else {
+        let model::Body::Ledger(ledger) = &**body else {
             panic!("the ledger is read");
         };
         let ready = &ledger.ready[0];

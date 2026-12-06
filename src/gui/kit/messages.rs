@@ -52,7 +52,62 @@ pub fn tone(tone: crate::design::Tone) -> Tone {
     }
 }
 
-/// Every line, in the order given, each with its own id under `id`, its Undo in `scope`.
+/// A footer shows at most this many kept results at once (issue #1118): the newest, each with
+/// its Undo. The older ones fold under one quiet section, `N older results`, closed until the DM
+/// opens it, so a clean-up of twenty notes never pushes the page up by twenty lines and every
+/// Undo is still a Tab away.
+pub const KEPT_SHOWN: usize = 3;
+
+/// Lines with their places in a footer's lines.
+type Placed<A> = Vec<(usize, PlainLine<A>)>;
+
+/// The lines a footer shows at once, and the kept results it folds (`KEPT_SHOWN`): those
+/// older than the newest `KEPT_SHOWN` by their tickets. Each keeps its place in `lines`, for
+/// its id (`line_id`). A line that is not a kept result always shows. One pass, with no sort:
+/// it keeps only the newest `KEPT_SHOWN` tickets it has met.
+fn fold<A>(lines: Vec<PlainLine<A>>) -> (Placed<A>, Placed<A>) {
+    let mut newest = Vec::with_capacity(KEPT_SHOWN + 1);
+    for order in lines.iter().filter_map(PlainLine::ticket_order) {
+        let at = newest.partition_point(|kept| *kept > order);
+        if at < KEPT_SHOWN {
+            newest.insert(at, order);
+            newest.truncate(KEPT_SHOWN);
+        }
+    }
+    let oldest_shown = newest.get(KEPT_SHOWN - 1).copied();
+    lines
+        .into_iter()
+        .enumerate()
+        .partition(|(_, line)| match (line.ticket_order(), oldest_shown) {
+            (Some(order), Some(oldest)) => order >= oldest,
+            _ => true,
+        })
+}
+
+/// The quiet section that holds the `count` folded results (`fold`), when there are any. `make`
+/// makes their messages only while it is open: a closed section costs a frame none of them.
+fn folded(
+    id: &ElementId,
+    count: usize,
+    make: impl FnOnce(&mut Window, &mut App) -> Vec<AnyElement> + 'static,
+) -> Option<AnyElement> {
+    (count > 0).then(|| {
+        let title = if count == 1 {
+            "1 older result".to_owned()
+        } else {
+            format!("{count} older results")
+        };
+        super::QuietSection::new(
+            ElementId::NamedChild(std::sync::Arc::new(id.clone()), "older".into()),
+            title,
+        )
+        .children_when_open(make)
+        .into_any_element()
+    })
+}
+
+/// Every line, in the order given, each with its own id under `id`, its Undo in `scope`; the
+/// kept results past the newest `KEPT_SHOWN` fold under one quiet section at the end.
 pub fn lines<A: Clone + 'static>(
     id: impl Into<ElementId>,
     scope: &UndoScope,
@@ -61,20 +116,25 @@ pub fn lines<A: Clone + 'static>(
 ) -> Vec<AnyElement> {
     let id: ElementId = id.into();
     let on_press: OnPress<A> = Rc::new(on_press);
-    lines
-        .into_iter()
-        .enumerate()
-        .map(|(at, line)| {
+    let (shown, older) = fold(lines);
+    let make = {
+        let (id, scope, on_press) = (id.clone(), scope.clone(), on_press.clone());
+        move |(at, line): (usize, PlainLine<A>)| {
             message(
                 line_id(&id, at, &line),
-                scope,
+                &scope,
                 line,
                 on_press.clone(),
                 false,
             )
             .into_any_element()
-        })
-        .collect()
+        }
+    };
+    let older = folded(&id, older.len(), {
+        let make = make.clone();
+        move |_, _| older.into_iter().map(make).collect()
+    });
+    shown.into_iter().map(make).chain(older).collect()
 }
 
 /// The room a footer gives its lines (`lines_in`): its width, and its kept Undo widths.
@@ -97,16 +157,32 @@ pub fn lines_in<A: Clone + 'static>(
     let id: ElementId = id.into();
     let on_press: OnPress<A> = Rc::new(on_press);
     let Room { width, widths } = room;
-    lines
-        .into_iter()
-        .enumerate()
-        .map(|(at, line)| {
-            let id = line_id(&id, at, &line);
-            let keyed = super::undo_key::shows_key(&undo_id(&id), window, cx);
-            let label = label_of(&line, window, widths, width, keyed);
-            message_in(id, scope, line, on_press.clone(), false, label).into_any_element()
-        })
-        .collect()
+    let (shown, older) = fold(lines);
+    let mut make = |(at, line): (usize, PlainLine<A>)| {
+        let id = line_id(&id, at, &line);
+        let keyed = super::undo_key::shows_key(&undo_id(&id), window, cx);
+        let label = label_of(&line, window, widths, width, keyed);
+        message_in(id, scope, line, on_press.clone(), false, label).into_any_element()
+    };
+    let mut made: Vec<AnyElement> = shown.into_iter().map(&mut make).collect();
+    // The folded results' Undos are fitted when the DM opens them, with widths of their own.
+    let older = folded(&id, older.len(), {
+        let (id, scope) = (id.clone(), scope.clone());
+        move |window, cx| {
+            let mut widths = UndoWidths::default();
+            older
+                .into_iter()
+                .map(|(at, line)| {
+                    let id = line_id(&id, at, &line);
+                    let keyed = super::undo_key::shows_key(&undo_id(&id), window, cx);
+                    let label = label_of(&line, window, &mut widths, width, keyed);
+                    message_in(id, &scope, line, on_press.clone(), false, label).into_any_element()
+                })
+                .collect()
+        }
+    });
+    made.extend(older);
+    made
 }
 
 /// The short label of an Undo in a narrow place (`undo_label`): its whole words are its hover
@@ -178,6 +254,8 @@ fn label_of<A>(
 thread_local! {
     /// How many widths an `UndoWidths` measured.
     pub(crate) static MEASURED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many messages `message_in` made.
+    pub(crate) static MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// The widths of visible Undo buttons and the message's lead. An unchanged frame measures
@@ -289,6 +367,8 @@ fn message_in<A: Clone + 'static>(
     small: bool,
     undo_label: UndoLabel,
 ) -> Message {
+    #[cfg(test)]
+    MADE.with(|made| made.set(made.get() + 1));
     let c = colors();
     let child = |name: &str| {
         ElementId::NamedChild(
@@ -461,5 +541,51 @@ mod tests {
         assert_ne!(line_id(&footer, 0, &ash), line_id(&footer, 0, &rook));
         let notice = PlainLine::<()>::for_test("A notice.", None);
         assert_ne!(line_id(&footer, 0, &notice), line_id(&footer, 1, &notice));
+    }
+
+    /// Issue #1118: a footer shows the newest `KEPT_SHOWN` kept results and every other line,
+    /// each at its place; the older kept results fold, whatever order the footer gives them in.
+    #[test]
+    fn a_footer_folds_the_kept_results_past_the_newest_few() {
+        let words = |lines: &[(usize, PlainLine<()>)]| -> Vec<(usize, String)> {
+            lines
+                .iter()
+                .map(|(at, line)| (*at, line.words.clone()))
+                .collect()
+        };
+        let few: Vec<_> = (1..=KEPT_SHOWN as u64)
+            .map(|ticket| PlainLine::<()>::for_test(&format!("Removed {ticket}."), Some(ticket)))
+            .collect();
+        let (shown, older) = fold(few);
+        assert_eq!(
+            (shown.len(), older.len()),
+            (KEPT_SHOWN, 0),
+            "a few results all show"
+        );
+        let mut many = vec![PlainLine::<()>::for_test("A notice.", None)];
+        for ticket in [2, 7, 4, 6, 1, 5] {
+            many.push(PlainLine::for_test(
+                &format!("Removed {ticket}."),
+                Some(ticket),
+            ));
+        }
+        let (shown, older) = fold(many);
+        assert_eq!(
+            (words(&shown), words(&older)),
+            (
+                vec![
+                    (0, "A notice.".to_owned()),
+                    (2, "Removed 7.".to_owned()),
+                    (4, "Removed 6.".to_owned()),
+                    (6, "Removed 5.".to_owned()),
+                ],
+                vec![
+                    (1, "Removed 2.".to_owned()),
+                    (3, "Removed 4.".to_owned()),
+                    (5, "Removed 1.".to_owned()),
+                ],
+            ),
+            "the three newest results and the notice show; the older three fold"
+        );
     }
 }
