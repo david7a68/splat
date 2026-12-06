@@ -15,6 +15,7 @@ use crate::{
 use splat::content::{Entry, Reference, creature_filter};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    path::PathBuf,
     sync::{Arc, mpsc},
 };
 use uuid::Uuid;
@@ -582,8 +583,8 @@ pub struct ContentIndex {
     place_loop: HashMap<Uuid, (usize, usize)>,
     /// Each place loop's notes, in `In` order.
     place_loops: Vec<Vec<usize>>,
-    /// What the campaign's files looked like just before this was read.
-    files_seen: u64,
+    /// The stamp of each file this index read, taken with its read (`FilesSeen`).
+    files_seen: FilesSeen,
     pub errors: Vec<String>,
     /// The loot editor's tables and items, read the first time a page asks.
     loot: std::sync::OnceLock<Arc<splat_campaign::loot::Sources>>,
@@ -866,6 +867,8 @@ enum FollowStep {
         at: usize,
         item: Box<Item>,
         errors: Vec<String>,
+        /// The file read and its stamp, taken with the read (`FilesSeen::read`).
+        seen: (PathBuf, Option<world::Stamp>),
     },
     /// A change the tables cannot follow note by note, and why: the index is loaded again.
     /// The reason is read by the tests, which check each case goes the way it should.
@@ -1192,6 +1195,9 @@ impl ContentIndex {
     }
 
     pub fn load(modules: &[Module], campaign: Option<&Campaign>) -> Result<Self, String> {
+        // Each file's stamp before and after every read of this load: a file that moved
+        // between them has no stamp, so the next files check follows it again (`FilesSeen`).
+        let stamps_before = walk_stamps(modules, campaign);
         let catalogue = Catalogue::load(modules, campaign)?;
         let usable = campaign.map(|campaign| {
             let mut usable: HashSet<_> = catalogue
@@ -1277,7 +1283,6 @@ impl ContentIndex {
                 )
             })
             .collect();
-        let files_seen = content_fingerprint(modules, campaign);
         // Plain notes whose properties do not parse: each opens, and its reader names the fault.
         let mut property_faults = Vec::new();
         let mut images = world::Images::default();
@@ -1343,7 +1348,6 @@ impl ContentIndex {
                 .cloned()
                 .chain(property_faults)
                 .collect(),
-            files_seen,
             generation: next_generation(),
             images,
             ..Default::default()
@@ -1447,6 +1451,7 @@ impl ContentIndex {
             }
         }
         index.find_place_loops(&parents);
+        index.files_seen = FilesSeen::around(stamps_before, &walk_stamps(modules, campaign));
         Ok(index)
     }
 
@@ -1505,26 +1510,54 @@ impl ContentIndex {
         }
     }
 
+    /// What the next index must take in for `files`, found changed on disk by the files check:
+    /// a campaign note is followed (`follow_step` decides how); any other file (a package's, a
+    /// run file, an image) loads every file again.
+    fn files_changed(&self, files: &[PathBuf]) -> Changed {
+        let mut changed = Changed::Nothing;
+        for file in files {
+            let note = self.campaign.as_ref().and_then(|campaign| {
+                let relative = file.strip_prefix(&campaign.path).ok()?;
+                let words: Vec<&str> = relative
+                    .components()
+                    .map(|part| part.as_os_str().to_str())
+                    .collect::<Option<_>>()?;
+                file.extension()
+                    .is_some_and(|e| e == "md")
+                    .then(|| Changed::note(campaign.id, &words.join("/")))
+            });
+            match note {
+                Some(note) => changed.add(note),
+                None => return Changed::Everything,
+            }
+        }
+        changed
+    }
+
     /// The next index after Splat wrote the campaign files at `paths`: this one with each
     /// changed World note followed in its tables (`world_note_changed`), or a new load when one
     /// change is of a kind the tables cannot follow (`follow_step`). Only the changed files are
     /// read; the rest of the index is copied (`copy_for_change`).
     pub fn followed(&self, paths: &BTreeSet<String>) -> Result<Self, String> {
-        // Taken before the files are read: a file changed after it makes the next check load
-        // again, never the other way round.
-        let files_seen = content_fingerprint(&self.modules, self.campaign.as_ref());
         let mut next = self.copy_for_change();
         for path in paths {
             match next.follow_step(path) {
-                FollowStep::Patch { at, item, errors } => {
+                FollowStep::Patch {
+                    at,
+                    item,
+                    errors,
+                    seen: (file, stamp),
+                } => {
                     next.world_note_changed(at, *item, errors);
+                    // Only the file read here gets a new stamp: another file that changed
+                    // keeps its old one, so the next files check still follows it.
+                    next.files_seen.read(file, stamp);
                 }
                 FollowStep::FullLoad(_) => {
                     return Self::load(&self.modules, self.campaign.as_ref());
                 }
             }
         }
-        next.files_seen = files_seen;
         Ok(next)
     }
 
@@ -1606,7 +1639,7 @@ impl ContentIndex {
             history: history.clone(),
             place_loop: place_loop.clone(),
             place_loops: place_loops.clone(),
-            files_seen: *files_seen,
+            files_seen: files_seen.clone(),
             errors: errors.clone(),
             // A roll table may be in the changed note: read again on the next ask.
             loot: std::sync::OnceLock::new(),
@@ -1656,9 +1689,12 @@ impl ContentIndex {
         if file.starts_with(&sessions) {
             return FullLoad("a note in the sessions folder");
         }
+        let before = world::Stamp::of(&file);
         let Ok(text) = std::fs::read_to_string(&file) else {
             return FullLoad("the file cannot be read");
         };
+        // The stamp stands for these bytes only when the file did not move while it was read.
+        let stamp = before.filter(|before| world::Stamp::of(&file) == Some(*before));
         let (splat_note, problems) = splat::content::file_reading(path, &text);
         if !problems.is_empty() {
             return FullLoad("the folder reading names a problem in the file");
@@ -1723,6 +1759,7 @@ impl ContentIndex {
             at,
             item: Box::new(item),
             errors,
+            seen: (file, stamp),
         }
     }
 
@@ -3251,7 +3288,7 @@ pub struct Lookup {
     pub open_world_names: Option<GeneratedCard>,
     /// A check of campaign and package files, away from the frame.
     pub files_changed: bool,
-    checking: Option<mpsc::Receiver<u64>>,
+    checking: Option<mpsc::Receiver<Changed>>,
     /// The check of the files is started (at the first poll, and again each time the window gets
     /// the focus back: `check_files`).
     files_checked: bool,
@@ -3292,19 +3329,69 @@ fn name_looked_up() {
     NAMES_LOOKED_UP.with(|looked| looked.set(looked.get() + 1));
 }
 
-/// Include registered packages even when there is no active campaign.
-fn content_fingerprint(modules: &[Module], campaign: Option<&Campaign>) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut hash = std::collections::hash_map::DefaultHasher::new();
+/// The stamp of every file of the campaign and of the registered packages (even when there is
+/// no active campaign), now.
+fn walk_stamps(modules: &[Module], campaign: Option<&Campaign>) -> HashMap<PathBuf, world::Stamp> {
+    let mut stamps = HashMap::new();
     for root in campaign
         .map(|c| &c.path)
         .into_iter()
         .chain(modules.iter().map(|m| &m.path))
     {
-        root.hash(&mut hash);
-        world::fingerprint(root).hash(&mut hash);
+        world::stamps(root, &mut stamps);
     }
-    hash.finish()
+    stamps
+}
+
+/// The stamp of each file an index read, taken together with its read: the stamp stands for
+/// the bytes the index holds, or is `None` when the file moved while it was read. The files
+/// check (`changed`) follows each file whose stamp differs, so an outside change is never
+/// hidden by a stamp of other bytes. A patch replaces only the stamps of the files it read.
+#[derive(Clone, Debug, Default)]
+struct FilesSeen(HashMap<PathBuf, Option<world::Stamp>>);
+
+impl FilesSeen {
+    /// The stamps of a load: a file keeps its stamp only when it is the same `before` and
+    /// `after` every read of the load.
+    fn around(
+        before: HashMap<PathBuf, world::Stamp>,
+        after: &HashMap<PathBuf, world::Stamp>,
+    ) -> Self {
+        let mut seen: HashMap<PathBuf, Option<world::Stamp>> = before
+            .into_iter()
+            .map(|(path, stamp)| {
+                let same = after.get(&path) == Some(&stamp);
+                (path, same.then_some(stamp))
+            })
+            .collect();
+        for path in after.keys() {
+            seen.entry(path.clone()).or_insert(None);
+        }
+        Self(seen)
+    }
+
+    /// `file` was read again, with `stamp` (`None` when it moved during the read).
+    fn read(&mut self, file: PathBuf, stamp: Option<world::Stamp>) {
+        self.0.insert(file, stamp);
+    }
+
+    /// The files whose stamp `now` differs from the one read: changed, added, removed, or read
+    /// while they moved. In path order.
+    fn changed(&self, now: &HashMap<PathBuf, world::Stamp>) -> Vec<PathBuf> {
+        let mut changed: Vec<PathBuf> = self
+            .0
+            .iter()
+            .filter(|(path, stamp)| stamp.is_none() || now.get(*path) != stamp.as_ref())
+            .map(|(path, _)| path.clone())
+            .chain(
+                now.keys()
+                    .filter(|path| !self.0.contains_key(*path))
+                    .cloned(),
+            )
+            .collect();
+        changed.sort();
+        changed
+    }
 }
 
 impl Lookup {
@@ -3362,22 +3449,25 @@ impl Lookup {
             let (tx, rx) = mpsc::channel();
             let campaign = active.clone();
             let modules = campaigns.modules().to_vec();
+            let index = self.index.clone();
             let waker = ctx.waker();
             std::thread::spawn(move || {
-                let _ = tx.send(content_fingerprint(&modules, campaign.as_ref()));
+                // Against the index on screen when the check started: a later index followed
+                // its own writes, so a file found here again is only read once more.
+                let changed = index.map_or(Changed::Nothing, |index| {
+                    let now = walk_stamps(&modules, campaign.as_ref());
+                    index.files_changed(&index.files_seen.changed(&now))
+                });
+                let _ = tx.send(changed);
                 waker.request_repaint();
             });
             self.checking = Some(rx);
         }
         self.files_checked = true;
-        if let Some(seen) = self.checking.as_ref().and_then(|rx| rx.try_recv().ok()) {
+        if let Some(changed) = self.checking.as_ref().and_then(|rx| rx.try_recv().ok()) {
             self.checking = None;
-            if self
-                .index
-                .as_ref()
-                .is_some_and(|index| index.files_seen != seen)
-            {
-                self.next.add(Changed::Everything);
+            if changed != Changed::Nothing {
+                self.next.add(changed);
                 self.files_changed = true;
             }
         }
@@ -4146,12 +4236,12 @@ mod tests {
         }];
         let path = folder.path().join("Wolf.md");
         fs::write(&path, "# Wolf\n").unwrap();
-        let before = content_fingerprint(&modules, None);
+        let before = walk_stamps(&modules, None);
         fs::write(&path, "# Wolf\n\nA changed creature.\n").unwrap();
-        let edited = content_fingerprint(&modules, None);
+        let edited = walk_stamps(&modules, None);
         assert_ne!(before, edited);
         fs::remove_file(path).unwrap();
-        assert_ne!(edited, content_fingerprint(&modules, None));
+        assert_ne!(edited, walk_stamps(&modules, None));
     }
 
     #[test]
@@ -5107,8 +5197,9 @@ mod tests {
     #[test]
     fn a_write_while_a_read_runs_lands_in_the_next_index() {
         // `Lookup::next` owns what the next index must take in. A save that arrives while a
-        // follow or a full load is being read waits there, and lands after it (#1168).
-        let ids: Vec<Uuid> = (0..3).map(|_| Uuid::new_v4()).collect();
+        // follow or a full load is being read waits there, and lands after it (#1168). An
+        // outside change is found by the next files check, whatever was followed before it.
+        let ids: Vec<Uuid> = (0..5).map(|_| Uuid::new_v4()).collect();
         let file = |at: usize, words: &str| {
             world_file(
                 ids[at],
@@ -5118,7 +5209,7 @@ mod tests {
             )
         };
         let path = |at: usize| format!("Places/Place {at}.md");
-        let notes: Vec<(String, String)> = (0..3)
+        let notes: Vec<(String, String)> = (0..5)
             .map(|at| (path(at), file(at, "A quiet place.")))
             .collect();
         let notes: Vec<(&str, &str)> = notes
@@ -5139,12 +5230,16 @@ mod tests {
             assert_eq!(lookup.next, Changed::Nothing, "nothing is left to take in");
         };
         settle(&mut lookup);
-        // The read in flight is held until the test lets it land, so the write is certain to
-        // arrive while it runs.
+        // The read in flight has finished reading, and its result is held until the test lets
+        // it land: a write after this is certain to be newer than what the read holds.
         let hold = |lookup: &mut Lookup| {
             let (tx, held) = mpsc::channel();
             let running = lookup.pending.replace(held).expect("a read runs");
-            move || tx.send(running.recv().unwrap()).unwrap()
+            let result = running.recv().unwrap();
+            move || tx.send(result).unwrap()
+        };
+        let outside = |at: usize, words: &str| {
+            std::fs::write(dir.path().join(path(at)), file(at, words)).unwrap();
         };
         let save = |lookup: &mut Lookup, at: usize, words: &str| {
             std::fs::write(dir.path().join(path(at)), file(at, words)).unwrap();
@@ -5173,6 +5268,26 @@ mod tests {
         settle(&mut lookup);
         assert!(finds(&lookup, "loud", 0), "the first save landed");
         assert!(finds(&lookup, "bright", 1), "the second save landed");
+        // A sync changes note 3 before the DM saves note 0, and note 4 after the save was read.
+        // The patch reads note 0 alone; the next files check follows 3 and 4.
+        outside(3, "A windy place, far from the road.");
+        save(&mut lookup, 0, "A loud place again.");
+        lookup.poll(&ctx, &campaigns);
+        let land = hold(&mut lookup);
+        outside(4, "A misty place, far from the road.");
+        land();
+        settle(&mut lookup);
+        assert!(!finds(&lookup, "windy", 3), "the patch reads only the saved note");
+        lookup.check_files();
+        settle(&mut lookup);
+        assert!(
+            finds(&lookup, "windy", 3),
+            "the files check follows a note changed before the patch"
+        );
+        assert!(
+            finds(&lookup, "misty", 4),
+            "the files check follows a note changed after the patch read"
+        );
         // A save during a full load waits for it, and is followed in the index it makes.
         lookup.refresh();
         lookup.poll(&ctx, &campaigns);

@@ -54,7 +54,7 @@ use splat_campaign::timeline;
 use std::{
     collections::HashMap,
     fs,
-    hash::{Hash, Hasher},
+    hash::Hash,
     path::{Component, Path, PathBuf},
     sync::Arc,
 };
@@ -341,10 +341,31 @@ pub fn scan(root: &Path, sessions_folder: &Path) -> Scan {
 }
 
 /// Changes when a note is edited, so returning from Obsidian can refresh what Splat shows.
-pub fn fingerprint(root: &Path) -> u64 {
+/// What one file looked like: its length and its last change. The content index keeps one for
+/// each file it read, taken with the read (`lookup::FilesSeen`), and reads a file again when its
+/// stamp moves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stamp {
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+}
+
+impl Stamp {
+    /// The file's stamp now; `None` when it cannot be read.
+    pub fn of(path: &Path) -> Option<Self> {
+        let meta = fs::metadata(path).ok()?;
+        Some(Self {
+            len: meta.len(),
+            modified: meta.modified().ok(),
+        })
+    }
+}
+
+/// Each file under `root` whose change the content index must see, with its stamp: notes, run
+/// files (`.json`) and images.
+pub fn stamps(root: &Path, into: &mut HashMap<PathBuf, Stamp>) {
     let mut files = Vec::new();
     walk(root, &mut files);
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
     for path in files {
         // Images count too: an image that sync adds, moves or removes changes what a short
         // embed finds (`Images`).
@@ -353,15 +374,10 @@ pub fn fingerprint(root: &Path) -> u64 {
                 || e == "json"
                 || FORMATS.contains(&e.to_string_lossy().to_lowercase().as_str())
         });
-        if counted && let Ok(meta) = fs::metadata(&path) {
-            path.hash(&mut hasher);
-            meta.len().hash(&mut hasher);
-            if let Ok(modified) = meta.modified() {
-                modified.hash(&mut hasher);
-            }
+        if counted && let Some(stamp) = Stamp::of(&path) {
+            into.insert(path, stamp);
         }
     }
-    hasher.finish()
 }
 
 /// A note has no UUID. This one is stable for its path, and it never reaches a file.
@@ -4845,6 +4861,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let runs = dir.path().join("Encounter Runs");
         fs::create_dir_all(&runs).unwrap();
+        let fingerprint = |root: &Path| {
+            let mut seen = HashMap::new();
+            stamps(root, &mut seen);
+            seen
+        };
         let before = fingerprint(dir.path());
         let path = runs.join("fight.json");
         fs::write(&path, "run").unwrap();
