@@ -41,6 +41,46 @@ pub fn tip(words: SharedString) -> impl Fn(&mut Window, &mut App) -> AnyView + '
     move |_, cx| cx.new(|_| Tip(words.clone())).into()
 }
 
+/// A keyboard stop whose words show on hover and, the same box, while it holds keyboard focus
+/// (GPUI's tooltip shows on hover only): `element` takes `focus` as a tab stop, `words` as its
+/// accessible name and hover, and while focused draws the box (named `box_name`) under it,
+/// opening from its `anchor` corner so it stays in the window. The one way to give hover words
+/// a key path; the caller draws the focus ring.
+pub fn on_focus(
+    element: gpui::Stateful<gpui::Div>,
+    focus: &gpui::FocusHandle,
+    words: impl Into<SharedString>,
+    box_name: impl Into<SharedString>,
+    anchor: gpui::Anchor,
+    window: &Window,
+) -> gpui::Stateful<gpui::Div> {
+    use gpui::{InteractiveElement as _, prelude::FluentBuilder as _};
+    let words: SharedString = words.into();
+    let focused = focus.is_focused(window);
+    let shown = words.clone();
+    element
+        .track_focus(focus)
+        .aria_label(words.clone())
+        .with_tooltip(words)
+        .when(focused, move |element| {
+            let corner = div().absolute().bottom_0();
+            let corner = match anchor {
+                gpui::Anchor::TopRight | gpui::Anchor::BottomRight => corner.right_0(),
+                _ => corner.left_0(),
+            };
+            element.relative().child(
+                corner.child(
+                    gpui::deferred(
+                        gpui::anchored()
+                            .anchor(anchor)
+                            .child(super::target(tip_box(shown), box_name)),
+                    )
+                    .with_priority(1),
+                ),
+            )
+        })
+}
+
 /// `.with_tooltip(words)` on any element with an id.
 pub trait WithTooltip: StatefulInteractiveElement + Sized {
     /// Show `words` on hover.

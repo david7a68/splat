@@ -186,26 +186,19 @@ pub(super) fn render(
             .rounded(theme::RADIUS_CONTROL)
             .border(theme::FOCUS_WIDTH)
             .border_color(gpui::transparent_black())
-            .track_focus(&focus)
             .focus_visible(|s| s.border_color(c.focus))
-            .aria_label(format!("{count}: {words}"))
-            .child(kit::text(Type::Small, c.muted, count.clone()))
-            .with_tooltip(lines.join("\n"))
-            .when(focus.is_focused(window), |more| {
-                // Under the count, its right edge at the count's: the count ends the items, so
-                // the box opens toward them and stays in the window.
-                more.relative().child(
-                    div().absolute().right_0().bottom_0().child(
-                        gpui::deferred(gpui::anchored().anchor(gpui::Anchor::TopRight).child(
-                            kit::target(
-                                kit::tooltip::tip_box(lines.join("\n").into()),
-                                "party-bar-more-list",
-                            ),
-                        ))
-                        .with_priority(1),
-                    ),
-                )
-            });
+            .child(kit::text(Type::Small, c.muted, count.clone()));
+        // Under the count, its right edge at the count's: the count ends the items, so the box
+        // opens toward them and stays in the window.
+        let more = kit::tooltip::on_focus(
+            more,
+            &focus,
+            lines.join("\n"),
+            "party-bar-more-list",
+            gpui::Anchor::TopRight,
+            window,
+        )
+        .aria_label(format!("{count}: {words}"));
         items = items.child(kit::target(more, count));
     }
     let source_status = shown_source.map(|words| {

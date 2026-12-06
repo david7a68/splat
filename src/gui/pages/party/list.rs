@@ -1,7 +1,7 @@
 //! The member list: to compare the party at a glance,
 //! each member's portrait, name, class and level, conditions, the compare columns (passive
 //! Perception and Insight, spell DC), AC and HP with its bar.
-use crate::gui::kit::{self, Row, WithTooltip as _};
+use crate::gui::kit::{self, Row};
 use crate::gui::theme::{M, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons};
 use gpui::{
@@ -20,7 +20,9 @@ const COMPARE: [(&str, &str); 3] = [
     ("INS", "Passive Insight"),
     ("DC", "Spell save DC"),
 ];
-const COMPARE_WORDS: [&str; 3] = ["Per", "Ins", "DC"];
+/// The compare values' words on a row's own line, where the list is too narrow for the
+/// columns: whole words, so no heading or hover is needed to read them.
+const COMPARE_WORDS: [&str; 3] = ["Perception", "Insight", "DC"];
 const COMPARE_WIDTH: Pixels = px(30.0);
 /// A list narrower than this has no room for the compare columns: they take a line.
 const COMPARE_FROM: Pixels = px(480.0);
@@ -37,7 +39,7 @@ fn numbers(cells: impl IntoIterator<Item = (Pixels, AnyElement)>) -> gpui::Div {
 pub(super) fn list(
     root: &mut SplatRoot,
     width: Pixels,
-    _window: &mut Window,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
@@ -45,17 +47,34 @@ pub(super) fn list(
     let label = |words: &'static str| kit::text(Type::Label, c.muted, words).into_any_element();
     let mut header_cells: Vec<(Pixels, AnyElement)> = Vec::new();
     if wide {
-        for (word, whole) in COMPARE {
+        for (at, (word, whole)) in COMPARE.into_iter().enumerate() {
+            // A keyboard stop: Tab reaches it, and focus shows its whole name as hover does.
+            let focus = root.pages.party.compare_focus[at]
+                .get_or_insert_with(|| cx.focus_handle().tab_stop(true))
+                .clone();
+            let heading = div()
+                .id(SharedString::from(format!("party-compare-{word}")))
+                .flex()
+                .items_center()
+                .h(px(24.0))
+                .px(XS - crate::gui::theme::FOCUS_WIDTH)
+                .rounded(crate::gui::theme::RADIUS_CONTROL)
+                .border(crate::gui::theme::FOCUS_WIDTH)
+                .border_color(gpui::transparent_black())
+                .focus_visible(|s| s.border_color(c.focus))
+                .child(label(word));
+            let heading = kit::tooltip::on_focus(
+                heading,
+                &focus,
+                whole,
+                format!("party-compare-{word}-words"),
+                gpui::Anchor::TopRight,
+                window,
+            );
+            let heading = kit::target(heading, format!("party-compare-{word}"));
             header_cells.push((
                 COMPARE_WIDTH,
-                kit::target(
-                    div()
-                        .id(SharedString::from(format!("party-compare-{word}")))
-                        .child(label(word))
-                        .with_tooltip(whole),
-                    whole,
-                )
-                .into_any_element(),
+                kit::target(heading, whole).into_any_element(),
             ));
         }
     }
@@ -66,7 +85,7 @@ pub(super) fn list(
         .flex()
         .flex_row()
         .items_center()
-        .h(px(18.0))
+        .h(px(24.0))
         .px(S)
         .gap(S)
         .child(
