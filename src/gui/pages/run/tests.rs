@@ -632,7 +632,30 @@ fn encounter_run_small() {
     );
 
     // Cast at the smallest window: Tab reaches it and scrolls it into the stat block's view,
-    // and Enter casts. Undo, then S casts it from the keyboard too.
+    // and Enter casts. Undo, then S casts it from the keyboard too. A longer stat block puts
+    // Cast below the panel's edge: the tile above it, revealed by its own Tab, ends at the edge.
+    shell.update(|root, _, cx| {
+        let run = root.app.encounters.run_mut().unwrap();
+        let row = run
+            .state
+            .participants
+            .iter()
+            .position(|p| p.name == "Ember Cultist")
+            .unwrap();
+        let mut entry = (*run.state.participants[row].definition).clone();
+        let long = "Ash Shroud. Smoke hangs around the cultist and drifts with it. ".repeat(12);
+        entry.body = entry
+            .body
+            .replacen("Spellcasting.", &format!("{long}\n\nSpellcasting."), 1)
+            .into();
+        run.state.participants[row].definition = std::sync::Arc::new(entry);
+        cx.notify();
+    });
+    shell.settle();
+    let hidden = crate::gui::kit::probe::find_in_view("Cast Ashfall").is_none_or(|(cast, view)| {
+        view.size.height < cast.size.height || cast.top() >= view.bottom()
+    });
+    assert!(hidden, "Cast starts out of view");
     let focused = format!("{}Cast Ashfall", crate::gui::kit::markdown::FOCUSED);
     let mut presses = 0;
     while crate::gui::kit::probe::find_in_view(&focused).is_none() {
