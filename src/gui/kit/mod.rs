@@ -37,6 +37,7 @@ pub mod menu;
 pub mod messages;
 pub mod nav;
 pub mod note_editor;
+pub mod npc_card;
 pub mod outcome;
 pub mod pane_step;
 pub mod panes;

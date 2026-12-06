@@ -24,6 +24,8 @@ mod jump;
 mod keys;
 pub(crate) use keys::KeyReader;
 mod parse;
+#[cfg(test)]
+pub(crate) use parse::ROLLS_MADE;
 mod placed;
 mod rows;
 #[cfg(test)]
@@ -47,8 +49,8 @@ pub(crate) use viewer::FULL_SIZE;
 
 use crate::gui::icons;
 use crate::gui::theme::{
-    FOCUS_WIDTH, HAIRLINE_WIDTH, L, LINE_GAP, M, MIN_TARGET, RADIUS_CONTROL, READER_MEASURE, S,
-    Type, TypeExt, XL, XS, colors,
+    Density, FOCUS_WIDTH, HAIRLINE_WIDTH, L, LINE_GAP, M, MIN_TARGET, RADIUS_CONTROL,
+    READER_MEASURE, S, Type, TypeExt, XL, XS, colors,
 };
 pub use crate::markdown_view::LinkTarget;
 use crate::state_context::{Key, StateContext};
@@ -71,6 +73,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 type OnTaskPress = Rc<dyn Fn(TaskAct, &mut Window, &mut App)>;
+pub(crate) type OnTable = Rc<dyn Fn(crate::roll_table::TableAct, &mut Window, &mut App)>;
 
 /// What a press on a task box does: the source byte of the box's `[` in the words the document
 /// shows now, and the state the DM saw it in (so it acts to the other one). Made only by
@@ -150,6 +153,7 @@ pub struct Markdown {
     destinations: Option<Resolve>,
     on_press_source: Option<OnPressSource>,
     on_task_press: Option<OnTaskPress>,
+    on_table: Option<OnTable>,
     hole: Option<Hole>,
     /// The source bytes shown selected on the drawn rows (`selection`), none empty.
     selection: Vec<Range<usize>>,
@@ -372,6 +376,7 @@ impl Markdown {
             destinations: None,
             on_press_source: None,
             on_task_press: None,
+            on_table: None,
             hole: None,
             selection: Vec::new(),
             start: 0,
@@ -468,6 +473,23 @@ impl Markdown {
     /// its roll. For a reader that follows its own note links (World's, the Library's).
     pub fn on_note(mut self, handler: impl Fn(&str, &mut Window, &mut App) + 'static) -> Self {
         self.on_note = Some(Rc::new(handler));
+        self
+    }
+
+    /// A press under a table that the host acts on (`roll_table::TableAct`): `Add to roll
+    /// tables` under a table that rolls with no marker, and `Add to Log` beside a roll's result.
+    /// For a reader of a note the DM can change (World's and Lookup's of a World note).
+    pub fn on_table(
+        mut self,
+        handler: impl Fn(crate::roll_table::TableAct, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_table = Some(Rc::new(handler));
+        self
+    }
+
+    /// `on_table`, with a handler already shared (`NoteEditor::on_table`).
+    pub(crate) fn on_table_rc(mut self, handler: Option<OnTable>) -> Self {
+        self.on_table = handler;
         self
     }
 
@@ -1154,6 +1176,8 @@ impl RenderOnce for Markdown {
             document: self.document,
             on_link: self.on_link.clone(),
             on_task_press: self.on_task_press.clone(),
+            on_table: self.on_table.clone(),
+            words: self.source.clone(),
             destinations: self.destinations.clone(),
             on_target: self.on_target.clone().or_else(|| {
                 let (on_note, on_named) = (self.on_note.clone(), self.on_named.clone());
@@ -1811,6 +1835,12 @@ struct Draw {
     on_link: Option<OnLink>,
     on_target: Option<OnTarget>,
     on_task_press: Option<OnTaskPress>,
+    /// The words drawn, as given: the press of `Add to roll tables` names its table by its
+    /// bytes in them and their revision (`roll_table::mark_choice`).
+    words: SharedString,
+    /// The host's acts under a table (`Markdown::on_table`): with one, a table that rolls with
+    /// no marker offers `Add to roll tables`, and a roll's result offers `Add to Log`.
+    on_table: Option<OnTable>,
     destinations: Option<Resolve>,
     ctx: Option<StateContext>,
     /// The entry a dice link's preview roll is kept under (`Markdown::entry`).
@@ -2697,19 +2727,14 @@ impl Draw {
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
+        // The row the last result matched, kept with it (`roll_table::settle_roll`).
         let matched = table
-            .rolls
-            .as_ref()
+            .roll()
+            .and_then(Result::ok)
             .zip(table.control)
-            .and_then(|(marker, control)| {
-                self.ctx.as_ref().and_then(|ctx| {
-                    crate::roll_table::matched_in(
-                        ctx,
-                        self.roll_reader(control),
-                        marker,
-                        &table.rows,
-                    )
-                })
+            .zip(self.ctx.as_ref())
+            .and_then(|((rolls, control), ctx)| {
+                crate::roll_table::matched_in(ctx, self.roll_reader(control), &rolls.marker.key)
             });
         let recorder = self.recorder(at);
         let mut block = div().flex().flex_col().w_full().child(super::target(
@@ -2725,10 +2750,17 @@ impl Draw {
         // A marked table has its Roll unless the preparation refused its control
         // (`parse::Controls::at`).
         match (table.roll(), table.control) {
-            (Some(Ok(marker)), Some(control)) => {
-                block = block.child(self.roll_control(at, table, (marker, control), window, cx));
+            (Some(Ok(rolls)), Some(control)) => {
+                block = block.child(self.roll_control(
+                    at,
+                    table,
+                    (rolls, control),
+                    matched.is_some(),
+                    window,
+                    cx,
+                ));
             }
-            (Some(Err(error)), _) => block = block.child(warning(&error)),
+            (Some(Err(error)), _) => block = block.child(warning(error)),
             _ => {}
         }
         block.child(super::gap(S)).into_any_element()
@@ -2747,19 +2779,21 @@ impl Draw {
         &self,
         at: usize,
         table: &parse::Table,
-        (marker, control): (&crate::roll_table::Marker, Control),
+        (rolls, control): (&parse::Rolls, Control),
+        rolled: bool,
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
         let reader = self.roll_reader(control);
         let id = self.id_of(control);
+        let marker = &rolls.marker;
+        // The handler shares the rows made when the table was read: a draw copies no cell.
         let ask = {
             let ctx = self.ctx.clone();
-            let marker = Ok(marker.clone());
-            let rows = table.rows.clone();
+            let rolls = rolls.clone();
             move |typed: Option<i64>, window: &mut Window| {
                 if let Some(ctx) = &ctx {
-                    let _ = crate::roll_table::ask_in(ctx, reader, &marker, &rows, typed);
+                    crate::roll_table::ask_in(ctx, reader, &rolls.marker, &rolls.rows, typed);
                     window.refresh();
                 }
             }
@@ -2814,6 +2848,54 @@ impl Draw {
             }
         };
         let c = colors();
+        // The host's acts (`on_table`): `Add to roll tables` under a table that rolls with no
+        // marker, which writes its marker; `Add to Log` beside a rolled result.
+        let mark = self
+            .on_table
+            .clone()
+            .filter(|_| table.implied)
+            .map(|on_table| {
+                // Which table it is among the note's tables is worked out at the press, from
+                // the words drawn: a frame does nothing that grows with the note.
+                let (words, marker) = (self.words.clone(), marker.clone());
+                let start = control.source().0;
+                super::Button::quiet(self.part(Part::Mark(id)), ADD_TO_ROLL_TABLES)
+                    .density(Density::Read)
+                    .name(format!(
+                        "Add {} to roll tables",
+                        crate::design::reader::human_label(&marker.key)
+                    ))
+                    .hint(ADD_TO_ROLL_TABLES_HINT)
+                    .on_click(move |_, window, cx| {
+                        let request = crate::roll_table::mark_choice(&words, start, marker.clone());
+                        on_table(crate::roll_table::TableAct::Mark(request), window, cx);
+                    })
+            });
+        let result_acts = result.as_ref().filter(|_| rolled).map(|result| {
+            let words = result.clone();
+            let copy = super::Button::quiet(self.part(Part::Copy(id)), "Copy")
+                .density(Density::Read)
+                .name(format!(
+                    "Copy the roll on {}",
+                    crate::design::reader::human_label(&marker.key)
+                ))
+                .on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(words.clone()));
+                });
+            let log = self.on_table.clone().map(|on_table| {
+                let words = result.clone();
+                super::Button::quiet(self.part(Part::Log(id)), "Add to Log")
+                    .density(Density::Read)
+                    .name(format!(
+                        "Add the roll on {} to the Log",
+                        crate::design::reader::human_label(&marker.key)
+                    ))
+                    .on_click(move |_, window, cx| {
+                        on_table(crate::roll_table::TableAct::Log(words.clone()), window, cx);
+                    })
+            });
+            (copy, log)
+        });
         // `S` under the table's last rule, so the buttons do not touch it.
         div()
             .flex()
@@ -2868,25 +2950,54 @@ impl Draw {
                             .width(crate::gui::theme::XXL * 3.0)
                             .on_change(on_change)
                             .on_enter(on_enter),
-                    ),
+                    )
+                    .children(mark),
             )
             // One line under the Roll row, the paragraph gap `S` under it, is kept for the
-            // result, so a roll moves nothing.
+            // result and its acts, one control high, so a roll moves nothing.
             .child(
                 div()
                     .mt(S)
-                    .h(Type::Body.line())
+                    .h(Density::Read.control())
                     .w_full()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(S)
                     .overflow_hidden()
+                    // The result's acts keep their own pointer, as the typed roll does.
+                    .when_some(self.presses.clone(), |row, presses| {
+                        row.on_children_prepainted(move |bounds, _, _| {
+                            for bounds in bounds.into_iter().skip(1) {
+                                presses.ignore(bounds);
+                            }
+                        })
+                    })
                     .children(result.map(|result| {
                         let words = format!("{ROLL_RESULT}: {result}");
+                        // The result's line is the whole kept line, the gap `S` under Roll.
                         super::target(
-                            super::target(
-                                super::text::one_line(Type::Body, c.text, result),
-                                ROLL_RESULT,
-                            ),
-                            words,
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .h_full()
+                                .flex()
+                                .items_center()
+                                .child(super::target(
+                                    super::text::one_line(Type::Body, c.text, result),
+                                    words,
+                                )),
+                            ROLL_RESULT,
                         )
+                    }))
+                    .children(result_acts.map(|(copy, log)| {
+                        div()
+                            .flex()
+                            .flex_row()
+                            .flex_none()
+                            .gap(S)
+                            .child(copy)
+                            .children(log)
                     })),
             )
             .children(marker.per.warning().map(|words| warning(&words)))
@@ -2941,6 +3052,11 @@ enum Part {
     Figure(ControlId),
     Roll(ControlId),
     Typed(ControlId),
+    /// `Add to roll tables` under a table that rolls with no marker.
+    Mark(ControlId),
+    /// A roll result's `Copy` and `Add to Log`.
+    Copy(ControlId),
+    Log(ControlId),
     /// A control's "ring shown" state.
     Shown(ControlId),
 }
@@ -2959,6 +3075,9 @@ fn part_id(view: &Arc<ElementId>, part: Part) -> ElementId {
         Part::Figure(id) => format!("figure-{id}"),
         Part::Roll(id) => format!("roll-{id}"),
         Part::Typed(id) => format!("typed-{id}"),
+        Part::Mark(id) => format!("mark-table-{id}"),
+        Part::Copy(id) => format!("copy-roll-{id}"),
+        Part::Log(id) => format!("log-roll-{id}"),
         Part::Shown(id) => format!("shown-{id}"),
     };
     let id = ElementId::NamedChild(view.clone(), name.into());
@@ -2983,6 +3102,14 @@ pub(crate) const YOUR_ROLL: &str = "Your roll";
 
 /// The harness's name for a roll table's result line.
 pub(crate) const ROLL_RESULT: &str = "Roll result";
+
+/// The act under a table that rolls with no marker: it writes the marker, so loot, journeys
+/// and the NPC generator can roll the table by its key.
+pub(crate) const ADD_TO_ROLL_TABLES: &str = "Add to roll tables";
+
+/// Its hover: what the act does.
+const ADD_TO_ROLL_TABLES_HINT: &str =
+    "Adds a marker line above the table, so loot and journeys can roll it by name.";
 
 /// A table's name in tests: the rows and their rules, without the controls under them.
 pub(crate) const TABLE: &str = "Markdown table";

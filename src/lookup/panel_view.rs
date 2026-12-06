@@ -416,7 +416,12 @@ impl Lookup {
         let tables = index.npc_tables();
         match crate::npc_generator::roll(&tables) {
             Ok(npc) => {
-                self.held.hold(npc);
+                // On the card, a new roll is `Reroll all`, with its Undo.
+                if self.generated_on_screen() {
+                    self.held.reroll_all(npc);
+                } else {
+                    self.held.hold(npc);
+                }
                 self.show_now(Landing::Card);
                 self.create_error = None;
             }
@@ -429,6 +434,31 @@ impl Lookup {
     /// The DM's own name for the held NPC, before Save.
     pub fn set_generated_name(&mut self, words: &str) {
         self.held.rename(words);
+    }
+
+    /// One part of the held NPC rolled again from the campaign's tables; the others stay.
+    pub fn reroll_generated(&mut self, part: crate::npc_generator::Part) {
+        let Some(index) = self.index.clone() else {
+            return;
+        };
+        let tables = index.npc_tables();
+        match self.held.reroll(part, &tables) {
+            Ok(()) => self.create_error = None,
+            Err(error) => self.create_error = Some(error),
+        }
+        self.generator_sources = tables.sources;
+        self.generator_problems = tables.problems;
+    }
+
+    /// `Undo reroll all` on the card.
+    pub fn undo_reroll_generated(&mut self) {
+        self.held.undo_reroll();
+        self.create_error = None;
+    }
+
+    /// The card offers `Undo reroll all`.
+    pub fn can_undo_reroll(&self) -> bool {
+        self.generated_on_screen() && self.held.can_undo_reroll()
     }
 
     /// The held NPC.

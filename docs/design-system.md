@@ -394,7 +394,7 @@ open flag in a page's state. `kit::menu::any_open(cx)`, `open_popup(id, window, 
   icon in the gutter. In less room it gives up its keyboard hint, then its words (its icon alone,
   centred), then its icon. Nothing it holds paints outside its rect.
 - Actions on one line that may wrap (Lookup's `New NPC “…”` and `New location “…”`, World's `Make NPC`
-  and `Make location`, a generated NPC's `Save NPC`, `Reroll` and `Discard`, the run's armed action's
+  and `Make location`, a generated NPC's `Save NPC`, `Reroll all` and `Discard`, the run's armed action's
   choices) are one `button::line`. Every action that starts a line, the first line or one it
   wrapped to, stands at the text edge (a quiet one with its words there, its padding in the gutter), and
   actions on one line stand at least `S` apart. Where a line wraps is the layout's: no caller marks an
@@ -1232,8 +1232,13 @@ views. Pressed links, rolls and roll tables go through the app's state context (
 `rolls::take_ask`, …) and needs no handler for them.
 
 **Markdown** (`kit::Markdown`) draws headings, paragraphs, emphasis, code, block quotes, callouts, rules, lists (each
-mark in its own column, nested levels, #949), task boxes, tables, roll tables (`<!-- splat:rolls … -->`:
-**Roll** and a typed roll under the table, the rolled row marked), inventory and `Field`/`Value` tables,
+mark in its own column, nested levels, #949), task boxes, tables, roll tables (`<!-- splat:rolls … -->`, or
+a table with no marker whose first column reads as a die's ranges, `roll_table::implied_marker`: **Roll** and a
+typed roll under the table, the rolled row marked; under the Roll row, one `Read` control high, the result
+with `Copy`, and `Add to Log` where the host gives `on_table`. The result is its table's: it ends at the
+table's next roll or a change of that table (its words, marker or rows), and stays through any other change of
+the note (typing elsewhere, a Log line, a save); a table with no marker also offers `Add to roll
+tables`, which writes its marker through `roll_table::mark_table`, and the host's guarded note write), inventory and `Field`/`Value` tables,
 figures (local art in place; a press, or Enter with the keyboard on it, opens one full size over a
 rail-coloured backdrop, at its own size or shrunk to fit, with `Close` (`Esc`) and its name; a press on the
 image, `Close` or Escape closes it) and links. A callout (`> [!kind] Title`, as `note_editor::callout` reads it; the one function that decides one) is its quote's bar with a title line in place of its marker: the kind in muted words, then the title in the strong prose face (`Warning · Bridge out`; the kind alone when it has no title). A folded one (`[!kind]-`) shows only its title, after a caret, in Read. Write draws all its words, the marker as written and faint, as markup is. An Obsidian comment (`%% … %%`, in a line or over many blocks; one with no closing `%%` runs to the note's end), as `note_editor::comments` finds it, draws nothing in Read: no word of it, no block inside it and no part of a callout's title. Write keeps its lines and shows it as one muted mark, as an HTML comment. Each step that reads a note's words for reading (a callout's title, a session note's embeds and chunks, the plan's lines that Carry over reads) asks that one answer, found for the whole note before any split. A note link (`[[Name]]`, resolved in the link index) goes to Lookup. A relative Markdown link to a note (`[Gate](Gate.md)`, `[door](../Places/Gate%20House.md#Door)`) is a note link too: its path is read from the folder of the note it is in. A path that starts with `./` or `../` names only that place, and one that leaves the campaign's folder is a missing link; any other path that names no note there is read from the campaign's root, then as a name. A link to a block (`[[Note#^id]]`) opens the note at that block: a block id (` ^id` at the end of a paragraph or a list item, in its own plain words after its last link, code or mark) is a landing for a typed jump, as a heading is, and Read leaves the id out.
@@ -1259,7 +1264,8 @@ What a control keeps (its element ids, its keyboard focus, a roll table's typed 
 follows the control, never a count: one function (`controls::Controls::carry`) carries it through each new
 preparation. A control is the same one only when both hold: its place is certain (the change did not touch
 its own words, no equal text around the change could put the change on its other side, and no other old
-control comes to the same place), and it acts on the same thing (a link's resolved target, a figure's file, a
+control comes to the same place; a table's own words end at its last row, without the line break after it),
+and it acts on the same thing (a link's resolved target, a figure's file, a
 task box's line without its mark, a roll table's marker and rows). A task box's own words are its `[`, so its
 own tick keeps its keyboard. Any other control starts again with nothing: no control keeps the keyboard, and
 its result and pending roll go. A new index or new art keeps the words, so a control keeps its state while
@@ -1732,11 +1738,20 @@ waits after a failed save: the DM presses again, and a number typed for `add: as
 or no house rule note, a definition that cannot be used, and the count of `Trackers.md` entries that name a tracker
 no note in play has, with its key, which are not counted, and a value below its `min` (`Crowd Favor is -2, below its
 min of 0.`), which an edit in Obsidian can force and Splat never changes. With no house rule note in play the view is the empty state
-(`empty_state`, the bell): `No house rules in play`, `Turn one on to see its trackers here.` and the bordered
-button `Campaign → Rules and runs` (`Action::secondary`), which shows that tab; the rail then says nothing about
-trackers. In Campaign → Rules and runs, **House rules in play** has a switch for each house rule
-note, and its help line says `Trackers (Ctrl+T) shows the trackers of each note in play.` A campaign with no house
-rule note shows neither.
+(`empty_state`, the bell): `No house rules in play`, `Turn one on to see its trackers here.` and one bordered button
+(`Action::secondary`) that `trackers::view::house_rule_step` chooses, the one function for both places: with house
+rule notes, `Campaign → Rules and runs`, which shows that tab; with none, `Make a house rule note`, which writes
+`House rules.md` (or the first free `House rules N.md`) at the campaign's top with an invented example tracker and puts it
+in play: one write of the new note and of `splat_in_play` in `Campaign.md`, and nothing else. It then shows Rules and
+runs, whose footer says `Made House rules and put it in play.` with the note's file and `Undo add house rule note`; the
+Undo puts back both files' bytes, or refuses when one changed. The result ends at its Undo, at the next made note and
+at another campaign. It waits while Rules and runs has unsaved changes, and for the same reasons as Save (an open
+encounter draft, an open run): one function (`settings_wait`) answers both. The rail then says nothing about trackers. In Campaign → Rules and runs, **House
+rules in play** has a switch for each house rule note, and its help line says `Trackers (Ctrl+T) shows the trackers of
+each note in play.` A campaign with no house rule note shows `Make a house rule note` there in its place.
+A tracker's value is a quiet button (`Set value: <name>`): Enter, Space or a press puts a number field in its place;
+Enter sets the value, with its Undo (`Undo: <name> change`): the newest act's Undo, and, once another act is newer, the line's own Undo beside it, which ends at the next entry on that line. Escape or leaving the field cancels.
+A value the tracker refuses (below its `min`) keeps the field and the typed number, and says why.
 
 **A tracker's history** is in the reader of its house rule note in Lookup (a house rule note is no World entry),
 after the note's text, while the note is in play (F4). First the note's own problems, as `row_fault` warnings (a
@@ -2085,7 +2100,13 @@ it: Things to check, Open questions, another note, a repair, New, a reveal from 
 view is open, one row above that view names it, `<name> ✎ Unsaved NPC · Show`: the NPC's name at the text edge, then the
 shared draft status (the draft icon and the unsaved colour, as the rail shows it), then `Show`; the name reads as the
 row's sentence, `Unsaved NPC: <name>`. The view stays usable. Show, Generate NPC
-and Lookup's link open its card again; Reroll on the card replaces it. Discard says `<name> draft discarded.` with
+and Lookup's link open its card again; Reroll all on the card replaces it, and the card then offers a quiet
+`Undo reroll all` (`panes::undo_reroll_button`, on each card: World's, Lookup's, the `/` menu's), which brings back
+the NPC from before. The card owns it (`npc_generator::RerollUndo`): the next roll or change of the card and the
+card's close end it. Each part of the card (the name, in a field
+the DM can change, and each attribute) has its own quiet `Reroll` (`Reroll name`, `Reroll look`, …) at the line's end,
+which rolls that part again from its table and keeps the others (`npc_generator::Move`, the one change of a generated
+NPC). World's card, Lookup's and a session note's `/` menu draw the parts with one function (`panes::npc_parts`). Discard says `<name> draft discarded.` with
 `Undo discard of <name>`, which brings back the same NPC until another view opens. Closing the app or changing the campaign
 asks about the NPC as it does for other drafts. The rail shows `Unsaved NPC` with the draft icon while the NPC is held;
 it is a link that opens the NPC's card on World from any page. An NPC that Lookup holds (generated there, not saved) is
