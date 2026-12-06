@@ -405,8 +405,6 @@ pub(super) fn strip(
                 .cursor_pointer()
                 .rounded(crate::gui::theme::RADIUS_CONTROL)
                 .hover(|s| s.bg(c.hover))
-                .focusable()
-                .tab_stop(true)
                 .on_click(cx.listener(move |root, _, window, cx| {
                     let allowed = if arrange {
                         super::arrange::acts_on(root, window, cx, item.grid())
@@ -419,7 +417,19 @@ pub(super) fn strip(
                     cx.notify();
                 }));
         }
-        row = row.child(kit::target(tab, format!("tab {name}")));
+        // An unchosen tab is a Tab stop; the chosen one's actions are its own.
+        let tab = kit::target(tab, format!("tab {name}"));
+        row = if chosen {
+            row.child(tab)
+        } else {
+            let tab_id = id(key, item.id().as_str());
+            row.child(kit::focus::stop(
+                tab,
+                tab_id,
+                None,
+                kit::focus::Ring::Border,
+            ))
+        };
     }
     let offset = handle.offset().x;
     let most = handle.max_offset().x;
@@ -437,6 +447,8 @@ pub(super) fn strip(
     // The arrows and the reveal above follow the strip's last layout. When this frame's layout
     // changes them, one more frame draws again (a frame where nothing changed asks for none).
     let edges = more_tabs(offset, most);
+    // A tab that a key gave the keyboard comes into the strip's view.
+    let asks = kit::scroll::takes_asks(&handle, gpui::Axis::Horizontal);
     let check = {
         let handle = handle.clone();
         move |bounds: Bounds<Pixels>, (): (), window: &mut Window, _: &mut gpui::App| {
@@ -475,7 +487,9 @@ pub(super) fn strip(
                 .min_w_0()
                 .h_full()
                 .items_center()
-                .child(row),
+                .child(asks.0)
+                .child(row)
+                .child(asks.1),
             format!("tabs {}", key.tile().0),
         ))
         // The right arrow's room is kept while it is hidden, so showing it never makes the tabs

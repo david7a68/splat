@@ -6,7 +6,7 @@
 use super::OnOpen;
 use crate::gui::kit;
 use crate::gui::theme::{
-    FOCUS_WIDTH, HAIRLINE_WIDTH, RADIUS_CONTROL, READER_MEASURE, S, Type, TypeExt, XS, colors,
+    HAIRLINE_WIDTH, RADIUS_CONTROL, READER_MEASURE, S, Type, TypeExt, XS, colors,
 };
 use crate::rolls::plain::{self, TileView};
 use crate::rolls::{Chip, SpellOccurrence};
@@ -177,9 +177,8 @@ fn tile(
         .border_color(edge)
         .bg(if view.armed { c.selected } else { c.page })
         .cursor_pointer()
-        // Tab reaches it (its own focus handle, `Out::keyboard`), with the ring; Enter or Space
+        // Tab reaches it (its own focus handle and ring, `Out::keyboard`); Enter or Space
         // presses it.
-        .focus_visible(move |s| s.border(FOCUS_WIDTH).border_color(c.focus))
         .hover(move |s| {
             if view.armed {
                 s
