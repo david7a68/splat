@@ -2,6 +2,7 @@
 //! small typo allowed. "healing potion" and "potoin of healng" both find Potion of Healing.
 
 mod blocks;
+pub mod choices;
 mod index;
 mod names;
 mod postings;

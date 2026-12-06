@@ -1617,39 +1617,140 @@ fn world_broken_note_repair() {
     shell.capture("world-broken-note__10-broken-note-repaired__1200x800");
 }
 
-/// Escape closes an open picker, and the page keeps the note.
+/// A value's picker is a search (`kit::Picker`): Change opens it with the keyboard in its
+/// search; `Clear value` is its first row and `Create location “words”` its second; two notes of
+/// one name are two rows, told apart by their folders, and Down, Enter picks the second by its
+/// id. Escape closes the picker, gives the keyboard to the row's Change, and the page keeps
+/// the note.
 #[test]
 fn world_escape_closes_a_picker() {
     let mut shell = world("world-escape", default_size());
-    let rook = entry(&mut shell, "NPCs/Rook.md", "Rook", "npc", "");
+    entry(
+        &mut shell,
+        "Locations/Old Yard.md",
+        "Old Yard",
+        "location",
+        "",
+    );
+    let rook = flat_entry(
+        &mut shell,
+        "NPCs/Rook.md",
+        "Rook",
+        "splat_type: npc\nsplat_in: '[[Old Yard]]'",
+        "Keeps the yard.\n",
+    );
+    let north = entry(
+        &mut shell,
+        "Locations/North/Gate House.md",
+        "Gate House",
+        "location",
+        "",
+    );
+    let south = entry(
+        &mut shell,
+        "Locations/South/Gate House.md",
+        "Gate House",
+        "location",
+        "",
+    );
     reload(&mut shell, Some(rook));
     shell.update(|root, _, _| root.app.world_page.press_note(rook));
-    shell.click("Change Stat block");
+    shell.click("Change Place");
     assert!(shell.read(|root| root.app.world_page.reader.picker_view().is_some()));
-    // #1013 item 9: the picker's own actions are one line of quiet actions.
-    one_line_of_actions(&mut shell, "Clear value", "Cancel");
+    shell.type_text("gate house");
+    let rows = [
+        ("Gate House · Locations/North", north),
+        ("Gate House · Locations/South", south),
+    ]
+    .map(|(name, id)| (shell.bounds(name).map(|at| at.origin.y), id));
+    assert!(
+        rows.iter().all(|(at, _)| at.is_some())
+            && shell.bounds("Clear value").is_some()
+            && shell.bounds("Create location “gate house”").is_some(),
+        "two places of one name are two rows, after Clear value and Create: {rows:?}"
+    );
     shell.capture("world-escape__01-picker-open__1200x800");
+    let second = rows
+        .iter()
+        .max_by(|a, b| a.0.partial_cmp(&b.0).unwrap())
+        .map(|(_, id)| *id)
+        .unwrap();
+    shell.press("down");
+    shell.press("enter");
+    let path = root(&mut shell).join("NPCs/Rook.md");
+    let saved = std::fs::read_to_string(&path).unwrap();
+    let file = if second == south { "South" } else { "North" };
+    assert!(
+        saved.contains(&format!("[[Locations/{file}/Gate House|Gate House]]")),
+        "Rook's place is the second Gate House, by its file: {saved}"
+    );
+    reload(&mut shell, None);
+    shell.click("Change Stat block");
+    assert!(
+        shell.bounds("Find a stat block").is_some(),
+        "its search is open"
+    );
     shell.press("escape");
     assert!(shell.read(|root| root.app.world_page.reader.picker_view().is_none()));
+    assert!(
+        shell.bounds("Find a stat block").is_none(),
+        "and its search"
+    );
     assert_eq!(
         shell.read(|root| root.app.world_page.selected()),
         Some(rook)
     );
-}
-
-/// `first` and `second` are one line of quiet actions (`kit::button::line`, #1013 item 9): the
-/// second stands `S` after the first's frame, or starts its line where the first does.
-fn one_line_of_actions(shell: &mut Shell, first: &str, second: &str) {
-    let one = shell.bounds(first).expect(first);
-    let two = shell.bounds(second).expect(second);
+    // The keyboard is on the row's Change, which opened it: Enter opens it again.
+    shell.press("enter");
     assert!(
-        if two.top() > one.bottom() {
-            two.left() == one.left()
-        } else {
-            two.left() == one.right() + crate::gui::theme::S
-        },
-        "{first} and {second} are one line of actions: {one:?} {two:?}"
+        shell.bounds("Find a stat block").is_some(),
+        "Escape gave the keyboard to Change Stat block"
     );
+    shell.press("escape");
+    // Stat block ranks as Lookup does (`Typed::creature`): the exact name first, so `wolf` and
+    // Enter choose Wolf, not Dire Wolf, and a typo still finds a wolf.
+    let rook_path = root(&mut shell).join("NPCs/Rook.md");
+    for typed in ["wolf", "wolff"] {
+        shell.click("Change Stat block");
+        shell.type_text(typed);
+        shell.press("enter");
+        let saved = std::fs::read_to_string(&rook_path).unwrap();
+        let line = saved
+            .lines()
+            .find(|line| line.contains("creature"))
+            .unwrap_or_default()
+            .to_owned();
+        // As typed, the exact name; with a typo, a wolf (`the_creature_picker_puts_a_typo_last`).
+        let chosen = if typed == "wolf" {
+            line.to_lowercase().ends_with("/wolf") || line.contains("|Wolf]]")
+        } else {
+            line.to_lowercase().contains("wolf")
+        };
+        assert!(chosen, "{typed} + Enter chooses a Wolf: {line}");
+        reload(&mut shell, Some(rook));
+    }
+    // The picker at the smallest window: its layer stays clear of the window's edge.
+    let mut shell = world("world-escape", size(px(960.0), px(1080.0)));
+    entry(
+        &mut shell,
+        "Locations/Old Yard.md",
+        "Old Yard",
+        "location",
+        "",
+    );
+    let rook = flat_entry(
+        &mut shell,
+        "NPCs/Rook.md",
+        "Rook",
+        "splat_type: npc\nsplat_in: '[[Old Yard]]'",
+        "Keeps the yard.\n",
+    );
+    reload(&mut shell, Some(rook));
+    shell.update(|root, _, _| root.app.world_page.press_note(rook));
+    shell.click("Change Place");
+    shell.type_text("old");
+    assert!(shell.bounds("Create location “old”").is_some());
+    shell.capture("world-escape__02-picker-open__960x1080");
 }
 
 /// A file renamed outside Splat: the note offers both renames; `Rename the note` writes the
@@ -3792,6 +3893,106 @@ fn world_part_of_safety() {
     assert!(shell.bounds("Edit in Obsidian").is_some());
     shell.capture("world-part-of-safety__07-unread-groups-edit-repair-link__1200x800");
     shell.click("Cancel");
+
+    // Create faction makes the note, then sets Part of to it by its link, worked out before the
+    // file is made: a folder whose name a link cannot hold (`#`) is refused and nothing is made,
+    // so Rook never joins `District` by a cut link. The bare name links when no other note has it.
+    let mut shell = world("world-part-of-safety", default_size());
+    flat_entry(&mut shell, "District.md", "District", "", "A note.\n");
+    flat_entry(
+        &mut shell,
+        "District #2/Old Guard.md",
+        "Old Guard",
+        "splat_type: faction",
+        "A faction.\n",
+    );
+    let rook = flat_entry(
+        &mut shell,
+        "NPCs/Rook.md",
+        "Rook",
+        "splat_type: npc\nsplat_part_of:\n- '[[Old Guard]]'",
+        "Keeps the yard.\n",
+    );
+    reload(&mut shell, Some(rook));
+    let base = root(&mut shell);
+    let rook_path = base.join("NPCs/Rook.md");
+    let rook_before = std::fs::read_to_string(&rook_path).unwrap();
+    let made = |name: &str| base.join(format!("District #2/{name}.md"));
+    shell.update(move |root, _, _| root.app.world_page.press_note(rook));
+    shell.click("Change Part of");
+    shell.type_text("District");
+    shell.click("Create faction “District”");
+    assert!(
+        !made("District").exists(),
+        "a cut link is refused before the file"
+    );
+    assert_eq!(std::fs::read_to_string(&rook_path).unwrap(), rook_before);
+    assert!(
+        crate::gui::kit::probe::names()
+            .iter()
+            .any(|name| name.contains("A link cannot name District #2/District.md")),
+        "the refusal says why: {:?}",
+        crate::gui::kit::probe::names()
+    );
+    shell.click("Change Part of");
+    shell.type_text("Watch");
+    shell.click("Create faction “Watch”");
+    let saved = std::fs::read_to_string(&rook_path).unwrap();
+    assert!(made("Watch").exists(), "the faction note is made");
+    assert!(
+        saved.contains("[[Watch]]"),
+        "Rook joins Watch by its name: {saved}"
+    );
+    // One Undo takes back the value and the note it made.
+    shell.click("Undo change to Part of");
+    assert_eq!(std::fs::read_to_string(&rook_path).unwrap(), rook_before);
+    assert!(!made("Watch").exists(), "Undo removes the note it made");
+    // In the edit form nothing is made until Save: Discard leaves no file.
+    reload(&mut shell, Some(rook));
+    shell.click("Edit Rook");
+    shell.click("Choose Part of");
+    shell.type_text("Ward");
+    shell.click("Create faction “Ward”");
+    assert!(!made("Ward").exists(), "a form makes nothing before Save");
+    shell.click("Discard");
+    assert!(!made("Ward").exists(), "a discarded form made nothing");
+    shell.click("Edit Rook");
+    shell.click("Choose Part of");
+    shell.type_text("Ward");
+    shell.click("Create faction “Ward”");
+    shell.click("Save changes");
+    let saved = std::fs::read_to_string(&rook_path).unwrap();
+    assert!(
+        made("Ward").exists() && saved.contains("[[Ward]]"),
+        "Save makes Ward and Rook joins it: {saved}"
+    );
+    shell.click("Undo change to Rook");
+    assert_eq!(std::fs::read_to_string(&rook_path).unwrap(), rook_before);
+    assert!(
+        !made("Ward").exists(),
+        "the save's Undo removes the note it made"
+    );
+    // Clear value takes every shown group away, in Read and in the form.
+    reload(&mut shell, Some(rook));
+    shell.click("Change Part of");
+    shell.click("Clear value");
+    let saved = std::fs::read_to_string(&rook_path).unwrap();
+    assert!(
+        !saved.contains("Old Guard"),
+        "Clear takes Old Guard away: {saved}"
+    );
+    shell.click("Undo change to Part of");
+    assert_eq!(std::fs::read_to_string(&rook_path).unwrap(), rook_before);
+    reload(&mut shell, Some(rook));
+    shell.click("Edit Rook");
+    shell.click("Choose Part of");
+    shell.click("Clear value");
+    shell.click("Save changes");
+    let saved = std::fs::read_to_string(&rook_path).unwrap();
+    assert!(
+        !saved.contains("Old Guard"),
+        "the form's Clear too: {saved}"
+    );
 }
 
 /// Of two headings with one name, one under the open block, the link reaches the drawn one.
