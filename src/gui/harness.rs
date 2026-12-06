@@ -172,6 +172,10 @@ impl Shell {
 
     /// The app over a state the test built itself.
     pub(crate) fn over(app: Splat, home: tempfile::TempDir, window: Size<Pixels>) -> Self {
+        // The shell owns the frame clock and holds it still: a timer of the frame logic (a
+        // page's look at the disk, its folder scan) comes due only when the test moves it
+        // (`advance_clock`), never because the machine is slow.
+        splat_design::frame_clock::hold();
         // A Trash of the shell's own, beside its campaigns (on their disk), never this
         // computer's: a deleted recording goes there.
         let data = home.path().join(".data");
@@ -227,6 +231,12 @@ impl Shell {
         drop(self);
         let app = World::existing(&home.path().join(name)).app();
         Self::over(app, home, window)
+    }
+
+    /// Move the held frame clock on by `by` (`over`): the frame logic's timers that end in that
+    /// time come due at the next frame.
+    pub(crate) fn advance_clock(&mut self, by: Duration) {
+        splat_design::frame_clock::advance(by);
     }
 
     /// Run frames until nothing is left to do: pending tasks, then a draw, a few times over so

@@ -4174,8 +4174,15 @@ mod tests {
             .unwrap();
             let now = std::time::SystemTime::now();
             scan_at(&mut folder, now);
+            // A read of the same bytes again keeps what the last read found: it parses nothing.
+            let parsed = splat_content_ui::note_draft::headings::headings_read();
             scan_at(&mut folder, now);
             scan_at(&mut folder, later());
+            assert_eq!(
+                splat_content_ui::note_draft::headings::headings_read(),
+                parsed,
+                "the same bytes read again are parsed again by nothing"
+            );
             scan_at(&mut folder, later());
             reads
         };

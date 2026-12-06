@@ -1651,6 +1651,27 @@ impl Library {
     fn invalidate(&mut self) {
         self.matches = None;
     }
+    /// Tests: block until the load in flight has its result (its own signal); the next frame
+    /// takes it. A load that gives no answer in a minute fails the test, so a worker that never
+    /// answers does not hang the suite.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn wait_for_load(&mut self) {
+        if let Some(rx) = self.pending.take() {
+            let (tx, ready) = mpsc::channel();
+            match rx.recv_timeout(std::time::Duration::from_secs(60)) {
+                Ok(result) => {
+                    let _ = tx.send(result);
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    panic!("the Library load gave no answer in 60 s")
+                }
+                // The worker ended with no answer: the next frame finds the channel closed.
+                Err(mpsc::RecvTimeoutError::Disconnected) => {}
+            }
+            self.pending = Some(ready);
+        }
+    }
+
     fn start_load(&mut self, ctx: &StateContext, campaigns: &Campaigns) {
         self.reselect = self.open_after_load.take().or_else(|| self.open_file_id());
         self.load_key = Some(load_key(campaigns));
