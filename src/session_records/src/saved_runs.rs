@@ -48,11 +48,6 @@ struct Index {
     ended_by_source: HashMap<Uuid, Vec<usize>>,
     /// The ended rows whose save names no encounter, by their saved name (`saved_name`).
     ended_unsourced_by_name: HashMap<String, Vec<usize>>,
-    /// The unreadable rows by the encounter their save names.
-    unreadable_by_source: HashMap<Uuid, Vec<usize>>,
-    /// The unreadable rows, whatever their save names, by their encounter's words in ASCII
-    /// lower case.
-    unreadable_by_words: HashMap<String, Vec<usize>>,
 }
 
 /// The encounter's name as a run saved it: a copy saved under another name keeps the
@@ -91,21 +86,6 @@ impl SavedRuns {
                             .or_default(),
                     }
                     .push(at);
-                    continue;
-                }
-                Standing::Unreadable => {
-                    if let Some(source) = row.source {
-                        index
-                            .unreadable_by_source
-                            .entry(source)
-                            .or_default()
-                            .push(at);
-                    }
-                    index
-                        .unreadable_by_words
-                        .entry(row.encounter.to_ascii_lowercase())
-                        .or_default()
-                        .push(at);
                     continue;
                 }
             }
@@ -395,20 +375,6 @@ impl<'a> RunsNow<'a> {
         }) || self
             .first_beside(self.rows.index.ended_unsourced_by_name.get(name), |_| true)
             .is_some()
-    }
-
-    /// Whether a file that cannot be read names the encounter `id` named `name`: its save names
-    /// `id`, or its encounter's words are `name` in any ASCII case.
-    pub fn unreadable_of(&self, id: Uuid, name: &str) -> bool {
-        let index = &self.rows.index;
-        self.first_beside(index.unreadable_by_source.get(&id), |_| true)
-            .is_some()
-            || self
-                .first_beside(
-                    index.unreadable_by_words.get(&name.to_ascii_lowercase()),
-                    |_| true,
-                )
-                .is_some()
     }
 
     /// The run as it stands at `path`: the open run, if it is there, else the row of that file.

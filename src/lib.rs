@@ -942,7 +942,7 @@ impl Splat {
         // World texts: the timer's saves, a shown text's look at its file, and the index's
         // read of the notes the DM has left (`world::texts::Texts::poll`).
         let texts = self.world_page.reader.texts().clone();
-        refresh |= texts.poll(std::time::Instant::now());
+        refresh.add(texts.poll(std::time::Instant::now()));
         if texts.timer_busy() {
             ctx.request_repaint_after(std::time::Duration::from_millis(500));
         }
@@ -1025,12 +1025,12 @@ impl Splat {
             {
                 run.add_group(join.group, join.total);
                 self.page = Page::Run;
-                refresh |= join.saved;
+                if join.saved {
+                    refresh.add(lookup::Changed::Everything);
+                }
             }
         }
-        if refresh {
-            self.lookup.refresh();
-        }
+        self.lookup.files_written(refresh);
         if let Some(fight) = start_fight {
             self.start_fight_with(&fight);
         }

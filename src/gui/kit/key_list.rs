@@ -384,7 +384,7 @@ pub trait RowIds {
 /// A page list's objects by row, in a map: the one way most key lists find an object's row. A
 /// page builds it once when its rows change (O(rows)), and a lookup then reads one id, however
 /// long the list.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct RowIndex {
     ids: Vec<Option<SharedString>>,
     rows: std::collections::HashMap<SharedString, usize>,
@@ -410,6 +410,20 @@ impl RowIndex {
     /// True when it has no row.
     pub fn is_empty(&self) -> bool {
         self.ids.is_empty()
+    }
+
+    /// Row `row` holds object `id` now (or none): one row's change, with no other row moved.
+    pub fn set(&mut self, row: usize, id: Option<SharedString>) {
+        let Some(held) = self.ids.get_mut(row) else {
+            return;
+        };
+        if let Some(old) = held.take() {
+            self.rows.remove(&old);
+        }
+        if let Some(id) = &id {
+            self.rows.insert(id.clone(), row);
+        }
+        *held = id;
     }
 }
 

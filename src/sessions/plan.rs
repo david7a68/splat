@@ -4601,13 +4601,8 @@ mod tests {
             id,
             "FT-1 case A: a legacy recovery copy resumes its unique planned encounter"
         );
-        for standing in [
-            crate::encounter_run::Standing::Ended,
-            crate::encounter_run::Standing::Unreadable,
-        ] {
-            run.standing = standing;
-            assert!(planned_saved_run(&resolved(fights(), vec![run.clone()])[0]).is_none());
-        }
+        run.standing = crate::encounter_run::Standing::Ended;
+        assert!(planned_saved_run(&resolved(fights(), vec![run.clone()])[0]).is_none());
     }
 
     #[test]
@@ -6050,16 +6045,14 @@ mod tests {
             page.gv_plan_act(PlanAct::Resume(path), &mut book, plan, None, &ctx);
         });
         assert_eq!(page.wants_saved_run.as_ref(), Some(&saved.path));
-        for state in [Standing::Ended, Standing::Unreadable] {
-            runs[1].standing = state;
-            revisions.revise(|_| crate::design::memo::Changed::Yes);
-            let revision = revisions.revision();
-            assert_eq!(
-                resume(&mut page, &mut book, &runs, None, revision),
-                None,
-                "{state:?}"
-            );
-        }
+        runs[1].standing = Standing::Ended;
+        revisions.revise(|_| crate::design::memo::Changed::Yes);
+        let revision = revisions.revision();
+        assert_eq!(
+            resume(&mut page, &mut book, &runs, None, revision),
+            None,
+            "an ended run"
+        );
         runs[1].standing = Standing::Unfinished;
         revisions.revise(|_| crate::design::memo::Changed::Yes);
         let revision = revisions.revision();
