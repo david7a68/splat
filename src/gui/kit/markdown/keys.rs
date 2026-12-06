@@ -26,7 +26,7 @@ use crate::markdown_view::LinkTarget;
 use gpui::{App, Pixels};
 use pulldown_cmark::{Event, Tag};
 use splat_content_ui::note_editor::Managed;
-use splat_content_ui::note_editor::history::Edit;
+use splat_content_ui::note_editor::history::Replacement;
 use splat_content_ui::note_editor::markdown_keys::{Declared, LinkProposal, Proposal};
 use std::collections::HashSet;
 use std::ops::Range;
@@ -97,9 +97,7 @@ pub(crate) fn accepts_link(
     art: &dyn Fn(&str) -> Option<PathBuf>,
     managed: Option<Managed>,
 ) -> bool {
-    let Edit::Replace { range, text, .. } = &proposal.edit else {
-        return false;
-    };
+    let Replacement { range, text, .. } = &proposal.edit;
     let mut after = words.to_owned();
     after.replace_range(range.clone(), text);
     let (old, new) = (Read::of(words), Read::of(&after));
@@ -183,15 +181,12 @@ pub(crate) fn accepts_by(
     managed: Option<Managed>,
     tier: Tier,
 ) -> bool {
-    let Edit::Replace {
+    let Replacement {
         range,
         text,
         before: selection,
         ..
-    } = &proposal.edit
-    else {
-        return false;
-    };
+    } = &proposal.edit;
     // Enter replaces the selection first: the words without it are the ones the rule declares
     // against, and the edit's bytes are the same bytes without the selection.
     let enter = !matches!(proposal.declared, Declared::Style { .. } | Declared::Pair);

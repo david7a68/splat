@@ -45,7 +45,7 @@ pub mod folds;
 pub mod history;
 pub mod markdown_keys;
 pub mod structure;
-use history::{Change, Edit, Exact, Joining};
+use history::{Change, Edit, Exact, Joining, Replacement};
 
 /// The options of a note's one parse (`parse`). Private: no other parse of a note's words can
 /// choose others.
@@ -1876,7 +1876,7 @@ impl NoteModel {
         if !reader(&self.source, &proposal) {
             return None;
         }
-        self.apply_replace(proposal.edit)
+        Some(self.apply_replace(proposal.edit))
     }
 
     /// A URL pasted over selected words (`markdown_keys::link_over`): the words become a link
@@ -1904,7 +1904,7 @@ impl NoteModel {
         if !reader(&self.source, &proposal) {
             return None;
         }
-        self.apply_replace(proposal.edit)
+        Some(self.apply_replace(proposal.edit))
     }
 
     /// The find's replace (Ctrl+H): each of `ranges` (bytes of the whole note, in order) that
@@ -1948,13 +1948,12 @@ impl NoteModel {
             .selection()
             .unwrap_or_else(|| Selection::of(span.start..span.start, false));
         let count = kept.len();
-        self.apply_replace(Edit::Replace {
+        self.apply_replace(Replacement {
             range: span.clone(),
             text: text.clone(),
             before,
             after: Selection::of(caret..caret, false),
-            joining: Joining::Alone,
-        })?;
+        });
         let edit = Edit::Exact(Exact::Replace {
             range: span,
             text,
@@ -1983,13 +1982,12 @@ impl NoteModel {
             return None;
         }
         let end = range.start + text.len();
-        self.apply_replace(Edit::Replace {
+        self.apply_replace(Replacement {
             range: range.clone(),
             text: text.to_owned(),
             before,
             after: Selection::of(end..end, false),
-            joining: Joining::Alone,
-        })?;
+        });
         Some(Edit::Exact(Exact::Pick {
             range,
             text: text.to_owned(),
@@ -1999,13 +1997,10 @@ impl NoteModel {
 
     /// Make one rule's replace (a Markdown key, a pasted link, a pick, a find's replace) and leave its
     /// selection: the one path by which a rule's edit changes the words.
-    fn apply_replace(&mut self, edit: Edit) -> Option<Edit> {
-        let Edit::Replace {
+    fn apply_replace(&mut self, edit: Replacement) -> Edit {
+        let Replacement {
             range, text, after, ..
-        } = &edit
-        else {
-            return None;
-        };
+        } = &edit;
         self.source.replace_range(range.clone(), text);
         self.resplit();
         self.last_change = Some((
@@ -2021,7 +2016,7 @@ impl NoteModel {
             head: self.in_words(after.head.0),
         };
         self.go(ModeMove::Place(after));
-        Some(edit)
+        edit.into_edit()
     }
 
     /// The seat takes its first item's mark when it starts at the item's words, so a key that
