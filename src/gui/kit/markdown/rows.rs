@@ -39,6 +39,10 @@ pub(super) struct Stops {
     pub tasks: bool,
     /// A roll table's Roll button and typed roll.
     pub controls: bool,
+    /// A foldable callout's fold control.
+    pub folds: bool,
+    /// An embed's `From` link.
+    pub embeds: bool,
 }
 
 impl Stops {
@@ -52,6 +56,7 @@ impl Stops {
                         !matches!(target, crate::markdown_view::LinkTarget::Missing(_))
                     }),
                 tasks: paragraph.task.is_some() && paragraph.task_source.is_some(),
+                folds: paragraph.fold.is_some(),
                 ..Self::default()
             },
             Block::Figures(figures, _) => Self {
@@ -60,6 +65,10 @@ impl Stops {
             },
             Block::Table(table) => Self {
                 controls: matches!(table.roll(), Some(Ok(_))),
+                ..Self::default()
+            },
+            Block::Embed(embed) => Self {
+                embeds: matches!(embed.shown, super::parse::Embedded::Note { .. }),
                 ..Self::default()
             },
             _ => Self::default(),
@@ -72,14 +81,20 @@ impl Stops {
             figures: self.figures || other.figures,
             tasks: self.tasks || other.tasks,
             controls: self.controls || other.controls,
+            folds: self.folds || other.folds,
+            embeds: self.embeds || other.embeds,
         }
     }
 
     /// Whether the row holds a Tab stop in a document whose links and figures are Tab stops
     /// (`linked`: it knows its scroll column) and whose task boxes are (`ticked`). A roll table's
-    /// controls always are.
+    /// controls, a callout's fold control and an embed's `From` link always are.
     pub fn any(self, linked: bool, ticked: bool) -> bool {
-        (linked && (self.links || self.figures)) || (ticked && self.tasks) || self.controls
+        (linked && (self.links || self.figures))
+            || (ticked && self.tasks)
+            || self.controls
+            || self.folds
+            || self.embeds
     }
 }
 

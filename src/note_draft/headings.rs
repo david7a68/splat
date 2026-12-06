@@ -126,6 +126,16 @@ pub fn headings_read() -> usize {
     READS.with(std::cell::Cell::get)
 }
 
+/// The words under the heading `heading` of `body` (whose headings `found` read), line by line
+/// and trimmed: none when there are none. A session's recap and an embed of a note's heading
+/// (`lookup::embed::part`) read a section by it.
+pub fn section_text(body: &str, found: &Headings, heading: &str) -> Option<String> {
+    let words = found.section(body, heading)?.words;
+    let words = body[words].lines().collect::<Vec<_>>().join("\n");
+    let words = words.trim();
+    (!words.is_empty()).then(|| words.to_owned())
+}
+
 /// The headings of `body` (`Heading`). The one reading of a note's headings: every section,
 /// plan line, insert and summary finds its heading here.
 pub fn headings(body: &str) -> Headings {

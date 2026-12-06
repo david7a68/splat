@@ -944,6 +944,12 @@ impl Element for PlacedRows {
                 .and_then(|current| found.marks.found.get(current))
         {
             self.reveal(at.anchor, bounds, &layout, found, window);
+        } else if complete
+            && let Some(found) = &self.found
+            && found.marks.reveal
+            && let Some(at) = found.marks.inner
+        {
+            self.reveal_embed(at, bounds, &layout, window);
         }
         if let Some(presses) = &self.presses {
             presses.place(Placement {
@@ -999,6 +1005,47 @@ impl Element for PlacedRows {
 }
 
 impl PlacedRows {
+    /// The find's current match is in the embed whose words start at source byte `at`: its row
+    /// comes into the column's view, a third of the way down, when none of it is in view. The
+    /// embed's own reader then brings the match into view and tells the find
+    /// (`markdown::FindPart`), so a tall embed is not pulled back to its top.
+    fn reveal_embed(
+        &self,
+        at: usize,
+        bounds: Bounds<Pixels>,
+        layout: &Layout,
+        window: &mut Window,
+    ) {
+        let Some(column) = &self.draw.column else {
+            return;
+        };
+        if self.first >= self.end {
+            return;
+        }
+        let row = self
+            .rows
+            .partition_point(|row| row.source.as_ref().is_some_and(|source| source.start <= at))
+            .saturating_sub(1)
+            .clamp(self.first, self.end - 1);
+        let slot = match &layout.hole {
+            Some((covered, _)) if covered.contains(&row) => Slot::Hole,
+            _ => Slot::Row(row),
+        };
+        let top = bounds.top() + layout.top(slot);
+        let bottom = top + layout.height(slot);
+        let view = column.bounds();
+        if bottom > view.top() && top < view.bottom() {
+            return;
+        }
+        let offset = column.offset();
+        let to = (offset.y - (top - view.top() - view.size.height / 3.0))
+            .clamp(-column.max_offset().y, px(0.0));
+        if (to - offset.y).abs() > px(0.5) {
+            column.set_offset(point(offset.x, to));
+            window.on_next_frame(|window, _| window.refresh());
+        }
+    }
+
     /// Bring the find's current match (at source byte `at`) into the column's view, with a line
     /// of room above and below, a third of the way down; the find is told once it is in view (or
     /// the column cannot scroll nearer). Its line's top comes from the words drawn, else from
