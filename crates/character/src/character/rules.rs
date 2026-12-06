@@ -19,14 +19,48 @@ struct Registry {
     sources: BTreeMap<String, Conversion>,
 }
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "RawConversion")]
 struct Conversion {
+    name: String,
+    source_sha256: Pin,
+    target: Target,
+    required_inputs: Vec<Gap>,
+    mechanic: String,
+}
+/// What a source converts to: exactly one of the two.
+enum Target {
+    /// A shared built-in rule, by its key: referenced, never copied.
+    Builtin(String),
+    /// Typed parameters for the conversion's own rule note.
+    Parameters(Value),
+}
+/// A conversion as `conversions.json` holds it: `builtin` or `parameters`, the other null.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawConversion {
     name: String,
     source_sha256: Pin,
     builtin: Option<String>,
     parameters: Option<Value>,
     required_inputs: Vec<Gap>,
     mechanic: String,
+}
+impl TryFrom<RawConversion> for Conversion {
+    type Error = &'static str;
+    fn try_from(raw: RawConversion) -> Result<Self, Self::Error> {
+        let target = match (raw.builtin, raw.parameters) {
+            (Some(key), None) => Target::Builtin(key),
+            (None, Some(parameters)) => Target::Parameters(parameters),
+            _ => return Err("a conversion names exactly one of builtin and parameters"),
+        };
+        Ok(Self {
+            name: raw.name,
+            source_sha256: raw.source_sha256,
+            target,
+            required_inputs: raw.required_inputs,
+            mechanic: raw.mechanic,
+        })
+    }
 }
 fn registry() -> &'static Registry {
     static REGISTRY: OnceLock<Registry> = OnceLock::new();
@@ -58,7 +92,7 @@ pub(super) fn shared_reference(identity: &str, source: &Value) -> Result<Option<
     else {
         return Ok(None);
     };
-    let Some(key) = &spec.builtin else {
+    let Target::Builtin(key) = &spec.target else {
         return Ok(None);
     };
     let entry = builtin()?
@@ -309,13 +343,12 @@ impl<'a> Rules<'a> {
             return Ok(false);
         };
         let mut report = coverage(fields)?;
-        if spec.builtin.is_some() {
-            return Err("Shared source definitions must be referenced, not copied".into());
-        }
-        let mut parameters = spec
-            .parameters
-            .clone()
-            .ok_or("Conversion requires typed parameters")?;
+        let mut parameters = match &spec.target {
+            Target::Builtin(_) => {
+                return Err("Shared source definitions must be referenced, not copied".into());
+            }
+            Target::Parameters(parameters) => parameters.clone(),
+        };
         self.remap(&mut parameters)?;
         let implementation = format!("dndbeyond:rules/{}", spec.mechanic);
         fields["splat_rule"] = json!({"mechanic":implementation,"implementation":implementation,"parameters":parameters});
@@ -338,7 +371,7 @@ impl<'a> Rules<'a> {
         if let Some(id) = self.identities.get(identity) {
             return Ok(Some(*id));
         }
-        if let Some(key) = &spec.builtin {
+        if let Target::Builtin(key) = &spec.target {
             let id = self.add_builtin(key)?;
             self.identities.insert(identity.into(), id);
             return Ok(Some(id));
@@ -835,13 +868,18 @@ mod tests {
         }
         assert!(serde_json::from_value::<One>(json!(1)).is_ok());
         assert!(serde_json::from_value::<One>(json!(2)).is_err());
-        for (identity, spec) in &registry().sources {
-            assert_ne!(
-                spec.builtin.is_some(),
-                spec.parameters.is_some(),
-                "{identity}"
-            );
-            if let Some(key) = &spec.builtin {
+        // A conversion names exactly one target (`Target`).
+        let raw = |builtin: Value, parameters: Value| {
+            let raw = json!({"name": "Rope", "source_sha256": "0a".repeat(32), "builtin": builtin,
+                "parameters": parameters, "required_inputs": [], "mechanic": "rope"});
+            serde_json::from_value::<Conversion>(raw).is_ok()
+        };
+        assert!(raw(json!("dnd2024:equipment/rope"), Value::Null));
+        assert!(raw(Value::Null, json!({})));
+        assert!(!raw(json!("dnd2024:equipment/rope"), json!({})));
+        assert!(!raw(Value::Null, Value::Null));
+        for spec in registry().sources.values() {
+            if let Target::Builtin(key) = &spec.target {
                 let entry = &builtin().unwrap()[key];
                 let meta = crate::content::definitions::conversion(entry)
                     .unwrap()
@@ -1063,17 +1101,15 @@ mod conversion_tests {
     }
     #[test]
     fn legacy_and_revised_tinderboxes_have_different_action_costs() {
-        let legacy = &registry().sources["item:2103445194:90"];
-        assert_eq!(
-            legacy.parameters.as_ref().unwrap()["light_exposed_fuel"]["economy"],
-            "action"
-        );
-        let revised = &registry().sources["item:2103445194:434"];
-        assert_eq!(
-            revised.builtin.as_deref(),
-            Some("dnd2024:equipment/tinderbox_5_sp")
-        );
-        let fields = &builtin().unwrap()[revised.builtin.as_ref().unwrap()].fields;
+        let Target::Parameters(legacy) = &registry().sources["item:2103445194:90"].target else {
+            panic!("the legacy tinderbox has its own parameters");
+        };
+        assert_eq!(legacy["light_exposed_fuel"]["economy"], "action");
+        let Target::Builtin(revised) = &registry().sources["item:2103445194:434"].target else {
+            panic!("the revised tinderbox is a shared rule");
+        };
+        assert_eq!(revised, "dnd2024:equipment/tinderbox_5_sp");
+        let fields = &builtin().unwrap()[revised].fields;
         assert!(
             serde_yaml_ng::to_string(&fields["splat_rule"])
                 .unwrap()
