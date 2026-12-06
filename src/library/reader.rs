@@ -370,7 +370,8 @@ mod tests {
     /// (`row_count::brings`): a row's Count, and one for a party row whatever its Count says.
     #[test]
     fn an_encounter_counts_the_creatures_its_rows_bring() {
-        let text = "---\nsplat_id: 00000000-0000-0000-0000-000000000001\nsplat_kind: encounter\n\
+        let text = "---\nsplat_schema: 2\nsplat_id: 00000000-0000-0000-0000-000000000001\n\
+                    splat_kind: encounter\n\
                     splat_name: Bridge\n---\n\n## Roster\n\n\
                     | Side | Count | Creature | Name | Changes | Note |\n\
                     | --- | --- | --- | --- | --- | --- |\n\
