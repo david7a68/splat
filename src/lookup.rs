@@ -1677,7 +1677,11 @@ impl ContentIndex {
                 {
                     return FullLoad("the note is no longer a plain World entry");
                 }
-                splat::content::list_formats::resolve(&mut entry, &[], &text);
+                splat::content::list_formats::resolve(
+                    &mut entry,
+                    &splat::content::formats::Readable::new(std::iter::empty()),
+                    &text,
+                );
                 let mut item = entry_item(
                     entry,
                     ItemSource {
