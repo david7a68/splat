@@ -33,7 +33,7 @@ impl kit::PickerSource<SplatRoot> for Sessions {
     }
 
     fn find(&self, root: &SplatRoot, words: &str) -> Found {
-        root.app.timeline_page.session_choices.find(words, None)
+        root.app.timeline_page.session_choices.find(words, &[])
     }
 
     fn count(&self, found: &Found) -> usize {
@@ -78,7 +78,7 @@ impl kit::PickerSource<SplatRoot> for PlaceAfter {
 
     fn find(&self, root: &SplatRoot, words: &str) -> Found {
         let list = &root.app.timeline_page.event_choices;
-        list.find(words, Some(&self.0))
+        list.find(words, std::slice::from_ref(&self.0))
     }
 
     fn count(&self, found: &Found) -> usize {
