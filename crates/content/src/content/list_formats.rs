@@ -1648,12 +1648,9 @@ fn visible_target(raw: &str) -> &str {
         .unwrap_or(raw)
 }
 
-fn resolve_reference(reference: &Value, entries: &[&Entry]) -> Result<Uuid, String> {
+fn resolve_reference(reference: &Value, entries: &formats::Readable) -> Result<Uuid, String> {
     if let Some(link) = reference.get("link").and_then(Value::as_str)
-        && let Ok(id) = formats::resolve_readable(
-            visible_target(&link.replace("\\|", "|")),
-            entries.iter().copied(),
-        )
+        && let Ok(id) = entries.resolve(visible_target(&link.replace("\\|", "|")), |_| true)
     {
         return Ok(id);
     }
@@ -1663,7 +1660,7 @@ fn resolve_reference(reference: &Value, entries: &[&Entry]) -> Result<Uuid, Stri
         .or_else(|| reference.get("link"))
         .and_then(Value::as_str)
         .ok_or("Creature reference not read")?;
-    formats::resolve_readable(raw, entries.iter().copied())
+    entries.resolve(raw, |_| true)
 }
 
 /// Save resolved cells with the catalogue's name, preserving all other cells and prose.
@@ -1671,7 +1668,8 @@ pub fn write_references<'a>(
     text: &str,
     entries: impl IntoIterator<Item = &'a Entry>,
 ) -> Result<String, String> {
-    let entries: Vec<_> = entries.into_iter().collect();
+    // One index for the file: each cell is a lookup, not a read of every entry.
+    let entries = formats::Readable::new(entries);
     let entry = Entry::parse("note.md", text)?;
     let mut patches = Vec::new();
     if ["encounter", "encounter_group"].contains(&entry.kind.as_str()) {
@@ -1693,10 +1691,7 @@ pub fn write_references<'a>(
                     }
                     Err(error) => return Err(error),
                 };
-                let target = entries
-                    .iter()
-                    .find(|entry| entry.id == id)
-                    .ok_or("Creature not found")?;
+                let target = entries.entry(id).ok_or("Creature not found")?;
                 let shown = if let Some(key) = &target.key {
                     // Keep a hand-written alias while refreshing its backup identity.
                     let visible = visible(&cell.value);
@@ -1743,7 +1738,7 @@ pub fn write_references<'a>(
                 for reference in refs {
                     let target = resolve_reference(&reference, &entries)
                         .ok()
-                        .and_then(|id| entries.iter().find(|entry| entry.id == id));
+                        .and_then(|id| entries.entry(id));
                     shown.push(if let Some(target) = target {
                         let backup = reference
                             .get("id")
@@ -1779,7 +1774,9 @@ pub fn write_references<'a>(
 }
 
 /// Resolve Obsidian links after all files have been read; no bytes are written.
-pub fn resolve(entry: &mut Entry, entries: &[Entry], source: &str) {
+/// `entries` is the load's one index of every note (`formats::Readable`): each link is one
+/// lookup, so a load costs no read of every note per link.
+pub fn resolve(entry: &mut Entry, entries: &formats::Readable, source: &str) {
     if entry
         .flags
         .iter()
@@ -1789,32 +1786,24 @@ pub fn resolve(entry: &mut Entry, entries: &[Entry], source: &str) {
             .flags
             .retain(|flag| flag.kind != FlagKind::CreatureNotFound);
     }
-    fn visit(value: &mut Value, entries: &[Entry], kind: Option<&str>) {
+    fn visit(value: &mut Value, entries: &formats::Readable, kind: Option<&str>) {
         match value {
             Value::Mapping(m) => {
                 if let Some(raw) = m
                     .get("link")
                     .and_then(Value::as_str)
                     .map(|raw| raw.replace("\\|", "|"))
-                    && let Ok(id) = formats::resolve_readable(
-                        visible_target(&raw),
-                        entries.iter().filter(|entry| match kind {
-                            Some("encounter") => entry.kind == "encounter",
-                            Some("creature") => {
-                                ["creature", "world"].contains(&entry.kind.as_str())
-                            }
-                            Some("package") => entry.kind == "package",
-                            _ => true,
-                        }),
-                    )
+                    && let Ok(id) = entries.resolve(visible_target(&raw), |entry| match kind {
+                        Some("encounter") => entry.kind == "encounter",
+                        Some("creature") => ["creature", "world"].contains(&entry.kind.as_str()),
+                        Some("package") => entry.kind == "package",
+                        _ => true,
+                    })
                 {
                     if m.contains_key("id") {
                         m.remove("key");
                         m.insert("id".into(), id.to_string().into());
-                    } else if let Some(key) = entries
-                        .iter()
-                        .find(|entry| entry.id == id)
-                        .and_then(|entry| entry.key.as_ref())
+                    } else if let Some(key) = entries.entry(id).and_then(|entry| entry.key.as_ref())
                     {
                         m.remove("link");
                         m.insert("key".into(), key.clone().into());
@@ -1851,7 +1840,7 @@ pub fn resolve(entry: &mut Entry, entries: &[Entry], source: &str) {
                     && reference.get("id").is_none()
                     && reference.get("key").is_none()
                     && let Some(raw) = reference.get("link").and_then(Value::as_str)
-                    && formats::resolve_readable(raw, entries.iter()).is_err()
+                    && entries.resolve(raw, |_| true).is_err()
                     && !entry.flags.iter().any(|flag| flag.line == cell.line)
                 {
                     entry.flags.push(Flag::of(
@@ -1866,7 +1855,7 @@ pub fn resolve(entry: &mut Entry, entries: &[Entry], source: &str) {
     if entry.kind == "campaign" {
         entry.flags.retain(|flag| flag.kind != FlagKind::RuleChoice);
         if let Some(table) = table(&entry.body, "Rule choices", RULES) {
-            let rules: Vec<_> = entries.iter().filter(|e| e.kind == "rule").collect();
+            let rule = |entry: &Entry| entry.kind == "rule";
             let mut seen = std::collections::BTreeSet::new();
             for row in table.rows.into_iter().filter(|row| row.len() == 2) {
                 let slot = machine(&row[1].value, "rule").unwrap_or_else(|| {
@@ -1887,12 +1876,12 @@ pub fn resolve(entry: &mut Entry, entries: &[Entry], source: &str) {
                 let resolved = if Uuid::parse_str(visible).is_ok() {
                     Err("Use a rule name".into())
                 } else {
-                    formats::resolve_readable(visible, rules.iter().copied())
+                    entries.resolve(visible, rule)
                 }
                 .or_else(|error| {
                     machine(&row[1].value, "id")
                         .and_then(|id| Uuid::parse_str(&id).ok())
-                        .filter(|id| rules.iter().any(|rule| rule.id == *id))
+                        .filter(|id| entries.entry(*id).is_some_and(rule))
                         .ok_or(error)
                 });
                 if let Some(choices) = entry
@@ -1906,7 +1895,8 @@ pub fn resolve(entry: &mut Entry, entries: &[Entry], source: &str) {
                         }
                         Err(_) => {
                             choices.remove(slot.as_str());
-                            let same_name = rules
+                            let same_name = entries
+                                .named(visible, rule)
                                 .iter()
                                 .filter(|rule| rule.name.eq_ignore_ascii_case(visible))
                                 .count();
