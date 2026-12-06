@@ -1820,6 +1820,20 @@ fn world_at_960() {
     );
     shell.update(|root, _, _| root.app.world_page.press_note(rook));
     shell.capture("world-places__01-npc-place__960x640");
+    // A middle click on a kit link to an object opens it beside, in Lookup (`kit::Link`), and
+    // the open note stays.
+    let at = shell.scroll_into_view("Ashfall Keep");
+    shell.button_at(at, gpui::MouseButton::Middle, gpui::Modifiers::default());
+    let beside = shell.read(move |root| {
+        let index = root.app.lookup.index().expect("the notes");
+        let at = index.position(keep).expect("the place");
+        matches!(root.app.lookup.showing(), crate::lookup::panel_view::Showing::Entry(shown) if shown == at)
+    });
+    assert!(
+        beside,
+        "a middle click on the place link opens it in Lookup"
+    );
+    assert_eq!(selected(&mut shell), Some(rook), "and Rook stays open");
     shell.click("Edit Rook Ambry");
     shell.capture("world-edit-round-trip__04-world-edit-without-run__960x640");
     shell.press("escape");
