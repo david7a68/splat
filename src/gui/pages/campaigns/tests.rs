@@ -618,7 +618,9 @@ fn rules_and_runs_discard_and_undo() {
     let asks = |shell: &mut Shell, line: &str| {
         let asked = !shell.update(|root, window, cx| root.should_close(window, cx));
         let said = shell.texts().iter().any(|(text, _)| text == line);
-        shell.click("Keep editing");
+        if asked {
+            shell.click("Keep editing");
+        }
         asked && said
     };
     let held = |shell: &mut Shell, on: bool| {
