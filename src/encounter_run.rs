@@ -647,20 +647,19 @@ fn roster_fault_keys(
     faults: &[crate::encounters::RosterFault],
 ) -> BTreeMap<String, usize> {
     let lines: BTreeSet<usize> = faults.iter().map(|fault| fault.line).collect();
-    let Some(table) = splat::content::layout::Document::new(&entry.body)
-        .table(splat::content::list_formats::ROSTER)
-    else {
+    let Some(owned) = splat::content::list_formats::owned_table(&entry.body, false) else {
         return BTreeMap::new();
     };
-    table
+    owned
+        .table
         .rows
         .iter()
         .filter_map(|row| {
             let first = row.first()?;
             let line = first.line + entry.body_line.saturating_sub(1);
             lines.contains(&line).then(|| {
-                let key = row
-                    .get(4)
+                let key = owned
+                    .cell(row, splat::content::list_formats::Column::Note)
                     .and_then(|note| splat::content::list_formats::machine(&note.value, "slot"))
                     // `list_formats` reads the whole file, so its slot names the file's line.
                     .unwrap_or_else(|| format!("actor_line_{line}"));
@@ -857,6 +856,21 @@ fn number_in_name(name: &str, base: &str) -> Option<u64> {
         .parse()
         .ok()
         .filter(|number: &u64| *number < 1 << 53)
+}
+/// A count of one participant (a group's member, a roster row): that many, each with a key of its
+/// own (`<key>_<n>` past one), and named apart when the run numbers them (`number_added`,
+/// `Run::new`). Groups and the roster both make their copies here.
+pub(crate) fn copies(one: Participant, count: u64) -> Vec<Participant> {
+    if count <= 1 {
+        return vec![one];
+    }
+    (1..=count)
+        .map(|n| {
+            let mut copy = one.clone();
+            copy.key = format!("{}_{n}", one.key);
+            copy
+        })
+        .collect()
 }
 /// Numbered names, as the run gives duplicates when it starts. Names already in the fight
 /// stay as the table knows them, so new creatures go on from the highest number.
@@ -1626,11 +1640,9 @@ impl Run {
         }
         let instance = format!("group_{}", crate::hermetic::new_uuid().simple());
         let mut added = Vec::new();
-        for member in &group.members {
-            for _ in 0..member.count {
-                let key = format!("{instance}_{}", added.len() + 1);
-                added.push(group_member(key, group, member, &instance)?);
-            }
+        for (at, member) in group.members.iter().enumerate() {
+            let one = group_member(format!("{instance}_{}", at + 1), group, member, &instance)?;
+            added.extend(copies(one, member.count));
         }
         if added.is_empty() {
             return Err(format!("{} has no members.", group.name));

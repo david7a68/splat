@@ -798,7 +798,7 @@ fn roster_columns_key(rows: &[RosterRow]) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     for row in rows {
-        (row.index, &row.name, row.edit_word).hash(&mut hash);
+        (row.title(), row.edit_word).hash(&mut hash);
         for (words, _, bloodied) in &row.parts {
             (words, bloodied).hash(&mut hash);
         }
@@ -869,11 +869,7 @@ pub(super) fn facts_width(window: &Window, row: &RosterRow) -> Pixels {
         width
     };
     let icon = |glyph: &str| kit::measure::icon_width(window, Type::Small, glyph) + XS;
-    let name = kit::measure::width(
-        window,
-        Type::Strong,
-        &format!("{}. {}", row.index + 1, row.name),
-    );
+    let name = kit::measure::width(window, Type::Strong, &row.title());
     // Each part as it is drawn: its words, a dot between two, Bloodied's mark.
     let mut line = px(0.0);
     for (at, (words, _, bloodied)) in row.parts.iter().enumerate() {
@@ -997,11 +993,7 @@ fn roster_row(
         .flex_1()
         .max_w(widest)
         .min_w_0()
-        .child(kit::text::one_line(
-            Type::Strong,
-            c.text,
-            format!("{}. {}", row.index + 1, row.name),
-        ))
+        .child(kit::text::one_line(Type::Strong, c.text, row.title()))
         .child(line);
     let index = row.index;
     let mut items = vec![
@@ -1156,6 +1148,33 @@ fn row_form(
             },
             cx,
         ));
+    // How many of the creature come to the fight: the shared stepper for a count, as a group's
+    // member has it. A party member counts once, and has none.
+    let side_row = match form.count {
+        Some(count) => {
+            let count_key = key.clone();
+            side_row.child(reason("Count")).child(
+                kit::Stepper::new(
+                    ElementId::Name(format!("roster-count:{key}").into()),
+                    format!("How many of {}", row.name),
+                    i64::try_from(count).unwrap_or(i64::MAX),
+                    1..=i64::try_from(splat_content::content::encounter_group::MAX_COUNT)
+                        .unwrap_or(i64::MAX),
+                )
+                .grouped()
+                .on_change(cx.listener(
+                    move |root: &mut SplatRoot, number: &i64, _, cx| {
+                        let number = u64::try_from(*number).unwrap_or(1);
+                        root.app
+                            .encounters
+                            .edit_draft(|draft| draft.count(&count_key, number));
+                        cx.notify();
+                    },
+                )),
+            )
+        }
+        None => side_row,
+    };
     let group_key = key.clone();
     let mut values = div()
         .flex()

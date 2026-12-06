@@ -1036,6 +1036,8 @@ pub struct RosterRow {
     pub key: String,
     pub index: usize,
     pub name: String,
+    /// How many of its creature the row brings to a fight (the Roster's Count).
+    pub count: u64,
     /// The row's unread roster rows above it (`Line N: …`).
     pub faults_before: Vec<String>,
     /// The second line's parts: words, colour, and whether it is the Bloodied state.
@@ -1060,9 +1062,22 @@ pub struct RosterRow {
     pub form: Option<RowForm>,
 }
 
+impl RosterRow {
+    /// The row's title: `1. Wolf`, or `1. 3 × Wolf` for a count, as a group's summary writes one.
+    pub fn title(&self) -> String {
+        if self.count > 1 {
+            format!("{}. {} × {}", self.index + 1, self.count, self.name)
+        } else {
+            format!("{}. {}", self.index + 1, self.name)
+        }
+    }
+}
+
 /// An open row's fields.
 pub struct RowForm {
     pub side: String,
+    /// How many of the creature: none for a party member, who counts once.
+    pub count: Option<u64>,
     pub sides: Vec<String>,
     pub group: String,
     /// `Starting HP` and `Temp HP`: on with a value, or off; none while D&D Beyond decides them.
@@ -1855,6 +1870,12 @@ impl DraftEdit<'_> {
             slot.side = side.trim().to_lowercase();
         }
     }
+    /// How many of a row's creature come to the fight, from 1 to a group member's most.
+    pub fn count(&mut self, key: &str, count: u64) {
+        if let Some(slot) = self.slot(key) {
+            slot.count = count.clamp(1, splat::content::encounter_group::MAX_COUNT);
+        }
+    }
     /// A row's initiative group; blank removes it.
     pub fn initiative_group(&mut self, key: &str, group: &str) {
         if let Some(slot) = self.slot(key) {
@@ -1994,6 +2015,7 @@ fn roster_row(
         .or_else(|| (changed && !open && !missing).then(|| "Changed".to_owned()));
     let form = (open && !missing).then(|| RowForm {
         side: slot.side.clone(),
+        count: (slot.side != "party").then_some(slot.count),
         sides: sides.to_vec(),
         group: slot
             .extra
@@ -2028,6 +2050,7 @@ fn roster_row(
         key: slot.key.clone(),
         index: i,
         name,
+        count: slot.count,
         faults_before,
         parts,
         missing: missing.then(|| {

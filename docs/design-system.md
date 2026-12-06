@@ -2535,9 +2535,13 @@ Open or Close and their menu; Start and Edit stay in that menu.
 
 ### Rosters and search
 
-Creature stats use CR, HP, AC in search, rosters and groups; party rows use HP, AC. NPC search keeps fixed CR,
-HP, AC columns, then `NPC · as Guard`. NPC roster rows put `as Guard` last. The main source has no suffix;
-other sources and campaign-owned entries show source or Campaign, including roster rows. A different draft
+Creature stats use CR, XP, HP, AC in search, rosters and groups; party rows use HP, AC. NPC search keeps fixed
+CR, XP, HP, AC columns, then `NPC · as Guard`. NPC roster rows put `as Guard` last. The main source has no suffix;
+other sources and campaign-owned entries show source or Campaign, including roster rows; a search result shows
+it after the name, so the stats line keeps its room. `Sort` beside the filter orders results by Name (the
+search's ranking) or by CR, lowest first, with unrated creatures last. A roster row's Count (in its Edit form,
+as a group member's) brings that many of the creature to the fight: its title says `3 × Wolf`, and its
+difficulty and summary count it that many times. A party member counts once and has no Count. A different draft
 starts with empty search. Names use text colour and underline on hover; a creature name opens its stat block,
 with Add as the one result button. Named NPCs say In roster after Add, in the same checked status as Party in
 roster (its check, word and colour). Party members already present say In roster; search is empty when all are

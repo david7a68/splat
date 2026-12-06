@@ -1324,6 +1324,27 @@ fn the_editors_at_the_smallest_window() {
         field.top() >= view.top() && field.bottom() <= view.bottom(),
         "the opened form’s first field {field:?} is whole in the roster’s view {view:?}"
     );
+    // Row 2: a creature's row has a Count beside its side, as a group's member has; its +
+    // makes the row bring two, and the title says so.
+    let count = |shell: &mut Shell| {
+        shell.update(|root, _, _| {
+            let ctx = root.ctx.clone();
+            root.app
+                .encounters
+                .roster_view(&ctx, &root.app.party, false)
+                .and_then(|roster| roster.rows.last().map(|row| (row.count, row.title())))
+                .expect("the roster’s last row")
+        })
+    };
+    let (one, title) = count(&mut shell);
+    assert_eq!(one, 1);
+    let more = first_target(&mut shell, "Increase How many of");
+    shell.click(&more);
+    shell.settle();
+    let (two, counted) = count(&mut shell);
+    assert_eq!(two, 2, "+ counts the row twice");
+    assert_eq!(counted, title.replacen(". ", ". 2 × ", 1), "the row's title");
+    shell.capture("encounter-build__09b-roster-count__960x640");
     // The roster's scroll is its draft's: another long encounter, B, opens at its top, and
     // typing in it moves nothing. B is A saved and copied under its own id and name.
     let offset = |shell: &mut Shell| {
