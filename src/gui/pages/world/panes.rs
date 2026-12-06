@@ -1035,16 +1035,10 @@ pub(super) fn edit_form(
         DraftValue::NotSet => kit::text(theme::Type::Small, c.muted, "not set"),
         DraftValue::NotRead => kit::text(theme::Type::Small, c.result.warning, "not read"),
     };
-    let change = |window: &mut gpui::Window,
-                  cx: &mut Context<SplatRoot>,
-                  key: &'static str,
-                  label: &str,
-                  blocked: Option<String>| {
+    let change = |cx: &mut Context<SplatRoot>, key: &'static str, label: &str, blocked: Option<String>| {
         // The form's value only: Save changes writes it (`ValueAct::Draft`).
         let act = crate::world::model::ValueAct::Draft;
-        let id = super::reader::change_id(host, key, true);
-        kit::Button::quiet(id.clone(), act.word())
-            .track(&super::reader::change_focus(id, window, cx))
+        kit::Button::quiet(super::reader::change_id(host, key, true), act.word())
             .density(theme::Density::Read)
             .name(act.name(label))
             .blocked(blocked)
@@ -1077,7 +1071,7 @@ pub(super) fn edit_form(
                 .items_center()
                 .gap(theme::L)
                 .child(value(shown))
-                .child(change(window, cx, key, label, blocked)),
+                .child(change(cx, key, label, blocked)),
         ));
         if key == "part_of"
             && let Some((reason, whole)) = &view.groups_error

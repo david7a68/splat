@@ -1233,9 +1233,7 @@ fn values(
                 .into_any_element(),
         };
         let act = crate::world::model::ValueAct::Now;
-        let change_id = change_id(host, key, false);
-        let change = kit::Button::quiet(change_id.clone(), act.word())
-            .track(&change_focus(change_id, window, cx))
+        let change = kit::Button::quiet(change_id(host, key, false), act.word())
             .name(act.name(row.label))
             .blocked(row.blocked)
             .on_click(on_item(cx, host, id, move |page, item, _, _| {
@@ -1419,8 +1417,8 @@ pub(super) fn picker(
         kit::picker::open(picker_id.clone(), window, cx);
     } else if key != "part_of" && !kit::menu::is_open(&picker_id, cx) {
         // Its search closed with no choice (Escape, a press outside): so does the picker, and
-        // its trigger with it. The keyboard goes back where the picker was opened from: the
-        // row's Change (or Choose), which keeps its own focus place (`change_focus`).
+        // its trigger with it. The picker gives the keyboard back to the row's Change (or
+        // Choose), which opened it.
         reader.escape();
         window.refresh();
         return div().into_any_element();
@@ -1548,23 +1546,6 @@ pub(super) fn change_id(host: Host, key: &str, in_form: bool) -> gpui::ElementId
     host.id(gpui::ElementId::Name(
         format!("world-{form}change-{key}").into(),
     ))
-}
-
-/// The keyboard focus of the Change with `id`, kept under that id, so a picker that closes with
-/// its panel can give the keyboard back to it.
-pub(super) fn change_focus(
-    id: gpui::ElementId,
-    window: &mut Window,
-    cx: &mut gpui::App,
-) -> gpui::FocusHandle {
-    window
-        .use_keyed_state(
-            gpui::ElementId::NamedChild(std::sync::Arc::new(id), "focus".into()),
-            cx,
-            |_, cx| cx.focus_handle(),
-        )
-        .read(cx)
-        .clone()
 }
 
 struct ValueChoices {

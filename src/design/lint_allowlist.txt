@@ -105,10 +105,9 @@ src/gui/pages/sessions/note.rs page-focus 1
 # Session plan: the Add strip's Fight button's handle, so a new session's keyboard starts there.
 src/gui/pages/sessions/plan.rs page-focus 1
 src/gui/pages/sessions/session.rs page-focus 2
-# World: the boxes of an entry's text, Status and Log fields, so Escape there leaves the field;
-# and a field row's Change or Choose button, so Escape in its picker gives the keyboard back there.
+# World: the boxes of an entry's text, Status and Log fields, so Escape there leaves the field.
 src/gui/pages/world/panes.rs page-focus 1
-src/gui/pages/world/reader.rs page-focus 4
+src/gui/pages/world/reader.rs page-focus 3
 # A system error turned straight into words (`raw-io-error`): the GUI tests' fixtures stop a
 # test with the system's words, and `splat check` prints to the terminal. Neither reaches the DM.
 src/commands.rs raw-io-error 1
