@@ -217,6 +217,18 @@ impl Party<'_> {
                 messages.outcome(FaultMessage::new(&PartyFault::Storage(warning)));
             }
         }
+        // A member made by hand that Delete removed, each with its Undo (`ByHand::deleted`); a
+        // refused Undo keeps its line, which then says why.
+        for shown in self.party.by_hand.deleted() {
+            messages.kept(shown.outcome(frame, |deleted| {
+                design::outcome::Done::new(design::outcome::Verb::Delete, deleted.name.clone())
+                    .undo(PartyPress::UndoDelete)
+                    .into()
+            }));
+        }
+        if let Some((_, error)) = &self.party.by_hand.delete_error {
+            messages.outcome(FaultMessage::new(&PartyFault::NotDeleted(error)));
+        }
         if self.party.sync_stopped {
             messages.outcome(SyncStopped::notice().choice(Choice::new(
                 MessageChoice::Dismiss(Lost::Nothing),
@@ -235,6 +247,11 @@ impl Party<'_> {
             PartyPress::DismissArchived => {
                 if let Some(ticket) = ticket {
                     let _ = self.party.reader.archived.use_press_by(ticket);
+                }
+            }
+            PartyPress::UndoDelete => {
+                if let Some(ticket) = ticket {
+                    self.party.by_hand.undo_delete(ticket);
                 }
             }
             PartyPress::Connect => self.view.wants_settings = true,
@@ -260,6 +277,8 @@ pub enum PartyPress {
     DismissStopped,
     /// The close icon of a moved-aside sheet's result (the press's ticket names which).
     DismissArchived,
+    /// Undo of a Delete of a member made by hand (the press's ticket names which).
+    UndoDelete,
     Connect,
     /// The local-edit warning whose Replace the DM pressed: `None` when there is one, which
     /// replaces every one. The warning's place among the conflicts, looked up at the press.
@@ -277,13 +296,17 @@ enum PartyFault<'a> {
     LocalEdits { name: &'a str, connected: bool },
     /// The local copy could not be stored (the system's words).
     Storage(&'a str),
+    /// Delete of a member made by hand removed nothing (the guarded write's words).
+    NotDeleted(&'a str),
 }
 
 impl design::outcome::Fault for PartyFault<'_> {
     fn severity(&self) -> design::outcome::Severity {
         match self {
             Self::Read(_) | Self::Character { .. } => design::outcome::Severity::CannotRead,
-            Self::LocalEdits { .. } | Self::Storage(_) => design::outcome::Severity::NeedsFixing,
+            Self::LocalEdits { .. } | Self::Storage(_) | Self::NotDeleted(_) => {
+                design::outcome::Severity::NeedsFixing
+            }
         }
     }
 
@@ -322,6 +345,8 @@ impl design::outcome::Fault for PartyFault<'_> {
             }
             Self::Storage(warning) => Sentence::outside(format!("Local storage: {warning}"))
                 .unwrap_or(crate::sentence!("Local storage did not save.")),
+            Self::NotDeleted(error) => Sentence::outside(*error)
+                .unwrap_or(crate::sentence!("The character was not deleted.")),
         }
     }
 }

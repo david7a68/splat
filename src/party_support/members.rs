@@ -1053,6 +1053,45 @@ pub struct ByHand {
     pub form: Option<Draft>,
     /// The values each Discard dropped, by whose form they were, with `Undo discard`.
     dropped: crate::design::Results<FormOf, Dropped>,
+    /// Each member Delete removed, by member, with its Undo.
+    deleted: crate::design::Results<Removed, Deleted>,
+    /// Why the last Delete removed nothing, with the member it was for. It ends at the next
+    /// Delete, an Undo of one, and a change of campaign.
+    pub delete_error: Option<(Uuid, String)>,
+}
+
+/// The member a Delete removed: its result's owner.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Removed(pub Uuid);
+
+impl crate::design::results::Owner for Removed {
+    type Scope = ();
+    fn scope(&self) -> &() {
+        &()
+    }
+}
+
+/// A member Delete removed: the exact bytes its note held, for Undo. Undo writes them back
+/// only where no file stands now; else it refuses with its reason and the other file stays. It
+/// ends at its Undo and at a change of campaign: a deleted member has no other action.
+pub struct Deleted {
+    pub id: Uuid,
+    pub name: String,
+    /// Where the note was, in the campaign folder.
+    path: PathBuf,
+    bytes: Vec<u8>,
+}
+
+impl crate::design::results::Kept for Deleted {
+    type Owner = Removed;
+    const ENDS: crate::design::results::Ends = crate::design::results::Ends {
+        owner_changed: crate::design::results::OwnerChanged::Ends,
+        disk_changed: crate::design::results::DiskChanged::Stays,
+        press: crate::design::results::Press::Undo,
+    };
+    fn owner(&self) -> Removed {
+        Removed(self.id)
+    }
 }
 
 /// Whose form a result belongs to: a member's, or the new character's.
@@ -1127,6 +1166,8 @@ impl ByHand {
             self.selected = None;
             self.form = None;
             self.dropped = crate::design::Results::new();
+            self.deleted = crate::design::Results::new();
+            self.delete_error = None;
             self.reload();
         }
     }
@@ -1310,6 +1351,88 @@ impl ByHand {
         if let (Ok((_, form)), Some(draft)) = (undone, &mut self.form) {
             draft.form = form;
             draft.error = None;
+        }
+    }
+
+    /// Delete the member `id`: its note goes while it still holds the bytes Splat read
+    /// (`file_batch::remove_seen`), and its result keeps those exact bytes for Undo. Not while
+    /// its form has unsaved values (the row's Delete waits with [`SAVE_OR_DISCARD`]). A note
+    /// that changed since Splat read it stays, and the reason shows.
+    pub fn delete(&mut self, id: Uuid) {
+        use splat_campaign::file_batch::{Print, Written, remove_seen};
+        let Some((_, root)) = self.root.clone() else {
+            return;
+        };
+        if self.unsaved() == Some(FormOf::Member(id)) {
+            return;
+        }
+        self.delete_error = None;
+        let Some(member) = self.member(id).cloned() else {
+            return;
+        };
+        let path = root.join(&member.path);
+        let outcome = remove_seen(&path, &Print::of(member.text.as_bytes()));
+        let words = outcome.words(&path);
+        if let Written::Done(bytes) | Written::Unsynced(bytes, _) = outcome {
+            self.deleted.record(Deleted {
+                id,
+                name: member.facts.name.clone(),
+                path,
+                bytes,
+            });
+            self.dropped.owner_changed(&FormOf::Member(id));
+            if self.selected == Some(id) {
+                self.selected = None;
+                self.form = None;
+            }
+        }
+        if let Some(words) = words {
+            self.delete_error = Some((id, words));
+        }
+        self.reload();
+    }
+
+    /// The members Delete removed, newest first, each with its Undo.
+    pub fn deleted(&self) -> impl Iterator<Item = crate::design::results::Shown<'_, Deleted>> {
+        self.deleted.newest_first(&())
+    }
+
+    /// Undo of the Delete the line `ticket` names: the note's exact bytes go back to its path,
+    /// while no file stands there. A file there now stays, and the line says why; so does a
+    /// folder that refuses the write, and the bytes stay for another try.
+    pub fn undo_delete(&mut self, ticket: crate::design::results::Ticket) {
+        use crate::design::results::{
+            Cause, FailedAct, Fallback, File, Folder, Kind, Name, Recovery, Refusal, Step, Thing,
+        };
+        use splat_campaign::file_batch::{Refusal as Refused, Written, write};
+        self.delete_error = None;
+        let undone = self.deleted.undo_or_refuse(ticket, |deleted| {
+            let refused = |cause, step| {
+                let fallback = || Name::fallback(Fallback::ThisCharacter);
+                let what = Name::new(&deleted.name).unwrap_or_else(fallback);
+                Refusal::new(
+                    FailedAct::NotPutBack {
+                        what: Thing::new(Kind::Character, what),
+                        into: Name::new(FOLDER).unwrap_or_else(fallback),
+                    },
+                    cause,
+                    Recovery::First(step),
+                )
+            };
+            match write(&deleted.path, None, Some(&deleted.bytes)) {
+                Written::Done(()) | Written::Unsynced(..) => Ok(()),
+                Written::Refused(Refused::Exists | Refused::Changed) => Err(refused(
+                    Cause::Occupied(File::CharacterNote),
+                    Step::MoveAside,
+                )),
+                Written::Refused(_) | Written::NotRestored { .. } => Err(refused(
+                    Cause::FolderNotWritable(Folder::Characters),
+                    Step::FixOutside(Folder::Characters),
+                )),
+            }
+        });
+        if undone.is_ok() {
+            self.reload();
         }
     }
 

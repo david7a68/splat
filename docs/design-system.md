@@ -4883,7 +4883,13 @@ of that form or a change of its note; a Discard of another member leaves it. A n
 form, and Cancel closes it. Where less than 320 px would stay for the form beside the list (Lookup open in a
 small window), the open form, or the sheet of a member chosen in the list or the party bar, takes the list's place,
 with the quiet `Back to the party` above it, its arrow inside the pane's text edge, which waits like
-`Add a character` for unsaved values; with no pane open, the list then takes the page's width. Its row in the list has no portrait and says `Guest` for a guest. A note in
+`Add a character` for unsaved values; with no pane open, the list then takes the page's width. A member made by hand
+has Delete by its row's Delete key and its row menu (a linked member has none); it waits with `Save or discard
+this character first.` while that member's form has unsaved values. Delete removes the note only while it holds
+the bytes Splat read, and leaves `Deleted <name>.` with `Undo delete <name>` in the page's footer, one per member,
+until its Undo or a change of campaign. Undo writes the exact bytes back where no file stands; a file there stays,
+and the line says `The character <name> was not put back into Characters. Another file now stands where the
+character note was. Move the other file away first.` Its row in the list has no portrait and says `Guest` for a guest. A note in
 `Characters` that Splat cannot read is named under the page, with its file, and stops only itself. An offline Party now line offers Connect
 to sync; first-sheet-read help keeps Settings inside its Small sentence. Spell levels have counts without an
 extra Spells heading; cantrips omit Prepared and use one-line rows. Coins sit below Equipment & coins. Party

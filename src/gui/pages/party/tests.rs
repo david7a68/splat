@@ -85,7 +85,9 @@ fn list_and_sheet() {
     // names each value with its whole name; no hover is needed.
     for whole in ["Passive Perception", "Passive Insight", "Spell save DC"] {
         assert!(
-            crate::gui::kit::probe::names().iter().any(|name| name == whole),
+            crate::gui::kit::probe::names()
+                .iter()
+                .any(|name| name == whole),
             "the heading {whole}"
         );
     }
@@ -393,7 +395,110 @@ fn a_party_made_by_hand() {
             );
             shell.capture(&format!("party__18-lookup-list__{w}x{h}"));
         }
+        if w > 1000.0 {
+            delete_by_hand(&mut shell, &file);
+        }
     }
+}
+
+/// Issue 1120: Delete of a member made by hand, by the list's keys. It waits while the
+/// member's form has unsaved values. Delete A, delete an unrelated B, Undo A: A's note has its
+/// exact bytes back and its row, and B stays deleted. A file that stands at A's path after the
+/// Delete stays, and the Undo says why.
+fn delete_by_hand(shell: &mut Shell, ana: &std::path::Path) {
+    let focus_list = |shell: &mut Shell| {
+        shell.update(|root, window, cx| {
+            let list = root.pages.party.members.focus_handle(cx);
+            window.focus(&list, cx);
+        });
+    };
+    // Ana's form has the undone level 4: Delete waits, and the note stays.
+    assert!(shell.read(|root| root.app.party.by_hand.dirty()));
+    focus_list(shell);
+    shell.press("home delete");
+    assert!(ana.exists(), "Delete waits for the unsaved form");
+    shell.click("Discard");
+    // B: a second member, made by hand.
+    shell.click("Add a character");
+    for (field, words) in [
+        ("Name", "Bram Oakes"),
+        ("Level", "2"),
+        ("Class", "Rogue"),
+        ("Armor class", "14"),
+        ("Hit points", "15"),
+        ("Initiative", "+3"),
+        ("Passive Perception", "12"),
+    ] {
+        shell.click(field);
+        shell.press("ctrl-a");
+        shell.type_text(words);
+    }
+    shell.press("ctrl-s");
+    let bram = ana.with_file_name("Bram Oakes.md");
+    assert!(
+        bram.exists(),
+        "B is saved: {:?}",
+        shell.read(|root| root
+            .app
+            .party
+            .by_hand
+            .form
+            .as_ref()
+            .and_then(|d| d.error.clone()))
+    );
+    let ana_bytes = std::fs::read(ana).unwrap();
+    // The rows sort by name: Ana, then Bram. Home and Delete remove Ana; again, Bram.
+    focus_list(shell);
+    shell.press("home delete");
+    assert!(!ana.exists(), "Delete removes A's note");
+    assert!(bram.exists(), "B stays");
+    focus_list(shell);
+    shell.press("home delete");
+    assert!(!bram.exists(), "Delete removes B's note");
+    let names = |shell: &mut Shell| {
+        shell.read(|root| {
+            root.app
+                .party
+                .by_hand
+                .members()
+                .iter()
+                .map(|m| m.facts.name.clone())
+                .collect::<Vec<_>>()
+        })
+    };
+    assert!(names(shell).is_empty());
+    shell.capture("party__19-deleted__1200x800");
+    shell.click("Undo delete Ana Brightwater");
+    assert_eq!(
+        std::fs::read(ana).unwrap(),
+        ana_bytes,
+        "Undo puts back A's exact bytes"
+    );
+    assert!(!bram.exists(), "B stays deleted");
+    assert_eq!(names(shell), ["Ana Brightwater"], "A's row is back");
+    assert!(
+        crate::gui::kit::probe::names()
+            .iter()
+            .any(|name| name.starts_with("Ana Brightwater · Guest · ")),
+        "A's row is on screen"
+    );
+    // Delete A again; another program writes a file at its path; Undo refuses, and that
+    // file stays.
+    focus_list(shell);
+    shell.press("home delete");
+    assert!(!ana.exists());
+    let outside = b"Words from another program.\n";
+    splat_campaign::file_batch::outside::write(ana, outside).unwrap();
+    shell.click("Undo delete Ana Brightwater");
+    assert_eq!(std::fs::read(ana).unwrap(), outside, "the other file stays");
+    assert!(
+        shell.texts().iter().any(|(words, _)| words.contains(
+            "The character Ana Brightwater was not put back into Characters. Another file now \
+             stands where the character note was."
+        )),
+        "the Undo says why"
+    );
+    shell.capture("party__20-undo-refused__1200x800");
 }
 
 /// The selected member's sheet is read, and a signed-in Party page's sync has started.

@@ -175,7 +175,8 @@ pub(super) fn list(
         |at| placed.id(at).map(|id| kit::RowKey::of(&id.to_string())),
     );
     // The members as a key list (`kit::Keys`): Up and Down move, Enter opens the sheet. A
-    // member has no row command of its own, so its row opens no menu.
+    // member made by hand has Delete, by its key and its row's menu (`commands`); a linked
+    // member has no row command, so its row opens no menu.
     let keys = kit::Keys::new(
         rows.len(),
         8,
@@ -188,7 +189,7 @@ pub(super) fn list(
         },
     )
     .start_at(open)
-    .rows(move |_| index.clone(), |_, _| Vec::new());
+    .rows(move |_| index.clone(), commands);
     let row_keys = keys.clone();
     let list = keys.fill(
         "party_members_list",
@@ -213,6 +214,34 @@ pub(super) fn list(
         .child(kit::rule())
         .child(div().flex_1().min_h_0().child(list))
         .into_any_element()
+}
+
+/// What member `id` offers from its row's keys and its menu: Delete, for a member made by hand,
+/// with its Undo under the page (`ByHand::delete`). It waits while that member's form has
+/// unsaved values. A linked member's note belongs to the sync: it has none.
+fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
+    use splat_party::members::{FormOf, SAVE_OR_DISCARD};
+    let by_hand = &root.app.party.by_hand;
+    let Some(member) = uuid::Uuid::parse_str(id)
+        .ok()
+        .and_then(|id| by_hand.member(id))
+    else {
+        return Vec::new();
+    };
+    let id = member.id;
+    let unsaved = by_hand.unsaved() == Some(FormOf::Member(id));
+    vec![
+        kit::RowCommand::keyed(
+            kit::RowAction::Delete,
+            "Delete",
+            move |root: &mut SplatRoot, _, cx| {
+                root.app.party.by_hand.delete(id);
+                cx.notify();
+            },
+        )
+        .blocked(unsaved.then_some(SAVE_OR_DISCARD))
+        .destructive(),
+    ]
 }
 
 /// Open the member `id`'s sheet, as a press on its row does.
