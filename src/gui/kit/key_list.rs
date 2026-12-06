@@ -9,7 +9,7 @@
 //! - Tab leaves the list. The active row always comes into view.
 use super::key_table::{Chord, Held, KeyRow};
 use super::virtual_list::uniform_column;
-use crate::gui::theme::{FOCUS_WIDTH, RADIUS_CONTROL};
+use crate::gui::theme::{FOCUS_WIDTH, RADIUS_CONTROL, colors};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, Context, Div, ElementId, FocusHandle, InteractiveElement, IntoElement,
