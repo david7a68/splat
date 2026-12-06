@@ -4604,10 +4604,10 @@ impl Encounters {
                 self.history_reveal = true;
                 self.error = None;
             }
-            // An ended fight still open closes first, as at Start fight; History keeps it.
-            Ok(_) => match self
-                .close_ended_run(active)
-                .and_then(|()| crate::encounter_run::Run::open(path, active.id))
+            // The saved run is read first, as at Start fight; then an ended fight still open
+            // closes (History keeps it). A run that does not open leaves the ended one open.
+            Ok(_) => match crate::encounter_run::Run::open(path, active.id)
+                .and_then(|run| self.close_ended_run(active).map(|()| run))
             {
                 Ok(mut run) => {
                     run.guard_campaign(&active.path);
@@ -7224,13 +7224,17 @@ impl Encounters {
             self.start_refused(Some(error));
             return;
         }
-        // An ended fight still open closes first; History keeps it.
-        if let Err(error) = self.close_ended_run(active) {
-            self.error = Some(error);
-            return;
-        }
+        // The new fight is decided first, with every refusal; then an ended fight still open
+        // closes (History keeps it). A refused Start leaves the ended fight open.
         match self.start_run(active, modules) {
             Ok(run) => {
+                if let Err(error) = self.close_ended_run(active) {
+                    // The new fight's untouched setup goes: it would only be a line to remove.
+                    let fault = run.remove_untouched_setup();
+                    self.error =
+                        Some(fault.map_or_else(|| error.clone(), |f| format!("{error} {f}")));
+                    return;
+                }
                 self.install_run(run);
                 self.go_to_run = true;
                 self.error = None;
@@ -9947,6 +9951,23 @@ mod tests {
         }
         assert_eq!(editor.open_fight(), OpenFight::Ended);
         let ended = editor.run().unwrap().path().unwrap().to_path_buf();
+        // A Start that the new fight refuses leaves the ended fight open: the new one is
+        // decided first.
+        let body = std::mem::replace(
+            &mut editor.draft.as_mut().unwrap().body,
+            "Unsaved words.".into(),
+        );
+        editor.open_run(&campaign, &[]);
+        assert_eq!(
+            editor.error.as_deref(),
+            Some("Save the encounter before running it.")
+        );
+        assert_eq!(
+            editor.run().and_then(crate::encounter_run::Run::path),
+            Some(ended.as_path()),
+            "a refused Start keeps the ended fight open"
+        );
+        editor.draft.as_mut().unwrap().body = body;
         editor.open_run(&campaign, &[]);
         assert_eq!(editor.error, None);
         let next = editor.run().expect("the next fight");
