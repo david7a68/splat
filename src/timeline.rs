@@ -905,7 +905,7 @@ impl Book {
             .flatten()
             .filter_map(Result::ok)
             .map(|file| file.path())
-            .filter(|other| other != path && other.extension().is_some_and(|ext| ext == "md"))
+            .filter(|other| other != path && splat::content::is_note_file(other))
             .find(|other| {
                 fs::read_to_string(other).is_ok_and(|text| {
                     text.lines()

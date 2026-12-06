@@ -533,7 +533,7 @@ thread_local! {
 #[derive(Default)]
 pub struct ContentIndex {
     pub campaign: Option<Campaign>,
-    /// The packages it was loaded with, so an action can read the files again (`reloaded`).
+    /// The packages it was loaded with, so an action can read the files again (`checked`).
     modules: Vec<Module>,
     pub items: Vec<Arc<Item>>,
     usable: Option<HashSet<Uuid>>,
@@ -616,6 +616,10 @@ pub struct ContentIndex {
     /// The items' words, for a search (`search`): made with the items, as the index is made
     /// again on each change of the content.
     words: matching::WordIndex,
+    /// Each campaign file's words and property values, as written (`link_texts`): a note whose
+    /// words may name a file is one look-up here, not a read of every note, for a file's rename
+    /// (`linking_candidates`).
+    link_words: matching::WordIndex,
     /// The items of each section, by its label in lower case: a search for a section's name
     /// finds its items (`search`).
     sections: HashMap<String, Vec<usize>>,
@@ -888,6 +892,33 @@ enum IndexChange {
 fn note_words(item: &Item, add: &mut dyn FnMut(&str)) {
     add(&item.lower);
     add(item.lower_body.as_str());
+}
+
+/// The words a file's rename finds a linking note by (`linking_candidates`): a campaign file's
+/// body and each key and value of its properties, in lower case. A load (`index_words`) and a
+/// patch (`world_note_changed`) both read them here.
+fn link_texts(item: &Item, add: &mut dyn FnMut(&str)) {
+    fn values(value: &serde_yaml_ng::Value, add: &mut dyn FnMut(&str)) {
+        use serde_yaml_ng::Value;
+        match value {
+            Value::String(words) => add(&words.to_lowercase()),
+            Value::Number(number) => add(&number.to_string()),
+            Value::Bool(_) | Value::Null => {}
+            Value::Sequence(list) => list.iter().for_each(|value| values(value, add)),
+            Value::Mapping(map) => map.iter().for_each(|(key, value)| {
+                values(key, add);
+                values(value, add);
+            }),
+            Value::Tagged(tagged) => values(&tagged.value, add),
+        }
+    }
+    if item.is_campaign_file() {
+        add(&item.entry.body.to_lowercase());
+        for (key, value) in item.entry.fields.iter() {
+            values(key, add);
+            values(value, add);
+        }
+    }
 }
 
 /// What the index does with one changed campaign file (`ContentIndex::follow_step`).
@@ -1190,10 +1221,58 @@ pub enum RelativeLink {
 }
 
 impl ContentIndex {
-    /// The same campaign and packages read again from disk, as they are now: for an action
-    /// that must decide on the files, not on what the last load saw.
-    pub fn reloaded(&self) -> Result<Self, String> {
-        Self::load(&self.modules, self.campaign.as_ref())
+    /// This index as the files are now, for an action that must decide on them: the files
+    /// check (each file whose stamp differs from the one this index read, `FilesSeen`), then
+    /// a follow of what it found (`followed`), or a new load. Its work grows with the campaign,
+    /// so it runs away from the frame.
+    pub fn checked(self: &Arc<Self>) -> Result<Arc<Self>, String> {
+        let now = walk_stamps(&self.modules, self.campaign.as_ref());
+        match self.files_changed(&self.files_seen.changed(&now)) {
+            Changed::Nothing => Ok(Arc::clone(self)),
+            Changed::Notes(_, paths) => self.followed(&paths).map(Arc::new),
+            Changed::Everything => Self::load_after(
+                &self.modules,
+                self.campaign.as_ref(),
+                Some(self.world_lists_kept()),
+            )
+            .map(Arc::new),
+        }
+    }
+
+    /// Whether a note file of the campaign or the packages moved since this index read it (a
+    /// new walk of the stamps): an action decided on this index waits for another look. Away
+    /// from the frame, as the files check.
+    pub(crate) fn notes_moved(&self) -> bool {
+        let now = walk_stamps(&self.modules, self.campaign.as_ref());
+        self.files_seen
+            .changed(&now)
+            .iter()
+            .any(|file| splat::content::is_note_file(file))
+    }
+
+    /// The campaign file at `path`, read now, when it still holds the bytes this index read:
+    /// its stamp is the one taken with the index's read, before and after this read. `Ok(None)`
+    /// when it changed since; `Err` with the reason when it cannot be read.
+    pub(crate) fn read_as_seen(&self, path: &str) -> Result<Option<String>, String> {
+        let campaign = self
+            .campaign
+            .as_ref()
+            .ok_or_else(|| format!("{path} is not in a campaign."))?;
+        let file = campaign.path.join(path);
+        let before = world::Stamp::of(&file);
+        let text = world::file_fault::read_note(&campaign.path, path)?;
+        let same = before.is_some_and(|before| {
+            world::Stamp::of(&file) == Some(before)
+                && self.files_seen.0.get(&file) == Some(&Some(before))
+        });
+        Ok(same.then_some(text))
+    }
+
+    /// The items whose campaign file may name `needle` (in lower case) in its words or its
+    /// properties: a superset of those that hold it, found in the link words (`link_words`),
+    /// sorted, each once.
+    pub(crate) fn linking_candidates(&self, needle: &str) -> Vec<usize> {
+        self.link_words.holding_phrase(needle)
     }
 
     /// What a relative Markdown link to a note names (`Gate.md`, `Places/Gate%20House.md#Door`,
@@ -1513,6 +1592,8 @@ impl ContentIndex {
                 add(&item.lower);
             }
         });
+        self.link_words =
+            matching::WordIndex::new(items.len(), |at, add| link_texts(&items[at], add));
         let world = &self.world;
         self.world_words =
             matching::WordIndex::new(world.len(), |doc, add| note_words(&items[world[doc]], add));
@@ -1567,8 +1648,7 @@ impl ContentIndex {
                     .components()
                     .map(|part| part.as_os_str().to_str())
                     .collect::<Option<_>>()?;
-                file.extension()
-                    .is_some_and(|e| e == "md")
+                splat::content::is_note_file(file)
                     .then(|| Changed::note(campaign.id, &words.join("/")))
             });
             match note {
@@ -1663,6 +1743,7 @@ impl ContentIndex {
             shared_world_names,
             session_names,
             words,
+            link_words,
             sections,
             world_words,
             world_facets,
@@ -1717,6 +1798,7 @@ impl ContentIndex {
             shared_world_names: shared_world_names.clone(),
             session_names: session_names.clone(),
             words: words.clone(),
+            link_words: link_words.clone(),
             sections: sections.clone(),
             world_words: world_words.clone(),
             world_facets: world_facets.clone(),
@@ -1875,6 +1957,11 @@ impl ContentIndex {
             doc,
             |add| note_words(&old, add),
             |add| note_words(&item, add),
+        );
+        self.link_words.apply(
+            at,
+            |add| link_texts(&old, add),
+            |add| link_texts(&item, add),
         );
         // Its facts, their postings and their counts.
         let facets = world::facets(&item.entry);
@@ -5117,6 +5204,7 @@ mod tests {
             shared_world_names,
             session_names,
             words,
+            link_words,
             sections,
             world_words,
             world_facets,
@@ -5242,6 +5330,7 @@ mod tests {
             ),
             ("session_names", sorted(session_names.iter())),
             ("words", word_rows(words)),
+            ("link_words", word_rows(link_words)),
             ("sections", sorted(sections.iter())),
             ("world_words", word_rows(world_words)),
             ("world_facets", one(format!("{:?}", world_facets))),

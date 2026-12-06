@@ -737,7 +737,7 @@ mod reading_tests {
                     if path.file_name().is_some_and(|n| n != "pages") {
                         walk(&path, out);
                     }
-                } else if path.extension().is_some_and(|e| e == "md") {
+                } else if splat::content::is_note_file(&path) {
                     out.push(path);
                 }
             }

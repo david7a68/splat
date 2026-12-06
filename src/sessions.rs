@@ -304,7 +304,7 @@ pub fn storage_files(folder: &Path) -> Result<Vec<PathBuf>, String> {
     }
     for file in fs::read_dir(folder).map_err(|error| scan_fault(folder, &error))? {
         let path = file.map_err(|error| scan_fault(folder, &error))?.path();
-        if path.extension().is_some_and(|ext| ext == "md") && !out.contains(&path) {
+        if splat::content::is_note_file(&path) && !out.contains(&path) {
             let text = fs::read_to_string(&path).map_err(|error| scan_fault(&path, &error))?;
             if text.lines().any(|line| {
                 line.starts_with("session_id:") || line.starts_with("timeline_version:")
@@ -339,7 +339,7 @@ impl StorageCounts {
             files: files.len(),
             notes: count(&|path| {
                 path.parent() == Some(folder)
-                    && path.extension().is_some_and(|ext| ext == "md")
+                    && splat::content::is_note_file(path)
                     && !kept.contains(path)
             }),
             templates: count(&|path| path.starts_with(&templates)),
