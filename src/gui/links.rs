@@ -660,5 +660,59 @@ mod tests {
             let _ = root.app.timeline.event_names();
         });
         assert!(links.events().is_none(), "the old events' index is freed");
+        // Create's Undo, on the campaign's files: the made note goes while it holds the bytes
+        // Splat wrote; one changed since stays as it is, and the reason says so.
+        let found = |name: &str| {
+            let mut folders = vec![dir.clone()];
+            while let Some(folder) = folders.pop() {
+                for entry in std::fs::read_dir(&folder).unwrap().flatten() {
+                    let path = entry.path();
+                    if path.is_dir() {
+                        folders.push(path);
+                    } else if path.file_name().is_some_and(|file| file == name) {
+                        return Some(path);
+                    }
+                }
+            }
+            None
+        };
+        // The editor calls the source outside the root's own update, as here.
+        fn outside<R: 'static>(shell: &mut Shell, act: impl FnOnce(&mut App) -> R + 'static) -> R {
+            let out = Rc::new(std::cell::RefCell::new(None));
+            let put = out.clone();
+            shell.update(move |_, window, cx| {
+                window.defer(cx, move |_, cx| *put.borrow_mut() = Some(act(cx)));
+            });
+            out.take().expect("the act ran")
+        }
+        let links = Rc::new(shell.update(|root, _, cx| campaign_links(root, cx)));
+        let make = |shell: &mut Shell, name: &str| {
+            let (links, name) = (links.clone(), name.to_owned());
+            outside(shell, move |cx| {
+                let new = links.plan(Made::Note(name), LinkContext::Prose, cx)?;
+                links.make(&new, cx)
+            })
+            .expect("the note is made")
+        };
+        let mere = make(&mut shell, "Quiet Mere");
+        assert!(found("Quiet Mere.md").is_some(), "Create made the file");
+        assert_eq!(outside(&mut shell, move |cx| (mere.unmake)(cx)), Ok(()));
+        assert!(found("Quiet Mere.md").is_none(), "its Undo removed it");
+        let pool = make(&mut shell, "Still Pool");
+        let file = found("Still Pool.md").expect("Create made the file");
+        let changed = format!("{}More words.\n", std::fs::read_to_string(&file).unwrap());
+        std::fs::write(&file, &changed).unwrap();
+        let refused = outside(&mut shell, move |cx| (pool.unmake)(cx));
+        assert!(
+            refused
+                .as_ref()
+                .is_err_and(|reason| reason.contains("“Still Pool” changed or moved")),
+            "{refused:?}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            changed,
+            "the changed file stays as it is"
+        );
     }
 }
