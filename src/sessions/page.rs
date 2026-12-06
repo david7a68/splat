@@ -2251,6 +2251,13 @@ impl Sessions {
         self.notes_revision
     }
 
+    /// Which sessions plan each fight, with its revision (Encounters' `Story`).
+    pub fn planned(
+        &self,
+    ) -> &crate::design::memo::Revised<splat_session_records::encounters::PlannedIn> {
+        self.folder_read.planned()
+    }
+
     /// The session the DM chose to play, when they chose.
     pub fn chosen_session(&self) -> Option<Option<Uuid>> {
         self.events_to
@@ -2299,6 +2306,8 @@ impl Sessions {
         };
         if !folder.is_dir() {
             self.folder_error = Some(FolderFault::Missing(folder.clone()));
+            // No session plans a fight while the folder is gone: no Ready row keeps old words.
+            self.folder_read.forget_plans();
             return;
         }
         self.folder_error = None;
