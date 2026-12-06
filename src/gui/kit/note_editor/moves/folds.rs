@@ -6,8 +6,8 @@
 //! (`NoteFolds::follow`, O(1) when nothing changed), and the marks the Reader draws are made again
 //! only for other words, other folds or another window. A move of this view's selection opens
 //! every fold it enters or crosses (`NoteFolds::open_at`); a fold made while this view's caret
-//! is inside it (a press here, or in another view) puts the caret at the end of its heading
-//! line, so no typed word goes into a hidden body. The find's words open each fold whose body
+//! is inside it and that this view hides (a press here, or in another view) puts the caret at
+//! the end of its heading line, so no typed word goes into a hidden body. The find's words open each fold whose body
 //! holds a match, once for each query and each change of the words or the folds.
 use super::NoteState;
 use crate::gui::kit::find::FindHandle;
@@ -94,21 +94,26 @@ impl NoteState {
         window.start().get()..window.end().get()
     }
 
-    /// A move of this view's selection (or other words under it) opens the folds it enters or
-    /// crosses. Folds made while the selection stayed (a press here or in another view) that
-    /// hide it put the caret at the end of the heading line.
+    /// A move of this view's selection on the same words (a key, a press, a jump, a find's
+    /// match) opens every fold it enters or crosses, also one another view hides: the fold is
+    /// the note's. A selection that only went with changed words (an edit elsewhere) opens
+    /// nothing; an edit that touches a fold opens it by itself (`NoteFolds::follow`). A fold
+    /// made while this view's selection is in it, and that this view hides (a press here, a
+    /// press in another view), puts the caret at the end of its heading line.
     fn open_entered(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let model = self.note.read();
         let now = (model.revision(), model.selection());
         let (len, drawn) = (model.source().len(), self.drawn_window());
+        let before = self.folded.checked.replace(now);
+        if let (Some((words, was)), Some(selection)) = (before, now.1)
+            && words == now.0
+            && was != now.1
+        {
+            self.folds
+                .update(cx, |folds, _| folds.open_at(selection.range(), len));
+        }
         let folds_now = self.folds.read(cx).revision();
-        if self.folded.checked != Some(now) {
-            if let Some(selection) = now.1 {
-                self.folds
-                    .update(cx, |folds, _| folds.open_at(drawn, selection.range(), len));
-            }
-            self.folded.checked = Some(now);
-        } else if self.folded.folds_seen != folds_now
+        if self.folded.folds_seen != folds_now
             && let Some(selection) = now.1
         {
             let heading = self
@@ -125,7 +130,7 @@ impl NoteState {
                 self.folded.checked = Some((model.revision(), model.selection()));
             }
         }
-        self.folded.folds_seen = self.folds.read(cx).revision();
+        self.folded.folds_seen = folds_now;
     }
 
     /// The find's words open each fold this view hides whose body holds a match: once for each

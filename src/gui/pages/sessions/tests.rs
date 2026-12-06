@@ -7246,6 +7246,12 @@ fn find_in_the_note() {
         heading,
         "the outline puts the caret on the heading"
     );
+    // Ctrl+Shift+[ on the heading folds its section: its lines go from the page.
+    shell.press("ctrl-shift-[");
+    assert!(
+        !painted(&mut shell, "Lantern line 1 of the night watch."),
+        "the section is folded"
+    );
     assert!(shell.bounds("Find").is_none(), "the bar is closed");
     shell.press("ctrl-f");
     assert!(
@@ -7257,6 +7263,10 @@ fn find_in_the_note() {
         painted(&mut shell, "1 of 40"),
         "the count: {:?}",
         shell.texts()
+    );
+    assert!(
+        painted(&mut shell, "Lantern line 1 of the night watch."),
+        "the find opens the fold that holds its words"
     );
     let marks = crate::gui::kit::markdown::FOUND.with(|marks| marks.take());
     assert!(

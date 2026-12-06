@@ -270,22 +270,17 @@ impl NoteFolds {
         hidden
     }
 
-    /// Every fold a view hides (`hidden`, for `window`) that a selection of `range` reaches
-    /// (`Fold::holds`: a caret that entered, a selection across it, a jump's target) opens, and
-    /// a fold inside it that it also reaches. `len`: the words' length. True when one did.
-    pub fn open_at(&mut self, window: Range<usize>, range: Range<usize>, len: usize) -> bool {
-        let mut opened = false;
-        loop {
-            let found = self
-                .hidden(window.clone())
-                .into_iter()
-                .find(|fold| fold.holds(range.clone(), len))
-                .map(|fold| fold.key);
-            match found {
-                Some(key) => opened |= self.open(key),
-                None => return opened,
-            }
+    /// Every fold that a selection of `range` reaches opens (`Fold::holds`: a caret that
+    /// entered, a selection across it, a jump's target), in any view: the fold is the note's.
+    /// `len`: the words' length. True when one did.
+    pub fn open_at(&mut self, range: Range<usize>, len: usize) -> bool {
+        let before = self.folds.len();
+        self.folds.retain(|fold| !fold.holds(range.clone(), len));
+        let opened = self.folds.len() != before;
+        if opened {
+            self.changed();
         }
+        opened
     }
 }
 
@@ -383,9 +378,9 @@ mod tests {
         );
         // The caret at the heading's end does not open it; one byte inside the body does.
         let line = folds.folds()[0].line.end;
-        assert!(!folds.open_at(all(&words), line..line, words.len()));
+        assert!(!folds.open_at(line..line, words.len()));
         let inside = folds.folds()[0].body.start + 2;
-        assert!(folds.open_at(all(&words), inside..inside, words.len()));
+        assert!(folds.open_at(inside..inside, words.len()));
         assert!(folds.revision() > revision);
         assert!(keys(&folds, all(&words)).is_empty());
         // A change inside the body opens it, and the old bytes back do not fold it again.
@@ -426,7 +421,7 @@ mod tests {
         assert_eq!(keys(&folds, first.body.clone()), [detail.key]);
         assert!(keys(&folds, first.body.start..detail.line.end - 1).is_empty());
         let ropes = NOTE.find("Ropes").unwrap();
-        assert!(folds.open_at(all(&words), ropes..ropes, words.len()));
+        assert!(folds.open_at(ropes..ropes, words.len()));
         assert!(keys(&folds, all(&words)).is_empty());
     }
 }

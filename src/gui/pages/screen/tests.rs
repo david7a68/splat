@@ -4121,6 +4121,124 @@ fn section_tiles_are_views_of_the_notes_one_draft() {
     shell.click("Undo add “Ford.png”");
     assert_eq!(session_words(&mut shell), before);
     shell.update(|root, _, _| root.app.sessions.save_pending());
+    // Heading folds: the note's one owner, which every view of it asks. The words get a heading
+    // inside `What happened`, which tiles A, A2 and C and the Notes panel all draw.
+    let unfolded = session_words(&mut shell);
+    let ford = unfolded.replace("Hobb paid the toll.", "### At the ford\n\nHobb paid the toll.");
+    load_session(&mut shell, &ford);
+    let mut happened = crate::gui::kit::probe::find_all("tile What happened");
+    happened.sort_by(|x, y| {
+        (x.top(), x.left())
+            .partial_cmp(&(y.top(), y.left()))
+            .expect("a place")
+    });
+    let (a, a2, c) = (happened[0], happened[1], happened[2]);
+    let in_panel = move |bounds: Bounds<Pixels>| bounds.center().x > grid_right;
+    let shows = |shell: &mut Shell, words: &str, inside: &dyn Fn(Bounds<Pixels>) -> bool| {
+        shell
+            .texts()
+            .iter()
+            .any(|(text, bounds)| text.contains(words) && inside(*bounds))
+    };
+    // The Notes panel folds `Open threads` by its control: its words go from the panel. Tile
+    // B's window is that section's words (its heading is not in it): B shows them still, so no
+    // tile is left with nothing and no way to open it.
+    let threads = crate::gui::kit::probe::find_all("Section: Open threads");
+    let [control] = threads[..] else {
+        panic!("only the panel draws the heading of Open threads: {threads:?}");
+    };
+    assert!(in_panel(control), "the control is the panel's");
+    assert!(
+        control.size.width >= px(24.0) && control.size.height >= px(24.0),
+        "the control is a full target: {control:?}"
+    );
+    shell.click_at(control.center());
+    assert!(
+        !shows(&mut shell, "Who cut the ropes?", &in_panel),
+        "the panel hides the folded section"
+    );
+    assert!(
+        painted_in(&mut shell, "Open threads").contains("Who cut the ropes?"),
+        "tile B shows the words of its own section"
+    );
+    // A fold at the end of a tile's words: `At the ford` runs to the end of tile A's window.
+    // Tile A2's control folds it, and every view that draws the heading hides its words: the
+    // other tiles and the panel. Each keeps the heading and its control, which opens it.
+    let ford_controls = crate::gui::kit::probe::find_all("Section: At the ford");
+    assert_eq!(ford_controls.len(), 4, "tiles A, A2 and C, and the panel");
+    let a2_control = *ford_controls
+        .iter()
+        .find(|bounds| a2.contains(&bounds.center()))
+        .expect("A2's control");
+    shell.click_at(a2_control.center());
+    let inside: [(&str, &dyn Fn(Bounds<Pixels>) -> bool); 4] = [
+        ("A", &|bounds| a.contains(&bounds.center())),
+        ("A2", &|bounds| a2.contains(&bounds.center())),
+        ("C", &|bounds| c.contains(&bounds.center())),
+        ("the panel", &in_panel),
+    ];
+    for (view, inside) in &inside {
+        assert!(
+            !shows(&mut shell, "Hobb paid the toll.", inside)
+                && shows(&mut shell, "Wolves at the ford.", inside),
+            "{view} hides the folded words only"
+        );
+    }
+    // Tile A's caret was in the folded words (after `Rain.`): it goes to the end of the
+    // heading line, so no typed word goes into hidden words. The heading line is A's open
+    // block, its source; the other views keep the control.
+    let heading_end = ford.find("### At the ford").unwrap() + "### At the ford".len();
+    assert_eq!(section_read(&mut shell, "a").0, heading_end..heading_end);
+    assert_eq!(
+        crate::gui::kit::probe::find_all("Section: At the ford").len(),
+        3,
+        "A2, C and the panel keep the control"
+    );
+    shell.capture("screen-section-draft__01b-folded-in-every-view__1920x1080");
+    // A caret in another view that enters the folded words opens the fold: Right in tile A,
+    // from the end of the heading line.
+    shell.press("alt-1 enter");
+    assert_eq!(focused_tile(&mut shell).as_deref(), Some("a"));
+    assert_eq!(section_read(&mut shell, "a").0, heading_end..heading_end);
+    shell.press("right");
+    for (view, inside) in &inside {
+        assert!(
+            shows(&mut shell, "Hobb paid the toll.", inside) || *view == "A",
+            "{view} shows the words again"
+        );
+    }
+    // Ctrl+Shift+[ in tile A folds the section the caret is in, and the caret goes to the end
+    // of its heading line; a typed word goes there, never into the hidden words, and that edit
+    // of the heading opens the fold (its key changed). Ctrl+Shift+] opens a fold.
+    let note = section_note(&mut shell, "a");
+    let hobb = ford.find("Hobb paid").unwrap();
+    let handle = note.clone();
+    shell.update(move |_, window, cx| handle.set_caret(hobb, window, cx));
+    shell.press("ctrl-shift-[");
+    assert_eq!(section_read(&mut shell, "a").0, heading_end..heading_end);
+    assert!(
+        !shows(&mut shell, "Hobb paid the toll.", inside[1].1),
+        "A2 hides the words A folded"
+    );
+    shell.press("ctrl-shift-]");
+    assert!(
+        shows(&mut shell, "Hobb paid the toll.", inside[1].1),
+        "Ctrl+Shift+] opens it"
+    );
+    shell.press("ctrl-shift-[");
+    shell.type_text("!");
+    let now = session_words(&mut shell);
+    assert_eq!(
+        now,
+        ford.replace("### At the ford", "### At the ford!"),
+        "the word went on the heading line"
+    );
+    assert!(
+        shows(&mut shell, "Hobb paid the toll.", inside[1].1),
+        "the edit of the heading line opened the fold"
+    );
+    load_session(&mut shell, &unfolded);
+    shell.update(|root, _, _| root.app.sessions.save_pending());
     // The capture saved the note, as the autosave would.
     let file = fs::read_to_string(&path).unwrap();
     let a = section_read(&mut shell, "a");

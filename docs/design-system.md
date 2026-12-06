@@ -3910,6 +3910,20 @@ Timeline work.
   show its ring. Each note keeps the held files and its bounds at each move of the drag, and the note the
   release is inside takes them, wherever the last move was, so a drop right after typing lands too
   (`moves::drop_files`).
+- A heading with words under it has a fold control after its words (`Section: Clues`), a Tab stop at least
+  24 px tall and wide: a caret that points down while open and right while folded. Ctrl+Shift+[ folds the
+  section the caret is in under its heading and puts the caret at the end of the heading line; Ctrl+Shift+]
+  opens the fold of the heading the caret is on (`note_editor::KEYS`, in the Keys panel as `In a note`). A
+  folded section shows its heading only. The fold is the note's, never saved: one owner per note in each
+  window (`pages::NoteFolds`, `note_editor::folds::NoteFolds`), which every view of the note in Write asks
+  (the Session page and the Notes panel, World and Lookup, a DM screen tile). A view hides a folded section
+  only when it draws its heading, so a tile on that section still shows its words. A caret or a selection
+  that enters or crosses folded words opens the fold, in any view; a fold made while a view's caret is in
+  it puts that caret at the end of the heading line, so no typed word goes into hidden words. An edit,
+  Undo or Redo that touches the heading line or the words opens it (a fold is keyed by its heading line's
+  words and how many such lines come before it, so an edit of the heading line opens it too); words from
+  the file keep a fold only where its heading is found with the same words under it. The find's words open
+  a fold whose words hold a match.
 - `/` where a line or a word starts lists the commands: `Link a note` (the `/` becomes `[[`) and
   `Generate NPC` (a card with `Save to World`, `Roll again` and `Discard`; Enter saves it and links it).
   The letters typed after the `/` narrow the list (`/generate n` too); with only the `/`, Enter ends the
