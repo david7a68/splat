@@ -3,7 +3,7 @@
 //! a source-pinned link, because a name alone does not prove the edition.
 use super::build::{self, Build, ChoiceKind, ChoiceSlot, ClassBuild, FeatContext, Selection};
 use super::rules::{self, source_id};
-use super::{EntitySnapshot, list, string};
+use super::{EntitySnapshot, One, Pin, list, string};
 use crate::content::character::Sheet;
 use crate::content::{Entry, definitions};
 use serde::{Deserialize, Serialize};
@@ -62,8 +62,11 @@ impl Review {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Links {
-    version: u32,
-    classes: BTreeMap<String, ClassLink>,
+    /// Only version 1 loads.
+    #[serde(rename = "version")]
+    _version: One,
+    /// By D&D Beyond class id.
+    classes: BTreeMap<u64, ClassLink>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -71,7 +74,7 @@ struct Links {
 struct ClassLink {
     name: String,
     class: String,
-    source_sha256: String,
+    source_sha256: Pin,
     features: BTreeMap<String, FeatureLink>,
     skills: BTreeMap<String, OptionLink>,
     weapons: BTreeMap<String, OptionLink>,
@@ -81,7 +84,7 @@ struct ClassLink {
 
 #[derive(Debug, Deserialize)]
 struct FeatureLink {
-    source_sha256: String,
+    source_sha256: Pin,
     /// The level that was reviewed. The source fingerprint does not include it.
     required_level: Option<u64>,
     rule: Option<String>,
@@ -92,27 +95,23 @@ struct FeatureLink {
 struct OptionLink {
     label: String,
     value: String,
-    source_sha256: String,
+    source_sha256: Pin,
 }
 
 fn links() -> Result<&'static Links, String> {
     static LINKS: OnceLock<Result<Links, String>> = OnceLock::new();
     LINKS
         .get_or_init(|| {
-            let links: Links = serde_json::from_str(include_str!(
+            serde_json::from_str(include_str!(
                 "../../../../builtin/dndbeyond/class-links.json"
             ))
-            .map_err(|e| e.to_string())?;
-            if links.version != 1 {
-                return Err("Unsupported class link version".into());
-            }
-            Ok(links)
+            .map_err(|e| e.to_string())
         })
         .as_ref()
         .map_err(Clone::clone)
 }
 
-fn class_fingerprint(definition: &Value) -> String {
+fn class_fingerprint(definition: &Value) -> Pin {
     super::pin(definition, &["definitionKey", "id", "name", "sources"])
 }
 
@@ -243,9 +242,10 @@ fn review_with(record: &EntitySnapshot, entry: &Entry, links: &Links) -> Result<
     let mut other_levels = 0;
     for class in list(&raw["classes"]) {
         let definition = &class["definition"];
-        let found = links
-            .classes
-            .get(&source_id(&definition["id"]))
+        let found = source_id(&definition["id"])
+            .parse()
+            .ok()
+            .and_then(|id: u64| links.classes.get(&id))
             .filter(|link| link.source_sha256 == class_fingerprint(definition));
         match found {
             Some(link) => linked.push(Linked::new(class, link, raw)),
@@ -600,7 +600,7 @@ fn feat_context(record: &EntitySnapshot, all: &Build) -> FeatContext {
 }
 
 struct OfferedOption<'a> {
-    fingerprint: String,
+    fingerprint: Pin,
     label: &'a str,
 }
 
@@ -706,9 +706,9 @@ impl Choices<'_> {
                 );
                 continue;
             }
-            let link = options.get(id).filter(|link| {
-                offered.map(|o| o.fingerprint.as_str()) == Some(link.source_sha256.as_str())
-            });
+            let link = options
+                .get(id)
+                .filter(|link| offered.map(|o| o.fingerprint) == Some(link.source_sha256));
             let Some(link) = link else {
                 valid = false;
                 review.add(
@@ -886,9 +886,9 @@ mod tests {
             )
         };
         Links {
-            version: 1,
+            _version: One,
             classes: BTreeMap::from([(
-                CLASS_ID.to_string(),
+                CLASS_ID,
                 ClassLink {
                     name: "Barbarian".into(),
                     class: "barbarian".into(),
@@ -1048,7 +1048,7 @@ mod tests {
             .unwrap()
             .push(feature(10, "4: Weapon Mastery", 4));
         let mut links = links(&source);
-        let class = links.classes.get_mut(&CLASS_ID.to_string()).unwrap();
+        let class = links.classes.get_mut(&CLASS_ID).unwrap();
         class.features.get_mut("10").unwrap().rule =
             Some("dnd2024:class_features/barbarian_level_1_weapon_mastery".into());
         source.source.raw["choices"]["class"]
@@ -1206,7 +1206,7 @@ mod tests {
             .unwrap()
             .push(feature(201, "Frenzy", 3));
         let mut pinned = links(&source);
-        let class = pinned.classes.get_mut(&CLASS_ID.to_string()).unwrap();
+        let class = pinned.classes.get_mut(&CLASS_ID).unwrap();
         class.subclasses.insert(
             "200".into(),
             OptionLink {
@@ -1308,7 +1308,7 @@ mod tests {
     fn an_unlinked_class_is_not_compared_and_keeps_its_levels() {
         let source = record(1, &[61, 62], &[71, 72]);
         let empty = Links {
-            version: 1,
+            _version: One,
             classes: BTreeMap::new(),
         };
         let review = run_with(&source, &empty);
@@ -1341,12 +1341,9 @@ mod tests {
         let links = super::links().unwrap();
         let entries = definitions::entries().unwrap();
         let known = |key: &str| entries.iter().any(|e| e.key.as_deref() == Some(key));
-        let is_digest = |digest: &str| digest.len() == 64;
         assert!(links.classes.len() >= 2);
-        for (id, link) in &links.classes {
+        for link in links.classes.values() {
             let class = link.class.as_str();
-            assert!(id.parse::<u64>().is_ok(), "{id}");
-            assert!(is_digest(&link.source_sha256), "{id}");
             let built = build::build(&[super::tests::class(class, 1)], 0).unwrap();
             let slot = built.classes[0]
                 .choices
@@ -1354,7 +1351,6 @@ mod tests {
                 .find(|c| c.kind == ChoiceKind::Skill)
                 .unwrap();
             for feature in link.features.values() {
-                assert!(is_digest(&feature.source_sha256));
                 let Some(rule) = feature.rule.as_deref() else {
                     continue;
                 };
@@ -1367,7 +1363,6 @@ mod tests {
             }
             for option in link.skills.values() {
                 assert!(slot.allowed.permits(&option.value), "{}", option.value);
-                assert!(is_digest(&option.source_sha256));
             }
             for option in link.weapons.values() {
                 assert!(known(&option.value), "{}", option.value);
@@ -1376,7 +1371,6 @@ mod tests {
                     "{}",
                     option.value
                 );
-                assert!(is_digest(&option.source_sha256));
             }
         }
     }

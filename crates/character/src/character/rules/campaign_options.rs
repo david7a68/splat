@@ -11,7 +11,9 @@ const SYSTEMS: [(u64, &str); 3] = [
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct OptionRegistry {
-    version: u32,
+    /// Only version 1 loads.
+    #[serde(rename = "version")]
+    _version: One,
     options: BTreeMap<String, OptionRule>,
 }
 #[derive(Deserialize)]
@@ -21,7 +23,7 @@ struct OptionRule {
     name: String,
     family: String,
     stage: u64,
-    source_sha256: String,
+    source_sha256: Pin,
     parameters: Value,
     required_inputs: Vec<Gap>,
     #[serde(default)]
@@ -36,7 +38,7 @@ fn catalogue() -> &'static OptionRegistry {
         .expect("checked campaign option catalogue")
     })
 }
-pub(in crate::character) fn option_fingerprint(source: &Value) -> String {
+pub(in crate::character) fn option_fingerprint(source: &Value) -> Pin {
     crate::character::pin(source, &["id", "label", "description", "sourceId"])
 }
 pub(super) fn is_system_choice(choice: &Value) -> bool {
@@ -79,9 +81,6 @@ pub(super) fn complete(
     sheet: &mut Sheet,
     report: &mut Import,
 ) -> Result<(), String> {
-    if catalogue().version != 1 {
-        return Err("Unknown campaign option catalogue".into());
-    }
     let record = rules.record;
     for (feature_id, system) in SYSTEMS {
         let feature = record
@@ -341,7 +340,6 @@ mod tests {
         let record = crate::character::tests::sample();
         let mut rules = Rules::new(&record);
         for (id, spec) in &catalogue().options {
-            assert_eq!(spec.source_sha256.len(), 64);
             add_option(&mut rules, id, spec).unwrap();
         }
         let entries: Vec<_> = rules

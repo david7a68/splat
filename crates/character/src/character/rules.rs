@@ -13,14 +13,16 @@ pub(super) use campaign_options::option_fingerprint;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Registry {
-    version: u32,
+    /// Only version 1 loads.
+    #[serde(rename = "version")]
+    _version: One,
     sources: BTreeMap<String, Conversion>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Conversion {
     name: String,
-    source_sha256: String,
+    source_sha256: Pin,
     builtin: Option<String>,
     parameters: Option<Value>,
     required_inputs: Vec<Gap>,
@@ -128,7 +130,7 @@ pub(super) fn retired_shared_paths(
     Ok(paths.into_iter().collect())
 }
 
-pub(super) fn fingerprint(source: &Value) -> String {
+pub(super) fn fingerprint(source: &Value) -> Pin {
     let keys = [
         "id",
         "entityTypeId",
@@ -398,9 +400,6 @@ pub(super) fn complete(
     notes: &mut Vec<ContentNote>,
     body: &str,
 ) -> Result<(), String> {
-    if registry().version != 1 {
-        return Err("Unknown conversion registry".into());
-    }
     let mut rules = Rules::new(record);
     let mut creature = notes.pop().ok_or("Missing creature")?;
     for original in notes.iter_mut() {
@@ -828,9 +827,15 @@ mod tests {
     use super::*;
     #[test]
     fn registry_uses_existing_complete_rules_and_exact_source_fingerprints() {
-        assert_eq!(registry().version, 1);
+        // A catalogue pin or version that is not exact does not load (`Pin`, `One`).
+        let pin = |text: &str| serde_json::from_value::<Pin>(json!(text)).is_ok();
+        assert!(pin(&"0a".repeat(32)));
+        for wrong in ["abc", &"0a".repeat(31), &"0A".repeat(32), &"0g".repeat(32)] {
+            assert!(!pin(wrong), "{wrong}");
+        }
+        assert!(serde_json::from_value::<One>(json!(1)).is_ok());
+        assert!(serde_json::from_value::<One>(json!(2)).is_err());
         for (identity, spec) in &registry().sources {
-            assert_eq!(spec.source_sha256.len(), 64, "{identity}");
             assert_ne!(
                 spec.builtin.is_some(),
                 spec.parameters.is_some(),

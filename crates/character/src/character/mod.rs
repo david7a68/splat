@@ -139,13 +139,72 @@ pub(crate) fn sorted(mut value: Value) -> Value {
 /// The pin of a D&D Beyond definition: a SHA-256 of `keys` of `source`, as compact JSON with every
 /// object's keys sorted. `scripts/dndbeyond_class_links.py` makes the same pin (its `pin`), and
 /// the built-in catalogues hold the pins it made.
-pub(crate) fn pin(source: &Value, keys: &[&str]) -> String {
+pub(crate) fn pin(source: &Value, keys: &[&str]) -> Pin {
     let selected: serde_json::Map<_, _> = keys
         .iter()
         .map(|key| ((*key).to_owned(), source[*key].clone()))
         .collect();
     let bytes = serde_json::to_vec(&sorted(Value::Object(selected))).expect("JSON source");
-    format!("{:x}", Sha256::digest(bytes))
+    Pin(Sha256::digest(bytes).into())
+}
+
+/// A SHA-256 [`pin`]. A built-in catalogue holds it as exactly 64 lowercase hex digits: any
+/// other text does not load, so a catalogue with a cut or mistyped pin fails where it loads.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Pin([u8; 32]);
+
+impl std::fmt::Debug for Pin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.iter().try_for_each(|byte| write!(f, "{byte:02x}"))
+    }
+}
+
+impl<'de> Deserialize<'de> for Pin {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        let digit = |c: u8| match c {
+            b'0'..=b'9' => Some(c - b'0'),
+            b'a'..=b'f' => Some(c - b'a' + 10),
+            _ => None,
+        };
+        let mut bytes = [0; 32];
+        let parsed = text.len() == 64
+            && bytes
+                .iter_mut()
+                .zip(text.as_bytes().chunks(2))
+                .all(|(byte, pair)| match (digit(pair[0]), digit(pair[1])) {
+                    (Some(high), Some(low)) => {
+                        *byte = high << 4 | low;
+                        true
+                    }
+                    _ => false,
+                });
+        if parsed {
+            Ok(Self(bytes))
+        } else {
+            Err(serde::de::Error::invalid_value(
+                serde::de::Unexpected::Str(&text),
+                &"64 lowercase hex digits",
+            ))
+        }
+    }
+}
+
+/// The version of a built-in catalogue. This build reads version 1 only: any other number does
+/// not load.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct One;
+
+impl<'de> Deserialize<'de> for One {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        match u64::deserialize(deserializer)? {
+            1 => Ok(Self),
+            other => Err(serde::de::Error::invalid_value(
+                serde::de::Unexpected::Unsigned(other),
+                &"version 1",
+            )),
+        }
+    }
 }
 
 fn sorted_value<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Value, D::Error> {
