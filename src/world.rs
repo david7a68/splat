@@ -438,6 +438,21 @@ pub fn each_link(text: &str) -> Vec<(std::ops::Range<usize>, bool, String, Optio
     found
 }
 
+/// The first image a note embeds (`![[portrait.png]]`), outside code: what Obsidian shows first
+/// for it. A party member's portrait (`ContentIndex::portrait`).
+pub fn first_image(text: &str) -> Option<String> {
+    let mut found = None;
+    outside_code(text, |part, _| {
+        if found.is_none() {
+            found = each_link(part)
+                .into_iter()
+                .find(|(_, embed, target, _)| *embed && is_image(target))
+                .map(|(_, _, target, _)| target);
+        }
+    });
+    found
+}
+
 /// The file or note each link in a body names, in lower case, without its heading.
 pub fn links_in(body: &str) -> Vec<String> {
     let mut links = Vec::new();

@@ -418,6 +418,33 @@ fn delete_by_hand(shell: &mut Shell, ana: &std::path::Path) {
     shell.press("home delete");
     assert!(ana.exists(), "Delete waits for the unsaved form");
     shell.click("Discard");
+    // The portrait: the first image the note embeds, found as Obsidian finds it (a short link
+    // to a file in another folder of the campaign).
+    let mut png = Vec::new();
+    image::DynamicImage::new_rgb8(8, 8)
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    let picture = ana.with_file_name("ana.png");
+    splat_campaign::file_batch::outside::write(&picture, &png).unwrap();
+    let mut text = std::fs::read_to_string(ana).unwrap();
+    text.push_str("\n`![[other.png]]` in code is not the portrait.\n\n![[ana.png]]\n");
+    shell.synced_change_of("Characters/Ana Brightwater.md", text.as_bytes(), |root| {
+        root.app.party.by_hand.members()[0].portrait.is_some()
+    });
+    let (found, glance) = shell.read(|root| {
+        let party = &root.app.party;
+        (
+            party.by_hand.members()[0].portrait.clone(),
+            party.glances(&Default::default())[0].portrait.clone(),
+        )
+    });
+    assert_eq!(
+        found.as_deref(),
+        Some(picture.as_path()),
+        "the embedded image"
+    );
+    assert_eq!(glance, found, "the party bar's portrait is the same file");
+    shell.capture("party__19-portrait__1200x800");
     // B: a second member, made by hand.
     shell.click("Add a character");
     for (field, words) in [
@@ -467,7 +494,7 @@ fn delete_by_hand(shell: &mut Shell, ana: &std::path::Path) {
         })
     };
     assert!(names(shell).is_empty());
-    shell.capture("party__19-deleted__1200x800");
+    shell.capture("party__20-deleted__1200x800");
     shell.click("Undo delete Ana Brightwater");
     assert_eq!(
         std::fs::read(ana).unwrap(),
@@ -498,7 +525,7 @@ fn delete_by_hand(shell: &mut Shell, ana: &std::path::Path) {
         )),
         "the Undo says why"
     );
-    shell.capture("party__20-undo-refused__1200x800");
+    shell.capture("party__21-undo-refused__1200x800");
 }
 
 /// The selected member's sheet is read, and a signed-in Party page's sync has started.

@@ -135,7 +135,7 @@ pub(super) fn list(
         let data = RowData {
             id: member.id.to_string(),
             name: facts.name.clone(),
-            portrait: None,
+            portrait: member.portrait.clone(),
             summary: splat_party_page::classes_and_level(&facts.class, facts.level),
             compare: [
                 known(facts.perception),

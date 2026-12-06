@@ -929,6 +929,9 @@ pub struct Member {
     pub text: String,
     pub facts: Facts,
     pub guest: bool,
+    /// The file of its portrait: the first image its note embeds, found as Obsidian finds it
+    /// (`ByHand::find_portraits`). `None` while none is found: the initials show.
+    pub portrait: Option<PathBuf>,
 }
 
 /// A note in the by-hand folder that is not a member Splat can read. It stops only itself.
@@ -991,6 +994,7 @@ pub fn read(root: &Path) -> Read {
                     facts: Facts::from(&values),
                     text,
                     guest,
+                    portrait: None,
                 }),
                 // A value the form would refuse: named, as the form names it.
                 (_, Err(reason)) if entry.fields.contains_key("splat_character") => {
@@ -1055,6 +1059,8 @@ pub struct ByHand {
     dropped: crate::design::Results<FormOf, Dropped>,
     /// Each member Delete removed, by member, with its Undo.
     deleted: crate::design::Results<Removed, Deleted>,
+    /// The image index and the members the portraits were found for (`find_portraits`).
+    portraits_for: Option<(Option<u64>, crate::design::memo::Revision)>,
     /// Why the last Delete removed nothing, with the member it was for. It ends at the next
     /// Delete, an Undo of one, and a change of campaign.
     pub delete_error: Option<(Uuid, String)>,
@@ -1175,10 +1181,20 @@ impl ByHand {
     /// Read the folder again: at a campaign change, after a save, and when the app looks at its
     /// files again (an edit in another app, a sync).
     pub fn reload(&mut self) {
-        let read = self
+        let mut read = self
             .root
             .as_ref()
             .map_or_else(Read::default, |(_, root)| read(root));
+        // A note that holds the same bytes keeps the portrait found for it, so a read that
+        // changes nothing leaves the revision. A party is small: the pairs cost O(party²).
+        for member in &mut read.members {
+            member.portrait = self
+                .read
+                .members
+                .iter()
+                .find(|old| old.id == member.id && old.text == member.text)
+                .and_then(|old| old.portrait.clone());
+        }
         self.read.set(read);
         // A discarded form's Undo stays only while its note holds what it held then.
         let members = &self.read.members;
@@ -1352,6 +1368,27 @@ impl ByHand {
             draft.form = form;
             draft.error = None;
         }
+    }
+
+    /// Find each member's portrait with `find`, which takes a note's bytes and gives the file
+    /// of its first embedded image. Only when the image index (`index`, its load) or the
+    /// members changed since the last time: a frame where neither did costs O(1).
+    pub fn find_portraits(&mut self, index: Option<u64>, find: impl Fn(&str) -> Option<PathBuf>) {
+        if self.portraits_for == Some((index, self.read.revision())) {
+            return;
+        }
+        self.read.revise(|read| {
+            let mut changed = crate::design::memo::Changed::No;
+            for member in &mut read.members {
+                let portrait = find(&member.text);
+                if portrait != member.portrait {
+                    member.portrait = portrait;
+                    changed = crate::design::memo::Changed::Yes;
+                }
+            }
+            changed
+        });
+        self.portraits_for = Some((index, self.read.revision()));
     }
 
     /// Delete the member `id`: its note goes while it still holds the bytes Splat read

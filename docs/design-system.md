@@ -4889,7 +4889,9 @@ this character first.` while that member's form has unsaved values. Delete remov
 the bytes Splat read, and leaves `Deleted <name>.` with `Undo delete <name>` in the page's footer, one per member,
 until its Undo or a change of campaign. Undo writes the exact bytes back where no file stands; a file there stays,
 and the line says `The character <name> was not put back into Characters. Another file now stands where the
-character note was. Move the other file away first.` Its row in the list has no portrait and says `Guest` for a guest. A note in
+character note was. Move the other file away first.` Its portrait, in its row and the party bar, is the
+first image its note embeds outside code (`![[ana.png]]`), found as Obsidian finds it; a missing image, two
+images with that name or a file that is not an image shows the initial. Its row says `Guest` for a guest. A note in
 `Characters` that Splat cannot read is named under the page, with its file, and stops only itself. An offline Party now line offers Connect
 to sync; first-sheet-read help keeps Settings inside its Small sentence. Spell levels have counts without an
 extra Spells heading; cantrips omit Prepared and use one-line rows. Coins sit below Equipment & coins. Party
