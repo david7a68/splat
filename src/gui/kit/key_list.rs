@@ -759,58 +759,87 @@ impl<V: 'static> Keys<V> {
                 // Space are its own, and no row command acts.
                 return;
             }
-            // The active row is its object's row now, before any key reads it.
-            keys.follow(view);
-            let keystroke = &event.keystroke;
-            // The row commands work from the list. In the search field only the menu does (on
-            // the active row): Delete, F2 and Ctrl+C are the field's.
-            let ctrl = keystroke.modifiers.secondary(cx);
-            let found = super::key_table::find(ROW_KEYS, &keystroke.key, keystroke.modifiers, ctrl)
-                .filter(|key| !matches!(key, RowAction::Move | RowAction::Open))
-                .filter(|key| !from_field || *key == RowAction::Menu);
-            if let Some(key) = found {
-                if keys.command(view, key, None, window, cx) {
-                    cx.stop_propagation();
-                    cx.notify();
-                }
-                return;
+            if keys.on_key(view, &event.keystroke, from_field, window, cx) {
+                cx.stop_propagation();
+                cx.notify();
             }
-            let moves = matches!(
-                keystroke.key.as_str(),
-                "up" | "down" | "pageup" | "pagedown"
-            ) && !keystroke.modifiers.modified();
-            let idle = keys.active(view).is_none();
-            let start = match (&keys.rows, &keys.start) {
-                (Some(rows), Some(id)) if moves && idle => (rows.index)(view).row_of(id),
-                _ => None,
-            }
-            .filter(|&row| row < keys.count);
-            if let Some(row) = start {
-                // The first move starts at the open object's row.
-                keys.choose(view, row);
-                if keys.live {
-                    keys.act_on(view, row, window, cx);
-                }
-            } else {
-                let list = (keys.owner)(view);
-                match list.key(keystroke, keys.count, keys.page, from_field) {
-                    None => return,
-                    Some(ListKey::Moved) => {
-                        let down = !matches!(keystroke.key.as_str(), "up" | "pageup" | "home");
-                        if let Some(row) = (keys.owner)(view).active {
-                            let row = keys.object_row(view, row, down);
-                            keys.choose(view, row);
-                            if keys.live {
-                                keys.act_on(view, row, window, cx);
-                            }
-                        }
-                    }
-                    Some(ListKey::Act(row)) => keys.act_on(view, row, window, cx),
-                }
-            }
-            cx.stop_propagation();
-            cx.notify();
         })
+    }
+
+    /// A list key that the page heard while nothing in it held the keyboard (the Library's page
+    /// area): the list takes the keyboard and the key, as if it were typed there. Whether the
+    /// list took the key.
+    pub fn page_key(
+        &self,
+        view: &mut V,
+        keystroke: &Keystroke,
+        window: &mut Window,
+        cx: &mut Context<V>,
+    ) -> bool {
+        let focus = (self.owner)(view).focus_handle(cx);
+        window.focus(&focus, cx);
+        let taken = self.on_key(view, keystroke, false, window, cx);
+        if taken {
+            cx.notify();
+        }
+        taken
+    }
+
+    /// What `keystroke` does to the list, typed in its field (`from_field`) or in the list: the
+    /// one rule of every key list. Whether the list took it.
+    fn on_key(
+        &self,
+        view: &mut V,
+        keystroke: &Keystroke,
+        from_field: bool,
+        window: &mut Window,
+        cx: &mut Context<V>,
+    ) -> bool {
+        // The active row is its object's row now, before any key reads it.
+        self.follow(view);
+        // The row commands work from the list. In the search field only the menu does (on the
+        // active row): Delete, F2 and Ctrl+C are the field's.
+        let ctrl = keystroke.modifiers.secondary(cx);
+        let found = super::key_table::find(ROW_KEYS, &keystroke.key, keystroke.modifiers, ctrl)
+            .filter(|key| !matches!(key, RowAction::Move | RowAction::Open))
+            .filter(|key| !from_field || *key == RowAction::Menu);
+        if let Some(key) = found {
+            return self.command(view, key, None, window, cx);
+        }
+        let moves = matches!(
+            keystroke.key.as_str(),
+            "up" | "down" | "pageup" | "pagedown"
+        ) && !keystroke.modifiers.modified();
+        let idle = self.active(view).is_none();
+        let start = match (&self.rows, &self.start) {
+            (Some(rows), Some(id)) if moves && idle => (rows.index)(view).row_of(id),
+            _ => None,
+        }
+        .filter(|&row| row < self.count);
+        if let Some(row) = start {
+            // The first move starts at the open object's row.
+            self.choose(view, row);
+            if self.live {
+                self.act_on(view, row, window, cx);
+            }
+            return true;
+        }
+        let list = (self.owner)(view);
+        match list.key(keystroke, self.count, self.page, from_field) {
+            None => return false,
+            Some(ListKey::Moved) => {
+                let down = !matches!(keystroke.key.as_str(), "up" | "pageup" | "home");
+                if let Some(row) = (self.owner)(view).active {
+                    let row = self.object_row(view, row, down);
+                    self.choose(view, row);
+                    if self.live {
+                        self.act_on(view, row, window, cx);
+                    }
+                }
+            }
+            Some(ListKey::Act(row)) => self.act_on(view, row, window, cx),
+        }
+        true
     }
 
     /// `field` (the list's search) with the list's keys: Up, Down, Page Up, Page Down and Enter

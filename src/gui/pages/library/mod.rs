@@ -19,8 +19,8 @@ mod tests;
 use crate::Page;
 use crate::gui::{SplatRoot, kit, theme};
 use gpui::{
-    AnyElement, App, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Styled,
-    Window, actions, div, px,
+    AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window,
+    actions, div, px,
 };
 use std::sync::Arc;
 
@@ -51,6 +51,8 @@ pub struct State {
     /// step move, and the row Up and Down gave the keyboard to (the keyboard moves row to row
     /// and the row shows whole).
     pub(super) keys: kit::KeyList,
+    /// The About row and the sections column's keys (`list::sections_list`).
+    pub(super) sections: kit::KeyList,
     /// The reader's scroll, which a typed jump to a heading moves.
     reader_scroll: gpui::ScrollHandle,
     /// The reader's typed jump to a heading, for the file it shows (two files can claim one id):
@@ -59,11 +61,13 @@ pub struct State {
     pub(crate) asked: kit::markdown::PaneJump<crate::library::model::Reading>,
     /// The reader's find in the entry it shows, in Read (`kit::find`).
     pub(crate) find: kit::FindHandle,
-    /// The focus of the row that holds the keyboard (`keys`' active row).
-    pub(super) row_focus: Option<FocusHandle>,
-    /// The entry list's row count and the open entry's row, as the list drew them.
+    /// The entry list's keys as it last drew (`list::entry_keys`): a list key heard on the page
+    /// area goes to them (`list_key`).
+    pub(super) entry_keys: Option<kit::Keys<SplatRoot>>,
+    /// The list query the keys were last drawn for: a new one starts with no active row.
+    pub(super) entry_query: Option<crate::library::ListQuery>,
+    /// The entry list's row count, as the list drew it.
     pub(crate) list_rows: usize,
-    pub(super) list_selected: Option<usize>,
     /// A folder field's suggestions (`forms::folder_combo`): the field whose menu is open, and
     /// the folders read when it opened, kept while it stays open, for one root and kind.
     pub(super) folders: Option<(&'static str, std::path::PathBuf, String, Arc<Vec<String>>)>,
@@ -253,7 +257,7 @@ pub(crate) fn page_keys(
             list_key(root, "end", window, cx);
         }))
         .on_action(cx.listener(|root, _: &RowOpen, window, cx| {
-            list::open_row(root, window, cx);
+            list_key(root, "enter", window, cx);
         }))
         .on_action(cx.listener(dismiss))
 }
@@ -265,19 +269,21 @@ fn list_key(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    if list_keys(root, window, cx) {
+    if list_keys(root, window, cx)
+        && let Some(keys) = root.pages.library.entry_keys.clone()
+    {
         let keystroke = gpui::Keystroke::parse(key).expect("a key name");
-        list::key(root, &keystroke, false, window, cx);
+        if !keys.page_key(root, &keystroke, window, cx) {
+            cx.propagate();
+        }
     }
 }
 
-/// Whether Up and Down move in the entry list now: the page or a list row holds the keyboard
-/// and nothing modal is open. Else the key goes on to the control that holds it.
+/// Whether a list key heard on the page goes to the entry list now: the page area holds the
+/// keyboard (the list itself takes its keys first, `kit::Keys`) and nothing modal is open. Else
+/// the key goes on to the control that holds it.
 fn list_keys(root: &SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> bool {
-    let library = &root.pages.library;
-    let held = |focus: Option<&FocusHandle>| focus.is_some_and(|f| f.is_focused(window));
-    let ours =
-        window.focused(cx).is_none() || held(Some(&root.focus)) || held(library.row_focus.as_ref());
+    let ours = window.focused(cx).is_none() || root.focus.is_focused(window);
     if ours && !root.modal_open(cx) {
         true
     } else {
@@ -368,7 +374,7 @@ fn body(
     // The reader's room: what the columns before it leave.
     let reader_width = rest - if list.list_hidden { 0.0 } else { list_width } - f32::from(theme::L);
     let reader = reader::pane(root, index, reader_width, window, cx);
-    let sections = (!compact).then(|| list::sections_column(root, &list, cx));
+    let sections = (!compact).then(|| list::sections_column(root, &list, window, cx));
     let entries =
         (!list.list_hidden).then(|| list::entries_column(root, &list, index, compact, window, cx));
     let reader = div()

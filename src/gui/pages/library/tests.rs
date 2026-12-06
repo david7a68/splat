@@ -1118,10 +1118,39 @@ fn library_keys() {
         Some(third.clone()),
         "a reload is no visit"
     );
-    // Down in the search field goes on into the list; End and Home reach its ends.
+    // Down in the search field moves the list's active row and Enter opens it; the field keeps
+    // the keyboard (`kit::Keys`). In the list, End and Home reach its ends.
     shell.click("id:library-search");
     shell.type_text("a");
+    // The first Down starts at the open entry's row; the second goes on to the next.
+    let start = shell.read(|root| {
+        (0..root.pages.library.list_rows).find(|&row| {
+            root.app
+                .library
+                .entry_row(row, None)
+                .is_some_and(|e| e.selected)
+        })
+    });
+    let next = start.map_or(1, |row| row + 1);
     shell.press("down");
+    shell.press("down");
+    shell.press("enter");
+    assert_eq!(
+        open(&mut shell),
+        Some(name(&mut shell, next)),
+        "Down twice in the field and Enter open the row after the open entry's"
+    );
+    shell.type_text("s");
+    assert_eq!(
+        shell.read(|root| root.app.library.search_text().to_owned()),
+        "as",
+        "the field kept the keyboard"
+    );
+    shell.press("backspace");
+    let at = shell
+        .read(|root| root.app.library.selected())
+        .expect("an open entry");
+    shell.click(&format!("id:library-row-{at}"));
     shell.press("end");
     shell.press("enter");
     let rows = shell.read(|root| root.pages.library.list_rows);
@@ -1135,6 +1164,31 @@ fn library_keys() {
         Some(name(&mut shell, 0)),
         "Home reaches the first row"
     );
+    // The row's commands (`list::entry_commands`): Ctrl+C copies the active entry's link in the
+    // form the Reader resolves, and its menu (Shift+F10) lists it with its key.
+    let link = shell.read(|root| {
+        let library = &root.app.library;
+        let id = library
+            .list_rows()
+            .and_then(|rows| rows.id(0))
+            .expect("the first row");
+        let (_, entry) = library.listed_note(&id).expect("its note");
+        let index = super::link_index(root).expect("the link index");
+        index.link_to(
+            index
+                .position(entry.expect("an entry"))
+                .expect("the entry in the index"),
+        )
+    });
+    shell.press("ctrl-c");
+    let clipboard = shell.update(|_, _, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(clipboard, Some(link), "Ctrl+C copied the row's link");
+    shell.press("shift-f10");
+    assert!(
+        shell.bounds("Copy link").is_some(),
+        "the row's menu lists its commands"
+    );
+    shell.press("escape");
     // Escape in the field clears its words first.
     shell.click("id:library-search");
     shell.press("escape");
@@ -1204,7 +1258,13 @@ fn library_keys() {
     let kept = top(&mut shell);
     assert_ne!(kept, place, "the wheel moved the list");
     shell.update(|root, _, cx| {
-        let row = root.pages.library.list_selected.expect("the open row") - 1;
+        let open = (0..root.pages.library.list_rows).find(|&row| {
+            root.app
+                .library
+                .entry_row(row, None)
+                .is_some_and(|e| e.selected)
+        });
+        let row = open.expect("the open row") - 1;
         let row = root
             .app
             .library

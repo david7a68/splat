@@ -216,7 +216,13 @@ pub(crate) fn sections(page: Page) -> Vec<Section> {
     // menu), only while the list or its search has the keyboard.
     if matches!(
         page,
-        Page::Encounters | Page::Timeline | Page::World | Page::Party
+        Page::Encounters
+            | Page::Sessions
+            | Page::Timeline
+            | Page::World
+            | Page::Party
+            | Page::Library
+            | Page::Campaign
     ) {
         all.push(Section::in_mode(
             "In a list",

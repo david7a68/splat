@@ -253,7 +253,7 @@ pub struct Library {
     search: String,
     /// The list's matches (the index's answer), with what they were found for; `Found::of`
     /// says whether they are of the index the notes have now.
-    matches: Option<(ListQuery, index::Found)>,
+    matches: Option<(ListQuery, std::sync::Arc<index::Found>)>,
     /// Chosen creature facts. They apply in Creatures and to search results.
     filter: Filter,
     /// The list's place in the window as last drawn (`kit::ListPlaces::place`), for the trail's
@@ -4764,7 +4764,7 @@ mod tests {
                     words: "bronze".into(),
                     filter: Filter::default(),
                 },
-                found,
+                std::sync::Arc::new(found),
             ));
             library.peek = None;
             if dirty {
