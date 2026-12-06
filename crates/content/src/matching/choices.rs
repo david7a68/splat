@@ -149,18 +149,6 @@ impl<K: Clone + Eq + Hash> ChoiceList<K> {
         list
     }
 
-    /// Whether the list holds exactly `rows`, in their order.
-    pub fn holds(&self, rows: &[(K, String, Option<String>)]) -> bool {
-        self.entries.len() == rows.len()
-            && self
-                .entries
-                .iter()
-                .zip(rows)
-                .all(|(entry, (key, words, file))| {
-                    entry.key == *key && entry.words == *words && entry.file == *file
-                })
-    }
-
     pub fn len(&self) -> usize {
         self.entries.len()
     }

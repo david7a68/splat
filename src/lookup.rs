@@ -3524,9 +3524,9 @@ pub struct WorldLists {
 }
 
 impl WorldLists {
-    /// The lists of `index`, made from `before` (the last load's): a list whose rows are the
-    /// same is shared, one whose keys are the same sets only its changed rows
-    /// (`ChoiceList::follow`), and only a list whose notes came, went or moved is made anew.
+    /// The lists of `index`, made from `before` (the last load's): a list whose keys are the
+    /// same sets only its changed rows (`ChoiceList::follow`), and only a list whose notes came,
+    /// went or moved is made anew.
     fn follow(before: Option<&Self>, index: &ContentIndex) -> Self {
         let row = |at: usize| {
             let entry = &index.items[at].entry;
@@ -3556,7 +3556,6 @@ impl WorldLists {
             )
         });
         let kept = |before: Option<&Arc<ChoiceList<Uuid>>>, rows: Vec<_>| match before {
-            Some(before) if before.holds(&rows) => Arc::clone(before),
             Some(before) => Arc::new(ChoiceList::follow(before, rows)),
             None => Arc::new(ChoiceList::new(rows)),
         };
@@ -5469,7 +5468,7 @@ mod tests {
     }
 
     /// World's picker lists are made with the index, from the last load's: a body edit indexes
-    /// no name of them and shares them whole, and a rename sets only its rows and is found by its
+    /// no name of them, and a rename sets only its rows and is found by its
     /// new name, at two sizes.
     #[test]
     fn world_picker_lists_follow_the_last_load() {

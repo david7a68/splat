@@ -1418,14 +1418,10 @@ pub(super) fn picker(
         reader.picker_focused();
         kit::picker::open(picker_id.clone(), window, cx);
     } else if key != "part_of" && !kit::menu::is_open(&picker_id, cx) {
-        // Its search closed with no choice (Escape, a press outside): so does the picker. Its
-        // trigger goes with it, so a close by a key gives the keyboard to the row's Change,
-        // which opened it; a press outside leaves the keyboard where the press put it.
+        // Its search closed with no choice (Escape, a press outside): so does the picker, and
+        // its trigger with it. The keyboard goes back where the picker was opened from: the
+        // row's Change (or Choose), which keeps its own focus place (`change_focus`).
         reader.escape();
-        if window.last_input_was_keyboard() {
-            let change = change_focus(change_id(host, key, in_form), window, cx);
-            window.focus(&change, cx);
-        }
         window.refresh();
         return div().into_any_element();
     }
