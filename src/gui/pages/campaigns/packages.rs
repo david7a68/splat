@@ -717,9 +717,44 @@ fn lists(
 ) -> AnyElement {
     let c = colors();
     let campaign = active.id;
-    let rows = root.app.campaign_content.package_rows(&root.app.campaigns);
-    let mut left = div().flex().flex_col();
-    for row in rows {
+    let rows = std::rc::Rc::new(root.app.campaign_content.package_rows(&root.app.campaigns));
+    let needed = root.app.campaign_content.needed_count();
+    let needed_shown = root.app.campaign_content.needed_shown();
+    // The packages and `Needed by your entries` as one key list (`kit::Keys`): Up and Down
+    // move, Enter shows the row's pane, and a package's menu uses it or stops. A few packages
+    // (exempt from the scale rules): the index is built with the rows.
+    let index = std::rc::Rc::new(kit::RowIndex::new(
+        rows.iter()
+            .map(|row| Some(SharedString::from(row.id.to_string())))
+            .chain([Some(SharedString::from(NEEDED_ROW))]),
+    ));
+    let open = if needed_shown {
+        Some(NEEDED_ROW.to_owned())
+    } else {
+        rows.iter()
+            .find(|row| row.selected)
+            .map(|row| row.id.to_string())
+    };
+    let acted = std::rc::Rc::clone(&rows);
+    let keys = kit::Keys::new(
+        rows.len() + 1,
+        rows.len() + 1,
+        |root: &mut SplatRoot| &mut root.pages.campaigns.packages,
+        move |root: &mut SplatRoot, row, _, cx| {
+            match acted.get(row) {
+                Some(package) => root.app.campaign_content.select_package(package.id),
+                None => root.app.campaign_content.select_needed(),
+            }
+            cx.notify();
+        },
+    )
+    .start_at(open)
+    .rows(
+        move |_| std::rc::Rc::clone(&index),
+        move |root, id| package_commands(root, campaign, id),
+    );
+    let mut items = Vec::new();
+    for (at, row) in rows.iter().enumerate() {
         let module = row.id;
         let checked = row.checked;
         let detail = match row.mark {
@@ -740,77 +775,91 @@ fn lists(
             None => format!("{} · {}", row.name, row.detail),
         };
         let mixed = row.indeterminate;
-        left = left.child(
+        let press = keys.clone();
+        items.push(
             div()
                 .flex()
-                .flex_row()
-                .items_center()
-                .gap(XS)
+                .flex_col()
                 .child(
-                    Checkbox::new(id("content-use", module), "", checked)
-                        .name(format!("Use {}", row.name))
-                        .mixed(mixed)
-                        .on_click(cx.listener(move |root, _, _, cx| {
-                            root.app
-                                .campaign_content
-                                .toggle_package(campaign, module, !checked);
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    div().flex_1().min_w_0().child(
-                        Row::new(id("content-package", module), spoken)
-                            .height(Density::Glance.row() + XS)
-                            .selected(row.selected)
-                            .on_click(cx.listener(move |root, _, _, cx| {
-                                root.app.campaign_content.select_package(module);
-                                cx.notify();
-                            }))
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .min_w_0()
-                                    .child(kit::text::one_line(
-                                        if row.selected {
-                                            Type::Strong
-                                        } else {
-                                            Type::Body
-                                        },
-                                        c.text,
-                                        row.name.clone(),
-                                    ))
-                                    .child(detail),
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(XS)
+                        .child(
+                            Checkbox::new(id("content-use", module), "", checked)
+                                .name(format!("Use {}", row.name))
+                                .mixed(mixed)
+                                .on_click(cx.listener(move |root, _, _, cx| {
+                                    root.app
+                                        .campaign_content
+                                        .toggle_package(campaign, module, !checked);
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            div().flex_1().min_w_0().child(
+                                Row::new(id("content-package", module), spoken)
+                                    .listed(press.listed())
+                                    .height(Density::Glance.row() + XS)
+                                    .selected(row.selected)
+                                    .on_click(cx.listener(move |root, _, window, cx| {
+                                        press.act(root, at, window, cx);
+                                    }))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .min_w_0()
+                                            .child(kit::text::one_line(
+                                                if row.selected {
+                                                    Type::Strong
+                                                } else {
+                                                    Type::Body
+                                                },
+                                                c.text,
+                                                row.name.clone(),
+                                            ))
+                                            .child(detail),
+                                    ),
                             ),
-                    ),
-                ),
+                        ),
+                )
+                .children(row.note.clone().map(|note| {
+                    div()
+                        .pl(px(48.0))
+                        .child(kit::text(Type::Small, c.muted, note))
+                }))
+                .into_any_element(),
         );
-        if let Some(note) = row.note {
-            left = left.child(
-                div()
-                    .pl(px(48.0))
-                    .child(kit::text(Type::Small, c.muted, note)),
-            );
-        }
     }
-    let needed = root.app.campaign_content.needed_count();
-    left = left.child(kit::rule()).child(
-        kit::two_line_row(
-            "content-needed",
-            "Needed by your entries",
-            if needed == 0 {
-                String::new()
-            } else {
-                crate::design::count(needed, "entry", "entries")
-            },
-            root.app.campaign_content.needed_shown(),
-        )
-        .height(Density::Glance.row() + XS)
-        .on_click(cx.listener(|root, _, _, cx| {
-            root.app.campaign_content.select_needed();
-            cx.notify();
-        })),
+    let press = keys.clone();
+    let at = rows.len();
+    items.push(
+        div()
+            .flex()
+            .flex_col()
+            .child(kit::rule())
+            .child(
+                kit::two_line_row(
+                    "content-needed",
+                    "Needed by your entries",
+                    if needed == 0 {
+                        String::new()
+                    } else {
+                        crate::design::count(needed, "entry", "entries")
+                    },
+                    needed_shown,
+                )
+                .listed(press.listed())
+                .height(Density::Glance.row() + XS)
+                .on_click(cx.listener(move |root, _, window, cx| {
+                    press.act(root, at, window, cx);
+                })),
+            )
+            .into_any_element(),
     );
+    let left = keys.column("content-packages", "Packages", root, items, window, cx);
     // The list's room: the page, at most the list measure the column above keeps.
     let room = root.page_width(window, cx).min(LIST_MEASURE);
     let right = if root.app.campaign_content.needed_shown() {
@@ -825,14 +874,57 @@ fn lists(
         .gap(M)
         .pt(XS)
         // The rows end clear of the splitter, which stands half over the column's edge.
-        .child(modules_column().render(
-            room,
-            left.pr(crate::gui::theme::SPLITTER_WIDTH / 2.0),
-            window,
-            cx,
-        ))
+        .child(
+            modules_column().render(
+                room,
+                div()
+                    .pr(crate::gui::theme::SPLITTER_WIDTH / 2.0)
+                    .child(left),
+                window,
+                cx,
+            ),
+        )
         .child(div().flex_1().min_w_0().child(right))
         .into_any_element()
+}
+
+/// The id of `Needed by your entries` in the packages' key list.
+const NEEDED_ROW: &str = "needed";
+
+/// What a package's row does from its menu: use the package, or stop, as its box does. `Needed
+/// by your entries` has no command.
+fn package_commands(
+    root: &mut SplatRoot,
+    campaign: uuid::Uuid,
+    id: &str,
+) -> Vec<kit::RowCommand<SplatRoot>> {
+    let Ok(module) = id.parse::<uuid::Uuid>() else {
+        return Vec::new();
+    };
+    let Some(row) = root
+        .app
+        .campaign_content
+        .package_rows(&root.app.campaigns)
+        .into_iter()
+        .find(|row| row.id == module)
+    else {
+        return Vec::new();
+    };
+    let checked = row.checked;
+    let words = if checked {
+        format!("Stop using {}", row.name)
+    } else {
+        format!("Use {}", row.name)
+    };
+    vec![kit::RowCommand::menu(
+        words,
+        move |root: &mut SplatRoot, _, cx| {
+            root.app
+                .campaign_content
+                .toggle_package(campaign, module, !checked);
+            cx.notify();
+        },
+    )]
 }
 
 fn search(
@@ -909,7 +1001,7 @@ fn needed_column(
                         id("content-needed-row", row.id),
                         format!("{} · {}", row.name, row.detail),
                     )
-                    .listed()
+                    .listed(press.listed())
                     .height(row_height)
                     .selected(active == Some(at))
                     .on_click(cx.listener(move |root, _, window, cx| {
@@ -982,9 +1074,58 @@ fn package_column(
     );
     let ids = root.app.campaign_content.entry_ids();
     let count = ids.len();
-    let list = gpui::uniform_list(
-        ElementId::Name(SharedString::from(format!("package_entries-{module}"))),
+    // The entries as a key list (`kit::Keys`): Up and Down move, Enter or Space uses the entry
+    // or stops (its box), and Ctrl+click, a middle click or the row's menu opens it in Lookup.
+    // The index is made again only for a new list of entries (`entry_ids` keeps it).
+    let index = root.pages.campaigns.entries_index.of(&ids, |ids| {
+        ids.iter()
+            .map(|id| Some(SharedString::from(id.to_string())))
+            .collect()
+    });
+    let acted = std::sync::Arc::clone(&ids);
+    let keys = kit::Keys::new(
         count,
+        count.clamp(4, 14),
+        |root: &mut SplatRoot| &mut root.pages.campaigns.entries,
+        move |root: &mut SplatRoot, row, _, cx| {
+            let Some(entry) = acted
+                .get(row)
+                .and_then(|&id| root.app.campaign_content.entry_row(id))
+            else {
+                return;
+            };
+            if entry.locked.is_none() {
+                root.app
+                    .campaign_content
+                    .toggle_entry(module, entry.id, !entry.checked);
+                cx.notify();
+            }
+        },
+    )
+    .rows(
+        move |_| std::rc::Rc::clone(&index),
+        |root, id| {
+            let Ok(entry) = id.parse::<uuid::Uuid>() else {
+                return Vec::new();
+            };
+            if root.app.campaign_content.entry_row(entry).is_none() {
+                return Vec::new();
+            }
+            vec![kit::RowCommand::keyed(
+                kit::RowAction::Beside,
+                "Open in Lookup",
+                move |root: &mut SplatRoot, _, cx| {
+                    root.app.campaign_content.open_in_lookup(entry);
+                    cx.notify();
+                },
+            )]
+        },
+    );
+    let list = keys.list(
+        ElementId::Name(SharedString::from(format!("package_entries-{module}"))),
+        "Entries in this package",
+        root,
+        px(30.0),
         cx.processor(move |root, range: std::ops::Range<usize>, _, cx| {
             let c = colors();
             range
@@ -1034,10 +1175,10 @@ fn package_column(
                         }))
                         .into_any_element()
                 })
-                .collect()
+                .collect::<Vec<_>>()
         }),
-    )
-    .h(px(30.0) * count.clamp(4, 14) as f32);
+        cx,
+    );
     div()
         .flex()
         .flex_col()

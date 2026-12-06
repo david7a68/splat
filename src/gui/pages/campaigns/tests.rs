@@ -368,6 +368,58 @@ fn packages_choose_and_discard() {
     assert!(!shell.read(|root| root.app.campaign_content.selections_changed()));
     let saved = shell.read(|root| root.app.campaign_content.package_rows(&root.app.campaigns));
     assert_eq!(saved[0].checked, !checked, "Ctrl+S saved the choice");
+    // The packages column is a key list (`kit::Keys`): End goes to `Needed by your entries` and
+    // Enter shows it; a package's menu (Shift+F10) uses it or stops, as its box does.
+    shell.click(&row("Ashen Marches · "));
+    shell.press("end");
+    shell.press("enter");
+    assert!(
+        shell.read(|root| root.app.campaign_content.needed_shown()),
+        "End and Enter show Needed by your entries"
+    );
+    shell.click(&row("Ashen Marches · "));
+    let used = |shell: &mut Shell| {
+        shell.read(|root| {
+            root.app.campaign_content.package_rows(&root.app.campaigns)[marches].checked
+        })
+    };
+    let before = used(&mut shell);
+    shell.press("shift-f10");
+    shell.click(if before {
+        "Stop using Ashen Marches"
+    } else {
+        "Use Ashen Marches"
+    });
+    assert_eq!(
+        used(&mut shell),
+        !before,
+        "the row's menu uses the package or stops"
+    );
+    // The package's entries are a key list too: a right-click opens the row's menu, which opens
+    // the entry in Lookup.
+    let wraith = shell.update(|root, _, _| {
+        let content = &mut root.app.campaign_content;
+        content
+            .entry_ids()
+            .iter()
+            .copied()
+            .find(|&id| {
+                content
+                    .entry_row(id)
+                    .is_some_and(|row| row.name == "Ash Wraith")
+            })
+            .expect("Ash Wraith in the list")
+    });
+    shell.right_click("Use Ash Wraith");
+    shell.click("Open in Lookup");
+    shell.wait_for_index();
+    assert_eq!(
+        shell.read(|root| root.app.lookup.current_id()),
+        Some(wraith),
+        "the entry's menu opens it in Lookup"
+    );
+    shell.press("escape");
+    shell.click("id:content-discard");
     // A Campaign.md flag (a rule choice that is not a rule) opens the issue list as it comes,
     // with its way to fix it.
     let manifest = shell.read(|root| {

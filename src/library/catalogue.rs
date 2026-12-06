@@ -1257,6 +1257,13 @@ pub struct NoteAt {
     layout: Layout,
 }
 
+impl NoteAt {
+    /// The layout this number is of.
+    pub fn layout(self) -> Layout {
+        self.layout
+    }
+}
+
 /// What [`Loaded::apply`] did: the changed note's number (None for a removed note), and the
 /// numbers it moved.
 pub struct Applied {

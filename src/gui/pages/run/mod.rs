@@ -98,6 +98,10 @@ pub struct State {
     conditions_focus: Option<gpui::FocusHandle>,
     /// Arrivals' list, with the offer's `serial` it was laid out for.
     arrivals: std::cell::RefCell<Option<(u64, gpui::ListState)>>,
+    /// The Groups panel's creature matches, a key list (`panel::creature_list`), and their
+    /// index by the search they were found for.
+    creature_keys: kit::KeyList,
+    creature_index: kit::KeptIndex,
 }
 
 /// Once, when the root is built.

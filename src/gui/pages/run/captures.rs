@@ -734,6 +734,112 @@ fn run_add_creature() {
     }
     shell.capture("run-add-creature__07-arrivals-found__1200x800");
 
+    // The matches are a key list: Down in the search goes to the second match (the first is the
+    // start), and Enter picks it, as a press does.
+    shell.press("down");
+    shell.press("down");
+    shell.press("enter");
+    let second = matches[1].entry.name.clone();
+    assert_eq!(
+        with_run(&mut shell, |run| run
+            .ad_hoc
+            .picked
+            .as_ref()
+            .map(|picked| picked.entry.name.clone())),
+        Some(second),
+        "Down, Down and Enter pick the second match"
+    );
+    on_run(&mut shell, |run| run.ad_hoc.picked = None);
+
+    // A row is known by its creature's entry: two creatures that read the same (name, CR, HP,
+    // AC and source) but are two entries are two rows, and the keys reach each one.
+    let hounds = [
+        splat::character::stable_id("visual:note:twin-hound-1"),
+        splat::character::stable_id("visual:note:twin-hound-2"),
+    ];
+    shell.update(move |root, _, _| {
+        let campaign = root.app.campaigns.active_campaign().unwrap();
+        for (at, id) in hounds.iter().enumerate() {
+            let relative = format!("Notes/Twin Hound {at}.md");
+            let fields = format!(
+                "splat_id: {id}\nsplat_kind: creature\nsplat_name: Twin Hound\nsplat_creature: {{size: medium, type: beast}}\nsplat_stats:\n  max_hp: {{value: 9}}\n  armor_class: {{value: 12}}\n"
+            );
+            let text = splat::content::formats::fixture(&relative, &fields, "").unwrap();
+            crate::test_support::write_note_fixture(&campaign.path, &relative, None, &text)
+                .unwrap();
+        }
+        let modules = root.app.campaigns.modules().to_vec();
+        root.app.encounters.refresh_now(&campaign, &modules);
+    });
+    on_run(&mut shell, |run| run.ad_hoc.query = "twin hound".to_owned());
+    shell.click(FIELD);
+    let (twins, _) = with_run(&mut shell, |run| run.creature_matches());
+    assert_eq!(twins.len(), 2, "both hounds match");
+    assert_eq!(
+        (twins[0].entry.name.as_str(), &twins[0].detail),
+        (twins[1].entry.name.as_str(), &twins[1].detail),
+        "the two rows read the same"
+    );
+    // The matches are kept by the search words and the catalogue: frames with neither changed
+    // search no creature again.
+    let made = || crate::encounter_run::ad_hoc::MATCHES_MADE.with(std::cell::Cell::get);
+    let before = made();
+    shell.frame_cost(3);
+    assert_eq!(
+        made(),
+        before,
+        "frames with the same words and catalogue keep the matches"
+    );
+    shell.press("down");
+    shell.press("down");
+    shell.press("enter");
+    assert_eq!(
+        with_run(&mut shell, |run| run
+            .ad_hoc
+            .picked
+            .as_ref()
+            .map(|picked| picked.entry.id)),
+        Some(twins[1].entry.id),
+        "Down, Down and Enter pick the second of two rows that read the same"
+    );
+    on_run(&mut shell, |run| run.ad_hoc.picked = None);
+
+    // A long search builds only the rows in view, and a move brings the active row into view.
+    let (matches, found) = on_run(&mut shell, |run| {
+        run.ad_hoc.query = "e".to_owned();
+        run.ad_hoc.show_all = Some("e".to_owned());
+        run.creature_matches()
+    });
+    assert!(found > 30, "e finds many creatures: {found}");
+    let ids: std::collections::HashSet<String> = matches
+        .iter()
+        .map(|creature| format!("id:run-creature-{}", creature.entry.name))
+        .collect();
+    shell.click(FIELD);
+    let drawn = kit::probe::names()
+        .into_iter()
+        .filter(|name| ids.contains(name))
+        .count();
+    assert!(
+        drawn <= 12,
+        "only the rows in view are built: {drawn} of {found}"
+    );
+    for _ in 0..4 {
+        shell.press("pagedown");
+    }
+    let active = shell
+        .update(move |root, _, _| root.pages.run.creature_keys.active(found))
+        .expect("an active row");
+    assert!(active >= 20, "Page Down moved far: row {active}");
+    let name = matches[active].entry.name.clone();
+    assert!(
+        shell.bounds(&format!("id:run-creature-{name}")).is_some(),
+        "the active row {name} is in view"
+    );
+    on_run(&mut shell, |run| {
+        run.ad_hoc.query = "wolf".to_owned();
+        run.ad_hoc.show_all = None;
+    });
     shell.click("id:run-creature-Wolf");
     assert!(with_run(&mut shell, |run| run.ad_hoc.picked.is_some()));
     // The chosen Wolf's HP shows in the field (a field keeps its first placeholder, so the

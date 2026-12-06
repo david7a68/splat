@@ -4048,6 +4048,45 @@ impl Sessions {
         }
     }
 
+    /// The word of the delete that template `name` offers (`Delete`, or `Go back to built-in`
+    /// for a customized built-in), or None: a built-in template has no file to delete.
+    pub fn gv_template_delete_word(&self, name: &str) -> Option<&'static str> {
+        let template = self.templates.iter().find(|t| t.name == name)?;
+        template.path.as_ref()?;
+        let built_in = crate::sessions::BUILT_IN_TEMPLATES
+            .iter()
+            .any(|(other, _)| *other == name);
+        Some(if built_in {
+            "Go back to built-in"
+        } else {
+            "Delete"
+        })
+    }
+
+    /// The words a template's row read (`Template::body`), for its row command to delete by
+    /// (`gv_delete_template_row`). None for a built-in template.
+    pub fn gv_template_read(&self, name: &str) -> Option<String> {
+        let template = self.templates.iter().find(|t| t.name == name)?;
+        template.path.as_ref()?;
+        Some(template.body.as_str().to_owned())
+    }
+
+    /// A template row's Delete: the file goes only while it holds `read`, the bytes the row
+    /// read when the DM acted (`gv_template_read`), so a sync edit since keeps its words and
+    /// the refusal says why. The editor's draft is used only when the editor shows this
+    /// template; another template is not chosen to borrow its baseline.
+    pub fn gv_delete_template_row(&mut self, name: &str, read: String) {
+        if self.gv_template_delete_word(name).is_none() {
+            return;
+        }
+        let shown = self.new_template.is_none() && self.template.as_deref() == Some(name);
+        if shown {
+            self.gv_delete_template();
+        } else if let Some(index) = self.templates.iter().position(|t| t.name == name) {
+            self.delete_template_read(index, Some(read));
+        }
+    }
+
     pub fn gv_delete_template(&mut self) {
         if let Some(index) = self
             .template

@@ -2,10 +2,10 @@
 //! note, its title over its date and recording state, `Playing` on the current session's row.
 //! It waits while the open note's unsaved words need a choice.
 //!
-//! The list is a key list (`kit::KeyList`): a frame makes only the rows in view, from the list's
+//! The list is a key list (`kit::Keys`): a frame makes only the rows in view, from the list's
 //! model (`Sessions::gv_list`, made once per change). Down, Up, Page Down and Page Up in the
-//! search move the keyboard into the list; Enter or Space opens the active row's session.
-//! Escape in the search clears its words.
+//! search move the list's active row, starting at the open session's; Enter opens it, and in the
+//! list Space does too. Escape in the search clears its words.
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
@@ -19,62 +19,53 @@ fn row_height() -> Pixels {
     Density::Glance.control() + S
 }
 
-/// What the list's keys do. Whether the list took the key.
-fn key(
+/// The list's keys (`kit::Keys`): a row opens its session as a press does, except while the
+/// open note's unsaved words wait for a choice. A session has no row command (its delete is in
+/// Session details), so a row opens no menu.
+fn keys(
     root: &mut SplatRoot,
-    keystroke: &gpui::Keystroke,
-    from_field: bool,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> bool {
-    if root.app.sessions.gv_locked() {
-        return false;
-    }
-    let model = root.app.sessions.gv_list();
-    let count = model.len();
-    let state = &mut root.pages.sessions;
-    // A move from the search (Down, Up, Page Down, Page Up) starts at the open session's row
-    // when no row has the keyboard.
-    if from_field
-        && state.list_keys.active(count).is_none()
-        && matches!(
-            keystroke.key.as_str(),
-            "down" | "up" | "pagedown" | "pageup"
-        )
-        && !keystroke.modifiers.modified()
-        && let Some(open) = root.app.sessions.gv_list_selected(&model)
-    {
-        let state = &mut root.pages.sessions;
-        state.list_keys.select(open);
-        let focus = state.list_keys.focus_handle(cx);
-        window.focus(&focus, cx);
-        cx.notify();
-        return true;
-    }
-    let state = &mut root.pages.sessions;
-    let page = state.list_keys.page(row_height(), 10);
-    match state.list_keys.key(keystroke, count, page, from_field) {
-        None => false,
-        Some(kit::ListKey::Moved) => {
-            if from_field {
-                let focus = state.list_keys.focus_handle(cx);
-                window.focus(&focus, cx);
+    model: &std::rc::Rc<crate::sessions::page::gpui_facade::ListModel>,
+) -> kit::Keys<SplatRoot> {
+    let sessions = &mut root.app.sessions;
+    let open = sessions
+        .gv_list_selected(model)
+        .and_then(|row| sessions.gv_list_id(model, row))
+        .map(|id| id.to_string());
+    let sessions = &root.app.sessions;
+    let (index, _) = root.pages.sessions.list_index.made(model.made, || {
+        (0..model.len())
+            .map(|row| {
+                sessions
+                    .gv_list_id(model, row)
+                    .map(|id| id.to_string().into())
+            })
+            .collect()
+    });
+    let acted = std::rc::Rc::clone(model);
+    kit::Keys::new(
+        model.len(),
+        10,
+        |root: &mut SplatRoot| &mut root.pages.sessions.list_keys,
+        move |root: &mut SplatRoot, row, _, cx| {
+            if root.app.sessions.gv_locked() {
+                return;
             }
-            cx.notify();
-            true
-        }
-        Some(kit::ListKey::Act(row)) => {
-            if let Some(id) = root.app.sessions.gv_list_id(&model, row) {
+            if let Some(id) = root.app.sessions.gv_list_id(&acted, row) {
                 root.app.sessions.gv_choose(id);
             }
             cx.notify();
-            true
-        }
-    }
+        },
+    )
+    .start_at(open)
+    .rows(move |_| std::rc::Rc::clone(&index), |_, _| Vec::new())
 }
 
 /// The search over the list, with `Clear` beside it while it holds words.
-fn search(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
+fn search(
+    root: &mut SplatRoot,
+    keys: &kit::Keys<SplatRoot>,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let words = root.app.sessions.gv_list_search().to_owned();
     div()
         .flex()
@@ -87,7 +78,7 @@ fn search(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
                 .flex_1()
                 .min_w_0()
                 // Escape clears the words first; with none, it goes on to the page.
-                .capture_key_down(cx.listener(|root, event: &gpui::KeyDownEvent, window, cx| {
+                .capture_key_down(cx.listener(|root, event: &gpui::KeyDownEvent, _, cx| {
                     let escape = event.keystroke.key == "escape"
                         && !event.keystroke.modifiers.modified()
                         && !root.app.sessions.gv_list_search().is_empty();
@@ -96,24 +87,21 @@ fn search(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
                         root.pages.sessions.list_keys.reset();
                         cx.stop_propagation();
                         cx.notify();
-                    } else if matches!(
-                        event.keystroke.key.as_str(),
-                        "down" | "up" | "pagedown" | "pageup" | "enter"
-                    ) && key(root, &event.keystroke, true, window, cx)
-                    {
-                        cx.stop_propagation();
                     }
                 }))
                 .child(
-                    kit::TextField::new("session-search", words.clone())
-                        .search()
-                        .placeholder("Find a session")
-                        .name("Search the sessions")
-                        .on_change(cx.listener(|root, words: &str, _, cx| {
-                            root.app.sessions.gv_set_list_search(words);
-                            root.pages.sessions.list_keys.reset();
-                            cx.notify();
-                        })),
+                    keys.field(
+                        kit::TextField::new("session-search", words.clone())
+                            .search()
+                            .placeholder("Find a session")
+                            .name("Search the sessions")
+                            .on_change(cx.listener(|root, words: &str, _, cx| {
+                                root.app.sessions.gv_set_list_search(words);
+                                root.pages.sessions.list_keys.reset();
+                                cx.notify();
+                            })),
+                        cx,
+                    ),
                 ),
         )
         .when(!words.is_empty(), |line| {
@@ -133,8 +121,7 @@ fn search(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
 /// One row of the list.
 fn row(
     row: crate::sessions::page::gpui_facade::ListRow,
-    active: bool,
-    keyboard: bool,
+    (keys, at): (&kit::Keys<SplatRoot>, usize),
     locked: bool,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -194,16 +181,15 @@ fn row(
         ElementId::Name(SharedString::from(format!("session-row-{id}"))),
         name.clone(),
     )
-    .listed()
+    .listed(keys.listed())
     .height(row_height())
     .selected(row.selected)
     .unsaved(row.unsaved)
     .child(content);
     if !locked {
-        item = item.on_click(cx.listener(move |root, _, _, cx| {
-            root.pages.sessions.list_keys.reset();
-            root.app.sessions.gv_choose(id);
-            cx.notify();
+        let press = keys.clone();
+        item = item.on_click(cx.listener(move |root, _, window, cx| {
+            press.act(root, at, window, cx);
         }));
     }
     div()
@@ -211,13 +197,6 @@ fn row(
             "session-cell-{id}"
         ))))
         .w_full()
-        .rounded(theme::RADIUS_CONTROL)
-        .border(theme::FOCUS_WIDTH)
-        .border_color(if active && keyboard {
-            c.focus
-        } else {
-            gpui::transparent_black()
-        })
         .with_tooltip(name)
         .child(item)
         .when(locked, |row| row.opacity(0.5))
@@ -233,14 +212,10 @@ pub(super) fn render(
     let locked = root.app.sessions.gv_locked();
     let model = root.app.sessions.gv_list();
     let count = model.len();
-    // The active row is a place in this list: a new list (a search, a note that came or went)
-    // starts with none, so the keyboard never lands on another session.
-    let state = &mut root.pages.sessions;
-    if state.list_seen != Some(model.made) {
-        state.list_keys.reset();
-        state.list_seen = Some(model.made);
-    }
-    let search = search(root, cx);
+    // The active row is its session's (`keys`, by the session's id): when the list is made
+    // again (a note came or went), it follows its session, or goes when the session went.
+    let keys = keys(root, &model);
+    let search = search(root, &keys, cx);
     let body = if model.nothing_found {
         kit::text(Type::Body, c.muted, "No session holds these words.")
             .py(XS)
@@ -258,31 +233,23 @@ pub(super) fn render(
                 .gv_list_id(&model, at)
                 .map(|id| kit::RowKey::of(&id))
         });
-        let keys = &mut root.pages.sessions.list_keys;
-        // The list's keyboard place is the kit's (`KeyList::fill`); made here once.
-        let _ = keys.focus_handle(cx);
-        let active = keys.active(count);
         let rows_model = std::rc::Rc::clone(&model);
+        let row_keys = keys.clone();
         let list = keys.fill(
             "session-list",
             "Sessions",
-            count,
+            root,
             cx.processor(
-                move |root: &mut SplatRoot, range: std::ops::Range<usize>, window, cx| {
-                    let keyboard = root.pages.sessions.list_keys.focused(window);
+                move |root: &mut SplatRoot, range: std::ops::Range<usize>, _, cx| {
                     range
                         .filter_map(|at| {
                             let shown = root.app.sessions.gv_list_row(&rows_model, at, playing)?;
-                            Some(row(shown, active == Some(at), keyboard, locked, cx))
+                            Some(row(shown, (&row_keys, at), locked, cx))
                         })
                         .collect::<Vec<_>>()
                 },
             ),
-            cx.listener(|root, event: &gpui::KeyDownEvent, window, cx| {
-                if key(root, &event.keystroke, false, window, cx) {
-                    cx.stop_propagation();
-                }
-            }),
+            cx,
         );
         kit::target(div().flex_1().min_h_0().child(list), "id:session-list-keys").into_any_element()
     };

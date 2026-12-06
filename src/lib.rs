@@ -1202,6 +1202,12 @@ impl Splat {
         self.lookup.open_id(id);
     }
 
+    /// Open `to` beside, in Lookup: its own file, where two files hold one id.
+    pub(crate) fn open_destination_in_lookup(&mut self, to: &crate::lookup::card::Destination) {
+        self.notes_give_way();
+        self.lookup.open_destination(to);
+    }
+
     fn notes_give_way(&mut self) {
         self.notes_gave_way |= self.sessions.notes_open;
         self.sessions.notes_open = false;

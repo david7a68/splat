@@ -6,6 +6,7 @@
 use super::changes;
 use super::common::{footer, on_page, reason, row_menu, small_icon, with_page};
 use super::loot::{self, LootOwner};
+use crate::gui::kit::RowIds as _;
 use crate::gui::theme::{
     Density, HAIRLINE_WIDTH, L, LIST_MEASURE, M, PANEL_MIN_WIDTH, S, Type, TypeExt, XS, colors,
 };

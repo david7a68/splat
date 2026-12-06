@@ -3,6 +3,7 @@
 //! than a short one. Each row has the spine and the kind's icon, the title (a day's in capitals),
 //! and its second line in `Small` with each status part in its own colour; an open fight's result
 //! is a link back to its run.
+use crate::gui::kit::RowIds as _;
 use crate::gui::theme::{HAIRLINE_WIDTH, S, Type, TypeExt, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::timeline::page::{RowTint, RowWords, long_rest_status, short_session};
@@ -359,7 +360,7 @@ fn row_element(
         ElementId::Name(format!("timeline-row-{id}").into()),
         words.name.clone(),
     )
-    .listed()
+    .listed(keys.listed())
     .height(ROW)
     .selected(selected)
     .unsaved(unsaved)

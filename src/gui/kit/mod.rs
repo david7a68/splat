@@ -71,10 +71,12 @@ pub use empty::empty_state;
 pub use field::{EditorHandle, TextEditor, TextField, field, help};
 pub use find::{FindBar, FindHandle};
 pub use fold::FoldHeading;
-pub use key_list::{KeptIndex, KeyList, Keys, ListKey, ROW_KEYS, RowAction, RowCommand, RowIndex};
+pub use key_list::{
+    KeptIndex, KeyList, Keys, ListKey, ROW_KEYS, RowAction, RowCommand, RowIds, RowIndex,
+};
 pub use key_table::{Chord, Held, KeyRow};
 pub use link::{Link, link};
-pub use list::{Row, selected_look, selected_mark, two_line_row, unsaved_mark};
+pub use list::{Listed, Row, selected_look, selected_mark, two_line_row, unsaved_mark};
 pub use list_place::{ListPlace, ListPlaces, PlaceKey, RowKey, kept_column};
 pub use markdown::{Markdown, markdown};
 pub use menu::{Dropdown, LayerMenu, MenuButton, MenuItem, Popover, StatusMenu, raised};
