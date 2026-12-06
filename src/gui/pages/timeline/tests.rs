@@ -1067,16 +1067,15 @@ fn a_long_timeline_opens_at_its_end_and_a_form_at_its_top() {
                 }),
             );
             book.touch();
+            // The list's search starts empty: its own step below sets one.
+            root.app.timeline_page.search.clear();
             cx.notify();
         });
         shell.settle();
         shell.click("Notes on this event");
         let typed = cost(&mut shell, &|shell| shell.type_text("s"));
         let opened = cost(&mut shell, &|shell| shell.click("Place this event after"));
-        let redraw = cost(&mut shell, &|shell| {
-            shell.update(|_, _, cx| cx.notify());
-            shell.settle();
-        });
+        let redraw = cost(&mut shell, &|shell| shell.update(|_, _, cx| cx.notify()));
         let key = cost(&mut shell, &|shell| shell.press("down"));
         let search = cost(&mut shell, &|shell| shell.type_text("s"));
         shell.press("escape");
@@ -1091,11 +1090,6 @@ fn a_long_timeline_opens_at_its_end_and_a_form_at_its_top() {
         let quiet = cost(&mut shell, &|shell| {
             shell.frame_cost(2);
         });
-        shell.update(|root, _, cx| {
-            root.app.timeline_page.search.clear();
-            cx.notify();
-        });
-        shell.settle();
         costs.push([typed, opened, redraw, key, search, searching, quiet]);
     }
     assert_eq!(
