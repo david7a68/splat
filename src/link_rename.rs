@@ -147,7 +147,7 @@ pub fn renamed_in(text: &str, path: &str, renames: Renames<'_>) -> Renamed {
     let properties_stay = in_properties > 0
         && matches!(
             Properties::read(Some(&properties.replace("\r\n", "\n"))),
-            Properties::Unread(_)
+            Properties::Unread { .. }
         );
     if properties_stay {
         properties = front.to_owned();

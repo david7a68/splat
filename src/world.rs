@@ -1860,8 +1860,7 @@ pub fn make_entry(
     texts.write(campaign, relative, None, |text| {
         if let Some((front, _)) = sessions::split_note(text) {
             // Splat writes nothing over properties it cannot read.
-            if let properties::Properties::Unread(words) = properties::Properties::read(Some(front))
-            {
+            if let Some(words) = properties::Properties::read(Some(front)).unread_words() {
                 return Err(words);
             }
             let changes = entry_fields(id, name, kind)
