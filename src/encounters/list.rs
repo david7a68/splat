@@ -215,8 +215,7 @@ pub(super) fn removal_blocked(
     ((by_id && (runs.unfinished_of(template.id).is_some() || runs.ended_of(template.id)))
         || (by_name
             && (runs.ended_unsourced(&template.name)
-                || runs.unsourced_unfinished(&template.name).is_some()))
-        || runs.unreadable_of(template.id, &template.name))
+                || runs.unsourced_unfinished(&template.name).is_some())))
     .then_some(KEPT_BY_RUNS)
 }
 
@@ -235,7 +234,7 @@ mod iter_2_c_tests {
     use std::path::PathBuf;
 
     /// T12.12: Remove is offered only for an encounter with no saved run: none unfinished,
-    /// none ended, and no unreadable run that names it.
+    /// none ended.
     #[test]
     fn remove_is_offered_only_for_an_encounter_with_no_saved_run() {
         use crate::encounter_run::Standing;
@@ -255,7 +254,7 @@ mod iter_2_c_tests {
             repeatable: true,
             seen: None,
         };
-        let templates = ["Fresh", "Paused", "Ended", "Unreadable"].map(template);
+        let templates = ["Fresh", "Paused", "Ended"].map(template);
         let run = |at: usize, standing| SavedRunInfo {
             path: PathBuf::from(format!("run-{at}.json")),
             id: Some(Uuid::new_v4()),
@@ -268,13 +267,7 @@ mod iter_2_c_tests {
             unsent: vec![],
             seen: None,
         };
-        let mut unreadable = run(3, Standing::Unreadable);
-        unreadable.source = None;
-        let runs = [
-            run(1, Standing::Unfinished),
-            run(2, Standing::Ended),
-            unreadable,
-        ];
+        let runs = [run(1, Standing::Unfinished), run(2, Standing::Ended)];
         let rows = super::super::runs::Rows::new(runs.to_vec());
         let now = super::super::runs::RunsNow::new(None, &rows);
         let templates = Templates::new(templates.into());
