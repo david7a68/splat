@@ -131,7 +131,7 @@ pub(super) fn render(
                         (&unused, &repairs),
                         choices.as_ref(),
                         (focus_search, !narrow),
-                        (&root.pages.encounters.results_scroll.clone(), columns),
+                        (root, columns),
                         cx,
                     )
                     .into_any_element()
@@ -806,6 +806,7 @@ fn roster_columns_key(rows: &[RosterRow]) -> u64 {
             .map(|(glyph, ..)| *glyph)
             .hash(&mut hash);
         row.changed.hash(&mut hash);
+        row.set_cr.is_some().hash(&mut hash);
         row.repair.as_ref().map(|(label, _)| *label).hash(&mut hash);
     }
     hash.finish()
@@ -836,7 +837,8 @@ fn measure_roster_columns(window: &Window, rows: &[RosterRow]) -> (Pixels, Pixel
 }
 
 /// A row's facts as drawn: its name line, or its second line (its parts with their dots, the
-/// fault's mark before its words, Bloodied's mark, the change's mark and words).
+/// fault's mark before its words, Bloodied's mark, `XP not known · Set CR` with its mark, the
+/// change's mark and words).
 pub(super) fn facts_width(window: &Window, row: &RosterRow) -> Pixels {
     // An icon glyph in the words (the side's mark) is drawn by the icon font: it is measured
     // in it, the words around it in the text font.
@@ -884,6 +886,9 @@ pub(super) fn facts_width(window: &Window, row: &RosterRow) -> Pixels {
     }
     if let Some((glyph, ..)) = &row.missing {
         line += icon(glyph);
+    }
+    if row.set_cr.is_some() {
+        line += small(" · ") + icon(icons::WARN) + small("XP not known · Set CR");
     }
     if let Some(word) = &row.changed {
         line += small(" · ") + icon(icons::CHANGED) + small(word);
@@ -941,6 +946,33 @@ fn roster_row(
             line = line.child(part.child(words.clone()));
         }
     }
+    if let Some(hint) = &row.set_cr {
+        // "XP not known" with the control that fixes it, in its place on the row: one part, so
+        // a wrap never parts the mark from its words.
+        let index = row.index;
+        line = line.child(div().child(" · ")).child(
+            div()
+                .flex()
+                .flex_row()
+                .items_baseline()
+                .whitespace_nowrap()
+                .child(small_icon(icons::WARN, c.result.warning).mr(XS))
+                .child(div().text_color(c.result.warning).child("XP not known"))
+                .child(div().child(" · "))
+                .child(
+                    kit::Link::new(
+                        ElementId::Name(format!("roster-set-cr:{key}").into()),
+                        "Set CR",
+                    )
+                    .small()
+                    .name(format!("Set the CR of {}", row.name))
+                    .hint(hint.clone())
+                    .on_click(on_page(cx, move |page, _, active, _| {
+                        page.set_cr(index, active)
+                    })),
+                ),
+        );
+    }
     if let Some(word) = &row.changed {
         let open = key.clone();
         line = line
@@ -991,8 +1023,8 @@ fn roster_row(
     ];
     if let Some(label) = row.make_yours {
         items.push(
-            kit::MenuItem::new(label).on_click(on_page(cx, move |page, _, active, campaigns| {
-                page.make_yours(index, active, campaigns.modules())
+            kit::MenuItem::new(label).on_click(on_page(cx, move |page, _, active, _| {
+                page.make_yours(index, active)
             })),
         );
     }
@@ -1277,6 +1309,20 @@ pub(super) fn add_head(
         "Find a creature or party member"
     };
     head = head.child(search(add, choices, focus, name, cx));
+    if !group {
+        // T8: a creature that is in no package, made up here without leaving the encounter.
+        head = head.child(
+            div().flex().child(
+                kit::Button::quiet("encounter-new-creature", "New creature")
+                    .line_start()
+                    .hint("Make up a creature for this campaign, then add it")
+                    .on_click(cx.listener(|root: &mut SplatRoot, _, _, cx| {
+                        root.app.encounters.new_creature();
+                        cx.notify();
+                    })),
+            ),
+        );
+    }
     if let Some(summary) = summary.filter(|summary| !summary.is_empty()) {
         head = head.child(kit::WithTooltip::with_tooltip(
             kit::text::one_line(Type::Small, c.muted, summary.to_owned())
@@ -1367,20 +1413,25 @@ pub(super) fn search(
 ) -> Div {
     let results = add.results.clone();
     let close_names = add.close_names;
+    let keys = result_keys(&add.results);
     let mut field = div().flex().flex_row().items_center().gap(S).child(
         div().flex_1().child(
-            kit::TextField::new("encounter-search", add.search.clone())
-                .search()
-                .name(name)
-                .placeholder("Find a creature by name or detail…")
-                .focus_selected(focus)
-                .on_change(cx.listener(|root: &mut SplatRoot, words: &str, _, cx| {
-                    root.app.encounters.set_search(words);
-                    cx.notify();
-                }))
-                .on_enter(on_key(cx, move |root: &mut SplatRoot| {
-                    root.app.encounters.add_best_match(&results, close_names);
-                })),
+            keys.field(
+                kit::TextField::new("encounter-search", add.search.clone())
+                    .search()
+                    .name(name)
+                    .placeholder("Find a creature by name or detail…")
+                    .focus_selected(focus)
+                    .on_change(cx.listener(|root: &mut SplatRoot, words: &str, _, cx| {
+                        root.app.encounters.set_search(words);
+                        root.pages.encounters.results.reset();
+                        cx.notify();
+                    }))
+                    .on_enter(on_key(cx, move |root: &mut SplatRoot| {
+                        root.app.encounters.add_best_match(&results, close_names);
+                    })),
+                cx,
+            ),
         ),
     );
     if !add.search.is_empty() {
@@ -1407,7 +1458,7 @@ pub(super) fn add_column(
     offers: Offers<'_>,
     choices: Option<&super::filter::Choices>,
     (focus, heading): (bool, bool),
-    (handle, columns): (&gpui::UniformListScrollHandle, ResultColumns),
+    (root, columns): (&mut SplatRoot, ResultColumns),
     cx: &mut Context<SplatRoot>,
 ) -> Div {
     add_column_with(
@@ -1415,7 +1466,7 @@ pub(super) fn add_column(
         offers,
         choices,
         (focus, heading, None),
-        (handle, columns),
+        (root, columns),
         cx,
     )
 }
@@ -1532,7 +1583,7 @@ pub(super) fn add_column_with(
     offers: Offers<'_>,
     choices: Option<&super::filter::Choices>,
     (focus, heading, summary): (bool, bool, Option<&str>),
-    (handle, columns): (&gpui::UniformListScrollHandle, ResultColumns),
+    (root, columns): (&mut SplatRoot, ResultColumns),
     cx: &mut Context<SplatRoot>,
 ) -> Div {
     div()
@@ -1547,7 +1598,7 @@ pub(super) fn add_column_with(
         .child(div().flex_1().min_h_0().pt(S).child(results(
             add,
             !offers.1.is_empty() || !offers.0.is_empty(),
-            (handle, columns),
+            (root, columns),
             cx,
         )))
 }
@@ -1558,7 +1609,7 @@ pub(super) fn add_column_with(
 pub(super) fn results(
     add: &AddView,
     offered: bool,
-    (handle, columns): (&gpui::UniformListScrollHandle, ResultColumns),
+    (root, columns): (&mut SplatRoot, ResultColumns),
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
@@ -1605,10 +1656,10 @@ pub(super) fn results(
     }
     let rows: Arc<Vec<ResultRow>> = add.results.clone();
     let status = rows.iter().any(|row| row.unavailable.is_some());
-    let list = kit::virtual_list::uniform_column(
+    let list = result_keys(&add.results).fill(
         "encounter-results",
-        handle,
-        rows.len(),
+        "Results",
+        root,
         cx.processor(
             move |_root: &mut SplatRoot, range: std::ops::Range<usize>, window, cx| {
                 range
@@ -1619,6 +1670,7 @@ pub(super) fn results(
                     .collect::<Vec<_>>()
             },
         ),
+        cx,
     );
     div()
         .flex()
@@ -1626,6 +1678,93 @@ pub(super) fn results(
         .size_full()
         .child(div().flex_1().min_h_0().child(list))
         .into_any_element()
+}
+
+/// How many results Page Up and Page Down move by.
+const RESULTS_PAGE: usize = 8;
+
+/// The results' keys (`kit::Keys`), the same for the search field and the list: Down from the
+/// field goes into the results, and Enter adds the active result (with none active, the
+/// field's Enter adds the best match). A result is known by its creature; its menu holds Add,
+/// Open in Lookup (Ctrl+click or a middle click on the row too) and Open in World.
+fn result_keys(results: &Arc<Vec<ResultRow>>) -> kit::Keys<SplatRoot> {
+    kit::Keys::new(
+        results.len(),
+        RESULTS_PAGE,
+        |root: &mut SplatRoot| &mut root.pages.encounters.results,
+        move |root: &mut SplatRoot, row, _, cx| {
+            let Some(results) = current_results(root) else {
+                return;
+            };
+            if let Some(result) = results.get(row)
+                && !result.in_roster
+                && result.unavailable.is_none()
+            {
+                root.app.encounters.add_result(result.id, result.party);
+                cx.notify();
+            }
+        },
+    )
+    .rows(results_index, |root: &mut SplatRoot, id| {
+        let Some(row) = results_index(root).row_of(id) else {
+            return Vec::new();
+        };
+        let Some(result) = current_results(root).and_then(|results| results.get(row).cloned())
+        else {
+            return Vec::new();
+        };
+        let (id, party) = (result.id, result.party);
+        let mut commands = Vec::new();
+        if !result.in_roster {
+            commands.push(
+                kit::RowCommand::menu("Add", move |root: &mut SplatRoot, _, cx| {
+                    root.app.encounters.add_result(id, party);
+                    cx.notify();
+                })
+                .blocked(result.unavailable.clone()),
+            );
+        }
+        commands.push(kit::RowCommand::keyed(
+            kit::RowAction::Beside,
+            "Open in Lookup",
+            move |root: &mut SplatRoot, _, cx| {
+                root.app.encounters.peek = Some(id);
+                cx.notify();
+            },
+        ));
+        if result.unavailable.is_some() {
+            commands.push(kit::RowCommand::menu(
+                "Open in World",
+                move |root: &mut SplatRoot, _, cx| {
+                    root.ctx.set(crate::requests::REVEAL_ENCOUNTER_NPC, id);
+                    cx.notify();
+                },
+            ));
+        }
+        commands
+    })
+}
+
+/// The search's results now (the page keeps them until the search or the roster changes).
+fn current_results(root: &mut SplatRoot) -> Option<Arc<Vec<ResultRow>>> {
+    let filter = filter(&root.ctx);
+    root.app.encounters.add_view(filter).map(|add| add.results)
+}
+
+/// The results by their creatures, built again only when the results are.
+fn results_index(root: &mut SplatRoot) -> std::rc::Rc<kit::RowIndex> {
+    let results = current_results(root).unwrap_or_default();
+    root.pages.encounters.results_index.of(&results, |results| {
+        results
+            .iter()
+            .map(|result| Some(result_id(result).into()))
+            .collect()
+    })
+}
+
+/// A result's id among the results: its creature, and whether it is the party's copy.
+fn result_id(result: &ResultRow) -> String {
+    format!("{}:{}", result.id, result.party)
 }
 
 /// One result: its name (it opens the entry in Lookup) and stats, or why it cannot be added,

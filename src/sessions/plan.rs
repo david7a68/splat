@@ -24,12 +24,7 @@ use crate::{
         removed_event_words,
     },
 };
-use std::{
-    collections::{BTreeMap, HashMap},
-    path::Path,
-    sync::Arc,
-    time::Instant,
-};
+use std::{collections::BTreeMap, path::Path, sync::Arc, time::Instant};
 use uuid::Uuid;
 
 /// The inputs of the plan's Add words besides its store: the book's revision (the event's rest
@@ -73,6 +68,8 @@ pub enum FooterAct {
     Rewards(RewardsAct),
     UndoPlanLine,
     File(timeline::page::FileAct),
+    /// `Undo move` of a moved row (`Sessions::undo_plan_move`).
+    UndoMove,
 }
 
 fn pressed(act: FooterAct) -> super::SessionAct {
@@ -325,25 +322,16 @@ fn names_file(target: &str, name: &str, path: &str) -> bool {
     target.eq_ignore_ascii_case(name) || bare(target).eq_ignore_ascii_case(&bare(path))
 }
 
-/// Whether a plan line is a fight line, by the line's own form, never by a link inside its
-/// words: a line with no box lists fights and groups; a task line is a fight line only when it
-/// starts with the link to a planned fight or a saved group (`- [ ] [[Bridge Ambush]] Bring
-/// silver.`). A scene whose words link a fight (`- [ ] Warn [[Hobb]] of the [[Bridge Ambush]]`)
-/// stays a scene, with its box. The plan's rows and Carry over both ask this.
+/// Whether a plan entry is a fight line, by the line's own form (`PlanForm::is_fight_line`, the
+/// one rule): the plan's rows and Carry over both ask this.
 pub(super) fn is_fight_line(
-    line: &PlanLine,
+    entry: &crate::sessions::PlanEntry,
     fights: &[PlanFight],
     groups: &[Arc<crate::encounter_run::RunGroup>],
 ) -> bool {
-    match line {
-        PlanLine::Links(names) => links_fight_or_group(names, fights, groups),
-        PlanLine::Task(task) => {
-            task.words.trim_start().starts_with("[[")
-                && each_linked_name(&task.words).first().is_some_and(|first| {
-                    links_fight_or_group(std::slice::from_ref(first), fights, groups)
-                })
-        }
-    }
+    entry
+        .form()
+        .is_fight_line(|name| links_fight_or_group(&[name.to_owned()], fights, groups))
 }
 
 /// The one entry that a scene's words link, when they link exactly one.
@@ -452,7 +440,7 @@ impl PlanModel {
         let lines = crate::sessions::plan_entries_in(body, headings)
             .into_iter()
             .map(|entry| {
-                let fight_line = is_fight_line(&entry.line, fights, groups);
+                let fight_line = is_fight_line(&entry, fights, groups);
                 let task = match entry.line {
                     PlanLine::Task(task) => Some(task),
                     PlanLine::Links(_) => None,
@@ -955,6 +943,8 @@ pub(super) struct PlanProjection {
     /// the one the rule of Continue fight lets go on (`timeline::can_continue`, which
     /// `encounter_run::continue_blocked` words: the fight played last).
     pub(super) continues: Option<usize>,
+    /// The line numbers of the plan items that can move (`plan_order::bounded_items`).
+    pub(super) movable: std::collections::HashSet<usize>,
 }
 
 /// A plan line's linked name, and what it names now: the plan's rows and the DM screen's
@@ -965,96 +955,37 @@ pub(super) struct Planned {
     /// A planned fight's link, where the note holds it (`PlanLink`): what `Remove from tonight`
     /// of this row removes. `None` for a group, which `unlink_group` removes by its name.
     pub(super) link: Option<crate::sessions::PlanLink>,
+    /// The number of its link's line in the note's words (`TaskLine::at`'s numbers), made with
+    /// the projection: where a move of the row finds its line (`plan_order`).
+    pub(super) at: Option<usize>,
     /// The day a planned fight is played on when its line came from a journey's check
     /// (`road_day`).
     pub(super) day: Option<String>,
 }
 
-/// What a plan line's link names: an encounter or a group, by its place in `Plan::fights` or
-/// `Plan::groups`. A line resolves over both kinds at once (`Lines::resolve`), so a name that
-/// an encounter and a group share is `Many`, never the first kind looked at.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Target {
-    Fight(usize),
-    Group(usize),
-}
+/// What a plan line's linked name names: a fight of `Plan::fights` or a group of
+/// `Plan::groups` (`PlanNames`, shared with the Encounters list).
+pub(super) use splat_session_records::encounters::PlanTarget as Target;
 
-/// The one way from a plan line's linked name to what it names (Obsidian links match in any
-/// case), over both kinds at once: every encounter and every group of that name, each with
-/// the items that share an id with it (a sync conflict's copy, which `Encounters::plan_fights`
-/// and `Encounters::plan_groups` list too). Indexed once per change, so a line costs its own
-/// matches.
-struct Lines {
-    fights: Named,
-    groups: Named,
-}
-
-/// One kind's items by lower-case name and by id (`Lines`): the one rule for what a name names,
-/// so no kind can name one copy of an id that two files claim.
-struct Named {
-    names: HashMap<String, Vec<usize>>,
-    ids: HashMap<Uuid, Vec<usize>>,
-}
-
-impl Named {
-    fn new<'a>(items: impl Iterator<Item = (&'a str, Uuid)>) -> Self {
-        let mut names: HashMap<String, Vec<usize>> = HashMap::new();
-        let mut ids: HashMap<Uuid, Vec<usize>> = HashMap::new();
-        for (at, (name, id)) in items.enumerate() {
-            names.entry(name.to_lowercase()).or_default().push(at);
-            ids.entry(id).or_default().push(at);
-        }
-        Self { names, ids }
-    }
-
-    /// Whether an item has this lower-case name.
-    fn has(&self, name: &str) -> bool {
-        self.names.contains_key(name)
-    }
-
-    /// Every item of this lower-case name, and each item that shares an id with one of them,
-    /// in their order. `id` is an item's id by its place.
-    fn named(&self, name: &str, id: impl Fn(usize) -> Uuid) -> Vec<usize> {
-        let mut found: Vec<usize> = self
-            .names
-            .get(name)
-            .into_iter()
-            .flatten()
-            .flat_map(|&at| self.ids[&id(at)].iter().copied())
-            .collect();
-        found.sort_unstable();
-        found.dedup();
-        found
-    }
-}
+/// The one way from a plan line's linked name to what it names (`PlanNames`): over both kinds
+/// at once, made once per change, so a line costs its own matches.
+struct Lines(splat_session_records::encounters::PlanNames);
 
 impl Lines {
     fn new(plan: &Plan<'_>) -> Self {
-        Self {
-            fights: Named::new(
-                plan.fights
-                    .iter()
-                    .map(|fight| (fight.name.as_str(), fight.id)),
-            ),
-            groups: Named::new(
-                plan.groups
-                    .iter()
-                    .map(|group| (group.name.as_str(), group.id)),
-            ),
-        }
+        Self(splat_session_records::encounters::PlanNames::new(
+            plan.fights
+                .iter()
+                .map(|fight| (fight.name.as_str(), fight.path.as_str(), fight.id)),
+            plan.groups
+                .iter()
+                .map(|group| (group.name.as_str(), group.path.as_str(), group.id)),
+        ))
     }
 
-    /// Everything a line's linked name names, of both kinds (`Named::named`).
-    fn resolve(&self, name: &str, plan: &Plan<'_>) -> Resolved<Target> {
-        let name = name.to_lowercase();
-        let fights = self.fights.named(&name, |at| plan.fights[at].id);
-        let groups = self.groups.named(&name, |at| plan.groups[at].id);
-        Resolved::from_matches(
-            fights
-                .into_iter()
-                .map(Target::Fight)
-                .chain(groups.into_iter().map(Target::Group)),
-        )
+    /// Everything a line's linked name names, of both kinds.
+    fn resolve(&self, name: &str, _plan: &Plan<'_>) -> Resolved<Target> {
+        self.0.resolve(name)
     }
 }
 
@@ -1088,6 +1019,9 @@ impl PlanProjection {
                                 name: link.name.clone(),
                                 found,
                                 day: road_day(link, book.events(), &starts, session),
+                                at: body
+                                    .get(..link.line.start)
+                                    .map(|before| before.matches('\n').count()),
                                 link: Some(link.clone()),
                             });
                             scenes.push(Vec::new());
@@ -1100,11 +1034,12 @@ impl PlanProjection {
         // no group.
         let planned_groups = crate::sessions::linked_names_in(body, headings)
             .iter()
-            .filter(|name| !lines.fights.has(&name.to_lowercase()))
+            .filter(|name| !lines.0.has_fight(name))
             .map(|name| Planned {
                 name: name.clone(),
                 found: lines.resolve(name, plan),
                 link: None,
+                at: None,
                 day: None,
             })
             .filter(|planned| planned.found != Resolved::None)
@@ -1137,7 +1072,17 @@ impl PlanProjection {
                 .iter()
                 .position(|event| event.is_in(session) && event.run == Some(last))
         });
+        // The plan items that can move: each one Splat can bound in the words (`item_span`).
+        let movable = super::plan_order::bounded_items(
+            body,
+            scenes
+                .iter()
+                .flatten()
+                .map(|&line| model.scene(line).task.at)
+                .chain(planned.iter().filter_map(|planned| planned.at)),
+        );
         Self {
+            movable,
             continues,
             scene_count: scenes.iter().map(Vec::len).sum(),
             events_here: book
@@ -1427,7 +1372,7 @@ fn plan_links<'a>(
     // Only a fight line's links plan a fight: a scene that names a fight is a scene.
     crate::sessions::plan_entries_in(body, &crate::sessions::headings(body))
         .into_iter()
-        .filter(|entry| is_fight_line(&entry.line, fights, &[]))
+        .filter(|entry| is_fight_line(entry, fights, &[]))
         .flat_map(|entry| entry.links)
         .filter_map(|link| {
             let fight = fights
@@ -3340,6 +3285,11 @@ impl Sessions {
                     }
                 }
                 FooterAct::File(act) => file_act(book, act, press.ticket),
+                FooterAct::UndoMove => {
+                    if let Some(ticket) = press.ticket {
+                        self.undo_plan_move(book, ticket);
+                    }
+                }
             },
             _ => self.session_press(press, book, plan),
         }
@@ -3522,6 +3472,7 @@ impl Sessions {
         });
         self.plan_messages(frame, &mut messages, book, session, plan, planned_results);
         self.scene_messages(frame, &mut messages, shown);
+        self.moved_lines(frame, &mut messages, pressed(FooterAct::UndoMove));
         self.removed_group_message(frame, &mut messages, session);
         // Round 27 FN1, FK3, SK2: rewards results and their fault are the footer's, by fight.
         self.rewards.see(self.draft.as_ref(), session, book);

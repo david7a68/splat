@@ -1357,6 +1357,100 @@ fn raw_write_rules(text: &str, last_line: usize) -> Vec<&'static str> {
     vec!["raw-write"; raw.found]
 }
 
+/// A page's list row built by hand (`list-row-by-hand`): a kit `Row::new(…)`,
+/// `two_line_row(…)` or a call to a function of the same file that returns a `Row` (a row
+/// helper), that a press acts on (`.on_click`) and that is not a key list's row (`.listed()`). Such a row is a Tab stop of its own, so its list has no arrows, no row command
+/// keys and no row menu. A page list is a `kit::Keys` list, whose rows are `listed`.
+fn list_row_rules(key: &str, text: &str, last_line: usize) -> Vec<&'static str> {
+    use syn::spanned::Spanned as _;
+    use syn::visit::Visit;
+    if !key.starts_with("src/gui/pages/") {
+        return Vec::new();
+    }
+    struct Rows {
+        last_line: usize,
+        found: usize,
+        /// The file's functions that return a kit `Row`: a call to one makes a row.
+        helpers: Vec<String>,
+    }
+    /// True when `ty` is a kit `Row` (`Row`, `kit::Row`).
+    fn row_type(ty: &syn::ReturnType) -> bool {
+        let syn::ReturnType::Type(_, ty) = ty else {
+            return false;
+        };
+        let syn::Type::Path(path) = &**ty else {
+            return false;
+        };
+        path.path
+            .segments
+            .last()
+            .is_some_and(|segment| segment.ident == "Row")
+    }
+    fn kit_row(root: &syn::Expr, helpers: &[String]) -> bool {
+        let syn::Expr::Call(call) = root else {
+            return false;
+        };
+        let syn::Expr::Path(called) = &*call.func else {
+            return false;
+        };
+        let names: Vec<String> = called
+            .path
+            .segments
+            .iter()
+            .map(|segment| segment.ident.to_string())
+            .collect();
+        matches!(names.as_slice(), [.., row, new] if row == "Row" && new == "new")
+            || names
+                .last()
+                .is_some_and(|name| name == "two_line_row" || helpers.contains(name))
+    }
+    impl<'ast> Visit<'ast> for Rows {
+        fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+            // The whole chain at once: its methods, then what is under it.
+            let mut methods = Vec::new();
+            let mut args = Vec::new();
+            let mut at = call;
+            let root = loop {
+                methods.push(at.method.to_string());
+                args.extend(at.args.iter());
+                match &*at.receiver {
+                    syn::Expr::MethodCall(inner) => at = inner,
+                    other => break other,
+                }
+            };
+            if kit_row(root, &self.helpers)
+                && methods.iter().any(|method| method == "on_click")
+                && !methods.iter().any(|method| method == "listed")
+                && call.span().start().line <= self.last_line
+            {
+                self.found += 1;
+            }
+            self.visit_expr(root);
+            for arg in args {
+                self.visit_expr(arg);
+            }
+        }
+    }
+    let file = syn::parse_file(text).expect("list row lint source parses");
+    let helpers = file
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            syn::Item::Fn(function) if row_type(&function.sig.output) => {
+                Some(function.sig.ident.to_string())
+            }
+            _ => None,
+        })
+        .collect();
+    let mut rows = Rows {
+        last_line,
+        found: 0,
+        helpers,
+    };
+    rows.visit_file(&file);
+    vec!["list-row-by-hand"; rows.found]
+}
+
 fn scan(folder: &Path, counts: &mut BTreeMap<String, usize>) {
     for item in fs::read_dir(folder).expect("read source folder") {
         let path = item.expect("read source entry").path();
@@ -1432,6 +1526,9 @@ fn scan(folder: &Path, counts: &mut BTreeMap<String, usize>) {
                 *counts.entry(format!("{key} {rule}")).or_default() += 1;
             }
             for rule in raw_io_error_rules(&text, code.lines().count()) {
+                *counts.entry(format!("{key} {rule}")).or_default() += 1;
+            }
+            for rule in list_row_rules(key, &text, code.lines().count()) {
                 *counts.entry(format!("{key} {rule}")).or_default() += 1;
             }
             // A renaming of a banned owner or function, a `CreateReasons` impl by hand (the
@@ -1510,6 +1607,9 @@ fn raw_colours_and_sizes_stay_inside_the_design_system() {
                 }
                 "ban-allow-wide" => {
                     "Put the suppression on the one function that calls the banned path: on a file, a module, an `impl` or a trait, or as `clippy::all` or `warnings`, it frees calls that no one reviewed"
+                }
+                "list-row-by-hand" => {
+                    "Make a page list with `kit::Keys` (`list`, `fill` or `measured`) and its rows `Row::listed()`: the kit gives it the arrows, Enter, the row command keys and the row menu"
                 }
                 "font-without-fallbacks" => {
                     "Make the font with `theme::font` or `Type::font`: it has the fallbacks, Source Serif 4 then Phosphor"
@@ -1857,6 +1957,54 @@ fn the_lint_finds_what_it_should() {
             1
         )
         .is_empty()
+    );
+
+    // A page's pressed kit row that is not a key list's row is a list row built by hand.
+    let rows = |key: &str, code: &str| list_row_rules(key, code, code.lines().count()).len();
+    let page = "src/gui/pages/a.rs";
+    assert_eq!(
+        rows(
+            page,
+            "fn f() { kit::Row::new(\"r\", \"R\").selected(x).on_click(g); }"
+        ),
+        1
+    );
+    assert_eq!(
+        rows(page, "fn f() { two_line_row(\"r\", t, d, x).on_click(g); }"),
+        1
+    );
+    assert_eq!(
+        rows(
+            page,
+            "fn f() { Row::new(\"r\", \"R\").on_click(g).listed(); }"
+        ),
+        0
+    );
+    assert_eq!(
+        rows(
+            page,
+            "fn row() -> kit::Row { kit::Row::new(\"r\", \"R\") }\nfn f() { row().on_click(g); }"
+        ),
+        1,
+        "a row helper's row that a press acts on"
+    );
+    assert_eq!(
+        rows(page, "fn f() { Row::new(\"r\", \"R\").selected(x); }"),
+        0
+    );
+    assert_eq!(
+        rows(
+            page,
+            "fn f() { a(Row::new(\"r\", \"R\").on_click(g)).child(b); }"
+        ),
+        1
+    );
+    assert_eq!(
+        rows(
+            "src/gui/kit/a.rs",
+            "fn f() { Row::new(\"r\", \"R\").on_click(g); }"
+        ),
+        0
     );
 
     // A raw file write counts by its spelling, under any `allow`.

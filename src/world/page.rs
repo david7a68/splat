@@ -638,7 +638,7 @@ impl WorldPage {
             .write(campaign, &item.entry.path, Some(item.entry.id), |before| {
                 // Another note that took this file's place outside Splat is not this
                 // question's note.
-                if splat::content::note_id(before) != Some(item.entry.id) {
+                if splat::content::file_id(before).whole() != Some(item.entry.id) {
                     return Err(format!("{name} changed on disk. Nothing was written."));
                 }
                 tick_file(before, at, line, done)

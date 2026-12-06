@@ -7,10 +7,13 @@
 //! links on disk and the list's search (`search`) from here only. An owner is of one folder: its
 //! first scan of a folder always says the list changed.
 
+use crate::design::memo::{Changed, Revised};
 use splat_campaign::file_batch::owned::Owned;
 use splat_content_ui::session_notes::{
     NOTE_PATHS, Note, note_paths, order_notes, parse_note, unreadable_note,
 };
+use splat_session_records::encounters::{PlanForm, PlannedIn};
+use std::sync::Arc;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs,
@@ -18,6 +21,10 @@ use std::{
     time::{Duration, SystemTime},
 };
 use uuid::Uuid;
+
+fn changed(any: bool) -> Changed {
+    if any { Changed::Yes } else { Changed::No }
+}
 
 /// The coarsest file time a folder may keep (some file systems keep two seconds). A file read
 /// less than this after its last change is read again at the next scan, so a change in the
@@ -98,8 +105,13 @@ impl Stamp {
 /// What the last read of one Markdown file of the folder found.
 #[derive(Clone, Debug, PartialEq)]
 enum Found {
-    /// A session note, and the ids its words link to.
-    Note { note: Note, mentions: Vec<String> },
+    /// A session note, the ids its words link to, and its plan's lines that can plan a fight
+    /// (`PlanForm::may_plan`).
+    Note {
+        note: Note,
+        mentions: Vec<String>,
+        plans: Arc<[PlanForm]>,
+    },
     /// A file that cannot be read as a session note: its bytes are not text (`mentions` is
     /// `None`), or its words claim a session whose properties do not parse (`named`). `last`
     /// is the note this file held at its last good read, when this file was its row: it keeps
@@ -152,6 +164,8 @@ pub struct SessionFolder {
     /// Each listed note's file: the row for its id.
     rows: HashMap<Uuid, PathBuf>,
     unreadable: Vec<String>,
+    /// Which sessions plan each fight, kept for each listed note (`follow_plans`).
+    planned: Revised<PlannedIn>,
     /// The list changed since `remember` last kept its paths.
     remember_due: bool,
     /// Each file's searched words, in an index that follows each read (`Words`).
@@ -445,6 +459,7 @@ impl SessionFolder {
         unreadable.sort();
         self.unreadable = unreadable;
         self.remember_due = true;
+        self.follow_plans();
     }
 
     /// The session notes, in the list's order (`order_notes`).
@@ -483,6 +498,42 @@ impl SessionFolder {
     /// The folder's own files that claim a session whose properties cannot be read, by name.
     pub fn unreadable(&self) -> &[String] {
         &self.unreadable
+    }
+
+    /// Which sessions plan each fight, from the listed notes as their files were last read
+    /// (`PlannedIn`). The owner calls it after a scan that changed something, never per frame.
+    pub fn planned(&self) -> &Revised<PlannedIn> {
+        &self.planned
+    }
+
+    /// The folder is gone: no session plans a fight now.
+    pub fn forget_plans(&mut self) {
+        self.planned.revise(|planned| changed(planned.clear()));
+    }
+
+    /// Each listed note's plan lines, from its row's file: a note whose lines are the same
+    /// (the same read) changes nothing, and only a changed or gone note is counted again.
+    fn follow_plans(&mut self) {
+        let (notes, rows, files) = (&self.notes, &self.rows, &self.files);
+        self.planned.revise(|planned| {
+            let mut any = false;
+            for note in notes {
+                let found = rows.get(&note.id).and_then(|path| files.get(path));
+                if let Some(Kept {
+                    found: Found::Note { plans, .. },
+                    ..
+                }) = found
+                {
+                    any |= planned.put(note.id, note.number, plans.clone());
+                }
+            }
+            any |= planned.keep_only(|id| {
+                rows.get(id)
+                    .and_then(|path| files.get(path))
+                    .is_some_and(|kept| matches!(kept.found, Found::Note { .. }))
+            });
+            changed(any)
+        });
     }
 
     /// The ids the listed note `id`'s words link to, as its file was last read as text.
@@ -544,6 +595,16 @@ impl SessionFolder {
     }
 }
 
+/// A session note's plan lines that can plan a fight (`PlanForm::may_plan`), in their order.
+fn plan_forms(text: &str) -> Arc<[PlanForm]> {
+    let body = crate::sessions::body_of(text);
+    crate::sessions::plan_entries_in(body, &crate::sessions::headings(body))
+        .iter()
+        .map(crate::sessions::PlanEntry::form)
+        .filter(PlanForm::may_plan)
+        .collect()
+}
+
 /// What the file at `path` holds now, and a session note's words (its body). A file that cannot
 /// be read now keeps `last`, the note it was the row of. Links are found only in a session's
 /// words.
@@ -570,7 +631,15 @@ fn found_in(
     if let Some(note) = parse_note(path, &text) {
         let mentions = crate::timeline::referenced_ids(&text);
         let body = super::body_of(&text).to_owned();
-        return (Found::Note { note, mentions }, Some(body), print);
+        return (
+            Found::Note {
+                note,
+                mentions,
+                plans: plan_forms(&text),
+            },
+            Some(body),
+            print,
+        );
     }
     if unreadable_note(path, &text) {
         let found = Found::Unread {
