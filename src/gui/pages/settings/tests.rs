@@ -471,9 +471,12 @@ fn recording_tab() {
         let (bounds, view) = crate::gui::kit::probe::focused().expect("a control has the keyboard");
         // In its clip, and in the window (a button's clip is its own box).
         let window = gpui::Bounds::new(gpui::Point::default(), shell.size());
-        [view, window]
-            .iter()
-            .all(|room| room.contains(&bounds.origin) && room.contains(&bounds.bottom_right()))
+        [view, window].iter().all(|room| {
+            bounds.top() >= room.top()
+                && bounds.bottom() <= room.bottom()
+                && bounds.left() >= room.left()
+                && bounds.right() <= room.right()
+        })
     };
     shell.click("Speech model");
     shell.scroll(beside, wheel(-2000.0), gpui::Modifiers::default());
@@ -481,11 +484,14 @@ fn recording_tab() {
         !whole(&mut shell),
         "the wheel took the field out of view, and it stays out"
     );
-    // Before each Tab the wheel takes the view to the tab's end again, so the next control is
-    // out of view; the walk passes text fields (gpui-base asks) and kit controls (one canvas).
+    // Before each Tab the wheel takes the view to the tab's top, so the next control, further
+    // down, is out of view; the walk passes text fields (gpui-base asks) and kit controls (one
+    // canvas).
     let mut canvases = 0;
+    let mut moved = 0;
     for _ in 0..8 {
-        shell.scroll(beside, wheel(-2000.0), gpui::Modifiers::default());
+        shell.scroll(beside, wheel(2000.0), gpui::Modifiers::default());
+        crate::gui::kit::probe::most_scroll_moves();
         let (_, before) = crate::gui::kit::probe::reveals();
         shell.press("tab");
         assert!(
@@ -506,8 +512,12 @@ fn recording_tab() {
             "a frame where the keyboard stayed builds no reveal"
         );
         canvases += all - before;
+        moved += usize::from(all > before && crate::gui::kit::probe::most_scroll_moves() > 0);
     }
-    assert!(canvases > 0, "the walk reached a kit control");
+    assert!(
+        canvases > 0 && moved > 0,
+        "the walk reached a kit control out of view: {canvases} canvases, {moved} moved"
+    );
     shell.click("First pass: clean and mark");
     shell.type_text(" Keep the bard’s rhymes.");
     // The first editor's long text takes the wheel over it, as any text with room to scroll

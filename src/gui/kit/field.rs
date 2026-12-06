@@ -474,6 +474,9 @@ impl RenderOnce for TextField {
                 }
             });
         }
+        // In the frame a key gives it the keyboard, the whole field comes into view.
+        let keyboard = input.read(cx).focus_handle(cx);
+        let frame = frame.children(super::focus::field_ask(&keyboard, window, cx));
         let frame = target(frame, name);
         target(frame, element_name(&self.id))
     }
@@ -822,7 +825,8 @@ impl RenderOnce for TextEditor {
         if self.focus {
             input.update(cx, |input, cx| input.focus(window, cx));
         }
-        let focused = input.read(cx).focus_handle(cx).is_focused(window);
+        let keyboard = input.read(cx).focus_handle(cx);
+        let focused = keyboard.is_focused(window);
         let ty = self.ty.unwrap_or(if self.mono {
             Type::Mono
         } else if self.markdown {
@@ -872,6 +876,8 @@ impl RenderOnce for TextEditor {
                 gpui::px(0.0),
             ));
         }
+        // In the frame a key gives it the keyboard, the whole field comes into view.
+        let frame = frame.children(super::focus::field_ask(&keyboard, window, cx));
         let frame = target(frame, name);
         target(frame, element_name(&self.id))
     }

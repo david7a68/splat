@@ -192,6 +192,17 @@ where
     }
 }
 
+/// A text field's frame, drawn after its text area: in the frame a key gives the field the
+/// keyboard, the ask that shows the whole frame, in place of the text area's own ask for its caret
+/// line (a later ask in a scroll wins).
+pub fn field_ask(focus: &FocusHandle, window: &Window, cx: &App) -> Option<impl IntoElement> {
+    due(focus, window, cx).then(|| {
+        #[cfg(test)]
+        super::probe::note_reveal();
+        ask_to_be_seen()
+    })
+}
+
 /// An invisible child as large as its parent that asks the scroll column around it to show the
 /// parent whole (`kit::scroll` takes the ask), in the one frame it is drawn.
 fn ask_to_be_seen() -> impl IntoElement {
