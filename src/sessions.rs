@@ -4163,9 +4163,25 @@ mod tests {
             )
             .unwrap();
             let now = std::time::SystemTime::now();
+            let notes = folder.notes_revision();
             scan_at(&mut folder, now);
+            assert_ne!(folder.notes_revision(), notes, "a new note's bytes");
+            // A read of the same bytes again keeps what the last read found: it parses nothing,
+            // so it changes nothing that a page shows.
+            let (parsed, notes) = (
+                splat_content_ui::note_draft::headings::headings_read(),
+                folder.notes_revision(),
+            );
             scan_at(&mut folder, now);
             scan_at(&mut folder, later());
+            assert_eq!(
+                (
+                    splat_content_ui::note_draft::headings::headings_read(),
+                    folder.notes_revision()
+                ),
+                (parsed, notes),
+                "the same bytes read again are parsed again by nothing, and change no note"
+            );
             scan_at(&mut folder, later());
             reads
         };

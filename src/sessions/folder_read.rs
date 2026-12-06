@@ -129,6 +129,17 @@ enum Found {
     Other,
 }
 
+impl Found {
+    /// A session note's file, read or not: its words are a note's that a reader may show.
+    fn is_a_note(&self) -> bool {
+        match self {
+            Self::Note { .. } | Self::Unread { .. } => true,
+            Self::Unopened { last } => last.is_some(),
+            Self::Other => false,
+        }
+    }
+}
+
 struct Kept {
     stamp: Stamp,
     settled: bool,
@@ -170,6 +181,9 @@ pub struct SessionFolder {
     remember_due: bool,
     /// Each file's searched words, in an index that follows each read (`Words`).
     words: Words,
+    /// Changes when a read finds other bytes in a file that is or was a session note, or such a
+    /// file comes or goes (`notes_revision`): what a reader of the notes' words follows.
+    notes_bytes: u64,
 }
 
 /// The words of each file of the folder as last read, for the list's search: a session's label,
@@ -278,6 +292,7 @@ impl SessionFolder {
         if fresh {
             *self = Self {
                 folder: Some(folder.to_owned()),
+                notes_bytes: self.notes_bytes + 1,
                 ..Self::default()
             };
         }
@@ -302,11 +317,14 @@ impl SessionFolder {
         }
         // A file left only when fewer were listed than are kept.
         if listed != self.files.len() {
-            let words = &mut self.words;
+            let (words, notes_bytes) = (&mut self.words, &mut self.notes_bytes);
             self.files.retain(|path, kept| {
                 let stays = kept.seen == scan;
                 if !stays {
                     words.remove(path);
+                    if kept.found.is_a_note() {
+                        *notes_bytes += 1;
+                    }
                 }
                 stays
             });
@@ -323,7 +341,26 @@ impl SessionFolder {
     /// Read the file at `path` (stamp `stamp`) now and keep what it holds. Whether that differs
     /// from its last read.
     fn take(&mut self, path: PathBuf, stamp: Stamp, now: SystemTime) -> bool {
-        let before = self.files.remove(&path).map(|kept| kept.found);
+        let bytes = read(&path);
+        let print = bytes
+            .as_ref()
+            .ok()
+            .map(|bytes| splat_campaign::file_batch::Print::of(bytes));
+        // The bytes of the last read again (a read within a tick of a write, a stamp that moved
+        // with no new words): what that read found stands, and nothing is parsed again.
+        if let Some(kept) = self.files.get_mut(&path)
+            && print.is_some()
+            && kept.print == print
+        {
+            kept.stamp = stamp;
+            kept.settled = stamp.settled(now);
+            kept.seen = self.scans;
+            return false;
+        }
+        let (before, before_print) = self
+            .files
+            .remove(&path)
+            .map_or((None, None), |kept| (Some(kept.found), kept.print));
         // A note's last read is kept only for the file that was its row: a second copy that
         // breaks must not bring back its older words when the row's file goes.
         let last = match &before {
@@ -336,7 +373,7 @@ impl SessionFolder {
             Some(Found::Unread { last, .. } | Found::Unopened { last }) => last.clone(),
             _ => None,
         };
-        let (found, text, print) = found_in(&path, last);
+        let (found, text) = found_in(&path, bytes, last);
         match (&found, text) {
             (Found::Note { note, .. }, Some(body)) => {
                 self.words
@@ -355,6 +392,11 @@ impl SessionFolder {
             _ => self.words.remove(&path),
         }
         let changed = before.as_ref() != Some(&found);
+        if (changed || before_print != print)
+            && (before.as_ref().is_some_and(Found::is_a_note) || found.is_a_note())
+        {
+            self.notes_bytes += 1;
+        }
         // A file that did not open is tried again at every scan.
         let settled = stamp.settled(now) && !matches!(found, Found::Unopened { .. });
         self.files.insert(
@@ -377,6 +419,13 @@ impl SessionFolder {
             .get(path)
             .filter(|kept| matches!(kept.found, Found::Note { .. }))
             .and_then(|kept| kept.print)
+    }
+
+    /// A count that changes when a read finds other bytes in a file that is or was a session
+    /// note, or such a file comes or goes; a scan that finds the same bytes leaves it. Read's
+    /// prepared words and the Last time recap read notes from the disk, and follow it.
+    pub fn notes_revision(&self) -> u64 {
+        self.notes_bytes
     }
 
     /// Read one listed file again at `now`, after Splat wrote it, so its row and links follow
@@ -610,23 +659,19 @@ fn plan_forms(text: &str) -> Arc<[PlanForm]> {
 /// words.
 fn found_in(
     path: &Path,
+    bytes: std::io::Result<Vec<u8>>,
     last: Option<Note>,
-) -> (
-    Found,
-    Option<String>,
-    Option<splat_campaign::file_batch::Print>,
-) {
-    let Ok(bytes) = read(path) else {
-        return (Found::Unopened { last }, None, None);
+) -> (Found, Option<String>) {
+    let Ok(bytes) = bytes else {
+        return (Found::Unopened { last }, None);
     };
-    let print = Some(splat_campaign::file_batch::Print::of(&bytes));
     let Ok(text) = String::from_utf8(bytes) else {
         let found = Found::Unread {
             named: false,
             mentions: None,
             last,
         };
-        return (found, None, print);
+        return (found, None);
     };
     if let Some(note) = parse_note(path, &text) {
         let mentions = crate::timeline::referenced_ids(&text);
@@ -638,7 +683,6 @@ fn found_in(
                 plans: plan_forms(&text),
             },
             Some(body),
-            print,
         );
     }
     if unreadable_note(path, &text) {
@@ -647,7 +691,7 @@ fn found_in(
             mentions: Some(crate::timeline::referenced_ids(&text)),
             last,
         };
-        return (found, None, print);
+        return (found, None);
     }
-    (Found::Other, None, print)
+    (Found::Other, None)
 }
