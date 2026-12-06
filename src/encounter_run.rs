@@ -39,6 +39,18 @@ const UNDO_MEMORY_BYTES: usize = if cfg!(any(test, feature = "test-support")) {
     undo::MEMORY_BYTES
 };
 
+/// The words of a run file that does not read (#1165): its name and why, as the reader says it
+/// (`reopen_file` puts the file's name first; a read that failed names its path). The
+/// Encounters list shows them, in In progress and in History.
+pub fn unreadable_words(path: &Path, reason: &str) -> String {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    if reason.contains(name.as_ref()) {
+        format!("Unreadable run: {reason}")
+    } else {
+        format!("Unreadable run: {name}: {reason}")
+    }
+}
+
 fn read_saved(path: &Path, campaign: Uuid) -> Result<SavedRun, String> {
     splat_campaign::encounter_run::read_saved(path, campaign)
 }
@@ -5416,7 +5428,9 @@ impl Run {
         Ok((run, saved_undo))
     }
     /// The campaign's saved runs, or why the folder cannot be listed (R41: a folder that is not
-    /// there against one that is there and cannot be read).
+    /// there against one that is there and cannot be read). A file that does not read is a row
+    /// too (`Standing::Unreadable`), with its name and the reader's reason as its words
+    /// (`unreadable_words`), so no list of the runs can leave it out unnamed (#1165).
     pub fn list(directory: &Path, campaign: Uuid) -> Result<Vec<SavedRunInfo>, RunFolderFault> {
         let unreadable = |error: std::io::Error| RunFolderFault::unreadable(directory, &error);
         let entries = RunFolderFault::read(directory)?;
@@ -5438,10 +5452,9 @@ impl Run {
                         }
                         runs.push(run.info(path, modified, true));
                     }
-                    Err(_) => {
-                        let name = path.file_name().unwrap_or_default().to_string_lossy();
+                    Err(reason) => {
                         runs.push(SavedRunInfo {
-                            label: format!("Unreadable run: {name}"),
+                            label: unreadable_words(&path, &reason),
                             id: None,
                             source: None,
                             encounter: String::new(),
@@ -8833,6 +8846,18 @@ mod tests {
         let saved = Run::list(dir.path(), Uuid::new_v4()).unwrap();
         assert_eq!(saved[0].standing, Standing::Unreadable);
         assert_eq!(saved[0].id, None);
+        // #1165: the row names the file and says why, as opening it does.
+        let name = saved[0]
+            .path
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        assert_eq!(
+            saved[0].label,
+            format!("Unreadable run: {name}: Unsupported run version or wrong campaign."),
+            "the file's name and the reader's reason"
+        );
     }
 
     #[test]

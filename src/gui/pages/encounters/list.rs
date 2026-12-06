@@ -358,6 +358,18 @@ fn ledger_body(
             run_row(row, &columns, cx).into_any_element(),
         );
     }
+    // A run file that does not read, which may hold an unfinished fight (#1165).
+    for (index, row) in ledger.unread.iter().enumerate() {
+        let mut message = kit::Message::new(kit::Tone::Warning, row.words.clone()).small();
+        if let Some(url) = crate::design::outcome::file_url(&row.path) {
+            message = message.action(
+                kit::Link::new(("run-unread-show", index), "Show file")
+                    .hint(row.path.display().to_string())
+                    .on_click(move |_, _, cx| cx.open_url(&url)),
+            );
+        }
+        put(Block::Run(&row.path), message.into_any_element());
+    }
     put(
         Block::Named("in-progress-end"),
         kit::gap(L).into_any_element(),

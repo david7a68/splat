@@ -289,6 +289,29 @@ fn history_opens_a_run_in_place() {
     assert!(shell.read(|root| root.app.encounters.history_open()));
     shell.click(&open);
     assert!(!shell.read(|root| root.app.encounters.history_open()));
+    // Issue #1165: a run file that does not read is a row in In progress, with its name, the
+    // reader's reason and Show file, as History's Unreadable group says it.
+    let folder = shell.read(|root| {
+        let campaign = root.app.campaigns.active_campaign().unwrap();
+        root.app.encounters.run_directory(&campaign).unwrap()
+    });
+    std::fs::write(folder.join("Broken run.json"), "{ not a run").unwrap();
+    reload(&mut shell);
+    let words = shell
+        .texts()
+        .into_iter()
+        .map(|(text, _)| text)
+        .filter(|text| text.starts_with("Unreadable run: Broken run.json"))
+        .count();
+    assert_eq!(
+        words, 2,
+        "the row in In progress and in History's Unreadable group"
+    );
+    assert!(
+        shell.bounds("Show file").is_some(),
+        "the row shows the file"
+    );
+    shell.capture("encounter-history__03-unreadable-run__1200x800");
 }
 
 /// The first target whose name starts with `prefix`, after a frame.

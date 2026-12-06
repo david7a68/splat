@@ -89,12 +89,21 @@ pub struct Ledger {
     pub in_progress_order: Option<&'static str>,
     /// Why there is no row: the run folder's fault, or no unfinished run.
     pub in_progress_reason: Option<String>,
+    /// After the rows: each run file that does not read, with its words (#1165). It may hold
+    /// an unfinished fight, so In progress names it.
+    pub unread: Vec<UnreadRow>,
     pub ready: Vec<ReadyRow>,
     /// Why every Start waits (an unsaved draft).
     pub ready_blocked: Option<&'static str>,
     pub groups: Vec<GroupSet>,
     pub group_count: usize,
     pub history: History,
+}
+
+/// A run file that does not read: its path and its words (`encounter_run::unreadable_words`).
+pub struct UnreadRow {
+    pub path: std::path::PathBuf,
+    pub words: String,
 }
 
 /// An In progress row: a paused run, or the open one.
@@ -607,7 +616,7 @@ impl Encounters {
         );
         let in_progress_reason = match page.runs_unread {
             Some(fault) => Some(fault.list_words(false).to_owned()),
-            None if page.in_progress.is_empty() => {
+            None if page.in_progress.is_empty() && page.unreadable.is_empty() => {
                 Some("No unfinished runs. Start a fight from Ready to run.".to_owned())
             }
             None => None,
@@ -640,6 +649,14 @@ impl Encounters {
             in_progress_order: page.in_progress_order(),
             in_progress,
             in_progress_reason,
+            unread: page
+                .unreadable
+                .iter()
+                .map(|run| UnreadRow {
+                    path: run.path.clone(),
+                    words: run.label.clone(),
+                })
+                .collect(),
             ready_blocked: start_blocked,
             ready,
             group_count: snapshot.groups.len(),
