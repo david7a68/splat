@@ -535,6 +535,38 @@ thread_local! {
     pub(crate) static UNUSED_NAMES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// The folder a file is in, as the Library names its owner (`library::OwnerKey`): the bundled
+/// rules, a package, or the open campaign. Two packages can each hold `Creatures/Guard.md` under
+/// one id, and only the folder tells the two files apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Folder {
+    Builtin,
+    Package(Uuid),
+    Campaign,
+}
+
+impl From<&crate::library::OwnerKey> for Folder {
+    fn from(owner: &crate::library::OwnerKey) -> Self {
+        match owner {
+            crate::library::OwnerKey::Builtin => Self::Builtin,
+            crate::library::OwnerKey::Package(id) => Self::Package(*id),
+            crate::library::OwnerKey::Campaign(_) => Self::Campaign,
+        }
+    }
+}
+
+/// One entry as a row hands it on (a drag into a note or an encounter): the file (its folder and
+/// its path there), the id the row knows it by, and the heading the row names. Never a name. The
+/// Library's row and Lookup's row each make one (`library::Note`, `ContentIndex::entry_file`);
+/// `ContentIndex::at_entry_file` finds that file again, or says why it cannot.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EntryFile {
+    pub folder: Folder,
+    pub path: String,
+    pub id: Uuid,
+    pub heading: Option<String>,
+}
+
 /// Every entry the active campaign can see, including all registered packages.
 #[derive(Default)]
 pub struct ContentIndex {
@@ -3188,6 +3220,80 @@ impl ContentIndex {
             .get(&id)
             .and_then(|files| files.iter().copied().find(exact))
             .or_else(|| self.position(id).filter(exact))
+    }
+
+    /// The folder of the item at `at`: a note of the campaign's own (and its headings) is in the
+    /// campaign; a book's entry is in its package, or the bundled rules.
+    pub fn folder_of(&self, at: usize) -> Folder {
+        let item = &self.items[at];
+        if item.private || item.is_note() {
+            Folder::Campaign
+        } else if item.builtin {
+            Folder::Builtin
+        } else {
+            self.package_owners
+                .get(&item.entry.id)
+                .map_or(Folder::Campaign, |&owner| Folder::Package(owner))
+        }
+    }
+
+    /// The entry a Lookup result at `position` hands on: its file, and for a heading's result
+    /// its note's file and the heading.
+    pub fn entry_file(&self, position: usize) -> Option<EntryFile> {
+        self.items.get(position)?;
+        let (at, heading) = self.target_of(position);
+        let entry = &self.items[at].entry;
+        Some(EntryFile {
+            folder: self.folder_of(at),
+            path: entry.path.clone(),
+            id: entry.id,
+            heading,
+        })
+    }
+
+    /// The item of `file`: that file in that folder, and its heading's item when it names one.
+    /// The one way a handed-on entry becomes an item, for the Library's rows and Lookup's. O(the
+    /// files of its id), or one look by path for a campaign file. Why there is none, in the DM's
+    /// words: the id is another folder's file (two packages claim it, and Splat reads the other),
+    /// the file is gone from the index, or the heading is gone from the note.
+    pub fn at_entry_file(&self, file: &EntryFile) -> Result<usize, String> {
+        let fits = |at: &usize| {
+            self.items[*at].entry.path == file.path && self.folder_of(*at) == file.folder
+        };
+        let found = self
+            .files_with_id(file.id)
+            .iter()
+            .copied()
+            .chain(self.position(file.id))
+            .find(fits)
+            // A campaign file whose id two files claim has an id of its path here.
+            .or_else(|| {
+                (file.folder == Folder::Campaign)
+                    .then(|| self.at_path(&file.path))
+                    .flatten()
+                    .filter(fits)
+            });
+        let Some(at) = found else {
+            return Err(match self.position(file.id) {
+                Some(other) if self.folder_of(other) != file.folder => format!(
+                    "Another file claims this entry’s id, and Splat reads that one ({}). Repair \
+                     the copy in the Library first.",
+                    self.items[other].owner
+                ),
+                _ => "Lookup does not hold that entry, so no link can name it.".to_owned(),
+            });
+        };
+        let Some(heading) = &file.heading else {
+            return Ok(at);
+        };
+        // A heading's item is known by its path in its note (`Note.md#Heading`).
+        let path = format!("{}#{heading}", file.path);
+        self.position(crate::world::note_id(&path))
+            .filter(|&found| {
+                self.items[found].entry.path == path
+                    && matches!(self.items[found].source, Source::Heading(..))
+            })
+            .ok_or_else(|| format!("The heading “{heading}” is gone from the note."))
     }
 
     /// The entry a result at `position` reads: itself, or for a heading's result its note.
@@ -7804,6 +7910,102 @@ mod tests {
         assert!(shared > 0, "Some names must lead to more than one item");
         assert!(index.named("campaign rule").is_empty());
         assert!(index.named("door").is_empty());
+    }
+
+    /// An entry a row hands on is found again by its folder and file (`at_entry_file`): of two
+    /// packages that hold one path under one id, only the copy the index reads is that entry,
+    /// and the other says why; of two campaign copies of one World note, each file is its own;
+    /// a heading's file and heading find that heading's item.
+    #[test]
+    fn an_entry_file_finds_its_own_file_or_says_why() {
+        let id = Uuid::new_v4();
+        let guard = splat::content::formats::fixture(
+            "Fixture.md",
+            &format!(
+                "splat_id: {id}\nsplat_kind: creature\nsplat_name: Guard\nsplat_creature: {{size: medium, type: humanoid}}\nsplat_stats:\n  max_hp: {{value: 11}}\n  armor_class: {{value: 16}}\n"
+            ),
+            "",
+        )
+        .expect("schema-2 fixture");
+        let shelves = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
+        let modules: Vec<Module> = shelves
+            .iter()
+            .enumerate()
+            .map(|(n, shelf)| {
+                std::fs::create_dir_all(shelf.path().join("Creatures")).unwrap();
+                std::fs::write(shelf.path().join("Creatures/Guard.md"), &guard).unwrap();
+                Module {
+                    id: Uuid::new_v4(),
+                    name: format!("Shelf {n}"),
+                    path: shelf.path().to_owned(),
+                }
+            })
+            .collect();
+        let note = Uuid::new_v4();
+        let keep = world_file(note, "Keep", "  type: location\n", "Stone walls.\n");
+        let (_dir, campaign) = campaign_with(&[
+            ("Keep.md", &keep),
+            ("Keep copy.md", &keep),
+            ("Gate.md", "# Gate\n\n## Floodgate\n\nRust.\n"),
+        ]);
+        let index = ContentIndex::load(&modules, Some(&campaign)).unwrap();
+        let file = |folder: Folder, path: &str, heading: Option<&str>| EntryFile {
+            folder,
+            path: path.to_owned(),
+            id: match path {
+                "Gate.md" => world::note_id(path),
+                "Keep.md" | "Keep copy.md" => note,
+                _ => id,
+            },
+            heading: heading.map(str::to_owned),
+        };
+        let found: Vec<Result<usize, String>> = modules
+            .iter()
+            .map(|module| {
+                index.at_entry_file(&file(
+                    Folder::Package(module.id),
+                    "Creatures/Guard.md",
+                    None,
+                ))
+            })
+            .collect();
+        let read = found
+            .iter()
+            .filter_map(|found| found.as_ref().ok())
+            .collect::<Vec<_>>();
+        assert_eq!(read.len(), 1, "one package's copy is the entry: {found:?}");
+        assert_eq!(index.items[*read[0]].entry.id, id);
+        assert!(
+            found.iter().any(|found| found
+                .as_ref()
+                .is_err_and(|why| why.starts_with("Another file claims"))),
+            "the other copy says why: {found:?}"
+        );
+        for path in ["Keep.md", "Keep copy.md"] {
+            let at = index
+                .at_entry_file(&file(Folder::Campaign, path, None))
+                .unwrap_or_else(|why| panic!("{path}: {why}"));
+            assert_eq!(
+                index.items[at].entry.path, path,
+                "each copy is its own file"
+            );
+        }
+        let heading = index
+            .at_entry_file(&file(Folder::Campaign, "Gate.md", Some("Floodgate")))
+            .unwrap_or_else(|why| panic!("Gate.md#Floodgate: {why}"));
+        assert_eq!(
+            index
+                .entry_file(heading)
+                .map(|again| (again.path, again.heading)),
+            Some(("Gate.md".to_owned(), Some("Floodgate".to_owned()))),
+            "a heading's item hands on its own note's file and heading"
+        );
+        assert!(
+            index
+                .at_entry_file(&file(Folder::Campaign, "Gate.md", Some("Gone")))
+                .is_err_and(|why| why.contains("Gone")),
+            "a heading that is gone says so"
+        );
     }
 
     #[test]

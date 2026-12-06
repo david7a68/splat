@@ -1087,7 +1087,7 @@ fn ordered(
     let (accepts, mark, drop) = (order.clone(), order.clone(), order.clone());
     kit::drag::target(
         row,
-        move |drag: &RowDrag| drag.order.lands_on(&accepts),
+        move |drag: &RowDrag, _: &gpui::App| drag.order.lands_on(&accepts),
         move |drag| {
             if drag.order.lands_after(&mark) {
                 kit::drag::Mark::After

@@ -21,7 +21,7 @@
 //! the list was drawn for (`history::Exact`), and a note is made only after the draft took the
 //! link (else the step is taken back). One Ctrl+Z takes a written link back. While an input
 //! method composes, keys are the composition's.
-use super::super::link_source::{BEST, Made, MadeFile, NewImage, NoteKey, NoteLinks};
+use super::super::link_source::{BEST, Made, MadeFile, NewImage, NoteKey, NoteLink, NoteLinks};
 use super::{Key, NoteState};
 use crate::gui::kit::picker::{Detail, Hosted, Pick, PickerRow, PickerSource};
 use crate::gui::theme::{self, S, Type, XS, colors};
@@ -560,10 +560,10 @@ impl NoteState {
         };
         match pick {
             Pick::Row(LinkKey::Note(key)) => match links.link(&key, shown.as_deref(), context) {
-                Some(link) => {
+                Ok(link) => {
                     self.links_write(link.text(), window, cx);
                 }
-                None => self.links_error("That note is gone from the campaign.".to_owned(), cx),
+                Err(why) => self.links_error(why, cx),
             },
             Pick::Create(name) => {
                 let name = shown.unwrap_or(name);
@@ -719,15 +719,28 @@ impl NoteState {
         self.flush(window, cx)
     }
 
-    /// The note `key`'s link, at the caret or over the selected words on one line (they are the
-    /// words the link shows; over part of a link, that link is replaced whole), or at the end of
-    /// a note at rest; written for its place (`\|` in a table). The one "insert this link here"
-    /// of the editor (`NoteHandle::insert_link`). Why it wrote none, in the DM's words.
+    /// The note `key`'s link, where `insert_place` puts words from outside (over the
+    /// selection, else at the caret, else at the end of a note at rest). Selected words on one
+    /// line are the words the link shows (over part of a link, that link is replaced whole);
+    /// written for its place (`\|` in a table). The one "insert this link here" of the editor
+    /// (`NoteHandle::insert_link`). Why it wrote none, in the DM's words.
     pub(super) fn insert_link(
         &mut self,
         key: &NoteKey,
         window: &mut Window,
         cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        self.insert_with(window, cx, |links, shown, context| {
+            links.link(key, shown, context)
+        })
+    }
+
+    /// `insert_link`, with the link `write` gives for the words shown and the place.
+    fn insert_with(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        write: impl FnOnce(&NoteLinks, Option<&str>, LinkContext) -> Result<NoteLink, String>,
     ) -> Result<(), String> {
         let links = self
             .links_source(cx)
@@ -735,25 +748,19 @@ impl NoteState {
         // The model takes the text area before the place is read.
         self.dm(window, cx, |_, _, _| ());
         let model = self.note.read();
+        // One place for every drop and insert (`insert_place`); selected words on one line are
+        // also the link's words, and the link takes their place exactly (`chosen`).
         let (range, shown, (before, then)) = match chosen(model) {
             Some(Chosen { range, shown, .. }) => (range, Some(shown), ("", "")),
-            None => match model.selection() {
-                Some(selection) => {
-                    let at = selection.head.get();
-                    (at..at, None, ("", ""))
-                }
-                None => {
-                    let place = model.insert_place();
-                    (place.range, None, (place.before, place.then))
-                }
-            },
+            None => {
+                let place = model.insert_place();
+                (place.range, None, (place.before, place.then))
+            }
         };
         let context = model.link_context(range.start).ok_or_else(|| {
             "No link can go here: it is code, a comment or the front matter.".to_owned()
         })?;
-        let link = links
-            .link(key, shown.as_deref(), context)
-            .ok_or_else(|| "That note is gone from the campaign.".to_owned())?;
+        let link = write(&links, shown.as_deref(), context)?;
         let written = format!("{before}{}{then}", link.text());
         if self.write_exact(range, &written, window, cx) {
             Ok(())
@@ -763,19 +770,21 @@ impl NoteState {
     }
 
     /// An entry dragged from a list (Library, Lookup) and dropped on the note
-    /// (`kit::drag::Entry`): its link by `insert_link`, where a dropped image goes (over the
-    /// selected words, else at the caret, else at the end of what this view shows,
-    /// `NoteModel::insert_place`), as one step that Ctrl+Z takes back; the note takes the
+    /// (`kit::drag::Entry`): the link to that file (`LinkSource::entry_link`), placed as
+    /// `insert_link` places one, as one step that Ctrl+Z takes back; the note takes the
     /// keyboard, so the next key is the note's. Why no link went in goes on the notice line
     /// (`refused`).
     pub(super) fn drop_entry(
         &mut self,
-        key: &NoteKey,
+        entry: &crate::lookup::EntryFile,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.links_state.refused = None;
-        match self.insert_link(key, window, cx) {
+        let written = self.insert_with(window, cx, |links, shown, context| {
+            links.entry_link(entry, shown, context)
+        });
+        match written {
             Ok(()) => self.keyboard_to_note(window, cx),
             Err(why) => self.links_state.refused = Some(why),
         }

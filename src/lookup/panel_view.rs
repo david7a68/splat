@@ -304,13 +304,24 @@ impl Lookup {
         (row < self.result_count()).then(|| format!("{hit:?}"))
     }
 
-    /// The `[[link]]` of the row whose id is `id` (`result_id`), when the row is an entry (not a
-    /// note the DM wrote): the link to its own item, so two files of one id each give their own.
-    pub fn result_link_of(&self, id: &str) -> Option<String> {
+    /// The item of the row whose id is `id` (`result_id`), when the row is an entry (not a note
+    /// the DM wrote): its own item, so two files of one id each give their own. Its Copy link
+    /// writes that item's link (`gui::links::written_link`).
+    pub fn result_position_of(&self, id: &str) -> Option<usize> {
         let index = self.index.as_ref()?;
         let position: usize = id.strip_prefix("Entry(")?.strip_suffix(')')?.parse().ok()?;
         index.items.get(position)?;
-        Some(index.link_to(position))
+        Some(position)
+    }
+
+    /// The entry row `row` hands on (a drag): its file, and a heading's file and heading
+    /// (`ContentIndex::entry_file`). `None` for a note the DM wrote.
+    pub fn result_file(&self, row: usize) -> Option<crate::lookup::EntryFile> {
+        let index = self.index.as_ref()?;
+        match self.hits().get(row)? {
+            Hit::Entry(position) if row < self.result_count() => index.entry_file(*position),
+            _ => None,
+        }
     }
 
     /// Back is there.

@@ -69,15 +69,13 @@ where
     }
 }
 
-/// An entry dragged from a list: its id and its file, never its name. Two files can hold one id
-/// (a sync conflict's copy), so the file says which one the DM held. A place that takes it acts
-/// on that file through its own key path's function (the link picker's insert, the encounter's
-/// Add).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Entry {
-    pub id: uuid::Uuid,
-    pub path: SharedString,
-}
+/// An entry dragged from a list: its file (folder and path), the id the row knows, and the
+/// heading the row names; never its name (`lookup::EntryFile`). Two files can hold one id (a sync
+/// conflict's copy, two packages), so the file says which one the DM held. A place that takes it
+/// finds that file by the one resolver (`ContentIndex::at_entry_file`, or the encounter's
+/// `Encounters::drop_adds`) and acts on it through its own key path's function (the link
+/// picker's insert, the encounter's Add).
+pub type Entry = crate::lookup::EntryFile;
 
 /// Where a held drag will land on a target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,12 +88,13 @@ pub enum Mark {
     After,
 }
 
-/// `element` as a place that takes a drag of `T`: `accepts` says whether this drag lands here,
-/// `mark` where it lands while held over it, and `on_drop` what a drop does. The marks take no
-/// room: the rows around a target never move while a drag passes over it.
+/// `element` as a place that takes a drag of `T`: `accepts` says whether this drag lands here
+/// (asked during the drag, with the app to read), `mark` where it lands while held over it, and
+/// `on_drop` what a drop does. A drag that does not land shows no mark. The marks take no room:
+/// the rows around a target never move while a drag passes over it.
 pub fn target<E, T>(
     element: Stateful<E>,
-    accepts: impl Fn(&T) -> bool + 'static,
+    accepts: impl Fn(&T, &App) -> bool + 'static,
     mark: impl Fn(&T) -> Mark + 'static,
     on_drop: impl Fn(&T, &mut Window, &mut App) + 'static,
 ) -> Stateful<E>
@@ -106,7 +105,10 @@ where
     let c = colors();
     let line = theme::FOCUS_WIDTH;
     element
-        .can_drop(move |drag, _, _| drag.downcast_ref::<T>().is_some_and(&accepts))
+        .can_drop(move |drag, _, cx| {
+            drag.downcast_ref::<T>()
+                .is_some_and(|drag| accepts(drag, cx))
+        })
         .drag_over::<T>(move |style, drag, _, _| match mark(drag) {
             Mark::Into => style.border(line).border_color(c.accent),
             // A line over the row's edge, with a margin that takes its room back.

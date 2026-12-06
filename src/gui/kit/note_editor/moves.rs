@@ -3000,13 +3000,7 @@ pub(super) fn drop_held(state: &Entity<NoteState>, window: &mut Window, cx: &mut
                     .collect();
                 state.attach(images, window, cx);
             }
-            Dropped::Entry(entry) => {
-                let key = super::NoteKey::File {
-                    id: entry.id,
-                    path: entry.path,
-                };
-                state.drop_entry(&key, window, cx);
-            }
+            Dropped::Entry(entry) => state.drop_entry(&entry, window, cx),
         }
     });
 }

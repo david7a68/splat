@@ -632,7 +632,10 @@ fn a_new_encounter_is_built_saved_and_removed() {
         let filter = super::editor::filter(&root.ctx);
         root.app
             .encounters
-            .add_view(filter)
+            .add_view(
+                splat_encounters_ui::encounters::model::Roster::Encounter,
+                filter,
+            )
             .map_or_else(Vec::new, |add| {
                 add.results
                     .iter()
@@ -3226,19 +3229,19 @@ fn an_npc_is_found_and_added_by_its_name() {
     );
     let rook = shell.read(|root| {
         let index = root.app.lookup.index().expect("the index");
-        let item = index
+        let at = index
             .items
             .iter()
-            .find(|item| item.entry.name == "Rook Ambry")
+            .position(|item| item.entry.name == "Rook Ambry")
             .expect("the NPC in the index");
-        (item.entry.id, item.entry.path.clone())
+        index.entry_file(at).expect("its file")
     });
     assert_eq!(
         shell.read(|root| {
-            root.app
-                .encounters
-                .drop_rule()
-                .and_then(|rule| rule.takes(rook.0, &rook.1))
+            root.app.encounters.drop_adds(
+                splat_encounters_ui::encounters::model::Roster::Encounter,
+                &rook,
+            )
         }),
         None,
         "the NPC in the roster does not land again"

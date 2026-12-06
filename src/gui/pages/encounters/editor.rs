@@ -21,7 +21,7 @@ use splat_encounters_ui::encounters::ResultSort;
 use splat_encounters_ui::encounters::model::DuplicateRepair;
 use splat_encounters_ui::encounters::model::{
     AddView, ChangesOf, EditorView, GroupAt, HeadAct, NarrowPane, OwnedAct, PartyButton, ResultRow,
-    RosterAct, RosterRow, RosterView, UnusedCreature,
+    Roster, RosterAct, RosterRow, RosterView, UnusedCreature,
 };
 
 /// What the search offers besides its results: creatures of unused packages (`Use it`) and the
@@ -90,14 +90,14 @@ pub(super) fn render(
         .encounters
         .roster_view(&ctx, &root.app.party, linked);
     let filter = filter(&ctx);
-    let add = root.app.encounters.add_view(filter);
+    let add = root.app.encounters.add_view(Roster::Encounter, filter);
     let unused = root.app.encounters.unused_creatures(&ctx);
     let repairs = root.app.encounters.duplicate_repairs(&ctx);
     let creature = root.app.encounters.creature_view();
     let owned = root.app.encounters.owned_groups(&ctx);
     let lines = root.app.encounters.editor_footer(&active.path);
     let choices = kit::menu::is_open(&super::filter::menu_id(), window, cx)
-        .then(|| root.app.encounters.filter_choices());
+        .then(|| root.app.encounters.filter_choices(Roster::Encounter));
     let focus_name = root.app.encounters.take_focus_name();
     let focus_search = root.app.encounters.take_focus_search();
 
@@ -123,7 +123,8 @@ pub(super) fn render(
                 .flush()
                 .scroll(&roster_scroll)
                 .child(roster_column);
-            let roster_pane = roster_drop("encounter-roster-drop", root, roster_pane, cx);
+            let roster_pane =
+                roster_drop("encounter-roster-drop", Roster::Encounter, roster_pane, cx);
             let side: AnyElement = match &creature {
                 Some(creature) => super::creature::pane(creature, cx),
                 None => {
@@ -1435,8 +1436,8 @@ pub(super) fn search(
     cx: &mut Context<SplatRoot>,
 ) -> Div {
     let results = add.results.clone();
-    let close_names = add.close_names;
-    let keys = result_keys(&add.results);
+    let (close_names, roster) = (add.close_names, add.roster);
+    let keys = result_keys(add);
     let mut field = div().flex().flex_row().items_center().gap(S).child(
         div().flex_1().child(
             keys.field(
@@ -1451,7 +1452,9 @@ pub(super) fn search(
                         cx.notify();
                     }))
                     .on_enter(on_key(cx, move |root: &mut SplatRoot| {
-                        root.app.encounters.add_best_match(&results, close_names);
+                        root.app
+                            .encounters
+                            .add_best_match(roster, &results, close_names);
                     })),
                 cx,
             ),
@@ -1635,29 +1638,37 @@ pub(super) fn results_columns(
     }
 }
 
-/// The roster as a place that takes an entry dragged from a list (Library, Lookup): a creature
-/// the Add list offers goes in by its Add (`Encounters::add_dropped`); any other entry does not
-/// land (`Encounters::drop_rule`).
+/// `pane` (a roster on screen: `roster`) as the place an entry dragged from a list drops onto
+/// (`kit::drag::Entry`): it takes what the roster's Add list offers (`Encounters::drop_adds`,
+/// asked during the drag; one that does not land shows no mark) and adds it by that Add
+/// (`Encounters::add_dropped`), to this roster and no other. `id` names the place for a test.
 pub(super) fn roster_drop(
     id: &'static str,
-    root: &SplatRoot,
+    roster: Roster,
     pane: impl IntoElement,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let rule = root.app.encounters.drop_rule();
+    let page = cx.entity().downgrade();
     let place = kit::target(div().id(id).size_full().child(pane), format!("id:{id}"));
     kit::drag::target(
         place,
-        move |entry: &kit::drag::Entry| {
-            rule.as_ref()
-                .is_some_and(|rule| rule.takes(entry.id, &entry.path).is_some())
+        move |entry: &kit::drag::Entry, cx: &gpui::App| {
+            page.upgrade().is_some_and(|page| {
+                page.read(cx)
+                    .app
+                    .encounters
+                    .drop_adds(roster, entry)
+                    .is_some()
+            })
         },
         |_| kit::drag::Mark::Into,
-        cx.listener(|root: &mut SplatRoot, entry: &kit::drag::Entry, _, cx| {
-            if root.app.encounters.add_dropped(entry.id, &entry.path) {
-                cx.notify();
-            }
-        }),
+        cx.listener(
+            move |root: &mut SplatRoot, entry: &kit::drag::Entry, _, cx| {
+                if root.app.encounters.add_dropped(roster, entry) {
+                    cx.notify();
+                }
+            },
+        ),
     )
     .into_any_element()
 }
@@ -1745,7 +1756,8 @@ pub(super) fn results(
     }
     let rows: Arc<Vec<ResultRow>> = add.results.clone();
     let status = rows.iter().any(|row| row.unavailable.is_some());
-    let list = result_keys(&add.results).fill(
+    let roster = add.roster;
+    let list = result_keys(add).fill(
         "encounter-results",
         "Results",
         root,
@@ -1754,7 +1766,7 @@ pub(super) fn results(
                 range
                     .filter_map(|at| {
                         rows.get(at)
-                            .map(|row| result_row(row, (status, columns), window, cx))
+                            .map(|row| result_row(row, (status, columns, roster), window, cx))
                     })
                     .collect::<Vec<_>>()
             },
@@ -1776,73 +1788,89 @@ const RESULTS_PAGE: usize = 8;
 /// field goes into the results, and Enter adds the active result (with none active, the
 /// field's Enter adds the best match). A result is known by its creature; its menu holds Add,
 /// Open in Lookup (Ctrl+click or a middle click on the row too) and Open in World.
-fn result_keys(results: &Arc<Vec<ResultRow>>) -> kit::Keys<SplatRoot> {
+fn result_keys(add: &AddView) -> kit::Keys<SplatRoot> {
+    let roster = add.roster;
     kit::Keys::new(
-        results.len(),
+        add.results.len(),
         RESULTS_PAGE,
         |root: &mut SplatRoot| &mut root.pages.encounters.results,
         move |root: &mut SplatRoot, row, _, cx| {
-            let Some(results) = current_results(root) else {
+            let Some(results) = current_results(root, roster) else {
                 return;
             };
             if let Some(result) = results.get(row)
                 && !result.in_roster
                 && result.unavailable.is_none()
             {
-                root.app.encounters.add_result(result.id, result.party);
+                root.app
+                    .encounters
+                    .add_result(roster, result.id, result.party);
                 cx.notify();
             }
         },
     )
-    .rows(results_index, |root: &mut SplatRoot, id| {
-        let Some(row) = results_index(root).row_of(id) else {
-            return Vec::new();
-        };
-        let Some(result) = current_results(root).and_then(|results| results.get(row).cloned())
-        else {
-            return Vec::new();
-        };
-        let (id, party) = (result.id, result.party);
-        let mut commands = Vec::new();
-        if !result.in_roster {
-            commands.push(
-                kit::RowCommand::menu("Add", move |root: &mut SplatRoot, _, cx| {
-                    root.app.encounters.add_result(id, party);
-                    cx.notify();
-                })
-                .blocked(result.unavailable.clone()),
-            );
-        }
-        commands.push(kit::RowCommand::keyed(
-            kit::RowAction::Beside,
-            "Open in Lookup",
+    .rows(
+        move |root: &mut SplatRoot| results_index(root, roster),
+        move |root: &mut SplatRoot, id| result_commands(root, roster, id),
+    )
+}
+
+/// A result's menu: Add, Open in Lookup, and Open in World for one that cannot be added.
+fn result_commands(
+    root: &mut SplatRoot,
+    roster: Roster,
+    id: &str,
+) -> Vec<kit::RowCommand<SplatRoot>> {
+    let Some(row) = results_index(root, roster).row_of(id) else {
+        return Vec::new();
+    };
+    let Some(result) = current_results(root, roster).and_then(|results| results.get(row).cloned())
+    else {
+        return Vec::new();
+    };
+    let (id, party) = (result.id, result.party);
+    let mut commands = Vec::new();
+    if !result.in_roster {
+        commands.push(
+            kit::RowCommand::menu("Add", move |root: &mut SplatRoot, _, cx| {
+                root.app.encounters.add_result(roster, id, party);
+                cx.notify();
+            })
+            .blocked(result.unavailable.clone()),
+        );
+    }
+    commands.push(kit::RowCommand::keyed(
+        kit::RowAction::Beside,
+        "Open in Lookup",
+        move |root: &mut SplatRoot, _, cx| {
+            root.app.encounters.peek = Some(id);
+            cx.notify();
+        },
+    ));
+    if result.unavailable.is_some() {
+        commands.push(kit::RowCommand::menu(
+            "Open in World",
             move |root: &mut SplatRoot, _, cx| {
-                root.app.encounters.peek = Some(id);
+                root.ctx.set(crate::requests::REVEAL_ENCOUNTER_NPC, id);
                 cx.notify();
             },
         ));
-        if result.unavailable.is_some() {
-            commands.push(kit::RowCommand::menu(
-                "Open in World",
-                move |root: &mut SplatRoot, _, cx| {
-                    root.ctx.set(crate::requests::REVEAL_ENCOUNTER_NPC, id);
-                    cx.notify();
-                },
-            ));
-        }
-        commands
-    })
+    }
+    commands
 }
 
 /// The search's results now (the page keeps them until the search or the roster changes).
-fn current_results(root: &mut SplatRoot) -> Option<Arc<Vec<ResultRow>>> {
+fn current_results(root: &mut SplatRoot, roster: Roster) -> Option<Arc<Vec<ResultRow>>> {
     let filter = filter(&root.ctx);
-    root.app.encounters.add_view(filter).map(|add| add.results)
+    root.app
+        .encounters
+        .add_view(roster, filter)
+        .map(|add| add.results)
 }
 
 /// The results by their creatures, built again only when the results are.
-fn results_index(root: &mut SplatRoot) -> std::rc::Rc<kit::RowIndex> {
-    let results = current_results(root).unwrap_or_default();
+fn results_index(root: &mut SplatRoot, roster: Roster) -> std::rc::Rc<kit::RowIndex> {
+    let results = current_results(root, roster).unwrap_or_default();
     root.pages.encounters.results_index.of(&results, |results| {
         results
             .iter()
@@ -1861,7 +1889,7 @@ fn result_id(result: &ResultRow) -> String {
 /// the widest facts, or on a line of its own under the facts when the columns wrap.
 fn result_row(
     row: &ResultRow,
-    (status, columns): (bool, ResultColumns),
+    (status, columns, roster): (bool, ResultColumns, Roster),
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -1912,7 +1940,7 @@ fn result_row(
             .density(Density::Read)
             .blocked(row.unavailable.clone())
             .on_click(cx.listener(move |root: &mut SplatRoot, _, _, cx| {
-                root.app.encounters.add_result(id, party);
+                root.app.encounters.add_result(roster, id, party);
                 cx.notify();
             }));
         let mut action = div().flex().flex_row().items_center().gap(S).child(add);

@@ -167,8 +167,23 @@ pub trait LinkSource: 'static {
 
     /// The link to the note `key` that the Reader reads back to that file and no other, showing
     /// `shown` when it is given (Ctrl+K on selected words), else the note's name; written for
-    /// `context` (`\|` in a table).
-    fn link(&self, key: &NoteKey, shown: Option<&str>, context: LinkContext) -> Option<NoteLink>;
+    /// `context` (`\|` in a table). Why there is none, in the DM's words: the note is gone, or
+    /// no link can name that file alone.
+    fn link(
+        &self,
+        key: &NoteKey,
+        shown: Option<&str>,
+        context: LinkContext,
+    ) -> Result<NoteLink, String>;
+
+    /// The link to an entry a row handed on (`kit::drag::Entry`, a drop on the note): that file
+    /// in that folder, at its heading, as `link` writes it; or why there is none.
+    fn entry_link(
+        &self,
+        entry: &crate::lookup::EntryFile,
+        shown: Option<&str>,
+        context: LinkContext,
+    ) -> Result<NoteLink, String>;
 
     /// Plan a note: where `make` would write it and the link to it, or why it would write none
     /// (the file is there), in the DM's words. Writes nothing.

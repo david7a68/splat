@@ -1114,6 +1114,8 @@ pub struct LootView {
 
 /// Add participants, as data.
 pub struct AddView {
+    /// The roster these results add to: the page's, handed back to each Add and drop.
+    pub roster: Roster,
     pub party: PartyButton,
     pub adding_to: Option<String>,
     pub search: String,
@@ -1641,9 +1643,34 @@ impl Encounters {
         self.make_it_yours(slot, forms::CreatureField::Cr, active);
     }
 
-    /// Add participants (`add_pane`), as data. The ranking is kept until its key changes.
-    pub fn add_view(&mut self, filter: Filter) -> Option<AddView> {
-        if self.draft.is_none() && self.group_draft.is_some() {
+    /// What `roster` takes now (`AddTo`); `None` when its draft is not open.
+    fn add_to(&self, roster: Roster) -> Option<AddTo<'_>> {
+        let snapshot = self.snapshot.as_ref()?;
+        Some(match roster {
+            Roster::Encounter => {
+                let draft = self.draft.as_ref()?;
+                let group = draft.adds_to_group();
+                AddTo {
+                    snapshot,
+                    roster: (!group).then_some(draft),
+                    unlinked: group,
+                }
+            }
+            Roster::Group => {
+                self.group_draft.as_ref()?;
+                AddTo {
+                    snapshot,
+                    roster: None,
+                    unlinked: true,
+                }
+            }
+        })
+    }
+
+    /// Add participants (`add_pane`) of `roster`, as data. The ranking is kept until its key
+    /// changes.
+    pub fn add_view(&mut self, roster: Roster, filter: Filter) -> Option<AddView> {
+        if roster == Roster::Group {
             return self.group_add_view(filter);
         }
         let snapshot = self.snapshot.as_ref()?;
@@ -1675,6 +1702,7 @@ impl Encounters {
         });
         let group = draft.target_group().is_some();
         let list = snapshot.search_list(group);
+        let listed = |stat: Uuid| snapshot.creatures.iter().any(|c| c.id == stat);
         let query = self.search.to_lowercase();
         let key = SearchKey {
             list: list.revision,
@@ -1692,7 +1720,12 @@ impl Encounters {
         {
             Some(kept) => kept.clone(),
             None => {
-                let already = |c: &Creature| !group && snapshot.already_on_roster(draft, c);
+                let to = AddTo {
+                    snapshot,
+                    roster: (!group).then_some(draft),
+                    unlinked: group,
+                };
+                let already = |c: &Creature| to.already(c, &listed);
                 let on_roster = if group { Vec::new() } else { roster.to_vec() };
                 let ranked = SearchRanked::rank(key, list, &filter, &already, on_roster);
                 let rows = ranked
@@ -1718,6 +1751,7 @@ impl Encounters {
             }
         };
         Some(AddView {
+            roster: Roster::Encounter,
             party,
             adding_to,
             search: self.search.clone(),
@@ -1730,6 +1764,7 @@ impl Encounters {
 
     /// Add creatures in the group editor: every creature no NPC links, none on a roster.
     fn group_add_view(&mut self, filter: Filter) -> Option<AddView> {
+        self.group_draft.as_ref()?;
         let snapshot = self.snapshot.as_ref()?;
         let list = snapshot.search_list(true);
         let key = SearchKey {
@@ -1766,6 +1801,7 @@ impl Encounters {
             }
         };
         Some(AddView {
+            roster: Roster::Group,
             party: PartyButton::None,
             adding_to: None,
             search: self.search.clone(),
@@ -1828,66 +1864,65 @@ impl Encounters {
         self.focus_search = true;
     }
 
-    /// A result's `Add`, or Enter on the best match: to the chosen group, or the roster.
-    pub fn add_result(&mut self, id: Uuid, party: bool) {
+    /// A result's `Add`, Enter on the best match, or a drop: to `roster` (in an encounter, to
+    /// the group the DM chose or the roster).
+    pub fn add_result(&mut self, roster: Roster, id: Uuid, party: bool) {
         let Some(snapshot) = self.snapshot.as_ref() else {
             return;
         };
-        if let Some(draft) = self.draft.as_mut() {
-            draft.add_selected(id, party, snapshot);
-            draft.keep_sides();
-        } else if let Some(group) = self.group_draft.as_mut() {
-            match snapshot.npc_stat_block(id) {
-                Some((stat, name)) => group.add_named(stat, name),
-                None => group.add(id),
+        match roster {
+            Roster::Encounter => {
+                let Some(draft) = self.draft.as_mut() else {
+                    return;
+                };
+                draft.add_selected(id, party, snapshot);
+                draft.keep_sides();
+            }
+            Roster::Group => {
+                let Some(group) = self.group_draft.as_mut() else {
+                    return;
+                };
+                match snapshot.npc_stat_block(id) {
+                    Some((stat, name)) => group.add_named(stat, name),
+                    None => group.add(id),
+                }
             }
         }
         self.focus_search = true;
     }
 
-    /// What an entry dropped on the open encounter or group adds (`kit::drag::Entry`), as the
-    /// Add list offers it: read at each step of a drag over the editor, so it costs O(1) in the
-    /// campaign's creatures (the roster is small). `None` with no editor open.
-    pub fn drop_rule(&self) -> Option<DropRule> {
-        let snapshot = self.snapshot.as_ref()?;
-        let roster = match (&self.draft, &self.group_draft) {
-            (Some(draft), _) => Some(
-                draft
-                    .setup
-                    .roster
-                    .iter()
-                    .filter_map(|slot| {
-                        let id = slot.creature.as_ref()?.id?;
-                        let name = slot
-                            .overrides
-                            .get("name")
-                            .and_then(Value::as_str)
-                            .map(str::to_owned);
-                        Some((id, name))
-                    })
-                    .collect(),
-            ),
-            (None, Some(_)) => None,
-            (None, None) => return None,
-        };
-        Some(DropRule {
-            creatures: snapshot.drops(),
-            roster,
-        })
+    /// The creature an entry dropped on `roster` adds (`kit::drag::Entry`), and whether it is
+    /// the party's copy: that file's creature, when the roster's Add list offers it (`AddTo`).
+    /// Read at each step of a drag over the roster: O(1) in the campaign's creatures (the
+    /// roster is small; the creatures by id are made at the first drag of a read).
+    pub fn drop_adds(
+        &self,
+        roster: Roster,
+        file: &splat_content_ui::lookup::EntryFile,
+    ) -> Option<(Uuid, bool)> {
+        let to = self.add_to(roster)?;
+        let creature = to.snapshot.creature_of_file(file)?;
+        let listed = |stat: Uuid| to.snapshot.creature_by_id(stat).is_some();
+        to.adds(creature, &listed)
+            .then_some((creature.id, creature.party))
     }
 
-    /// An entry dropped on the open encounter or group: the creature of that file, added by the
-    /// Add list's own function (`add_result`), when the Add list offers it. Whether it added.
-    pub fn add_dropped(&mut self, id: Uuid, path: &str) -> bool {
-        let Some(party) = self.drop_rule().and_then(|rule| rule.takes(id, path)) else {
+    /// An entry dropped on `roster`: the creature of that file, added by the Add list's own
+    /// function (`add_result`), when the Add list offers it. Whether it added.
+    pub fn add_dropped(
+        &mut self,
+        roster: Roster,
+        file: &splat_content_ui::lookup::EntryFile,
+    ) -> bool {
+        let Some((id, party)) = self.drop_adds(roster, file) else {
             return false;
         };
-        self.add_result(id, party);
+        self.add_result(roster, id, party);
         true
     }
 
     /// Enter in the search: the best match as typed, when it can be added (`creature_search`).
-    pub fn add_best_match(&mut self, results: &[ResultRow], close_names: bool) {
+    pub fn add_best_match(&mut self, roster: Roster, results: &[ResultRow], close_names: bool) {
         if self.search.trim().is_empty() || close_names {
             return;
         }
@@ -1895,41 +1930,46 @@ impl Encounters {
             && !first.in_roster
             && first.unavailable.is_none()
         {
-            self.add_result(first.id, first.party);
+            self.add_result(roster, first.id, first.party);
         }
     }
 }
 
-/// Which dropped entries the open editor takes (`Encounters::drop_rule`): the creatures the Add
-/// list offers with no fault, by id and file; and in an encounter, the roster's creatures (with
-/// a name of their own), so a party member or an NPC already in it is not added again, as its
-/// Add row says `In roster`.
-#[derive(Clone)]
-pub struct DropRule {
-    creatures: Arc<std::collections::HashMap<Uuid, Droppable>>,
-    roster: Option<Vec<(Uuid, Option<String>)>>,
+/// The roster a page draws: the encounter's (or the group the DM adds to in it), or the open
+/// group's. The page hands it to Add, Enter in the search, the drop mark and the drop, so each
+/// acts on the roster on screen; no function picks a draft by itself. Both drafts can be open:
+/// a group opened from the Session plan beside an encounter left open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Roster {
+    Encounter,
+    Group,
 }
 
-impl DropRule {
-    /// Whether the entry of `id` in the file `path` adds a creature: whether it is the party's
-    /// copy, or `None` when it adds nothing (another file of the id, no creature, or in the
-    /// roster).
-    pub fn takes(&self, id: Uuid, path: &str) -> Option<bool> {
-        let creature = self.creatures.get(&id).filter(|c| c.path == path)?;
-        let Some(roster) = &self.roster else {
-            return Some(creature.party);
-        };
-        let in_roster = |id: Uuid, name: Option<&str>| {
-            roster
-                .iter()
-                .any(|(slot, named)| *slot == id && (name.is_none() || named.as_deref() == name))
-        };
-        let already = (creature.party && in_roster(id, None))
-            || creature
-                .npc
-                .as_ref()
-                .is_some_and(|(stat, name)| in_roster(*stat, Some(name)));
-        (!already).then_some(creature.party)
+/// What a roster takes, read from the snapshot and its draft: the one rule for its Add list's
+/// rows and for a drop on it (`Encounters::add_to`).
+struct AddTo<'a> {
+    snapshot: &'a Snapshot,
+    /// The encounter's own roster, when the adds go there (not to a group): a party member or
+    /// an NPC already in it is `In roster`.
+    roster: Option<&'a Draft>,
+    /// Only creatures no NPC links: the adds go to a group.
+    unlinked: bool,
+}
+
+impl AddTo<'_> {
+    /// The creature is on the roster already (its Add row says `In roster`). `listed`: whether
+    /// an NPC's stat block is one of the snapshot's creatures.
+    fn already(&self, creature: &Creature, listed: &dyn Fn(Uuid) -> bool) -> bool {
+        self.roster
+            .is_some_and(|draft| self.snapshot.already_on_roster_by(draft, creature, listed))
+    }
+
+    /// The creature can be added here, as its Add row offers it: in the list, with no fault,
+    /// not on the roster already.
+    fn adds(&self, creature: &Creature, listed: &dyn Fn(Uuid) -> bool) -> bool {
+        (!self.unlinked || !creature.linked)
+            && creature.unavailable.is_none()
+            && !self.already(creature, listed)
     }
 }
 
@@ -2213,14 +2253,20 @@ impl Encounters {
     /// offers, with how many have each. Asked only while the filter's menu is open, and made
     /// once for each read of the campaign and each search (all creatures, or a group's): a
     /// frame where neither changed shares the kept ones.
-    pub fn filter_choices(&mut self) -> Arc<splat::content::creature_filter::Choices> {
+    pub fn filter_choices(
+        &mut self,
+        roster: Roster,
+    ) -> Arc<splat::content::creature_filter::Choices> {
         let Some(snapshot) = self.snapshot.as_ref() else {
             return Arc::default();
         };
-        let unlinked = self
-            .draft
-            .as_ref()
-            .is_none_or(|draft| draft.add_to.is_some());
+        let unlinked = match roster {
+            Roster::Encounter => self
+                .draft
+                .as_ref()
+                .is_none_or(|draft| draft.add_to.is_some()),
+            Roster::Group => true,
+        };
         let list = snapshot.search_list(unlinked);
         let key = (list.revision, unlinked);
         match &self.filter_choices {
