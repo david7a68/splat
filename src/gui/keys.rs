@@ -33,6 +33,10 @@ actions!(
         NextPane,
         /// Shift+F6: the keyboard to the previous pane.
         PreviousPane,
+        /// Ctrl+Tab: the next tab of the row that has or heads the keyboard.
+        NextTab,
+        /// Ctrl+Shift+Tab: the previous tab.
+        PreviousTab,
     ]
 );
 
@@ -49,6 +53,8 @@ pub(crate) enum AppKey {
     Forward,
     NextPane,
     PreviousPane,
+    NextTab,
+    PreviousTab,
     Escape,
     Undo,
     Settings,
@@ -118,6 +124,16 @@ pub(crate) const APP_KEYS: &[KeyRow<AppKey>] = &[
         "The keyboard to the previous pane, panel or tile",
     ),
     row(
+        AppKey::NextTab,
+        &[Chord::Ctrl("tab")],
+        "The next tab: of the row of tabs where the keyboard is, or over the page it is in",
+    ),
+    row(
+        AppKey::PreviousTab,
+        &[Chord::CtrlShift("tab")],
+        "The tab before",
+    ),
+    row(
         AppKey::Escape,
         &[Chord::Plain("escape")],
         "Close the open menu or dialog, then Notes, then Lookup; then the page\u{2019}s own step back",
@@ -143,7 +159,12 @@ pub(crate) const APP_KEYS: &[KeyRow<AppKey>] = &[
 /// The keys whose order the app's rows say (`Section::orders`): a page's own row of one is its
 /// step in that order. Escape's is `SplatRoot::take_escape`; Ctrl+Z's is `kit::undo_key` (a page
 /// that claims the key, the live run, is the place its Undo is pressed).
-const ORDERED: &[Chord] = &[Chord::Plain("escape"), Chord::Ctrl("z")];
+const ORDERED: &[Chord] = &[
+    Chord::Plain("escape"),
+    Chord::Ctrl("z"),
+    Chord::Ctrl("tab"),
+    Chord::CtrlShift("tab"),
+];
 
 /// Whether `event` is the app table's `key`, the one place that reads a listener's app key.
 pub(crate) fn is(key: AppKey, event: &gpui::KeyDownEvent, cx: &App) -> bool {
@@ -173,6 +194,8 @@ fn bound(key: AppKey) -> Vec<Bound> {
         ],
         AppKey::NextPane => one(Box::new(NextPane), None),
         AppKey::PreviousPane => one(Box::new(PreviousPane), None),
+        AppKey::NextTab => one(Box::new(NextTab), None),
+        AppKey::PreviousTab => one(Box::new(PreviousTab), None),
         AppKey::Escape => one(Box::new(super::Dismiss), Some("SplatRoot")),
         // A key listener, not an action (`SplatRoot::undo_key`): a field's own Ctrl+Z binding
         // comes first, and the press needs the key's place.
@@ -246,17 +269,17 @@ fn layer_id() -> ElementId {
 }
 
 /// Whether the Keys panel is open.
-pub(crate) fn open(cx: &App) -> bool {
-    kit::menu::is_open(&layer_id(), cx)
+pub(crate) fn open(window: &Window, cx: &App) -> bool {
+    kit::menu::is_open(&layer_id(), window, cx)
 }
 
 /// F1, `Keys` in the rail and `Keys` in Settings: open the Keys panel, or close it. It opens only
 /// over the page: under the close prompt, the copy dialog, a dialog or another open layer (a
 /// run row's menu that holds a pending choice), nothing opens, and that layer stays as it is.
 pub(crate) fn toggle(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
-    if open(cx) {
+    if open(window, cx) {
         kit::menu::close_open_popup(window, cx);
-    } else if !root.modal_open(cx) {
+    } else if !root.modal_open(window, cx) {
         root.reported = None;
         kit::menu::open_popup(layer_id(), window, cx);
     }
@@ -309,6 +332,33 @@ pub(crate) fn next_pane(
     step_pane(root, true, window, cx);
 }
 
+/// Ctrl+Tab or Ctrl+Shift+Tab: the row of tabs that has or heads the keyboard steps
+/// (`kit::tabs::step`). Over a raised layer, or with no such row, the key goes on: a DM screen
+/// tile's own tabs take it then.
+fn step_tab(forward: bool, window: &mut Window, cx: &mut Context<SplatRoot>) {
+    if kit::layer::raised_drawn(window, cx) || !kit::tabs::step(forward, window, cx) {
+        cx.propagate();
+    }
+}
+
+pub(crate) fn next_tab(
+    _: &mut SplatRoot,
+    _: &NextTab,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) {
+    step_tab(true, window, cx);
+}
+
+pub(crate) fn previous_tab(
+    _: &mut SplatRoot,
+    _: &PreviousTab,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) {
+    step_tab(false, window, cx);
+}
+
 pub(crate) fn previous_pane(
     root: &mut SplatRoot,
     _: &PreviousPane,
@@ -322,10 +372,10 @@ pub(crate) fn previous_pane(
 pub(crate) fn open_settings(
     root: &mut SplatRoot,
     _: &OpenSettings,
-    _: &mut Window,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    if !root.modal_open(cx) {
+    if !root.modal_open(window, cx) {
         root.show_page(Page::Settings, cx);
     }
 }
@@ -347,7 +397,7 @@ pub(crate) fn layer(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
-    if !open(cx) {
+    if !open(window, cx) {
         return None;
     }
     let id = layer_id();

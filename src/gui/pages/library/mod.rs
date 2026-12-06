@@ -290,7 +290,7 @@ fn list_key(
 /// the key goes on to the control that holds it.
 fn list_keys(root: &SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> bool {
     let ours = window.focused(cx).is_none() || root.focus.is_focused(window);
-    if ours && !root.modal_open(cx) {
+    if ours && !root.modal_open(window, cx) {
         true
     } else {
         cx.propagate();
@@ -308,12 +308,15 @@ pub(crate) fn save_key(root: &mut SplatRoot, _: &mut Context<SplatRoot>) {
 fn dismiss(
     root: &mut SplatRoot,
     _: &crate::gui::Dismiss,
-    _: &mut Window,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
     let library = &mut root.app.library;
     let (package_form, new_form) = library.forms();
-    if kit::menu::any_open(cx) || kit::dialog::any_open(cx) || !(package_form || new_form) {
+    if kit::menu::any_open(window, cx)
+        || kit::dialog::any_open(window, cx)
+        || !(package_form || new_form)
+    {
         cx.propagate();
         return;
     }

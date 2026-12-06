@@ -440,7 +440,7 @@ fn add_name_rule_remove_and_save() {
     shell.click("More actions for Rest at the old mill");
     shell.settle();
     assert!(
-        shell.update(|root, _, cx| root.modal_open(cx)),
+        shell.update(|root, window, cx| root.modal_open(window, cx)),
         "the menu is open"
     );
     shell.press("ctrl-s");

@@ -19,6 +19,18 @@ use gpui::{
 use std::ops::Range;
 use std::rc::Rc;
 
+/// The key context of a key list: it takes its own arrows ([`walking`]).
+const WALKS: &str = "KeyList";
+
+/// Whether a key list has the keyboard: Up and Down are its own, so a layer around it (a popover)
+/// leaves them to it.
+pub(super) fn walking(window: &Window) -> bool {
+    window
+        .context_stack()
+        .iter()
+        .any(|context| context.contains(WALKS))
+}
+
 /// A key list's state: its scroll and its active row. The one owner of both.
 #[derive(Default)]
 pub struct KeyList {
@@ -162,6 +174,7 @@ impl KeyList {
         let keys = ElementId::NamedChild(std::sync::Arc::new(id.clone()), "keys".into());
         let list = div()
             .id(keys.clone())
+            .key_context(WALKS)
             .role(gpui::Role::ListBox)
             .aria_label(name.clone())
             .rounded(RADIUS_CONTROL)
@@ -195,6 +208,7 @@ impl KeyList {
         let keys = ElementId::NamedChild(std::sync::Arc::new(id.clone()), "keys".into());
         let list = div()
             .id(keys.clone())
+            .key_context(WALKS)
             .role(gpui::Role::ListBox)
             .aria_label(name.clone())
             .rounded(RADIUS_CONTROL)
@@ -779,12 +793,13 @@ impl<V: 'static> Keys<V> {
         view: &mut V,
         list_id: &ElementId,
         row: usize,
+        window: &Window,
         cx: &mut Context<V>,
     ) -> Option<AnyElement> {
         let rows = self.rows.clone()?;
         let open = (self.owner)(view).objects.menu.clone()?;
         let id = menu_id(list_id, &open);
-        if !super::menu::is_open(&id, cx) {
+        if !super::menu::is_open(&id, window, cx) {
             let list = (self.owner)(view);
             list.objects.menu = None;
             list.objects.menu_commands = None;
@@ -1035,7 +1050,7 @@ impl<V: 'static> Keys<V> {
                         });
                     let menu = match &menus {
                         Menus::Asked => entity
-                            .update(cx, |view, cx| keys.menu(view, &list_id, at, cx))
+                            .update(cx, |view, cx| keys.menu(view, &list_id, at, window, cx))
                             .ok()
                             .flatten(),
                         Menus::Made(made) => {
@@ -1154,7 +1169,7 @@ impl<V: 'static> Keys<V> {
         let open = (self.owner)(view).objects.menu.clone();
         let made = self.rows.clone().and_then(|rows| {
             let row = (rows.index)(view).row_of(open.as_deref()?)?;
-            Some((row, self.menu(view, &id, row, cx)?))
+            Some((row, self.menu(view, &id, row, window, cx)?))
         });
         let framed = self.framed(
             &id,

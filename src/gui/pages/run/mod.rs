@@ -139,7 +139,7 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
         if let Some((row, id)) = asked {
             if run.take_ask_menu() {
                 kit::menu::open_popup(id, window, cx);
-            } else if !kit::menu::is_open(&id, cx) {
+            } else if !kit::menu::is_open(&id, window, cx) {
                 run.row_choice(row, crate::encounter_run::rolling::RowChoice::Cancel);
             }
         }

@@ -3635,6 +3635,9 @@ impl Lookup {
                 self.files_changed = true;
             }
         }
+        if self.campaign.as_ref().map(|c| c.id) != active.as_ref().map(|c| c.id) {
+            self.transition(Transition::Campaign(active.as_ref().map(|c| c.id)));
+        }
         self.campaign = active.clone();
         let scope = (
             active.as_ref().map(|c| c.id),
@@ -3657,7 +3660,7 @@ impl Lookup {
                             if let Some(id) = self.waiting_for.take() {
                                 self.current = index.position(id);
                                 self.generated_shown = false;
-                                self.held.card_closed();
+                                self.transition(Transition::View);
                             }
                             self.index = Some(Arc::new(index));
                             self.matches = None;
@@ -3864,6 +3867,7 @@ impl Lookup {
             } else {
                 self.trackers_shown = true;
                 self.trackers_from_top = true;
+                self.transition(Transition::View);
             }
             return;
         }
@@ -3880,6 +3884,16 @@ impl Lookup {
             self.open = true;
             self.trackers_shown = true;
             self.trackers_from_top = true;
+            self.transition(Transition::View);
+        }
+    }
+
+    /// Lookup's one transition out of a view or a campaign: it ends what the old one held for
+    /// the card (`HeldNpc`): its Undos for another view, a Discard's Undo of another campaign.
+    fn transition(&mut self, to: Transition) {
+        match to {
+            Transition::View => self.held.card_closed(),
+            Transition::Campaign(campaign) => self.held.campaign_changed(campaign),
         }
     }
 
@@ -4194,12 +4208,12 @@ impl Lookup {
                 self.current = Some(position);
                 self.reading_written = None;
                 self.generated_shown = false;
-                self.held.card_closed();
+                self.transition(Transition::View);
             }
             Landing::Written(at) => {
                 self.reading_written = Some(at);
                 self.generated_shown = false;
-                self.held.card_closed();
+                self.transition(Transition::View);
             }
             Landing::Card => self.generated_shown = true,
         }
@@ -4358,6 +4372,12 @@ impl splat_campaign::trackers::RuleSource for ContentIndex {
 
 #[path = "lookup/card.rs"]
 pub mod card;
+/// What Lookup moves to (`Lookup::transition`): another view, or another campaign.
+enum Transition {
+    View,
+    Campaign(Option<Uuid>),
+}
+
 #[path = "lookup/embed.rs"]
 pub mod embed;
 #[path = "lookup/held.rs"]

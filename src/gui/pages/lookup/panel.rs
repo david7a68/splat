@@ -190,6 +190,25 @@ pub(crate) fn view(
     if let Some(error) = lookup.create_error() {
         column = column.child(Message::new(Tone::Error, error.to_owned()));
     }
+    // The NPC that Discard let go, with its Undo, until the next roll or another view.
+    if let Some(name) = lookup.discarded_name() {
+        let step =
+            crate::design::outcome::UndoStep::of(crate::design::outcome::Verb::Discard, name);
+        let press = cx.listener(|root: &mut SplatRoot, _: &(), _, cx| {
+            root.app.lookup.undo_discard_generated();
+            cx.notify();
+        });
+        column = column.child(
+            Message::new(Tone::Info, format!("{name} draft discarded.")).action(kit::Undo::new(
+                &root.pages.lookup.undo_scope(),
+                None,
+                Button::quiet("lookup-undo-discard-npc", step.label())
+                    .density(Density::Read)
+                    .line_start(),
+                move |window, cx| press(&(), window, cx),
+            )),
+        );
+    }
     if lookup.offers_results() {
         column = column.child(
             Button::quiet(

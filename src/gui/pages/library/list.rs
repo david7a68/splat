@@ -408,6 +408,7 @@ pub(super) fn entries_column(
                     "library-filter",
                     &library.filter(),
                     || library.filter_choices(),
+                    window,
                     cx,
                 )
                 .facts(facts)

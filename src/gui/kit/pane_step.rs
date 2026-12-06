@@ -70,14 +70,20 @@ pub(super) fn begin_frame(window: &Window, cx: &mut App) {
     });
 }
 
-/// The window closes: what F6 kept for it goes.
-pub fn forget(window: &Window, cx: &mut App) {
-    let handle = window.window_handle();
-    if let Some(windows) = cx.try_global::<Windows>()
-        && windows.0.contains_key(&handle)
-    {
-        cx.global_mut::<Windows>().0.remove(&handle);
+/// The window closed (`kit::window_closed`): its entry goes.
+pub(super) fn forget(id: gpui::WindowId, cx: &mut App) {
+    if cx.has_global::<Windows>() {
+        cx.global_mut::<Windows>()
+            .0
+            .retain(|handle, _| handle.window_id() != id);
     }
+}
+
+/// Whether the app keeps an entry for the window `id`: for tests.
+#[cfg(test)]
+pub(super) fn keeps(id: gpui::WindowId, cx: &App) -> bool {
+    cx.try_global::<Windows>()
+        .is_some_and(|map| map.0.keys().any(|handle| handle.window_id() == id))
 }
 
 /// Make `element` the pane `name`, for a pane with no Undo scope (`kit::Pane`). It sets the

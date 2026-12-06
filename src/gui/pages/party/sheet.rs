@@ -40,7 +40,12 @@ pub(super) fn view(
         )
         .into_any_element();
     };
-    let mut column = div().flex().flex_col().size_full().min_w_0();
+    // The page tabs head the whole sheet (`kit::tabs::scope`).
+    let mut column = kit::tabs::scope(div(), "party-sheet-pages")
+        .flex()
+        .flex_col()
+        .size_full()
+        .min_w_0();
     if let Some(error) = root.app.party.reader.errors.get(&selected) {
         column = column.child(div().pb(S).child(Message::new(Tone::Error, error.clone())));
     }

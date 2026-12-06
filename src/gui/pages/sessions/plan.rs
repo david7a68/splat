@@ -288,8 +288,8 @@ pub(super) fn render(
         window.focus(&fight_focus, cx);
     }
     let menus = [
-        add_menu(root, AddMenu::FIGHT, &view, Some(&fight_focus), cx),
-        add_menu(root, AddMenu::GROUP, &view, None, cx),
+        add_menu(root, AddMenu::FIGHT, &view, Some(&fight_focus), window, cx),
+        add_menu(root, AddMenu::GROUP, &view, None, window, cx),
     ];
     let body = body(
         view,
@@ -642,13 +642,14 @@ fn add_menu(
     menu: AddMenu,
     view: &PlanView,
     focus: Option<&gpui::FocusHandle>,
+    window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
     let group = menu.group;
     let menu_id = id(menu.id);
     // The search takes the keyboard once, as the menu opens.
-    let open = kit::menu::is_open(&menu_id, cx);
+    let open = kit::menu::is_open(&menu_id, window, cx);
     let was_open = std::mem::replace(
         &mut root.pages.sessions.add_menu_open[usize::from(group)],
         open,
