@@ -1993,7 +1993,11 @@ note or a plain file uses an entry through a reference field, or a link or an em
 name, path, key or id); one function answers which notes use a package (`PackageSelection::campaign_users`, from
 the campaign folder's index, `Folder::users`) for this message, the package list and the removal's warning. For a
 package Splat cannot find, it answers from what the package held when the page last saw it; when it never saw
-it, the words say Splat cannot tell which notes use it, never that none do. After `Remove from this
+it, the words say Splat cannot tell which notes use it, never that none do. A note whose requirements Splat
+cannot read, or a Splat note that does not parse, may use any entry: the words name its file (`Splat cannot
+read what Ledger.md needs, so it may use them.`). A link leads where Lookup follows it (`content::links`): a
+name that a campaign copy (the campaign's own, not a package's) shares with its original opens the copy, so it
+is no use of the original. After `Remove from this
 campaign`, the result says what was done first, a success with its Undo (`Ashen Marches removed from this
 campaign.` with `Undo remove Ashen Marches`); the warning about the notes that still use its entries
 follows it (`Bridge Ambush and Shrine of Cinders now use entries Splat cannot find.`), with one `Open <name>`
@@ -2435,7 +2439,13 @@ row, member or field stay there.
 
 Encounters uses one column, at most `LIST_MEASURE` (880 px), with IN PROGRESS, READY TO RUN, GROUPS and
 HISTORY in that order. The counts are in those headings (`IN PROGRESS 2`), so the page header's context stays
-empty once the campaign is read (`Reading encounters…` before). Groups and History start closed when they have rows. The list keeps the scroll bar's lane
+empty once the campaign is read (`Reading encounters…` before). A search field heads the list (`Find an
+encounter, group or run by name…`): it keeps, in every section, the rows whose names hold its words in any case,
+and the headings count what it keeps. Ready, Groups and History each keep an index of their names, made with the
+rows, so a search reads only the names its words can be in; Escape in the field and `Clear` beside it empty it. A
+Ready row whose encounter a session's plan links says so on a third line, `Planned in Session 4` (`Planned in
+Sessions 4 and 7`; past three, `and 2 more`), from the plans' index (`PlannedIn`), which a read of the session
+folder that changed a note makes again. Groups and History start closed when they have rows. The list keeps the scroll bar's lane
 whether or not the bar shows, so opening Groups moves no row action; the creature results and the encounter
 roster keep it too, so `Add` and the row menus stay put as a list grows or shrinks. When the run folder cannot be
 read (a folder that held runs is gone, or cannot be listed), In progress and History say so (`Splat cannot read the
@@ -2503,7 +2513,18 @@ then the side, then the XP number, through the one difficulty line (`difficulty:
 never adds a line. The answer is worked out when the encounter, the saved sheets or the rules
 change, and when the editor's draft changes; never on a frame with no change.
 
-A Ready row's menu has `Remove` after Edit encounter. It acts only for an encounter with no saved run
+A Ready row's menu has `Duplicate` after Edit encounter: a new note in `Encounters/` with a new id and the next
+free name (`Bridge Ambush copy`, then `Bridge Ambush copy 2`), with the roster, loot and text, and none of its saved
+runs or History. The name and the file are chosen together: a name that an encounter has, or whose file is there, takes
+the next number. The copy is made as Copy to campaign makes one (`content_workspace::fresh_copy`, the one list of what
+a copy does not keep): no key, not `Keep in Ready when played`, and `\n` line endings. The copy opens, and its result, `Made Bridge Ambush copy from Bridge Ambush.` with `Undo copy
+encounter Bridge Ambush copy`, shows in its editor and in the list. The copy owns its result by its id: another
+Duplicate keeps it, and it ends with its Undo, a reload of the campaign, or a read that no longer finds the copy. Undo
+removes the copy only while it holds the bytes Duplicate wrote, its editor has no changes, and Remove would act on it
+(`list::removal_blocked`, the one test for both: a saved run of the copy keeps it); otherwise it says why and removes
+nothing. A write or a removal the system did not confirm says so in the footer.
+
+A Ready row's menu has `Remove` after Duplicate. It acts only for an encounter with no saved run
 (unfinished, ended, or unreadable but named), and is blocked with its reason otherwise. It removes the
 encounter's file and says `Removed encounter <name>.` with `Undo remove encounter <name>`, as a saved group's
 `Remove` does (`Removed group <name>.`, `Undo remove group <name>`); the Undo writes the file back only where no
@@ -2568,6 +2589,29 @@ Start, a reload or another campaign ends it. Creatures of several unreadable fil
 on and retains names and starting values, with one Undo. In a group's editor, Use says `Replaced Unknown creature
 with Ember Cultist.` with `Undo replacement` in the editor's footer, where Remove's result goes; the newest member result owns
 that line. Undo puts back only the creature, so later edits stay; a move or a removal ends it.
+
+`New creature`, a quiet action under the search in Add participants, makes up a creature that is in no package
+(T8): the creature pane opens in Add participants' place, headed `New creature`, with its name taking the keyboard,
+then Hit points, Armor class, Initiative (its bonus, `+2`) and CR (`2`, `1/4`). Its first Save writes it as this
+campaign's creature in `Creatures/` and adds it where Add puts a creature; its XP counts as any creature's does, from
+its CR. That Save leaves `Made creature <name>.` with `Undo make creature <name>`, owned by the creature's id, in the
+editor and in the list (a discarded encounter draft does not hide that the note is there). Its Undo takes the
+creature off the open roster and removes its note, only while the note holds the bytes the Save wrote, its form has
+no changes, and the open encounter's saved roster does not name it; otherwise it says why. A name that another entry
+has gets the warning Copy to campaign gives (`copy_dialog::name_taken_warning`, one rule for both) under the name,
+before Save. Hit points and armour class take the one check the run's Arrivals uses (`ad_hoc::hit_points`,
+`ad_hoc::armor_class`).
+
+A roster row whose creature has no XP says `XP not known` in the warning tone on its second line, with the
+link `Set CR`: it opens the creature pane with its CR taking the keyboard (the link's hover names the file whose CR does
+not read). `Make it yours` and `Set CR` open a package creature the same way: as a draft of a campaign copy, headed
+`Copy of <creature>`, that writes nothing until `Save creature`, which makes the copy and puts it in that row; closing
+it leaves no copy and the row as it was. The copy is work no file has yet, so its form says `Unsaved` from the start: Save makes it with no field changed, and `Discard creature changes` keeps its Undo. The focus is part of the open: a refused open (another creature has changes)
+changes no form, no focus and no text. On a creature that has a note, Save checks and writes only the fields the DM
+changed, so a value the reader accepts and the form does not show (`None`) stays. The pane's CR is saved with its XP
+and proficiency bonus (`1/2 (XP 100; PB +2)`), and keeps the challenge words the field does not show
+(`None (see the lair)` set to `2` is `2 (see the lair; XP 450; PB +2)`). `Discard creature changes` keeps the form
+whole, with `Undo discard of <name>`, until another creature form opens.
 
 Roster rows have name and detail, quiet Edit and a row menu. Sides sit on the second line and change in Edit.
 Menus hold ordering, duplication, Make it yours (a package creature) or Edit creature (the campaign's own) and Remove; missing rows keep Edit and Remove there. A menu choice's
@@ -2681,7 +2725,9 @@ row's end while there is room beside the widest state word and Discard, else a l
 are reserved whether or not their reason shows, so the first edit or the first member moves no field.
 
 A change form (group member or roster slot) has one right edge: Display name, Note, the Other effect field with its
-Add, and the Loot field end at one x. `Roll on a table` follows the Loot field.
+Add, and the Loot field end at one x. `Roll on a table` follows the Loot field. The press that opens the form puts the keyboard in Display
+name with its words selected, so the DM types at once. Escape in Display name, Note or Other effect closes the form,
+as Done does.
 
 Groups has one level of headings: For any encounter, each encounter, then Encounter deleted. A heading after a
 group has `M` more room above it than below it, so it reads as the start of its groups. Rows keep Edit
