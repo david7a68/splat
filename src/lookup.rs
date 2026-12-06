@@ -2618,7 +2618,9 @@ impl ContentIndex {
     pub fn portrait(&self, text: &str) -> Option<std::path::PathBuf> {
         match self.images.find(&world::first_image(text)?) {
             world::ImageFound::Found(path) => Some(path.to_path_buf()),
-            world::ImageFound::Several(..) | world::ImageFound::Missing => None,
+            world::ImageFound::Several(..)
+            | world::ImageFound::Outside(_)
+            | world::ImageFound::Missing => None,
         }
     }
 
