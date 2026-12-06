@@ -5460,12 +5460,8 @@ fn plan_fight_picker_search() {
     );
     let before = note_words(&mut shell);
     // The words laid out in view (`Shell::texts`): the menu's reason, or a message.
-    let says = |shell: &mut Shell, why: &str| {
-        shell
-            .texts()
-            .iter()
-            .any(|(words, _)| words.contains(why))
-    };
+    let says =
+        |shell: &mut Shell, why: &str| shell.texts().iter().any(|(words, _)| words.contains(why));
     shell.press("down");
     shell.press("enter");
     assert_eq!(
@@ -5475,7 +5471,10 @@ fn plan_fight_picker_search() {
     );
     // A refusal keeps the menu: its words, its rows and the keyboard, and it says why there.
     assert!(
-        says(&mut shell, "More than one fight or group is named Bridge Ambush"),
+        says(
+            &mut shell,
+            "More than one fight or group is named Bridge Ambush"
+        ),
         "the pick says why: {:?}",
         shell.texts()
     );
@@ -5509,7 +5508,10 @@ fn plan_fight_picker_search() {
         "a copy that keeps the fight's id plans nothing"
     );
     assert!(
-        says(&mut shell, "Another file has the id of Encounters/Old Bridge.md"),
+        says(
+            &mut shell,
+            "Another file has the id of Encounters/Old Bridge.md"
+        ),
         "the pick says why: {:?}",
         shell.texts()
     );
@@ -5543,7 +5545,10 @@ fn plan_fight_picker_search() {
         "a fight that left plans nothing"
     );
     assert!(
-        says(&mut shell, "Encounters/Fight 9.md is no longer in the campaign"),
+        says(
+            &mut shell,
+            "Encounters/Fight 9.md is no longer in the campaign"
+        ),
         "the pick says why: {:?}",
         shell.texts()
     );
