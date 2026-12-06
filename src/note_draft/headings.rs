@@ -147,6 +147,9 @@ pub enum Kind<'a> {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Headings {
     list: Vec<Heading>,
+    /// For each of `list`, where its section ends: the start of the next heading of its level
+    /// or higher, or the words' end (`section_end`).
+    ends: Vec<usize>,
     /// Each code block, with its fences, at any depth: words in one show as code.
     pub code: Vec<Range<usize>>,
     /// For each of `code`, whether it is closed (`Kind::Code`).
@@ -240,12 +243,35 @@ pub fn headings(body: &str) -> Headings {
             _ => {}
         }
     }
+    let ends = section_ends(&list, body.len());
     Headings {
         list,
+        ends,
         code,
         closed,
         len: body.len(),
     }
+}
+
+/// Where each heading's section ends (`Headings::ends`), in one walk from the last heading
+/// back: the headings after one that are not of its level or higher are the ones a stack
+/// leaves out, so each heading is pushed and taken once.
+fn section_ends(list: &[Heading], len: usize) -> Vec<usize> {
+    let mut ends = vec![len; list.len()];
+    let mut after: Vec<usize> = Vec::new();
+    for (at, heading) in list.iter().enumerate().rev() {
+        while after
+            .last()
+            .is_some_and(|next| list[*next].level > heading.level)
+        {
+            after.pop();
+        }
+        if let Some(next) = after.last() {
+            ends[at] = list[*next].lines.start;
+        }
+        after.push(at);
+    }
+    ends
 }
 
 /// Whether a fenced code block's words (`range` of the parse: from its opening fence through
@@ -316,6 +342,24 @@ impl Headings {
         self.list.iter()
     }
 
+    /// The headings, in the note's order.
+    pub fn as_slice(&self) -> &[Heading] {
+        &self.list
+    }
+
+    /// The end of the section of heading `at` (of `as_slice`): the start of the next heading of
+    /// its level or higher, or the words' end.
+    pub fn section_end(&self, at: usize) -> usize {
+        self.ends[at]
+    }
+
+    /// The heading whose lines start at byte `start`, by its place in `as_slice`.
+    pub fn starting_at(&self, start: usize) -> Option<usize> {
+        self.list
+            .binary_search_by_key(&start, |heading| heading.lines.start)
+            .ok()
+    }
+
     /// Whether byte `at` of the words is in a heading's lines.
     pub fn holds(&self, at: usize) -> bool {
         self.heading_holding(at).is_some()
@@ -344,15 +388,9 @@ impl Headings {
             .iter()
             .enumerate()
             .filter(move |(_, heading)| heading.key == name)
-            .map(move |(at, heading)| {
-                let end = self.list[at + 1..]
-                    .iter()
-                    .find(|next| next.level <= heading.level)
-                    .map_or(body.len(), |next| next.lines.start);
-                Section {
-                    heading: heading.lines.clone(),
-                    words: heading.lines.end..end.max(heading.lines.end),
-                }
+            .map(move |(at, heading)| Section {
+                heading: heading.lines.clone(),
+                words: heading.lines.end..self.ends[at].max(heading.lines.end),
             })
     }
 

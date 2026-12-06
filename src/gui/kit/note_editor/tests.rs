@@ -7881,6 +7881,38 @@ fn a_quiet_frame_does_nothing() {
         (1, 0, 1),
         "the art index: one prepare and one split"
     );
+    // Heading folds cost a typed letter nothing that grows with the note while no fold exists:
+    // no heading is read for them, and the Reader's one prepare is its parse (its fold controls
+    // come from it). With a fold, a typed letter reads the headings once (the owner checks the
+    // fold against them) and prepares as before; a quiet frame reads and prepares nothing.
+    let read = splat_content_ui::note_draft::headings::headings_read;
+    let prepares = || crate::gui::kit::markdown::PREPARES.with(Cell::get);
+    let feed = NOTE.find("Feed").unwrap();
+    pair.reset(&mut shell, Which::Note, NOTE, feed..feed, false);
+    let before = (read(), prepares());
+    shell.type_text("x");
+    let unfolded = (read() - before.0, prepares() - before.1);
+    assert_eq!(unfolded.0, 0, "no fold: a typed letter reads no heading");
+    shell.press("ctrl-shift-[");
+    let tonight = NOTE.find("## Tonight").unwrap() + "## Tonight".len();
+    assert_eq!(
+        pair.state(&mut shell, Which::Note).1,
+        tonight..tonight,
+        "Tonight is folded"
+    );
+    pair.note.set_caret_now(&mut shell, 0);
+    let before = (read(), prepares());
+    shell.type_text("y");
+    assert_eq!(
+        (read() - before.0, prepares() - before.1),
+        (1, unfolded.1),
+        "a fold: one read of the headings, and the prepares of a note with none"
+    );
+    let before = (read(), prepares());
+    for _ in 0..3 {
+        shell.update(|_, _, cx| cx.notify());
+    }
+    assert_eq!((read(), prepares()), before, "a quiet frame with a fold");
     // The Reader keys its blocks on the note's string, not a hash of it: a change through each
     // door is drawn, each one at the same length.
     let drawn =

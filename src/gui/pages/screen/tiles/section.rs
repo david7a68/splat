@@ -51,15 +51,6 @@ pub(crate) enum NoteDraft {
     World { campaign: Uuid, id: Uuid },
 }
 
-impl From<NoteDraft> for crate::gui::pages::NoteOf {
-    fn from(draft: NoteDraft) -> Self {
-        match draft {
-            NoteDraft::Session(session) => Self::Session(session),
-            NoteDraft::World { campaign, id } => Self::World { campaign, id },
-        }
-    }
-}
-
 impl NoteDraft {
     /// The draft's words now, with their headings (read once per change of the words).
     fn words(self, root: &SplatRoot) -> Option<(Snapshot, Arc<Headings>)> {
@@ -1071,14 +1062,12 @@ fn editing(
     let edits = room.key.clone();
     let presentation = super::super::tabs::presentation(root, &room.key).expect("selected editor");
     let steps = presentation.clone();
-    let folds = root.pages.note_folds.of(draft.into(), cx);
     let mut editor = kit::NoteEditor::new(
         element(&room.key, "note"),
         snapshot,
         crate::gui::links::note_links(root, cx),
     )
     .handle(&handle)
-    .folds(&folds)
     .name(heading.clone())
     .scroll_in(&scroll)
     .marked_by_caller()

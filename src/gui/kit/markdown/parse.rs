@@ -8,7 +8,6 @@ use crate::markdown_view::{FILE_LINK, LinkTarget};
 use gpui::{Hsla, Pixels};
 use pulldown_cmark::{CowStr, Event, HeadingLevel, Tag, TagEnd};
 use splat_content_ui::note_editor::callout;
-use splat_content_ui::note_editor::folds::HeadingKey;
 use std::borrow::Cow;
 use std::ops::Range;
 use std::path::PathBuf;
@@ -282,12 +281,13 @@ impl FoldMark {
     }
 }
 
-/// What a fold control folds: a callout the reader holds (Read), or a heading's section, which
-/// the note's one fold owner holds (Write, `HeadingMark`).
+/// What a fold control folds: a callout the reader holds (Read), or a heading's section, by the
+/// start of the heading's line, which the note's one fold owner holds (Write,
+/// `Markdown::heading_folds`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum FoldOf {
     Callout(FoldKey),
-    Heading(HeadingKey),
+    Heading(usize),
 }
 
 #[cfg(test)]
@@ -299,18 +299,6 @@ impl FoldOf {
             Self::Heading(_) => panic!("the fold of a heading, not of a callout"),
         }
     }
-}
-
-/// A heading of the words that heads a section with words under it, as the note's fold owner
-/// gives it (`Markdown::heading_folds`): its line and body (`note_editor::folds::heading_sections`),
-/// its key, and whether this view hides the body (`NoteFolds::hidden`). The parse draws the
-/// heading's fold control, and leaves out the body of a folded one.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct HeadingMark {
-    pub line: Range<usize>,
-    pub key: HeadingKey,
-    pub body: Range<usize>,
-    pub folded: bool,
 }
 
 /// One foldable callout of a document's words: its place among every foldable callout of the
@@ -648,8 +636,10 @@ pub(crate) struct Inputs<'a> {
     /// How the reader holds each foldable callout, by its key (`as_written` for none held
     /// another way). Write draws every callout whole.
     pub folds: &'a dyn Fn(FoldKey) -> FoldState,
-    /// The headings that fold, by their line's start (`HeadingMark`): none outside Write.
-    pub headings: &'a [HeadingMark],
+    /// Each heading of the note's own words (outside quotes, lists, footnotes and comments)
+    /// that has words under it draws a fold control (`FoldOf::Heading`): Write with heading
+    /// folds only (`Markdown::heading_folds`).
+    pub fold_headings: bool,
     /// The notes shown around this document's embeds, the outermost first and this document
     /// last (`lookup::embed::shown`): a paragraph that is only an embed of a note draws the
     /// note's words. None: every embed is a link.
@@ -690,7 +680,7 @@ struct Targets {
     fold: Option<FoldMark>,
 }
 
-/// A heading's own marker bytes, its fold control's (`HeadingMark`): its `#` marks, or the
+/// A heading's own marker bytes, its fold control's (`FoldOf::Heading`): its `#` marks, or the
 /// underline of an underlined heading. No link starts there.
 fn heading_marker(parsed: &str, line: &Range<usize>) -> Range<usize> {
     let words = parsed.get(line.clone()).unwrap_or_default();
@@ -700,6 +690,134 @@ fn heading_marker(parsed: &str, line: &Range<usize>) -> Range<usize> {
     }
     let under = words.rfind('\n').map_or(0, |at| at + 1);
     line.start + under..line.end
+}
+
+/// The headings that fold (`Inputs::fold_headings`), read in the parse's one walk: each heading
+/// of the note's own words (outside quotes, lists, footnotes and comments) whose section has
+/// words under it draws a fold control on its marks (`FoldOf::Heading`). A section ends at the
+/// next such heading of its level or higher, so it is known to have words, or none, only then:
+/// its control is given then, to the heading's paragraph. No second parse, and each heading is
+/// taken once.
+#[derive(Default)]
+struct HeadingSections {
+    /// The sections being read, the outermost first.
+    open: Vec<OpenSection>,
+    /// How deep the parse is in quotes, lists and footnotes.
+    nest: usize,
+}
+
+struct OpenSection {
+    level: HeadingLevel,
+    /// The heading's own range, and the start of its line.
+    range: Range<usize>,
+    line: usize,
+    /// The heading's paragraph, once made (`HeadingSections::headed`).
+    block: Option<usize>,
+    /// Whether an event came after the heading inside the section.
+    words: bool,
+}
+
+impl HeadingSections {
+    fn event(
+        &mut self,
+        event: &Event<'_>,
+        range: &Range<usize>,
+        in_heading: bool,
+        (parsed, comments): (&str, &[Range<usize>]),
+        blocks: &mut Blocks,
+    ) {
+        match event {
+            Event::Start(Tag::BlockQuote(_) | Tag::List(_) | Tag::FootnoteDefinition(_)) => {
+                self.nest += 1;
+            }
+            Event::End(TagEnd::BlockQuote(_) | TagEnd::List(_) | TagEnd::FootnoteDefinition) => {
+                self.nest = self.nest.saturating_sub(1);
+                return;
+            }
+            Event::Start(Tag::Heading { level, .. })
+                if self.nest == 0 && !commented(comments, range.start) =>
+            {
+                while self.open.last().is_some_and(|open| open.level >= *level) {
+                    let open = self.open.pop().expect("one is open");
+                    Self::close(open, range.start, parsed, blocks);
+                }
+                self.words();
+                let line = parsed[..range.start].rfind('\n').map_or(0, |at| at + 1);
+                let end = range.start + parsed[range.clone()].trim_end_matches(['\n', '\r']).len();
+                self.open.push(OpenSection {
+                    level: *level,
+                    range: range.start..end,
+                    line,
+                    block: None,
+                    words: false,
+                });
+                return;
+            }
+            Event::End(TagEnd::Heading(_)) => return,
+            _ if in_heading => return,
+            _ => {}
+        }
+        self.words();
+    }
+
+    /// The heading being read is the paragraph `block`.
+    fn headed(&mut self, block: usize) {
+        if let Some(open) = self.open.last_mut()
+            && open.block.is_none()
+            && !open.words
+        {
+            open.block = Some(block);
+        }
+    }
+
+    /// Every open section has words under it (they are nested: the first one that has them
+    /// ends the walk).
+    fn words(&mut self) {
+        for open in self.open.iter_mut().rev() {
+            if open.words {
+                break;
+            }
+            open.words = true;
+        }
+    }
+
+    /// The parse ends at byte `end`: every open section ends there.
+    fn end(&mut self, end: usize, parsed: &str, blocks: &mut Blocks) {
+        while let Some(open) = self.open.pop() {
+            Self::close(open, end, parsed, blocks);
+        }
+    }
+
+    /// A section ends at byte `end`: with words under its heading, the heading draws its
+    /// control.
+    fn close(open: OpenSection, end: usize, parsed: &str, blocks: &mut Blocks) {
+        let (true, Some(block)) = (open.words, open.block) else {
+            return;
+        };
+        let Some(control) = blocks.control(heading_marker(parsed, &open.range)) else {
+            return;
+        };
+        let body = parsed[open.range.end..]
+            .find('\n')
+            .map_or(end, |at| open.range.end + at + 1)
+            .min(end);
+        if let Some(Block::Paragraph(paragraph)) = blocks.prepared.blocks.get_mut(block) {
+            paragraph.fold = Some(FoldMark {
+                control,
+                key: FoldOf::Heading(open.line),
+                open: true,
+                found: false,
+                body: body..end,
+            });
+        }
+    }
+}
+
+/// Whether byte `at` is inside one of `comments` (in order and apart).
+fn commented(comments: &[Range<usize>], at: usize) -> bool {
+    comments
+        .get(comments.partition_point(|comment| comment.end <= at))
+        .is_some_and(|comment| comment.contains(&at))
 }
 
 /// The words waiting to be drawn become a paragraph block.
@@ -1510,11 +1628,10 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
         written: inputs.source.written(),
     };
     let mark_look = Look::plain(prose, c.muted);
-    // A managed block's end, or a folded section's: the events inside it draw nothing of
-    // their own.
+    // A managed block's end: the events inside it draw nothing of their own.
     let mut skip_to = 0;
-    // The end of the folded section whose heading is being read.
-    let mut folded_heading: Option<usize> = None;
+    // The headings that fold, read as the parse goes (`HeadingSections`).
+    let mut sections = HeadingSections::default();
     // The end of a callout's first line (`callout_title`): its own words are drawn as the
     // callout's title, so the parse's inline events before it draw nothing, and the line break
     // after it always breaks the line.
@@ -1548,6 +1665,15 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
             });
         if range.start < skip_to {
             continue;
+        }
+        if inputs.fold_headings {
+            sections.event(
+                &event,
+                &range,
+                heading.is_some(),
+                (parsed, &comments),
+                &mut blocks,
+            );
         }
         if let Some(line_end) = callout_line {
             let inline = !matches!(
@@ -1957,24 +2083,6 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                 if !inputs.source.written() {
                     blocks.push_at(Block::Gap(gap), Some(range.clone()));
                 }
-                // A heading that folds: its control, and a folded one's body left out
-                // after it (`HeadingMark`).
-                if let Ok(at) = inputs
-                    .headings
-                    .binary_search_by_key(&range.start, |mark| mark.line.start)
-                {
-                    let mark = &inputs.headings[at];
-                    if let Some(control) = blocks.control(heading_marker(parsed, &mark.line)) {
-                        target.fold = Some(FoldMark {
-                            control,
-                            key: FoldOf::Heading(mark.key),
-                            open: !mark.folded,
-                            found: false,
-                            body: mark.body.clone(),
-                        });
-                    }
-                    folded_heading = mark.folded.then_some(mark.body.end);
-                }
                 target.span = Some(range);
                 heading = Some(level);
                 let role = heading_type(level, dense);
@@ -1988,16 +2096,17 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                 // A linked section opens with its heading at the column's top.
                 blocks.push_at(Block::Heading(words.text.clone()), Some(range.clone()));
                 figures_block(&mut blocks, &mut figures, &words, target.span.clone());
+                let before = blocks.prepared.blocks.len();
                 paragraph(&mut blocks, &mut words, &mut target, size);
+                if blocks.prepared.blocks.len() > before {
+                    sections.headed(blocks.prepared.blocks.len() - 1);
+                }
                 if !inputs.source.written() && section_rule(level, dense) {
                     blocks.push_at(Block::Rule { heading: true }, Some(range.clone()));
                     blocks.push_at(Block::Gap(XS), Some(range));
                 }
                 heading = None;
                 size = prose.size();
-                if let Some(end) = folded_heading.take() {
-                    skip_to = skip_to.max(end);
-                }
             }
             Event::Start(Tag::CodeBlock(kind)) => {
                 paragraph(&mut blocks, &mut words, &mut target, size);
@@ -2330,17 +2439,12 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
     }
     figures_block(&mut blocks, &mut figures, &words, target.span.clone());
     paragraph(&mut blocks, &mut words, &mut target, size);
+    sections.end(markdown.len(), parsed, &mut blocks);
     let spans = Spans(blocks.controls.0);
     let mut prepared = if inputs.source.written()
         && let Some(lines) = blocks.lines
     {
-        fill_source_lines(
-            blocks.prepared,
-            markdown,
-            &lines,
-            (inputs.managed, inputs.headings),
-        )
-        .rows()
+        fill_source_lines(blocks.prepared, markdown, &lines, inputs.managed).rows()
     } else {
         blocks.prepared.rows()
     };
@@ -2355,15 +2459,11 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
 /// Which lines are a blank run, and where a run of uncovered lines ends, come from the note
 /// editor's segments (`note_editor::segments`): one rule for the editor's seat and the
 /// Reader's blocks, so a filler never spans two segments and a blank run is the editor's.
-/// The lines of a folded section's body (`HeadingMark`) get none: they take no room.
 fn fill_source_lines(
     prepared: Parsed,
     text: &str,
     lines: &Lines,
-    (managed, headings): (
-        Option<splat_content_ui::note_editor::Managed>,
-        &[HeadingMark],
-    ),
+    managed: Option<splat_content_ui::note_editor::Managed>,
 ) -> Parsed {
     use splat_content_ui::note_editor::{BlockKind, segments_with};
     let mut blocks = Vec::new();
@@ -2388,11 +2488,6 @@ fn fill_source_lines(
             marks.insert(segment.text.start, mark.end);
         }
     }
-    let folded: Vec<Range<usize>> = headings
-        .iter()
-        .filter(|mark| mark.folded)
-        .map(|mark| mark.body.clone())
-        .collect();
     let fill = |end: usize,
                 covered: &mut usize,
                 blocks: &mut Vec<Block>,
@@ -2405,10 +2500,6 @@ fn fill_source_lines(
             *covered += 1;
             while *covered < end && segment_of[*covered] == segment {
                 *covered += 1;
-            }
-            let at = lines.bytes(start..*covered).start.0;
-            if folded.iter().any(|body| body.contains(&at)) {
-                continue;
             }
             blocks.push(if empty {
                 Block::Blank
@@ -2519,7 +2610,7 @@ mod tests {
                 managed: None,
                 sections: None,
                 folds: &crate::gui::kit::markdown::parse::as_written,
-                headings: &[],
+                fold_headings: false,
                 embeds: None,
                 source: Source::Untracked,
             },
@@ -2548,7 +2639,7 @@ mod tests {
                 managed: None,
                 sections: None,
                 folds,
-                headings: &[],
+                fold_headings: false,
                 embeds: None,
                 source: if written {
                     Source::Written
@@ -2934,7 +3025,7 @@ mod tests {
                 managed: None,
                 sections: None,
                 folds: &crate::gui::kit::markdown::parse::as_written,
-                headings: &[],
+                fold_headings: false,
                 embeds: None,
                 source: Source::Tracked,
             },
@@ -3239,7 +3330,7 @@ mod tests {
                     managed: None,
                     sections: None,
                     folds: &as_written,
-                    headings: &[],
+                    fold_headings: false,
                     embeds: chain,
                     source: Source::Tracked,
                 },

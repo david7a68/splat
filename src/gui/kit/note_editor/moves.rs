@@ -620,10 +620,7 @@ pub struct NoteState {
     held_drop: Option<HeldDrop>,
     /// The link picker (`links`): `[[`, `/` and Ctrl+K.
     links_state: links::Links,
-    /// The note's one owner of its heading folds: the host's (`NoteEditor::folds`), or this
-    /// view's own.
-    folds: Entity<splat_content_ui::note_editor::folds::NoteFolds>,
-    /// What this view keeps of the folds between frames (`folds::Kept`).
+    /// What this view keeps of the note's heading folds between frames (`folds::Kept`).
     folded: folds::Kept,
     _subscriptions: Vec<Subscription>,
 }
@@ -702,7 +699,6 @@ impl NoteState {
             file: None,
             held_drop: None,
             links_state: links::Links::default(),
-            folds: cx.new(|_| splat_content_ui::note_editor::folds::NoteFolds::default()),
             folded: folds::Kept::default(),
             _subscriptions: subscriptions,
         }
@@ -872,11 +868,8 @@ impl NoteState {
             managed,
             note_links,
             file,
-            folds,
-            find,
         } = given;
         self.file = file;
-        self.fold_owner(folds);
         self.on_edit = on_edit;
         self.on_step = on_step;
         // Files held over the note end with their drag (it left the window, or ended).
@@ -901,7 +894,7 @@ impl NoteState {
         }
         self.follow(snapshot, window, cx);
         self.links_given(note_links, cx);
-        let headings = self.keep_folds(snapshot, find.as_ref(), window, cx);
+        let headings = self.keep_folds(snapshot, window, cx);
         // The drawn blocks this frame lays out are those of these words, this seat, this
         // selection and this window.
         let model = self.note.read();

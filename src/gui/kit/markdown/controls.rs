@@ -498,7 +498,7 @@ mod tests {
                 managed: None,
                 sections: None,
                 folds: &crate::gui::kit::markdown::parse::as_written,
-                headings: &[],
+                fold_headings: false,
                 embeds: None,
                 source: parse::Source::Tracked,
             },

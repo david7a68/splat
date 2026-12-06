@@ -56,7 +56,6 @@ use gpui::{
 };
 use gpui_component::Sizable as _;
 use gpui_component::input::{self as library, InputEvent, Textarea, TextareaState};
-use splat_content_ui::note_editor::folds::NoteFolds;
 use splat_content_ui::note_editor::history::{Applied, BodyRevision, Edit, Snapshot};
 use splat_content_ui::note_editor::{
     BlockKind, NoteByte, NoteModel, Seat, SeatByte, Stamped, Toward, floor_boundary, slice,
@@ -175,8 +174,6 @@ pub struct NoteEditor {
     note_links: NoteLinks,
     /// The note's file, for a pasted or dropped image (`file`).
     file: Option<Rc<std::path::Path>>,
-    /// The note's one owner of its heading folds, shared by its views (`folds`).
-    folds: Option<Entity<NoteFolds>>,
 }
 
 /// What the caller gives the editor's state each frame besides its words.
@@ -189,8 +186,6 @@ pub(super) struct Given {
     pub managed: Option<splat_content_ui::note_editor::Managed>,
     pub note_links: NoteLinks,
     pub file: Option<Rc<std::path::Path>>,
-    pub folds: Option<Entity<NoteFolds>>,
-    pub find: Option<super::find::FindHandle>,
 }
 
 impl NoteEditor {
@@ -219,16 +214,7 @@ impl NoteEditor {
             find: None,
             note_links: links,
             file: None,
-            folds: None,
         }
-    }
-
-    /// The note's one owner of its heading folds (`NoteFolds`), which the host keeps while the
-    /// note is open and gives every view of the note: a fold made in one view shows in each
-    /// view that draws its heading. Without one, the view keeps its own.
-    pub fn folds(mut self, folds: &Entity<NoteFolds>) -> Self {
-        self.folds = Some(folds.clone());
-        self
     }
 
     /// Use the caller's state (`NoteHandle`) in place of one kept under the id.
@@ -397,8 +383,6 @@ impl RenderOnce for NoteEditor {
             managed: self.managed,
             note_links: self.note_links.clone(),
             file: self.file.clone(),
-            folds: self.folds.clone(),
-            find: self.find.clone(),
         };
         let snapshot = self.snapshot.clone();
         let moves::Frame {

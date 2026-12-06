@@ -123,7 +123,7 @@ pub(crate) fn accepts_link(
             source: Source::Written,
             sections: None,
             folds: &crate::gui::kit::markdown::parse::as_written,
-            headings: &[],
+            fold_headings: false,
             embeds: None,
         },
     );
@@ -257,7 +257,7 @@ pub(crate) fn accepts_by(
                 source: Source::Written,
                 sections: None,
                 folds: &crate::gui::kit::markdown::parse::as_written,
-                headings: &[],
+                fold_headings: false,
                 embeds: None,
             },
         )

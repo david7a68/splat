@@ -704,7 +704,7 @@ fn shown_of(words: &str, free: Option<&Range<usize>>) -> Shown {
                 source: Source::Written,
                 sections: None,
                 folds: &crate::gui::kit::markdown::parse::as_written,
-                headings: &[],
+                fold_headings: false,
                 embeds: None,
             },
         )
@@ -1187,7 +1187,7 @@ fn a_pasted_link_is_the_one_link_the_reader_draws() {
                 source: Source::Written,
                 sections: None,
                 folds: &crate::gui::kit::markdown::parse::as_written,
-                headings: &[],
+                fold_headings: false,
                 embeds: None,
             },
         );
