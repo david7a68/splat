@@ -416,7 +416,8 @@ fn conditions_block(
                             .other_effects
                             .insert(typing.clone(), words.to_owned());
                     }))
-                    .on_enter(super::editor::on_key(cx, add)),
+                    .on_enter(super::editor::on_key(cx, add))
+                    .on_escape(close_on_escape(cx)),
                 ),
             )
             .child(
