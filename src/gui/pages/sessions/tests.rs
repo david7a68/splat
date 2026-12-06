@@ -4447,7 +4447,7 @@ fn notes_panel_beside_another_page() {
                 blank
             }
             Page::Run => {
-                crate::gui::pages::run::tests::open_saved(&mut shell, crate::fixtures::RUN);
+                crate::gui::pages::run::test_open::open_saved(&mut shell, crate::fixtures::RUN);
                 if !shell.read(|root| root.app.sessions.notes_open) {
                     shell.press("ctrl-j");
                 }

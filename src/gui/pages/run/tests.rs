@@ -1,61 +1,12 @@
 //! The run's screenshots and interaction tests. Captures are named after the scenarios' steps
 //! (`encounter-run__04-participant-selected__1200x800`), so they pair with the reference
 //! captures.
+use super::test_open::{open_saved, start};
 use crate::Page;
 use crate::encounter_run::{Command, Panel, Phase};
 use crate::fixtures::{GROUP_GOBLINS, RUN, Seed};
 use crate::gui::harness::Shell;
 use gpui::{px, size};
-
-/// The fixture's run in progress, opened as Resume opens it.
-pub(crate) fn open_saved(shell: &mut Shell, name: &str) {
-    shell.update(|root, _, cx| {
-        let campaign = root
-            .app
-            .campaigns
-            .active_campaign()
-            .expect("the fixture's campaign");
-        let modules = root.app.campaigns.modules().to_vec();
-        root.app.encounters.refresh_now(&campaign, &modules);
-        let runs = root.app.encounters.saved_runs();
-        let path = runs
-            .iter()
-            .find(|run| run.encounter == name || run.label.contains(name))
-            .unwrap_or_else(|| {
-                panic!(
-                    "no saved run of {name}: {:?}",
-                    runs.iter().map(|run| &run.encounter).collect::<Vec<_>>()
-                )
-            })
-            .path
-            .clone();
-        root.app.encounters.open_saved_run(&path, &campaign);
-        root.show_page(Page::Run, cx);
-    });
-    assert!(
-        shell.read(|root| root.app.encounters.has_run()),
-        "the run opens"
-    );
-}
-
-/// A new run of an encounter, in setup, as `Run encounter` starts it.
-fn start(shell: &mut Shell, path: &str) {
-    shell.update(|root, _, cx| {
-        let campaign = root
-            .app
-            .campaigns
-            .active_campaign()
-            .expect("the fixture's campaign");
-        let modules = root.app.campaigns.modules().to_vec();
-        root.app.encounters.refresh_now(&campaign, &modules);
-        root.app.encounters.run_path(path, &campaign, &modules);
-        root.show_page(Page::Run, cx);
-    });
-    assert!(
-        shell.read(|root| root.app.encounters.has_run()),
-        "the run starts"
-    );
-}
 
 fn current_name(shell: &mut Shell) -> Option<String> {
     shell.read(|root| {

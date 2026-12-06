@@ -24,6 +24,8 @@ mod setup;
 mod stat_block;
 mod strip;
 #[cfg(test)]
+pub(crate) mod test_open;
+#[cfg(test)]
 pub(crate) mod tests;
 
 use crate::encounter_run::{Command, Phase, Run, view};
