@@ -67,7 +67,7 @@ pub(crate) fn race_in_play(shell: &mut Shell) {
         .unwrap();
         let catalogue = crate::content_workspace::Catalogue::load(&[], Some(&campaign)).unwrap();
         let mut options = crate::encounter_settings::Options::load(&campaign, &catalogue).unwrap();
-        options.in_play.push(id);
+        options.rules.in_play.push(id);
         let document = crate::content_workspace::CampaignDocument::load(&campaign).unwrap();
         options.save(&campaign, &document.text).unwrap();
         root.app.lookup.refresh();

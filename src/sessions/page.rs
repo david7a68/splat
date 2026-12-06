@@ -48,6 +48,7 @@ mod kept;
 mod plan;
 #[path = "plan_order.rs"]
 mod plan_order;
+pub use plan::FIGHT_SEARCH_FROM;
 pub use plan_order::{Mover, PlanMove, RowId, RowOrder};
 
 const MOVE_FILES: &str = "Move files and save";
@@ -804,16 +805,8 @@ pub struct Sessions {
     events_to: Option<Option<Uuid>>,
     /// The session chosen when the app last closed, until its campaign opens.
     pub restored_session: Option<(Uuid, Option<Uuid>)>,
-    fight_search: String,
-    /// The Add menus' names, kept for the read of the fights they are (`plan::AddNames`).
+    /// The Add menus' lists, kept for the read of the fights they are (`plan::AddNames`).
     add_names: design::memo::Memo<design::memo::Revision, std::sync::Arc<plan::AddNames>>,
-    /// Each Add menu's search answer (Fight, Group), kept for the names and the words it was
-    /// found for: a frame with the menu open searches nothing.
-    menu_shown: [Option<(
-        design::memo::Revision,
-        String,
-        splat_content::matching::Shown,
-    )>; 2],
     draft: Option<Draft>,
     form: Option<Form>,
     /// The template the last session made in this run of the app used, by campaign. The New
@@ -963,7 +956,6 @@ pub struct Sessions {
     pub wants_arrivals: bool,
     /// The path of a group to edit in the plan.
     pub wants_group: Option<String>,
-    group_search: String,
     /// What tonight's note links, kept while another session's note is open.
     tonight_links: Option<(Uuid, u64, Vec<String>)>,
     pub wants_back_to_run: bool,
@@ -4276,13 +4268,24 @@ impl Sessions {
 
     /// Words at the end of the plan in this session's note, so that the file holds the plan.
     pub fn add_to_plan(&mut self, name: &str) {
-        let (Some(draft), Some(session)) = (&mut self.draft, self.selected) else {
+        if self.draft.is_none() || self.selected.is_none() {
             return;
+        }
+        if let Err(why) = self.add_link_to_plan(&format!("[[{name}]]")) {
+            self.say(Tone::Warning, why, None);
+        }
+    }
+
+    /// A plan line of `link` (`[[…]]`), added to the open note's plan. `Err`: nothing was
+    /// written, and why.
+    pub fn add_link_to_plan(&mut self, link: &str) -> Result<(), String> {
+        let (Some(draft), Some(session)) = (&mut self.draft, self.selected) else {
+            return Err("Open a session first, then add it.".to_owned());
         };
-        let line = format!("- [[{name}]]");
+        let line = format!("- {link}");
         // A picker's line: no result line, no Undo of its own. The note's own write: Ctrl+Z takes
         // it back. Read back (`insert_in_plan`): a line that would not show in the plan is not
-        // written, and the page says why.
+        // written, and the caller says why.
         let mut not_shown = None;
         let result = draft.apply_own(session, Apply::WithTyping, |words| {
             let mut words = words.to_owned();
@@ -4291,10 +4294,9 @@ impl Sessions {
                 .ok()?;
             Some(words)
         });
-        if let Err(fault @ crate::sessions::ActFault::NotShown(_)) =
-            crate::sessions::with_shown(result, not_shown)
-        {
-            self.say(Tone::Warning, fault.words().to_owned(), None);
+        match crate::sessions::with_shown(result, not_shown) {
+            Err(fault @ crate::sessions::ActFault::NotShown(_)) => Err(fault.words().to_owned()),
+            _ => Ok(()),
         }
     }
 

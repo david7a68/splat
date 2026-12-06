@@ -466,6 +466,7 @@ impl NoteState {
                 window.defer(cx, move |window, cx| {
                     let _ = state.update(cx, |state, cx| state.links_pick(pick, window, cx));
                 });
+                super::super::super::picker::Answer::Took
             },
             cx,
         ))

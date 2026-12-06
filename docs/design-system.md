@@ -1201,7 +1201,9 @@ One rule for every setting, in Settings and on the Campaign page: a setting chan
 form's Save, or Ctrl+S. Until then the form is a draft: its save row says `Unsaved`, `Discard` puts the saved
 settings back, the rail names the draft, and closing the window asks first. A form's save row is the kit's
 `SaveRow`, drawn from its one `DraftState`, so no form picks its own words, weight or Discard. The forms:
-Packages (`Save selections`), Rules and runs (`Save run settings`), the session folder (`Save folder`), a campaign's
+Packages (`Save selections`), Rules and runs (`Save run settings`), the session folder (`Save folder`), the run
+folder (`Save run folder`, under the session folder on Link and folder, so every folder Splat writes to is in one
+place; it writes only the folder, and Rules and runs' Save writes the folder as the file holds it), a campaign's
 details (`Save details`) and Recording and processing (`Save settings`, the form's save row first under the tabs,
 so it stays in view). An API key is a small form of its own with `Save key`, and Connect is the account's.
 A setting that cannot wait for a Save says so beside it, in the words of `kit::APPLIES_AT_ONCE`: Touchpad's
@@ -2099,10 +2101,10 @@ hover and in its accessible description), so a save never moves the save row. Th
 `Save folder` in every state: while the current folder keeps files it waits, disabled with its reason, and Move files
 and save and Save without moving are the warning's quiet choices under it, so a second press where Save was never
 moves files. Refuse collisions and copy every owned file before changing the manifest. A run-folder
-change counts saved files left behind. Rules and runs keeps the same commit rule (ruling M4): `Save run settings`
+change counts saved files left behind. The run folder keeps the same commit rule (ruling M4): `Save run folder`
 holds its place in every state; while the folder change leaves saved runs it waits, disabled with its reason
 (`Choose below to move the runs or not.`), and Move runs and save and Save without moving are the folder warning's
-two choices in the tab's footer, offered only while no run and no encounter draft locks the form. A choice's answer
+two choices in the block's messages under it, offered only while no run and no encounter draft locks the folder. A choice's answer
 (a failed move) shows in the frame after its press, as every footer press's does. Move runs and
 save stages all files without replacement, saves
 settings, then removes unchanged originals. Save without moving leaves files in the old folder. Block
@@ -2504,8 +2506,9 @@ newest member result, then Save's reason, then the file's warnings. Rules and ru
 (`Footer::pane_then`): the footer starts `S` below the form while the form fits, and is pinned at the tab's bottom only
 when the form scrolls. Its messages are read from their owners after the form's acts, so the frame of an edit, a
 Discard or a failed Save already shows what that act left. It holds the discard's result, then the reasons: the unread
-choice's warning with its file line, the folder move's warning with its two choices (it is why Save run settings waits),
-and last an act's error, so a failed save or move never moves the choice the DM pressed. Faults that belong to one
+choice's warning with its file line, and last an act's error, so a failed save never moves the choice the DM pressed.
+The run folder's block on Link and folder holds its own messages in the same order: its discard's result, the folder
+move's warning with its two choices (it is why Save run folder waits), and last its commit's answer. Faults that belong to one
 row, member or field stay there.
 
 Encounters uses one column, at most `LIST_MEASURE` (880 px), with IN PROGRESS, READY TO RUN, GROUPS and
@@ -2713,8 +2716,12 @@ word and Discard (which also closes the pane) at the left, Save creature at the 
 beside it owns the primary; `Done` sits at the right of its heading line while nothing is changed, and that line keeps
 one control's height, so the save row never moves. Rules and runs puts its save state, Discard and reasons at
 the start of one row with `Save run settings` at its end; without room, the state's words wrap before Save. After
-a Save writes (also a repair or a move), the row says `Saved` until the form's next edit, another campaign, or a
-change of the file's settings outside Splat; an edit put back then says `No changes`.
+a Save writes (also a repair), the row says `Saved` until the form's next edit, another campaign, or a change of the
+file's rules outside Splat; an edit put back then says `No changes`. The run folder's row follows the same rule for
+the folder (also after a move). Each Save reads the campaign again and keeps the other draft and its answer. A run
+settings draft is only the fields the DM edited, over the file's values, so a read brings in every field the DM did not
+touch; a field that changed in the file too is a conflict, and Save waits with its reason while the draft's warning
+offers `Keep my changes` (Discard takes the file's).
 
 The editor header keeps Save and Start on line one, `L` after the name field (the shared draft head, below in Groups
 and changes); the name field gives up width for them, also beside Lookup at the minimum window. They take a line of

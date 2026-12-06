@@ -1879,6 +1879,7 @@ fn arrivals_top(
                         run.arrival_offer.pick(id);
                     }
                     cx.notify();
+                    kit::Answer::Took
                 }),
         )
         .into_any_element()

@@ -1479,15 +1479,15 @@ pub(super) fn picker(
     };
     let part = part.on_pick(move |root, pick, _, cx| {
         let Some((campaign, index)) = super::world(root) else {
-            return;
+            return kit::Answer::Took;
         };
         let Some(at) = index.position(id) else {
-            return;
+            return kit::Answer::Took;
         };
         let act = match pick {
             kit::Pick::Row(to) => match index.position(to) {
                 Some(to) => PickAct::Match(to),
-                None => return,
+                None => return kit::Answer::Took,
             },
             kit::Pick::Clear => PickAct::Clear,
             kit::Pick::Create(words) if key == "in" => PickAct::CreateLocation(words.to_string()),
@@ -1508,6 +1508,7 @@ pub(super) fn picker(
             host.take_nav(root, nav, &index);
         }
         cx.notify();
+        kit::Answer::Took
     });
     let mut column = div()
         .flex()
