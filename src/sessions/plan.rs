@@ -3873,7 +3873,7 @@ impl Sessions {
         let notes = &self.notes;
         let view = &mut self.added_view;
         let projection = added.as_ref().map(|key| {
-            view.refresh(&book.results.added, key, inputs, |shown| {
+            view.refresh(&book.results.acts, key, inputs, |shown| {
                 let just = shown.value();
                 // The session it is in, named only when the line is made.
                 let to = Self::session_name(notes, session);
@@ -3889,7 +3889,7 @@ impl Sessions {
             })
         });
         if let Some((key, projection)) = added.as_ref().zip(projection)
-            && let Ok(Some(line)) = book.results.added.present(frame, projection, key, inputs)
+            && let Ok(Some(line)) = book.results.acts.present(frame, projection, key, inputs)
         {
             messages.kept(line);
         } else if !self.removal_superseded(book)
@@ -6800,7 +6800,17 @@ mod tests {
                 party: &[],
                 tables: &[],
             };
+            // Issue #1152: as many Timeline events, all of another session, and three of the
+            // plan's own: the plan reads its session's events from the book's index by session.
             let mut book = Book::default();
+            let other = Some(Uuid::new_v4());
+            book.events_mut().extend((0..count).map(|at| {
+                crate::timeline::Event::new(format!("t-{at}"), crate::timeline::Kind::Event, other)
+            }));
+            book.events_mut().extend((0..3).map(|at| {
+                crate::timeline::Event::new(format!("own-{at}"), crate::timeline::Kind::Event, None)
+            }));
+            book.touch();
             let mut page = Sessions::default();
             tested();
             let view = page.gv_plan(&mut book, &plan, None);
@@ -6809,8 +6819,34 @@ mod tests {
                 fights.len() + groups.len(),
                 "the names are read once, with the plan view's data"
             );
+            let walked = splat_session_records::walks::rows_walked();
             let again = page.gv_plan(&mut book, &plan, None);
             assert_eq!(tested(), 0, "a quiet frame reads no name");
+            assert_eq!(
+                splat_session_records::walks::rows_walked() - walked,
+                3,
+                "a quiet frame walks the session's own three events, not the timeline's {count}"
+            );
+            // Review of PR 1184: a move of one of the plan's events, then its notes typed in the
+            // plan. The plan edits through the book's one edit path, which ends the move's Undo.
+            book.place_with_undo("own-2", &crate::timeline::Place::Start)
+                .expect("a move");
+            assert_eq!(book.placed_shown().count(), 1, "the move has its Undo");
+            page.gv_plan_act(
+                crate::sessions::page::gpui_facade::PlanAct::EventNotes(
+                    "own-2".into(),
+                    "Moved here.".into(),
+                ),
+                &mut book,
+                &plan,
+                None,
+                &crate::state_context::StateContext::new(),
+            );
+            assert_eq!(
+                book.placed_shown().count(),
+                0,
+                "notes typed in the plan end the move's Undo"
+            );
             assert_eq!(view.menus.revision(), again.menus.revision());
             let mut asked = Vec::new();
             for (group, search) in [

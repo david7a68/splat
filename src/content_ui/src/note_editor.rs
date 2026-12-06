@@ -1334,6 +1334,31 @@ impl NoteModel {
         Some(self.byte(change.covering(at..at).start))
     }
 
+    /// A kept range carried into the words now, whole: as it is while the words are the same;
+    /// across the one change made since, moved with the words before it when that change does
+    /// not reach its inside (a change that ends at its start or starts at its end leaves it
+    /// whole); else `None`. A caller that keeps a range across many changes carries it after
+    /// each (the note editor's made notes).
+    pub fn carry_range(&self, kept: &Stamped<Range<NoteByte>>) -> Option<Stamped<Range<NoteByte>>> {
+        let (start, end) = (kept.value.start.0, kept.value.end.0);
+        if kept.revision == self.revision {
+            return Some(self.stamp(NoteByte(start)..NoteByte(end)));
+        }
+        let (made, change) = self.last_change?;
+        if made != self.revision || kept.revision.0 + 1 != made.0 {
+            return None;
+        }
+        let (old_end, new_end) = (change.at + change.old, change.at + change.new);
+        if old_end <= start {
+            let moved = start - old_end + new_end..end - old_end + new_end;
+            Some(self.stamp(NoteByte(moved.start)..NoteByte(moved.end)))
+        } else if change.at >= end {
+            Some(self.stamp(NoteByte(start)..NoteByte(end)))
+        } else {
+            None
+        }
+    }
+
     /// A byte of the note from outside (the handle, the Reader, a press): clipped to the
     /// words, to the window (`window`) and to a character boundary. The one way a plain number
     /// becomes a `NoteByte`.
@@ -1824,10 +1849,13 @@ impl NoteModel {
     /// The bytes `range` become `text`, as one step of its own with the caret after it: the link
     /// the DM picked in the note editor's link picker, from a list drawn for these words. Its one
     /// edit is made here and comes back for the draft as `Exact::Pick`: on newer words the draft
-    /// makes no change. `None`, and nothing changes, when nothing is open, when `range` is not of
+    /// makes no change. A note at rest opens with the caret after it (the Undo of a made note
+    /// takes its link out from a button). `None`, and nothing changes, when `range` is not of
     /// the words, or when it touches a block the caller manages.
     pub fn pick(&mut self, range: Range<usize>, text: &str) -> Option<Edit> {
-        let before = self.selection()?;
+        let before = self
+            .selection()
+            .unwrap_or_else(|| Selection::of(range.start..range.start, false));
         let fits = |at: usize| at <= self.source.len() && self.source.is_char_boundary(at);
         if range.start > range.end || !fits(range.start) || !fits(range.end) {
             return None;
