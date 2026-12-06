@@ -1481,6 +1481,57 @@ impl Book {
         Ok(())
     }
 
+    /// The events' ids in story order: what a reorder's Undo keeps (`reorder_back`).
+    pub fn story_order(&self) -> std::rc::Rc<[String]> {
+        self.events.iter().map(|event| event.id.clone()).collect()
+    }
+
+    /// The Undo of a reorder: the events go back to the story order `before`, only while their
+    /// order is exactly `after`, the order the reorder left. Any other order (an event added,
+    /// removed or moved since, here or in the file) keeps the events and says why.
+    pub fn reorder_back(
+        &mut self,
+        after: &[String],
+        before: &[String],
+    ) -> Result<(), &'static str> {
+        const CHANGED: &str = "The timeline’s order changed since. Nothing moved.";
+        if self.events.len() != after.len()
+            || self
+                .events
+                .iter()
+                .zip(after)
+                .any(|(event, id)| event.id != *id)
+        {
+            return Err(CHANGED);
+        }
+        let place: std::collections::HashMap<&str, usize> = before
+            .iter()
+            .enumerate()
+            .map(|(at, id)| (id.as_str(), at))
+            .collect();
+        if place.len() != self.events.len()
+            || self
+                .events
+                .iter()
+                .any(|event| !place.contains_key(event.id.as_str()))
+        {
+            return Err(CHANGED);
+        }
+        let mut events = std::mem::take(&mut self.events);
+        events.sort_by_key(|event| place[event.id.as_str()]);
+        self.events = events;
+        // Each event that changed its place is the DM's reorder, as `place_after` marks it.
+        let mut marked: std::collections::HashSet<String> =
+            self.reordered.iter().cloned().collect();
+        for (event, id) in self.events.iter().zip(after) {
+            if event.id != *id && marked.insert(event.id.clone()) {
+                self.reordered.push(event.id.clone());
+            }
+        }
+        self.touch();
+        Ok(())
+    }
+
     /// One press and one step of undo, not a dialog.
     pub fn remove(&mut self, id: &str) {
         self.remove_linked(id, 0);
