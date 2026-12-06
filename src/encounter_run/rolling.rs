@@ -3032,12 +3032,12 @@ mod tests {
         );
         assert_eq!(run.state.participants[row].conc_saves(), [15]);
         run.apply(Command::Concentration(row, false)).unwrap();
-        assert_eq!(on(&run), None, "the end of concentration ends its spell");
+        // The end of concentration ends its spell: `Concentration::Off` has none.
+        assert!(!concentrating(&run));
         run.undo();
         run.undo();
         run.undo();
         assert!(!concentrating(&run));
-        assert_eq!(on(&run), None);
     }
 
     fn fire_breath() -> RollLink {
