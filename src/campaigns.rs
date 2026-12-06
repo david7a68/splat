@@ -52,6 +52,15 @@ enum FormKept {
         path: String,
     },
     Added(String),
+    /// A copied campaign's registration, with what `Undo register campaign` takes back: the
+    /// copy's own file changes, its campaign ID, and the active campaign before it. The Undo's
+    /// data lives in its result, so it ends with it and never acts for another result.
+    CopyRegistered {
+        words: String,
+        copy: crate::content_workspace::PackageCopy,
+        id: Uuid,
+        before: Option<Uuid>,
+    },
     /// What `Remove from Splat` took.
     Removed(Removal),
 }
@@ -79,7 +88,7 @@ impl crate::design::results::Kept for FormKept {
     fn owner(&self) -> FormResult {
         match self {
             Self::Discarded { campaign, .. } => FormResult::Discarded(*campaign),
-            Self::Added(_) => FormResult::Added,
+            Self::Added(_) | Self::CopyRegistered { .. } => FormResult::Added,
             Self::Removed(removal) => FormResult::Removed(removal.campaign.id),
         }
     }
@@ -143,9 +152,6 @@ pub struct Campaigns {
     error: Option<String>,
     manifest_errors: std::collections::BTreeMap<Uuid, String>,
     held_manifests: std::cell::RefCell<std::collections::BTreeMap<Uuid, (String, String)>>,
-    /// The copy's registration that `Undo register campaign` takes back: the copy's own file
-    /// changes, its campaign ID, and the active campaign before it.
-    campaign_copy: Option<(crate::content_workspace::PackageCopy, Uuid, Option<Uuid>)>,
     writable: bool,
     editing: Option<Uuid>,
     focus_name: bool,
@@ -185,7 +191,6 @@ impl Default for Campaigns {
             error: None,
             manifest_errors: Default::default(),
             held_manifests: Default::default(),
-            campaign_copy: None,
             writable: false,
             editing: None,
             focus_name: false,
@@ -309,7 +314,6 @@ impl Campaigns {
         self.persist(data)?;
         self.clear_form();
         // A new result replaces the copy's registration result, and its Undo with it.
-        self.campaign_copy = None;
         if adding {
             self.results
                 .record(FormKept::Added(format!("Added {}.", campaign.name)));
@@ -344,9 +348,13 @@ impl Campaigns {
             copy.undo()?;
             return Err(error);
         }
-        self.campaign_copy = Some((copy, id, before.active_campaign_id));
         self.clear_form();
-        self.results.record(FormKept::Added(copy_registered(&name)));
+        self.results.record(FormKept::CopyRegistered {
+            words: copy_registered(&name),
+            copy,
+            id,
+            before: before.active_campaign_id,
+        });
         Ok(())
     }
 
@@ -484,7 +492,6 @@ impl Campaigns {
             error: None,
             manifest_errors: Default::default(),
             held_manifests: Default::default(),
-            campaign_copy: None,
             writable: true,
             editing: None,
             focus_name: false,
@@ -844,7 +851,7 @@ impl Campaigns {
     /// `Build an encounter` after a result: the result stays, with its Undo, for the DM's return.
     fn build_encounter(&mut self) {
         self.wants_encounters = true;
-        if self.campaign_copy.is_none() {
+        if !self.copy_registered() {
             self.results.owner_changed(&FormResult::Added);
         }
     }
@@ -852,9 +859,16 @@ impl Campaigns {
     /// The add's or the copy's result words, while the result stands.
     fn added(&self) -> Option<&str> {
         match self.results.get(&FormResult::Added)?.value() {
-            FormKept::Added(words) => Some(words),
+            FormKept::Added(words) | FormKept::CopyRegistered { words, .. } => Some(words),
             FormKept::Discarded { .. } | FormKept::Removed(_) => None,
         }
+    }
+
+    /// The standing add result is a copy's registration, with its Undo.
+    fn copy_registered(&self) -> bool {
+        self.results
+            .get(&FormResult::Added)
+            .is_some_and(|shown| matches!(shown.value(), FormKept::CopyRegistered { .. }))
     }
 
     /// `Undo register campaign`: the copy's own files go back and its registration goes. Other
@@ -862,7 +876,14 @@ impl Campaigns {
     /// it is still the copy. The result that the Undo followed ends; a failed Undo keeps it.
     fn undo_campaign_copy(&mut self, ticket: design::results::Ticket) -> Result<(), String> {
         let mut results = std::mem::take(&mut self.results);
-        let undone = results.undo_by(ticket, |_| self.undo_copy_files());
+        let undone = results.undo_by(ticket, |kept| match kept {
+            FormKept::CopyRegistered {
+                copy, id, before, ..
+            } => self.undo_copy_files(copy, *id, *before),
+            FormKept::Added(_) | FormKept::Discarded { .. } | FormKept::Removed(_) => {
+                Err("Nothing to undo.".into())
+            }
+        });
         self.results = results;
         match undone {
             Ok(_) => Ok(()),
@@ -931,11 +952,15 @@ impl Campaigns {
         Ok(())
     }
 
-    fn undo_copy_files(&mut self) -> Result<(), String> {
-        let (copy, id, active) = self.campaign_copy.as_ref().ok_or("Nothing to undo.")?;
+    fn undo_copy_files(
+        &mut self,
+        copy: &crate::content_workspace::PackageCopy,
+        id: Uuid,
+        active: Option<Uuid>,
+    ) -> Result<(), String> {
         let mut data = self.data.clone();
-        data.campaigns.retain(|campaign| campaign.id != *id);
-        if data.active_campaign_id == Some(*id) {
+        data.campaigns.retain(|campaign| campaign.id != id);
+        if data.active_campaign_id == Some(id) {
             data.active_campaign_id =
                 active.filter(|active| data.campaigns.iter().any(|c| c.id == *active));
         }
@@ -945,7 +970,6 @@ impl Campaigns {
             .check_save(&data)?;
         copy.undo()?;
         self.persist(data)?;
-        self.campaign_copy = None;
         Ok(())
     }
 
@@ -992,7 +1016,7 @@ impl Campaigns {
             .results
             .get(&FormResult::Added)
             .filter(|_| list && self.added().is_some());
-        let copy = self.campaign_copy.is_some();
+        let copy = self.copy_registered();
         // Build an encounter is another choice after the result's words; only Undo is quiet.
         let build = || {
             Choice::new(
@@ -1084,9 +1108,10 @@ impl Campaigns {
                         name,
                         path,
                     } if Some(*campaign) == editing => Ok((name.clone(), path.clone())),
-                    FormKept::Discarded { .. } | FormKept::Added(_) | FormKept::Removed(_) => {
-                        Err(())
-                    }
+                    FormKept::Discarded { .. }
+                    | FormKept::Added(_)
+                    | FormKept::CopyRegistered { .. }
+                    | FormKept::Removed(_) => Err(()),
                 });
                 if let Ok((_, (name, path))) = undone {
                     self.name = name;
@@ -1102,9 +1127,9 @@ impl Campaigns {
                 let mut results = std::mem::take(&mut self.results);
                 let undone = results.undo_by(ticket, |kept| match kept {
                     FormKept::Removed(removal) => self.register_again(removal),
-                    FormKept::Discarded { .. } | FormKept::Added(_) => {
-                        Err("Nothing to undo.".into())
-                    }
+                    FormKept::Discarded { .. }
+                    | FormKept::Added(_)
+                    | FormKept::CopyRegistered { .. } => Err("Nothing to undo.".into()),
                 });
                 self.results = results;
                 if let Err(design::results::ByTicket::Failed(error)) = undone {
@@ -1270,16 +1295,25 @@ mod tests {
             std::fs::read_to_string(original.join("Campaign.md")).unwrap(),
             before
         );
-        campaigns.campaign_copy.as_ref().unwrap().0.undo().unwrap();
+        let FormKept::CopyRegistered { copy, .. } = campaigns
+            .results
+            .get(&FormResult::Added)
+            .expect("the copy's result")
+            .value()
+        else {
+            panic!("the result of a copy's registration");
+        };
+        copy.undo().unwrap();
         assert_eq!(
             std::fs::read_to_string(copied.join("Campaign.md")).unwrap(),
             before
         );
     }
 
-    /// SD2: the copy's registration result is named, and its Undo follows it. Build an encounter
-    /// leaves both; Undo ends both; a later result replaces both, so Undo never follows another
-    /// result. A plain add's result still ends with Build an encounter.
+    /// SD2: the copy's registration result is named, and its Undo follows it: the Undo's data
+    /// lives in the result (`FormKept::CopyRegistered`). Build an encounter leaves it; Undo ends
+    /// it; a later result replaces it, so Undo never follows another result. A plain add's
+    /// result still ends with Build an encounter.
     #[test]
     fn iter20_e_sd2_register_campaign_undo_follows_its_named_result() {
         let temp = tempfile::tempdir().unwrap();
@@ -1307,12 +1341,10 @@ mod tests {
         let result =
             "Copy of Original is registered as a new campaign. Its D&D Beyond link is off.";
         assert_eq!(campaigns.added(), Some(result), "SD2-named");
-        assert!(campaigns.campaign_copy.is_some());
 
         campaigns.build_encounter();
         assert!(campaigns.wants_encounters);
         assert_eq!(campaigns.added(), Some(result), "SD2-build-keeps-result");
-        assert!(campaigns.campaign_copy.is_some(), "SD2-build-keeps-undo");
 
         // Another settings change while the result lives: Library registers a package.
         let package = crate::persistence::Module {
@@ -1326,10 +1358,7 @@ mod tests {
         campaigns
             .undo_campaign_copy(campaigns.added_ticket())
             .unwrap();
-        assert!(
-            campaigns.added().is_none() && campaigns.campaign_copy.is_none(),
-            "SD2-undo-ends"
-        );
+        assert!(campaigns.added().is_none(), "SD2-undo-ends");
         assert!(
             campaigns
                 .modules()
@@ -1360,10 +1389,6 @@ mod tests {
         campaigns.path = third.to_string_lossy().into_owned();
         campaigns.save_form().unwrap();
         assert_eq!(campaigns.added(), Some("Added Third."));
-        assert!(
-            campaigns.campaign_copy.is_none(),
-            "SD2-new-result-ends-undo"
-        );
 
         // A plain add has no Undo: Build an encounter ends its result, as before.
         campaigns.build_encounter();
@@ -1587,7 +1612,6 @@ mod tests {
             error: None,
             manifest_errors: Default::default(),
             held_manifests: Default::default(),
-            campaign_copy: None,
             writable: true,
             editing: None,
             focus_name: false,
