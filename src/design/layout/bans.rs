@@ -115,14 +115,13 @@ impl<'ast> Visit<'ast> for Rules {
 }
 
 /// The rules that only the syntax tree can see, once per finding (see the module's doc).
-pub(crate) fn syntax_rules(text: &str) -> Result<Vec<&'static str>, String> {
-    let file = syn::parse_file(text).map_err(|error| error.to_string())?;
+pub(crate) fn syntax_rules(file: &syn::File) -> Vec<&'static str> {
     let mut rules = Rules {
         bans: banned_paths(),
         ..Rules::default()
     };
-    rules.visit_file(&file);
-    Ok(rules.found)
+    rules.visit_file(file);
+    rules.found
 }
 
 #[cfg(test)]
@@ -131,7 +130,7 @@ mod tests {
 
     #[test]
     fn the_syntax_rules_find_aliases_and_hand_made_reasons() {
-        let rules = |text: &str| syntax_rules(text).unwrap();
+        let rules = |text: &str| syntax_rules(&syn::parse_file(text).unwrap());
         assert_eq!(
             rules("impl design::CreateReasons for Why {}"),
             ["hand-create-reasons"]

@@ -27,10 +27,10 @@ pub(super) fn bar(
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement {
     let choices = choices.cloned().unwrap_or_default();
-    kit::FilterBar::new(bar_id(), filter, move || choices, window, cx).on_change(cx.listener(
-        |root: &mut SplatRoot, filter: &Filter, _, cx| {
+    kit::FilterBar::new(bar_id(), filter, move || choices, window, cx).on_change(kit::on_edit(
+        cx,
+        |root, filter: &Filter| {
             root.ctx.set(FILTER, filter.clone());
-            cx.notify();
         },
     ))
 }

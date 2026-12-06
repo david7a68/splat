@@ -23,10 +23,11 @@
 //!
 //! **Optional rows.** `clear` adds a row for no choice, first; `create` adds `Create “words”`
 //! while words are typed, after it. Both are rows of the key list.
-use super::key_list::{KeyList, ListKey};
 use super::menu::{ChoiceFrame, close_open_popup, is_open, open_from};
+use super::{KeyList, ListEffect};
 use super::{Row, TextField, target};
 use crate::gui::icons;
+use crate::gui::kit::{flex_row, v_flex};
 use crate::gui::theme::{Density, ICON_SLOT, S, Type, XS, colors};
 use gpui::{
     AnyElement, App, AppContext as _, Context, ElementId, Entity, InteractiveElement, IntoElement,
@@ -480,12 +481,11 @@ impl<K: Clone + PartialEq, M, R: Clone + PartialEq> PickerState<K, M, R> {
         let count = self.layout.count();
         let outcome = match self.list.key(keystroke, count, PAGE, from_field) {
             None => Outcome::Pass,
-            Some(ListKey::Moved) => {
-                let row = self.list.active(count);
-                self.active = row.and_then(|row| self.identity(row, source, view));
+            Some(ListEffect::Select(row)) => {
+                self.active = self.identity(row, source, view);
                 Outcome::Moved
             }
-            Some(ListKey::Act(_)) => self
+            Some(ListEffect::Open(_)) => self
                 .active
                 .as_ref()
                 .map_or(Outcome::Moved, |choice| Outcome::Pick(self.pick_of(choice))),
@@ -591,7 +591,6 @@ impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
             let state = part.state.read(cx);
             (state.words.clone(), state.layout)
         };
-        let c = colors();
         let field_state = part.state.clone();
         let field_view = part.view.clone();
         let field = TextField::new(child(&self.id, "search"), words.clone())
@@ -608,20 +607,15 @@ impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
             });
         let keys = part.clone();
         let field = field.list_keys(move |event, window, cx| keys.key(event, true, window, cx));
-        let mut content = div()
-            .flex()
-            .flex_col()
-            .min_w(MIN_WIDTH)
-            .child(div().py(XS).child(field));
+        let mut content = v_flex().min_w(MIN_WIDTH).child(div().py(XS).child(field));
         if let Some(why) = part.state.read(cx).refused.clone() {
             content = content.child(super::menu::blocked_reason(why));
         }
         if layout.matches == 0 && !words.trim().is_empty() {
-            content = content.child(div().px(S).py(XS).child(super::text(
-                Type::Small,
-                c.muted,
-                format!("Nothing matches “{}”.", words.trim()),
-            )));
+            content = content.child(div().px(S).py(XS).child(super::secondary_text(format!(
+                "Nothing matches “{}”.",
+                words.trim()
+            ))));
         }
         if layout.count() > 0 {
             let rows = part.clone();
@@ -864,9 +858,7 @@ impl<V: 'static, S: PickerSource<V>> Part<V, S> {
                     .children(mark.map(|mark| super::icon(mark, Type::Body, c.text))),
             )
             .child(
-                div()
-                    .flex()
-                    .flex_row()
+                flex_row()
                     .items_baseline()
                     .gap(XS)
                     .flex_1()

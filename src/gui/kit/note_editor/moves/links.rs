@@ -1456,7 +1456,7 @@ pub(super) fn layer(
         .into_any_element(),
         None => div()
             .absolute()
-            .top(Type::Prose.line())
+            .top(px(Type::Prose.line()))
             .left(px(0.0))
             .child(layer)
             .into_any_element(),

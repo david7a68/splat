@@ -21,23 +21,6 @@ fn package_copy_keeps_original_entries_encounters_and_byte_exact_undo() {
 }
 
 #[test]
-fn copy_registration_and_undo_keep_campaign_choices_and_later_edits() {
-    let temp = tempfile::tempdir().unwrap();
-    let world = World::build(
-        temp.path(),
-        &temp.path().join("cache"),
-        "copy-use",
-        Seed::Campaign,
-    )
-    .unwrap();
-    let mut app = world.app();
-    library::copy_registration_and_undo_keep_campaign_choices_and_later_edits(
-        &temp,
-        &mut app.campaigns,
-    );
-}
-
-#[test]
 fn iter14_e_changed_files_end_every_undo_result() {
     let temp = tempfile::tempdir().unwrap();
     let world = World::build(

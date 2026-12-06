@@ -9,6 +9,34 @@ fn request(actor: &str, definition: &str, action: &str, targets: &[&str]) -> Use
     }
     r
 }
+fn guard_spear() -> Use {
+    request("guard", "dnd2024:creatures/guard", "spear", &["skeleton"])
+}
+
+fn spoken_spell(definition: &str, targets: &[&str]) -> Use {
+    let mut request = request("caster", definition, "cast", targets);
+    request.can_speak = Some(true);
+    request.free_hands = Some(1);
+    request
+}
+
+fn slot_spell(definition: &str, targets: &[&str]) -> Use {
+    let mut request = spoken_spell(definition, targets);
+    request.bindings = Map::from([
+        ("cast_level".into(), 2.into()),
+        ("slot_pool".into(), Value::String("slots".into())),
+    ]);
+    request
+}
+
+#[track_caller]
+fn profile(name: &str) -> crate::content::Entry {
+    builtin::entries()
+        .unwrap()
+        .into_iter()
+        .find(|entry| entry.name == name)
+        .unwrap()
+}
 #[test]
 fn official_guard_attack_commits_even_when_it_misses() {
     let mut e = engine(vec![1]);
@@ -16,7 +44,7 @@ fn official_guard_attack_commits_even_when_it_misses() {
     e.add_actor("skeleton", "dnd2024:creatures/skeleton")
         .unwrap();
     e.start_turn("guard").unwrap();
-    let r = request("guard", "dnd2024:creatures/guard", "spear", &["skeleton"]);
+    let r = guard_spear();
     e.use_action(r.clone()).unwrap();
     assert_eq!(e.actors["skeleton"].hp, 13);
     assert!(!e.actors["guard"].action_available);
@@ -29,13 +57,7 @@ fn critical_rolls_extra_dice_without_doubling_flat_damage() {
     e.add_actor("skeleton", "dnd2024:creatures/skeleton")
         .unwrap();
     e.start_turn("guard").unwrap();
-    e.use_action(request(
-        "guard",
-        "dnd2024:creatures/guard",
-        "spear",
-        &["skeleton"],
-    ))
-    .unwrap();
+    e.use_action(guard_spear()).unwrap();
     assert_eq!(e.actors["skeleton"].hp, 7);
 }
 #[test]
@@ -90,13 +112,11 @@ fn acid_splash_uses_one_damage_roll_and_independent_saves() {
     caster(&mut e);
     e.add_actor("a", "dnd2024:creatures/skeleton").unwrap();
     e.add_actor("b", "dnd2024:creatures/skeleton").unwrap();
-    let mut r = request("caster", "dnd2024:spells/acid_splash", "cast", &["a", "b"]);
+    let mut r = spoken_spell("dnd2024:spells/acid_splash", &["a", "b"]);
     r.bindings = Map::from([
         ("cantrip_tier".into(), 0.into()),
         ("save_dc".into(), 13.into()),
     ]);
-    r.can_speak = Some(true);
-    r.free_hands = Some(1);
     r.areas.insert(
         "acid_splash_sphere".into(),
         AreaFacts {
@@ -116,14 +136,8 @@ fn revised_cure_wounds_scales_and_caps_healing() {
     caster(&mut e);
     e.add_actor("bear", "dnd2024:creatures/black_bear").unwrap();
     e.actors.get_mut("bear").unwrap().hp = 5;
-    let mut r = request("caster", "dnd2024:spells/cure_wounds", "cast", &["bear"]);
-    r.bindings = Map::from([
-        ("cast_level".into(), 2.into()),
-        ("slot_pool".into(), Value::String("slots".into())),
-        ("spellcasting_modifier".into(), 3.into()),
-    ]);
-    r.can_speak = Some(true);
-    r.free_hands = Some(1);
+    let mut r = slot_spell("dnd2024:spells/cure_wounds", &["bear"]);
+    r.bindings.insert("spellcasting_modifier".into(), 3.into());
     e.use_action(r).unwrap();
     assert_eq!(e.actors["bear"].hp, 16);
     assert_eq!(e.actors["caster"].pools["slots"], 1);
@@ -161,29 +175,19 @@ fn unresolved_facts_do_not_spend_resources_or_randomness() {
     e.add_actor("skeleton", "dnd2024:creatures/skeleton")
         .unwrap();
     e.start_turn("guard").unwrap();
-    let mut bad = request("guard", "dnd2024:creatures/guard", "spear", &["skeleton"]);
+    let mut bad = guard_spear();
     bad.facts.clear();
     let before = serde_json::to_value(&e.events).unwrap();
     assert!(e.use_action(bad).is_err());
     assert_eq!(serde_json::to_value(&e.events).unwrap(), before);
     assert!(e.actors["guard"].action_available);
-    e.use_action(request(
-        "guard",
-        "dnd2024:creatures/guard",
-        "spear",
-        &["skeleton"],
-    ))
-    .unwrap();
+    e.use_action(guard_spear()).unwrap();
     assert_eq!(e.actors["skeleton"].hp, 7);
 }
 
 #[test]
 fn compiler_rejects_unknown_mechanics_instead_of_ignoring_them() {
-    let mut entry = builtin::entries()
-        .unwrap()
-        .into_iter()
-        .find(|e| e.name == "Guard")
-        .unwrap();
+    let mut entry = profile("Guard");
     entry
         .fields
         .insert("splat_effects".into(), Value::Mapping(Default::default()));
@@ -233,13 +237,7 @@ fn one_spell_slot_limit_applies_across_action_and_bonus_action() {
     caster(&mut e);
     e.add_actor("bear", "dnd2024:creatures/black_bear").unwrap();
     e.actors.get_mut("bear").unwrap().hp = 1;
-    let mut r = request("caster", "dnd2024:spells/cure_wounds", "cast", &["bear"]);
-    r.bindings = Map::from([
-        ("cast_level".into(), 2.into()),
-        ("slot_pool".into(), Value::String("slots".into())),
-    ]);
-    r.can_speak = Some(true);
-    r.free_hands = Some(1);
+    let mut r = slot_spell("dnd2024:spells/cure_wounds", &["bear"]);
     e.use_action(r.clone()).unwrap();
     r.definition = "dnd2024:spells/healing_word".into();
     let before = e.events.clone();
@@ -253,13 +251,7 @@ fn save_success_halves_and_rounds_down_without_natural_one_auto_failure() {
     let mut e = engine(vec![20, 3, 4, 4]);
     caster(&mut e);
     e.add_actor("bear", "dnd2024:creatures/black_bear").unwrap();
-    let mut r = request("caster", "dnd2024:spells/inflict_wounds", "cast", &["bear"]);
-    r.bindings = Map::from([
-        ("cast_level".into(), 2.into()),
-        ("slot_pool".into(), Value::String("slots".into())),
-    ]);
-    r.can_speak = Some(true);
-    r.free_hands = Some(1);
+    let r = slot_spell("dnd2024:spells/inflict_wounds", &["bear"]);
     e.use_action(r).unwrap();
     assert_eq!(e.actors["bear"].hp, 14);
 }
@@ -273,11 +265,7 @@ fn incorrect_scaling_binding_is_rejected() {
 }
 #[test]
 fn duplicate_nested_step_and_unknown_nested_field_are_rejected() {
-    let entry = builtin::entries()
-        .unwrap()
-        .into_iter()
-        .find(|e| e.name == "Black Bear")
-        .unwrap();
+    let entry = profile("Black Bear");
     let text = serde_yaml_ng::to_string(&entry.fields).unwrap();
     let bad = text.replace("key: attack", "key: multiattack");
     let bad = crate::content::Entry::parse("bad", &format!("---\n{bad}---\n")).unwrap();
@@ -307,13 +295,7 @@ fn temporary_hp_absorbs_damage_and_skeleton_vulnerability_doubles_bludgeoning() 
         .unwrap();
     e.actors.get_mut("skeleton").unwrap().temporary_hp = 4;
     e.start_turn("guard").unwrap();
-    e.use_action(request(
-        "guard",
-        "dnd2024:creatures/guard",
-        "spear",
-        &["skeleton"],
-    ))
-    .unwrap();
+    e.use_action(guard_spear()).unwrap();
     assert_eq!(e.actors["skeleton"].hp, 11);
     assert_eq!(e.actors["skeleton"].temporary_hp, 0);
 }
@@ -330,23 +312,13 @@ fn negative_spellcasting_modifier_and_healing_cap_are_applied() {
         .modifier = -1;
     e.add_actor("bear", "dnd2024:creatures/black_bear").unwrap();
     e.actors.get_mut("bear").unwrap().hp = 2;
-    let mut r = request("caster", "dnd2024:spells/cure_wounds", "cast", &["bear"]);
-    r.bindings = Map::from([
-        ("cast_level".into(), 2.into()),
-        ("slot_pool".into(), Value::String("slots".into())),
-    ]);
-    r.can_speak = Some(true);
-    r.free_hands = Some(1);
+    let r = slot_spell("dnd2024:spells/cure_wounds", &["bear"]);
     e.use_action(r).unwrap();
     assert_eq!(e.actors["bear"].hp, 19);
 }
 #[test]
 fn all_required_mechanics_and_numeric_parameter_types_are_checked() {
-    let entry = builtin::entries()
-        .unwrap()
-        .into_iter()
-        .find(|e| e.name == "Guard")
-        .unwrap();
+    let entry = profile("Guard");
     let mut bad = entry.clone();
     bad.fields.insert(
         "splat_requires_mechanics".into(),
@@ -382,13 +354,7 @@ fn natural_one_can_succeed_on_a_save_and_natural_twenty_can_fail() {
                 },
             );
         e.add_actor("bear", "dnd2024:creatures/black_bear").unwrap();
-        let mut r = request("caster", "dnd2024:spells/inflict_wounds", "cast", &["bear"]);
-        r.bindings = Map::from([
-            ("cast_level".into(), 2.into()),
-            ("slot_pool".into(), Value::String("slots".into())),
-        ]);
-        r.can_speak = Some(true);
-        r.free_hands = Some(1);
+        let r = slot_spell("dnd2024:spells/inflict_wounds", &["bear"]);
         e.use_action(r).unwrap();
         assert_eq!(
             e.events.iter().find(|e| e.kind == "save").unwrap().detail["success"],
@@ -401,9 +367,7 @@ fn area_range_is_measured_to_the_origin_and_members_cannot_be_omitted() {
     let mut e = engine(vec![2, 5]);
     caster(&mut e);
     e.add_actor("a", "dnd2024:creatures/skeleton").unwrap();
-    let mut r = request("caster", "dnd2024:spells/acid_splash", "cast", &["a"]);
-    r.can_speak = Some(true);
-    r.free_hands = Some(1);
+    let mut r = spoken_spell("dnd2024:spells/acid_splash", &["a"]);
     r.facts.get_mut("a").unwrap().range = Some(RangeBand::OutOfRange);
     r.areas.insert(
         "acid_splash_sphere".into(),
@@ -495,18 +459,7 @@ fn supplied_save_is_used_instead_of_ability_calculation() {
         .ability = Some("wisdom".into());
     e.add_actor("target", "dnd2024:creatures/black_bear")
         .unwrap();
-    let mut r = request(
-        "caster",
-        "dnd2024:spells/inflict_wounds",
-        "cast",
-        &["target"],
-    );
-    r.bindings = Map::from([
-        ("cast_level".into(), 2.into()),
-        ("slot_pool".into(), Value::String("slots".into())),
-    ]);
-    r.can_speak = Some(true);
-    r.free_hands = Some(1);
+    let r = slot_spell("dnd2024:spells/inflict_wounds", &["target"]);
     e.use_action(r).unwrap();
     let save = &e
         .events

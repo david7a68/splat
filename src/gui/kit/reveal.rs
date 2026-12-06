@@ -8,7 +8,7 @@
 //! the bounds of that layout. A later ask in the same column takes the place of an earlier one,
 //! so a form's reveal, drawn after the control in it, wins over the control's ask. No scroll the
 //! app makes is animated (R43).
-use gpui::{App, Bounds, IntoElement, ParentElement, Pixels, Styled, Window, canvas, div};
+use gpui::{App, Bounds, IntoElement, ParentElement, Pixels, Styled, Window, div};
 
 /// How a reveal places its parent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,14 +52,7 @@ pub fn ask(bounds: Bounds<Pixels>, align: Align, window: &mut Window, cx: &mut A
 
 /// Put in a parent: asks the column around it to show the parent, once per frame it is drawn.
 pub fn reveal(align: Align) -> impl IntoElement {
-    canvas(
-        move |bounds, window: &mut Window, cx: &mut App| ask(bounds, align, window, cx),
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
+    super::on_prepaint(move |bounds, window, cx| ask(bounds, align, window, cx))
 }
 
 /// `element` with a reveal over it while `align` is given.

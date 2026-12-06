@@ -2,8 +2,8 @@
 //! (`src/gui/pages/lookup/`).
 #![warn(deprecated)]
 use super::{
-    Hit, Landing, Lookup, Matches, OnScreen, RESULTS_LISTED, merge_hits, rows_shown,
-    search_written, typed_name,
+    Hit, Landing, Lookup, Matches, RESULTS_LISTED, merge_hits, rows_shown, search_written,
+    typed_name,
 };
 use crate::history::Step;
 use crate::world;
@@ -56,7 +56,7 @@ impl Lookup {
     /// was on screen stays on Back's trail, as a match would leave it; the held NPC's card is not
     /// the search's, and stays.
     pub(super) fn show_nothing_typed(&mut self) {
-        if !matches!(self.on_screen(), OnScreen::Entry(_) | OnScreen::Written(_)) {
+        if !matches!(self.showing(), Showing::Entry(_) | Showing::Written(_)) {
             return;
         }
         if !self.typed_shown {
@@ -334,17 +334,6 @@ impl Lookup {
         self.step(step);
     }
 
-    /// What the reader shows.
-    pub fn showing(&self) -> Showing {
-        match self.on_screen() {
-            OnScreen::Generated => Showing::Generated,
-            OnScreen::Written(at) => Showing::Written(at),
-            OnScreen::Entry(at) => Showing::Entry(at),
-            OnScreen::Choice => Showing::Choice,
-            OnScreen::Nothing => Showing::Nothing,
-        }
-    }
-
     /// The index is still being read: none is loaded, and no read of it failed.
     pub fn reading(&self) -> bool {
         self.index.is_none() && self.error.is_none()
@@ -378,16 +367,6 @@ impl Lookup {
         if let Some((_, path)) = self.broken() {
             self.open_world_repair = Some(path);
         }
-    }
-
-    /// The title line's open action's words (`Open in Library`, `Open in World`).
-    pub fn open_action_label(&self) -> Option<&'static str> {
-        self.open_action_words()
-    }
-
-    /// Why the open action waits.
-    pub fn open_reason(&self) -> Option<String> {
-        self.open_lock()
     }
 
     /// The open action: the page beside Lookup shows the entry.
@@ -604,5 +583,9 @@ impl Lookup {
 
 /// The search field's placeholder for the panel's width.
 pub fn search_hint(width: f32) -> &'static str {
-    super::search_hint(width)
+    if width < crate::design::XXL * 10.0 {
+        "Search…"
+    } else {
+        "Search entries and notes…"
+    }
 }

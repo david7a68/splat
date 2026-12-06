@@ -1,8 +1,29 @@
-//! Explicit body data only. Ordinary Markdown and code examples are never data.
+//! Markdown parser profiles and the reader for explicitly marked body data.
 use super::{field, local_key};
-use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{CodeBlockKind, Event, OffsetIter, Options, Parser, Tag, TagEnd};
 use serde_yaml_ng::{Mapping, Value};
 use std::collections::{BTreeMap, BTreeSet};
+
+const SOURCE_OPTIONS: Options = Options::ENABLE_TABLES
+    .union(Options::ENABLE_STRIKETHROUGH)
+    .union(Options::ENABLE_WIKILINKS);
+
+fn events(words: &str, options: Options) -> OffsetIter<'_> {
+    Parser::new_ext(words, options).into_offset_iter()
+}
+
+/// Source fields style and follow links without reading task boxes as markup.
+pub fn source_events(words: &str) -> OffsetIter<'_> {
+    events(words, SOURCE_OPTIONS)
+}
+
+/// The Reader, note editor, headings and Markdown keys read the same events and byte ranges.
+/// No step rewrites the words before parsing. The Reader resolves wiki links at their events,
+/// so the index cannot change the blocks, tables, headings or code. A `|` in a wiki link in a
+/// table cuts the cell unless escaped as `\|`, as in Obsidian.
+pub fn note_events(words: &str) -> OffsetIter<'_> {
+    events(words, SOURCE_OPTIONS.union(Options::ENABLE_TASKLISTS))
+}
 
 #[derive(Default)]
 struct Node {
@@ -161,16 +182,7 @@ fn add_table(
                 .as_str()
                 .ok_or("Ability must be a string")?
                 .to_lowercase();
-            if ![
-                "strength",
-                "dexterity",
-                "constitution",
-                "intelligence",
-                "wisdom",
-                "charisma",
-            ]
-            .contains(&key.as_str())
-            {
+            if !crate::combat::ABILITIES.contains(&key.as_str()) {
                 return Err("Unknown ability".into());
             }
             let score = yaml(&row[1])?;
@@ -486,7 +498,7 @@ pub fn read(body: &str, fields: &mut Mapping) -> Result<(), String> {
     let mut in_cell = false;
     let mut marked_blocks = BTreeSet::new();
     let mut html_block = false;
-    for (event, range) in Parser::new_ext(body, Options::ENABLE_TABLES).into_offset_iter() {
+    for (event, range) in events(body, Options::ENABLE_TABLES) {
         if code.is_some() {
             match event {
                 Event::Text(text) => code_text.push_str(&text),

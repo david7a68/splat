@@ -7,6 +7,7 @@
 )]
 use crate::fixtures::Seed;
 use crate::gui::harness::Shell;
+use crate::gui::theme::TypeFace;
 use crate::settings::Account;
 use crate::{Page, SettingsTab};
 use gpui::{px, size};
@@ -14,7 +15,7 @@ use gpui::{px, size};
 fn settings(name: &str, seed: Seed) -> Shell {
     let mut shell = Shell::new(name, seed);
     shell.click("Settings");
-    assert_eq!(shell.read(|root| root.app.page), Page::Settings);
+    assert_eq!(shell.read_app(|app| app.page), Page::Settings);
     shell
 }
 
@@ -23,22 +24,16 @@ fn settings(name: &str, seed: Seed) -> Shell {
 /// stopped and the rail says so.
 fn after_the_account_steps(shell: &mut Shell) {
     shell.settle();
-    shell.update(|root, _, _| root.app.settings.simulate(Account::Connected));
+    shell.update_app(|app| app.settings.simulate(Account::Connected));
     // Combat sync starts once the party's sheet is read (on a thread).
-    for _ in 0..200 {
-        if shell.read(|root| root.app.party.combat.enabled) {
-            break;
-        }
-        shell.wait(std::time::Duration::from_millis(50));
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    shell.update(|root, _, _| {
-        root.app.settings.simulate(Account::NotConnected);
-        root.app.settings.set_cookie("synthetic-not-a-real-cookie");
+    shell.poll_until(200, |shell| shell.read_app(|app| app.party.combat.enabled));
+    shell.update_app(|app| {
+        app.settings.simulate(Account::NotConnected);
+        app.settings.set_cookie("synthetic-not-a-real-cookie");
     });
     shell.settle();
     assert!(
-        shell.read(|root| root.app.party.sync_stopped),
+        shell.read_app(|app| app.party.sync_stopped),
         "the party's sync stopped with the account"
     );
 }
@@ -48,12 +43,11 @@ fn after_the_account_steps(shell: &mut Shell) {
 #[test]
 fn account_states() {
     let mut shell = settings("settings", Seed::Campaign);
-    shell.update(|root, _, _| root.app.settings.simulate(Account::NotConnected));
+    shell.update_app(|app| app.settings.simulate(Account::NotConnected));
     shell.capture("settings__01-connect-form__1200x800");
-    shell.click("Paste sign-in cookie");
-    shell.type_text("synthetic-not-a-real-cookie");
+    shell.type_in("Paste sign-in cookie", "synthetic-not-a-real-cookie");
     assert_eq!(
-        shell.read(|root| root.app.settings.cookie().to_owned()),
+        shell.read_app(|app| app.settings.cookie().to_owned()),
         "synthetic-not-a-real-cookie"
     );
     shell.capture("settings__03-cookie-entered__1200x800");
@@ -63,20 +57,20 @@ fn account_states() {
         (Account::KeyringWarning, "07-account-keyring-warning"),
         (Account::Failed, "04-connect-failed"),
     ] {
-        shell.update(|root, _, _| root.app.settings.simulate(state));
+        shell.update_app(|app| app.settings.simulate(state));
         shell.capture(&format!("settings__{step}__1200x800"));
     }
     // Connected: Disconnect is there, and the sign-in form is not.
-    shell.update(|root, _, _| root.app.settings.simulate(Account::Connected));
-    assert!(shell.bounds("Disconnect").is_some());
-    assert!(shell.bounds("Paste sign-in cookie").is_none());
+    shell.update_app(|app| app.settings.simulate(Account::Connected));
+    assert!(shell.has_target("Disconnect"));
+    assert!(!shell.has_target("Paste sign-in cookie"));
     // The keyring warning names the sign-in; its Connect again opens the sign-in form, whose
     // cookie field asks for the keyboard.
-    shell.update(|root, _, _| root.app.settings.simulate(Account::KeyringWarning));
-    assert!(shell.bounds("Paste sign-in cookie").is_none());
+    shell.update_app(|app| app.settings.simulate(Account::KeyringWarning));
+    assert!(!shell.has_target("Paste sign-in cookie"));
     shell.click("Connect again");
-    assert!(shell.read(|root| root.app.settings.signing_in_again()));
-    assert!(shell.bounds("Paste sign-in cookie").is_some());
+    assert!(shell.read_app(|app| app.settings.signing_in_again()));
+    assert!(shell.has_target("Paste sign-in cookie"));
     // The cookie's help, last in the scenario, after the account was lost.
     after_the_account_steps(&mut shell);
     shell.click("How to get your sign-in cookie");
@@ -86,21 +80,21 @@ fn account_states() {
     assert!(!shell.read(|root| root.pages.settings.cookie_help_open));
     let mut shell = Shell::with_size("settings", Seed::Campaign, size(px(960.0), px(640.0)));
     shell.click("Settings");
-    shell.update(|root, _, _| root.app.settings.simulate(Account::NotConnected));
+    shell.update_app(|app| app.settings.simulate(Account::NotConnected));
     shell.capture("settings__01-connect-form__960x640");
     // Narrow, the account is a compact line until the DM asks to connect.
-    assert!(shell.bounds("Paste sign-in cookie").is_none());
+    assert!(!shell.has_target("Paste sign-in cookie"));
     shell.click("Connect…");
-    assert!(shell.bounds("Paste sign-in cookie").is_some());
+    assert!(shell.has_target("Paste sign-in cookie"));
     // Connected, the narrow account opens its sign-in and Disconnect as a caret section.
     shell.update(|root, _, _| {
         root.pages.settings.compact_open = false;
         root.app.settings.simulate(Account::Connected);
     });
-    assert!(shell.bounds("Disconnect").is_none());
+    assert!(!shell.has_target("Disconnect"));
     shell.click("Sign-in details");
     assert!(shell.read(|root| root.pages.settings.sign_in_details_open));
-    assert!(shell.bounds("Disconnect").is_some());
+    assert!(shell.has_target("Disconnect"));
     // The header has the keyboard after the press: Enter closes it and opens it again.
     shell.press("enter");
     assert!(
@@ -112,7 +106,7 @@ fn account_states() {
         shell.read(|root| root.pages.settings.sign_in_details_open),
         "Enter opens the section"
     );
-    assert!(shell.bounds("Disconnect").is_some());
+    assert!(shell.has_target("Disconnect"));
 }
 
 /// The campaign list: Edit details opens the form under its row; an edit says Unsaved; Discard
@@ -122,56 +116,43 @@ fn edit_details_discard_and_undo() {
     let mut shell = settings("settings", Seed::Campaign);
     after_the_account_steps(&mut shell);
     shell.capture("settings__08-campaign-list__1200x800");
-    let first = shell.read(|root| root.app.campaigns.all()[0].clone());
+    let first = shell.read_app(|app| app.campaigns.all()[0].clone());
     shell.click(&format!("id:campaign-edit-{}", first.id));
     assert_eq!(
-        shell.read(|root| root.app.campaigns.editing()),
+        shell.read_app(|app| app.campaigns.editing()),
         Some(first.id)
     );
-    assert!(shell.read(|root| root.app.campaigns.form_unchanged()));
+    assert!(shell.read_app(|app| app.campaigns.form_unchanged()));
     shell.capture("settings__09-edit-campaign__1200x800");
     shell.click(&format!("id:campaign_name-{}", first.id));
     shell.type_text(" Draft");
-    assert!(!shell.read(|root| root.app.campaigns.form_unchanged()));
+    assert!(!shell.read_app(|app| app.campaigns.form_unchanged()));
     // The details form is a registered form: the rail names its draft, and closing asks first.
-    assert!(
-        shell
-            .texts()
-            .iter()
-            .any(|(text, _)| text == "Campaign details draft")
-    );
+    assert!(shell.shows_text("Campaign details draft"));
     assert!(!shell.update(|root, window, cx| root.should_close(window, cx)));
-    assert!(
-        shell
-            .texts()
-            .iter()
-            .any(|(text, _)| text == "Campaign details have unsaved changes.")
-    );
-    shell.click("Keep editing");
-    shell.click("Discard");
+    assert!(shell.shows_text("Campaign details have unsaved changes."));
+    shell.click_through(&["Keep editing", "Discard"]);
     assert_eq!(
-        shell.read(|root| root.app.campaigns.form_words().0.to_owned()),
+        shell.read_app(|app| app.campaigns.form_words().0.to_owned()),
         first.name
     );
-    assert!(shell.bounds("Undo discard of Campaign details").is_some());
+    assert!(shell.has_target("Undo discard of Campaign details"));
     shell.capture("settings__11-campaign-details-discarded__1200x800");
     shell.click("Undo discard of Campaign details");
     assert_eq!(
-        shell.read(|root| root.app.campaigns.form_words().0.to_owned()),
+        shell.read_app(|app| app.campaigns.form_words().0.to_owned()),
         format!("{} Draft", first.name)
     );
-    assert!(shell.bounds("Undo discard of Campaign details").is_none());
+    assert!(!shell.has_target("Undo discard of Campaign details"));
     // Cancel ends the edit (after Discard brings the saved words back).
-    shell.click("Discard");
-    shell.click("Cancel");
-    assert_eq!(shell.read(|root| root.app.campaigns.editing()), None);
+    shell.click_through(&["Discard", "Cancel"]);
+    assert_eq!(shell.read_app(|app| app.campaigns.editing()), None);
     // Review 2 P2: a form opened before a campaign change is blocked does not commit under the
     // block. B's details form is open; an unsaved NPC in Lookup blocks the change; Save details
     // (and Enter) refuse, and B neither becomes active nor takes the new name.
-    let active = shell.read(|root| root.app.campaigns.active_id());
-    let other = shell.read(|root| {
-        root.app
-            .campaigns
+    let active = shell.read_app(|app| app.campaigns.active_id());
+    let other = shell.read_app(|app| {
+        app.campaigns
             .all()
             .iter()
             .find(|campaign| Some(campaign.id) != active)
@@ -181,17 +162,16 @@ fn edit_details_discard_and_undo() {
     shell.click(&format!("id:campaign-edit-{}", other.id));
     shell.click(&format!("id:campaign_name-{}", other.id));
     shell.type_text(" Renamed");
-    shell.update(|root, _, _| root.app.lookup.generate());
+    shell.update_app(|app| app.lookup.generate());
     assert_eq!(
-        shell.read(|root| root.app.blocked_switch()),
+        shell.read_app(|app| app.blocked_switch()),
         Some("Save or discard your changes to change campaigns.")
     );
     shell.click("Save details");
     shell.press("enter");
     let stored = |shell: &mut Shell| {
-        shell.read(|root| {
-            root.app
-                .campaigns
+        shell.read_app(|app| {
+            app.campaigns
                 .all()
                 .iter()
                 .find(|campaign| campaign.id == other.id)
@@ -199,19 +179,19 @@ fn edit_details_discard_and_undo() {
         })
     };
     assert_eq!(
-        shell.read(|root| root.app.campaigns.active_id()),
+        shell.read_app(|app| app.campaigns.active_id()),
         active,
         "the blocked Save did not change the active campaign"
     );
     assert_eq!(stored(&mut shell), Some(other.name.clone()));
     assert_eq!(
-        shell.read(|root| root.app.campaigns.editing()),
+        shell.read_app(|app| app.campaigns.editing()),
         Some(other.id),
         "the form and its draft stay"
     );
     // Without the block, Ctrl+S in the field presses Save details: B's details change, and the
     // open campaign stays open (a save of details opens nothing).
-    shell.update(|root, _, _| root.app.lookup.discard_generated());
+    shell.update_app(|app| app.lookup.discard_generated());
     // On another tab the form is not on screen: Ctrl+S there saves nothing of it.
     shell.click("Recording and processing");
     shell.press("ctrl-s");
@@ -224,7 +204,7 @@ fn edit_details_discard_and_undo() {
     shell.click(&format!("id:campaign_name-{}", other.id));
     shell.press("ctrl-s");
     assert_eq!(stored(&mut shell), Some(format!("{} Renamed", other.name)));
-    assert_eq!(shell.read(|root| root.app.campaigns.active_id()), active);
+    assert_eq!(shell.read_app(|app| app.campaigns.active_id()), active);
 }
 
 /// Remove… opens the confirm dialog; Escape keeps the campaign; Remove from Splat forgets it.
@@ -237,58 +217,45 @@ fn remove_asks_first() {
     assert!(shell.texts().iter().any(|(text, _)| *text == version));
     // The switcher's last item opens the add form, also while there are campaigns.
     shell.click("Library");
-    let switcher = crate::gui::kit::probe::names()
-        .into_iter()
-        .find(|name| name.starts_with("Active campaign: "))
+    let switcher = crate::gui::kit::probe::first_name(|name| name.starts_with("Active campaign: "))
         .expect("the switcher");
     shell.click(&switcher);
     shell.click("Add campaign");
-    assert_eq!(shell.read(|root| root.app.page), Page::Settings);
+    assert_eq!(shell.read_app(|app| app.page), Page::Settings);
     assert!(
         shell.read(|root| root.pages.settings.add_open),
         "the add form opens"
     );
-    let second = shell.read(|root| root.app.campaigns.all()[1].clone());
-    let count = shell.read(|root| root.app.campaigns.all().len());
+    let second = shell.read_app(|app| app.campaigns.all()[1].clone());
+    let count = shell.read_app(|app| app.campaigns.all().len());
     shell.click(&format!("id:campaign-more-{}", second.id));
     shell.capture("settings__13-campaign-row-menu__1200x800");
     shell.click("Remove…");
-    assert!(shell.bounds("Remove from Splat").is_some());
+    assert!(shell.has_target("Remove from Splat"));
     shell.capture("settings__10-confirm-remove-campaign__1200x800");
     shell.press("escape");
-    assert!(shell.bounds("Remove from Splat").is_none());
-    assert_eq!(shell.read(|root| root.app.campaigns.all().len()), count);
+    assert!(!shell.has_target("Remove from Splat"));
+    assert_eq!(shell.read_app(|app| app.campaigns.all().len()), count);
     shell.click(&format!("id:campaign-more-{}", second.id));
-    shell.click("Remove…");
-    shell.click("Remove from Splat");
-    assert_eq!(shell.read(|root| root.app.campaigns.all().len()), count - 1);
-    assert!(shell.read(|root| !root.app.campaigns.all().iter().any(|c| c.id == second.id)));
+    shell.click_through(&["Remove…", "Remove from Splat"]);
+    assert_eq!(shell.read_app(|app| app.campaigns.all().len()), count - 1);
+    assert!(shell.read_app(|app| !app.campaigns.all().iter().any(|c| c.id == second.id)));
     let order = |shell: &mut Shell| {
-        shell.read(|root| {
-            root.app
-                .campaigns
-                .all()
-                .iter()
-                .map(|c| c.id)
-                .collect::<Vec<_>>()
-        })
+        shell.read_app(|app| app.campaigns.all().iter().map(|c| c.id).collect::<Vec<_>>())
     };
-    let active = |shell: &mut Shell| shell.read(|root| root.app.campaigns.active_id());
+    let active = |shell: &mut Shell| shell.read_app(|app| app.campaigns.active_id());
     // A: the open campaign's removal opens the first one left, and says so with Undo. The
     // earlier removal's result (B, unrelated) stays, with its own Undo: one result per campaign.
-    let first = shell.read(|root| root.app.campaigns.active_campaign().expect("one is open"));
+    let first = shell.read_app(|app| app.campaigns.active_campaign().expect("one is open"));
     let before = order(&mut shell);
     shell.click(&format!("id:campaign-more-{}", first.id));
-    shell.click("Remove…");
-    shell.click("Remove from Splat");
+    shell.click_through(&["Remove…", "Remove from Splat"]);
     assert!(
         active(&mut shell).is_some_and(|id| id != first.id),
         "another opens"
     );
     assert!(
-        shell
-            .bounds(&format!("Undo remove {}", second.name))
-            .is_some(),
+        shell.has_target(&format!("Undo remove {}", second.name)),
         "B keeps its own Undo"
     );
     shell.capture("settings__15-campaign-removed__1200x800");
@@ -329,25 +296,19 @@ fn remove_asks_first() {
     shell.key_down("ctrl-z");
     shell.key_up("ctrl-z");
     assert!(
-        shell.read(|root| !root.app.campaigns.all().iter().any(|c| c.id == second.id)),
+        shell.read_app(|app| !app.campaigns.all().iter().any(|c| c.id == second.id)),
         "B stays removed"
     );
     assert_eq!(order(&mut shell), before);
     assert_eq!(active(&mut shell), Some(first.id));
+    assert!(!shell.has_target(&format!("Undo remove {}", first.name)));
     assert!(
-        shell
-            .bounds(&format!("Undo remove {}", first.name))
-            .is_none()
-    );
-    assert!(
-        shell
-            .bounds(&format!("Undo remove {}", second.name))
-            .is_some(),
+        shell.has_target(&format!("Undo remove {}", second.name)),
         "B's Undo stays"
     );
     // Undo of B: only the registration comes back; the editor's words stay in its file.
     shell.click(&format!("Undo remove {}", second.name));
-    assert!(shell.read(|root| root.app.campaigns.all().iter().any(|c| c.id == second.id)));
+    assert!(shell.read_app(|app| app.campaigns.all().iter().any(|c| c.id == second.id)));
     assert_eq!(
         std::fs::read_to_string(&manifest).unwrap(),
         renamed,
@@ -356,30 +317,27 @@ fn remove_asks_first() {
     // After Splat's own later save, Undo puts back only that campaign's entry: the later save
     // stays (a third campaign opened since), and the removed one does not open over it.
     shell.click(&format!("id:campaign-more-{}", first.id));
-    shell.click("Remove…");
-    shell.click("Remove from Splat");
-    let third = shell.read(|root| {
-        root.app
-            .campaigns
+    shell.click_through(&["Remove…", "Remove from Splat"]);
+    let third = shell.read_app(|app| {
+        app.campaigns
             .all()
             .iter()
-            .find(|c| c.id != second.id && Some(c.id) != root.app.campaigns.active_id())
+            .find(|c| c.id != second.id && Some(c.id) != app.campaigns.active_id())
             .map(|c| c.id)
             .expect("a third campaign")
     });
-    shell.update(|root, _, _| root.app.campaigns.open_campaign(third));
+    shell.update_app(|app| app.campaigns.open_campaign(third));
     assert_eq!(active(&mut shell), Some(third));
     shell.click(&format!("Undo remove {}", first.name));
     assert!(
-        shell.read(|root| root.app.campaigns.all().iter().any(|c| c.id == first.id)),
+        shell.read_app(|app| app.campaigns.all().iter().any(|c| c.id == first.id)),
         "the removed campaign is back"
     );
     assert_eq!(active(&mut shell), Some(third), "the later save stays");
-    shell.update(|root, _, _| root.app.campaigns.open_campaign(first.id));
+    shell.update_app(|app| app.campaigns.open_campaign(first.id));
     // A Campaign.md gone since the removal: Undo refuses, and makes no file.
     shell.click(&format!("id:campaign-more-{}", second.id));
-    shell.click("Remove…");
-    shell.click("Remove from Splat");
+    shell.click_through(&["Remove…", "Remove from Splat"]);
     std::fs::remove_file(&manifest).unwrap();
     // Ctrl+Z does what the Undo does: it refuses, and says why.
     shell.press("ctrl-z");
@@ -393,14 +351,12 @@ fn remove_asks_first() {
         crate::gui::kit::probe::names()
     );
     assert!(
-        shell.read(|root| !root.app.campaigns.all().iter().any(|c| c.id == second.id)),
+        shell.read_app(|app| !app.campaigns.all().iter().any(|c| c.id == second.id)),
         "a removed campaign whose Campaign.md is gone stays removed"
     );
     assert!(!manifest.exists(), "Undo makes no Campaign.md");
     assert!(
-        shell
-            .bounds(&format!("Undo remove {}", second.name))
-            .is_some(),
+        shell.has_target(&format!("Undo remove {}", second.name)),
         "a refused Undo stays"
     );
     // The window's title names the open campaign and the page.
@@ -415,28 +371,27 @@ fn remove_asks_first() {
 #[test]
 fn add_the_first_campaign() {
     let mut shell = settings("empty", Seed::Empty);
-    assert!(shell.read(|root| root.app.settings_tab == SettingsTab::Account));
+    assert!(shell.read_app(|app| app.settings_tab == SettingsTab::Account));
     shell.capture("empty__06-settings-no-campaigns__1200x800");
     assert_eq!(
-        shell.read(|root| root.app.campaigns.form_reason_words()),
+        shell.read_app(|app| app.campaigns.form_reason_words()),
         Some("Enter a campaign name and a folder first.")
     );
     let folder = tempfile::tempdir().expect("a folder");
-    shell.click("Campaign name");
-    shell.type_text("Salt Road");
+    shell.type_in("Campaign name", "Salt Road");
     assert_eq!(
-        shell.read(|root| root.app.campaigns.form_reason_words()),
+        shell.read_app(|app| app.campaigns.form_reason_words()),
         Some("Choose a folder first.")
     );
     let path = folder.path().to_string_lossy().into_owned();
-    shell.update(|root, _, _| root.app.campaigns.set_form_path(&path));
+    shell.update_app(|app| app.campaigns.set_form_path(&path));
     shell.click("Add campaign");
-    assert_eq!(shell.read(|root| root.app.campaigns.all().len()), 1);
+    assert_eq!(shell.read_app(|app| app.campaigns.all().len()), 1);
     assert_eq!(
-        shell.read(|root| root.app.campaigns.active_campaign().map(|c| c.name)),
+        shell.read_app(|app| app.campaigns.active_campaign().map(|c| c.name)),
         Some("Salt Road".to_owned())
     );
-    assert!(shell.bounds("Build an encounter").is_some());
+    assert!(shell.has_target("Build an encounter"));
     shell.capture("empty__07-campaign-added__1200x800");
 }
 
@@ -445,8 +400,8 @@ fn add_the_first_campaign() {
 fn recording_tab() {
     let mut shell = settings("settings-recording", Seed::Campaign);
     shell.click("Recording and processing");
-    assert!(shell.read(|root| root.app.settings_tab == SettingsTab::Recording));
-    assert!(shell.bounds("Speech API key").is_some());
+    assert!(shell.read_app(|app| app.settings_tab == SettingsTab::Recording));
+    assert!(shell.has_target("Speech API key"));
     shell.capture("settings-recording__01-tab__1200x800");
     // Reset puts Splat's own instructions back, and the DM's words wait in a result with Undo.
     // A: the first pass; an unrelated B: the second pass. Undo of A brings A's words back on
@@ -454,7 +409,7 @@ fn recording_tab() {
     // The tab scrolls at 1200 × 800: each press below brings its control into view first.
     use crate::processing::settings::view::Prompt;
     let prompt = |shell: &mut Shell, which: Prompt| {
-        shell.read(move |root| root.app.processing.prompt(which).to_owned())
+        shell.read_app(move |app| app.processing.prompt(which).to_owned())
     };
     let defaults = (
         prompt(&mut shell, Prompt::Clean),
@@ -553,8 +508,10 @@ fn recording_tab() {
     );
     let mine = prompt(&mut shell, Prompt::Clean);
     assert!(mine.contains("Keep the bard’s rhymes."), "{mine}");
-    shell.click("Reset: First pass: clean and mark");
-    shell.click("Reset: Second pass: check and summarize");
+    shell.click_through(&[
+        "Reset: First pass: clean and mark",
+        "Reset: Second pass: check and summarize",
+    ]);
     assert_eq!(prompt(&mut shell, Prompt::Clean), defaults.0);
     assert_eq!(prompt(&mut shell, Prompt::Review), defaults.1);
     shell.capture("settings-recording__02-instructions-reset__1200x800");
@@ -563,29 +520,15 @@ fn recording_tab() {
     assert_eq!(prompt(&mut shell, Prompt::Review), defaults.1, "B stays");
     // The editor follows the setting (`kit::field`'s `follow`): A's words are back on screen.
     shell.capture("settings-recording__03-reset-undone__1200x800");
-    assert!(
-        shell
-            .bounds("Undo change to first pass instructions")
-            .is_none()
-    );
+    assert!(!shell.has_target("Undo change to first pass instructions"));
     // An edit of the second pass ends its Reset's Undo: the Undo would write over the edit.
-    shell.click("Second pass: check and summarize");
-    shell.type_text("!");
-    assert!(
-        shell
-            .bounds("Undo change to second pass instructions")
-            .is_none()
-    );
+    shell.type_in("Second pass: check and summarize", "!");
+    assert!(!shell.has_target("Undo change to second pass instructions"));
     // One rule for the tab: every change above waits for Save settings. Nothing is in use yet,
     // the rail names the draft, and Ctrl+S saves it.
     let in_use =
-        |shell: &mut Shell| shell.read(|root| root.app.processing.in_use().clean_prompt.clone());
-    let rail = |shell: &mut Shell| {
-        shell
-            .texts()
-            .iter()
-            .any(|(text, _)| text == "Recording settings draft")
-    };
+        |shell: &mut Shell| shell.read_app(|app| app.processing.in_use().clean_prompt.clone());
+    let rail = |shell: &mut Shell| shell.shows_text("Recording settings draft");
     assert_eq!(
         in_use(&mut shell),
         defaults.0,
@@ -598,7 +541,7 @@ fn recording_tab() {
     assert!(!shell.update(|root, window, cx| root.should_close(window, cx)));
     shell.click("Keep editing");
     assert!(
-        shell.read(|root| root.app.settings_tab == SettingsTab::Recording),
+        shell.read_app(|app| app.settings_tab == SettingsTab::Recording),
         "Keep editing opens the tab that holds the draft"
     );
     shell.click("Second pass: check and summarize");
@@ -608,26 +551,23 @@ fn recording_tab() {
     // `Choose input` on a session's recording opens this tab with the keyboard on the input
     // drop-down: a key opens its list.
     shell.click("Account and campaigns");
-    shell.update(|root, _, _| root.app.sessions.wants_recording_input = true);
+    shell.update_app(|app| app.sessions.wants_recording_input = true);
     shell.settle();
-    assert!(shell.read(|root| root.app.settings_tab == SettingsTab::Recording));
-    assert!(
-        shell.bounds("Table microphone").is_none(),
-        "the list is closed"
-    );
+    assert!(shell.read_app(|app| app.settings_tab == SettingsTab::Recording));
+    shell.expect_no_target("Table microphone", "the list is closed");
     shell.press("enter");
     assert!(
-        shell.bounds("Table microphone").is_some(),
+        shell.has_target("Table microphone"),
         "the input drop-down has the keyboard: {:?}",
         crate::gui::kit::probe::names()
     );
     // The drop-down shows the form's choice, also before Save; the input in use changes on
     // Save only.
     shell.click("Table microphone");
-    let input = |shell: &mut Shell| shell.read(|root| root.app.processing.in_use().input.clone());
+    let input = |shell: &mut Shell| shell.read_app(|app| app.processing.in_use().input.clone());
     let shown = |shell: &mut Shell| {
         shell.click("Recording input");
-        let shown = shell.bounds("Table microphone (checked)").is_some();
+        let shown = shell.has_target("Table microphone (checked)");
         shell.press("escape");
         shown
     };
@@ -644,19 +584,13 @@ fn recording_tab() {
 
 /// Signed in, with Add from D&D Beyond's list of the account's campaigns read.
 fn remote_list(shell: &mut Shell) {
-    shell.update(|root, _, _| root.app.settings.simulate(Account::Connected));
-    if shell.bounds("Add Salt Road from D&D Beyond").is_none() {
+    shell.update_app(|app| app.settings.simulate(Account::Connected));
+    if !shell.has_target("Add Salt Road from D&D Beyond") {
         shell.click("Add from D&D Beyond");
     }
-    for _ in 0..200 {
-        if shell.read(|root| root.app.dndbeyond.loaded()) {
-            break;
-        }
-        shell.wait(std::time::Duration::from_millis(50));
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    shell.poll_until(200, |shell| shell.read_app(|app| app.dndbeyond.loaded()));
     shell.settle();
-    assert!(shell.bounds("Add Salt Road from D&D Beyond").is_some());
+    assert!(shell.has_target("Add Salt Road from D&D Beyond"));
 }
 
 /// Signed in (scenario `signed-in` 02, 03): Add from D&D Beyond lists the account's campaigns, an
@@ -669,22 +603,17 @@ fn signed_in_remote_list_and_link() {
     remote_list(&mut shell);
     // The added campaign is listed, as Added, with no Add….
     assert!(
-        shell.read(|root| root
-            .app
+        shell.read_app(|app| app
             .dndbeyond
             .remotes()
             .find(|remote| remote.name == "The Emberfall Marches")
-            .is_some_and(|remote| root.app.campaigns.is_added(remote.id))),
+            .is_some_and(|remote| app.campaigns.is_added(remote.id))),
         "The Emberfall Marches is listed and added"
     );
-    assert!(
-        shell
-            .bounds("Add The Emberfall Marches from D&D Beyond")
-            .is_none()
-    );
+    assert!(!shell.has_target("Add The Emberfall Marches from D&D Beyond"));
     // Refresh stands at its words' width, not the section's.
-    let refresh = shell.bounds("Refresh from D&D Beyond").expect("Refresh");
-    let add = shell.bounds("Add Salt Road from D&D Beyond").expect("Add…");
+    let refresh = shell.expect_bounds("Refresh from D&D Beyond", "Refresh");
+    let add = shell.expect_bounds("Add Salt Road from D&D Beyond", "Add…");
     assert!(
         refresh.right() < add.right() + crate::gui::theme::L,
         "Refresh is not stretched to the section: {refresh:?}"
@@ -692,22 +621,19 @@ fn signed_in_remote_list_and_link() {
     shell.capture("signed-in__02-remote-campaign-list__1200x800");
     shell.click("Add Salt Road from D&D Beyond");
     assert!(
-        shell.read(|root| root
-            .app
+        shell.read_app(|app| app
             .dndbeyond
             .remotes()
-            .any(|remote| remote.name == "Salt Road" && root.app.campaigns.importing(remote.id))),
+            .any(|remote| remote.name == "Salt Road" && app.campaigns.importing(remote.id))),
         "Add… opens the import form of that campaign"
     );
     shell.capture("signed-in__03-import-remote-campaign__1200x800");
     // The link picker: a campaign another local campaign links is blocked, with its reason.
-    shell.click("Campaign");
-    shell.click("Link and folder");
-    let (choices, current) = shell.read(|root| {
+    shell.click_through(&["Campaign", "Link and folder"]);
+    let (choices, current) = shell.read_app(|app| {
         (
-            root.app.dndbeyond.link_choices(&root.app.campaigns),
-            root.app
-                .campaigns
+            app.dndbeyond.link_choices(&app.campaigns),
+            app.campaigns
                 .active_campaign()
                 .and_then(|campaign| campaign.dndbeyond_campaign_id),
         )
@@ -718,15 +644,11 @@ fn signed_in_remote_list_and_link() {
         .expect("a campaign linked elsewhere")
         .clone();
     shell.click("D&D Beyond campaign link");
-    assert!(
-        shell.bounds(&name).is_some(),
-        "the blocked choice is listed"
-    );
+    assert!(shell.has_target(&name), "the blocked choice is listed");
     shell.capture("campaign-link__03-link-blocked-choice__1200x800");
     shell.click(&name);
     assert_eq!(
-        shell.read(|root| root
-            .app
+        shell.read_app(|app| app
             .campaigns
             .active_campaign()
             .and_then(|campaign| campaign.dndbeyond_campaign_id)),
@@ -735,18 +657,17 @@ fn signed_in_remote_list_and_link() {
     );
     // An open campaign with no link: each remote campaign is offered to it as a link (not only
     // as a second, new campaign), and the press leads to the link's result on Link and folder.
-    let open = shell.read(|root| root.app.campaigns.active_campaign().expect("one is open"));
-    shell.update(|root, _, _| {
-        root.app.campaigns.cancel_import();
-        root.app.campaigns.link(None).unwrap();
+    let open = shell.read_app(|app| app.campaigns.active_campaign().expect("one is open"));
+    shell.update_app(|app| {
+        app.campaigns.cancel_import();
+        app.campaigns.link(None).unwrap();
     });
     // The picker stays open after a blocked choice; a press outside it would only close it.
     shell.press("escape");
     shell.click("Settings");
     shell.settle();
-    let salt = shell.read(|root| {
-        root.app
-            .dndbeyond
+    let salt = shell.read_app(|app| {
+        app.dndbeyond
             .remotes()
             .find(|remote| remote.name == "Salt Road")
             .map(|remote| remote.id.to_owned())
@@ -754,47 +675,40 @@ fn signed_in_remote_list_and_link() {
     });
     shell.click(&format!("Link Salt Road to {}", open.name));
     assert_eq!(
-        shell.read(|root| root
-            .app
+        shell.read_app(|app| app
             .campaigns
             .active_campaign()
             .and_then(|campaign| campaign.dndbeyond_campaign_id)),
         Some(salt)
     );
-    assert!(shell.read(|root| root.app.page == Page::Campaign
-        && root.app.campaign_tab() == crate::CampaignTab::Link));
+    assert!(shell.read_app(
+        |app| app.page == Page::Campaign && app.campaign_tab() == crate::CampaignTab::Link
+    ));
     // The link's result there has Undo: the campaign has no link again.
-    assert!(shell.bounds("Campaign link saved.").is_some());
+    assert!(shell.has_target("Campaign link saved."));
     shell.click("Undo link campaign");
     assert_eq!(
-        shell.read(|root| root
-            .app
+        shell.read_app(|app| app
             .campaigns
             .active_campaign()
             .and_then(|campaign| campaign.dndbeyond_campaign_id)),
         None,
         "Undo puts back no link"
     );
-    assert!(shell.bounds("Undo link campaign").is_none());
+    assert!(!shell.has_target("Undo link campaign"));
     // In a short window the import form opens below the fold: Add… brings it into view whole,
     // down to its Cancel, once (R30).
     let height = px(560.0);
     let mut shell = Shell::with_size("signed-in", Seed::Campaign, size(px(1200.0), height));
     shell.click("Settings");
-    shell.update(|root, _, _| root.app.settings.simulate(Account::Connected));
-    if shell.bounds("Add Salt Road from D&D Beyond").is_none() {
+    shell.update_app(|app| app.settings.simulate(Account::Connected));
+    if !shell.has_target("Add Salt Road from D&D Beyond") {
         shell.click("Add from D&D Beyond");
     }
-    for _ in 0..200 {
-        if shell.read(|root| root.app.dndbeyond.loaded()) {
-            break;
-        }
-        shell.wait(std::time::Duration::from_millis(50));
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    shell.poll_until(200, |shell| shell.read_app(|app| app.dndbeyond.loaded()));
     shell.settle();
     shell.click("Add Salt Road from D&D Beyond");
-    let cancel = shell.bounds("Cancel").expect("the import form's Cancel");
+    let cancel = shell.expect_bounds("Cancel", "the import form's Cancel");
     assert!(
         cancel.bottom() <= height,
         "the import form came into view: Cancel at {cancel:?}"
@@ -806,7 +720,7 @@ fn signed_in_remote_list_and_link() {
         gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(120.0))),
         gpui::Modifiers::default(),
     );
-    let after = shell.bounds("Cancel").expect("the import form's Cancel");
+    let after = shell.expect_bounds("Cancel", "the import form's Cancel");
     assert!(
         after.top() > top,
         "the page scrolls back up and stays: {after:?}"
@@ -880,13 +794,11 @@ fn connect_from_the_add_form_comes_into_view() {
     // lower targets do not fit in it: the page opens as a link opens it.
     shell.update(|root, _, cx| root.show_page(Page::Settings, cx));
     shell.settle();
-    if shell.bounds("connect your account").is_none() {
+    if !shell.has_target("connect your account") {
         shell.click("Add campaign");
     }
     shell.click("connect your account");
-    let field = shell
-        .bounds("Paste sign-in cookie")
-        .expect("the sign-in form");
+    let field = shell.expect_bounds("Paste sign-in cookie", "the sign-in form");
     assert!(
         field.top() >= px(0.0) && field.bottom() <= height,
         "the cookie field came into view: {field:?}"
@@ -899,20 +811,20 @@ fn connect_from_the_add_form_comes_into_view() {
 fn campaign_copy_registered() {
     const NAME: &str = "Emberfall Again";
     let mut shell = settings("campaign-copy-registered", Seed::Campaign);
-    let active = shell.read(|root| root.app.campaigns.active_campaign().expect("a campaign"));
+    let active = shell.campaign();
     let copy = active.path.with_file_name("emberfall-copy");
     std::fs::create_dir_all(&copy).unwrap();
     std::fs::copy(active.path.join("Campaign.md"), copy.join("Campaign.md")).unwrap();
-    if shell.bounds("Campaign name").is_none() {
+    if !shell.has_target("Campaign name") {
         shell.click("Add campaign");
     }
     shell.click("Campaign name");
     shell.type_text(NAME);
     let path = copy.to_string_lossy().into_owned();
-    shell.update(|root, _, _| root.app.campaigns.set_form_path(&path));
+    shell.update_app(|app| app.campaigns.set_form_path(&path));
     shell.click("id:campaign-add");
     assert!(
-        shell.bounds("Register as a new campaign").is_some(),
+        shell.has_target("Register as a new campaign"),
         "a copied folder offers to register as new: {:?}",
         crate::gui::kit::probe::names()
             .into_iter()
@@ -921,16 +833,14 @@ fn campaign_copy_registered() {
     );
     shell.click("Register as a new campaign");
     assert!(
-        shell.read(|root| root.app.campaigns.all().iter().any(|c| c.name == NAME)),
+        shell.read_app(|app| app.campaigns.all().iter().any(|c| c.name == NAME)),
         "the copy is registered"
     );
     // The rail's status link wraps at the rail's edge ("Session folder not / found"), and is never
     // cut there.
-    let status = shell
-        .bounds("Session folder not found")
-        .expect("the rail's status link");
+    let status = shell.expect_bounds("Session folder not found", "the rail's status link");
     assert!(
-        status.size.height > crate::gui::theme::Type::Small.line() * 1.5,
+        status.size.height > crate::gui::theme::Type::Small.line_px() * 1.5,
         "the status's word wraps onto a second line: {status:?}"
     );
     shell.capture("campaign-copy-registered__01-copy-registered__1200x800");

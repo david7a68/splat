@@ -30,13 +30,7 @@ fn folder_recovery_requires_exactly_one_matching_identity() {
 }
 
 fn campaign(root: &std::path::Path) -> Campaign {
-    let campaign = Campaign {
-        id: uuid::Uuid::new_v4(),
-        name: "Test campaign".into(),
-        path: root.into(),
-        dndbeyond_campaign_id: None,
-        dndbeyond_campaign_name: None,
-    };
+    let campaign = Campaign::local(uuid::Uuid::new_v4(), "Test campaign", root);
     if campaign.path.is_dir() && !campaign.path.join("Campaign.md").exists() {
         crate::content_workspace::CampaignDocument::new(&campaign)
             .unwrap()
@@ -82,8 +76,7 @@ fn finished(content: &mut CampaignContent, checked: Checked) {
 
 /// The check completes while `active` is the open campaign.
 fn finished_in(content: &mut CampaignContent, checked: Checked, active: Option<Uuid>) {
-    let (tx, rx) = mpsc::channel();
-    content.reconcile.pending = Some(rx);
+    let tx = content.reconcile.begin(false);
     tx.send(checked).unwrap();
     content.finish_check(active);
 }
@@ -277,34 +270,26 @@ fn a_check_reaches_the_sidebar_and_the_review_list_and_changes_nothing() {
     };
     finished(
         &mut content,
-        Checked {
-            applied: None,
-            undone: None,
-            proposals: Ok(vec![
-                proposal("a", None),
-                proposal("b", Some("It has personal notes.")),
-            ]),
-        },
+        Checked::review(Ok(vec![
+            proposal("a", None),
+            proposal("b", Some("It has personal notes.")),
+        ])),
     );
     assert_eq!(content.review_detail().as_deref(), Some("2 to review"));
     // T2 (#968): a route that cannot be checked while a note cannot be read is its own row,
     // with its reason and no box.
     finished(
         &mut content,
-        Checked {
-            applied: None,
-            undone: None,
-            proposals: Ok(vec![
-                Proposal::for_tests(
-                    "c",
-                    "Wand",
-                    "item",
-                    Move::Unknown,
-                    Some("Wand.md cannot be read, so Splat cannot tell whether it uses this."),
-                ),
-                Proposal::for_tests("d", "Hearth Rules", "rule_group", Move::Forget, None),
-            ]),
-        },
+        Checked::review(Ok(vec![
+            Proposal::for_tests(
+                "c",
+                "Wand",
+                "item",
+                Move::Unknown,
+                Some("Wand.md cannot be read, so Splat cannot tell whether it uses this."),
+            ),
+            Proposal::for_tests("d", "Hearth Rules", "rule_group", Move::Forget, None),
+        ])),
     );
     let Some(view::Review::List { rows, .. }) = content.review() else {
         panic!("the review lists the row");
@@ -331,14 +316,10 @@ fn a_check_reaches_the_sidebar_and_the_review_list_and_changes_nothing() {
     );
     finished(
         &mut content,
-        Checked {
-            applied: None,
-            undone: None,
-            proposals: Ok(vec![
-                proposal("a", None),
-                proposal("b", Some("It has personal notes.")),
-            ]),
-        },
+        Checked::review(Ok(vec![
+            proposal("a", None),
+            proposal("b", Some("It has personal notes.")),
+        ])),
     );
     assert!(content.reconcile.pending.is_none());
     assert!(!content.refresh_pending);
@@ -464,11 +445,7 @@ fn a_broken_note_blocks_only_what_it_requires() {
     let mut content = page();
     let campaigns = Campaigns::at(temp.path().join("settings.json"));
     content.snapshot.as_mut().unwrap().document.selections.push(
-        crate::content_workspace::PackageSelection {
-            name: Some("Gone".into()),
-            package: crate::content_workspace::EntryRef::id(Uuid::new_v4()),
-            selection: crate::content_workspace::Selection::All,
-        },
+        crate::content_workspace::PackageSelection::all(Some("Gone".into()), Uuid::new_v4()),
     );
     content.save_now();
     content.package_press(&StateContext::new(), &campaigns, ContentPress::Remove(0));
@@ -564,8 +541,8 @@ fn closure_follows_a_selection_change() {
         .find(|id| catalogue.selectable(**id))
         .map(|id| catalogue.entries[id].clone())
         .expect("an entry to copy");
-    let names_read = || view::NAMES_READ.with(std::cell::Cell::get);
-    let tested = || splat_content::matching::NAMES_TESTED.with(|tested| tested.replace(0));
+    let names_read = || view::NAMES_READ.get();
+    let tested = || splat_content::matching::NAMES_TESTED.replace(0);
     let mut counts = Vec::new();
     for size in [1_000_u128, 100_000] {
         let Snapshot {
@@ -781,7 +758,7 @@ fn undo_discard_stays_in_its_campaign() {
 /// B keeps its result.
 #[test]
 fn a_recovery_undo_keeps_its_own_campaign_and_folder() {
-    use crate::content_workspace::{EntryRef, PackageSelection, Selection};
+    use crate::content_workspace::PackageSelection;
     use design::outcome::plain::{ChoiceForm, PlainLine};
     struct Page {
         content: CampaignContent,
@@ -906,11 +883,9 @@ fn a_recovery_undo_keeps_its_own_campaign_and_folder() {
         let active = campaign(&root);
         let mut document = CampaignDocument::load(&active).unwrap();
         for module in [&watch, &toll] {
-            document.selections.push(PackageSelection {
-                name: Some(module.name.clone()),
-                package: EntryRef::id(module.id),
-                selection: Selection::All,
-            });
+            document
+                .selections
+                .push(PackageSelection::all(Some(module.name.clone()), module.id));
         }
         document.save().unwrap();
         active
@@ -1179,18 +1154,14 @@ fn a_recovery_undo_keeps_its_own_campaign_and_folder() {
 /// AD1: `Undo package removal` goes when the file's package choices changed after it.
 #[test]
 fn iter14_e_changed_choices_end_undo_package_removal() {
-    use crate::content_workspace::{CampaignDocument, EntryRef, PackageSelection, Selection};
+    use crate::content_workspace::{CampaignDocument, PackageSelection};
     let temp = tempfile::tempdir().unwrap();
     for folder in ["a", "b"] {
         fs::create_dir(temp.path().join(folder)).unwrap();
     }
     let active = campaign(&temp.path().join("a"));
     let other = campaign(&temp.path().join("b"));
-    let selection = |name: &str| PackageSelection {
-        name: Some(name.into()),
-        package: EntryRef::id(uuid::Uuid::new_v4()),
-        selection: Selection::All,
-    };
+    let selection = |name: &str| PackageSelection::all(Some(name.into()), uuid::Uuid::new_v4());
     let mut document = CampaignDocument::load(&active).unwrap();
     let before = vec![selection("Gone")];
     document.selections = Vec::new();
@@ -1316,14 +1287,7 @@ pub fn applied_changes_reload_the_catalogue_and_failures_are_shown(
             },
         ),
     ]);
-    finished(
-        &mut content,
-        Checked {
-            applied: Some(Ok(report.clone())),
-            undone: None,
-            proposals: Ok(Vec::new()),
-        },
-    );
+    finished(&mut content, Checked::applied(Ok(report.clone())));
     assert!(content.refresh_pending);
     assert_eq!(content.review_detail(), None);
     let applied = kinds_and(&content, Uuid::nil(), |payload| match payload {
@@ -1368,11 +1332,7 @@ pub fn applied_changes_reload_the_catalogue_and_failures_are_shown(
     );
     finished(
         &mut content,
-        Checked {
-            applied: Some(Err("A sheet has local edits.".into())),
-            undone: None,
-            proposals: Ok(Vec::new()),
-        },
+        Checked::applied(Err("A sheet has local edits.".into())),
     );
     // Ruling Q-x: the failed Apply is the newest answer, first in the footer.
     assert_eq!(
@@ -1387,11 +1347,7 @@ pub fn applied_changes_reload_the_catalogue_and_failures_are_shown(
     content.reconcile.campaign = Some(a);
     finished_in(
         &mut content,
-        Checked {
-            applied: Some(Err("A sheet has local edits.".into())),
-            undone: None,
-            proposals: Ok(Vec::new()),
-        },
+        Checked::applied(Err("A sheet has local edits.".into())),
         Some(b),
     );
     assert!(
@@ -1413,15 +1369,11 @@ pub fn applied_changes_reload_the_catalogue_and_failures_are_shown(
     );
     content.active = Some(first.clone());
     content.reconcile.campaign = Some(first.id);
-    let (tx, rx) = mpsc::channel();
-    content.reconcile.pending = Some(rx);
+
+    let tx = content.reconcile.begin(false);
     content.forget_discards_of_other_campaigns(Some(&second));
     content.forget_discards_of_other_campaigns(Some(&first));
-    let _ = tx.send(Checked {
-        applied: Some(Err("A sheet has local edits.".into())),
-        undone: None,
-        proposals: Ok(Vec::new()),
-    });
+    let _ = tx.send(Checked::applied(Err("A sheet has local edits.".into())));
     content.finish_check(Some(first.id));
     assert!(
         content.answer.is_none() && content.reconcile.pending.is_none(),
@@ -1436,9 +1388,8 @@ pub fn applied_changes_reload_the_catalogue_and_failures_are_shown(
     for _ in 0..10 {
         content.forget_discards_of_other_campaigns(Some(&second));
         if content.check_due(second.id) {
-            let (tx, rx) = mpsc::channel::<Checked>();
             content.reconcile.campaign = Some(second.id);
-            content.reconcile.pending = Some(rx);
+            let tx = content.reconcile.begin(false);
             senders.push(tx);
             starts += 1;
         }
@@ -1460,11 +1411,7 @@ pub fn applied_changes_reload_the_catalogue_and_failures_are_shown(
     };
     finished_in(
         &mut content,
-        Checked {
-            applied: None,
-            undone: None,
-            proposals: Ok(vec![witch()]),
-        },
+        Checked::review(Ok(vec![witch()])),
         Some(second.id),
     );
     assert!(content.review_detail().is_some(), "B's proposals are B's");
@@ -1477,11 +1424,7 @@ pub fn applied_changes_reload_the_catalogue_and_failures_are_shown(
     content.set_check_owner(Some(first.id));
     finished_in(
         &mut content,
-        Checked {
-            applied: None,
-            undone: None,
-            proposals: Err("The campaign package check stopped.".into()),
-        },
+        Checked::review(Err("The campaign package check stopped.".into())),
         Some(first.id),
     );
     assert!(
@@ -1495,11 +1438,7 @@ pub fn applied_changes_reload_the_catalogue_and_failures_are_shown(
     content.set_check_owner(Some(first.id));
     finished_in(
         &mut content,
-        Checked {
-            applied: Some(Ok(report.clone())),
-            undone: None,
-            proposals: Ok(Vec::new()),
-        },
+        Checked::applied(Ok(report.clone())),
         Some(first.id),
     );
     let has_report = |content: &CampaignContent| applied_of(&content.results, first.id).is_some();
@@ -1516,22 +1455,16 @@ pub fn applied_changes_reload_the_catalogue_and_failures_are_shown(
     );
     // An Apply runs in A: the campaign switch is refused with its reason, a campaign change
     // does not cancel it, and its failure answers in A when it completes.
-    let (tx, rx) = mpsc::channel();
     content.set_check_owner(Some(first.id));
-    content.reconcile.pending = Some(rx);
-    content.reconcile.applying = true;
+    let tx = content.reconcile.begin(true);
     let mut content = observe_switch(content);
     content.forget_discards_of_other_campaigns(Some(&second));
     assert!(
         content.applying(),
         "a campaign change cancelled a running Apply"
     );
-    tx.send(Checked {
-        applied: Some(Err("A sheet has local edits.".into())),
-        undone: None,
-        proposals: Ok(Vec::new()),
-    })
-    .unwrap();
+    tx.send(Checked::applied(Err("A sheet has local edits.".into())))
+        .unwrap();
     content.finish_check(Some(first.id));
     assert_eq!(
         content
@@ -1549,7 +1482,7 @@ pub fn applied_changes_reload_the_catalogue_and_failures_are_shown(
 /// tell, never that nothing uses it.
 #[test]
 fn removal_of_a_moved_package_names_its_users() {
-    use crate::content_workspace::{CampaignDocument, PackageSelection, Selection};
+    use crate::content_workspace::{CampaignDocument, PackageSelection};
     use splat_content_ui::test_support::write_note_fixture;
     let temp = tempfile::tempdir().unwrap();
     let folder = temp.path().join("ashen");
@@ -1568,11 +1501,10 @@ fn removal_of_a_moved_package_names_its_users() {
     let active = campaign(&camp);
     let choose = || {
         let mut document = CampaignDocument::load(&active).unwrap();
-        document.selections = vec![PackageSelection {
-            name: Some("Ashen Marches".into()),
-            package: EntryRef::id(package.id),
-            selection: Selection::All,
-        }];
+        document.selections = vec![PackageSelection::all(
+            Some("Ashen Marches".into()),
+            package.id,
+        )];
         document.save().unwrap();
     };
     choose();

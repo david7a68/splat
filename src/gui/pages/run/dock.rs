@@ -55,12 +55,11 @@ pub(super) fn render(
             .name("Amount")
             .tight()
             .focus(run.focus_amount)
-            .on_change(cx.listener(|root: &mut SplatRoot, words: &str, _, cx| {
+            .on_change(kit::on_edit(cx, |root, words: &str| {
                 if let Some(run) = root.app.encounters.run_mut() {
                     // The words as typed: `dock::Amount::read` alone judges them.
                     run.edit_amount(words.to_owned());
                 }
-                cx.notify();
             })),
         );
     let damage = kit::Button::secondary("run-damage", "Damage")
@@ -81,10 +80,7 @@ pub(super) fn render(
         .hint("Replace temporary HP with this amount")
         .blocked(empty)
         .on_click(on_run(cx, move |run| run.use_amount(Press::TempHp)));
-    let first = div()
-        .flex()
-        .flex_row()
-        .items_center()
+    let first = kit::h_flex()
         .gap(theme::XS)
         .child(amount)
         .child(damage)
@@ -100,10 +96,7 @@ pub(super) fn render(
     let second = if let Some(reason) = run.amount_refusal() {
         // A press that Amount's words refused says why, in place of line two, until those
         // words change.
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
+        kit::h_flex()
             .min_h(px(28.0))
             .child(kit::target(
                 div().child(kit::status(&kit::Status::new(
@@ -117,10 +110,7 @@ pub(super) fn render(
     } else if let Some(damage) = run.hit_offer().map(|offer| offer.damage) {
         // An attack's total short of the AC left Amount empty: one press or I puts its damage
         // there. The page still gives no verdict.
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
+        kit::h_flex()
             .gap(theme::S)
             .min_h(Density::Read.control())
             .child(
@@ -133,10 +123,7 @@ pub(super) fn render(
             )
             .into_any_element()
     } else if !run.also.is_empty() {
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
+        kit::h_flex()
             .h(px(28.0))
             .child(kit::text::one_line(
                 Type::Small,
@@ -153,9 +140,7 @@ pub(super) fn render(
     } else {
         selected_line(run, width, cx).into_any_element()
     };
-    div()
-        .flex()
-        .flex_col()
+    kit::v_flex()
         .flex_none()
         .gap(theme::XS)
         .w_full()
@@ -163,9 +148,7 @@ pub(super) fn render(
         .py(theme::XS)
         .bg(c.selected)
         .child(
-            div()
-                .flex()
-                .flex_col()
+            kit::v_flex()
                 .gap(theme::XS)
                 .max_w(theme::LIST_MEASURE)
                 .child(first)
@@ -249,11 +232,10 @@ fn dice(run: &Run, narrow: bool, cx: &mut Context<SplatRoot>) -> impl IntoElemen
                 .placeholder("1d20")
                 .name("Dice")
                 .tight()
-                .on_change(cx.listener(|root: &mut SplatRoot, words: &str, _, cx| {
+                .on_change(kit::on_edit(cx, |root, words: &str| {
                     if let Some(run) = root.app.encounters.run_mut() {
                         run.dice = words.to_owned();
                     }
-                    cx.notify();
                 }))
                 .on_enter(super::plain(cx, move |root, _, cx| roll(root, cx))),
         );
@@ -267,10 +249,7 @@ fn dice(run: &Run, narrow: bool, cx: &mut Context<SplatRoot>) -> impl IntoElemen
     } else {
         button.icon(icons::DICE)
     };
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
+    kit::h_flex()
         .gap(theme::XS)
         .flex_none()
         .child(field)
@@ -350,10 +329,7 @@ fn selected_line(run: &Run, width: gpui::Pixels, cx: &mut Context<SplatRoot>) ->
                 .into_any_element()
         }
     });
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
+    kit::h_flex()
         .gap(theme::XS)
         .min_h(Density::Read.control())
         .child(name)
@@ -427,16 +403,13 @@ fn effect_line(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
                 .placeholder(hint.clone())
                 .name("Effect")
                 .focus(focus)
-                .on_change(
-                    cx.listener(move |root: &mut SplatRoot, words: &str, _, cx| {
-                        if let Some(run) = root.app.encounters.run_mut() {
-                            let field = run.effect_fields.entry(typing.clone()).or_default();
-                            field.words = words.to_owned();
-                            field.focus = false;
-                        }
-                        cx.notify();
-                    }),
-                )
+                .on_change(kit::on_edit(cx, move |root, words: &str| {
+                    if let Some(run) = root.app.encounters.run_mut() {
+                        let field = run.effect_fields.entry(typing.clone()).or_default();
+                        field.words = words.to_owned();
+                        field.focus = false;
+                    }
+                }))
                 .on_enter(super::plain(cx, move |root, _, cx| {
                     if let Some(run) = root.app.encounters.run_mut()
                         && let Some(index) = run

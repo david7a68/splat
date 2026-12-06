@@ -52,9 +52,8 @@ struct Invalid {
     rows: Option<RowCause>,
 }
 
-/// Why roster rows have no creature, by the rows the roster names (`Draft::deleted_rows`,
-/// `Draft::unreadable_rows`), or by the creature's own name and package where the next step
-/// is about the creature, not the row (issue #530).
+/// Why roster rows have no creature, by the shown row names or by the Library name and package
+/// when the next step applies to the creature (issue #530).
 #[derive(Clone, Debug, PartialEq)]
 enum RowCause {
     Deleted(Vec<String>),
@@ -107,111 +106,94 @@ impl Invalid {
         let act = FailedAct::NotStarted {
             encounter: Name::new(encounter)?,
         };
-        match self.rows.as_ref()? {
+        let row = |name: &str| Rows::new([Name::new(name)?]);
+        let (cause, step) = match self.rows.as_ref()? {
             RowCause::Deleted(names) => {
                 let rows = Rows::new(names.iter().filter_map(|name| Name::new(name.as_str())))?;
-                Some(Refusal::new(
-                    act,
+                (
                     Cause::CreatureDeleted(rows.clone()),
-                    Recovery::First(Step::ReplaceRows(rows)),
-                ))
+                    Step::ReplaceRows(rows),
+                )
             }
             RowCause::Unreadable(_, files) => {
-                // Issue #530: the next step names the Library entry (the file), not a row's
-                // changed name.
-                let mut creatures: Vec<&String> = files.iter().collect();
-                creatures.sort();
-                creatures.dedup();
-                let [creature] = creatures[..] else {
-                    return None;
-                };
-                Some(Refusal::new(
-                    act,
-                    Cause::CreatureUnreadable(Name::new(creature.as_str())?),
-                    Recovery::First(Step::FixInLibrary(Name::new(creature.as_str())?)),
-                ))
+                let creature = single_name(files)?;
+                let name = Name::new(creature)?;
+                (
+                    Cause::CreatureUnreadable(name.clone()),
+                    Step::FixInLibrary(name),
+                )
             }
-            RowCause::Duplicate(creature) => Some(Refusal::new(
-                act,
-                Cause::CreatureDuplicate(Name::new(creature.as_str())?),
-                Recovery::First(Step::FixInLibrary(Name::new(creature.as_str())?)),
-            )),
-            RowCause::PackageMissing { creature, package } => Some(Refusal::new(
-                act,
-                Cause::PackageNotFound {
-                    creature: Name::new(creature.as_str())?,
-                    package: Name::new(package.as_str())?,
+            RowCause::Duplicate(creature) => {
+                let name = Name::new(creature.as_str())?;
+                (
+                    Cause::CreatureDuplicate(name.clone()),
+                    Step::FixInLibrary(name),
+                )
+            }
+            RowCause::PackageMissing { creature, package } => {
+                let package = Name::new(package.as_str())?;
+                (
+                    Cause::PackageNotFound {
+                        creature: Name::new(creature.as_str())?,
+                        package: package.clone(),
+                    },
+                    Step::AddPackage(package),
+                )
+            }
+            RowCause::EncounterUnreadable(file) => (
+                Cause::EncounterUnreadable(Name::new(file.as_str())?),
+                Step::RepairInEntries,
+            ),
+            RowCause::RosterUnreadable(file) => (
+                Cause::RosterUnreadable(Name::new(file.as_str())?),
+                Step::FixRosterRows,
+            ),
+            RowCause::Unnamed => (Cause::EncounterUnnamed, Step::EnterEncounterName),
+            RowCause::LootHeading => (Cause::LootHeadingInNotes, Step::MoveLootLines),
+            RowCause::SideUnnamed => (Cause::SideUnnamed, Step::RepairInEntries),
+            RowCause::HostileSideMissing => (Cause::HostileSideMissing, Step::RepairInEntries),
+            RowCause::SideWithoutFoes => (Cause::SideWithoutFoes, Step::RepairInEntries),
+            RowCause::KeyShared(name) => (Cause::RowKeyShared(row(name)?), Step::RepairInEntries),
+            RowCause::SideMissing(name) => {
+                (Cause::RowSideMissing(row(name)?), Step::RepairInEntries)
+            }
+            RowCause::Unavailable(name) => (
+                Cause::CreatureUnavailable(row(name)?),
+                Step::ReplaceRows(row(name)?),
+            ),
+            RowCause::PartyFromCampaign => (Cause::PartyFromCampaign, Step::EditPartyRows),
+            RowCause::WithoutCreature(index) => (
+                Cause::RowWithoutCreature(Name::new(format!("Row {}", index + 1))?),
+                Step::RepairInEntries,
+            ),
+            RowCause::StartingNotWhole { row: name, what } => (
+                Cause::StartingNotWhole {
+                    rows: row(name)?,
+                    what: Name::new(*what)?,
                 },
-                Recovery::First(Step::AddPackage(Name::new(package.as_str())?)),
-            )),
-            // Item 4: every other fault Start's check finds, in its own typed cause.
-            other => {
-                let row = |name: &str| Rows::new([Name::new(name)?]);
-                let (cause, step) = match other {
-                    RowCause::EncounterUnreadable(file) => (
-                        Cause::EncounterUnreadable(Name::new(file.as_str())?),
-                        Step::RepairInEntries,
-                    ),
-                    RowCause::RosterUnreadable(file) => (
-                        Cause::RosterUnreadable(Name::new(file.as_str())?),
-                        Step::FixRosterRows,
-                    ),
-                    RowCause::Unnamed => (Cause::EncounterUnnamed, Step::EnterEncounterName),
-                    RowCause::LootHeading => (Cause::LootHeadingInNotes, Step::MoveLootLines),
-                    RowCause::SideUnnamed => (Cause::SideUnnamed, Step::RepairInEntries),
-                    RowCause::HostileSideMissing => {
-                        (Cause::HostileSideMissing, Step::RepairInEntries)
-                    }
-                    RowCause::SideWithoutFoes => (Cause::SideWithoutFoes, Step::RepairInEntries),
-                    RowCause::KeyShared(name) => {
-                        (Cause::RowKeyShared(row(name)?), Step::RepairInEntries)
-                    }
-                    RowCause::SideMissing(name) => {
-                        (Cause::RowSideMissing(row(name)?), Step::RepairInEntries)
-                    }
-                    RowCause::Unavailable(name) => (
-                        Cause::CreatureUnavailable(row(name)?),
-                        Step::ReplaceRows(row(name)?),
-                    ),
-                    RowCause::PartyFromCampaign => (Cause::PartyFromCampaign, Step::EditPartyRows),
-                    RowCause::WithoutCreature(index) => (
-                        Cause::RowWithoutCreature(Name::new(format!("Row {}", index + 1))?),
-                        Step::RepairInEntries,
-                    ),
-                    RowCause::StartingNotWhole { row: name, what } => (
-                        Cause::StartingNotWhole {
-                            rows: row(name)?,
-                            what: Name::new(*what)?,
-                        },
-                        Step::FixStartingValues(row(name)?),
-                    ),
-                    RowCause::ChangedSideMissing { row: name, side } => (
-                        Cause::ChangedSideMissing {
-                            rows: row(name)?,
-                            side: Name::new(side.as_str())?,
-                        },
-                        Step::FixChanges(row(name)?),
-                    ),
-                    RowCause::HpAboveMax { row: name, hp, max } => (
-                        Cause::StartingHpAboveMax {
-                            rows: row(name)?,
-                            hp: *hp,
-                            max: *max,
-                        },
-                        Step::FixStartingValues(row(name)?),
-                    ),
-                    RowCause::ChangesInvalid(name) => (
-                        Cause::ChangesInvalid(row(name)?),
-                        Step::FixChanges(row(name)?),
-                    ),
-                    RowCause::Deleted(_)
-                    | RowCause::Unreadable(..)
-                    | RowCause::Duplicate(_)
-                    | RowCause::PackageMissing { .. } => return None,
-                };
-                Some(Refusal::new(act, cause, Recovery::First(step)))
-            }
-        }
+                Step::FixStartingValues(row(name)?),
+            ),
+            RowCause::ChangedSideMissing { row: name, side } => (
+                Cause::ChangedSideMissing {
+                    rows: row(name)?,
+                    side: Name::new(side.as_str())?,
+                },
+                Step::FixChanges(row(name)?),
+            ),
+            RowCause::HpAboveMax { row: name, hp, max } => (
+                Cause::StartingHpAboveMax {
+                    rows: row(name)?,
+                    hp: *hp,
+                    max: *max,
+                },
+                Step::FixStartingValues(row(name)?),
+            ),
+            RowCause::ChangesInvalid(name) => (
+                Cause::ChangesInvalid(row(name)?),
+                Step::FixChanges(row(name)?),
+            ),
+        };
+        Some(Refusal::new(act, cause, Recovery::First(step)))
     }
 
     /// The typed cause of this fault, for Start's answer (issue #530).
@@ -402,6 +384,14 @@ struct Slot {
     #[serde(flatten)]
     extra: Mapping,
 }
+
+impl Slot {
+    fn definition<'a>(&self, catalogue: &'a Catalogue) -> Option<&'a Entry> {
+        let id = catalogue.resolve_ref(self.creature.as_ref()?).ok()?;
+        Some(&catalogue.entries.get(&id)?.entry)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Setup {
     roster: Vec<Slot>,
@@ -1141,28 +1131,14 @@ impl Draft {
         }
     }
     fn text(&self) -> Result<String, String> {
-        let disk_source = self
-            .recovery
-            .change
-            .as_ref()
-            .and_then(|change| change.text.as_deref())
-            .unwrap_or(&self.source);
-        let source = if self.body_saved() && self.loot == self.saved_loot {
-            disk_source.to_owned()
-        } else {
-            splat::content::list_formats::with_prose(disk_source, &self.prose())?
-        };
-        let text = splat::content::formats::patch_model(
-            &source,
-            &[
-                ("splat_name", Some(self.name.clone().into())),
-                (
-                    "splat_encounter",
-                    Some(serde_yaml_ng::to_value(&self.setup).map_err(|e| e.to_string())?),
-                ),
-            ],
-        )?;
-        Ok(text)
+        let prose = (!self.body_saved() || self.loot != self.saved_loot).then(|| self.prose());
+        self.recovery.draft_text(
+            &self.source,
+            prose.as_deref(),
+            &self.name,
+            "splat_encounter",
+            &self.setup,
+        )
     }
     /// The note's own words, with the loot list at their end while the field owns it.
     fn prose(&self) -> String {
@@ -1172,18 +1148,8 @@ impl Draft {
             self.body.as_str().to_owned()
         }
     }
-    fn comparison_text(&self, snapshot: &Snapshot) -> Result<String, String> {
-        disk::comparison_text(&self.path, self.text()?, snapshot)
-    }
     fn write_text(&self, snapshot: &Snapshot) -> Result<String, String> {
-        splat::content::list_formats::write_references(
-            &self.text()?,
-            snapshot
-                .catalogue
-                .entries
-                .values()
-                .map(|entry| &entry.entry),
-        )
+        disk::write_text(self.text()?, snapshot)
     }
 
     fn add(&mut self, id: Uuid, party: bool) {
@@ -1396,44 +1362,10 @@ impl Draft {
             }
             match (&slot.creature, &slot.party_slot) {
                 (Some(reference), None) => {
-                    let id = snapshot.catalogue.resolve_ref(reference).map_err(|_| {
-                        // The kind of fault sets the tone, here where the message is made.
-                        let unreadable = snapshot.catalogue.unreadable_ref(reference);
-                        // Issue #530: two files that claim the creature, and a package that is
-                        // not loaded, are their own causes, never "unreadable" or "deleted".
-                        let package = snapshot.catalogue.missing_package_of(reference);
-                        Invalid {
-                            missing: false,
-                            rows: Some(match (unreadable, package) {
-                                (Some(note), _) if note.duplicate => RowCause::Duplicate(
-                                    roster_base_name(slot, None, &snapshot.known_creature_names),
-                                ),
-                                (Some(_), _) => RowCause::Unreadable(
-                                    self.unreadable_rows(snapshot),
-                                    self.unreadable_files(snapshot),
-                                ),
-                                (None, Some(package)) => RowCause::PackageMissing {
-                                    creature: roster_base_name(
-                                        slot,
-                                        None,
-                                        &snapshot.known_creature_names,
-                                    ),
-                                    package,
-                                },
-                                (None, None) => RowCause::Deleted(self.deleted_rows(snapshot)),
-                            }),
-                            tone: missing_creature_tone(unreadable),
-                            // G125: each row says its deleted entry (`MISSING_CREATURE`), so the
-                            // message says only the next act, for every such row.
-                            // SC7, FC3: an unreadable entry too: each row says its cause and
-                            // its `Open in …`, so the message says only the next act, once.
-                            text: if unreadable.is_some() {
-                                fix_unreadable_rows(&self.unreadable_rows(snapshot))
-                            } else {
-                                replace_deleted_rows(&self.deleted_rows(snapshot))
-                            },
-                        }
-                    })?;
+                    let id = snapshot
+                        .catalogue
+                        .resolve_ref(reference)
+                        .map_err(|_| self.missing_creature(snapshot, slot, reference))?;
                     if !snapshot.creatures.iter().any(|c| c.id == id) {
                         return Err(Invalid::from(format!(
                             "{}: this creature is unavailable in campaign content.",
@@ -1479,52 +1411,52 @@ impl Draft {
         }
         Ok(())
     }
-    /// The names of the roster rows whose package entry was deleted, in roster order, as each
-    /// row shows its name: a changed name too (`roster_name`, as the row draws it).
-    fn deleted_rows(&self, snapshot: &Snapshot) -> Vec<String> {
-        self.setup
-            .roster
-            .iter()
-            .filter(|slot| {
-                slot.creature.as_ref().is_some_and(|reference| {
-                    snapshot.catalogue.resolve_ref(reference).is_err()
-                        && snapshot.catalogue.unreadable_ref(reference).is_none()
-                })
-            })
-            .map(|slot| roster_name(slot, None, &snapshot.known_creature_names))
-            .collect()
+    /// Rows name the creature as it appears on the roster. A repair points to the Library file,
+    /// even when a row has a custom name.
+    fn missing_creature(&self, snapshot: &Snapshot, slot: &Slot, reference: &EntryRef) -> Invalid {
+        let catalogue = &snapshot.catalogue;
+        let unreadable = catalogue.unreadable_ref(reference);
+        let base_name = |slot: &Slot| roster_base_name(slot, None, &snapshot.known_creature_names);
+        let mut rows = Vec::new();
+        let mut files = Vec::new();
+        for affected in &self.setup.roster {
+            if let Some(creature) = &affected.creature
+                && catalogue.resolve_ref(creature).is_err()
+                && catalogue.unreadable_ref(creature).is_some() == unreadable.is_some()
+            {
+                rows.push(roster_name(affected, None, &snapshot.known_creature_names));
+                if unreadable.is_some_and(|note| !note.duplicate) {
+                    files.push(base_name(affected));
+                }
+            }
+        }
+        let (text, cause) = if let Some(note) = unreadable {
+            let text = fix_unreadable_rows(&rows);
+            let cause = if note.duplicate {
+                RowCause::Duplicate(base_name(slot))
+            } else {
+                RowCause::Unreadable(rows, files)
+            };
+            (text, cause)
+        } else {
+            let text = replace_deleted_rows(&rows);
+            let cause = match catalogue.missing_package_of(reference) {
+                Some(package) => RowCause::PackageMissing {
+                    creature: base_name(slot),
+                    package,
+                },
+                None => RowCause::Deleted(rows),
+            };
+            (text, cause)
+        };
+        Invalid {
+            missing: false,
+            rows: Some(cause),
+            tone: missing_creature_tone(unreadable),
+            text,
+        }
     }
-    /// The names of the roster rows whose creature's file cannot be read now, in roster order,
-    /// as each row shows its name.
-    fn unreadable_rows(&self, snapshot: &Snapshot) -> Vec<String> {
-        self.setup
-            .roster
-            .iter()
-            .filter(|slot| {
-                slot.creature.as_ref().is_some_and(|reference| {
-                    snapshot.catalogue.resolve_ref(reference).is_err()
-                        && snapshot.catalogue.unreadable_ref(reference).is_some()
-                })
-            })
-            .map(|slot| roster_name(slot, None, &snapshot.known_creature_names))
-            .collect()
-    }
-    /// The creature's own name (its Library entry's) for each roster row whose creature's file
-    /// cannot be read, in roster order (issue #530: `Fix … in Library` names the entry, not a
-    /// row's changed name).
-    fn unreadable_files(&self, snapshot: &Snapshot) -> Vec<String> {
-        self.setup
-            .roster
-            .iter()
-            .filter(|slot| {
-                slot.creature.as_ref().is_some_and(|reference| {
-                    snapshot.catalogue.resolve_ref(reference).is_err()
-                        && snapshot.catalogue.unreadable_ref(reference).is_some()
-                })
-            })
-            .map(|slot| roster_base_name(slot, None, &snapshot.known_creature_names))
-            .collect()
-    }
+
     /// A change to a stat must leave it valid for this slot's creature and starting state.
     /// `row` is the row as a message names it (`Row 2 (Cinder Wolf)`) and as Start's typed
     /// answer names it (its shown name).
@@ -1738,18 +1670,9 @@ impl CreatureEditor {
 
     fn of_text(path: &str, text: String, focus: forms::CreatureField) -> Result<Self, String> {
         let entry = Entry::parse(path, &text)?;
-        let stat = |name: &str| {
-            entry
-                .fields
-                .stat(name)
-                .map_or_else(String::new, |n| n.to_string())
-        };
+        let stat = |name: &str| entry.stat(name).map_or_else(String::new, |n| n.to_string());
         let initiative = entry
-            .fields
-            .get("splat_stats")
-            .and_then(|stats| stats.get("initiative"))
-            .and_then(|stat| stat.get("value"))
-            .and_then(Value::as_i64)
+            .stat("initiative")
             .map_or_else(String::new, |bonus| format!("{bonus:+}"));
         let fields = CreatureFields {
             hp: stat("max_hp"),
@@ -2010,7 +1933,7 @@ const ADD_PARTICIPANTS_FIRST: &str = "Add participants first.";
 /// `changed` holds this creature's values when a slot or member changes them.
 /// The creature's hit points, after its changes. None is the `HP not set` fault.
 pub fn max_hp(entry: &Entry, changed: Option<&Resolved>) -> Option<i64> {
-    changed.map_or_else(|| entry.fields.stat("max_hp"), |changed| changed.max_hp)
+    changed.map_or_else(|| entry.stat("max_hp"), |changed| changed.max_hp)
 }
 
 fn creature_detail(
@@ -2018,7 +1941,6 @@ fn creature_detail(
     member: Option<&splat_party::members::Source>,
     changed: Option<&Resolved>,
 ) -> String {
-    let stat = |name: &str| entry.fields.stat(name);
     let challenge = crate::library::presentation::challenge_text(entry);
     let cr = challenge.and_then(|text| text.split_whitespace().next());
     let mut parts = Vec::new();
@@ -2044,7 +1966,9 @@ fn creature_detail(
     } else {
         parts.push(format!("{} {HP_NOT_SET}", design::icons::WARN));
     }
-    if let Some(ac) = changed.map_or_else(|| stat("armor_class"), |changed| changed.armor_class) {
+    if let Some(ac) =
+        changed.map_or_else(|| entry.stat("armor_class"), |changed| changed.armor_class)
+    {
         parts.push(format!("AC {ac}"));
     }
     parts.join(" · ")
@@ -2106,12 +2030,7 @@ fn roster_difficulty(
     let (mut foes, mut foe_names) = (Vec::new(), Vec::new());
     for slot in &setup.roster {
         let side = slot.side_now();
-        let entry = slot
-            .creature
-            .as_ref()
-            .and_then(|reference| catalogue.resolve_ref(reference).ok())
-            .and_then(|id| catalogue.entries.get(&id))
-            .map(|entry| &entry.entry);
+        let entry = slot.definition(catalogue);
         let count = usize::try_from(slot.count()).unwrap_or(1);
         if row_count::is_party(side) {
             match entry {
@@ -2176,12 +2095,7 @@ fn roster_summary(
         if row_count::is_party(side) {
             party += count;
         } else {
-            let entry = slot
-                .creature
-                .as_ref()
-                .and_then(|reference| catalogue.resolve_ref(reference).ok())
-                .and_then(|id| catalogue.entries.get(&id))
-                .map(|entry| &entry.entry);
+            let entry = slot.definition(catalogue);
             // R31: from the source `roster_difficulty` weighs, so the member knows itself
             // whether its XP is missing; no name decides it.
             let no_xp = entry.and_then(crate::difficulty::creature_xp).is_none();
@@ -2287,10 +2201,10 @@ fn named_rows(names: &[String]) -> String {
             count => format!("the {count} {name} rows"),
         })
         .collect();
-    match rows.as_slice() {
-        [] => "those rows".to_owned(),
-        [one] => one.clone(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    if rows.is_empty() {
+        "those rows".to_owned()
+    } else {
+        splat_campaign::and_list(&rows)
     }
 }
 
@@ -2305,15 +2219,18 @@ fn replace_deleted_rows(names: &[String]) -> String {
     }
 }
 
+/// The one distinct name shared by all rows.
+fn single_name(names: &[String]) -> Option<&str> {
+    let (first, rest) = names.split_first()?;
+    rest.iter().all(|name| name == first).then_some(first)
+}
+
 /// The next act for rows whose creature's file cannot be read: the rows say the cause and the
 /// way to the file, so this says only what waits.
 fn fix_unreadable_rows(names: &[String]) -> String {
     let rows = named_rows(names);
     // Rows of one creature share its file.
-    let mut creatures: Vec<&String> = names.iter().collect();
-    creatures.sort();
-    creatures.dedup();
-    if creatures.len() == 1 {
+    if single_name(names).is_some() {
         format!("Fix the file of {rows} before you save or start a fight.")
     } else {
         format!("Fix the files of {rows} before you save or start a fight.")
@@ -2383,29 +2300,14 @@ fn roster_base_name(
 /// A roster row's shown name (its changed name, else its creature's), as `roster_row` gives it
 /// after the row's place.
 fn shown_row_name(slot: &Slot, snapshot: &Snapshot) -> String {
-    let definition = slot
-        .creature
-        .as_ref()
-        .and_then(|reference| snapshot.catalogue.resolve_ref(reference).ok())
-        .and_then(|id| snapshot.catalogue.entries.get(&id))
-        .map(|indexed| &indexed.entry);
+    let definition = slot.definition(&snapshot.catalogue);
     roster_name(slot, definition, &snapshot.known_creature_names)
 }
 
 /// A roster row as the DM sees it in a message: its place in the roster and its shown name, never
 /// its stored key.
 fn roster_row(index: usize, slot: &Slot, snapshot: &Snapshot) -> String {
-    let definition = slot
-        .creature
-        .as_ref()
-        .and_then(|reference| snapshot.catalogue.resolve_ref(reference).ok())
-        .and_then(|id| snapshot.catalogue.entries.get(&id))
-        .map(|indexed| &indexed.entry);
-    format!(
-        "Row {} ({})",
-        index + 1,
-        roster_name(slot, definition, &snapshot.known_creature_names)
-    )
+    format!("Row {} ({})", index + 1, shown_row_name(slot, snapshot))
 }
 
 /// FF8: the creature search's separation of a copied note (`Rook Ambry copy.md is now a
@@ -2428,23 +2330,14 @@ struct SeparationOwner {
     note: Uuid,
 }
 
-impl design::results::Owner for SeparationOwner {
-    type Scope = std::path::Path;
-    fn scope(&self) -> &std::path::Path {
-        &self.root
-    }
-}
+design::results::result_scope!(SeparationOwner, root: std::path::Path);
 
 impl design::results::Kept for Separation {
     type Owner = SeparationOwner;
-    const ENDS: design::results::Ends = design::results::Ends {
-        // The note was separated again: the newer separation replaces it (`record`).
-        owner_changed: design::results::OwnerChanged::Ends,
-        // It holds while the note at its path still has the identity the separation gave it.
-        disk_changed: design::results::DiskChanged::Checked,
-        // Its Undo writes the note back; it leaves only when that worked.
-        press: design::results::Press::Undo,
-    };
+    // The note was separated again: the newer separation replaces it (`record`).
+    // It holds while the note at its path still has the identity the separation gave it.
+    // Its Undo writes the note back; it leaves only when that worked.
+    const ENDS: design::results::Ends = design::results::Ends::UNDO_WHILE_FILES_MATCH;
     fn owner(&self) -> SeparationOwner {
         self.owner.clone()
     }
@@ -2588,34 +2481,24 @@ fn replace_roster(
     }
 }
 
-/// The creatures the roster's rows name, as a search's ranking reads them (issue #518): an
-/// encounter's slots, read in place. A repaint compares them with the kept ranking's copy in one walk that allocates nothing; a copy is made
-/// only when the ranking is made again.
-#[derive(Clone, Copy)]
-enum OnRoster<'a> {
-    Slots(&'a [Slot]),
-}
-
-impl OnRoster<'_> {
-    fn slot_creature(slot: &Slot) -> Option<Uuid> {
-        slot.creature.as_ref().and_then(|reference| reference.id)
+impl Draft {
+    fn roster_ids(&self) -> impl Iterator<Item = Uuid> + '_ {
+        self.setup
+            .roster
+            .iter()
+            .filter_map(|slot| slot.creature.as_ref()?.id)
     }
 
-    /// Whether the roster names `kept`, in order.
-    fn names(self, kept: &[Uuid]) -> bool {
-        match self {
-            Self::Slots(slots) => slots
-                .iter()
-                .filter_map(Self::slot_creature)
-                .eq(kept.iter().copied()),
-        }
-    }
-
-    fn to_vec(self) -> Vec<Uuid> {
-        #[cfg(any(test, feature = "test-support"))]
-        ROSTER_COPIES.with(|copies| copies.set(copies.get() + 1));
-        match self {
-            Self::Slots(slots) => slots.iter().filter_map(Self::slot_creature).collect(),
+    fn party_button(&self, creatures: &[Creature]) -> model::PartyButton {
+        let mut party = creatures.iter().filter(|c| c.party).peekable();
+        if party.peek().is_none() {
+            model::PartyButton::Add {
+                blocked: Some("No saved party copies yet. Connect to D&D Beyond in Settings."),
+            }
+        } else if party.any(|c| !self.roster_ids().any(|id| id == c.id)) {
+            model::PartyButton::Add { blocked: None }
+        } else {
+            model::PartyButton::InRoster
         }
     }
 }
@@ -2658,12 +2541,12 @@ pub enum ResultSort {
 }
 
 /// A search's ranking, kept for its view (the field's id) until its key changes: the creatures
-/// found, in the one order, by their place in the list; and how many match as typed (no typo).
+/// found, in the one order, and how many match as typed (no typo).
 struct SearchRanked {
     key: SearchKey,
-    /// The roster's creatures this ranking read (`OnRoster::names` checks them on a repaint).
+    /// The roster ids this ranking read, compared in place on a repaint.
     on_roster: Vec<Uuid>,
-    found: Arc<Vec<usize>>,
+    rows: Arc<Vec<model::ResultRow>>,
     as_typed: usize,
 }
 
@@ -2671,10 +2554,19 @@ impl SearchRanked {
     fn rank(
         key: SearchKey,
         list: SearchList<'_>,
-        filter: &Filter,
-        already: &dyn Fn(&Creature) -> bool,
-        on_roster: Vec<Uuid>,
+        snapshot: &Snapshot,
+        roster: Option<&Draft>,
     ) -> Self {
+        let listed = |stat: Uuid| snapshot.creatures.iter().any(|c| c.id == stat);
+        let already = |c: &Creature| {
+            roster.is_some_and(|draft| snapshot.already_on_roster_by(draft, c, &listed))
+        };
+        let on_roster = roster.map_or_else(Vec::new, |draft| {
+            #[cfg(any(test, feature = "test-support"))]
+            ROSTER_COPIES.with(|copies| copies.set(copies.get() + 1));
+            draft.roster_ids().collect()
+        });
+        let filter = &key.filter;
         let parsed = Query::parse(&key.query);
         let typed = crate::matching::Typed::new(&parsed.words);
         let query = &key.query;
@@ -2687,7 +2579,7 @@ impl SearchRanked {
                 #[cfg(any(test, feature = "test-support"))]
                 SEARCH_RANKED.with(|ranked| ranked.set(ranked.get() + 1));
                 let facets = c.facets.as_ref();
-                (!parsed.names_facts() || facets.is_some_and(|f| parsed.matches_facts(f)))
+                parsed.accepts_facts(facets)
                     && (filter.is_empty() || facets.is_some_and(|f| filter.matches(f)))
                     && (!query.is_empty() || !c.party || !already(c))
             })
@@ -2719,10 +2611,17 @@ impl SearchRanked {
                 cr(a).total_cmp(&cr(b))
             });
         }
+        let rows = found
+            .into_iter()
+            .map(|at| {
+                let creature = &list.creatures[at];
+                model::ResultRow::of(creature, already(creature))
+            })
+            .collect();
         Self {
             key,
             on_roster,
-            found: Arc::new(found),
+            rows: Arc::new(rows),
             as_typed,
         }
     }
@@ -3243,12 +3142,7 @@ struct EditorOwner {
     slot: Option<String>,
 }
 
-impl design::results::Owner for EditorOwner {
-    type Scope = std::path::Path;
-    fn scope(&self) -> &std::path::Path {
-        &self.root
-    }
-}
+design::results::result_scope!(EditorOwner, root: std::path::Path);
 
 /// An encounter draft's result in the page's store: its owner and what its Undo gives back. The
 /// data lives here, with the ticket, never beside the store in the draft: a result the body makes
@@ -3358,14 +3252,10 @@ impl DraftUndo {
 
 impl design::results::Kept for EditorMark {
     type Owner = EditorOwner;
-    const ENDS: design::results::Ends = design::results::Ends {
-        // Its data went: a Save, a Discard, an edit of the replaced rows, a newer result.
-        owner_changed: design::results::OwnerChanged::Ends,
-        // Nothing is on disk until Save.
-        disk_changed: design::results::DiskChanged::Stays,
-        // Its Undo gives the draft its rows or its group back.
-        press: design::results::Press::Undo,
-    };
+    // Its data went: a Save, a Discard, an edit of the replaced rows, a newer result.
+    // Nothing is on disk until Save.
+    // Its Undo gives the draft its rows or its group back.
+    const ENDS: design::results::Ends = design::results::Ends::UNDO_UNTIL_OWNER_CHANGE;
     fn owner(&self) -> EditorOwner {
         self.owner.clone()
     }
@@ -3429,12 +3319,7 @@ struct KeptOwner {
     kind: KeptResult,
 }
 
-impl design::results::Owner for KeptOwner {
-    type Scope = std::path::Path;
-    fn scope(&self) -> &std::path::Path {
-        &self.root
-    }
-}
+design::results::result_scope!(KeptOwner, root: std::path::Path);
 
 /// A kept result in the page's store: its owner, for the footer's order and the press's ticket.
 /// Its words come from the data its kind holds (`Encounters::kept_outcome`), which ends it.
@@ -3442,14 +3327,10 @@ struct KeptMark(KeptOwner);
 
 impl design::results::Kept for KeptMark {
     type Owner = KeptOwner;
-    const ENDS: design::results::Ends = design::results::Ends {
-        // Its data was dropped by a later action (a new draft, a save, another removal).
-        owner_changed: design::results::OwnerChanged::Ends,
-        // A reload keeps the data it undoes (a removed file comes back only by its Undo).
-        disk_changed: design::results::DiskChanged::Stays,
-        // Its Undo puts its data back; it leaves only when that worked.
-        press: design::results::Press::Undo,
-    };
+    // Its data was dropped by a later action (a new draft, a save, another removal).
+    // A reload keeps the data it undoes (a removed file comes back only by its Undo).
+    // Its Undo puts its data back; it leaves only when that worked.
+    const ENDS: design::results::Ends = design::results::Ends::UNDO_UNTIL_OWNER_CHANGE;
     fn owner(&self) -> KeptOwner {
         self.0.clone()
     }
@@ -3606,12 +3487,7 @@ struct MemberOwner {
     draft: Uuid,
 }
 
-impl design::results::Owner for MemberOwner {
-    type Scope = std::path::Path;
-    fn scope(&self) -> &std::path::Path {
-        &self.root
-    }
-}
+design::results::result_scope!(MemberOwner, root: std::path::Path);
 
 /// A group draft's member result in the page's store: its owner and what its Undo gives back.
 /// The data lives here, with the ticket, never beside the store in the draft: a member removed
@@ -3634,14 +3510,10 @@ impl MemberMark {
 
 impl design::results::Kept for MemberMark {
     type Owner = MemberOwner;
-    const ENDS: design::results::Ends = design::results::Ends {
-        // Its data went: its member removed or changed, a newer result, a Save of the draft.
-        owner_changed: design::results::OwnerChanged::Ends,
-        // Nothing is on disk until Save.
-        disk_changed: design::results::DiskChanged::Stays,
-        // Its Undo puts the member back in the draft.
-        press: design::results::Press::Undo,
-    };
+    // Its data went: its member removed or changed, a newer result, a Save of the draft.
+    // Nothing is on disk until Save.
+    // Its Undo puts the member back in the draft.
+    const ENDS: design::results::Ends = design::results::Ends::UNDO_UNTIL_OWNER_CHANGE;
     fn owner(&self) -> MemberOwner {
         self.owner.clone()
     }
@@ -3923,7 +3795,7 @@ pub struct Encounters {
     editor_results: design::Results<EditorOwner, EditorMark>,
     /// The GPUI page's creature search: its ranking and its rows, kept until the ranking's key
     /// or the roster it read changes (`model::Encounters::add_view`).
-    search_ranked: Option<(Arc<SearchRanked>, Arc<Vec<model::ResultRow>>)>,
+    search_ranked: Option<SearchRanked>,
 }
 pub use splat_session_records::encounters::PlanFight;
 /// What the page needs from the story: where each run's event is, and which sessions exist.
@@ -4233,21 +4105,15 @@ impl Encounters {
         let mut ids = Vec::new();
         for n in made..made + encounters {
             let (id, name) = (Uuid::new_v4(), format!("Scale fight {n}"));
+            let group = crate::encounter_run::RunGroup::empty(
+                Uuid::new_v4(),
+                format!("Scale group {n}.md"),
+                format!("Scale group {n}"),
+            );
             groups.push(Arc::new(crate::encounter_run::RunGroup {
-                id: Uuid::new_v4(),
-                path: format!("Scale group {n}.md"),
-                name: format!("Scale group {n}"),
-                side: String::new(),
                 encounter: Some(id),
                 encounter_name: Some(name.clone()),
-                members: Vec::new(),
-                notes: String::new(),
-                xp: 0,
-                xp_unknown: Vec::new(),
-                unavailable: 0,
-                unavailable_members: Vec::new(),
-                problem: None,
-                warnings: Vec::new(),
+                ..group
             }));
             templates.push(Template {
                 path: format!("{name}.md"),
@@ -4265,20 +4131,19 @@ impl Encounters {
             let id = Uuid::new_v4();
             ids.push(id);
             rows.push(crate::encounter_run::SavedRunInfo {
-                path: format!("scale-{}.json", ran + n).into(),
                 id: Some(id),
                 source: Some(template.id),
-                encounter: template.name.clone(),
                 label: "Round 2".into(),
-                standing: if n % 2 == 0 {
-                    crate::encounter_run::Standing::Ended
-                } else {
-                    crate::encounter_run::Standing::Unfinished
-                },
-                setup: false,
                 saved_at: Some(now.saturating_sub(n as u64 * 60)),
-                unsent: Vec::new(),
-                seen: None,
+                ..crate::encounter_run::SavedRunInfo::fixture(
+                    format!("scale-{}.json", ran + n),
+                    template.name.clone(),
+                    if n % 2 == 0 {
+                        crate::encounter_run::Standing::Ended
+                    } else {
+                        crate::encounter_run::Standing::Unfinished
+                    },
+                )
             });
         }
         snapshot.templates = Templates::new(templates);
@@ -4614,21 +4479,13 @@ impl Encounters {
                 })
                 // Each file of an encounter whose id two files claim: the plan resolves a line
                 // that names them to both, and names the files (no row vanishes).
-                .chain(
-                    snapshot
-                        .catalogue
-                        .claimed(&["encounter"])
-                        .map(|duplicate| PlanFight {
-                            saved: None,
-                            unsourced: None,
-                            id: duplicate.entry.id,
-                            name: duplicate.entry.name.clone(),
-                            path: duplicate.entry.path.clone(),
-                            summary: Default::default(),
-                            revision: None,
-                            difficulty: Default::default(),
-                        }),
-                )
+                .chain(snapshot.catalogue.claimed(&["encounter"]).map(|duplicate| {
+                    PlanFight::unprepared(
+                        duplicate.entry.id,
+                        duplicate.entry.name.clone(),
+                        duplicate.entry.path.clone(),
+                    )
+                }))
                 .collect()
         });
         splat_session_records::encounters::resolve_unsourced(&mut fights, &runs);
@@ -4964,12 +4821,13 @@ impl Encounters {
         if let Some(reason) = self.replacement_held() {
             return PlanOpen::Refused(reason);
         }
-        self.start_new_draft();
+        self.new_encounter();
         self.from_session = session;
         self.plan_on_save = true;
         PlanOpen::Opened
     }
-    fn start_new_draft(&mut self) {
+    /// Start a fresh encounter draft from the list or the session plan.
+    pub fn new_encounter(&mut self) {
         self.clear_notice();
         self.search.clear();
         let mut draft = Draft::new();
@@ -8366,7 +8224,7 @@ mod tests {
         // M-E0 (review of M-Q0.2): the encounter search keeps its ranking for its view
         // (`add_view`, as the GPUI page builds it). An unchanged frame ranks no creature; new
         // words and a change of the roster each rank again.
-        let ranked = || SEARCH_RANKED.with(std::cell::Cell::get);
+        let ranked = || SEARCH_RANKED.get();
         let first = snapshot.creatures[0].id;
         let mut page = Encounters {
             draft: Some(Draft::new()),
@@ -9168,63 +9026,43 @@ mod tests {
             before
         );
 
-        // B4, E1: the plan's and the run's routes that would replace the open drafts are refused
-        // in the owner while one is unsaved, each with that draft's reason, and keep every draft.
-        let kept = encounters.draft.as_ref().map(|draft| draft.id);
-        encounters.error = None;
-        encounters.new_from_plan(None);
-        assert_eq!(
-            encounters.draft.as_ref().map(|d| d.id),
-            kept,
-            "New fight keeps it"
-        );
-        assert_eq!(encounters.error.as_deref(), Some(BLOCKED_BY_DRAFT));
-        encounters.error = None;
-        assert_eq!(
-            encounters.new_group_in_plan(),
-            PlanOpen::Refused(BLOCKED_BY_DRAFT)
-        );
-        assert!(encounters.group_draft.is_none(), "New group is refused");
-        assert_eq!(encounters.error.as_deref(), Some(BLOCKED_BY_DRAFT));
-        encounters.error = None;
-        assert_eq!(
-            encounters.open_group_in_plan("Groups/Any.md", &active),
-            PlanOpen::Refused(BLOCKED_BY_DRAFT)
-        );
-        assert!(
-            encounters.group_draft.is_none(),
-            "a group is not opened over it"
-        );
-        assert_eq!(encounters.draft.as_ref().map(|d| d.id), kept);
-        assert_eq!(encounters.error.as_deref(), Some(BLOCKED_BY_DRAFT));
-        // A changed group holds them too, with the group's own reason.
-        let mut encounters = fresh();
-        encounters.group_draft = Some(GroupDraft::new());
-        let group = encounters.group_draft.as_ref().map(GroupDraft::id);
-        let group_reason = PlanOpen::Refused(design::Unsaved::Group.reason());
-        assert_eq!(
-            encounters.open_group_in_plan("Groups/Any.md", &active),
-            group_reason
-        );
-        assert_eq!(encounters.new_group_in_plan(), group_reason);
-        assert_eq!(encounters.new_from_plan(None), group_reason);
-        assert_eq!(encounters.group_draft.as_ref().map(GroupDraft::id), group);
-        assert!(
-            encounters.draft.is_none(),
-            "no new fight over the changed group"
-        );
-        assert_eq!(
-            encounters.error.as_deref(),
-            Some(design::Unsaved::Group.reason())
-        );
-        // With nothing unsaved, New fight opens its draft.
-        let mut encounters = fresh();
-        encounters.new_from_plan(None);
-        assert!(
-            encounters.draft.is_some(),
-            "a new fight opens with nothing unsaved"
-        );
-        assert_eq!(encounters.error, None);
+        // Plan actions refuse to replace either kind of unsaved draft.
+        let routes: [fn(&mut Encounters, &Campaign) -> PlanOpen; 3] = [
+            |page, _| page.new_from_plan(None),
+            |page, _| page.new_group_in_plan(),
+            |page, active| page.open_group_in_plan("Groups/Any.md", active),
+        ];
+        for (fight, group, reason) in [
+            (Some(Draft::new()), None, BLOCKED_BY_DRAFT),
+            (
+                None,
+                Some(GroupDraft::new()),
+                design::Unsaved::Group.reason(),
+            ),
+        ] {
+            let drafts = |page: &Encounters| {
+                (
+                    page.draft.as_ref().map(|d| d.id),
+                    page.group_draft.as_ref().map(GroupDraft::id),
+                )
+            };
+            let mut page = Encounters {
+                draft: fight,
+                group_draft: group,
+                ..fresh()
+            };
+            let wanted = drafts(&page);
+            for route in routes {
+                page.error = None;
+                assert_eq!(route(&mut page, &active), PlanOpen::Refused(reason));
+                assert_eq!(drafts(&page), wanted);
+                assert_eq!(page.error.as_deref(), Some(reason));
+            }
+        }
+        let mut page = fresh();
+        page.new_from_plan(None);
+        assert!(page.draft.is_some());
+        assert_eq!(page.error, None);
     }
 
     #[test]
@@ -9506,7 +9344,7 @@ mod tests {
             snapshot: Some(both),
             ..Default::default()
         };
-        editor.start_new_draft();
+        editor.new_encounter();
         editor.draft.as_mut().unwrap().setup.combat_sync = true;
         let ctx = StateContext::new();
         let party = splat_party::party::Party::default();
@@ -9654,7 +9492,7 @@ mod tests {
             snapshot: Some(snapshot),
             ..Default::default()
         };
-        editor.start_new_draft();
+        editor.new_encounter();
         let draft = editor.draft.as_mut().unwrap();
         assert_eq!(
             draft.setup.roster.len(),
@@ -10178,127 +10016,100 @@ mod tests {
         let old = Snapshot::load(&active, &[]).unwrap();
         let file = dir.path().join("Cinder Wolf.md");
         let original = fs::read_to_string(&file).unwrap();
-        fs::remove_file(&file).unwrap();
-        let mut deleted = Snapshot::load(&active, &[]).unwrap();
-        deleted.keep_known_names(&old);
-        let mut draft = Draft::new();
-        draft.add(id, false);
-        let invalid = draft.validate(&deleted).unwrap_err();
-        assert_eq!(
-            invalid.text,
-            "Choose a replacement for the Cinder Wolf row before you save or start a fight."
-        );
-        assert!(invalid.tone == Tone::Warning);
-        // The row says the same fault in the same tone, and so does the save row's word (R41).
-        assert!(invalid.tone == missing_creature_tone(None));
-        assert_eq!(invalid.diagnosis().tone(), Some(invalid.tone));
-        let mut encounters = Encounters {
-            snapshot: Some(deleted),
-            validation_path: Some(draft.path.clone()),
-            draft: Some(draft),
-            error: Some(invalid.text.clone()),
-            validation_error: Some(invalid.clone()),
-            refusal_watch: true,
-            ..Default::default()
-        };
-        assert!(encounters.error_tone() == Tone::Warning);
-        // Another message with the same last sentence is not that fault, so it is an error.
-        encounters.error = Some(format!("The file did not save. {}", invalid.text));
-        assert!(encounters.error_tone() == Tone::Error);
-        encounters.validation_error = None;
-        assert!(encounters.error_tone() == Tone::Error);
-        // The fault ends when the row goes: no message stays behind.
-        encounters.error = Some(invalid.text.clone());
-        encounters.validation_error = Some(invalid);
-        let roster = encounters.draft.as_ref().unwrap().setup.roster.clone();
-        encounters.draft.as_mut().unwrap().setup.roster.clear();
-        encounters.refresh_validation_error(false, true);
-        assert!(encounters.error.is_none());
-        let mut draft = encounters.draft.take().unwrap();
-        draft.setup.roster = roster;
-        // A file that cannot be read is an error, in the message and in the row.
         let broken = original.replace("splat_name: Cinder Wolf", "splat_name: [Cinder Wolf");
         assert_ne!(broken, original);
-        fs::write(&file, broken).unwrap();
-        let snapshot = Snapshot::load(&active, &[]).unwrap();
-        let invalid = draft.validate(&snapshot).unwrap_err();
-        assert!(
-            snapshot
-                .catalogue
-                .unreadable_ref(draft.setup.roster[0].creature.as_ref().unwrap())
-                .is_some(),
-            "{invalid:?}"
-        );
-        assert!(invalid.tone == Tone::Error, "{invalid:?}");
-        let unread = snapshot
-            .catalogue
-            .unreadable_ref(draft.setup.roster[0].creature.as_ref().unwrap());
-        assert!(invalid.tone == missing_creature_tone(unread));
-        assert_eq!(invalid.diagnosis().tone(), Some(invalid.tone));
-        assert_eq!(missing_creature_mark(unread).0, icons::ERROR);
-        // Issue #530 (2): a row renamed "Guard" keeps the next step on its Library entry. The
-        // page keeps the creature's known name across reads, as for a deleted one.
-        let mut snapshot = snapshot;
-        snapshot.keep_known_names(&old);
-        let mut draft = draft;
-        draft.setup.roster[0]
-            .overrides
-            .insert(Value::from("name"), Value::from("Guard"));
-        let renamed = draft.validate(&snapshot).unwrap_err();
-        let refusal = renamed
-            .start_refusal("Bridge Ambush")
-            .expect("a typed answer");
-        assert_eq!(
-            refusal.words().as_str(),
-            "No fight started from Bridge Ambush. Splat cannot read the file of Cinder Wolf. Fix \
-             Cinder Wolf in Library first.",
-            "#530: the next step names the Library entry, not the row's name"
-        );
-        encounters.snapshot = Some(snapshot);
-        encounters.draft = Some(draft);
-        encounters.error = Some(invalid.text.clone());
-        encounters.validation_error = Some(invalid);
-        assert!(encounters.error_tone() == Tone::Error);
-        // Round 23 AD2: two files that claim one identity are a warning, as Library shows them,
-        // in the message and in the row. The fight stays blocked until the identity is clear.
-        fs::write(&file, &original).unwrap();
-        fs::write(dir.path().join("Cinder Wolf copy.md"), &original).unwrap();
-        let mut snapshot = Snapshot::load(&active, &[]).unwrap();
-        snapshot.keep_known_names(&old);
-        let draft = encounters.draft.as_ref().unwrap();
-        let invalid = draft.validate(&snapshot).unwrap_err();
-        let duplicate = snapshot
-            .catalogue
-            .unreadable_ref(draft.setup.roster[0].creature.as_ref().unwrap());
-        assert!(
-            duplicate.is_some_and(|note| note.duplicate
-                && note
-                    .word
-                    .starts_with("These two files claim to be the same entry")),
-            "{invalid:?}"
-        );
-        assert!(invalid.tone == Tone::Warning, "{invalid:?}");
-        assert!(invalid.tone == missing_creature_tone(duplicate));
-        assert_eq!(invalid.diagnosis().tone(), Some(invalid.tone));
-        assert_eq!(missing_creature_mark(duplicate).0, icons::WARN);
-        // Issue #530 (1): Start's answer says the duplicate in its own warning, not as a file
-        // that cannot be read (an error).
-        let refusal = invalid
-            .start_refusal("Bridge Ambush")
-            .expect("a typed answer");
-        assert_eq!(
-            (refusal.words().as_str(), refusal.tone()),
+        let mut draft = Draft::new();
+        draft.name = "Bridge Ambush".into();
+        draft.add(id, false);
+        let mut page = Encounters {
+            draft: Some(draft),
+            ..Default::default()
+        };
+
+        fs::remove_file(&file).unwrap();
+        let cases = [
+            (None, Tone::Warning, None, None),
             (
-                "No fight started from Bridge Ambush. Two files claim the creature Cinder Wolf. Fix \
-                 Cinder Wolf in Library first.",
-                Tone::Warning
+                Some(&broken),
+                Tone::Error,
+                Some(icons::ERROR),
+                Some("Splat cannot read the file of Cinder Wolf."),
             ),
-            "#530: two files that claim the creature"
-        );
-        encounters.snapshot = Some(snapshot);
-        encounters.error = Some(invalid.text.clone());
-        encounters.validation_error = Some(invalid);
-        assert!(encounters.error_tone() == Tone::Warning);
+            (
+                Some(&original),
+                Tone::Warning,
+                Some(icons::WARN),
+                Some("Two files claim the creature Cinder Wolf."),
+            ),
+        ];
+        for (bytes, tone, mark, reason) in cases {
+            if let Some(bytes) = bytes {
+                fs::write(&file, bytes).unwrap();
+                slot_override(page.draft.as_mut().unwrap(), 0, "{name: Guard}");
+            }
+            if mark == Some(icons::WARN) {
+                fs::write(dir.path().join("Cinder Wolf copy.md"), &original).unwrap();
+            }
+            let mut snapshot = Snapshot::load(&active, &[]).unwrap();
+            snapshot.keep_known_names(&old);
+            let draft = page.draft.as_ref().unwrap();
+            let unread = snapshot
+                .catalogue
+                .unreadable_ref(draft.setup.roster[0].creature.as_ref().unwrap());
+            assert_eq!(
+                unread.map(|unread| unread.duplicate),
+                mark.map(|mark| mark == icons::WARN)
+            );
+            if let Some(mark) = mark {
+                assert_eq!(missing_creature_mark(unread).0, mark);
+            }
+            if mark == Some(icons::WARN) {
+                assert!(
+                    unread
+                        .unwrap()
+                        .word
+                        .starts_with("These two files claim to be the same entry")
+                );
+            }
+            let fault = draft.validate(&snapshot).unwrap_err();
+            assert_eq!(fault.tone, tone, "{fault:?}");
+            assert_eq!(missing_creature_tone(unread), tone);
+            assert_eq!(fault.diagnosis().tone(), Some(tone));
+            if let Some(reason) = reason {
+                let start = fault.start_refusal(&draft.name).unwrap();
+                assert_eq!(start.tone(), tone);
+                assert_eq!(
+                    start.words().as_str(),
+                    format!(
+                        "No fight started from Bridge Ambush. {reason} Fix Cinder Wolf in Library first."
+                    )
+                );
+            } else {
+                assert_eq!(
+                    fault.text,
+                    "Choose a replacement for the Cinder Wolf row before you save or start a fight."
+                );
+            }
+
+            page.snapshot = Some(snapshot);
+            page.save_draft(&StateContext::new(), &active, &[]);
+            assert_eq!(page.error.as_deref(), Some(fault.text.as_str()));
+            assert_eq!(page.error_tone(), tone);
+            if bytes.is_none() {
+                // Other errors that end with the same words stay errors. Removing the bad
+                // row ends the genuine validation error.
+                page.error = Some(format!("The file did not save. {}", fault.text));
+                assert_eq!(page.error_tone(), Tone::Error);
+                page.validation_error = None;
+                assert_eq!(page.error_tone(), Tone::Error);
+                page.save_draft(&StateContext::new(), &active, &[]);
+                let roster = &mut page.draft.as_mut().unwrap().setup.roster;
+                let row = roster.pop().unwrap();
+                page.refresh_validation_error(false, true);
+                assert!(page.error.is_none());
+                page.draft.as_mut().unwrap().setup.roster.push(row);
+            }
+        }
     }
 
     /// FD7 family: an encounter's faults name the roster row as the DM sees it, never its key or a
@@ -10319,99 +10130,84 @@ mod tests {
         let draft = new_draft();
         assert!(draft.validate(&snapshot).is_ok());
         assert!(draft.setup.roster[1].key.starts_with("actor_"));
-        // Issue #530 (item 4): every fault that refuses Start has its typed answer, in the
-        // `No fight started from …` form.
-        let answers = std::cell::RefCell::new(Vec::new());
-        let fault = |change: &dyn Fn(&mut Draft)| {
+        type Fault = (fn(&mut Draft), &'static str, Option<&'static str>);
+        let cases: [Fault; 8] = [
+            (
+                |d| d.setup.roster[1].side = "nowhere".into(),
+                "Row 2 (Cinder Wolf): its side is not in this encounter.",
+                None,
+            ),
+            (
+                |d| {
+                    d.setup.roster[1].initial.insert("hp".into(), (-3).into());
+                },
+                "Row 2 (Cinder Wolf): its starting HP must be a whole number, 0 or more.",
+                Some(
+                    "The starting HP of the Cinder Wolf row must be a whole number, 0 or more. \
+                      Change the starting values of the Cinder Wolf row in the roster first.",
+                ),
+            ),
+            (
+                |d| {
+                    d.setup.roster[1]
+                        .initial
+                        .insert("temporary_hp".into(), "lots".into());
+                },
+                "Row 2 (Cinder Wolf): its starting Temporary HP must be a whole number, 0 or more.",
+                None,
+            ),
+            (
+                |d| d.setup.roster[1].key = d.setup.roster[0].key.clone(),
+                "Row 2 (Cinder Wolf) shares its identity with another row, or has none. {repair}",
+                None,
+            ),
+            (
+                |d| d.setup.roster[1].creature = None,
+                "Row 2 (Missing creature) needs one creature or one party member.",
+                None,
+            ),
+            (
+                |d| {
+                    let row = &mut d.setup.roster[1];
+                    row.creature = None;
+                    row.party_slot = Some("fighter".into());
+                },
+                PARTY_FROM_CAMPAIGN,
+                None,
+            ),
+            (
+                |d| {
+                    for (_, side) in d.setup.sides.iter_mut() {
+                        side.as_mapping_mut().unwrap().remove("hostile_to");
+                    }
+                },
+                "Each side needs a list of the sides it fights.",
+                None,
+            ),
+            (
+                |d| slot_override(d, 1, "{name: Ash, side: nowhere}"),
+                "Row 2 (Ash): side nowhere is not a side of this encounter.",
+                Some(
+                    "The changed side nowhere of the Ash row is not a side of this encounter. \
+                      Fix the changes of the Ash row in the roster first.",
+                ),
+            ),
+        ];
+        for (change, row, start) in cases {
             let mut draft = new_draft();
             change(&mut draft);
-            let invalid = draft.validate(&snapshot).unwrap_err();
-            let text = invalid.text.clone();
-            assert!(!text.contains("actor_"), "{text}");
-            let answer = invalid
-                .start_refusal(&draft.name)
-                .unwrap_or_else(|| panic!("#530: no typed Start answer for {text:?}"));
-            assert!(
-                answer
-                    .words()
-                    .as_str()
-                    .starts_with("No fight started from Bridge. "),
-                "#530: {:?}",
-                answer.words()
-            );
-            answers
-                .borrow_mut()
-                .push(answer.words().as_str().to_owned());
-            text
-        };
-        assert_eq!(
-            fault(&|draft| draft.setup.roster[1].side = "nowhere".into()),
-            "Row 2 (Cinder Wolf): its side is not in this encounter."
-        );
-        assert_eq!(
-            fault(&|draft| {
-                draft.setup.roster[1]
-                    .initial
-                    .insert("hp".into(), Value::from(-3));
-            }),
-            "Row 2 (Cinder Wolf): its starting HP must be a whole number, 0 or more."
-        );
-        assert_eq!(
-            fault(&|draft| {
-                draft.setup.roster[1]
-                    .initial
-                    .insert("temporary_hp".into(), Value::from("lots"));
-            }),
-            "Row 2 (Cinder Wolf): its starting Temporary HP must be a whole number, 0 or more."
-        );
-        assert_eq!(
-            fault(&|draft| draft.setup.roster[1].key = draft.setup.roster[0].key.clone()),
-            format!(
-                "Row 2 (Cinder Wolf) shares its identity with another row, or has none. {REPAIR_IN_ENTRIES}"
-            )
-        );
-        assert_eq!(
-            fault(&|draft| draft.setup.roster[1].creature = None),
-            "Row 2 (Missing creature) needs one creature or one party member."
-        );
-        assert_eq!(
-            fault(&|draft| {
-                draft.setup.roster[1].creature = None;
-                draft.setup.roster[1].party_slot = Some("fighter".into());
-            }),
-            PARTY_FROM_CAMPAIGN
-        );
-        assert_eq!(
-            fault(&|draft| {
-                for (_, side) in draft.setup.sides.iter_mut() {
-                    side.as_mapping_mut().unwrap().remove("hostile_to");
-                }
-            }),
-            "Each side needs a list of the sides it fights."
-        );
-        assert_eq!(
-            fault(&|draft| {
-                draft.setup.roster[1]
-                    .overrides
-                    .insert("name".into(), Value::from("Ash"));
-                draft.setup.roster[1]
-                    .overrides
-                    .insert("side".into(), Value::from("nowhere"));
-            }),
-            "Row 2 (Ash): side nowhere is not a side of this encounter."
-        );
-        let answers = answers.into_inner();
-        for expected in [
-            "No fight started from Bridge. The starting HP of the Cinder Wolf row must be a whole \
-             number, 0 or more. Change the starting values of the Cinder Wolf row in the roster \
-             first.",
-            "No fight started from Bridge. The changed side nowhere of the Ash row is not a side \
-             of this encounter. Fix the changes of the Ash row in the roster first.",
-        ] {
-            assert!(
-                answers.iter().any(|words| words == expected),
-                "{answers:#?}"
-            );
+            let fault = draft.validate(&snapshot).unwrap_err();
+            assert_eq!(fault.text, row.replace("{repair}", REPAIR_IN_ENTRIES));
+            let answer = fault.start_refusal(&draft.name).expect(row);
+            let words = answer.words();
+            let detail = words
+                .as_str()
+                .strip_prefix("No fight started from Bridge. ")
+                .unwrap_or_else(|| panic!("{row}: {words:?}"));
+            assert!(!detail.contains("actor_"), "{detail}");
+            if let Some(expected) = start {
+                assert_eq!(detail, expected, "{row}");
+            }
         }
         // A fault found when the fight starts names the row too.
         let mut editor = Encounters {
@@ -10625,14 +10421,14 @@ mod tests {
         );
         // Review F2 of PR 444: an unchanged poll copies no timeline fact (no run name).
         let open = editor.saved_runs_revision();
-        let made = crate::encounter_run::TIMELINE_FACTS.with(std::cell::Cell::get);
+        let made = crate::encounter_run::TIMELINE_FACTS.get();
         for _ in 0..3 {
             editor.note_run_facts();
         }
         assert_eq!(
             (
                 editor.saved_runs_revision(),
-                crate::encounter_run::TIMELINE_FACTS.with(std::cell::Cell::get)
+                crate::encounter_run::TIMELINE_FACTS.get()
             ),
             (open, made),
             "an unchanged poll keeps the revision and copies no fact of the run"
@@ -10910,16 +10706,14 @@ mod tests {
             (draft.id, draft.saved_name.clone())
         };
         let paused = |n: usize, source, standing| crate::encounter_run::SavedRunInfo {
-            path: format!("copy-{n}.json").into(),
             id: Some(Uuid::new_v4()),
             source,
-            encounter: name.clone(),
             label: "Round 2 · Paused".into(),
-            standing,
-            setup: false,
-            saved_at: None,
-            unsent: vec![],
-            seen: None,
+            ..crate::encounter_run::SavedRunInfo::fixture(
+                format!("copy-{n}.json"),
+                name.clone(),
+                standing,
+            )
         };
         let mut copies: Vec<_> = (0..50)
             .map(|n| paused(n, Some(id), crate::encounter_run::Standing::Unfinished))
@@ -11224,114 +11018,72 @@ mod tests {
             summary(&d),
             "1 party · 1 × Alpha (as Wolf), 1 × Rival, 2 × Wolf · Changed"
         );
-        // G118: the Ready row's line from the roster as the list loads it. No creature here has
-        // a known XP; each is shown, the renamed one too, so none is named after the reason.
-        let snapshot = Snapshot::load(&campaign, &[]).unwrap();
-        let (catalogue, known) = (&snapshot.catalogue, &snapshot.known_creature_names);
-        // This campaign has no party, so the reason is put in by hand, with each foe named as
-        // `roster_difficulty` names it (`roster_name`): the renamed wolf is `Alpha`.
-        let names: Vec<String> = d
-            .setup
-            .roster
-            .iter()
-            .filter(|slot| {
-                let side = slot.overrides.get("side").and_then(Value::as_str);
-                side.unwrap_or(&slot.side).trim() != "party"
-            })
-            .map(|slot| {
-                let entry = slot
-                    .creature
-                    .as_ref()
-                    .and_then(|reference| catalogue.resolve_ref(reference).ok())
-                    .and_then(|id| catalogue.entries.get(&id))
-                    .map(|entry| &entry.entry);
-                roster_name(slot, entry, known)
-            })
-            .collect::<std::collections::BTreeSet<_>>()
-            .into_iter()
-            .collect();
-        assert_eq!(names, ["Alpha", "Rival", "Wolf"]);
-        let difficulty = crate::difficulty::Difficulty {
-            unknown: 4,
-            missing: Some(crate::difficulty::Missing {
-                what: crate::difficulty::Unknown::Xp,
-                at: vec![0, 1, 2, 3],
-                names,
-            }),
-            ..Default::default()
-        };
-        let parts = roster_summary(&d.setup, catalogue, known);
-        let line = |room: usize| {
-            crate::difficulty::Line::roster(&difficulty, &parts)
-                .fit(|text| text.chars().count() <= room)
-                .unwrap()
-                .text()
-        };
-        assert_eq!(
-            line(200),
-            "1 party · 1 × Alpha (as Wolf), 1 × Rival, 2 × Wolf · Changed · XP not known"
-        );
-        // Where the summary gave way, the members it no longer shows follow the reason.
-        assert_eq!(
-            line(56),
-            "1 × Alpha (as Wolf), 1 × Rival, … · XP not known: Wolf"
-        );
-        // R31 groups by structured parts, never printed words (re-check of PR 390): `Bat`
-        // renamed `Wolf` and a creature named `Wolf (as Bat)` print alike but stay two members,
-        // so where both gave way and `A` stays, the reason names both.
+        let check_line =
+            |draft: &Draft, names: &[&str], check: &dyn Fn(&crate::difficulty::Line<'_>)| {
+                let snapshot = Snapshot::load(&campaign, &[]).unwrap();
+                let (catalogue, known) = (&snapshot.catalogue, &snapshot.known_creature_names);
+                let scale = crate::difficulty::Scale {
+                    budgets: Some(crate::difficulty::builtin_budgets()),
+                    party: [(Uuid::nil(), Some(3))].into(),
+                    stated: None,
+                };
+                let summary = roster_summary(&draft.setup, catalogue, known);
+                let difficulty = roster_difficulty(&draft.setup, catalogue, known, &scale);
+                assert_eq!(difficulty.missing.as_ref().unwrap().names, names);
+                check(&crate::difficulty::Line::roster(&difficulty, &summary));
+            };
+        check_line(&d, &["Wolf", "Rival", "Alpha"], &|line| {
+            let fit = |room| {
+                line.fit(|text| text.chars().count() <= room)
+                    .unwrap()
+                    .text()
+            };
+            assert_eq!(
+                fit(200),
+                "1 party · 1 × Alpha (as Wolf), 1 × Rival, 2 × Wolf · Changed · XP not known"
+            );
+            assert_eq!(
+                fit(56),
+                "1 × Alpha (as Wolf), 1 × Rival, … · XP not known: Wolf"
+            );
+        });
+
+        // Identical printed names can still belong to two different roster members.
         let mut twins = Draft::new();
         for name in ["A", "Bat", "Wolf (as Bat)"] {
             twins.add(stat_creature(dir.path(), name, 9), false);
         }
         slot_override(&mut twins, 1, "{name: Wolf}");
-        let snapshot = Snapshot::load(&campaign, &[]).unwrap();
-        let (catalogue, known) = (&snapshot.catalogue, &snapshot.known_creature_names);
-        let parts = roster_summary(&twins.setup, catalogue, known);
-        assert_eq!(
-            parts.text(),
-            "1 × A, 1 × Wolf (as Bat), 1 × Wolf (as Bat) · Changed"
-        );
-        let names: Vec<String> = twins
-            .setup
-            .roster
-            .iter()
-            .map(|slot| {
-                let entry = slot
-                    .creature
-                    .as_ref()
-                    .and_then(|reference| catalogue.resolve_ref(reference).ok())
-                    .and_then(|id| catalogue.entries.get(&id))
-                    .map(|entry| &entry.entry);
-                roster_name(slot, entry, known)
-            })
-            .collect();
-        let difficulty = crate::difficulty::Difficulty {
-            unknown: 3,
-            missing: Some(crate::difficulty::Missing {
-                what: crate::difficulty::Unknown::Xp,
-                at: vec![0, 1, 2],
-                names,
-            }),
-            ..Default::default()
-        };
-        let line = crate::difficulty::Line::roster(&difficulty, &parts);
-        let cut: Vec<String> = (20..80)
-            .filter_map(|room| line.fit(|text| text.chars().count() <= room))
-            .map(|fitted| fitted.text())
-            .filter(|text| text.starts_with("1 × A, …"))
-            .collect();
-        assert!(
-            !cut.is_empty() && cut.iter().all(|text| text.ends_with("and 1 more")),
-            "{cut:?}"
-        );
+        check_line(&twins, &["A", "Wolf", "Wolf (as Bat)"], &|line| {
+            let fit = |room| {
+                line.fit(|text| text.chars().count() <= room)
+                    .unwrap()
+                    .text()
+            };
+            assert_eq!(
+                fit(200),
+                "1 × A, 1 × Wolf (as Bat), 1 × Wolf (as Bat) · Changed · XP not known"
+            );
+            let cut: Vec<_> = (20..80)
+                .filter_map(|room| line.fit(|text| text.chars().count() <= room))
+                .map(|fitted| fitted.text())
+                .filter(|text| text.starts_with("1 × A, …"))
+                .collect();
+            assert!(
+                !cut.is_empty() && cut.iter().all(|text| text.ends_with("and 1 more")),
+                "{cut:?}"
+            );
+        });
         d.setup.roster.truncate(1);
         slot_override(&mut d, 0, "{side: party}");
+        d.save(&campaign, &[]).unwrap();
         let editor = Encounters {
             active: Some(campaign.clone()),
             draft: Some(Draft::open(dir.path(), &d.path).unwrap()),
             ..Default::default()
         };
-        assert!(editor.start_run(&campaign, &[]).is_ok());
+        let run = editor.start_run(&campaign, &[]).unwrap();
+        assert_eq!(run.state.participants[0].side, "party");
     }
     #[test]
     fn a_linked_character_cannot_override_what_its_sheet_decides() {

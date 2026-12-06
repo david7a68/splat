@@ -12,6 +12,7 @@
 //! polls, the pages' `poll` hooks, cross-page requests (`Splat::route`), the party sync, the run's
 //! place in the Timeline, the page change. Between frames one timer task reads the context's
 //! waker and runs the frame logic only when background work asked for a frame.
+use crate::gui::theme::TypeFace;
 
 mod close;
 #[cfg(test)]
@@ -43,6 +44,7 @@ mod tests;
 pub mod theme;
 mod touchpad;
 
+use crate::gui::kit::{flex_row, v_flex, wrapping_row};
 use crate::state_context::StateContext;
 use crate::{CampaignTab, Page, SettingsTab, Splat};
 use gpui::{
@@ -889,9 +891,7 @@ impl SplatRoot {
             // The Campaign page's own add form is the Settings page area's part; the Library
             // starts the line below it. Not `line_start`: the line starts at the rail's edge,
             // and a hanging icon would touch it.
-            div()
-                .flex()
-                .flex_col()
+            v_flex()
                 .items_start()
                 .gap(theme::L)
                 .child(pages::settings::render_add_campaign_form(self, cx))
@@ -913,11 +913,7 @@ impl SplatRoot {
                 root.app.settings_tab = SettingsTab::Account;
                 root.show_page(Page::Settings, cx);
             }));
-            div()
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .items_center()
+            wrapping_row()
                 .gap(theme::L)
                 .child(first)
                 .child(library)
@@ -934,9 +930,7 @@ impl SplatRoot {
                 "Choose one of your campaigns to work in. The Library works without one.",
             )
         };
-        div()
-            .flex()
-            .flex_col()
+        v_flex()
             .size_full()
             .child(kit::page_header(page.name(), None, Vec::new()))
             .child(pages::page_empty(
@@ -966,14 +960,13 @@ impl SplatRoot {
             ],
             tab,
         )
-        .on_select(cx.listener(|root, index: &usize, _, cx| {
+        .on_select(crate::gui::kit::on_edit(cx, |root, index: &usize| {
             root.app.settings_tab = match index {
                 0 => SettingsTab::Account,
                 1 => SettingsTab::Recording,
                 _ => SettingsTab::Touchpad,
             };
             root.app.processing.look_again();
-            cx.notify();
         }));
         let body = match self.app.settings_tab {
             // Each tab is a pane, whose body scrolls (`kit::Pane`).
@@ -984,9 +977,7 @@ impl SplatRoot {
             SettingsTab::Recording => pages::settings::render_recording(self, window, cx),
             SettingsTab::Account => pages::settings::render_account(self, window, cx),
         };
-        kit::tabs::scope(div(), "settings-tabs")
-            .flex()
-            .flex_col()
+        kit::tabs::scope(v_flex(), "settings-tabs")
             .size_full()
             .child(kit::page_header("Settings", None, Vec::new()))
             .child(tabs)
@@ -1009,16 +1000,8 @@ impl SplatRoot {
                     cx.notify();
                 }
             }));
-        div()
-            .flex()
-            .flex_col()
-            .child(kit::heading(
-                kit::Heading::Group {
-                    title: "Touchpad",
-                    count: 0,
-                },
-                false,
-            ))
+        v_flex()
+            .child(kit::group_heading("Touchpad", 0, false))
             .child(kit::field(
                 "Scrolling speed",
                 // The one setting that does not wait for a Save: the DM feels it while scrolling.
@@ -1057,22 +1040,19 @@ impl SplatRoot {
             ["Packages", "Rules and runs", "Link and folder"],
             tab,
         )
-        .on_select(cx.listener(|root, index: &usize, _, cx| {
+        .on_select(crate::gui::kit::on_edit(cx, |root, index: &usize| {
             root.app.set_campaign_tab(match index {
                 0 => CampaignTab::Packages,
                 1 => CampaignTab::RunSettings,
                 _ => CampaignTab::Link,
             });
-            cx.notify();
         }));
         let body = match self.app.campaign_tab() {
             CampaignTab::Packages => pages::campaigns::render_packages(self, window, cx),
             CampaignTab::RunSettings => pages::campaigns::render_run_settings(self, window, cx),
             CampaignTab::Link => pages::campaigns::render_link(self, window, cx),
         };
-        kit::tabs::scope(div(), "campaign-tabs")
-            .flex()
-            .flex_col()
+        kit::tabs::scope(v_flex(), "campaign-tabs")
             .size_full()
             .child(kit::page_header(
                 "Campaign",
@@ -1135,23 +1115,16 @@ impl Render for SplatRoot {
             window.focus(&self.focus, cx);
         }
         let page = self.page_area(window, cx);
-        let main = div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .bg(c.page)
-            .children(strip)
-            .children(party_bar)
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_1()
-                    .min_h_0()
-                    .child(page)
-                    .children(side.zip(side_column).map(|(side, column)| {
+        let main =
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .bg(c.page)
+                .children(strip)
+                .children(party_bar)
+                .child(flex_row().flex_1().min_h_0().child(page).children(
+                    side.zip(side_column).map(|(side, column)| {
                         column.render(
                             side_room,
                             div()
@@ -1162,11 +1135,11 @@ impl Render for SplatRoot {
                             window,
                             cx,
                         )
-                    })),
-            )
-            // The session banner sits at the bottom, so it never moves `Next turn` under a
-            // pointer parked on it (`Sessions::banner`).
-            .children(banner);
+                    }),
+                ))
+                // The session banner sits at the bottom, so it never moves `Next turn` under a
+                // pointer parked on it (`Sessions::banner`).
+                .children(banner);
         // After the page drew: its list answered its search, so the place is what was shown.
         places::observe(self);
         let dialogs = [
@@ -1258,7 +1231,7 @@ impl Render for SplatRoot {
             // The DM screen's keys, wherever the keyboard is while it is shown.
             .on_key_down(cx.listener(pages::screen::key_down))
             // The run's letters while the keyboard is beside the run page (Lookup's entry).
-            .on_key_down(pages::run::side_listener(cx))
+            .on_key_down(pages::run::key_listener(cx, pages::run::KeySource::Beside))
             // Ctrl+Z that no field, page or part took (`kit::undo_key`).
             .on_key_down(cx.listener(Self::undo_key))
             .on_key_up(|event, window, cx| kit::undo_key::key_up(event, window, cx))
@@ -1275,7 +1248,7 @@ impl Render for SplatRoot {
                 gpui::FontWeight::NORMAL,
                 gpui::FontStyle::Normal,
             ))
-            .text_size(theme::Type::Body.size())
+            .text_size(theme::Type::Body.size_px())
             // First, so a touchpad's scroll is at the chosen speed before anything sees it.
             .child(touchpad::listener(self.app.touchpad_speed))
             .child(clock_on_press(self.ctx.clone()))

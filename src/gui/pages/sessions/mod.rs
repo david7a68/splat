@@ -322,9 +322,8 @@ fn header(
             kit::Button::secondary("session-new", "New session")
                 .icon(icons::ADD)
                 .blocked(locked.then_some("Other sessions wait until you choose what to keep."))
-                .on_click(cx.listener(|root, _, _, cx| {
+                .on_click(kit::clicked(cx, |root| {
                     root.app.sessions.gv_open_form();
-                    cx.notify();
                 }))
                 .into_any_element(),
         );
@@ -333,10 +332,9 @@ fn header(
         actions.push(
             kit::Button::secondary("template-new", "New template")
                 .icon(icons::ADD)
-                .on_click(cx.listener(|root, _, _, cx| {
+                .on_click(kit::clicked(cx, |root| {
                     root.app.sessions.gv_new_template();
                     root.pages.sessions.focus_template_name = true;
-                    cx.notify();
                 }))
                 .into_any_element(),
         );
@@ -345,10 +343,9 @@ fn header(
         actions.push(
             kit::Button::quiet("header-stop-recording", "Stop recording")
                 .icon(icons::STOP_RECORDING)
-                .on_click(cx.listener(|root, _, _, cx| {
+                .on_click(kit::clicked(cx, |root| {
                     let ctx = root.ctx.clone();
                     root.app.sessions.gv_stop_recording(&ctx);
-                    cx.notify();
                 }))
                 .into_any_element(),
         );
@@ -356,9 +353,8 @@ fn header(
     if !templates {
         actions.push(
             kit::Button::quiet("session-templates", "Templates")
-                .on_click(cx.listener(|root, _, _, cx| {
+                .on_click(kit::clicked(cx, |root| {
                     root.app.sessions.gv_show_templates();
-                    cx.notify();
                 }))
                 .into_any_element(),
         );
@@ -367,9 +363,8 @@ fn header(
         actions.push(
             kit::Button::quiet("session-show-party", "Show party")
                 .icon(icons::PARTY)
-                .on_click(cx.listener(|root, _, _, cx| {
+                .on_click(kit::clicked(cx, |root| {
                     root.app.sessions.party_bar = Some(true);
-                    cx.notify();
                 }))
                 .into_any_element(),
         );
@@ -389,38 +384,28 @@ fn header(
                 "Hide the session list (Ctrl+\\)"
             })
             .toggled(!hidden)
-            .on_click(cx.listener(|root, _, _, cx| {
+            .on_click(kit::clicked(cx, |root| {
                 root.app.sessions.toggle_list();
-                cx.notify();
             }))
         });
-    let mut heading = div()
-        .flex()
-        .flex_row()
+    let mut heading = kit::flex_row()
         .items_baseline()
         .gap(S + theme::XS)
         .flex_none()
         .child(kit::text(Type::Title, c.text, title).whitespace_nowrap());
     if let Some(context) = context {
-        heading = heading.child(kit::text(Type::Small, c.muted, context).whitespace_nowrap());
+        heading = heading.child(kit::secondary_text(context).whitespace_nowrap());
     }
-    div()
-        .flex()
-        .flex_col()
+    kit::v_flex()
         .w_full()
         .flex_none()
         .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
+            kit::h_flex()
                 .min_h(theme::Density::Scan.control())
                 .gap(L)
                 .child(heading)
                 .child(
-                    div()
-                        .flex()
-                        .flex_row()
+                    kit::flex_row()
                         .flex_wrap()
                         .flex_1()
                         .items_center()
@@ -442,18 +427,15 @@ fn rail_and_padding() -> Pixels {
 /// The session folder cannot be used: the page says why, with `Choose folder`.
 fn folder_fault(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let words = root.app.sessions.gv_folder_fault();
-    div()
-        .flex()
-        .flex_col()
+    kit::v_flex()
         .items_start()
         .max_w(theme::READER_MEASURE)
         .child(kit::Message::new(kit::Tone::Warning, words).action(
-            kit::Button::secondary("session-choose-folder", "Choose folder").on_click(cx.listener(
-                |root, _, _, cx| {
+            kit::Button::secondary("session-choose-folder", "Choose folder").on_click(
+                kit::clicked(cx, |root| {
                     root.app.sessions.wants_campaign_link = true;
-                    cx.notify();
-                },
-            )),
+                }),
+            ),
         ))
         .into_any_element()
 }
@@ -475,9 +457,8 @@ fn notes_view(
         } else {
             kit::Button::primary("session-empty-new", "New session")
         }
-        .on_click(cx.listener(|root, _, _, cx| {
+        .on_click(kit::clicked(cx, |root| {
             root.app.sessions.gv_open_form();
-            cx.notify();
         }));
         // The last session's delete keeps its result and Undo here: its place needs no other
         // session.
@@ -519,9 +500,8 @@ fn notes_view(
         let back = (!form_open).then(|| {
             kit::Button::quiet("session-all", "All sessions")
                 .icon(icons::HISTORY_BACK)
-                .on_click(cx.listener(|root, _, _, cx| {
+                .on_click(kit::clicked(cx, |root| {
                     root.app.sessions.gv_set_list_only(true);
-                    cx.notify();
                 }))
         });
         let body = if form_open {
@@ -529,9 +509,7 @@ fn notes_view(
         } else {
             session::render(root, width, window, cx)
         };
-        return div()
-            .flex()
-            .flex_col()
+        return kit::v_flex()
             .size_full()
             .children(back)
             .child(div().flex_1().min_h_0().child(body))

@@ -221,25 +221,15 @@ impl AdHoc {
                 checked.ac,
             )),
         };
+        let group = RunGroup::empty(crate::hermetic::new_uuid(), String::new(), checked.name);
         Arc::new(RunGroup {
-            id: crate::hermetic::new_uuid(),
-            path: String::new(),
-            name: checked.name,
             side: self.side().to_owned(),
             members: vec![GroupMember {
                 entry,
                 count: checked.count,
                 overrides: checked.overrides,
             }],
-            notes: String::new(),
-            xp: 0,
-            xp_unknown: Vec::new(),
-            unavailable: 0,
-            unavailable_members: Vec::new(),
-            warnings: Vec::new(),
-            problem: None,
-            encounter: None,
-            encounter_name: None,
+            ..group
         })
     }
 }
@@ -554,25 +544,19 @@ impl Run {
             }
         };
         let entry = join.member.entry.clone();
+        let group = RunGroup::empty(
+            crate::hermetic::new_uuid(),
+            String::new(),
+            entry.name.clone(),
+        );
         let group = Arc::new(RunGroup {
-            id: crate::hermetic::new_uuid(),
-            path: String::new(),
-            name: entry.name.clone(),
             side: PARTY_SIDE.to_owned(),
             members: vec![GroupMember {
                 entry,
                 count: 1,
                 overrides: Overrides::default(),
             }],
-            notes: String::new(),
-            xp: 0,
-            xp_unknown: Vec::new(),
-            unavailable: 0,
-            unavailable_members: Vec::new(),
-            warnings: Vec::new(),
-            problem: None,
-            encounter: None,
-            encounter_name: None,
+            ..group
         });
         self.run_command(Command::MemberJoins(group, total, carry.cloned()));
         if self.error.is_none() {

@@ -81,12 +81,7 @@ struct RepairOwner {
     path: String,
 }
 
-impl design::results::Owner for RepairOwner {
-    type Scope = Uuid;
-    fn scope(&self) -> &Uuid {
-        &self.campaign
-    }
-}
+design::results::result_scope!(RepairOwner, campaign: Uuid);
 
 /// A result of the repair's draft with a live Undo: the draft that Discard or Reload let go.
 /// One per draft: a Discard after a Reload replaces it (`Results::record`). It ends at an edit
@@ -468,13 +463,7 @@ mod tests {
     use crate::design::save_row::{DraftState, Primary};
 
     fn campaign(root: &std::path::Path) -> Campaign {
-        Campaign {
-            id: uuid::Uuid::new_v4(),
-            name: "Repair checks".into(),
-            path: root.into(),
-            dndbeyond_campaign_id: None,
-            dndbeyond_campaign_name: None,
-        }
+        Campaign::local(uuid::Uuid::new_v4(), "Repair checks", root)
     }
 
     /// The repair as its pane shows it (`Repair::view` and its footer), in the one rule of a

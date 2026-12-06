@@ -105,9 +105,6 @@ splat-campaign = { path = "crates/campaign", features = ["test-support"] }
 splat-content = { path = "crates/content", features = ["test-support"] }
 splat-design = { path = "src/design", features = ["test-support"] }
 splat-trackers = { path = "src/trackers", features = ["test-support"] }
-# The source checks read Rust with a real parser (`design::attributes`), never by hand.
-syn = { version = "2.0.119", features = ["full", "visit", "extra-traits"] }
-proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
 # Model tests of a page against a shared part's state machine model (ruling M29; see
 # `src/design/Cargo.toml`).
 proptest = { version = "1", default-features = false, features = ["std", "bit-set"] }

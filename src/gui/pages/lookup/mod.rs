@@ -227,7 +227,11 @@ pub(crate) fn render_panel(
     let body = if root.app.lookup.on_trackers() {
         super::trackers::render_view(root, None, window, cx)
     } else {
-        panel::render(root, window, cx)
+        let width = root
+            .side_width(window, cx)
+            .unwrap_or(crate::gui::theme::PANEL_MIN_WIDTH)
+            - crate::gui::theme::M * 2.0;
+        panel::view(root, panel::Host::Panel, width, window, cx)
     };
     frame(root, body, false, cx)
 }

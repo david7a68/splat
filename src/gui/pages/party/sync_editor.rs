@@ -88,7 +88,7 @@ pub(crate) fn result(
         host.id("result"),
         scope,
         messages.into_plain(),
-        crate::gui::pages::settings::on_press(cx, move |root, press, cx| {
+        kit::messages::handler(cx, move |root, press, _, cx| {
             host.with(root, |sync| sync.footer_press(Some(press)));
             cx.notify();
         }),
@@ -106,9 +106,7 @@ pub(crate) fn panel(
     let unstarted = CombatSync::default();
     let sync = sync.unwrap_or(&unstarted);
     let enabled = sync.enabled;
-    let mut column = div()
-        .flex()
-        .flex_col()
+    let mut column = kit::v_flex()
         .gap(XS)
         .child(
             Checkbox::new(
@@ -116,9 +114,8 @@ pub(crate) fn panel(
                 "Sync this sheet with D&D Beyond",
                 enabled,
             )
-            .on_click(cx.listener(move |root, _, _, cx| {
+            .on_click(kit::clicked(cx, move |root| {
                 host.set_enabled(root, !enabled);
-                cx.notify();
             })),
         )
         .child(kit::help(
@@ -137,13 +134,10 @@ pub(crate) fn panel(
     column = column.child(kit::help("Splat checks the sheet every 15 seconds."));
     if sync.busy() {
         column = column.child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
+            kit::h_flex()
                 .gap(S)
                 .child(kit::icon(icons::BUSY, Type::Body, c.connection.busy))
-                .child(kit::text(Type::Body, c.text, "Checking character…")),
+                .child(kit::body_text("Checking character…")),
         );
     }
     if let Some(error) = &sync.error {
@@ -157,21 +151,17 @@ pub(crate) fn panel(
         None
     };
     column = column.child(
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
+        kit::h_flex()
             .gap(S)
             .child(
                 Button::secondary(host.id("check-now"), "Check now")
                     .density(Density::Read)
                     .blocked(sync.busy().then_some("Wait for the current sheet read."))
-                    .on_click(cx.listener(move |root, _, _, cx| {
+                    .on_click(kit::clicked(cx, move |root| {
                         host.with(root, CombatSync::check_now);
-                        cx.notify();
                     })),
             )
-            .children(state.map(|words| kit::text(Type::Body, c.text, words))),
+            .children(state.map(kit::body_text)),
     );
     column = column.child(conflicts(host, sync, None, true, cx));
     let Some(editor) = sync.editor() else {
@@ -179,15 +169,9 @@ pub(crate) fn panel(
         // step.
         return column
             .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .items_center()
+                kit::wrapping_row()
                     .max_w(READER_MEASURE)
-                    .child(kit::text(
-                        Type::Small,
-                        c.muted,
+                    .child(kit::secondary_text(
                         "If the first sheet read does not come, check the connection in ",
                     ))
                     .child(Link::new(host.id("settings"), "Settings").small().on_click(
@@ -197,7 +181,7 @@ pub(crate) fn panel(
                             root.show_page(crate::Page::Settings, cx);
                         }),
                     ))
-                    .child(kit::text(Type::Small, c.muted, ".")),
+                    .child(kit::secondary_text(".")),
             )
             .into_any_element();
     };
@@ -216,9 +200,7 @@ pub(crate) fn panel(
         )
     };
     column = column.child(
-        div()
-            .flex()
-            .flex_row()
+        kit::flex_row()
             .items_start()
             .gap(XS)
             .child(kit::icon(icon, Type::Small, color))
@@ -245,7 +227,7 @@ pub(crate) fn conflicts(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
-    let mut block = div().flex().flex_col().gap(XS);
+    let mut block = kit::v_flex().gap(XS);
     for row in sync.conflict_rows() {
         let title = match name {
             Some(name) => format!("{name} · {}", row.title),
@@ -264,17 +246,13 @@ pub(crate) fn conflicts(
                 )
             })
             .child(
-                div()
-                    .flex()
-                    .flex_col()
+                kit::v_flex()
                     .gap(px(2.0))
                     .child(value_line("Splat", row.splat.clone()))
                     .child(value_line("D&D Beyond", row.beyond.clone())),
             )
             .child(
-                div()
-                    .flex()
-                    .flex_row()
+                kit::flex_row()
                     .flex_wrap()
                     .gap(XS)
                     .child(
@@ -286,9 +264,8 @@ pub(crate) fn conflicts(
                         .hint(row.use_label.clone())
                         .density(Density::Read)
                         .blocked(row.busy)
-                        .on_click(cx.listener(move |root, _, _, cx| {
+                        .on_click(kit::clicked(cx, move |root| {
                             host.with(root, |sync| sync.use_remote(&use_key));
-                            cx.notify();
                         })),
                     )
                     .child(
@@ -300,9 +277,8 @@ pub(crate) fn conflicts(
                         .hint(row.keep_label.clone())
                         .density(Density::Read)
                         .blocked(row.keep_blocked)
-                        .on_click(cx.listener(move |root, _, _, cx| {
+                        .on_click(kit::clicked(cx, move |root| {
                             host.with(root, |sync| sync.keep_local(&keep_key));
-                            cx.notify();
                         })),
                     ),
             );
@@ -313,16 +289,14 @@ pub(crate) fn conflicts(
 /// `Splat  58/62 HP, 0 temporary HP`: a muted label and its value.
 fn value_line(label: &'static str, value: String) -> Div {
     let c = colors();
-    div()
-        .flex()
-        .flex_row()
+    kit::flex_row()
         .items_baseline()
         .gap(L)
         .child(
             div()
                 .w(px(80.0))
                 .flex_none()
-                .child(kit::text(Type::Small, c.muted, label)),
+                .child(kit::secondary_text(label)),
         )
         .child(kit::text(Type::Strong, c.text, value))
 }
@@ -361,10 +335,7 @@ fn stepper_and_note(
     cx: &mut Context<SplatRoot>,
 ) -> Div {
     let changed = step.clone();
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
+    kit::h_flex()
         .gap(S)
         .child(
             Stepper::new(
@@ -375,9 +346,8 @@ fn stepper_and_note(
             )
             .well(well)
             .disabled(!writable)
-            .on_change(cx.listener(move |root, value: &i64, _, cx| {
+            .on_change(crate::gui::kit::on_edit(cx, move |root, value: &i64| {
                 host.with(root, |sync| sync.step(&changed, *value));
-                cx.notify();
             })),
         )
         .children(step.note.clone().map(kit::help))
@@ -394,10 +364,7 @@ fn field_word(field: Field) -> &'static str {
 
 /// One grid row: its label in the label column, then the value.
 fn grid_row(label_width: Pixels, label: Option<Div>, value: impl IntoElement) -> Div {
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
+    kit::h_flex()
         .min_h(Density::Read.control())
         .child(
             div()
@@ -416,14 +383,13 @@ fn step_grid(
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
-    let c = colors();
     let well = well(window, steps.iter().map(|step| step.value));
     let labels = label_column(window, Type::Body, steps.iter().map(|s| s.label.clone()));
-    let mut grid = div().flex().flex_col().gap(XS);
+    let mut grid = kit::v_flex().gap(XS);
     for step in steps {
         grid = grid.child(grid_row(
             labels,
-            Some(kit::text(Type::Body, c.text, step.label.clone())),
+            Some(kit::body_text(step.label.clone())),
             stepper_and_note(host, step, well, writable, cx),
         ));
     }
@@ -438,7 +404,6 @@ fn life(
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
-    let c = colors();
     let steps = editor.life.iter().filter_map(|row| match row {
         Row::Step(step) => Some(step),
         _ => None,
@@ -461,12 +426,12 @@ fn life(
         }),
     );
     let writable = editor.writable;
-    let mut grid = div().flex().flex_col().gap(XS);
+    let mut grid = kit::v_flex().gap(XS);
     for row in &editor.life {
         grid = grid.child(match row {
             Row::Step(step) => grid_row(
                 labels,
-                Some(kit::text(Type::Body, c.text, step.label.clone())),
+                Some(kit::body_text(step.label.clone())),
                 stepper_and_note(host, step, well, writable, cx),
             ),
             Row::Help(words) => grid_row(labels, None, kit::help(*words)),
@@ -474,26 +439,17 @@ fn life(
                 let on = *on;
                 let mut check = Checkbox::new(host.id("inspiration"), "Has inspiration", on);
                 if writable {
-                    check = check.on_click(cx.listener(move |root, _, _, cx| {
+                    check = check.on_click(kit::clicked(cx, move |root| {
                         host.with(root, |sync| sync.set_inspiration(!on));
-                        cx.notify();
                     }));
                 } else {
                     check = check.blocked(Some(READ_ONLY));
                 }
-                grid_row(
-                    labels,
-                    Some(kit::text(Type::Body, c.text, "Inspiration")),
-                    check,
-                )
+                grid_row(labels, Some(kit::body_text("Inspiration")), check)
             }
         });
     }
-    div()
-        .flex()
-        .flex_col()
-        .child(block_label("Hit points"))
-        .child(grid)
+    kit::v_flex().child(block_label("Hit points")).child(grid)
 }
 
 /// Why a control of a read-only sheet does not change.
@@ -507,17 +463,12 @@ fn rests(
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
-    let c = colors();
-    let mut block = div()
-        .flex()
-        .flex_col()
+    let mut block = kit::v_flex()
         .gap(XS)
         .child(block_label("Rests and recovery"));
     let (take_label, note, reset, long) = match sync.rest() {
         Rest::Choose { blocker, restore } => {
-            let mut buttons = div()
-                .flex()
-                .flex_row()
+            let mut buttons = kit::flex_row()
                 .flex_wrap()
                 .gap(S)
                 .child(
@@ -525,9 +476,8 @@ fn rests(
                         .icon(icons::SHORT_REST)
                         .density(Density::Read)
                         .blocked(blocker)
-                        .on_click(cx.listener(move |root, _, _, cx| {
+                        .on_click(kit::clicked(cx, move |root| {
                             host.with(root, |sync| sync.open_rest(false));
-                            cx.notify();
                         })),
                 )
                 .child(
@@ -535,9 +485,8 @@ fn rests(
                         .icon(icons::LONG_REST)
                         .density(Density::Read)
                         .blocked(blocker)
-                        .on_click(cx.listener(move |root, _, _, cx| {
+                        .on_click(kit::clicked(cx, move |root| {
                             host.with(root, |sync| sync.open_rest(true));
-                            cx.notify();
                         })),
                 );
             // Restore to life is for a character at 0 HP, as on the sheet.
@@ -574,16 +523,13 @@ fn rests(
                 Type::Body,
                 dice.iter().map(|(_, s)| s.label.clone()),
             );
-            let mut grid = div().flex().flex_col().gap(XS);
+            let mut grid = kit::v_flex().gap(XS);
             for (hit, step) in dice {
                 let class = hit.class;
                 grid = grid.child(grid_row(
                     labels,
-                    Some(kit::text(Type::Body, c.text, step.label.clone())),
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
+                    Some(kit::body_text(step.label.clone())),
+                    kit::h_flex()
                         .gap(S)
                         .child(
                             Stepper::new(
@@ -594,19 +540,16 @@ fn rests(
                             )
                             .well(well)
                             .disabled(!writable)
-                            .on_change(cx.listener(
-                                move |root, value: &i64, _, cx| {
-                                    host.with(root, |sync| sync.set_rest_dice(class, *value));
-                                    cx.notify();
-                                },
-                            )),
+                            .on_change(crate::gui::kit::on_edit(cx, move |root, value: &i64| {
+                                host.with(root, |sync| sync.set_rest_dice(class, *value));
+                            })),
                         )
                         .children(step.note.clone().map(kit::help)),
                 ));
             }
             block = block
                 .child(kit::heading(kit::Heading::Panel("Short rest"), true))
-                .child(kit::text(Type::Small, c.muted, "Hit dice to spend"))
+                .child(kit::secondary_text("Hit dice to spend"))
                 .child(grid);
             (
                 "Take short rest",
@@ -636,9 +579,8 @@ fn rests(
             "Reset the maximum HP modifier to 0",
             reset,
         )
-        .on_click(cx.listener(move |root, _, _, cx| {
+        .on_click(kit::clicked(cx, move |root| {
             host.with(root, |sync| sync.set_rest_reset(!reset));
-            cx.notify();
         })),
     );
     if let Some(reduce) = long {
@@ -648,17 +590,13 @@ fn rests(
                 "Reduce Exhaustion by one level",
                 reduce,
             )
-            .on_click(cx.listener(move |root, _, _, cx| {
+            .on_click(kit::clicked(cx, move |root| {
                 host.with(root, |sync| sync.set_rest_exhaustion(!reduce));
-                cx.notify();
             })),
         );
     }
     block.child(kit::help(note)).child(
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
+        kit::h_flex()
             .gap(S)
             .child(
                 Button::primary(host.id("take-rest"), take_label)
@@ -674,9 +612,8 @@ fn rests(
             .child(
                 Button::quiet(host.id("cancel-rest"), "Cancel")
                     .density(Density::Read)
-                    .on_click(cx.listener(move |root, _, _, cx| {
+                    .on_click(kit::clicked(cx, move |root| {
                         host.with(root, CombatSync::cancel_rest);
-                        cx.notify();
                     })),
             ),
     )
@@ -686,18 +623,17 @@ fn rests(
 /// whether it is open under its id (closed at first).
 fn sections(host: Host, editor: &Editor, window: &Window, cx: &mut Context<SplatRoot>) -> Div {
     let writable = editor.writable;
-    let mut column = div().flex().flex_col().gap(XS).pt(S);
+    let mut column = kit::v_flex().gap(XS).pt(S);
     // Sheet conditions: a box for each official condition, then the Exhaustion level on its own
     // line, so a stepper never runs off a narrow column.
     let mut conditions = Section::new(host.id("section-conditions"), "Sheet conditions", false);
     if let Some(present) = &editor.conditions {
-        let mut boxes = div().flex().flex_row().flex_wrap().gap_x(L).gap_y(XS);
+        let mut boxes = kit::flex_row().flex_wrap().gap_x(L).gap_y(XS);
         for (id, name, on) in present.present.iter().copied() {
             let mut check = Checkbox::new(host.id(format!("condition-{id}")), name, on);
             if writable {
-                check = check.on_click(cx.listener(move |root, _, _, cx| {
+                check = check.on_click(kit::clicked(cx, move |root| {
                     host.with(root, |sync| sync.set_condition(id, !on));
-                    cx.notify();
                 }));
             } else {
                 check = check.blocked(Some(READ_ONLY));
@@ -780,7 +716,7 @@ fn labelled(
 ) -> Div {
     grid_row(
         label_width,
-        Some(kit::text(Type::Small, colors().muted, step.label.clone())),
+        Some(kit::secondary_text(step.label.clone())),
         stepper_and_note(host, step, well, writable, cx),
     )
 }
@@ -794,18 +730,17 @@ fn named_block(
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
-    let c = colors();
     let steps = named.iter().flat_map(|n| n.steps.iter());
     let well = well(window, steps.clone().map(|step| step.value));
     let labels = label_column(window, Type::Small, steps.map(|step| step.label.clone()));
-    let mut block = div().flex().flex_col();
+    let mut block = kit::v_flex();
     for thing in named {
-        let mut values = div().flex().flex_col().gap(XS).pl(L);
+        let mut values = kit::v_flex().gap(XS).pl(L);
         for step in &thing.steps {
             values = values.child(labelled(host, step, labels, well, writable, cx));
         }
         block = block
-            .child(kit::text(Type::Body, c.text, thing.name.clone()))
+            .child(kit::body_text(thing.name.clone()))
             .child(values)
             .child(kit::gap(XS));
     }

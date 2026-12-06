@@ -7,6 +7,7 @@ use crate::{
 use serde_yaml_ng::Value;
 use splat::content::Entry;
 use splat::content::inspiration::{self, Inspiration};
+use splat_campaign::campaign::StorageFolder;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -397,22 +398,7 @@ impl Options {
 /// The folder a run folder setting names: inside the campaign folder, unless the path is
 /// absolute.
 pub fn run_directory(folder: &str, campaign: &Campaign) -> Result<PathBuf, String> {
-    let name = folder.trim();
-    if name.is_empty() {
-        return Err("Enter a run folder.".into());
-    }
-    let path = Path::new(name);
-    if path
-        .components()
-        .any(|c| matches!(c, std::path::Component::ParentDir))
-    {
-        return Err("Run folders cannot contain “..”.".into());
-    }
-    Ok(if path.is_absolute() {
-        path.into()
-    } else {
-        campaign.path.join(path)
-    })
+    campaign.storage_folder(folder, StorageFolder::Runs)
 }
 
 /// The run files in `from` that a change to `to` would hide, including unreadable saves.
@@ -957,13 +943,7 @@ mod tests {
     }
 
     fn campaign(root: &Path) -> Campaign {
-        let campaign = Campaign {
-            id: Uuid::new_v4(),
-            name: "Test".into(),
-            path: root.into(),
-            dndbeyond_campaign_id: None,
-            dndbeyond_campaign_name: None,
-        };
+        let campaign = Campaign::local(Uuid::new_v4(), "Test", root);
         if campaign.path.is_dir() && !campaign.path.join("Campaign.md").exists() {
             crate::content_workspace::CampaignDocument::new(&campaign)
                 .unwrap()
@@ -1044,13 +1024,7 @@ mod tests {
     #[test]
     fn settings_roundtrip_and_external_manifest_edits_are_preserved() {
         let dir = tempfile::tempdir().unwrap();
-        let campaign = Campaign {
-            id: Uuid::new_v4(),
-            name: "Sample".into(),
-            path: dir.path().into(),
-            dndbeyond_campaign_id: None,
-            dndbeyond_campaign_name: None,
-        };
+        let campaign = Campaign::local(Uuid::new_v4(), "Sample", dir.path());
         CampaignDocument::new(&campaign).unwrap().save().unwrap();
         let document = CampaignDocument::load(&campaign).unwrap();
         let options = Options {

@@ -29,7 +29,7 @@ pub fn tick(seconds: f64) {
 
 /// The frame clock, in seconds, as the pass's `tick` set it.
 pub fn now() -> f64 {
-    NOW.with(Cell::get)
+    NOW.get()
 }
 
 /// Has `duration` passed on the frame clock since `at` (a value of `now`)?
@@ -80,37 +80,20 @@ mod tests {
 
     #[test]
     fn the_frame_clock_is_read_only_where_a_timer_starts_or_ends() {
-        fn collect(folder: &std::path::Path, files: &mut Vec<(String, String)>) {
-            for item in std::fs::read_dir(folder).expect("read source folder") {
-                let path = item.expect("source entry").path();
-                if path.is_dir() {
-                    collect(&path, files);
-                } else if path.extension().is_some_and(|ext| ext == "rs") {
-                    let text = std::fs::read_to_string(&path).expect("read source file");
-                    files.push((
-                        path.strip_prefix(crate::workspace())
-                            .expect("path in workspace")
-                            .to_string_lossy()
-                            .replace('\\', "/"),
-                        text,
-                    ));
-                }
+        let mut found = Vec::new();
+        crate::rust_sources(&["src"], |path, text| {
+            if path == "src/frame_clock.rs" {
+                return;
             }
-        }
-        let mut files = Vec::new();
-        collect(&crate::workspace().join("src"), &mut files);
-        let mut found: Vec<(String, usize)> = files
-            .iter()
-            .filter(|(path, _)| path != "src/frame_clock.rs")
-            .filter_map(|(path, text)| {
-                let code = text
-                    .split_once("\n#[cfg(test)]\nmod tests {")
-                    .map_or(text.as_str(), |(code, _)| code);
-                let reads = code.matches("frame_clock::now(").count()
-                    + code.matches("frame_clock::passed(").count();
-                (reads > 0).then(|| (path.clone(), reads))
-            })
-            .collect();
+            let code = text
+                .split_once("\n#[cfg(test)]\nmod tests {")
+                .map_or(text, |(code, _)| code);
+            let reads = code.matches("frame_clock::now(").count()
+                + code.matches("frame_clock::passed(").count();
+            if reads > 0 {
+                found.push((path.to_owned(), reads));
+            }
+        });
         found.sort();
         let listed: Vec<(String, usize)> = READS
             .iter()

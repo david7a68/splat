@@ -1,6 +1,6 @@
 //! Words for the Markdown keys' tests, in this crate and in the editor's: notes and short
-//! words full of the marks the keys meet (the reviews of PR 993 built most of them). Plain
-//! lists, so each crate builds its own generators.
+//! words full of the marks the keys meet (the reviews of PR 993 built most of them). Both test suites use the same generators.
+use proptest::prelude::*;
 
 /// The pieces a note is made of, with the gaps between them.
 pub const PIECES: &[&str] = &[
@@ -157,3 +157,81 @@ pub const FOLLOWS: &[&str] = &[
     "\n1. Go south",
     "\n\n| Roll | Effect |\n|---|---|\n| 1 | Miss |",
 ];
+
+/// A note: leading blank lines, pieces with gaps between, and a last newline or none.
+pub fn note() -> impl Strategy<Value = String> {
+    (
+        0..3usize,
+        prop::collection::vec((0..PIECES.len(), 0..GAPS.len()), 0..12),
+        any::<bool>(),
+    )
+        .prop_map(|(lead, parts, last_newline)| {
+            let mut text = "\n".repeat(lead);
+            for (piece, gap) in parts {
+                text.push_str(PIECES[piece]);
+                text.push_str(GAPS[gap]);
+            }
+            if !last_newline {
+                while text.ends_with('\n') {
+                    text.pop();
+                }
+            }
+            text
+        })
+}
+
+/// A character boundary of `text`, from a number.
+pub fn boundary(text: &str, pick: usize) -> usize {
+    let bounds: Vec<usize> = (0..=text.len())
+        .filter(|at| text.is_char_boundary(*at))
+        .collect();
+    bounds[pick % bounds.len()]
+}
+
+/// Words from `pieces`: up to `len` of them, in any order.
+fn words_of(pieces: &'static [&'static str], len: usize) -> impl Strategy<Value = String> {
+    prop::collection::vec(0..pieces.len(), 0..len)
+        .prop_map(move |picks| picks.into_iter().map(|pick| pieces[pick]).collect())
+}
+
+pub fn starry() -> impl Strategy<Value = String> {
+    words_of(STARRY, 16)
+}
+
+pub fn listy() -> impl Strategy<Value = String> {
+    words_of(LISTY, 18)
+}
+
+/// A lead, a marker, words and what follows them (`samples`).
+pub fn layouts() -> impl Strategy<Value = String> {
+    (
+        prop::sample::select(LEADS),
+        prop::sample::select(MARKERS),
+        prop::sample::select(WORDS),
+        prop::sample::select(FOLLOWS),
+    )
+        .prop_map(|(lead, marker, words, follow)| format!("{lead}{marker}{words}{follow}"))
+}
+
+/// A selection end from a number: any character boundary, or (`aimed`) one at a byte where
+/// markup is (a link's brackets and target, a table's bars, a setext underline, a code span).
+pub fn spot(source: &str, pick: usize, aimed: bool) -> usize {
+    let marks: Vec<usize> = source
+        .char_indices()
+        .filter(|(_, c)| "[]()|-=`*!>\\&;#~\n".contains(*c))
+        .map(|(at, _)| at)
+        .collect();
+    if aimed && !marks.is_empty() {
+        marks[pick % marks.len()]
+    } else {
+        boundary(source, pick)
+    }
+}
+
+/// How many cases each property runs: `MARKDOWN_KEYS_CASES`, else 4,096.
+pub fn cases() -> u32 {
+    std::env::var("MARKDOWN_KEYS_CASES")
+        .ok()
+        .and_then(|cases| cases.parse().ok())
+        .unwrap_or(4096)
+}

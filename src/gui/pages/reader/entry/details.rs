@@ -232,7 +232,7 @@ pub(super) fn draw(out: &mut Out<'_>, parts: &[Part], has_summary: bool, lead_ga
                 out.push(row);
             }
             Part::SourceFacts(rows) => {
-                let mut column = div().flex().flex_col();
+                let mut column = kit::v_flex();
                 for (label, value) in rows {
                     column = column.child(detail(label, value.clone(), out.window));
                 }
@@ -288,10 +288,7 @@ pub(super) fn class_features(out: &mut Out<'_>, entry: &Entry, links: &dyn Links
             .into_any_element(),
         };
         out.push(item(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
+            kit::h_flex()
                 .gap(XS)
                 .child(
                     div()
@@ -310,8 +307,16 @@ pub(super) fn item_details(out: &mut Out<'_>, entry: &Entry) -> Vec<gpui::AnyEle
     let mut sections = Vec::new();
     if let Some(item) = entry.fields.get("splat_item").and_then(|v| v.as_mapping()) {
         for (at, (key, value)) in item.iter().enumerate() {
-            let value = reader::remaining_item_detail(entry, key, value);
-            if !reader::blank(&value) && (value.is_mapping() || value.is_sequence()) {
+            let mut value = std::borrow::Cow::Borrowed(value);
+            if key.as_str() == Some("equipment")
+                && value
+                    .as_mapping()
+                    .is_some_and(|fields| fields.contains_key("attunement"))
+                && let Some(fields) = value.to_mut().as_mapping_mut()
+            {
+                fields.remove("attunement");
+            }
+            if (value.is_mapping() || value.is_sequence()) && !reader::blank(&value) {
                 let mut body = Vec::new();
                 structured_value(out, &value, &mut body);
                 sections.push(
@@ -349,13 +354,6 @@ fn structured_value(out: &Out<'_>, value: &serde_yaml_ng::Value, body: &mut Vec<
             structured_value(out, value, body);
         }
     } else {
-        body.push(
-            item(kit::text(
-                Type::Body,
-                colors().text,
-                reader::display_value(value),
-            ))
-            .into_any_element(),
-        );
+        body.push(item(kit::body_text(reader::display_value(value))).into_any_element());
     }
 }

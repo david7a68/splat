@@ -8,12 +8,11 @@
 //! a page's "open beside" does, from this one place (`open_beside`). A link to an act or a web
 //! address has no second place to open in: a middle click on it does nothing.
 use super::{OnClick, button::element_name, target, tooltip::tip};
-use crate::gui::theme::{FOCUS_WIDTH, MIN_TARGET, RADIUS_CONTROL, Type, TypeExt, XL, colors};
+use crate::gui::theme::{MIN_TARGET, RADIUS_CONTROL, Type, TypeExt, XL, colors};
 use gpui::{
-    App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
-    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*,
+    App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
+    StatefulInteractiveElement, Styled, Window, div, prelude::*,
 };
-use std::rc::Rc;
 
 /// A link of `Body` words on one line (`.small()` for `Small`, `.wrap()` or `.cut()` for words
 /// of unknown length).
@@ -134,13 +133,7 @@ impl Link {
         self
     }
 
-    pub fn on_click(
-        mut self,
-        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_click = Some(Rc::new(handler));
-        self
-    }
+    event_handler!(on_click(&gpui::ClickEvent));
 }
 
 impl RenderOnce for Link {

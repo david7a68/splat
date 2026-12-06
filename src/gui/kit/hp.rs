@@ -3,19 +3,14 @@
 //! the state's word (Bloodied, 0 HP) so colour is never the only sign.
 use crate::design::{HpState, hp_state};
 use crate::gui::icons;
+use crate::gui::kit::{flex_row, h_flex};
+use crate::gui::theme::TypeFace;
 use crate::gui::theme::{Type, TypeExt, XS, colors};
 use gpui::{Div, Hsla, ParentElement, Pixels, SharedString, Styled, div, px, relative};
 
 /// The colour of HP in a state (`design::hp_color`).
 pub fn hp_color(state: HpState) -> Hsla {
-    let hp = colors().hp;
-    match state {
-        HpState::Unknown => hp.unknown,
-        HpState::Healthy => hp.healthy,
-        HpState::Damaged => hp.damaged,
-        HpState::Bloodied => hp.bloodied,
-        HpState::Zero => hp.zero,
-    }
+    colors().hp.for_state(state)
 }
 
 /// The current HP's colour in a readout (healthy HP is plain text).
@@ -34,7 +29,7 @@ pub fn current_color(state: HpState) -> Hsla {
 /// so the slash holds its place from row to row.
 pub fn readout(hp: Option<i64>, max: Option<i64>, current: Type, max_role: Type) -> Div {
     let max_text = max.map_or_else(|| "?".to_owned(), |max| max.to_string());
-    let slot = max_role.size() * 0.62 * (3.max(max_text.len()) as f32 + 1.0);
+    let slot = max_role.size_px() * 0.62 * (3.max(max_text.len()) as f32 + 1.0);
     readout_in_slot(hp, max, current, max_role, slot)
 }
 
@@ -50,9 +45,7 @@ pub fn readout_in_slot(
     let c = colors();
     let state = hp_state(hp, max);
     let max_text = max.map_or_else(|| "?".to_owned(), |max| max.to_string());
-    div()
-        .flex()
-        .flex_row()
+    flex_row()
         .items_baseline()
         .flex_none()
         .child(
@@ -124,10 +117,7 @@ pub fn word(hp: Option<i64>, max: Option<i64>) -> Option<(&'static str, &'static
 /// Temporary HP beside a readout: the shield and its number.
 pub fn temp(temp: i64, role: Type) -> Div {
     let c = colors();
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
+    h_flex()
         .gap(XS)
         .flex_none()
         .child(

@@ -250,16 +250,7 @@ impl Encounters {
         replacement_indices(&snapshot.creatures, &query.to_lowercase())
             .into_iter()
             .filter_map(|at| snapshot.creatures.get(at))
-            .map(|c| ResultRow {
-                id: c.id,
-                party: c.party,
-                name: c.name.clone(),
-                detail: c.detail.clone(),
-                hp_missing: c.hp_missing,
-                source: c.source.clone(),
-                in_roster: false,
-                unavailable: c.unavailable.clone(),
-            })
+            .map(|c| ResultRow::of(c, false))
             .collect()
     }
 
@@ -302,7 +293,7 @@ impl Encounters {
     /// creature matches as typed (`creature_search_with_summary`). Kept by the link index for
     /// the words.
     pub fn unused_creatures(&self, ctx: &StateContext) -> Vec<UnusedCreature> {
-        let Some((ranked, _)) = self.search_ranked.as_ref() else {
+        let Some(ranked) = self.search_ranked.as_ref() else {
             return Vec::new();
         };
         if ranked.as_typed > 0 || self.search.trim().is_empty() {

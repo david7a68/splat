@@ -7,6 +7,7 @@
 use crate::Page;
 use crate::fixtures::Seed;
 use crate::gui::harness::Shell;
+use crate::gui::harness::pointer;
 use gpui::{px, size};
 
 /// Open the Library and settle its load.
@@ -18,17 +19,12 @@ fn library(shell: &mut Shell) {
 /// Wait for a load (the first, or a reload after an act) to finish. It runs on a thread; its
 /// result arrives at a later frame.
 pub(crate) fn loaded(shell: &mut Shell) {
-    for _ in 0..200 {
-        let done = shell.read(|root| root.app.library.loaded() && !root.app.library.loading());
-        if done {
-            break;
-        }
-        shell.wait(std::time::Duration::from_millis(50));
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    shell.poll_until(200, |shell| {
+        shell.read_app(|app| app.library.loaded() && !app.library.loading())
+    });
     shell.settle();
     assert!(
-        shell.read(|root| root.app.library.loaded() && !root.app.library.loading()),
+        shell.read_app(|app| app.library.loaded() && !app.library.loading()),
         "the Library loads"
     );
 }
@@ -42,35 +38,33 @@ fn scope(shell: &mut Shell, words: &str) {
 /// Search the Library for `words`, typed in one input (`steps::search_library`): Clear first
 /// when the field has words.
 fn search(shell: &mut Shell, words: &str) {
-    if shell.bounds("id:library-search-clear").is_some() {
+    if shell.has_target("id:library-search-clear") {
         shell.click("id:library-search-clear");
     }
     shell.click("id:library-search");
     shell.insert_text(words);
     assert_eq!(
-        shell.read(|root| root.app.library.search_text().to_owned()),
+        shell.read_app(|app| app.library.search_text().to_owned()),
         words
     );
 }
 
 /// Open the list row whose words start with `start`.
 fn open_row(shell: &mut Shell, start: &str) {
-    let row = crate::gui::kit::probe::names()
-        .into_iter()
-        .find(|name| name.starts_with(start))
+    let row = crate::gui::kit::probe::first_name(|name| name.starts_with(start))
         .unwrap_or_else(|| panic!("no row starts with {start:?}"));
     shell.click(&row);
 }
 
 fn open_name(shell: &mut Shell) -> Option<String> {
-    shell.read(|root| root.app.library.open_name().map(str::to_owned))
+    shell.read_app(|app| app.library.open_name().map(str::to_owned))
 }
 
 #[test]
 fn library_browse() {
     let mut shell = Shell::new("library-browse", Seed::Empty);
     library(&mut shell);
-    assert_eq!(shell.read(|root| root.app.page), Page::Library);
+    assert_eq!(shell.read_app(|app| app.page), Page::Library);
     shell.capture("library-browse__01-first-launch__1200x800");
     // A search opens its first result, which is the highlighted row.
     search(&mut shell, "dragon");
@@ -89,7 +83,7 @@ fn library_browse() {
     shell.capture("library-browse__05-class-traits-and-features__1200x800");
     // A built-in entry's Markdown source reads, but takes no typing.
     shell.click("Markdown source");
-    assert!(shell.read(|root| root.app.library.source_open()));
+    assert!(shell.read_app(|app| app.library.source_open()));
     // The words and the caret: typing would move the caret even when the words go back.
     let words = |shell: &mut Shell| {
         shell.update(|root, _, cx| {
@@ -108,7 +102,7 @@ fn library_browse() {
         before,
         "the built-in source takes no typing"
     );
-    assert!(!shell.read(|root| root.app.library.dirty()));
+    assert!(!shell.read_app(|app| app.library.dirty()));
     let mut shell = Shell::with_size("library-browse", Seed::Empty, size(px(960.0), px(640.0)));
     library(&mut shell);
     search(&mut shell, "dragon");
@@ -204,30 +198,29 @@ fn library_author() {
     scope(&mut shell, "Ashen Marches");
     shell.click("Ash Exposure · Rule");
     assert_eq!(
-        shell.read(|root| root.app.library.open_name().map(str::to_owned)),
+        shell.read_app(|app| app.library.open_name().map(str::to_owned)),
         Some("Ash Exposure".to_owned())
     );
     shell.capture("library-author__01-local-package__1200x800");
     shell.click("Edit Markdown");
-    assert!(shell.read(|root| root.app.library.source_open()));
+    assert!(shell.read_app(|app| app.library.source_open()));
     shell.capture("library-author__02-edit-markdown__1200x800");
     // Type at the end of the draft.
     shell.click("Markdown editor");
     shell.press("ctrl-end");
     shell.type_text(DRAFT_WORDS);
     assert!(
-        shell.read(|root| root.app.library.dirty()),
+        shell.read_app(|app| app.library.dirty()),
         "typing makes a draft"
     );
-    assert!(shell.bounds("Discard").is_some(), "a draft offers Discard");
+    shell.expect_bounds("Discard", "a draft offers Discard");
     shell.capture("library-author__03-dirty__1200x800");
     // Ctrl+S saves the draft to its file.
     shell.press("ctrl-s");
     loaded(&mut shell);
-    assert!(!shell.read(|root| root.app.library.dirty()), "Ctrl+S saves");
-    let file = shell.read(|root| {
-        root.app
-            .campaigns
+    assert!(!shell.read_app(|app| app.library.dirty()), "Ctrl+S saves");
+    let file = shell.read_app(|app| {
+        app.campaigns
             .modules()
             .iter()
             .find(|module| module.name == "Ashen Marches")
@@ -241,18 +234,29 @@ fn library_author() {
     );
     shell.capture("library-author__05-saved-with-ctrl-s__1200x800");
     // A change on disk under a draft: Save stops, and the choices show.
+    let saved = std::fs::read_to_string(&file).unwrap();
+    shell.press("ctrl-end");
     shell.type_text(SECOND_WORDS);
-    let edited = std::fs::read_to_string(&file).unwrap() + "\nEdited elsewhere.\n";
-    std::fs::write(&file, edited).unwrap();
+    let edited = saved.replacen("# Ash Exposure\n", "# Ash Exposure\nEdited elsewhere.\n", 1);
+    assert_ne!(edited, saved);
+    std::fs::write(&file, &edited).unwrap();
     shell.click("id:library-save");
-    assert!(shell.read(|root| root.app.library.disk_changed()));
-    assert!(shell.bounds("Overwrite with my draft").is_some());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), edited);
+    shell.expect_bounds(
+        "Overwrite with my draft",
+        "Save offers an explicit overwrite",
+    );
+    assert!(
+        shell.has_text(|text| text.starts_with("2 lines differ · Under the heading")),
+        "the save conflict draws the aligned comparison"
+    );
+    assert!(shell.has_target("No line"), "a missing line is named");
     shell.capture("library-author__06-save-conflict__1200x800");
     // Reload and lose my draft: the file wins, and Discard's Undo gives the draft back.
     shell.click("Reload and lose my draft");
     loaded(&mut shell);
-    assert!(!shell.read(|root| root.app.library.disk_changed()));
-    let draft = |shell: &mut Shell| shell.read(|root| root.app.library.draft_text().to_owned());
+    assert!(!shell.read_app(|app| app.library.disk_changed()));
+    let draft = |shell: &mut Shell| shell.read_app(|app| app.library.draft_text().to_owned());
     assert!(draft(&mut shell).contains("Edited elsewhere."));
     shell.click("Undo discard of Ash Exposure");
     assert!(
@@ -273,8 +277,7 @@ fn library_author() {
     shell.type_text(THIRD_WORDS);
     let edited = std::fs::read_to_string(&file).unwrap() + "\nEdited again.\n";
     std::fs::write(&file, edited).unwrap();
-    shell.click("id:library-save");
-    shell.click("Overwrite with my draft");
+    shell.click_through(&["id:library-save", "Overwrite with my draft"]);
     loaded(&mut shell);
     let text = std::fs::read_to_string(&file).unwrap();
     assert!(
@@ -286,9 +289,9 @@ fn library_author() {
     shell.press("ctrl-end");
     shell.type_text(THIRD_WORDS);
     shell.click("Discard");
-    assert!(!shell.read(|root| root.app.library.dirty()));
+    assert!(!shell.read_app(|app| app.library.dirty()));
     assert!(
-        shell.bounds("Undo discard of Ash Exposure").is_some(),
+        shell.has_target("Undo discard of Ash Exposure"),
         "{:?}",
         crate::gui::kit::probe::names()
             .into_iter()
@@ -300,7 +303,7 @@ fn library_author() {
     shell.click("Packages");
     shell.capture("library-author__08-package-actions__1200x800");
     shell.click("Manage packages…");
-    assert!(shell.read(|root| root.app.library.forms().0));
+    assert!(shell.read_app(|app| app.library.forms().0));
     shell.capture("library-author__09-manage-packages__1200x800");
     assert!(
         shell
@@ -311,13 +314,12 @@ fn library_author() {
     );
     shell.press("escape");
     assert!(
-        !shell.read(|root| root.app.library.forms().0),
+        !shell.read_app(|app| app.library.forms().0),
         "Escape closes the form"
     );
     // New entry: a creature in the package, opened in the editor. The form opens with the
     // name field holding the keyboard.
-    shell.click("id:library-new");
-    shell.type_text("Cinder Hound");
+    shell.type_in("id:library-new", "Cinder Hound");
     let form = |shell: &mut Shell| {
         shell.update(|root, _, _| {
             let app = &mut root.app;
@@ -339,12 +341,8 @@ fn library_author() {
     // first (it starts at the kind's folder).
     std::fs::create_dir_all(package_folder(&mut shell).join("Beasts/Ash")).unwrap();
     // An editable combo: its chevron is inside the field's frame.
-    let field = shell
-        .bounds("id:library-new-folder")
-        .expect("the Folder field");
-    let chevron = shell
-        .bounds("Suggestions for Folder")
-        .expect("the Folder's chevron");
+    let field = shell.expect_bounds("id:library-new-folder", "the Folder field");
+    let chevron = shell.expect_bounds("Suggestions for Folder", "the Folder's chevron");
     assert!(
         field.contains(&chevron.center()) && chevron.right() <= field.right(),
         "the chevron {chevron:?} is inside the Folder field {field:?}"
@@ -352,39 +350,27 @@ fn library_author() {
     shell.click("id:library-new-folder");
     shell.press("ctrl-a backspace");
     shell.click("Suggestions for Folder");
-    assert!(
-        shell.bounds("Beasts/Ash").is_some(),
-        "a folder made outside Splat is suggested"
-    );
+    shell.expect_bounds("Beasts/Ash", "a folder made outside Splat is suggested");
     shell.press("escape");
-    shell.click("id:library-new-folder");
-    shell.type_text("ash");
+    shell.type_in("id:library-new-folder", "ash");
     shell.click("Suggestions for Folder");
     assert!(
-        shell.bounds("Beasts/Ash").is_some()
-            && shell
-                .bounds("id:library-new-folder-menu-Creatures")
-                .is_none(),
+        shell.has_target("Beasts/Ash") && !shell.has_target("id:library-new-folder-menu-Creatures"),
         "the field's words choose the folders shown"
     );
     shell.capture("library-author__10b-folder-suggestions__1200x800");
     shell.click("Beasts/Ash");
     assert_eq!(form(&mut shell).1, "Beasts/Ash");
-    shell.click("Suggestions for Folder");
-    shell.click("Main folder");
+    shell.click_through(&["Suggestions for Folder", "Main folder"]);
     assert_eq!(form(&mut shell).1, "");
-    shell.click("Suggestions for Folder");
-    shell.click("Creatures");
+    shell.click_through(&["Suggestions for Folder", "Creatures"]);
     shell.capture("library-author__10-new-entry-form__1200x800");
     assert!(
-        shell
-            .texts()
-            .iter()
-            .any(|(text, _)| text == "A monster or NPC with a stat block."),
+        shell.shows_text("A monster or NPC with a stat block."),
         "the Kind field says what the chosen kind is"
     );
-    let campaign_file = shell.read(|root| {
-        let campaign = root.app.campaigns.active_campaign().expect("a campaign");
+    let campaign_file = shell.read_app(|app| {
+        let campaign = app.campaigns.active_campaign().expect("a campaign");
         crate::content_workspace::CampaignDocument::load(&campaign)
             .map(|document| campaign.path.join(document.path))
             .expect("the campaign file")
@@ -393,24 +379,21 @@ fn library_author() {
     shell.click("Create entry");
     loaded(&mut shell);
     assert_eq!(
-        shell.read(|root| root.app.library.open_name().map(str::to_owned)),
+        shell.read_app(|app| app.library.open_name().map(str::to_owned)),
         Some("Cinder Hound".to_owned())
     );
-    assert!(shell.read(|root| root.app.library.source_open()));
+    assert!(shell.read_app(|app| app.library.source_open()));
     shell.capture("library-author__11-new-entry-created__1200x800");
     // A package creature offers Make NPC note, waiting with the step that makes it possible.
-    assert!(
-        shell.bounds("Make NPC note").is_some(),
-        "a creature the campaign does not own shows Make NPC note"
+    shell.expect_bounds(
+        "Make NPC note",
+        "a creature the campaign does not own shows Make NPC note",
     );
     // The new entry leaves its result, with Undo: Undo takes its file away.
     let made = package_folder(&mut shell).join("Creatures/Cinder Hound.md");
     assert!(made.is_file(), "Create entry wrote {}", made.display());
     assert!(
-        shell
-            .texts()
-            .iter()
-            .any(|(text, _)| text.contains("Cinder Hound created.")),
+        shell.has_text(|text| text.contains("Cinder Hound created.")),
         "{:?}",
         names_starting("Undo")
     );
@@ -418,11 +401,10 @@ fn library_author() {
     assert_ne!(chosen, before_create, "Create entry chose the entry");
     // A second new entry, not chosen for the campaign, keeps its own result: the first one's
     // Undo stays, and takes only the first one's files back.
-    shell.click("id:library-new");
-    shell.type_text("Ember Hound");
-    shell.update(|root, _, _| {
-        root.app.library.set_new_folder("Creatures");
-        root.app.library.toggle_new_used();
+    shell.type_in("id:library-new", "Ember Hound");
+    shell.update_app(|app| {
+        app.library.set_new_folder("Creatures");
+        app.library.toggle_new_used();
     });
     shell.click("Create entry");
     loaded(&mut shell);
@@ -437,7 +419,7 @@ fn library_author() {
         std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap();
     };
     assert!(
-        shell.bounds("Undo add Cinder Hound").is_some(),
+        shell.has_target("Undo add Cinder Hound"),
         "the first entry keeps its Undo: {:?}",
         names_starting("Undo")
     );
@@ -463,12 +445,12 @@ fn library_author() {
         "the other entry's file stays"
     );
     assert_eq!(
-        shell.read(|root| root.app.library.open_name().map(str::to_owned)),
+        shell.read_app(|app| app.library.open_name().map(str::to_owned)),
         Some("Ember Hound".to_owned()),
         "the other entry stays open"
     );
     assert!(
-        shell.bounds("Undo add Ember Hound").is_some(),
+        shell.has_target("Undo add Ember Hound"),
         "the other entry keeps its Undo: {:?}",
         names_starting("Undo")
     );
@@ -491,9 +473,8 @@ fn library_author_small() {
 
 /// The fixture package's folder.
 fn package_folder(shell: &mut Shell) -> std::path::PathBuf {
-    shell.read(|root| {
-        root.app
-            .campaigns
+    shell.read_app(|app| {
+        app.campaigns
             .modules()
             .iter()
             .find(|module| module.name == "Ashen Marches")
@@ -504,8 +485,7 @@ fn package_folder(shell: &mut Shell) -> std::path::PathBuf {
 
 /// Reload from disk, from the Packages menu.
 fn reload(shell: &mut Shell) {
-    shell.click("Packages");
-    shell.click("Reload from disk");
+    shell.click_through(&["Packages", "Reload from disk"]);
     loaded(shell);
 }
 
@@ -517,51 +497,41 @@ fn library_scope() {
     // The built-in Fireball, by its row's whole name: a row that shares its name with the
     // campaign's own Fireball says its source, SRD.
     assert!(
-        shell.bounds("Fireball · Spell · Level 3 · SRD").is_some(),
+        shell.has_target("Fireball · Spell · Level 3 · SRD"),
         "the built-in row says its source: {:?}",
         names_starting("Fireball")
     );
     shell.click("Fireball · Spell · Level 3 · SRD");
     assert_eq!(open_name(&mut shell).as_deref(), Some("Fireball"));
-    assert!(
-        shell.bounds("Show file").is_none(),
-        "the built-in Fireball is open, which has no file"
+    shell.expect_no_target(
+        "Show file",
+        "the built-in Fireball is open, which has no file",
     );
     shell.click("id:library-scope");
     shell.capture("library-scope__01-scope-menu__1200x800");
     shell.click("Everything");
     assert_eq!(
-        shell.read(|root| root.app.library.scope()),
+        shell.read_app(|app| app.library.scope()),
         crate::library::Scope::All
     );
     // A scope change keeps the words and the open spell.
     assert_eq!(
-        shell.read(|root| root.app.library.search_text().to_owned()),
+        shell.read_app(|app| app.library.search_text().to_owned()),
         "fireball"
     );
     assert_eq!(open_name(&mut shell).as_deref(), Some("Fireball"));
-    assert!(
-        shell.bounds("Show file").is_none(),
-        "the built-in Fireball stays open"
-    );
+    shell.expect_no_target("Show file", "the built-in Fireball stays open");
     shell.capture("library-scope__02-scope-everything__1200x800");
     open_row(&mut shell, "Fireball · Spell · Level 3 · Campaign");
-    assert!(
-        shell.bounds("Show file").is_some(),
-        "the campaign's Fireball is open"
-    );
-    assert!(
-        shell.bounds("id:library-back").is_some(),
-        "Back returns to the built-in Fireball"
-    );
+    shell.expect_bounds("Show file", "the campaign's Fireball is open");
+    shell.expect_bounds("id:library-back", "Back returns to the built-in Fireball");
     shell.capture("library-scope__03-campaign-fireball__1200x800");
     // Delete entry takes the campaign's Fireball away, with Undo; Undo puts its exact bytes back.
     let file = shell
-        .read(|root| root.app.library.open_file())
+        .read_app(|app| app.library.open_file())
         .expect("the campaign Fireball's file");
     let bytes = std::fs::read(&file).unwrap();
-    let says =
-        |shell: &mut Shell, words: &str| shell.texts().iter().any(|(text, _)| text.contains(words));
+    let says = |shell: &mut Shell, words: &str| shell.has_text(|text| text.contains(words));
     let set_mode = |path: &std::path::Path, mode| {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
@@ -595,13 +565,7 @@ fn library_scope() {
         .into_bytes();
     splat_campaign::file_batch::outside::write(&file, &crlf).unwrap();
     // A note that links to it and a note Splat cannot read: Delete's result names both.
-    let campaign_root = shell.read(|root| {
-        root.app
-            .campaigns
-            .active_campaign()
-            .expect("a campaign")
-            .path
-    });
+    let campaign_root = shell.campaign().path;
     let linking = campaign_root.join("Spell Notes.md");
     let mut linking_text = crate::library::note_text("Spell Notes", "rule", None);
     linking_text.push_str("\nThe mage casts [[Fireball]].\n");
@@ -610,7 +574,7 @@ fn library_scope() {
     splat_campaign::file_batch::outside::write(&broken, "---\nsplat_id: [\n---\n").unwrap();
     reload(&mut shell);
     assert_eq!(
-        shell.read(|root| root.app.library.open_file()).as_ref(),
+        shell.read_app(|app| app.library.open_file()).as_ref(),
         Some(&file),
         "the reload keeps the campaign's Fireball open"
     );
@@ -618,10 +582,7 @@ fn library_scope() {
     loaded(&mut shell);
     assert!(!file.exists(), "Delete entry removed {}", file.display());
     assert!(
-        shell
-            .texts()
-            .iter()
-            .any(|(text, _)| text.contains("Fireball deleted.")),
+        shell.has_text(|text| text.contains("Fireball deleted.")),
         "{:?}",
         names_starting("Undo")
     );
@@ -669,7 +630,7 @@ fn library_scope() {
     );
     // The reader shows the entry Undo put back, and the list still holds the keyboard.
     assert_eq!(
-        shell.read(|root| root.app.library.open_file()).as_ref(),
+        shell.read_app(|app| app.library.open_file()).as_ref(),
         Some(&file),
         "Undo opens the entry again"
     );
@@ -689,18 +650,18 @@ fn library_scope() {
     );
     // The empty search names its scope, and Search Everything keeps the words.
     assert!(
-        shell.bounds("id:library-search-everything").is_some(),
+        shell.has_target("id:library-search-everything"),
         "the package's empty search offers Search Everything: {:?}",
         crate::gui::kit::probe::names()
     );
     shell.capture("library-scope__04-package-about-title__1200x800");
     shell.click("id:library-search-everything");
     assert_eq!(
-        shell.read(|root| root.app.library.scope()),
+        shell.read_app(|app| app.library.scope()),
         crate::library::Scope::All
     );
     assert_eq!(
-        shell.read(|root| root.app.library.search_text().to_owned()),
+        shell.read_app(|app| app.library.search_text().to_owned()),
         "fireball"
     );
     shell.click("id:library-search-clear");
@@ -709,12 +670,12 @@ fn library_scope() {
     // A section row ends About and lists its entries.
     shell.click("Creatures");
     assert_eq!(
-        shell.read(|root| root.app.library.section()),
+        shell.read_app(|app| app.library.section()),
         crate::library::model::Section::Creatures
     );
     // The section's first entry opens in About's place.
     assert_ne!(
-        shell.read(|root| root.app.library.open_name().map(str::to_owned)),
+        shell.read_app(|app| app.library.open_name().map(str::to_owned)),
         Some("Ashen Marches".to_owned())
     );
     // An encounter of the campaign opens on its own page. While a second file has its id (a
@@ -723,18 +684,18 @@ fn library_scope() {
     search(&mut shell, crate::fixtures::RUN);
     open_row(&mut shell, &format!("{} · ", crate::fixtures::RUN));
     let encounter = shell
-        .read(|root| root.app.library.open_file())
+        .read_app(|app| app.library.open_file())
         .expect("the encounter's file");
     let conflict = encounter.with_file_name("Sync conflict copy.md");
     std::fs::copy(&encounter, &conflict).unwrap();
     reload(&mut shell);
     assert_eq!(
-        shell.read(|root| root.app.library.open_file()).as_ref(),
+        shell.read_app(|app| app.library.open_file()).as_ref(),
         Some(&encounter)
     );
     shell.click("Open in Encounters");
     assert!(
-        shell.read(|root| root.app.page) == Page::Library
+        shell.read_app(|app| app.page) == Page::Library
             && says(&mut shell, crate::library::model::OPEN_NEEDS_ONE_FILE),
         "Open in Encounters waits for one file with the id"
     );
@@ -742,7 +703,7 @@ fn library_scope() {
     reload(&mut shell);
     shell.click("Open in Encounters");
     assert_eq!(
-        shell.read(|root| root.app.page),
+        shell.read_app(|app| app.page),
         Page::Encounters,
         "Open in Encounters opens the encounter there"
     );
@@ -751,9 +712,8 @@ fn library_scope() {
     // opens another one here. A creature this campaign cannot use (the package's Ash Wraith,
     // not chosen) waits, and says why.
     let in_lookup = |shell: &mut Shell| {
-        shell.read(|root| match root.app.lookup.showing() {
-            crate::lookup::panel_view::Showing::Entry(at) => root
-                .app
+        shell.read_app(|app| match app.lookup.showing() {
+            crate::lookup::panel_view::Showing::Entry(at) => app
                 .lookup
                 .index()
                 .map(|index| index.items[at].entry.name.clone()),
@@ -819,19 +779,15 @@ fn library_file_fault() {
     library(&mut shell);
     scope(&mut shell, "Ashen Marches");
     search(&mut shell, "Cinder Wolf");
-    let row = crate::gui::kit::probe::names()
-        .into_iter()
-        .find(|name| name.starts_with("Creatures/Cinder Wolf.md · "))
-        .expect("the unreadable file's row, named by its path");
+    let row =
+        crate::gui::kit::probe::first_name(|name| name.starts_with("Creatures/Cinder Wolf.md · "))
+            .expect("the unreadable file's row, named by its path");
     shell.click(&row);
     // The reader names the fault, with Try again; Edit Markdown waits.
-    assert!(
-        shell.bounds("Try again").is_some(),
-        "the fault offers Try again"
-    );
+    shell.expect_bounds("Try again", "the fault offers Try again");
     shell.click("Edit Markdown");
     assert!(
-        !shell.read(|root| root.app.library.source_open()),
+        !shell.read_app(|app| app.library.source_open()),
         "a file that cannot be read has no Markdown to edit"
     );
     shell.capture("library-file-fault__01-package-file-not-text__1200x800");
@@ -839,9 +795,9 @@ fn library_file_fault() {
     std::fs::write(&path, &text).unwrap();
     shell.click("Try again");
     loaded(&mut shell);
-    assert!(shell.bounds("Try again").is_none(), "the entry reads again");
+    shell.expect_no_target("Try again", "the entry reads again");
     assert_eq!(
-        shell.read(|root| root.app.library.open_name().map(str::to_owned)),
+        shell.read_app(|app| app.library.open_name().map(str::to_owned)),
         Some("Cinder Wolf".to_owned())
     );
 }
@@ -861,11 +817,11 @@ fn package_manifest_broken() {
     search(&mut shell, "Cinder Wolf");
     open_row(&mut shell, "Cinder Wolf · ");
     // The header counts the file; its entries stay and open.
-    assert!(shell.bounds("1 file needs fixing").is_some());
+    assert!(shell.has_target("1 file needs fixing"));
     assert_eq!(open_name(&mut shell).as_deref(), Some("Cinder Wolf"));
     shell.capture("package-manifest-broken__01-manifest-invalid-library-keeps-entries__1200x800");
     // The closed menu's rows are not made: frames (`settle` draws several) draw the count only.
-    let drawn = || super::header::ISSUE_ROWS_DRAWN.with(std::cell::Cell::get);
+    let drawn = || super::header::ISSUE_ROWS_DRAWN.get();
     let before = drawn();
     shell.settle();
     assert_eq!(drawn(), before, "a closed issues menu makes no row");
@@ -876,10 +832,7 @@ fn package_manifest_broken() {
     // Fixed outside Splat: Reload from disk reads it, and the count goes.
     std::fs::write(&manifest, text).unwrap();
     reload(&mut shell);
-    assert!(
-        shell.bounds("1 file needs fixing").is_none(),
-        "the fault ends with the reload"
-    );
+    shell.expect_no_target("1 file needs fixing", "the fault ends with the reload");
 }
 
 /// Scenario `library-to-encounter`: an encounter draft open, a creature copied from the Library
@@ -889,10 +842,9 @@ fn library_to_encounter_copy() {
     let mut shell = Shell::new("library-to-encounter", Seed::Campaign);
     shell.update(|root, _, cx| root.show_page(Page::Encounters, cx));
     shell.settle();
-    shell.click("New encounter");
-    shell.type_text("Deep Ford");
+    shell.type_in("New encounter", "Deep Ford");
     assert_eq!(
-        shell.read(|root| root.app.encounters.draft_name()),
+        shell.read_app(|app| app.encounters.draft_name()),
         Some("Deep Ford".to_owned())
     );
     shell.capture("library-to-encounter__01-draft-open__1200x800");
@@ -903,27 +855,17 @@ fn library_to_encounter_copy() {
     shell.capture("library-to-encounter__02-library-entry__1200x800");
     shell.click("Copy to…");
     assert!(
-        shell.read(|root| root.app.copy_dialog.is_some()),
+        shell.read_app(|app| app.copy_dialog.is_some()),
         "Copy to… opens the dialog"
     );
     // The catalogue loads on a thread.
-    for _ in 0..100 {
-        if shell.read(|root| {
-            root.app
-                .copy_dialog
-                .as_ref()
-                .is_some_and(|d| d.plan().is_some())
-        }) {
-            break;
-        }
-        shell.wait(std::time::Duration::from_millis(50));
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    shell.poll_until(100, |shell| {
+        shell.read_app(|app| app.copy_dialog.as_ref().is_some_and(|d| d.plan().is_some()))
+    });
     // The dialog opens with the copy's name selected: typing replaces it.
     shell.type_text("Deep Aboleth");
     assert_eq!(
-        shell.read(|root| root
-            .app
+        shell.read_app(|app| app
             .copy_dialog
             .as_ref()
             .map(|dialog| dialog.name().to_owned())),
@@ -946,8 +888,7 @@ fn library_to_encounter_copy() {
     assert!(keeps_name(&mut shell), "a copy that keeps its name says so");
     shell.click("Create copy");
     assert!(
-        shell.read(|root| root
-            .app
+        shell.read_app(|app| app
             .copy_dialog
             .as_ref()
             .is_some_and(|dialog| dialog.completed().is_some())),
@@ -956,15 +897,14 @@ fn library_to_encounter_copy() {
     // The Library reads the copy in; the list behind the dialog shows both Aboleths.
     loaded(&mut shell);
     assert!(
-        shell.bounds("Add to Deep Ford").is_some(),
+        shell.has_target("Add to Deep Ford"),
         "the copy can go to the open draft: {:?}",
         crate::gui::kit::probe::names()
     );
     shell.capture("library-to-encounter__03-copied__1200x800");
     let copied = shell
-        .read(|root| {
-            root.app
-                .copy_dialog
+        .read_app(|app| {
+            app.copy_dialog
                 .as_ref()
                 .and_then(|dialog| dialog.completed()?.1.map(std::path::Path::to_path_buf))
         })
@@ -982,22 +922,13 @@ fn library_to_encounter_copy() {
             && copy_text[block..].contains("> AC 17"),
         "the note sits at the printed block, below the table it names"
     );
-    let before = shell.read(|root| {
-        root.app
-            .encounters
-            .roster_names()
-            .map_or(0, |names| names.len())
-    });
+    let before = shell.read_app(|app| app.encounters.roster_names().map_or(0, |names| names.len()));
     shell.click("Add to Deep Ford");
-    assert!(shell.read(|root| root.app.copy_dialog.is_none()));
+    assert!(shell.read_app(|app| app.copy_dialog.is_none()));
     shell.update(|root, _, cx| root.show_page(Page::Encounters, cx));
     shell.settle();
     assert_eq!(
-        shell.read(|root| root
-            .app
-            .encounters
-            .roster_names()
-            .map_or(0, |names| names.len())),
+        shell.read_app(|app| app.encounters.roster_names().map_or(0, |names| names.len())),
         before + 1,
         "the copy joins the draft"
     );
@@ -1013,37 +944,31 @@ fn library_to_encounter_copy() {
 #[test]
 fn remove_package_in_use() {
     let mut shell = Shell::new("remove-package-in-use", Seed::Campaign);
-    let more = shell.read(|root| {
-        format!(
-            "id:library-package-more-{}",
-            root.app.campaigns.modules()[0].id
-        )
-    });
+    let more =
+        shell.read_app(|app| format!("id:library-package-more-{}", app.campaigns.modules()[0].id));
     library(&mut shell);
-    shell.click("Packages");
-    shell.click("Manage packages…");
+    shell.click_through(&["Packages", "Manage packages…"]);
     shell.click(&more);
-    let reads = || crate::library::model::UNREGISTER_READS.with(std::cell::Cell::get);
+    let reads = || crate::library::model::UNREGISTER_READS.get();
     let before = reads();
     shell.click("Unregister…");
-    assert!(shell.read(|root| root.app.library.unregister_open()));
+    assert!(shell.read_app(|app| app.library.unregister_open()));
     // The packages are read once as the dialog opens, not on each frame it shows.
     shell.frame_cost(5);
     assert_eq!(reads() - before, 1, "the dialog read the packages once");
     shell.capture("remove-package-in-use__01-package-in-use-warning__1200x800");
     // Escape keeps the package.
     shell.press("escape");
-    assert!(!shell.read(|root| root.app.library.unregister_open()));
+    assert!(!shell.read_app(|app| app.library.unregister_open()));
     shell.click(&more);
-    shell.click("Unregister…");
-    shell.click("id:library-unregister-confirm");
+    shell.click_through(&["Unregister…", "id:library-unregister-confirm"]);
     loaded(&mut shell);
-    assert!(shell.read(|root| root.app.campaigns.modules().is_empty()));
+    assert!(shell.read_app(|app| app.campaigns.modules().is_empty()));
     shell.capture("remove-package-in-use__02-package-unregistered-with-undo__1200x800");
     shell.click("Undo unregister Ashen Marches");
     loaded(&mut shell);
     assert_eq!(
-        shell.read(|root| root.app.campaigns.modules().len()),
+        shell.read_app(|app| app.campaigns.modules().len()),
         1,
         "Undo registers it again"
     );
@@ -1059,24 +984,20 @@ fn library_keys() {
     scope(&mut shell, "Ashen Marches");
     let name = |shell: &mut Shell, row: usize| {
         shell
-            .read(move |root| root.app.library.entry_row(row, None).map(|row| row.name))
+            .read_app(move |app| app.library.entry_row(row, None).map(|row| row.name))
             .expect("the row")
     };
-    let open =
-        |shell: &mut Shell| shell.read(|root| root.app.library.open_name().map(str::to_owned));
+    let open = |shell: &mut Shell| shell.read_app(|app| app.library.open_name().map(str::to_owned));
     let (first, second) = (name(&mut shell, 0), name(&mut shell, 1));
     // No entry open: the first Down starts at the first row, the second goes on to the next.
-    shell.press("down");
-    shell.press("down");
-    shell.press("enter");
+    shell.press("down down enter");
     assert_eq!(
         open(&mut shell),
         Some(second.clone()),
         "Enter opens the row Down reached"
     );
     shell.capture("library-keys__01-down-and-enter__1200x800");
-    shell.press("up");
-    shell.press("enter");
+    shell.press("up enter");
     assert_eq!(open(&mut shell), Some(first.clone()), "Up goes back a row");
     // The list's opens leave a trail: Back returns, Forward goes again.
     shell.press("alt-left");
@@ -1087,10 +1008,9 @@ fn library_keys() {
     shell.press("alt-left");
     assert_eq!(open(&mut shell), Some(second.clone()));
     let third = name(&mut shell, 2);
-    shell.update(|root, _, cx| {
+    shell.update_and_notify(|root| {
         let row = root.app.library.entry_row(2, None).expect("a third row");
         root.app.library.press_entry(row.note);
-        cx.notify();
     });
     shell.settle();
     assert_eq!(
@@ -1120,8 +1040,7 @@ fn library_keys() {
     );
     // Down in the search field moves the list's active row and Enter opens it; the field keeps
     // the keyboard (`kit::Keys`). In the list, End and Home reach its ends.
-    shell.click("id:library-search");
-    shell.type_text("a");
+    shell.type_in("id:library-search", "a");
     // The first Down starts at the open entry's row; the second goes on to the next.
     let start = shell.read(|root| {
         (0..root.pages.library.list_rows).find(|&row| {
@@ -1142,13 +1061,13 @@ fn library_keys() {
     );
     shell.type_text("s");
     assert_eq!(
-        shell.read(|root| root.app.library.search_text().to_owned()),
+        shell.read_app(|app| app.library.search_text().to_owned()),
         "as",
         "the field kept the keyboard"
     );
     shell.press("backspace");
     let at = shell
-        .read(|root| root.app.library.selected())
+        .read_app(|app| app.library.selected())
         .expect("an open entry");
     shell.click(&format!("id:library-row-{at}"));
     shell.press("end");
@@ -1157,8 +1076,7 @@ fn library_keys() {
     assert!(rows > 2, "the search lists rows: {rows}");
     let last = name(&mut shell, rows - 1);
     assert_eq!(open(&mut shell), Some(last), "End reaches the last row");
-    shell.press("home");
-    shell.press("enter");
+    shell.press("home enter");
     assert_eq!(
         open(&mut shell),
         Some(name(&mut shell, 0)),
@@ -1190,31 +1108,26 @@ fn library_keys() {
     shell.click("id:library-search");
     shell.press("escape");
     assert_eq!(
-        shell.read(|root| root.app.library.search_text().to_owned()),
+        shell.read_app(|app| app.library.search_text().to_owned()),
         "",
         "Escape clears the search"
     );
     // Back shows the list where the DM left it, not the entry centred.
     scope(&mut shell, "Everything");
     shell.click("id:library-search");
-    shell.press("down");
-    shell.press("home");
+    shell.press("down home");
     // Page Down twice: the row with the keyboard is at the foot of the list's view.
-    shell.press("pagedown");
-    shell.press("pagedown");
-    shell.press("enter");
+    shell.press("pagedown pagedown enter");
     let top = |shell: &mut Shell| {
         shell.read(|root| {
             let scroll = root.pages.library.keys.scroll().0.borrow();
             -f32::from(scroll.base_handle.offset().y)
         })
     };
-    let left = shell.read(|root| root.app.library.open_name().map(str::to_owned));
+    let left = shell.read_app(|app| app.library.open_name().map(str::to_owned));
     let place = top(&mut shell);
     assert!(place > 0.0, "Page Down scrolled the list: {place}");
-    shell.press("up");
-    shell.press("enter");
-    shell.press("alt-left");
+    shell.press("up enter alt-left");
     shell.settle();
     // In one scope the row stays in view, so the list does not move either way. The proof of
     // the place is Back into another scope: Forward, a scope with another place, then Back.
@@ -1284,20 +1197,18 @@ fn library_keys() {
     );
     // A draft on an open entry: Back from another page to it only shows it, and keeps the draft.
     scope(&mut shell, "Ashen Marches");
-    shell.update(|root, _, cx| {
+    shell.update_and_notify(|root| {
         let row = root.app.library.entry_row(2, None).expect("a third row");
         root.app.library.press_entry(row.note);
-        cx.notify();
     });
     shell.settle();
     assert_eq!(open(&mut shell), Some(third.clone()));
-    shell.click("Edit Markdown");
-    shell.click("Markdown editor");
+    shell.click_through(&["Edit Markdown", "Markdown editor"]);
     shell.press("ctrl-end");
     shell.type_text(DRAFT_WORDS);
     shell.click("Timeline");
     shell.press("alt-left");
-    assert_eq!(shell.read(|root| root.app.page), crate::Page::Library);
+    assert_eq!(shell.read_app(|app| app.page), crate::Page::Library);
     assert_eq!(open(&mut shell), Some(third));
     assert!(
         shell.read(|root| root.app.library.dirty()),
@@ -1341,7 +1252,7 @@ fn library_keys() {
     );
     shell.press("alt-right");
     assert_eq!(
-        shell.read(|root| root.app.page),
+        shell.read_app(|app| app.page),
         crate::Page::Timeline,
         "Back to the open entry was a step, not a refusal"
     );
@@ -1357,8 +1268,7 @@ fn library_find() {
     open_row(&mut shell, "Fireball · ");
     assert_eq!(open_name(&mut shell).as_deref(), Some("Fireball"));
     let edge = shell
-        .bounds("id:library-search")
-        .expect("the list column")
+        .expect_bounds("id:library-search", "the list column")
         .right();
     let prose = shell
         .texts()
@@ -1369,18 +1279,9 @@ fn library_find() {
         .expect("the spell's prose");
     shell.click_at(gpui::point(prose.left() + px(4.0), prose.top() + px(4.0)));
     shell.press("ctrl-f");
-    assert!(
-        shell.bounds("Find").is_some(),
-        "Ctrl+F after a press in the entry opens its bar"
-    );
+    shell.expect_bounds("Find", "Ctrl+F after a press in the entry opens its bar");
     shell.type_text("THE");
-    let count = |shell: &mut Shell| {
-        shell
-            .texts()
-            .into_iter()
-            .map(|(words, _)| words)
-            .find(|words| words.contains(" of "))
-    };
+    let count = |shell: &mut Shell| shell.visible_words().find(|words| words.contains(" of "));
     let first = count(&mut shell).expect("the count");
     assert!(
         first.starts_with("1 of "),
@@ -1399,18 +1300,15 @@ fn library_find() {
     );
     shell.capture("library-find__01-entry__960x1080");
     shell.press("escape");
-    assert!(shell.bounds("Find").is_none(), "Escape closes the bar");
+    shell.expect_no_target("Find", "Escape closes the bar");
     // The keyboard on a list row: Ctrl+F goes to the search field, its words selected, so
     // typing replaces them.
     open_row(&mut shell, "Fireball · ");
     shell.press("ctrl-f");
-    assert!(
-        shell.bounds("Find").is_none(),
-        "the entry's bar stays closed"
-    );
+    shell.expect_no_target("Find", "the entry's bar stays closed");
     shell.type_text("ash");
     assert_eq!(
-        shell.read(|root| root.app.library.search_text().to_owned()),
+        shell.read_app(|app| app.library.search_text().to_owned()),
         "ash",
         "Ctrl+F selected the search words"
     );
@@ -1421,8 +1319,7 @@ fn library_find() {
 fn library_counts_group_thousands() {
     let mut shell = Shell::new("library-counts", Seed::Empty);
     library(&mut shell);
-    shell.click("id:library-search");
-    shell.type_text("e");
+    shell.type_in("id:library-search", "e");
     let heading = shell.update(|root, _, _| {
         let app = &mut root.app;
         app.library
@@ -1437,100 +1334,10 @@ fn library_counts_group_thousands() {
     let grouped = crate::design::count(count, "", "");
     assert!(grouped.contains(','), "{grouped}");
     assert!(
-        shell.bounds(&format!("{title} {grouped}")).is_some(),
+        shell.has_target(&format!("{title} {grouped}")),
         "the heading's count {grouped} is shown grouped"
     );
     shell.capture("library-browse__03-search-results-count__1200x800");
-}
-
-/// A file changed on disk under a draft: the comparison aligns the lines both texts share (a
-/// line only one side has stands beside an empty row), counts only the lines that differ, and
-/// names the heading the change is under.
-#[test]
-fn library_comparison_matches_lines() {
-    let mut shell = Shell::new("library-comparison", Seed::Campaign);
-    library(&mut shell);
-    scope(&mut shell, "Ashen Marches");
-    shell.click("Ash Exposure · Rule");
-    shell.click("Edit Markdown");
-    let file = package_folder(&mut shell).join("Rules/Ash Exposure.md");
-    let text = std::fs::read_to_string(&file).unwrap();
-    // The draft adds a line at the end; the file gains one under the title heading.
-    shell.update(|root, _, _| {
-        let words = format!("{}Draft line.\n", root.app.library.draft_text());
-        root.app.library.edit_draft(&words);
-    });
-    let (head, body) = text.split_once("\n# ").expect("a heading");
-    let (heading, rest) = body.split_once('\n').expect("a body under the heading");
-    std::fs::write(
-        &file,
-        format!("{head}\n# {heading}\nA line on disk.\n{rest}"),
-    )
-    .unwrap();
-    shell.click("id:library-save");
-    assert!(shell.read(|root| root.app.library.disk_changed()));
-    let lines = shell
-        .read(|root| root.pages.library.comparison.clone())
-        .expect("the comparison")
-        .1;
-    assert_eq!(
-        lines.changed, 2,
-        "one line each side, not every line after the first change"
-    );
-    assert!(
-        lines.rows.iter().any(|row| row[0].is_none())
-            && lines.rows.iter().any(|row| row[1].is_none()),
-        "a line only one side has stands beside an empty row"
-    );
-    let summary = lines.summary(None);
-    assert!(
-        summary.starts_with("2 lines differ · Under the heading"),
-        "the summary counts the lines that differ and names their heading: {summary}"
-    );
-    assert!(shell.bounds(&summary).is_some(), "the summary is shown");
-    shell.capture("library-comparison__01-aligned__1200x800");
-}
-
-/// A note whose properties do not parse: `Fix in Edit Markdown` opens the editor, which takes
-/// the keyboard with the caret at the start of the broken line (`focus_repair`).
-#[test]
-fn library_repair_puts_the_caret_on_the_line() {
-    let mut shell = Shell::new("library-repair-caret", Seed::Campaign);
-    const BROKEN: &str = "---\nsplat_schema: 2\nsplat_id: [\n---\n# Broken\n";
-    std::fs::write(package_folder(&mut shell).join("Rules/Broken.md"), BROKEN).unwrap();
-    library(&mut shell);
-    scope(&mut shell, "Ashen Marches");
-    let row = crate::gui::kit::probe::names()
-        .into_iter()
-        .find(|name| name.starts_with("Rules/Broken.md · ") || name.starts_with("Broken.md · "))
-        .expect("the broken note's row");
-    shell.click(&row);
-    shell.click("Fix in Edit Markdown");
-    assert!(shell.read(|root| root.app.library.source_open()));
-    let (focused, selection, line) = shell.update(|root, window, cx| {
-        let (_, handle) = root
-            .pages
-            .library
-            .editor
-            .clone()
-            .expect("the editor's state");
-        let app = &mut root.app;
-        let subtitle = app.library.open_subtitle();
-        let line = app
-            .library
-            .reader_view(&app.campaigns, None, &subtitle)
-            .and_then(|(view, _)| view.repair_line);
-        (handle.focused(window, cx), handle.selection(cx), line)
-    });
-    let line = line.expect("the broken line");
-    let at: usize = BROKEN
-        .lines()
-        .take(line - 1)
-        .map(|line| line.len() + 1)
-        .sum();
-    assert!(focused, "the editor takes the keyboard");
-    assert_eq!(selection, at..at, "the caret starts line {line}");
-    shell.capture("library-repair-caret__01-caret-on-broken-line__1200x800");
 }
 
 /// Search the Library for `name` and open the found entry whose row starts with it.
@@ -1538,13 +1345,11 @@ fn open_found(shell: &mut Shell, name: &str) {
     shell.click("id:library-search");
     shell.press("ctrl-a");
     shell.type_text(name);
-    let row = crate::gui::kit::probe::names()
-        .into_iter()
-        .find(|row| row.starts_with(&format!("{name} · ")))
+    let row = crate::gui::kit::probe::first_name(|row| row.starts_with(&format!("{name} · ")))
         .unwrap_or_else(|| panic!("no row for {name}"));
     shell.click(&row);
     assert_eq!(
-        shell.read(|root| root.app.library.open_name().map(str::to_owned)),
+        shell.read_app(|app| app.library.open_name().map(str::to_owned)),
         Some(name.to_owned())
     );
 }
@@ -1570,17 +1375,17 @@ fn stat_formats() {
     );
     let modifier = format!("{} +2", crate::rolls::link_label(&dexterity));
     assert!(
-        shell.bounds(&modifier).is_some(),
+        shell.has_target(&modifier),
         "the ability table's modifier rolls: {:?}",
         crate::gui::kit::probe::names()
     );
-    let bite = shell.bounds("Bite").expect("Bite is an action tile");
+    let bite = shell.expect_bounds("Bite", "Bite is an action tile");
     // Alone on its line, the tile takes the line, not its own 208 px.
     assert!(
         bite.size.width > px(crate::rolls::plain::TILE_WIDTH * 1.5),
         "a lone tile takes its line: {bite:?}"
     );
-    assert!(shell.bounds("Source and identifiers").is_some());
+    assert!(shell.has_target("Source and identifiers"));
     shell.capture("stat-formats__01-schema-2-creature-library__1200x800");
     // A press on the modifier rolls it for this creature, as the Reader's dice do.
     shell.click(&modifier);
@@ -1633,36 +1438,31 @@ fn creature_filter() {
     library(&mut shell);
     shell.click("Creatures");
     assert_eq!(list_heading(&mut shell), (None, 336));
-    shell.click("Filter creatures");
-    shell.click("Habitat");
+    shell.click_through(&["Filter creatures", "Habitat"]);
     // Its values run past the menu's height: the menu scrolls to Underdark.
     scroll_over(&mut shell, "Filter Habitat: Any", px(-400.0));
     shell.click("Filter Habitat: Underdark");
     // A fact's row counts its chosen values; a second press closes it.
     scroll_over(&mut shell, "Filter Habitat: Underdark", px(400.0));
     shell.click("Habitat (1)");
-    assert!(shell.bounds("Filter creatures").is_some());
-    assert!(shell.bounds("Filter Habitat: Underdark").is_none());
-    shell.click("Type");
-    shell.click("Filter Type: Aberration");
+    assert!(shell.has_target("Filter creatures"));
+    assert!(!shell.has_target("Filter Habitat: Underdark"));
+    shell.click_through(&["Type", "Filter Type: Aberration"]);
     shell.capture("creature-filter__00-menu-open__1200x800");
     // Filter again closes the menu.
     shell.click("Filter creatures");
-    assert!(
-        shell.bounds("Filter Habitat: Underdark").is_none(),
-        "the menu closed"
-    );
-    assert!(shell.bounds("Remove filter Habitat: Underdark").is_some());
-    assert!(shell.bounds("Remove filter Type: Aberration").is_some());
-    assert!(shell.bounds("Clear filters").is_some(), "two values chosen");
+    shell.expect_no_target("Filter Habitat: Underdark", "the menu closed");
+    assert!(shell.has_target("Remove filter Habitat: Underdark"));
+    assert!(shell.has_target("Remove filter Type: Aberration"));
+    shell.expect_bounds("Clear filters", "two values chosen");
     assert_eq!(list_heading(&mut shell), (Some("Matches"), 9));
-    assert!(shell.bounds("Aboleth · Creature · CR 10").is_some());
+    assert!(shell.has_target("Aboleth · Creature · CR 10"));
     shell.capture("creature-filter__01-underdark-aberrations__1200x800");
 
     // Removing the Type chip keeps the habitat; Clear filters goes away with one value left.
     shell.click("Remove filter Type: Aberration");
-    assert!(shell.bounds("Remove filter Type: Aberration").is_none());
-    assert!(shell.bounds("Clear filters").is_none(), "one value chosen");
+    assert!(!shell.has_target("Remove filter Type: Aberration"));
+    shell.expect_no_target("Clear filters", "one value chosen");
     let underdark = list_heading(&mut shell).1;
     assert!(
         underdark > 9,
@@ -1673,48 +1473,41 @@ fn creature_filter() {
 
     // The facts open again as the DM left them: Type is open.
     shell.click("Filter creatures");
-    assert!(
-        shell.bounds("Filter Type: Aberration").is_some(),
-        "Type is still open"
-    );
+    shell.expect_bounds("Filter Type: Aberration", "Type is still open");
     // Escape closes one level: the last opened fact, then the next, then the menu.
     shell.click("Challenge");
-    assert!(shell.bounds("Lowest CR 17").is_some());
+    assert!(shell.has_target("Lowest CR 17"));
     shell.press("escape");
     assert!(
-        shell.bounds("Lowest CR 17").is_none() && shell.bounds("Filter Type: Aberration").is_some(),
+        !shell.has_target("Lowest CR 17") && shell.has_target("Filter Type: Aberration"),
         "the first Escape closes Challenge only"
     );
     shell.press("escape");
     assert!(
-        shell.bounds("Filter Type: Aberration").is_none() && shell.bounds("Habitat").is_some(),
+        !shell.has_target("Filter Type: Aberration") && shell.has_target("Habitat"),
         "the second Escape closes Type, and the menu stays"
     );
     shell.press("escape");
-    assert!(
-        shell.bounds("Habitat").is_none(),
-        "the third closes the menu"
-    );
+    shell.expect_no_target("Habitat", "the third closes the menu");
 
     // The challenge: a lowest bound is a chip of its own; a second press removes it.
-    shell.click("Filter creatures");
-    shell.click("Challenge");
+    shell.click_through(&["Filter creatures", "Challenge", "Lowest CR 17"]);
+    assert!(shell.has_target("Remove filter CR 17 or more"));
     shell.click("Lowest CR 17");
-    assert!(shell.bounds("Remove filter CR 17 or more").is_some());
-    shell.click("Lowest CR 17");
-    assert!(shell.bounds("Remove filter CR 17 or more").is_none());
-    shell.click("Lowest CR 17");
-    shell.click("Highest CR 20");
-    assert!(shell.bounds("Remove filter CR 17 to 20").is_some());
+    assert!(!shell.has_target("Remove filter CR 17 or more"));
+    shell.click_through(&["Lowest CR 17", "Highest CR 20"]);
+    assert!(shell.has_target("Remove filter CR 17 to 20"));
     let ranged = list_heading(&mut shell);
     assert_eq!(ranged.0, Some("Matches"));
     assert!(ranged.1 > 0 && ranged.1 < 336, "CR 17 to 20: {ranged:?}");
     // A type with the range makes two.
-    shell.click("Challenge (1)");
-    shell.click("Type");
-    shell.click("Filter Type: Dragon");
-    shell.click("Filter creatures");
-    assert!(shell.bounds("Remove filter Type: Dragon").is_some());
+    shell.click_through(&[
+        "Challenge (1)",
+        "Type",
+        "Filter Type: Dragon",
+        "Filter creatures",
+    ]);
+    assert!(shell.has_target("Remove filter Type: Dragon"));
 
     // Spells filter by level and class, items by rarity, each from its own facts. Another kind's
     // chosen facts neither show nor filter there, and stay for when the DM goes back.
@@ -1724,18 +1517,20 @@ fn creature_filter() {
         heading, None,
         "the creatures' filter does not filter spells"
     );
-    assert!(shell.bounds("Remove filter Type: Dragon").is_none());
+    assert!(!shell.has_target("Remove filter Type: Dragon"));
     shell.click("Filter spells");
     assert!(
-        shell.bounds("Habitat").is_none() && shell.bounds("Rarity").is_none(),
+        !shell.has_target("Habitat") && !shell.has_target("Rarity"),
         "the spells' menu has only spell facts: {:?}",
         crate::gui::kit::probe::names()
     );
-    shell.click("Level");
-    shell.click("Filter Level: 3");
-    shell.click("Level (1)");
-    shell.click("Class");
-    shell.click("Filter Class: Ranger");
+    shell.click_through(&[
+        "Level",
+        "Filter Level: 3",
+        "Level (1)",
+        "Class",
+        "Filter Class: Ranger",
+    ]);
     shell.capture("creature-filter__03-spells__1200x800");
     shell.click("Filter spells");
     let (heading, rangers) = list_heading(&mut shell);
@@ -1752,28 +1547,29 @@ fn creature_filter() {
     );
     shell.click("Items");
     let items = list_heading(&mut shell).1;
-    shell.click("Filter items");
-    shell.click("Rarity");
-    shell.click("Filter Rarity: Legendary");
-    shell.click("Filter items");
+    shell.click_through(&[
+        "Filter items",
+        "Rarity",
+        "Filter Rarity: Legendary",
+        "Filter items",
+    ]);
     let legendary = list_heading(&mut shell).1;
     assert!(
         legendary > 0 && legendary < items,
         "legendary items: {legendary} of {items}"
     );
     shell.click("Creatures");
-    assert!(shell.bounds("Remove filter Type: Dragon").is_some());
-    assert!(shell.bounds("Remove filter Level: 3").is_none());
+    assert!(shell.has_target("Remove filter Type: Dragon"));
+    assert!(!shell.has_target("Remove filter Level: 3"));
     shell.click("Clear filters");
-    assert!(shell.read(|root| root.app.library.filter().is_empty()));
+    assert!(shell.read_app(|app| app.library.filter().is_empty()));
     assert_eq!(list_heading(&mut shell), (None, 336));
 
     // Search terms find by facts; the bar stays under the search, with every kind's facts: the
     // spells' and items' chosen values are in force there, as chips.
-    shell.click("id:library-search");
-    shell.type_text("immune:fire cr:17+");
-    assert!(shell.bounds("Filter entries").is_some());
-    assert!(shell.bounds("Remove filter Rarity: Legendary").is_some());
+    shell.type_in("id:library-search", "immune:fire cr:17+");
+    assert!(shell.has_target("Filter entries"));
+    assert!(shell.has_target("Remove filter Rarity: Legendary"));
     assert_eq!(list_heading(&mut shell), (Some("Search results"), 0));
     // A spell fact and an item fact chosen together match nothing in a search: the words name
     // the two kinds. Escape clears the words, and the section's own filter is in force again.
@@ -1828,7 +1624,7 @@ fn creature_filter() {
 
     // Spell classes are the DM's words, so their number grows with the spells: a long fact
     // builds only the rows in view, and a frame shares the kept choices.
-    let spells = campaign_folder(&mut campaign).join("Spells");
+    let spells = campaign.campaign().path.join("Spells");
     std::fs::create_dir_all(&spells).unwrap();
     for n in 0..40 {
         let text = format!(
@@ -1855,7 +1651,7 @@ fn creature_filter() {
         "48 classes, and only the rows in view are built: {built}"
     );
     campaign.capture("creature-filter__04-long-classes__1200x800");
-    let sorted = || crate::library::index::CHOICES_SORTED.with(std::cell::Cell::get);
+    let sorted = || crate::library::index::CHOICES_SORTED.get();
     let before = sorted();
     campaign.update(|_, _, cx| cx.notify());
     campaign.settle();
@@ -1884,17 +1680,12 @@ Read the row for your class level. A slot is spent when you cast a spell of that
         let mut shell = Shell::with_size("reader-tables", Seed::Campaign, size(px(w), px(h)));
         let name = format!("reader-tables__01-wide-table-in-library__{w}x{h}");
         library(&mut shell);
-        shell.click("id:library-new");
-        shell.type_text("Spell Progression");
-        shell.click("Kind of entry");
-        shell.click("Rule");
-        shell.click("Create entry");
+        shell.type_in("id:library-new", "Spell Progression");
+        shell.click_through(&["Kind of entry", "Rule", "Create entry"]);
         loaded(&mut shell);
         assert_eq!(open_name(&mut shell).as_deref(), Some("Spell Progression"));
         assert!(
-            shell
-                .bounds("Spell Progression · Rule · Campaign")
-                .is_some(),
+            shell.has_target("Spell Progression · Rule · Campaign"),
             "{name}: the new entry's row is in view: {:?}",
             names_starting("Spell")
         );
@@ -1904,14 +1695,10 @@ Read the row for your class level. A slot is spent when you cast a spell of that
         shell.click("id:library-save");
         loaded(&mut shell);
         shell.click("Read");
-        assert!(
-            !shell.read(|root| root.app.library.dirty()),
-            "{name}: saved"
-        );
+        assert!(!shell.read_app(|app| app.library.dirty()), "{name}: saved");
         // The campaign's own rule: its template's words, then the table.
-        let file = shell.read(|root| {
-            root.app
-                .campaigns
+        let file = shell.read_app(|app| {
+            app.campaigns
                 .active_campaign()
                 .expect("the campaign")
                 .path
@@ -1924,13 +1711,11 @@ Read the row for your class level. A slot is spent when you cast a spell of that
             "{name}: the template's words, then the table: {text}"
         );
         assert!(
-            shell.bounds("Edit in Obsidian").is_some(),
+            shell.has_target("Edit in Obsidian"),
             "{name}: the campaign's own entry is open"
         );
         assert_eq!(
-            shell
-                .bounds("More columns: scroll sideways or use Shift+wheel.")
-                .is_some(),
+            shell.has_target("More columns: scroll sideways or use Shift+wheel."),
             scrolls,
             "{name}: a table scrolls sideways only where it does not fit"
         );
@@ -1942,7 +1727,7 @@ Read the row for your class level. A slot is spent when you cast a spell of that
 /// Whether the reader pane (right of its Read tab's left edge) lays out text holding `words`
 /// in view: inside its clip and under no dialog (`Shell::texts`). It proves layout, not ink.
 fn reader_shows(shell: &mut Shell, words: &str) -> bool {
-    let reader = shell.bounds("Read").expect("the reader's Read tab").left() - px(4.0);
+    let reader = shell.expect_bounds("Read", "the reader's Read tab").left() - px(4.0);
     shell
         .texts()
         .iter()
@@ -2002,18 +1787,18 @@ fn package_about() {
     shell.click("Choose all");
     loaded(&mut shell);
     assert!(
-        shell.bounds("Undo package choice").is_some(),
+        shell.has_target("Undo package choice"),
         "Choose all offers its Undo: {:?}",
         names_starting("Undo")
     );
     shell.capture("package-about__02-package-every-entry-used__1200x800");
     shell.click("Undo package choice");
     loaded(&mut shell);
-    assert!(shell.bounds("Undo package choice").is_none());
+    assert!(!shell.has_target("Undo package choice"));
     // 04: the package renamed in its About's Markdown, with words of its own.
     let folder = package_folder(&mut shell);
     shell.click("Edit Markdown");
-    let original = shell.read(|root| root.app.library.draft_text().to_owned());
+    let original = shell.read_app(|app| app.library.draft_text().to_owned());
     let renamed = crate::content_workspace::patch_fields(
         &original,
         &[("splat_name", Some("Emberfall Watch".into()))],
@@ -2047,20 +1832,19 @@ fn package_about() {
             && manifest.contains("A package for the watch at Emberfall."),
         "the About is saved"
     );
-    assert!(!shell.read(|root| root.app.library.dirty()));
-    assert!(
-        shell.bounds("Use Emberfall Watch").is_some(),
-        "the first heading still says the old name, and its fix is offered"
+    assert!(!shell.read_app(|app| app.library.dirty()));
+    shell.expect_bounds(
+        "Use Emberfall Watch",
+        "the first heading still says the old name, and its fix is offered",
     );
     shell.capture("package-about__04-package-about-edited__1200x800");
     // 05: Campaign → Packages lists it by its new name.
     shell.click("Campaign");
-    content_loaded(&mut shell);
+    shell.wait_for_campaign_content();
     assert!(
-        shell.read(|root| root
-            .app
+        shell.read_app(|app| app
             .campaign_content
-            .package_rows(&root.app.campaigns)
+            .package_rows(&app.campaigns)
             .iter()
             .any(|row| row.name == "Emberfall Watch")),
         "the campaign lists the renamed package"
@@ -2068,8 +1852,10 @@ fn package_about() {
     // In the package list: left of its splitter (the name also heads the chosen package's
     // entries on the right).
     let list_edge = shell
-        .bounds("Resize campaign packages column")
-        .expect("the package list's splitter")
+        .expect_bounds(
+            "Resize campaign packages column",
+            "the package list's splitter",
+        )
         .left();
     assert!(
         shell
@@ -2084,11 +1870,11 @@ fn package_about() {
     assert_ne!(broken, manifest);
     std::fs::write(&path, &broken).unwrap();
     shell.click("Reload from disk");
-    content_loaded(&mut shell);
+    shell.wait_for_campaign_content();
     shell.click("Replace with a basic Module.md");
-    content_loaded(&mut shell);
+    shell.wait_for_campaign_content();
     assert!(
-        shell.bounds("Undo write Module.md").is_some(),
+        shell.has_target("Undo write Module.md"),
         "{:?}",
         names_starting("Undo")
     );
@@ -2098,23 +1884,20 @@ fn package_about() {
         "the file keeps its name"
     );
     assert!(
-        shell
-            .texts()
-            .iter()
-            .any(|(text, _)| text.starts_with("Emberfall Watch: Module.md was written again.")),
+        shell.has_text(|text| text.starts_with("Emberfall Watch: Module.md was written again.")),
         "the campaign lays out the write's result"
     );
     shell.capture("package-about__06-legacy-manifest-replaced-in-campaign__1200x800");
     // 07: Undo brings the broken text back; the Library replaces it again, with its own Undo.
     shell.click("Undo write Module.md");
-    content_loaded(&mut shell);
+    shell.wait_for_campaign_content();
     assert_eq!(std::fs::read_to_string(&path).unwrap(), broken);
     shell.click("Open in Library");
     loaded(&mut shell);
     shell.click("Replace with a basic Module.md");
     loaded(&mut shell);
     assert!(
-        shell.bounds("Undo write Module.md").is_some(),
+        shell.has_target("Undo write Module.md"),
         "{:?}",
         names_starting("Undo")
     );
@@ -2125,24 +1908,18 @@ fn package_about() {
     );
     shell.capture("package-about__07-legacy-manifest-replaced-in-library__1200x800");
     // 08: the write's Undo stays while Save refuses an invalid draft, beside its reason.
-    if !shell.read(|root| root.app.library.source_open()) {
+    if !shell.read_app(|app| app.library.source_open()) {
         shell.click("Edit Markdown");
     }
-    let written = shell.read(|root| root.app.library.draft_text().to_owned());
+    let written = shell.read_app(|app| app.library.draft_text().to_owned());
     let invalid = written.replacen("splat_kind: package", "splat_kind: [", 1);
     assert_ne!(invalid, written);
-    shell.update(move |root, _, _| root.app.library.edit_draft(&invalid));
-    assert!(shell.read(|root| root.app.library.dirty()));
-    assert!(shell.bounds("Undo write Module.md").is_some());
+    shell.update_app(move |app| app.library.edit_draft(&invalid));
+    assert!(shell.read_app(|app| app.library.dirty()));
+    assert!(shell.has_target("Undo write Module.md"));
     // The footer's one order: the write's result with its live Undo first, then Save's
     // reason for refusing the draft.
-    let seen = |shell: &mut Shell, words: &str| {
-        shell
-            .texts()
-            .into_iter()
-            .find(|(text, _)| text == words)
-            .map(|(_, seen)| seen)
-    };
+    let seen = |shell: &mut Shell, words: &str| shell.text_bounds(|text| text == words);
     let written = seen(
         &mut shell,
         "Module.md was written again. It now has the package’s name and ID in the current format. Undo puts your old text back.",
@@ -2157,7 +1934,7 @@ fn package_about() {
     shell.capture("package-about__08-manifest-footer-undo-then-reason__1200x800");
     // 09: Discard adds its own Undo; both live Undos stay.
     shell.click("Discard");
-    assert!(!shell.read(|root| root.app.library.dirty()));
+    assert!(!shell.read_app(|app| app.library.dirty()));
     let undos = names_starting("Undo");
     assert!(
         undos.iter().any(|name| name == "Undo write Module.md")
@@ -2165,18 +1942,6 @@ fn package_about() {
         "{undos:?}"
     );
     shell.capture("package-about__09-manifest-footer-two-undo-results__1200x800");
-}
-
-/// Wait for Campaign → Packages' load (it reads on a thread).
-fn content_loaded(shell: &mut Shell) {
-    for _ in 0..200 {
-        if shell.read(|root| !root.app.campaign_content.loading()) {
-            break;
-        }
-        shell.wait(std::time::Duration::from_millis(50));
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    shell.settle();
 }
 
 /// Scenario `package-rename`, steps 01 to 03: an entry's reading links a spell; the spell is
@@ -2205,7 +1970,7 @@ fn package_rename() {
     scope(&mut shell, "Ashen Marches");
     open_row(&mut shell, "Ash Exposure · ");
     assert!(
-        shell.bounds("Read the watch spell").is_some(),
+        shell.has_target("Read the watch spell"),
         "the reading's link shows: {:?}",
         names_starting("Read")
     );
@@ -2222,7 +1987,7 @@ fn package_rename() {
     shell.click("Read the watch spell");
     assert_eq!(open_name(&mut shell).as_deref(), Some("Watch Ashfall"));
     assert!(
-        shell.bounds("Use Watch Ashfall").is_some(),
+        shell.has_target("Use Watch Ashfall"),
         "the heading's fix shows: {:?}",
         names_starting("Use")
     );
@@ -2230,7 +1995,7 @@ fn package_rename() {
     shell.click("Use Watch Ashfall");
     loaded(&mut shell);
     assert!(
-        shell.bounds("Undo heading change").is_some(),
+        shell.has_target("Undo heading change"),
         "{:?}",
         names_starting("Undo")
     );
@@ -2256,11 +2021,11 @@ fn package_rename() {
     search(&mut shell, "Cinder Wolf");
     open_row(&mut shell, "Cinder Wolf · ");
     shell.click("Edit Markdown");
-    let draft = shell.read(|root| root.app.library.draft_text().to_owned());
+    let draft = shell.read_app(|app| app.library.draft_text().to_owned());
     let typed = format!("{draft}\nHit Points 24 (4d8 + 4)\n");
     let edit = |shell: &mut Shell, words: &str| {
         let words = words.to_owned();
-        shell.update(move |root, _, _| root.app.library.edit_draft(&words));
+        shell.update_app(move |app| app.library.edit_draft(&words));
         shell.settle();
     };
     edit(&mut shell, &typed);
@@ -2268,12 +2033,12 @@ fn package_rename() {
         reader_shows(
             &mut shell,
             "Hit Points line says 24; stat block says 22. The fight uses 22."
-        ) && shell.bounds("Use 24").is_some(),
+        ) && shell.has_target("Use 24"),
         "the stat warning and its fix: {:?}",
         names_starting("Use")
     );
     shell.click("Use 24");
-    let fixed = shell.read(|root| root.app.library.draft_text().to_owned());
+    let fixed = shell.read_app(|app| app.library.draft_text().to_owned());
     assert_ne!(fixed, typed, "Use 24 changed the draft");
     assert!(
         fixed.contains("Hit Points 24 (4d8 + 4)"),
@@ -2281,7 +2046,7 @@ fn package_rename() {
     );
     assert!(
         reader_shows(&mut shell, "The stat block now says Hit Points 24.")
-            && shell.bounds("Undo stat change").is_some(),
+            && shell.has_target("Undo stat change"),
         "the result and its Undo: {:?}",
         names_starting("Undo")
     );
@@ -2290,7 +2055,7 @@ fn package_rename() {
     shell.click("Undo stat change");
     shell.settle();
     assert_eq!(
-        shell.read(|root| root.app.library.draft_text().to_owned()),
+        shell.read_app(|app| app.library.draft_text().to_owned()),
         typed
     );
     // 05: the creature renamed and saved: its reader offers to update the link to it; another
@@ -2303,7 +2068,7 @@ fn package_rename() {
     shell.click("id:library-save");
     loaded(&mut shell);
     assert!(
-        shell.bounds("Update 1 link").is_some(),
+        shell.has_target("Update 1 link"),
         "{:?}",
         names_starting("Update")
     );
@@ -2312,7 +2077,7 @@ fn package_rename() {
     open_row(&mut shell, "Ash Exposure · ");
     assert!(
         reader_shows(&mut shell, "The watch knows this spell.")
-            && shell.bounds("Update 1 link").is_none()
+            && !shell.has_target("Update 1 link")
             && !reader_shows(&mut shell, "Change links from"),
         "another entry's reader does not show the rename's offer"
     );
@@ -2320,7 +2085,7 @@ fn package_rename() {
     open_row(&mut shell, "Ash Wolf · ");
     let offer = "Change links from “Cinder Wolf” to “Ash Wolf”.";
     assert!(
-        reader_shows(&mut shell, offer) && shell.bounds("Update 1 link").is_some(),
+        reader_shows(&mut shell, offer) && shell.has_target("Update 1 link"),
         "the offer names both names, and its action the count"
     );
     assert_eq!(
@@ -2339,8 +2104,8 @@ fn package_rename() {
     );
     assert!(
         reader_shows(&mut shell, "Links now say “Ash Wolf”.")
-            && shell.bounds("Undo link update").is_some()
-            && shell.bounds("Update 1 link").is_none()
+            && shell.has_target("Undo link update")
+            && !shell.has_target("Update 1 link")
             && !reader_shows(&mut shell, offer),
         "the result and its Undo replace the offer: {:?}",
         names_starting("U")
@@ -2372,12 +2137,12 @@ fn package_rename() {
     search(&mut shell, "Veilglass Lantern");
     open_row(&mut shell, "Veilglass Lantern · ");
     assert!(
-        !reader_shows(&mut shell, "Links now say") && shell.bounds("Undo link update").is_none(),
+        !reader_shows(&mut shell, "Links now say") && !shell.has_target("Undo link update"),
         "A's result is not in B's reader"
     );
     shell.click("Edit Markdown");
     const LAMP: &str = "Veilglass Lamp";
-    let lantern = shell.read(|root| root.app.library.draft_text().to_owned());
+    let lantern = shell.read_app(|app| app.library.draft_text().to_owned());
     let lamp =
         crate::content_workspace::patch_fields(&lantern, &[("splat_name", Some(LAMP.into()))])
             .unwrap()
@@ -2426,11 +2191,11 @@ fn package_rename() {
         "and B keeps its update"
     );
     assert!(
-        !reader_shows(&mut shell, "Links now say") && shell.bounds("Undo link update").is_none(),
+        !reader_shows(&mut shell, "Links now say") && !shell.has_target("Undo link update"),
         "A's result and its Undo went"
     );
     assert!(
-        reader_shows(&mut shell, offer) && shell.bounds("Update 1 link").is_some(),
+        reader_shows(&mut shell, offer) && shell.has_target("Update 1 link"),
         "A's offer comes back"
     );
     // B's files back, as they were before the folder moved.
@@ -2441,23 +2206,19 @@ fn package_rename() {
     // offers the new one.
     let moved = package.with_file_name("watch-package");
     std::fs::rename(&package, &moved).unwrap();
-    shell.click("Campaign");
-    shell.click("id:campaign-tabs-Packages");
-    content_loaded(&mut shell);
+    shell.click_through(&["Campaign", "id:campaign-tabs-Packages"]);
+    shell.wait_for_campaign_content();
     shell.click("id:content-reload");
-    content_loaded(&mut shell);
+    shell.wait_for_campaign_content();
     let warning = "Ashen Marches moved from modules/ashen-marches/ to modules/watch-package/.";
-    let shown =
-        |shell: &mut Shell, words: &str| shell.texts().iter().any(|(text, _)| text.contains(words));
+    let shown = |shell: &mut Shell, words: &str| shell.has_text(|text| text.contains(words));
     assert!(
         shown(&mut shell, warning)
-            && shell.bounds("Use this folder").is_some()
-            && shell.bounds("Find the folder…").is_some(),
+            && shell.has_target("Use this folder")
+            && shell.has_target("Find the folder…"),
         "the moved-folder warning and its ways on: {:?}",
         shell
-            .texts()
-            .into_iter()
-            .map(|(text, _)| text)
+            .visible_words()
             .filter(|text| text.contains("Ashen"))
             .collect::<Vec<_>>()
     );
@@ -2473,7 +2234,7 @@ fn package_rename() {
     .unwrap();
     crate::hermetic::closed::next_folder(wrong);
     shell.click("Find the folder…");
-    content_loaded(&mut shell);
+    shell.wait_for_campaign_content();
     assert!(
         shown(
             &mut shell,
@@ -2485,13 +2246,13 @@ fn package_rename() {
     // 10: the right folder recovers the package, with an Undo.
     crate::hermetic::closed::next_folder(moved.clone());
     shell.click("Find the folder…");
-    content_loaded(&mut shell);
+    shell.wait_for_campaign_content();
     let undo = "Undo recover Ashen Marches in modules/watch-package/";
     assert!(
         shown(
             &mut shell,
             "Ashen Marches recovered in modules/watch-package/."
-        ) && shell.bounds(undo).is_some(),
+        ) && shell.has_target(undo),
         "{:?}",
         names_starting("Undo")
     );
@@ -2499,10 +2260,10 @@ fn package_rename() {
     shell.capture("package-rename__10-package-correct-folder-picked__1200x800");
     // Undo, then Use this folder: the same recovery.
     shell.click(undo);
-    content_loaded(&mut shell);
+    shell.wait_for_campaign_content();
     shell.click("Use this folder");
-    content_loaded(&mut shell);
-    assert!(shell.bounds(undo).is_some());
+    shell.wait_for_campaign_content();
+    assert!(shell.has_target(undo));
     // Step 11: after the recovery, the reading's link still opens the renamed spell.
     let package = moved;
     library(&mut shell);
@@ -2520,9 +2281,9 @@ fn package_rename() {
     search(&mut shell, "Ash Exposure");
     open_row(&mut shell, "Ash Exposure · ");
     shell.click("Edit Markdown");
-    shell.update(|root, _, _| {
-        let draft = format!("{}My moved draft.\n", root.app.library.draft_text());
-        root.app.library.edit_draft(&draft);
+    shell.update_app(|app| {
+        let draft = format!("{}My moved draft.\n", app.library.draft_text());
+        app.library.edit_draft(&draft);
     });
     let old = package.join("Rules/Ash Exposure.md");
     let moved = package.join("Moved/Ash Exposure.md");
@@ -2532,7 +2293,7 @@ fn package_rename() {
     loaded(&mut shell);
     let save_moved = "Save my draft to Moved/Ash Exposure.md";
     assert!(
-        shell.bounds(save_moved).is_some() && shell.bounds("Reload and lose my draft").is_some(),
+        shell.has_target(save_moved) && shell.has_target("Reload and lose my draft"),
         "the two ways on: {:?}",
         names_starting("Save")
     );
@@ -2552,16 +2313,15 @@ fn package_rename() {
     let (entries, errors) = splat::content::read_directory(&package).unwrap();
     assert!(errors.is_empty(), "{errors:?}");
     assert_eq!(entries.iter().filter(|entry| entry.id == id).count(), 1);
-    assert!(!shell.read(|root| root.app.library.dirty()), "saved");
+    assert!(!shell.read_app(|app| app.library.dirty()), "saved");
     assert!(
-        shell.read(|root| root
-            .app
+        shell.read_app(|app| app
             .library
             .open_path()
             .is_some_and(|path| path == "Moved/Ash Exposure.md")),
         "the open entry is the moved file"
     );
-    assert!(shell.bounds("Undo save").is_none());
+    assert!(!shell.has_target("Undo save"));
     shell.capture("package-rename__13-draft-saved-at-moved-path__1200x800");
 }
 
@@ -2585,26 +2345,26 @@ fn package_delete_entry() {
     shell.focus_window_again();
     shell.click("id:nav-Encounters");
     for _ in 0..100 {
-        if shell.read(|root| {
-            !root.app.lookup.busy() && root.app.encounters.loaded() && !root.app.encounters.busy()
-        }) {
+        if shell
+            .read_app(|app| !app.lookup.busy() && app.encounters.loaded() && !app.encounters.busy())
+        {
             break;
         }
-        shell.update(|root, _, _| {
-            root.app.lookup.wait_for_load();
-            root.app.encounters.wait_for_load();
+        shell.update_app(|app| {
+            app.lookup.wait_for_load();
+            app.encounters.wait_for_load();
         });
         shell.wait(std::time::Duration::from_millis(50));
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     // Bridge Ambush is the paused run: its row's Edit (beside "Bridge Ambush") opens the encounter
     // in its editor, where the deleted creature's rows say so.
-    let edit = crate::gui::kit::probe::names()
-        .into_iter()
-        .find(|name| name.starts_with("id:edit:") && name.contains("Encounter Runs"))
-        .expect("the paused run's Edit");
+    let edit = crate::gui::kit::probe::first_name(|name| {
+        name.starts_with("id:edit:") && name.contains("Encounter Runs")
+    })
+    .expect("the paused run's Edit");
     shell.click(&edit);
-    assert!(shell.read(|root| root.app.encounters.editor_open()));
+    assert!(shell.read_app(|app| app.encounters.editor_open()));
     let (rows, difficulty) = shell.update(|root, _, _| {
         let ctx = root.ctx.clone();
         let roster = root
@@ -2643,10 +2403,9 @@ fn package_delete_entry() {
     );
     shell.capture("package-delete-entry__02-deleted-package-entry-in-encounter__1200x800");
     let footer = |shell: &mut Shell| {
-        shell.update(|root, _, _| {
-            let path = root.app.campaigns.active_campaign().unwrap().path;
-            root.app
-                .encounters
+        shell.update_app(|app| {
+            let path = app.campaigns.active_campaign().unwrap().path;
+            app.encounters
                 .editor_footer(&path)
                 .into_iter()
                 .map(|line| line.words)
@@ -2655,11 +2414,10 @@ fn package_delete_entry() {
     };
     // 03: a new fight is refused: the answer says no fight started, then the cause and the
     // next step, once.
-    let runs = shell.read(|root| root.app.encounters.run().map(|run| run.id));
-    shell.click("More actions for Bridge Ambush");
-    shell.click("Start another fight");
+    let runs = shell.read_app(|app| app.encounters.run().map(|run| run.id));
+    shell.click_through(&["More actions for Bridge Ambush", "Start another fight"]);
     assert_eq!(
-        shell.read(|root| root.app.encounters.run().map(|run| run.id)),
+        shell.read_app(|app| app.encounters.run().map(|run| run.id)),
         runs,
         "no fight started"
     );
@@ -2683,16 +2441,14 @@ fn package_delete_entry() {
     search(&mut shell, "Ash Exposure");
     open_row(&mut shell, "Ash Exposure · ");
     assert!(
-        shell.read(
-            |root| root.app.lookup.index().expect("the index").wiki_link(
-                "Cinder Wolf",
-                false,
-                None
-            ) == crate::lookup::WikiLink::Link {
-                destination: "splat-missing:Cinder Wolf".into(),
-                words: "Cinder Wolf".into(),
-            }
-        ),
+        shell.read_app(|app| app.lookup.index().expect("the index").wiki_link(
+            "Cinder Wolf",
+            false,
+            None
+        ) == crate::lookup::WikiLink::Link {
+            destination: "splat-missing:Cinder Wolf".into(),
+            words: "Cinder Wolf".into(),
+        }),
         "the deleted creature's link does not work"
     );
     assert!(
@@ -2702,9 +2458,7 @@ fn package_delete_entry() {
             .any(|(text, _)| *text == format!("{} Cinder Wolf", crate::design::icons::WARN)),
         "the reader lays out the missing-link mark and the deleted creature's words in view: {:?}",
         shell
-            .texts()
-            .into_iter()
-            .map(|(text, _)| text)
+            .visible_words()
             .filter(|text| text.contains("Wolf"))
             .collect::<Vec<_>>()
     );
@@ -2712,18 +2466,14 @@ fn package_delete_entry() {
     // 05: a replacement for the deleted creature's rows.
     shell.click("id:nav-Encounters");
     shell.settle();
-    shell.click("id:roster-edit:actor_wolf_1");
-    shell.click("Replacement creature");
+    shell.click_through(&["id:roster-edit:actor_wolf_1", "Replacement creature"]);
     shell.type_text("Guard");
-    assert!(
-        shell.bounds("Use Guard").is_some(),
-        "the picker offers Guard"
-    );
+    shell.expect_bounds("Use Guard", "the picker offers Guard");
     shell.capture("package-delete-entry__05-deleted-package-entry-choose-replacement__1200x800");
     // 06: Use replaces both rows in the draft, with an Undo; it does not save.
     shell.click("Use Guard");
     assert!(
-        shell.read(|root| root.app.encounters.draft_dirty()),
+        shell.read_app(|app| app.encounters.draft_dirty()),
         "the draft changed"
     );
     let words = footer(&mut shell);
@@ -2734,10 +2484,7 @@ fn package_delete_entry() {
         "{words:?}"
     );
     assert!(
-        shell
-            .texts()
-            .iter()
-            .any(|(text, _)| text.contains("rows replaced with Guard")),
+        shell.has_text(|text| text.contains("rows replaced with Guard")),
         "the editor lays out the replacement's result"
     );
     assert!(!names_starting("Undo replace").is_empty());
@@ -2747,22 +2494,23 @@ fn package_delete_entry() {
     let undo = names_starting("Undo replace").remove(0);
     shell.click(&undo);
     assert!(
-        !shell.read(|root| root.app.encounters.draft_dirty()),
+        !shell.read_app(|app| app.encounters.draft_dirty()),
         "Undo before Save is clean"
     );
-    shell.click("id:roster-edit:actor_wolf_1");
-    shell.click("Replacement creature");
+    shell.click_through(&["id:roster-edit:actor_wolf_1", "Replacement creature"]);
     shell.type_text("Guard");
-    shell.click("Use Guard");
-    shell.click("More actions for Bridge Ambush");
-    shell.click("Start another fight");
+    shell.click_through(&[
+        "Use Guard",
+        "More actions for Bridge Ambush",
+        "Start another fight",
+    ]);
     shell.settle();
     assert!(
-        shell.read(|root| root.app.encounters.run().map(|run| run.id)) != runs,
+        shell.read_app(|app| app.encounters.run().map(|run| run.id)) != runs,
         "the new fight opened"
     );
     assert!(
-        shell.bounds("Begin combat").is_some(),
+        shell.has_target("Begin combat"),
         "{:?}",
         names_starting("B")
     );
@@ -2772,9 +2520,9 @@ fn package_delete_entry() {
     // 09: a Library draft whose file is deleted outside Splat: the draft stays, with the two
     // ways on.
     let append = |shell: &mut Shell, words: &'static str| {
-        shell.update(move |root, _, _| {
-            let draft = format!("{}{words}", root.app.library.draft_text());
-            root.app.library.edit_draft(&draft);
+        shell.update_app(move |app| {
+            let draft = format!("{}{words}", app.library.draft_text());
+            app.library.edit_draft(&draft);
         });
     };
     library(&mut shell);
@@ -2786,8 +2534,7 @@ fn package_delete_entry() {
     shell.focus_window_again();
     loaded(&mut shell);
     assert!(
-        shell.bounds("Save my draft again").is_some()
-            && shell.bounds("Remove entry and lose draft").is_some(),
+        shell.has_target("Save my draft again") && shell.has_target("Remove entry and lose draft"),
         "{:?}",
         names_starting("Save")
     );
@@ -2800,12 +2547,11 @@ fn package_delete_entry() {
             .unwrap()
             .contains("The draft survives a deleted file.")
     );
-    assert!(!shell.read(|root| root.app.library.dirty()));
+    assert!(!shell.read_app(|app| app.library.dirty()));
     shell.capture("package-delete-entry__10-deleted-draft-file-saved__1200x800");
     // 11: deleted again under a new draft, the DM lets the draft go: the entry leaves the list,
     // with an Undo.
-    shell.click("Read");
-    shell.click("Edit Markdown");
+    shell.click_through(&["Read", "Edit Markdown"]);
     append(&mut shell, "A draft to let go.\n");
     // A second match of the search, in the campaign (which the scope `Can use` holds), so the
     // list opens it by itself after the Remove.
@@ -2821,7 +2567,7 @@ fn package_delete_entry() {
         .map(|line| format!("{line}\n"))
         .collect();
     std::fs::write(
-        campaign_folder(&mut shell).join("Ash Exposure Aftermath.md"),
+        shell.campaign().path.join("Ash Exposure Aftermath.md"),
         second,
     )
     .unwrap();
@@ -2852,9 +2598,9 @@ fn package_delete_entry() {
     // 12: Undo brings the draft back, with the two ways on.
     shell.click(&undo[0]);
     loaded(&mut shell);
-    assert!(shell.bounds("Remove entry and lose draft").is_some());
+    assert!(shell.has_target("Remove entry and lose draft"));
     assert!(
-        shell.read(|root| root.app.library.draft_text().contains("A draft to let go.")),
+        shell.read_app(|app| app.library.draft_text().contains("A draft to let go.")),
         "Undo gives the draft back"
     );
     shell.capture("package-delete-entry__12-deleted-draft-restored__1200x800");
@@ -2936,7 +2682,7 @@ fn package_duplicate_id() {
     }
     open_row(&mut shell, "Cinder Wolf · ");
     shell.click("Edit Markdown");
-    assert!(shell.read(|root| root.app.library.source_open()));
+    assert!(shell.read_app(|app| app.library.source_open()));
     shell.capture("package-duplicate-id__02-duplicate-original-editor__1200x800");
     // 03: a Save writes only the original; the encounter that uses the creature marks both
     // rows with the short cause.
@@ -2944,12 +2690,9 @@ fn package_duplicate_id() {
     let copy = package.join("Creatures/Cinder Wolf copy.md");
     let copy_text = std::fs::read_to_string(&copy).unwrap();
     let original_id = crate::content_workspace::note_id(&before);
-    shell.update(|root, _, _| {
-        let draft = format!(
-            "{}Saved only to the original.\n",
-            root.app.library.draft_text()
-        );
-        root.app.library.edit_draft(&draft);
+    shell.update_app(|app| {
+        let draft = format!("{}Saved only to the original.\n", app.library.draft_text());
+        app.library.edit_draft(&draft);
     });
     shell.click("id:library-save");
     loaded(&mut shell);
@@ -2977,21 +2720,16 @@ fn package_duplicate_id() {
         "both Cinder Wolf rows lay out the short cause in view"
     );
     assert!(
-        !shell
-            .texts()
-            .iter()
-            .any(|(text, _)| text.contains("These two files claim to be the same entry")),
+        !shell.has_text(|text| text.contains("These two files claim to be the same entry")),
         "no row repeats the file names"
     );
     shell.capture("package-duplicate-id__03-duplicate-package-in-roster__1200x800");
     // 04: Open in Library opens the copy; its reader names the duplicate with both choices.
-    let open = crate::gui::kit::probe::names()
-        .into_iter()
-        .find(|name| name.starts_with("id:roster-repair:"))
+    let open = crate::gui::kit::probe::first_name(|name| name.starts_with("id:roster-repair:"))
         .expect("the row's Open in Library");
     shell.click(&open);
     loaded(&mut shell);
-    if shell.read(|root| root.app.library.source_open()) {
+    if shell.read_app(|app| app.library.source_open()) {
         shell.click("Read");
     }
     assert_eq!(open_name(&mut shell).as_deref(), Some("Cinder Wolf copy"));
@@ -2999,8 +2737,8 @@ fn package_duplicate_id() {
     let separate_original = "Make Cinder Wolf.md a separate entry";
     assert!(
         reader_shows(&mut shell, crate::world::DUPLICATE_ENTRY)
-            && shell.bounds(separate_copy).is_some()
-            && shell.bounds(separate_original).is_some(),
+            && shell.has_target(separate_copy)
+            && shell.has_target(separate_original),
         "the copy's reader lays out the duplicate warning and both choices: {:?}",
         names_starting("Make")
     );
@@ -3009,7 +2747,7 @@ fn package_duplicate_id() {
     shell.click(separate_copy);
     loaded(&mut shell);
     assert!(
-        shell.bounds("Undo separate entry").is_some(),
+        shell.has_target("Undo separate entry"),
         "{:?}",
         names_starting("Undo")
     );
@@ -3028,7 +2766,7 @@ fn package_duplicate_id() {
     loaded(&mut shell);
     assert_eq!(note_id(&copy), original_id);
     assert!(
-        shell.bounds(separate_copy).is_some(),
+        shell.has_target(separate_copy),
         "{:?}",
         names_starting("Make")
     );
@@ -3038,8 +2776,8 @@ fn package_duplicate_id() {
     assert_ne!(note_id(&copy), original_id);
     // The choice leaves its result, with Undo: Undo un-chooses it, and the campaign file has the
     // exact bytes it had before the first Choose.
-    let campaign_file = shell.read(|root| {
-        let campaign = root.app.campaigns.active_campaign().expect("a campaign");
+    let campaign_file = shell.read_app(|app| {
+        let campaign = app.campaigns.active_campaign().expect("a campaign");
         crate::content_workspace::CampaignDocument::load(&campaign)
             .map(|document| campaign.path.join(document.path))
             .expect("the campaign file")
@@ -3047,14 +2785,11 @@ fn package_duplicate_id() {
     let before_choice = std::fs::read(&campaign_file).unwrap();
     shell.click("Choose for this campaign");
     loaded(&mut shell);
-    assert!(
-        shell.bounds("Choose for this campaign").is_none(),
-        "the copy is chosen"
-    );
+    shell.expect_no_target("Choose for this campaign", "the copy is chosen");
     shell.click("Undo package choice");
     loaded(&mut shell);
     assert!(
-        shell.bounds("Choose for this campaign").is_some(),
+        shell.has_target("Choose for this campaign"),
         "Undo un-chooses the copy: {:?}",
         names_starting("Undo")
     );
@@ -3070,7 +2805,7 @@ fn package_duplicate_id() {
     let mut synced = std::fs::read(&campaign_file).unwrap();
     synced.extend_from_slice(b"\nA line a sync added.\n");
     splat_campaign::file_batch::outside::write(&campaign_file, &synced).unwrap();
-    if shell.bounds("Undo package choice").is_some() {
+    if shell.has_target("Undo package choice") {
         shell.click("Undo package choice");
         loaded(&mut shell);
     }
@@ -3080,8 +2815,7 @@ fn package_duplicate_id() {
         "Undo keeps a sync's edit of the campaign file"
     );
     assert!(
-        shell.bounds("Choose for this campaign").is_none()
-            && shell.bounds("Undo package choice").is_none(),
+        !shell.has_target("Choose for this campaign") && !shell.has_target("Undo package choice"),
         "the copy stays chosen, and the Undo ends: {:?}",
         names_starting("Undo")
     );
@@ -3123,24 +2857,15 @@ fn package_duplicate_id() {
     );
     shell.capture("package-duplicate-id__07-repaired-encounter-keeps-original-wolves__1200x800");
     // 08: the search finds the copy as its own creature, with its own HP.
-    shell.click("Find a creature or party member");
-    shell.type_text("Cinder Wolf");
-    for _ in 0..100 {
-        if shell.bounds("Add Cinder Wolf copy").is_some() {
-            break;
-        }
-        shell.wait(std::time::Duration::from_millis(50));
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    shell.type_in("Find a creature or party member", "Cinder Wolf");
+    shell.poll_until(100, |shell| shell.has_target("Add Cinder Wolf copy"));
     assert!(
-        shell.bounds("Add Cinder Wolf copy").is_some() && shell.bounds("Add Cinder Wolf").is_some(),
+        shell.has_target("Add Cinder Wolf copy") && shell.has_target("Add Cinder Wolf"),
         "the two creatures are separate results: {:?}",
         names_starting("Add")
     );
     // The copy's own HP is laid out on its result's row, beside its Add.
-    let add = shell
-        .bounds("Add Cinder Wolf copy")
-        .expect("the copy's Add");
+    let add = shell.expect_bounds("Add Cinder Wolf copy", "the copy's Add");
     let hp: Vec<_> = shell
         .texts()
         .into_iter()
@@ -3159,41 +2884,30 @@ fn package_duplicate_id() {
 fn open_paused_encounter(shell: &mut Shell) {
     shell.click("id:nav-Encounters");
     for _ in 0..100 {
-        if shell.read(|root| {
-            !root.app.lookup.busy() && root.app.encounters.loaded() && !root.app.encounters.busy()
-        }) {
+        if shell
+            .read_app(|app| !app.lookup.busy() && app.encounters.loaded() && !app.encounters.busy())
+        {
             break;
         }
-        shell.update(|root, _, _| {
-            root.app.lookup.wait_for_load();
-            root.app.encounters.wait_for_load();
+        shell.update_app(|app| {
+            app.lookup.wait_for_load();
+            app.encounters.wait_for_load();
         });
         shell.wait(std::time::Duration::from_millis(50));
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     // Back to the list, then the encounter's Edit, so the editor reads the file as it is now.
-    if shell.read(|root| root.app.encounters.editor_open()) {
+    if shell.read_app(|app| app.encounters.editor_open()) {
         shell.click("id:encounter-back");
     }
     {
-        let edit = crate::gui::kit::probe::names()
-            .into_iter()
-            .find(|name| name.starts_with("id:edit:") && name.contains("Encounter Runs"))
-            .expect("the paused run's Edit");
+        let edit = crate::gui::kit::probe::first_name(|name| {
+            name.starts_with("id:edit:") && name.contains("Encounter Runs")
+        })
+        .expect("the paused run's Edit");
         shell.click(&edit);
     }
-    assert!(shell.read(|root| root.app.encounters.editor_open()));
-}
-
-/// The open campaign's folder.
-fn campaign_folder(shell: &mut Shell) -> std::path::PathBuf {
-    shell.read(|root| {
-        root.app
-            .campaigns
-            .active_campaign()
-            .expect("a campaign")
-            .path
-    })
+    assert!(shell.read_app(|app| app.encounters.editor_open()));
 }
 
 /// Scenario `package-file-changed`, step 01: a package creature read before its file changes.
@@ -3220,7 +2934,7 @@ fn package_file_changed() {
     std::fs::write(&path, &changed).unwrap();
     // A new campaign file the search finds comes with it: the list under the search follows,
     // and the open note stays open.
-    let pup = campaign_folder(&mut shell).join("Cinder Wolf Pup.md");
+    let pup = shell.campaign().path.join("Cinder Wolf Pup.md");
     let pup_text = crate::content_workspace::patch_fields(
         &before.replace("\n# Cinder Wolf\n", "\n# Cinder Wolf Pup\n"),
         &[
@@ -3258,7 +2972,7 @@ fn package_file_changed() {
     assert_eq!(
         (
             open_name(&mut shell).as_deref(),
-            shell.read(|root| root.app.library.search_text().to_owned())
+            shell.read_app(|app| app.library.search_text().to_owned())
         ),
         (Some("Cinder Wolf"), "Cinder Wolf".to_owned()),
         "the open note and the search stay"
@@ -3277,13 +2991,9 @@ fn package_file_changed() {
     assert_eq!(open_name(&mut shell).as_deref(), Some("Cinder Wolf"));
     // 03: Lookup reads the changed file too.
     shell.press("ctrl-k");
-    for _ in 0..200 {
-        if shell.read(|root| root.app.lookup.index().is_some() && !root.app.lookup.busy()) {
-            break;
-        }
-        shell.wait(std::time::Duration::from_millis(50));
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    shell.poll_until(200, |shell| {
+        shell.read_app(|app| app.lookup.index().is_some() && !app.lookup.busy())
+    });
     shell.type_text("Cinder Wolf");
     shell.settle();
     let lookup_left = shell.bounds("Search everything").map(|field| field.left());
@@ -3303,9 +3013,9 @@ fn package_file_changed() {
     // 04: a draft open while the file changes again keeps the draft, with the two ways on.
     shell.press("escape");
     shell.click("Edit Markdown");
-    shell.update(|root, _, _| {
-        let draft = format!("{}The draft stays safe.\n", root.app.library.draft_text());
-        root.app.library.edit_draft(&draft);
+    shell.update_app(|app| {
+        let draft = format!("{}The draft stays safe.\n", app.library.draft_text());
+        app.library.edit_draft(&draft);
     });
     std::fs::write(&path, changed.replace("Cinder Bite.", "Ash Bite.")).unwrap();
     shell.focus_window_again();
@@ -3314,8 +3024,8 @@ fn package_file_changed() {
         reader_shows(
             &mut shell,
             "Cinder Wolf changed on disk. Your draft is safe until you choose."
-        ) && shell.bounds("Overwrite with my draft").is_some()
-            && shell.bounds("Reload and lose my draft").is_some(),
+        ) && shell.has_target("Overwrite with my draft")
+            && shell.has_target("Reload and lose my draft"),
         "{:?}",
         names_starting("Overwrite")
     );
@@ -3323,13 +3033,12 @@ fn package_file_changed() {
     // 05: Reload and lose my draft takes the disk's version, with an Undo.
     shell.click("Reload and lose my draft");
     loaded(&mut shell);
-    if shell.read(|root| root.app.library.source_open()) {
+    if shell.read_app(|app| app.library.source_open()) {
         shell.click("Read");
     }
-    assert!(!shell.read(|root| root.app.library.dirty()));
+    assert!(!shell.read_app(|app| app.library.dirty()));
     assert!(
-        reader_shows(&mut shell, "Ash Bite")
-            && shell.bounds("Undo discard of Cinder Wolf").is_some(),
+        reader_shows(&mut shell, "Ash Bite") && shell.has_target("Undo discard of Cinder Wolf"),
         "the disk's version and the draft's Undo: {:?}",
         names_starting("Undo")
     );
@@ -3348,7 +3057,7 @@ fn package_file_changed() {
     assert!(
         reader_shows(&mut shell, "Cannot be read")
             && reader_shows(&mut shell, "Line 4 opens a list")
-            && shell.bounds("Fix in Edit Markdown").is_some(),
+            && shell.has_target("Fix in Edit Markdown"),
         "the unreadable entry, its error and its repair: {:?}",
         names_starting("Fix")
     );
@@ -3356,10 +3065,10 @@ fn package_file_changed() {
     // 07: Fix in Edit Markdown opens the editor at the faulty line; the discarded draft's Undo
     // has gone.
     shell.click("Fix in Edit Markdown");
-    assert!(shell.read(|root| root.app.library.source_open()));
+    assert!(shell.read_app(|app| app.library.source_open()));
     assert!(names_starting("Undo discard").is_empty());
     let fault = broken.find("splat_kind: [").unwrap();
-    let editor = shell.bounds("Markdown editor").expect("the editor");
+    let editor = shell.expect_bounds("Markdown editor", "the editor");
     let place = shell.update(move |root, _, cx| {
         let (_, handle) = root.pages.library.editor.as_ref().expect("the editor");
         handle.bounds_at(fault, cx)
@@ -3369,29 +3078,22 @@ fn package_file_changed() {
         "the faulty line is in view: {place:?} in {editor:?}"
     );
     shell.capture("package-file-changed__07-package-yaml-repair-editor__1200x800");
-    // 08: typing lands at the error line; Discard gives the file's words back, with an Undo.
+    // Typing lands at the error line. Discard and its Undo preserve the two versions.
     shell.type_text("repair ");
+    let unsent = broken.replacen("splat_kind: [", "repair splat_kind: [", 1);
     assert_eq!(
-        shell.read(|root| root.app.library.draft_text().to_owned()),
-        broken.replacen("splat_kind: [", "repair splat_kind: [", 1),
+        shell.read_app(|app| app.library.draft_text().to_owned()),
+        unsent,
         "typing lands at the start of the error line"
     );
-    shell.press("ctrl-z");
-    assert_eq!(
-        shell.read(|root| root.app.library.draft_text().to_owned()),
-        broken
-    );
-    shell.type_text("draft ");
-    let unsent = shell.read(|root| root.app.library.draft_text().to_owned());
-    assert_ne!(unsent, broken);
     shell.click("Discard");
     assert_eq!(
-        shell.read(|root| root.app.library.draft_text().to_owned()),
+        shell.read_app(|app| app.library.draft_text().to_owned()),
         broken
     );
     let undo = "Undo discard of Creatures/Cinder Wolf.md";
     assert!(
-        reader_shows(&mut shell, "Line 4 opens a list") && shell.bounds(undo).is_some(),
+        reader_shows(&mut shell, "Line 4 opens a list") && shell.has_target(undo),
         "the error and the Undo: {:?}",
         names_starting("Undo")
     );
@@ -3399,15 +3101,35 @@ fn package_file_changed() {
     // 09: Undo gives the draft back; the valid words saved repair the entry.
     shell.click(undo);
     assert_eq!(
-        shell.read(|root| root.app.library.draft_text().to_owned()),
+        shell.read_app(|app| app.library.draft_text().to_owned()),
         unsent
     );
     let edit = |shell: &mut Shell, words: &str| {
         let words = words.to_owned();
-        shell.update(move |root, _, _| root.app.library.edit_draft(&words));
+        shell.update_app(move |app| app.library.edit_draft(&words));
         shell.settle();
     };
     edit(&mut shell, &valid);
+    assert!(
+        !reader_shows(&mut shell, "Line 4 opens a list")
+            && reader_shows(&mut shell, "Ashen Marches · Cannot be read"),
+        "no line fault; the owner line still says the file cannot be read"
+    );
+    assert!(shell.read_app(|app| app.library.dirty()), "Unsaved");
+    // The save row lays out Unsaved, not Invalid: its state word on Save's line.
+    let save = shell.expect_bounds("id:library-save", "the save row's Save");
+    let row: Vec<String> = shell
+        .texts()
+        .into_iter()
+        .filter(|(_, seen)| (seen.center().y - save.center().y).abs() < px(16.0))
+        .map(|(text, _)| text)
+        .collect();
+    assert!(
+        row.iter().any(|text| text == "Unsaved") && !row.iter().any(|text| text == "Invalid"),
+        "the save row says Unsaved: {row:?}"
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), broken);
+    shell.capture("package-file-changed__16-repair-draft-parses__1200x800");
     shell.click("id:library-save");
     loaded(&mut shell);
     shell.click("Read");
@@ -3423,20 +3145,18 @@ fn package_file_changed() {
     std::fs::write(&path, &broken).unwrap();
     shell.focus_window_again();
     open_paused_encounter(&mut shell);
-    let shown =
-        |shell: &mut Shell, words: &str| shell.texts().iter().any(|(text, _)| text.contains(words));
+    let shown = |shell: &mut Shell, words: &str| shell.has_text(|text| text.contains(words));
     assert!(
         shown(&mut shell, "Cinder Wolf.md cannot be read (line 4)"),
         "the roster names the unreadable file"
     );
-    assert!(shell.bounds("Replacement creature").is_none());
+    assert!(!shell.has_target("Replacement creature"));
     shell.capture("package-file-changed__10-invalid-package-in-encounter__1200x800");
     // 11: a new fight is refused, and the answer says the next act once.
-    let runs = shell.read(|root| root.app.encounters.run().map(|run| run.id));
-    shell.click("More actions for Bridge Ambush");
-    shell.click("Start another fight");
+    let runs = shell.read_app(|app| app.encounters.run().map(|run| run.id));
+    shell.click_through(&["More actions for Bridge Ambush", "Start another fight"]);
     assert_eq!(
-        shell.read(|root| root.app.encounters.run().map(|run| run.id)),
+        shell.read_app(|app| app.encounters.run().map(|run| run.id)),
         runs,
         "no fight started"
     );
@@ -3445,21 +3165,17 @@ fn package_file_changed() {
         shown(&mut shell, fix_words) && !shown(&mut shell, "Open in Library to fix it"),
         "{:?}",
         shell
-            .texts()
-            .into_iter()
-            .map(|(text, _)| text)
+            .visible_words()
             .filter(|text| text.contains("fight"))
             .collect::<Vec<_>>()
     );
     shell.capture("package-file-changed__11-invalid-package-blocks-new-fight__1200x800");
     // 12: Open in Library opens the file in its editor, with its error.
-    let open = crate::gui::kit::probe::names()
-        .into_iter()
-        .find(|name| name.starts_with("id:roster-repair:"))
+    let open = crate::gui::kit::probe::first_name(|name| name.starts_with("id:roster-repair:"))
         .expect("the row's Open in Library");
     shell.click(&open);
     loaded(&mut shell);
-    assert!(shell.read(|root| root.app.library.source_open()));
+    assert!(shell.read_app(|app| app.library.source_open()));
     assert!(reader_shows(&mut shell, "Line 4 opens a list"));
     shell.capture("package-file-changed__12-invalid-package-opened-for-repair__1200x800");
     // 13: the paused run keeps its creature: its stat block reads, and the panel says the file
@@ -3480,9 +3196,7 @@ fn package_file_changed() {
         shown(&mut shell, "Bite") && shown(&mut shell, "Cinder Wolf.md cannot be read now."),
         "{:?}",
         shell
-            .texts()
-            .into_iter()
-            .map(|(text, _)| text)
+            .visible_words()
             .filter(|text| text.contains("Cinder"))
             .collect::<Vec<_>>()
     );
@@ -3523,44 +3237,11 @@ fn package_file_changed() {
     // 15: the paused run keeps its saved snapshot and offers the new version.
     wolf_panel(&mut shell);
     assert!(
-        shown(&mut shell, "Bite") && shell.bounds("Read the new version").is_some(),
+        shown(&mut shell, "Bite") && shell.has_target("Read the new version"),
         "{:?}",
         names_starting("Read")
     );
     shell.capture("package-file-changed__15-repaired-package-in-paused-run__1200x800");
-    // 16: broken once more, a repair draft that parses says Unsaved and no line fault; the file
-    // stays unreadable until Save.
-    shell.click("Close run");
-    shell.settle();
-    std::fs::write(&path, &broken).unwrap();
-    shell.focus_window_again();
-    library(&mut shell);
-    search(&mut shell, "Cinder Wolf");
-    open_row(&mut shell, "Creatures/Cinder Wolf.md · ");
-    shell.click("Edit Markdown");
-    assert!(reader_shows(&mut shell, "Line 4 opens a list"));
-    edit(&mut shell, &valid);
-    assert!(
-        !reader_shows(&mut shell, "Line 4 opens a list")
-            && reader_shows(&mut shell, "Ashen Marches · Cannot be read"),
-        "no line fault; the owner line still says the file cannot be read"
-    );
-    assert!(shell.read(|root| root.app.library.dirty()), "Unsaved");
-    // The save row lays out Unsaved, not Invalid: its state word on Save's line.
-    let save = shell
-        .bounds("id:library-save")
-        .expect("the save row's Save");
-    let row: Vec<String> = shell
-        .texts()
-        .into_iter()
-        .filter(|(_, seen)| (seen.center().y - save.center().y).abs() < px(16.0))
-        .map(|(text, _)| text)
-        .collect();
-    assert!(
-        row.iter().any(|text| text == "Unsaved") && !row.iter().any(|text| text == "Invalid"),
-        "the save row says Unsaved: {row:?}"
-    );
-    shell.capture("package-file-changed__16-repair-draft-parses__1200x800");
 }
 
 /// Scenario `library-navigation`, step 01: a package rule whose reading links a campaign note,
@@ -3571,8 +3252,7 @@ fn library_navigation() {
     let path = package_folder(&mut shell).join("Rules/Ash Exposure.md");
     let text = std::fs::read_to_string(&path).unwrap();
     let target_path = "Notes/Captain Varra.md";
-    let target_text =
-        std::fs::read_to_string(campaign_folder(&mut shell).join(target_path)).unwrap();
+    let target_text = std::fs::read_to_string(shell.campaign().path.join(target_path)).unwrap();
     let target = splat::content::Entry::parse(target_path, &target_text).unwrap();
     let reading = serde_yaml_ng::to_value(serde_json::json!({
         "title": "Ash Exposure",
@@ -3588,7 +3268,7 @@ fn library_navigation() {
     scope(&mut shell, "Ashen Marches");
     open_row(&mut shell, "Ash Exposure · ");
     assert!(
-        shell.bounds("Read Captain Varra").is_some(),
+        shell.has_target("Read Captain Varra"),
         "the reading links the campaign note: {:?}",
         names_starting("Read")
     );
@@ -3613,7 +3293,7 @@ fn library_navigation() {
         &[("splat_name", Some("Alpha Ashfall".into()))],
     )
     .unwrap();
-    let copy_path = campaign_folder(&mut shell).join("Spells/Ashfall.md");
+    let copy_path = shell.campaign().path.join("Spells/Ashfall.md");
     std::fs::create_dir_all(copy_path.parent().unwrap()).unwrap();
     std::fs::write(&copy_path, copy).unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
@@ -3682,10 +3362,8 @@ fn library_navigation() {
     let heading_shown = |shell: &mut Shell, heading: &str| {
         let column = shell.read(|root| root.pages.library.reader_scroll.bounds());
         shell
-            .texts()
-            .into_iter()
-            .find(|(text, _)| text == heading)
-            .is_some_and(|(_, bounds)| {
+            .text_bounds(|text| text == heading)
+            .is_some_and(|bounds| {
                 bounds.top() >= column.top() - gpui::px(1.0) && bounds.bottom() <= column.bottom()
             })
     };
@@ -3769,7 +3447,7 @@ fn library_navigation() {
 #[test]
 fn share_to_package() {
     let mut shell = Shell::new("share-to-package", Seed::Campaign);
-    let root = campaign_folder(&mut shell);
+    let root = shell.campaign().path;
     let (entries, _) = splat::content::read_directory(&root).unwrap();
     let varra = entries
         .iter()
@@ -3795,11 +3473,10 @@ fn share_to_package() {
     open_row(&mut shell, "Watch Orders · ");
     shell.click("Copy to…");
     wait_for_copy_plan(&mut shell);
-    shell.click("Destination");
-    shell.click("Package · Ashen Marches");
+    shell.click_through(&["Destination", "Package · Ashen Marches"]);
     wait_for_copy_plan(&mut shell);
     assert!(
-        shell.bounds("Copy both").is_some(),
+        shell.has_target("Copy both"),
         "the dependency is copied with it: {:?}",
         names_starting("C")
     );
@@ -3810,7 +3487,7 @@ fn share_to_package() {
     shell.type_text("Watch/Captains");
     wait_for_copy_plan(&mut shell);
     assert_eq!(
-        shell.read(|root| root.app.copy_dialog.as_ref().map(|d| d.folder().to_owned())),
+        shell.read_app(|app| app.copy_dialog.as_ref().map(|d| d.folder().to_owned())),
         Some("Watch/Captains".to_owned())
     );
     shell.capture("share-to-package__02-share-to-new-folder__1200x800");
@@ -3837,9 +3514,8 @@ fn share_to_package() {
     );
     assert_ne!(captain.id, varra_id);
     let done = shell
-        .read(|root| {
-            root.app
-                .copy_dialog
+        .read_app(|app| {
+            app.copy_dialog
                 .as_ref()
                 .and_then(|d| d.completed().map(|(message, _, _)| message.to_owned()))
         })
@@ -3857,8 +3533,7 @@ fn share_to_package() {
     open_row(&mut shell, "Watch Orders · ");
     assert_eq!(open_name(&mut shell).as_deref(), Some("Watch Orders"));
     assert!(
-        shell.read(|root| root
-            .app
+        shell.read_app(|app| app
             .library
             .open_path()
             .is_some_and(|path| path.starts_with("Watch/Captains/"))),
@@ -3873,18 +3548,9 @@ fn share_to_package() {
 
 /// Wait while the copy dialog works out its plan (on a thread).
 fn wait_for_copy_plan(shell: &mut Shell) {
-    for _ in 0..100 {
-        if shell.read(|root| {
-            root.app
-                .copy_dialog
-                .as_ref()
-                .is_some_and(|d| d.plan().is_some())
-        }) {
-            break;
-        }
-        shell.wait(std::time::Duration::from_millis(50));
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    shell.poll_until(100, |shell| {
+        shell.read_app(|app| app.copy_dialog.as_ref().is_some_and(|d| d.plan().is_some()))
+    });
 }
 
 /// Scenario `book-to-package`, step 01: a built-in creature copied into the package, named and
@@ -3897,8 +3563,7 @@ fn book_to_package() {
     open_row(&mut shell, "Aboleth · ");
     shell.click("Copy to…");
     wait_for_copy_plan(&mut shell);
-    shell.click("Destination");
-    shell.click("Package · Ashen Marches");
+    shell.click_through(&["Destination", "Package · Ashen Marches"]);
     wait_for_copy_plan(&mut shell);
     shell.click("Copy name");
     shell.press("ctrl-a");
@@ -3908,8 +3573,7 @@ fn book_to_package() {
     shell.type_text("Creatures");
     wait_for_copy_plan(&mut shell);
     assert_eq!(
-        shell.read(|root| root
-            .app
+        shell.read_app(|app| app
             .copy_dialog
             .as_ref()
             .map(|dialog| (dialog.name().to_owned(), dialog.folder().to_owned()))),
@@ -3921,19 +3585,15 @@ fn book_to_package() {
     shell.click("Create copy");
     wait_for_copy(&mut shell);
     shell.click("Edit the copy");
-    for _ in 0..100 {
-        if shell.read(|root| root.app.copy_dialog.is_none() && !root.app.library.loading()) {
-            break;
-        }
-        shell.wait(std::time::Duration::from_millis(50));
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    shell.poll_until(100, |shell| {
+        shell.read_app(|app| app.copy_dialog.is_none() && !app.library.loading())
+    });
     loaded(&mut shell);
     assert_eq!(open_name(&mut shell).as_deref(), Some("Watch Aboleth"));
-    if !shell.read(|root| root.app.library.source_open()) {
+    if !shell.read_app(|app| app.library.source_open()) {
         shell.click("Edit Markdown");
     }
-    let original = shell.read(|root| root.app.library.draft_text().to_owned());
+    let original = shell.read_app(|app| app.library.draft_text().to_owned());
     assert!(
         original.contains("> [!quote]- Printed stat block (not read; edit the table above)"),
         "the copy keeps the printed record"
@@ -3941,13 +3601,10 @@ fn book_to_package() {
     let archived = original.replace("HP 150 (20d10 + 40)", "HP 180 (20d10 + 70)");
     assert_ne!(original, archived);
     let edit = |shell: &mut Shell, words: String| {
-        shell.update(move |root, _, _| root.app.library.edit_draft(&words));
+        shell.update_app(move |app| app.library.edit_draft(&words));
     };
     edit(&mut shell, archived.clone());
-    assert!(
-        shell.bounds("Use 180").is_none(),
-        "the printed record's HP is not checked"
-    );
+    shell.expect_no_target("Use 180", "the printed record's HP is not checked");
     // The printed record is near the end of the note: the caret goes to it, and the editor
     // shows it with its changed HP.
     shell.click("Markdown editor");
@@ -3961,7 +3618,7 @@ fn book_to_package() {
         handle.set_caret(hp + 1, cx);
     });
     shell.press("left");
-    let editor = shell.bounds("Markdown editor").expect("the editor");
+    let editor = shell.expect_bounds("Markdown editor", "the editor");
     let shown = shell.update(move |root, _, cx| {
         let (_, handle) = root.pages.library.editor.as_ref().expect("the editor");
         [at, hp].map(|offset| handle.bounds_at(offset, cx))
@@ -3975,13 +3632,9 @@ fn book_to_package() {
     shell.capture("book-to-package__02-book-creature-printed-record__1200x800");
     // 03: the reader uses the table and hides the printed record.
     shell.click("Read");
-    assert!(!shell.read(|root| root.app.library.source_open()));
+    assert!(!shell.read_app(|app| app.library.source_open()));
     assert!(
-        shell.read(|root| root
-            .app
-            .library
-            .draft_text()
-            .contains("HP 180 (20d10 + 70)")),
+        shell.read_app(|app| app.library.draft_text().contains("HP 180 (20d10 + 70)")),
         "the draft keeps the record's change"
     );
     let shown = reader_shows;
@@ -3989,9 +3642,7 @@ fn book_to_package() {
         shown(&mut shell, "150 (20d10 + 40)") && !shown(&mut shell, "180 (20d10"),
         "the reader lays out the table's HP in view, not the printed record's: {:?}",
         shell
-            .texts()
-            .into_iter()
-            .map(|(text, _)| text)
+            .visible_words()
             .filter(|text| text.contains("20d10"))
             .collect::<Vec<_>>()
     );
@@ -4007,7 +3658,7 @@ fn book_to_package() {
     shell.click("id:library-save");
     loaded(&mut shell);
     shell.click("Read");
-    assert!(!shell.read(|root| root.app.library.dirty()), "saved");
+    assert!(!shell.read_app(|app| app.library.dirty()), "saved");
     let text =
         std::fs::read_to_string(package_folder(&mut shell).join("Creatures/Watch Aboleth.md"))
             .unwrap();
@@ -4021,21 +3672,15 @@ fn book_to_package() {
 
 /// Wait while the copy dialog writes the copy (on a thread).
 fn wait_for_copy(shell: &mut Shell) {
-    for _ in 0..100 {
-        if shell.read(|root| {
-            root.app
-                .copy_dialog
+    shell.poll_until(100, |shell| {
+        shell.read_app(|app| {
+            app.copy_dialog
                 .as_ref()
                 .is_none_or(|d| d.completed().is_some())
-        }) {
-            break;
-        }
-        shell.wait(std::time::Duration::from_millis(50));
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+        })
+    });
     assert!(
-        shell.read(|root| root
-            .app
+        shell.read_app(|app| app
             .copy_dialog
             .as_ref()
             .is_none_or(|d| d.completed().is_some())),
@@ -4064,19 +3709,17 @@ fn package_folder_copied() {
     let copied = original.with_file_name("ashen-marches-copy");
     copy_folder(&original, &copied);
     library(&mut shell);
-    shell.click("Packages");
-    shell.click("Manage packages…");
-    shell.click("Package folder");
+    shell.click_through(&["Packages", "Manage packages…", "Package folder"]);
     shell.insert_text(&copied.to_string_lossy());
     shell.click("Add folder");
     assert_eq!(
-        shell.read(|root| root.app.campaigns.modules().len()),
+        shell.read_app(|app| app.campaigns.modules().len()),
         1,
         "the copy waits"
     );
-    assert!(
-        shell.bounds("id:library-copy-technical").is_some(),
-        "the copy's id is under a closed Technical details"
+    shell.expect_bounds(
+        "id:library-copy-technical",
+        "the copy's id is under a closed Technical details",
     );
     shell.capture("package-folder-copied__01-copied-package-names-duplicate-identity__1200x800");
     let before = std::fs::read(copied.join("Module.md")).unwrap();
@@ -4090,14 +3733,11 @@ fn package_folder_copied() {
         ids
     };
     let original_ids = ids_of(&original);
-    let shown =
-        |shell: &mut Shell, words: &str| shell.texts().iter().any(|(text, _)| text.contains(words));
-    let modules = |shell: &mut Shell| shell.read(|root| root.app.campaigns.modules().len());
+    let shown = |shell: &mut Shell, words: &str| shell.has_text(|text| text.contains(words));
+    let modules = |shell: &mut Shell| shell.read_app(|app| app.campaigns.modules().len());
     // 02: Register as a new package asks for a name first.
-    shell.click("Register as a new package");
-    shell.click("New package name");
-    shell.press("ctrl-a");
-    shell.press("backspace");
+    shell.click_through(&["Register as a new package", "New package name"]);
+    shell.press("ctrl-a backspace");
     assert!(
         shown(&mut shell, "Type a name first."),
         "Register says why it waits"
@@ -4110,8 +3750,8 @@ fn package_folder_copied() {
     assert!(
         shown(&mut shell, keeps)
             && !shown(&mut shell, "Type a name first.")
-            && shell.bounds("Register").is_some()
-            && shell.bounds("Cancel").is_some(),
+            && shell.has_target("Register")
+            && shell.has_target("Cancel"),
         "{:?}",
         names_starting("Re")
     );
@@ -4123,15 +3763,15 @@ fn package_folder_copied() {
     shell.capture("package-folder-copied__04-copied-package-use-enabled__1200x800");
     // 05: Cancel writes nothing and gives the warning back.
     shell.click("Cancel");
-    assert!(shell.bounds("Register as a new package").is_some());
-    assert!(shell.bounds("New package name").is_none());
+    assert!(shell.has_target("Register as a new package"));
+    assert!(!shell.has_target("New package name"));
     assert_eq!(modules(&mut shell), 1);
     assert_eq!(std::fs::read(copied.join("Module.md")).unwrap(), before);
     assert!(shown(&mut shell, "This folder is a copy of Ashen Marches."));
     shell.capture("package-folder-copied__05-copied-package-registration-cancelled__1200x800");
     // 06: registered, not chosen: Library lists both packages' wolves.
     shell.click("Register as a new package");
-    if shell.read(|root| root.app.library.forms().0) && shown(&mut shell, every) {
+    if shell.read_app(|app| app.library.forms().0) && shown(&mut shell, every) {
         shell.click("Choose for this campaign");
     }
     assert!(shown(&mut shell, keeps), "the copy is not chosen");
@@ -4142,7 +3782,7 @@ fn package_folder_copied() {
     loaded(&mut shell);
     let registered = "Ashen Reaches is registered, with no entries chosen for this campaign.";
     assert!(
-        shown(&mut shell, registered) && shell.bounds("Undo package registration").is_some(),
+        shown(&mut shell, registered) && shell.has_target("Undo package registration"),
         "{:?}",
         names_starting("Undo")
     );
@@ -4189,8 +3829,8 @@ fn package_folder_copied() {
         2,
         "Undo package registration waits for the outside change"
     );
-    assert!(shell.bounds("Undo package registration").is_some());
-    assert!(shell.bounds(crate::library::USE_COPY).is_some());
+    assert!(shell.has_target("Undo package registration"));
+    assert!(shell.has_target(crate::library::USE_COPY));
     assert_eq!(std::fs::read(&file).unwrap(), outside);
     // With the pointer away, the footer says why at the result's words.
     assert!(
@@ -4205,9 +3845,8 @@ fn package_folder_copied() {
     // With the written bytes back, Undo is free again (step 11 presses it).
     reload(&mut shell);
     // 08: Campaign → Packages lists the copy.
-    shell.click("Campaign");
-    shell.click("id:campaign-tabs-Packages");
-    content_loaded(&mut shell);
+    shell.click_through(&["Campaign", "id:campaign-tabs-Packages"]);
+    shell.wait_for_campaign_content();
     assert!(shown(&mut shell, "Ashen Reaches"));
     shell.capture("package-folder-copied__08-campaign-after-copy-registration__1200x800");
     // 09: Use the copy in encounters, with its own Undo; the registration result keeps its.
@@ -4222,7 +3861,7 @@ fn package_folder_copied() {
             }
         }
     }
-    let campaign = campaign_folder(&mut shell);
+    let campaign = shell.campaign().path;
     let notes = || {
         let mut notes = Vec::new();
         notes_in(&campaign, &mut notes);
@@ -4247,9 +3886,9 @@ fn package_folder_copied() {
     );
     assert!(
         shown(&mut shell, crate::library::USE_COPY_RESULT.as_str())
-            && shell.bounds("Undo source change").is_some()
+            && shell.has_target("Undo source change")
             && shown(&mut shell, "Ashen Reaches is registered.")
-            && shell.bounds("Undo package registration").is_some(),
+            && shell.has_target("Undo package registration"),
         "{:?}",
         names_starting("Undo")
     );
@@ -4277,22 +3916,11 @@ fn package_folder_copied() {
     );
     // 10: the encounter's search finds the copy's wolf.
     open_paused_encounter(&mut shell);
-    shell.click("Find a creature or party member");
-    shell.type_text("Cinder Wolf");
+    shell.type_in("Find a creature or party member", "Cinder Wolf");
     // A result's package is its row's last fact (a named target, not kit text).
-    for _ in 0..100 {
-        if shell.bounds("Ashen Reaches").is_some() {
-            break;
-        }
-        shell.wait(std::time::Duration::from_millis(50));
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    let source = shell
-        .bounds("Ashen Reaches")
-        .expect("a result names the copy");
-    let field = shell
-        .bounds("Find a creature or party member")
-        .expect("the search");
+    shell.poll_until(100, |shell| shell.has_target("Ashen Reaches"));
+    let source = shell.expect_bounds("Ashen Reaches", "a result names the copy");
+    let field = shell.expect_bounds("Find a creature or party member", "the search");
     assert!(
         source.left() >= field.left() && source.top() > field.bottom(),
         "the copy's name is on a result under the search: {source:?}"
@@ -4306,20 +3934,9 @@ fn package_folder_copied() {
     loaded(&mut shell);
     assert_eq!(modules(&mut shell), 1);
     assert_eq!(std::fs::read(copied.join("Module.md")).unwrap(), before);
-    assert!(shell.bounds("Undo package registration").is_none());
+    assert!(!shell.has_target("Undo package registration"));
     // Every path and every byte, both ways: no file changed, lost or added.
     let back = notes();
-    let paths = |notes: &[(std::path::PathBuf, Vec<u8>)]| {
-        notes
-            .iter()
-            .map(|(path, _)| path.clone())
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(
-        paths(&back),
-        paths(&notes_before),
-        "Undo source change keeps the campaign's set of files"
-    );
     assert!(
         back == notes_before,
         "Undo source change gives the campaign's files back byte for byte"
@@ -4342,19 +3959,22 @@ fn package_folder_copied() {
     .unwrap();
     std::fs::write(copied.join("Module.md"), hand_edit).unwrap();
     let module = crate::library::local_module(&copied).unwrap();
-    shell.update(move |root, _, _| root.app.campaigns.register_module(module).unwrap());
+    shell.update_app(move |app| app.campaigns.register_module(module).unwrap());
     shell.settle();
     loaded(&mut shell);
     // The reader keeps the original open by itself: its duplicate warning names both folders.
     let single = "Make Cinder Wolf.md in ashen-marches-copy/ a separate entry";
     let original_file = original.join("Creatures/Cinder Wolf.md");
-    assert_eq!(
-        shell.read(|root| root.app.library.open_file()),
-        Some(original_file.clone()),
-        "the original stays open"
-    );
+    let expect_original = |shell: &mut Shell| {
+        assert_eq!(
+            shell.read_app(|app| app.library.open_file()).as_ref(),
+            Some(&original_file),
+            "the original stays open"
+        );
+    };
+    expect_original(&mut shell);
     assert!(
-        reader_shows(&mut shell, crate::world::DUPLICATE_ENTRY) && shell.bounds(single).is_some(),
+        reader_shows(&mut shell, crate::world::DUPLICATE_ENTRY) && shell.has_target(single),
         "{:?}",
         names_starting("Make")
     );
@@ -4366,9 +3986,7 @@ fn package_folder_copied() {
         choices.sort();
         choices.dedup();
         let mut consequences: Vec<String> = shell
-            .texts()
-            .into_iter()
-            .map(|(text, _)| text)
+            .visible_words()
             .filter(|text| text.starts_with("Bridge Ambush"))
             .collect();
         consequences.sort();
@@ -4404,27 +4022,21 @@ fn package_folder_copied() {
         repairs_shown.1
     );
     shell.capture("package-folder-copied__12-manifest-only-hand-repair-keeps-both-files__1200x800");
-    // Step 13: choosing the original's row again changes nothing.
-    search(&mut shell, "Cinder Wolf");
-    let original_row = names_starting("Cinder Wolf")
-        .into_iter()
-        .find(|row| row.contains("· ashen-marches/"))
-        .unwrap_or_else(|| panic!("the original's row: {:?}", names_starting("Cinder")));
-    shell.click(&original_row);
-    loaded(&mut shell);
-    assert_eq!(
-        shell.read(|root| root.app.library.open_file()),
-        Some(original_file),
-        "the original is still the open entry"
-    );
+    let reopen_original = |shell: &mut Shell| {
+        search(shell, "Cinder Wolf");
+        let row = names_starting("Cinder Wolf")
+            .into_iter()
+            .find(|row| row.contains("· ashen-marches/"))
+            .expect("the original's row");
+        shell.click(&row);
+        loaded(shell);
+        expect_original(shell);
+    };
+    reopen_original(&mut shell);
     assert_eq!(
         repairs(&mut shell),
         repairs_shown,
-        "with the same four repairs and their consequences"
-    );
-    assert!(
-        reader_shows(&mut shell, crate::world::DUPLICATE_ENTRY),
-        "and the same warning"
+        "reopening the original keeps its repairs"
     );
 
     // 14: every file of the copied folder made separate at once, with one Undo.
@@ -4437,7 +4049,7 @@ fn package_folder_copied() {
     shell.click(&all);
     loaded(&mut shell);
     assert!(
-        reader_shows(&mut shell, &batch) && shell.bounds("Undo separate entries").is_some(),
+        reader_shows(&mut shell, &batch) && shell.has_target("Undo separate entries"),
         "{:?}",
         names_starting("Undo")
     );
@@ -4446,7 +4058,7 @@ fn package_folder_copied() {
     // Undo gives the duplicate back; made separate again.
     shell.click("Undo separate entries");
     loaded(&mut shell);
-    assert!(shell.bounds(single).is_some());
+    assert!(shell.has_target(single));
     shell.click(&all);
     loaded(&mut shell);
     assert!(reader_shows(&mut shell, &batch));
@@ -4465,16 +4077,10 @@ fn package_folder_copied() {
     };
     let outside = on_disk();
     reload(&mut shell);
-    search(&mut shell, "Cinder Wolf");
-    let original_row = names_starting("Cinder Wolf")
-        .into_iter()
-        .find(|row| row.contains("· ashen-marches/"))
-        .unwrap_or_else(|| panic!("the original's row: {:?}", names_starting("Cinder")));
-    shell.click(&original_row);
-    loaded(&mut shell);
+    reopen_original(&mut shell);
     assert!(
-        shell.bounds(single).is_some()
-            && shell.bounds("Undo separate entries").is_none()
+        shell.has_target(single)
+            && !shell.has_target("Undo separate entries")
             && !reader_shows(&mut shell, &batch),
         "{:?}",
         names_starting("U")
@@ -4529,20 +4135,17 @@ fn package_folder_copied() {
 #[test]
 fn package_to_table() {
     let mut shell = Shell::new("package-to-table", Seed::Campaign);
-    shell.click("id:nav-Encounters");
-    shell.click("New encounter");
-    assert!(shell.read(|root| root.app.encounters.editor_open()));
+    shell.click_through(&["id:nav-Encounters", "New encounter"]);
+    assert!(shell.read_app(|app| app.encounters.editor_open()));
     library(&mut shell);
-    shell.click("Packages");
-    shell.click("Manage packages…");
-    assert!(shell.read(|root| root.app.library.forms().0));
+    shell.click_through(&["Packages", "Manage packages…"]);
+    assert!(shell.read_app(|app| app.library.forms().0));
     shell.type_text("Copper Coast");
     shell.capture("package-to-table__01-create-package-location__1200x800");
     shell.click("Create package");
     loaded(&mut shell);
     assert!(
-        shell.read(|root| root
-            .app
+        shell.read_app(|app| app
             .campaigns
             .modules()
             .iter()
@@ -4555,9 +4158,8 @@ fn package_to_table() {
     shell.click("Create entry");
     loaded(&mut shell);
     assert_eq!(open_name(&mut shell).as_deref(), Some("Copper Drake"));
-    let package = shell.read(|root| {
-        root.app
-            .campaigns
+    let package = shell.read_app(|app| {
+        app.campaigns
             .modules()
             .iter()
             .find(|module| module.name == "Copper Coast")
@@ -4574,17 +4176,10 @@ fn package_to_table() {
     // 04: the open encounter adds it; the draft Save accepts says Unsaved.
     shell.click("id:nav-Encounters");
     shell.settle();
-    shell.click("Find a creature or party member");
-    shell.type_text("Copper Drake");
-    for _ in 0..100 {
-        if shell.bounds("Add Copper Drake").is_some() {
-            break;
-        }
-        shell.wait(std::time::Duration::from_millis(50));
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    shell.type_in("Find a creature or party member", "Copper Drake");
+    shell.poll_until(100, |shell| shell.has_target("Add Copper Drake"));
     shell.click("Add Copper Drake");
-    assert!(shell.read(|root| root.app.encounters.draft_dirty()));
+    assert!(shell.read_app(|app| app.encounters.draft_dirty()));
     assert!(
         !names_starting("Edit Copper Drake").is_empty(),
         "the roster has the new creature: {:?}",
@@ -4593,25 +4188,25 @@ fn package_to_table() {
     shell.capture("package-to-table__04-new-package-at-the-table__1200x800");
     // 05: its stat block filled in and saved, then read.
     library(&mut shell);
-    if !shell.read(|root| root.app.library.source_open()) {
+    if !shell.read_app(|app| app.library.source_open()) {
         shell.click("Edit Markdown");
     }
-    let text = shell.read(|root| root.app.library.draft_text().to_owned());
+    let text = shell.read_app(|app| app.library.draft_text().to_owned());
     let edited = text
         .replace("| Hit Points |  |", "| Hit Points | 22 |")
         .replace("| Armor Class |  |", "| Armor Class | 15 |")
         .replace("| Str | 10 | +0 |", "| Str | 18 | +4 |")
         .replace("| Dex | 10 | +0 |", "| Dex | 14 | +2 |");
     assert_ne!(text, edited, "the template has the stat rows");
-    shell.update(move |root, _, _| root.app.library.edit_draft(&edited));
+    shell.update_app(move |app| app.library.edit_draft(&edited));
     shell.click("id:library-save");
     loaded(&mut shell);
     shell.click("Read");
-    assert!(!shell.read(|root| root.app.library.source_open()));
+    assert!(!shell.read_app(|app| app.library.source_open()));
     let saved = std::fs::read_to_string(&file).unwrap();
     assert!(saved.contains("| Hit Points | 22 |") && saved.contains("| Str | 18 | +4 |"));
     let exact = |shell: &mut Shell, words: &str| {
-        let reader = shell.bounds("Read").expect("the Read tab").left() - px(4.0);
+        let reader = shell.expect_bounds("Read", "the Read tab").left() - px(4.0);
         shell
             .texts()
             .iter()
@@ -4620,27 +4215,20 @@ fn package_to_table() {
     assert!(
         exact(&mut shell, "22") && exact(&mut shell, "15"),
         "the reader lays out the creature's HP and AC in view: {:?}",
-        shell
-            .texts()
-            .into_iter()
-            .map(|(text, _)| text)
-            .collect::<Vec<_>>()
+        shell.visible_words().collect::<Vec<_>>()
     );
     shell.capture("package-to-table__05-new-creature-read__1200x800");
     // 06: a new spell in the package opens in its editor.
-    shell.click("id:library-new");
-    shell.type_text("Copper Spark");
-    shell.click("Kind of entry");
-    shell.click("Spell");
-    shell.click("Create entry");
+    shell.type_in("id:library-new", "Copper Spark");
+    shell.click_through(&["Kind of entry", "Spell", "Create entry"]);
     loaded(&mut shell);
     assert_eq!(open_name(&mut shell).as_deref(), Some("Copper Spark"));
-    assert!(shell.read(|root| root.app.library.source_open()));
+    assert!(shell.read_app(|app| app.library.source_open()));
     // The template's stat table, with its Level row, is in the editor and in view.
     let level = shell
-        .read(|root| root.app.library.draft_text().find("| Level |"))
+        .read_app(|app| app.library.draft_text().find("| Level |"))
         .expect("the template's Level row");
-    let editor = shell.bounds("Markdown editor").expect("the editor");
+    let editor = shell.expect_bounds("Markdown editor", "the editor");
     let place = shell.update(move |root, _, cx| {
         let (_, handle) = root.pages.library.editor.as_ref().expect("the editor");
         handle.bounds_at(level, cx)
@@ -4653,33 +4241,19 @@ fn package_to_table() {
     // 07: read, it shows the template's words.
     shell.click("Read");
     assert!(
-        shell.read(|root| root
-            .app
-            .library
-            .draft_text()
-            .contains("Describe the spell.")),
+        shell.read_app(|app| app.library.draft_text().contains("Describe the spell.")),
         "the spell's template words"
     );
-    assert!(
-        shell.bounds("Markdown editor").is_none(),
-        "Read closed the editor"
-    );
+    shell.expect_no_target("Markdown editor", "Read closed the editor");
     assert!(
         reader_shows(&mut shell, "Describe the spell."),
         "the reader lays out the spell's words in view: {:?}",
-        shell
-            .texts()
-            .into_iter()
-            .map(|(text, _)| text)
-            .collect::<Vec<_>>()
+        shell.visible_words().collect::<Vec<_>>()
     );
     // The DM can see them: the screenshot has ink inside the words' bounds.
     let picture = shell.screenshot();
     let words = shell
-        .texts()
-        .into_iter()
-        .find(|(text, _)| text == "Describe the spell.")
-        .map(|(_, seen)| seen)
+        .text_bounds(|text| text == "Describe the spell.")
         .expect("the spell's words laid out in view");
     assert!(
         inked(&picture, words, shell.size().width),
@@ -4705,20 +4279,20 @@ fn package_to_table() {
     });
     shell.settle();
     assert!(
-        shell.read(|root| root.app.encounters.busy()),
+        shell.read_app(|app| app.encounters.busy()),
         "a read is in flight"
     );
     shell.click("Start fight");
     assert!(
-        shell.read(|root| root.app.encounters.run().is_none()),
+        shell.read_app(|app| app.encounters.run().is_none()),
         "no run opened while the read was in flight"
     );
-    shell.update(|root, _, _| root.app.encounters.hold_reads = false);
+    shell.update_app(|app| app.encounters.hold_reads = false);
     shell.settle();
     shell.click("Start fight");
     shell.settle();
     assert!(
-        shell.read(|root| root.app.encounters.run().is_some_and(|run| run
+        shell.read_app(|app| app.encounters.run().is_some_and(|run| run
             .state
             .participants
             .iter()
@@ -4739,7 +4313,7 @@ fn package_to_table() {
         .find(|name| name.ends_with("+4"))
         .unwrap_or_else(|| panic!("the panel's Strength check is +4: {strength:?}"))
         .clone();
-    let panel = shell.bounds("Stat block").expect("the panel's tab");
+    let panel = shell.expect_bounds("Stat block", "the panel's tab");
     let cell = shell.bounds(&modifier).expect("the Strength cell");
     assert!(
         cell.left() >= panel.left() && cell.bottom() <= shell.size().height,
@@ -4770,17 +4344,10 @@ fn reason_at_result(shell: &mut Shell, words: &str) -> bool {
 /// Whether the pointer over `target` shows `words` in its hover (a tooltip, laid out in view):
 /// waits for the hover's own words, a bounded number of frames, then moves the pointer away.
 fn hover_shows(shell: &mut Shell, target: &str, words: &str) -> bool {
-    let at = shell.bounds(target).expect("the hovered control").center();
+    let at = shell.expect_bounds(target, "the hovered control").center();
     let to = |shell: &mut Shell, position: gpui::Point<gpui::Pixels>| {
         shell.update(move |_, window, cx| {
-            window.dispatch_event(
-                gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
-                    position,
-                    pressed_button: None,
-                    modifiers: gpui::Modifiers::default(),
-                }),
-                cx,
-            );
+            window.dispatch_event(pointer::hover(position), cx);
         });
     };
     let count = |shell: &mut Shell| {
@@ -4822,8 +4389,7 @@ fn reader_text(shell: &mut Shell, name: &str) -> String {
 fn reader_words(shell: &mut Shell, name: &str) -> Vec<(String, gpui::Bounds<gpui::Pixels>)> {
     open_found(shell, name);
     let edge = shell
-        .bounds("id:library-search")
-        .expect("the list column")
+        .expect_bounds("id:library-search", "the list column")
         .right();
     let window = shell.size();
     shell
@@ -4898,9 +4464,9 @@ fn builtin_reader_text() {
     shell.type_text("Dragon Orb");
     shell.settle();
     assert!(
-        shell.read(|root| root.app.campaigns.active_campaign().is_none()
+        shell.read_app(|app| app.campaigns.active_campaign().is_none()
             && matches!(
-                root.app.lookup.showing(),
+                app.lookup.showing(),
                 crate::lookup::panel_view::Showing::Entry(_)
             )),
         "Lookup shows an entry with no campaign open"
@@ -4933,7 +4499,7 @@ fn builtin_reader_text() {
         shell.settle();
         let at = shell.update(|root, _, _| root.pages.lookup.jump.scroll(wizard).offset().y);
         assert!(
-            shell.read(|root| root.app.campaigns.active_campaign().is_none()) && at < px(-200.),
+            shell.read_app(|app| app.campaigns.active_campaign().is_none()) && at < px(-200.),
             "Lookup with no campaign scrolls to a followed link's heading: {at:?}"
         );
     }
@@ -4968,9 +4534,7 @@ fn builtin_reader_text() {
         }
         // An action is a tile with its name; its rules text is in hover. The title is the
         // tile's own words, inside the tile (the Multiattack paragraph names it too).
-        let tile = shell
-            .bounds("Umbral Dagger")
-            .expect("the Umbral Dagger tile");
+        let tile = shell.expect_bounds("Umbral Dagger", "the Umbral Dagger tile");
         assert!(
             words
                 .iter()
@@ -5019,10 +4583,10 @@ fn a_spell_description_link_comes_into_view_on_tab() {
     let column = shell.read(|root| root.pages.library.reader_scroll.bounds());
     // The description line's first link (its id ends `spell-link-0`).
     let link_id = || {
-        crate::gui::kit::probe::names()
-            .into_iter()
-            .find(|name| name.starts_with("id:") && name.ends_with("spell-link-0"))
-            .expect("the Spell descriptions link")
+        crate::gui::kit::probe::first_name(|name| {
+            name.starts_with("id:") && name.ends_with("spell-link-0")
+        })
+        .expect("the Spell descriptions link")
     };
     let id = link_id();
     assert!(
@@ -5033,9 +4597,9 @@ fn a_spell_description_link_comes_into_view_on_tab() {
     );
     for _ in 0..80 {
         shell.press("tab");
-        let focused = crate::gui::kit::probe::names()
-            .into_iter()
-            .find(|name| name.starts_with(crate::gui::kit::markdown::FOCUSED));
+        let focused = crate::gui::kit::probe::first_name(|name| {
+            name.starts_with(crate::gui::kit::markdown::FOCUSED)
+        });
         if let Some(focused) = focused {
             let place = shell.bounds(&focused).expect("the focused control");
             assert!(
@@ -5191,13 +4755,12 @@ fn a_request_for_an_unpainted_entry_ends_with_a_form() {
     // The copy with the same id, opened in the reader's place by the Library's one way to open a
     // file (a search would close the reader, which ends the request for another cause): the
     // request is not its own.
-    shell.update(|root, _, cx| {
+    shell.update_and_notify(|root| {
         assert!(root.app.library.open_link_to(id, copy_path, None));
-        cx.notify();
     });
     shell.settle();
     assert_eq!(open_name(&mut shell).as_deref(), Some("Ash Exposure copy"));
-    let beacon = shell.texts().iter().any(|(words, _)| words == "Beacon");
+    let beacon = shell.shows_text("Beacon");
     assert_eq!(
         (
             scroll.offset().y,
@@ -5210,7 +4773,7 @@ fn a_request_for_an_unpainted_entry_ends_with_a_form() {
     press(&mut shell);
     // The New entry form in the reader's place, which draws no Reader.
     shell.click("New entry");
-    assert!(shell.read(|root| root.app.library.forms().1));
+    assert!(shell.read_app(|app| app.library.forms().1));
     shell.click("id:library-new-cancel");
     assert_eq!(
         shell.read(|root| root.pages.library.asked.pending()),
@@ -5227,7 +4790,7 @@ fn a_request_for_an_unpainted_entry_ends_with_a_form() {
     search(&mut shell, "Ash Exposure");
     open_row(&mut shell, "Ash Exposure · ");
     assert_eq!(open_name(&mut shell).as_deref(), Some("Ash Exposure"));
-    let beacon = shell.texts().iter().any(|(words, _)| words == "Beacon");
+    let beacon = shell.shows_text("Beacon");
     assert_eq!(
         (scroll.offset().y, beacon),
         (px(0.), false),

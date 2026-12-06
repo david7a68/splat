@@ -35,7 +35,7 @@ use gpui::{
 };
 use theme::{Type, colors};
 
-pub(crate) use keys::side_listener;
+pub(crate) use keys::{KeySource, key_listener};
 pub(crate) use strip::render_strip;
 
 impl State {
@@ -176,7 +176,7 @@ pub(crate) fn page_keys(
 ) -> gpui::Stateful<gpui::Div> {
     page_scope()
         .surface_claimed(area, "RunPage", claims_undo_key(root))
-        .on_key_down(keys::listener(cx, keys::key_down))
+        .on_key_down(key_listener(cx, KeySource::Page))
 }
 
 /// The page.
@@ -344,9 +344,7 @@ fn closed(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
 /// The two-line title of setup and the ended view: `Run · <name>` over the state.
 fn run_title(run: &Run, what: impl Into<gpui::SharedString>) -> gpui::Div {
     let c = colors();
-    div()
-        .flex()
-        .flex_col()
+    kit::v_flex()
         .min_w_0()
         .child(kit::text::one_line(
             Type::Small,

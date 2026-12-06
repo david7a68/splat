@@ -4,7 +4,7 @@ use super::placed::Placement;
 use super::rows::RowAt;
 use gpui::{
     Bounds, InteractiveElement, IntoElement, MouseDownEvent, Pixels, Point, SharedString, Styled,
-    TextLayout, canvas, point, px, size,
+    TextLayout, point, px, size,
 };
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
@@ -1126,9 +1126,5 @@ pub(super) fn control<E: InteractiveElement>(element: E, presses: Option<&Rc<Pre
 
 /// Record an existing box without taking space or mouse input.
 pub(super) fn position(record: impl Fn(Bounds<Pixels>) + 'static) -> impl IntoElement {
-    canvas(move |bounds, _, _| record(bounds), |_, _, _, _| {})
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
+    crate::gui::kit::on_prepaint(move |bounds, _, _| record(bounds))
 }

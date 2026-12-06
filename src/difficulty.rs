@@ -447,7 +447,7 @@ impl Rating {
 /// even the shortest form does not, it is cut at whole words with `…`.
 pub struct Line<'a> {
     difficulty: &'a Difficulty,
-    units: Vec<Unit<'a>>,
+    units: Vec<Unit>,
     label: Option<&'static str>,
 }
 
@@ -599,34 +599,43 @@ const NUMBER_GOES: usize = 10;
 /// A roster's summary units rank after the XP number, from the summary's end.
 const SUMMARY_GOES: usize = 20;
 
-struct Unit<'a> {
+struct Unit {
     /// The separator before it on the line: ` · ` between facts, `, ` between members.
     before: &'static str,
     words: String,
-    /// When it gives way: `None` never, else its rank.
-    gives: Option<usize>,
+    /// When it gives way.
+    rank: usize,
     /// A unit of a summary: the summary ends with `…` where it was cut.
     summary: bool,
     /// The member this unit shows (R31 asks it whether its XP is known).
     member: Option<Member>,
     /// Built words (a fact, not a member): before it goes, it shortens from its end.
     opaque: bool,
-    _line: std::marker::PhantomData<&'a ()>,
 }
 
-/// One stage of giving way: the parts gone, and an opaque fact shortened from its end.
-#[derive(Clone, Debug, Default)]
+impl Unit {
+    fn fact(words: String, rank: usize) -> Self {
+        Self {
+            before: " · ",
+            words,
+            rank,
+            summary: false,
+            member: None,
+            opaque: false,
+        }
+    }
+}
+
+/// One stage of giving way: the last rank dropped, and an opaque fact shortened from its end.
 struct Stage {
-    gone: Vec<Give>,
+    gone_through: Option<usize>,
     cut: Option<(usize, String)>,
 }
 
-/// One step of giving way.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Give {
-    Unit(usize),
-    Limit,
-    Number,
+impl Stage {
+    fn dropped(&self, rank: usize) -> bool {
+        self.gone_through.is_some_and(|last| rank <= last)
+    }
 }
 
 /// What [`Line::fit`] keeps: the words before the form (with `…` where the summary was cut) and
@@ -696,47 +705,35 @@ impl<'a> Line<'a> {
     /// the rest), then the form.
     pub fn roster(difficulty: &'a Difficulty, summary: impl Into<Summary>) -> Self {
         count_work(1, 0);
-        let summary = summary.into();
+        let Summary {
+            party,
+            members,
+            facts,
+        } = summary.into();
         let mut units = Vec::new();
-        if summary.party > 0 {
-            units.push(Unit {
-                before: " · ",
-                words: party_words(summary.party),
-                gives: Some(PARTY_GOES),
-                summary: false,
-                member: None,
-                opaque: false,
-                _line: std::marker::PhantomData,
-            });
+        if party > 0 {
+            units.push(Unit::fact(party_words(party), PARTY_GOES));
         }
-        for (at, member) in summary.members.iter().enumerate() {
+        // A later summary unit gives way first.
+        let mut rank = SUMMARY_GOES + members.len() + facts.len();
+        for (at, member) in members.into_iter().enumerate() {
             units.push(Unit {
                 before: if at == 0 { " · " } else { ", " },
                 words: member.words(),
-                gives: None,
+                rank,
                 summary: true,
-                member: Some(member.clone()),
+                member: Some(member),
                 opaque: false,
-                _line: std::marker::PhantomData,
             });
+            rank -= 1;
         }
-        for fact in &summary.facts {
+        for fact in facts {
             units.push(Unit {
-                before: " · ",
-                words: fact.words().to_owned(),
-                gives: None,
                 summary: true,
-                member: None,
                 opaque: true,
-                _line: std::marker::PhantomData,
+                ..Unit::fact(fact.words().to_owned(), rank)
             });
-        }
-        // From its end: a later unit gives way first.
-        let count = units.len();
-        for (at, unit) in units.iter_mut().enumerate() {
-            if unit.summary {
-                unit.gives = Some(SUMMARY_GOES + count - at);
-            }
+            rank -= 1;
         }
         Self {
             difficulty,
@@ -750,15 +747,6 @@ impl<'a> Line<'a> {
     /// no form (no party, no table) keeps the group's own facts: `Enemies · 3 members · XP 150`.
     pub fn fight_after(difficulty: &'a Difficulty, parts: FightAfter<'a>) -> Self {
         count_work(1, 0);
-        let fact = |words: &str, gives| Unit {
-            before: " · ",
-            words: words.to_owned(),
-            gives,
-            summary: false,
-            member: None,
-            opaque: false,
-            _line: std::marker::PhantomData,
-        };
         let worth = if difficulty.parts().is_some() {
             ""
         } else {
@@ -766,13 +754,14 @@ impl<'a> Line<'a> {
         };
         Self {
             difficulty,
-            units: vec![
-                fact(parts.side, Some(SIDE_GOES)),
-                fact(parts.members, Some(MEMBERS_GO)),
-                fact(worth, Some(WORTH_GOES)),
+            units: [
+                (parts.side, SIDE_GOES),
+                (parts.members, MEMBERS_GO),
+                (worth, WORTH_GOES),
             ]
             .into_iter()
-            .filter(|unit| !unit.words.is_empty())
+            .filter(|(words, _)| !words.is_empty())
+            .map(|(words, rank)| Unit::fact(words.to_owned(), rank))
             .collect(),
             label: Some("Fight after: "),
         }
@@ -782,33 +771,30 @@ impl<'a> Line<'a> {
     /// (built words, `Summary::from_built`): before it goes, it shortens from its end where a
     /// separator stands, with `…`, as the line did before typed parts (third review, point 2).
     fn stages(&self) -> Vec<Stage> {
-        let rated = self.difficulty.rating.is_some();
-        let mut ranked: Vec<(usize, Give)> = self
+        let mut ranked: Vec<_> = self
             .units
             .iter()
             .enumerate()
-            .filter_map(|(at, unit)| Some((unit.gives?, Give::Unit(at))))
+            .map(|(at, unit)| (unit.rank, Some(at)))
             .collect();
-        if rated {
-            ranked.push((LIMIT_GOES, Give::Limit));
-            ranked.push((NUMBER_GOES, Give::Number));
+        if self.difficulty.rating.is_some() {
+            ranked.extend([(LIMIT_GOES, None), (NUMBER_GOES, None)]);
         }
         ranked.sort_by_key(|(rank, _)| *rank);
-        let order: Vec<Give> = ranked.into_iter().map(|(_, give)| give).collect();
         let mut stages = Vec::new();
-        for count in 0..=order.len() {
-            let gone = order[..count].to_vec();
+        let mut gone_through = None;
+        for (rank, at) in ranked {
             stages.push(Stage {
-                gone: gone.clone(),
+                gone_through,
                 cut: None,
             });
-            if let Some(Give::Unit(at)) = order.get(count)
-                && self.units[*at].opaque
+            if let Some(at) = at
+                && self.units[at].opaque
             {
                 // Cut only where the words have a separator (`, ` or ` · `), the places the line
                 // cut them before typed parts: nothing is read as a member, nothing is cut inside
                 // a name's words, and the separator stays before `…` (`1 × Goblin, …`).
-                let words = &self.units[*at].words;
+                let words = &self.units[at].words;
                 let mut ends: Vec<(usize, &str)> = words
                     .match_indices(", ")
                     .chain(words.match_indices(" · "))
@@ -816,12 +802,17 @@ impl<'a> Line<'a> {
                 ends.sort_by_key(|(end, _)| std::cmp::Reverse(*end));
                 for (end, separator) in ends {
                     stages.push(Stage {
-                        gone: gone.clone(),
-                        cut: Some((*at, format!("{}{} …", &words[..end], separator.trim_end()))),
+                        gone_through,
+                        cut: Some((at, format!("{}{} …", &words[..end], separator.trim_end()))),
                     });
                 }
             }
+            gone_through = Some(rank);
         }
+        stages.push(Stage {
+            gone_through,
+            cut: None,
+        });
         stages
     }
 
@@ -830,7 +821,7 @@ impl<'a> Line<'a> {
         let mut text = String::new();
         let mut cut = false;
         for (at, unit) in self.units.iter().enumerate() {
-            if stage.gone.contains(&Give::Unit(at)) {
+            if stage.dropped(unit.rank) {
                 if unit.summary && !cut {
                     cut = true;
                     if !text.is_empty() {
@@ -857,9 +848,9 @@ impl<'a> Line<'a> {
 
     /// Each member of the line with whether it is still on the line at `stage` (R31).
     fn members<'s>(&'s self, stage: &'s Stage) -> impl Iterator<Item = (&'s Member, bool)> + 's {
-        self.units.iter().enumerate().filter_map(move |(at, unit)| {
+        self.units.iter().filter_map(move |unit| {
             let member = unit.member.as_ref()?;
-            Some((member, !stage.gone.contains(&Give::Unit(at))))
+            Some((member, !stage.dropped(unit.rank)))
         })
     }
 
@@ -886,7 +877,7 @@ impl<'a> Line<'a> {
         Some(Fitted {
             lead,
             form,
-            cut: !last.gone.is_empty(),
+            cut: last.gone_through.is_some(),
             wrap: false,
         })
     }
@@ -918,11 +909,11 @@ impl<'a> Line<'a> {
             fits(text)
         };
         let stages = self.stages();
-        let last = stages.last().cloned().unwrap_or_default();
+        let last = stages.last().expect("the stage after the last part drops");
         let line = |stage: &Stage, form: Vec<Part>, cut: bool| Fitted {
             lead: self.lead(stage),
             form,
-            cut: cut || !stage.gone.is_empty() || stage.cut.is_some(),
+            cut: cut || stage.gone_through.is_some() || stage.cut.is_some(),
             wrap: false,
         };
         let fallback = |fitted: Fitted| {
@@ -936,60 +927,50 @@ impl<'a> Line<'a> {
                 wrap: false,
             }
         };
-        match (&self.difficulty.rating, &self.difficulty.missing) {
-            (Some(rating), _) => {
-                let form = |stage: &Stage| {
-                    self.with_label(if stage.gone.contains(&Give::Number) {
-                        vec![(rating.word.text().to_owned(), true)]
-                    } else {
-                        rating.parts(!stage.gone.contains(&Give::Limit))
-                    })
-                };
-                for stage in &stages {
-                    let fitted = line(stage, form(stage), false);
-                    if fits(&fitted.text()) {
-                        return Some(fitted);
-                    }
-                }
-                Some(fallback(line(&last, form(&last), true)))
-            }
-            (None, Some(missing)) => {
-                // R31 (AB4, FB5, SB5): where every creature still shown lacks its XP, they are
-                // not named again; beside a known one, the reason keeps the names.
-                let unsaid = |stage: &Stage| missing.unsaid(self.members(stage));
-                let reason = |words: String| self.with_label(vec![(words, false)]);
-                let whole = |stage: &Stage| {
-                    unsaid(stage)
-                        .words()
-                        .unwrap_or_else(|| missing.short().to_owned())
-                };
-                // The names whole (the first and a count), the facts giving way first.
-                for stage in &stages {
-                    let fitted = line(stage, reason(whole(stage)), false);
-                    if fits(&fitted.text()) {
-                        return Some(fitted);
-                    }
-                }
-                // Then the first name shortened from its end, with the fewest facts.
-                let compose = |words: &str| line(&last, reason(words.to_owned()), false).text();
-                let words = unsaid(&last)
-                    .fitted(|words| fits(&compose(words)))
-                    .unwrap_or_else(|| missing.short().to_owned());
-                let cut = words != whole(&last);
-                Some(fallback(line(&last, reason(words), cut)))
-            }
-            (None, None) if self.label.is_some() => {
-                // No form: the facts alone, in the same order of giving way.
-                for stage in &stages {
-                    let fitted = line(stage, Vec::new(), false);
-                    if fits(&fitted.text()) {
-                        return Some(fitted);
-                    }
-                }
-                Some(fallback(line(&last, Vec::new(), true)))
-            }
-            (None, None) => None,
+        let rating = self.difficulty.rating.as_ref();
+        let missing = self
+            .difficulty
+            .missing
+            .as_ref()
+            .filter(|_| rating.is_none());
+        if rating.is_none() && missing.is_none() && self.label.is_none() {
+            return None;
         }
+        let reason = |words: String| self.with_label(vec![(words, false)]);
+        // R31 (AB4, FB5, SB5): where every creature still shown lacks its XP, they are
+        // not named again; beside a known one, the reason keeps the names.
+        let whole = |missing: &Missing, stage: &Stage| {
+            missing
+                .unsaid(self.members(stage))
+                .words()
+                .unwrap_or_else(|| missing.short().to_owned())
+        };
+        let form = |stage: &Stage| match (rating, missing) {
+            (Some(rating), _) => self.with_label(if stage.dropped(NUMBER_GOES) {
+                vec![(rating.word.text().to_owned(), true)]
+            } else {
+                rating.parts(!stage.dropped(LIMIT_GOES))
+            }),
+            (None, Some(missing)) => reason(whole(missing, stage)),
+            (None, None) => Vec::new(),
+        };
+        for stage in &stages {
+            let fitted = line(stage, form(stage), false);
+            if fits(&fitted.text()) {
+                return Some(fitted);
+            }
+        }
+        let Some(missing) = missing else {
+            return Some(fallback(line(last, form(last), true)));
+        };
+        // Then the first name shortened from its end, with the fewest facts.
+        let compose = |words: &str| line(last, reason(words.to_owned()), false).text();
+        let words = missing
+            .unsaid(self.members(last))
+            .fitted(|words| fits(&compose(words)))
+            .unwrap_or_else(|| missing.short().to_owned());
+        let cut = words != whole(missing, last);
+        Some(fallback(line(last, reason(words), cut)))
     }
 }
 

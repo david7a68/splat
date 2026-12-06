@@ -41,9 +41,7 @@ pub(super) fn view(
         .into_any_element();
     };
     // The page tabs head the whole sheet (`kit::tabs::scope`).
-    let mut column = kit::tabs::scope(div(), "party-sheet-pages")
-        .flex()
-        .flex_col()
+    let mut column = kit::tabs::scope(kit::v_flex(), "party-sheet-pages")
         .size_full()
         .min_w_0();
     if let Some(error) = root.app.party.reader.errors.get(&selected) {
@@ -62,7 +60,7 @@ pub(super) fn view(
     let record = splat_party_page::most_recent_sheet(&root.app.party, &selected);
     let lines = sync_footer(root, connected, cx);
     let Some(record) = record else {
-        let mut body = div().flex().flex_col().children(sync);
+        let mut body = kit::v_flex().children(sync);
         if !root.app.party.reader.loading() {
             body = body.child(kit::text(
                 Type::Body,
@@ -88,10 +86,7 @@ pub(super) fn view(
     let url = format!("https://www.dndbeyond.com/characters/{selected}");
     column = column
         .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
+            kit::h_flex()
                 .gap(S)
                 .child(kit::portrait(
                     portrait.as_deref(),
@@ -105,18 +100,10 @@ pub(super) fn view(
                 )),
         )
         .child(
-            div()
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .items_center()
+            kit::wrapping_row()
                 .gap(L)
                 .min_h(px(24.0))
-                .child(kit::text(
-                    Type::Small,
-                    c.muted,
-                    splat_party_page::class_line(record),
-                ))
+                .child(kit::secondary_text(splat_party_page::class_line(record)))
                 .child(
                     Link::new("party-sheet-ddb", "D&D Beyond ↗")
                         .small()
@@ -134,15 +121,14 @@ pub(super) fn view(
                     .search()
                     .placeholder(format!("Filter {}…", SHEET_PAGES[page].1.to_lowercase()))
                     .name("Filter this page")
-                    .on_change(cx.listener(|root, words: &str, _, cx| {
+                    .on_change(crate::gui::kit::on_edit(cx, |root, words: &str| {
                         root.pages.party.search = words.to_owned();
-                        cx.notify();
                     })),
             ),
         );
     }
     // Room under the page tabs before the first heading.
-    let mut body = div().flex().flex_col().pt(M).pr(M).pb(L).children(sync);
+    let mut body = kit::v_flex().pt(M).pr(M).pb(L).children(sync);
     let live = root
         .app
         .party
@@ -213,9 +199,8 @@ fn sync_section(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoo
     let open = root.pages.party.sync_open;
     // One id for every state, so the panel stays open when the DM ticks its box.
     let mut section = Section::new("combat_sync_header", format!("Combat sync · {state}"), open)
-        .on_toggle(cx.listener(|root, open: &bool, _, cx| {
+        .on_toggle(crate::gui::kit::on_edit(cx, |root, open: &bool| {
             root.pages.party.sync_open = *open;
-            cx.notify();
         }));
     if open {
         section = section
@@ -263,15 +248,13 @@ pub(crate) fn page_body(
 }
 
 fn section(title: &str, count: usize, first: bool) -> AnyElement {
-    kit::heading(kit::Heading::Group { title, count }, first).into_any_element()
+    kit::group_heading(title, count, first).into_any_element()
 }
 
 /// One tile: a muted label line over its value.
 fn tile(label: impl Into<SharedString>, value: impl Into<SharedString>) -> AnyElement {
     let c = colors();
-    div()
-        .flex()
-        .flex_col()
+    kit::v_flex()
         .w(TILE_WIDTH)
         .min_h(px(44.0))
         .child(kit::text::one_line(Type::Small, c.muted, label))
@@ -300,32 +283,21 @@ fn measured(content: impl IntoElement) -> AnyElement {
     div()
         .relative()
         .w_full()
-        .child(
-            gpui::canvas(
-                |bounds, window, _| {
-                    let width = bounds.size.width;
-                    if ROOM.with(|room| room.replace(width)) != width {
-                        window.refresh();
-                    }
-                },
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full(),
-        )
+        .child(crate::gui::kit::on_prepaint(|bounds, window, _| {
+            let width = bounds.size.width;
+            if ROOM.with(|room| room.replace(width)) != width {
+                window.refresh();
+            }
+        }))
         .child(content)
         .into_any_element()
 }
 
 /// A row of stat tiles that breaks evenly: six across, or three, or two.
 fn tiles(children: Vec<AnyElement>) -> AnyElement {
-    let across = tile_columns(ROOM.with(std::cell::Cell::get));
+    let across = tile_columns(ROOM.get());
     measured(
-        div()
-            .flex()
-            .flex_row()
+        kit::flex_row()
             .flex_wrap()
             .gap_x(S)
             .gap_y(XS)
@@ -337,19 +309,14 @@ fn tiles(children: Vec<AnyElement>) -> AnyElement {
 /// `Label: value · value` (`design::fact::line`).
 fn fact(label: &str, values: impl IntoIterator<Item = impl std::fmt::Display>) -> AnyElement {
     let values: Vec<String> = values.into_iter().map(|value| value.to_string()).collect();
-    kit::text(
-        Type::Body,
-        colors().text,
-        crate::design::fact::tile_label(label, values.join(" · ")),
-    )
-    .into_any_element()
+    kit::body_text(crate::design::fact::tile_label(label, values.join(" · "))).into_any_element()
 }
 
 /// Rows of items in columns: where six tiles fit, three columns two tiles wide; where three fit, a
 /// two-tile column and the rest; else two halves. The items fill each column in turn, top to
 /// bottom.
 pub(super) fn columns(items: Vec<AnyElement>) -> AnyElement {
-    let spans: &[usize] = match tile_columns(ROOM.with(std::cell::Cell::get)) {
+    let spans: &[usize] = match tile_columns(ROOM.get()) {
         6 => &[2, 2, 2],
         3 => &[2, 1],
         _ => &[1, 1],
@@ -368,14 +335,10 @@ pub(super) fn columns(items: Vec<AnyElement>) -> AnyElement {
             };
             cell.children(items.get_mut(column * rows + line).and_then(Option::take))
         });
-        div()
-            .flex()
-            .flex_row()
-            .gap(S)
-            .children(cells.collect::<Vec<_>>())
+        kit::flex_row().gap(S).children(cells.collect::<Vec<_>>())
     });
     let lines: Vec<gpui::Div> = lines.collect();
-    measured(div().flex().flex_col().gap(XS).children(lines))
+    measured(kit::v_flex().gap(XS).children(lines))
 }
 
 /// A bonus in the numeral type that rolls (or a dash), then its words.
@@ -384,16 +347,12 @@ fn bonus_line(
     words: impl Into<SharedString>,
     marks: Option<String>,
 ) -> AnyElement {
-    let c = colors();
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
+    kit::h_flex()
         .gap(S)
         .min_h(px(24.0))
         .child(bonus)
-        .child(kit::text(Type::Body, c.text, words))
-        .children(marks.map(|marks| kit::text(Type::Small, c.muted, marks)))
+        .child(kit::body_text(words))
+        .children(marks.map(kit::secondary_text))
         .into_any_element()
 }
 
@@ -432,7 +391,7 @@ fn numeral(
 
 fn overview(record: &EntitySnapshot, live: Option<&LiveValues>, reader: &Reader) -> AnyElement {
     let c = colors();
-    let mut column = div().flex().flex_col().max_w(LIST_MEASURE);
+    let mut column = kit::v_flex().max_w(LIST_MEASURE);
     let (hp, max, temp) = live.map_or_else(
         || {
             (
@@ -598,11 +557,11 @@ fn overview(record: &EntitySnapshot, live: Option<&LiveValues>, reader: &Reader)
             )],
         ));
     }
-    let mut proficiencies = div().flex().flex_col().flex_1().min_w_0().child(section(
-        "Proficiencies & languages",
-        0,
-        true,
-    ));
+    let mut proficiencies =
+        kit::v_flex()
+            .flex_1()
+            .min_w_0()
+            .child(section("Proficiencies & languages", 0, true));
     for group in &record.character.proficiencies {
         let values = text(&group["values"]);
         if !values.is_empty() {
@@ -610,9 +569,7 @@ fn overview(record: &EntitySnapshot, live: Option<&LiveValues>, reader: &Reader)
         }
     }
     let mut defenses =
-        div()
-            .flex()
-            .flex_col()
+        kit::v_flex()
             .flex_1()
             .min_w_0()
             .child(section("Defenses & senses", 0, true));
@@ -631,7 +588,7 @@ fn overview(record: &EntitySnapshot, live: Option<&LiveValues>, reader: &Reader)
     if let Some(words) = overview_death_saves(record, live) {
         defenses = defenses
             .child(section("Death saves", 0, false))
-            .child(kit::text(Type::Body, c.text, words));
+            .child(kit::body_text(words));
     }
     defenses = defenses.child(section("Conditions", 0, false));
     let names: Vec<String> = live.map_or_else(
@@ -656,17 +613,15 @@ fn overview(record: &EntitySnapshot, live: Option<&LiveValues>, reader: &Reader)
         },
     );
     if names.is_empty() {
-        defenses = defenses.child(kit::text(Type::Body, c.text, "None"));
+        defenses = defenses.child(kit::body_text("None"));
     }
     for name in names {
-        defenses = defenses.child(kit::text(Type::Body, c.text, name));
+        defenses = defenses.child(kit::body_text(name));
     }
     column
         .child(kit::gap(S))
         .child(
-            div()
-                .flex()
-                .flex_row()
+            kit::flex_row()
                 .flex_wrap()
                 .gap(S)
                 .child(proficiencies.min_w(px(240.0)))
@@ -678,11 +633,11 @@ fn overview(record: &EntitySnapshot, live: Option<&LiveValues>, reader: &Reader)
 /// Prose in the reader's measure, a paragraph at a time.
 fn prose(label: Option<&str>, words: &str) -> AnyElement {
     let c = colors();
-    let mut column = div().flex().flex_col().gap(XS).max_w(READER_MEASURE);
+    let mut column = kit::v_flex().gap(XS).max_w(READER_MEASURE);
     if let Some(label) = label {
         column = column
             .child(kit::gap(S))
-            .child(kit::text(Type::Small, c.muted, label.to_owned()));
+            .child(kit::secondary_text(label.to_owned()));
     }
     for paragraph in words.split("\n\n") {
         column = column.child(kit::text(Type::ProseCompact, c.text, paragraph.to_owned()));
@@ -702,13 +657,12 @@ fn quiet(
     let toggle = key.clone();
     let mut section = kit::QuietSection::new(id(format!("party-quiet-{key}")), title.to_owned())
         .open(open)
-        .on_toggle(cx.listener(move |root, open: &bool, _, cx| {
+        .on_toggle(crate::gui::kit::on_edit(cx, move |root, open: &bool| {
             if *open {
                 root.pages.party.open.insert(toggle.clone());
             } else {
                 root.pages.party.open.remove(&toggle);
             }
-            cx.notify();
         }));
     if open {
         section = section.children(body());
@@ -730,7 +684,7 @@ fn background(
     let details = detail_rows(&profile.details);
     let characteristics = characteristic_rows(&profile.characteristics);
     let story = story_rows(&profile.story);
-    let mut column = div().flex().flex_col().max_w(LIST_MEASURE);
+    let mut column = kit::v_flex().max_w(LIST_MEASURE);
     if profile.background.is_none()
         && details.is_empty()
         && characteristics.is_empty()
@@ -812,7 +766,7 @@ fn background(
             column = column
                 .child(kit::gap(S))
                 .child(kit::text(Type::Strong, c.text, companion.name.clone()))
-                .child(kit::text(Type::Small, c.muted, companion_line(companion)));
+                .child(kit::secondary_text(companion_line(companion)));
             if !companion.description.is_empty() {
                 column = column.child(prose(None, &companion.description));
             }
@@ -831,7 +785,7 @@ fn details(
     let c = colors();
     let key = reader.key;
     let search = reader.search.to_lowercase();
-    let mut column = div().flex().flex_col().max_w(LIST_MEASURE);
+    let mut column = kit::v_flex().max_w(LIST_MEASURE);
     match page {
         1 => {
             column = column.child(section("Attacks", record.character.attacks.len(), true));
@@ -967,11 +921,10 @@ fn details(
             .cursor_pointer()
             .when(open, |row| row.bg(c.selected))
             .hover(|row| row.bg(c.hover))
-            .on_click(cx.listener(move |root, _, _, cx| {
+            .on_click(kit::clicked(cx, move |root| {
                 if !root.pages.party.open.remove(&toggle) {
                     root.pages.party.open.insert(toggle.clone());
                 }
-                cx.notify();
             }))
             .child(
                 div()
@@ -986,9 +939,7 @@ fn details(
                     })),
             )
             .child(
-                div()
-                    .flex()
-                    .flex_col()
+                kit::v_flex()
                     .min_w_0()
                     .child(kit::text::one_line(Type::Body, c.text, name.clone()))
                     .when(!meta.is_empty(), |line| {
@@ -1121,7 +1072,7 @@ fn technical(root: &SplatRoot, record: &EntitySnapshot, cx: &mut Context<SplatRo
         if let Some(options) = words::options(entry) {
             let mut lines: Vec<AnyElement> = options
                 .into_iter()
-                .map(|line| kit::text(Type::Body, c.text, line).into_any_element())
+                .map(|line| kit::body_text(line).into_any_element())
                 .collect();
             lines.push(kit::help(words::OPTIONS_HELP).into_any_element());
             content.push(quiet_lines(
@@ -1139,7 +1090,7 @@ fn technical(root: &SplatRoot, record: &EntitySnapshot, cx: &mut Context<SplatRo
                     words::CheckLine::Title(title) => {
                         kit::text(Type::Strong, c.text, title).into_any_element()
                     }
-                    words::CheckLine::Words(words) => kit::text(Type::Body, c.text, words)
+                    words::CheckLine::Words(words) => kit::body_text(words)
                         .max_w(READER_MEASURE)
                         .into_any_element(),
                 })
@@ -1153,7 +1104,7 @@ fn technical(root: &SplatRoot, record: &EntitySnapshot, cx: &mut Context<SplatRo
                 let lines = reasons
                     .into_iter()
                     .map(|reason| {
-                        kit::text(Type::Body, c.text, reason)
+                        kit::body_text(reason)
                             .max_w(READER_MEASURE)
                             .into_any_element()
                     })
@@ -1165,13 +1116,12 @@ fn technical(root: &SplatRoot, record: &EntitySnapshot, cx: &mut Context<SplatRo
     let files_open = root.pages.party.open.contains("party-file-details");
     let files = kit::QuietSection::new("party-file-details", "File details")
         .open(files_open)
-        .on_toggle(cx.listener(|root, open: &bool, _, cx| {
+        .on_toggle(crate::gui::kit::on_edit(cx, |root, open: &bool| {
             if *open {
                 root.pages.party.open.insert("party-file-details".into());
             } else {
                 root.pages.party.open.remove("party-file-details");
             }
-            cx.notify();
         }));
     let files = if files_open {
         let mut lines = vec![
@@ -1297,9 +1247,8 @@ fn page_tabs(
         // The chosen page is in the menu: no tab is chosen.
         if in_menu { usize::MAX } else { page },
     )
-    .on_select(cx.listener(|root, index: &usize, _, cx| {
+    .on_select(crate::gui::kit::on_edit(cx, |root, index: &usize| {
         choose_page(root, *index);
-        cx.notify();
     }));
     if count == SHEET_PAGES.len() {
         return tabs.into_any_element();
@@ -1325,9 +1274,8 @@ fn page_tabs(
         menu = menu.item(
             kit::MenuItem::new(*words)
                 .checked(at == page)
-                .on_click(cx.listener(move |root, _, _, cx| {
+                .on_click(kit::clicked(cx, move |root| {
                     choose_page(root, at);
-                    cx.notify();
                 })),
         );
     }
@@ -1343,13 +1291,7 @@ fn page_tabs(
                 .bg(c.accent),
         )
     });
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .child(tabs)
-        .child(menu)
-        .into_any_element()
+    kit::h_flex().child(tabs).child(menu).into_any_element()
 }
 
 /// A sheet page chosen from its tab or the menu: one rule for both.

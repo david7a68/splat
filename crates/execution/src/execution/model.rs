@@ -279,17 +279,10 @@ pub fn compile(entry: &Entry) -> Result<Definition, String> {
         {
             return Err("Proof creatures require explicit monster zero-HP policy".into());
         }
-        for name in [
-            "armor_class",
-            "max_hp",
-            "initiative",
-            "strength",
-            "dexterity",
-            "constitution",
-            "intelligence",
-            "wisdom",
-            "charisma",
-        ] {
+        for name in ["armor_class", "max_hp", "initiative"]
+            .into_iter()
+            .chain(splat_content::combat::ABILITIES)
+        {
             if !d.stats.contains_key(name) {
                 return Err(format!("Missing stat {name}"));
             }

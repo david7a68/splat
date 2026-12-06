@@ -21,7 +21,7 @@ pub(super) enum Shown {
     Recordings,
 }
 
-/// The session pane's footer press: the page's `session_press`.
+/// The session pane's footer press: the page's `gv_session_press`.
 pub(super) fn on_session_press() -> footer::OnPress {
     Rc::new(|root, press, _, _| {
         with_plan(root, |sessions, _, book, plan| {
@@ -99,9 +99,7 @@ pub(super) fn render(
         record_control(control, cx)
     };
     let title_details = (!title_on_own_line || conflict).then(|| details(root, cx));
-    let title = div()
-        .flex()
-        .flex_row()
+    let title = kit::flex_row()
         .flex_wrap()
         .items_baseline()
         .gap_x(S)
@@ -109,11 +107,8 @@ pub(super) fn render(
         .min_w_0()
         // The title wraps inside its box, so it never runs under the note's state beside it.
         .child(kit::text(Type::Title, c.text, note.label()).max_w_full())
-        .child(kit::text(Type::Small, c.muted, note.date.clone()));
-    let title_line = div()
-        .flex()
-        .flex_row()
-        .items_center()
+        .child(kit::secondary_text(note.date.clone()));
+    let title_line = kit::h_flex()
         .min_h(Density::Scan.control())
         .gap(L)
         .child(title)
@@ -124,7 +119,7 @@ pub(super) fn render(
             .flex()
             .justify_end()
             .pb(L)
-            .child(kit::text(Type::Small, c.muted, reason))
+            .child(kit::secondary_text(reason))
     });
     let record_line = record_line(root, cx);
     let last_time = last_time(root, cx);
@@ -151,15 +146,15 @@ pub(super) fn render(
             },
         )
     };
-    let tabs = kit::Segmented::new("session-tabs", options, chosen).on_select(cx.listener(
-        move |root, at: &usize, _, cx| {
+    let tabs = kit::Segmented::new("session-tabs", options, chosen).on_select(kit::on_edit(
+        cx,
+        move |root, at: &usize| {
             let tab = match (beside, *at) {
                 (true, 0) | (false, 0) => 0,
                 (false, 1) => 1,
                 _ => 2,
             };
             root.app.sessions.gv_set_tab(tab);
-            cx.notify();
         },
     ));
     let offers_read = (shown == Shown::Note || (shown == Shown::Plan && beside))
@@ -184,10 +179,7 @@ pub(super) fn render(
     root.pages.sessions.note.read_toggle = offers_read.then_some(beside);
     let narrow_details = title_on_own_line.then(|| details(root, cx));
     let tab_row = (!conflict).then(|| {
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
+        kit::h_flex()
             .gap(S)
             .child(div().flex_1().child(tabs))
             .children(read)
@@ -209,9 +201,7 @@ pub(super) fn render(
                 let note = super::note::render(root, beside, window, cx);
                 // The plan has its own width; the DM drags the note's edge into the room beside
                 // it.
-                div()
-                    .flex()
-                    .flex_row()
+                kit::flex_row()
                     .size_full()
                     .child(div().w(plan_width).flex_none().h_full().child(plan))
                     .child(div().w(L).flex_none())
@@ -257,15 +247,11 @@ pub(super) fn render(
         cx,
     );
     // The surface's key context is the Undo scope's; the tabs' scope is the column inside it.
-    let page = kit::tabs::scope(div(), "session-tabs")
-        .flex()
-        .flex_col()
+    let page = kit::tabs::scope(kit::v_flex(), "session-tabs")
         .size_full()
         .min_h_0()
         .child(
-            div()
-                .flex()
-                .flex_col()
+            kit::v_flex()
                 .w(edge)
                 .child(title_line)
                 .children(blocked_line)
@@ -281,25 +267,8 @@ pub(super) fn render(
         } else {
             div().flex_1().min_h_0().child(body)
         })
-        .when(!footer.is_empty(), |pane| {
-            pane.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(S)
-                    .pt(S)
-                    .border_t(theme::HAIRLINE_WIDTH)
-                    .border_color(c.hairline)
-                    .children(footer),
-            )
-        });
-    scope
-        .surface(div())
-        .flex()
-        .flex_col()
-        .size_full()
-        .child(page)
-        .into_any_element()
+        .children(footer::section(footer));
+    scope.column().size_full().child(page).into_any_element()
 }
 
 /// `Details`, with the note's outline (its word count and headings) and its state before it.
@@ -345,19 +314,15 @@ fn details(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
                         .collect()
                 })
             });
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
+    kit::h_flex()
         .gap(L)
         .children(menu)
         .children(status)
         .child(
             kit::Button::quiet("session-details", "Details")
                 .name("Edit session details")
-                .on_click(cx.listener(|root, _, _, cx| {
+                .on_click(kit::clicked(cx, |root| {
                     root.app.sessions.gv_edit_details();
-                    cx.notify();
                 })),
         )
         .into_any_element()
@@ -375,10 +340,9 @@ pub(super) fn record_control(
                 .icon(icons::STOP_RECORDING)
                 .name(name.clone())
                 .hint(name)
-                .on_click(cx.listener(|root, _, _, cx| {
+                .on_click(kit::clicked(cx, |root| {
                     let ctx = root.ctx.clone();
                     root.app.sessions.gv_stop_recording(&ctx);
-                    cx.notify();
                 }))
                 .into_any_element(),
         ),
@@ -387,9 +351,8 @@ pub(super) fn record_control(
                 .icon(icons::RECORD)
                 .name("Record this session")
                 .blocked(blocked)
-                .on_click(cx.listener(|root, _, _, cx| {
+                .on_click(kit::clicked(cx, |root| {
                     root.app.sessions.gv_ask_to_record();
-                    cx.notify();
                 }))
                 .into_any_element(),
         ),
@@ -398,7 +361,6 @@ pub(super) fn record_control(
 
 /// The live recording's state, or the step before it.
 pub(super) fn record_line(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
-    let c = colors();
     match root.app.sessions.gv_record_line() {
         RecordLine::None => None,
         RecordLine::Live {
@@ -410,24 +372,16 @@ pub(super) fn record_line(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> 
             let check = silent.then(|| {
                 kit::Button::quiet("session-check-input", "Check the input in Settings")
                     .density(Density::Read)
-                    .on_click(cx.listener(|root, _, _, cx| {
+                    .on_click(kit::clicked(cx, |root| {
                         root.app.sessions.wants_processing_settings = true;
-                        cx.notify();
                     }))
             });
             Some(
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .items_center()
+                kit::wrapping_row()
                     .gap(S)
                     .min_h(Density::Read.control() + XS)
                     .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
+                        kit::h_flex()
                             .gap(XS)
                             .child(kit::icon(
                                 status.icon,
@@ -440,7 +394,7 @@ pub(super) fn record_line(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> 
                                 words,
                             )),
                     )
-                    .child(kit::text(Type::Small, c.muted, detail))
+                    .child(kit::secondary_text(detail))
                     .children(check)
                     .into_any_element(),
             )
@@ -451,38 +405,31 @@ pub(super) fn record_line(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> 
             play_this_one,
             start_primary,
         } => {
-            let mut message = kit::Message::new(footer::tone(tone), words);
+            let mut message = kit::Message::new(tone, words);
             if play_this_one {
                 message = message.action(
                     kit::Button::secondary("record-play-this-one", "Play this one")
                         .density(Density::Read)
-                        .on_click(cx.listener(|root, _, _, cx| {
+                        .on_click(kit::clicked(cx, |root| {
                             root.app.sessions.gv_play_this_one();
-                            cx.notify();
                         })),
                 );
             }
-            let start = if start_primary {
-                kit::Button::primary("record-start", "Start recording")
-            } else {
-                kit::Button::secondary("record-start", "Start recording")
-            };
+            let start = kit::Button::primary_when(start_primary, "record-start", "Start recording");
             message = message
                 .action(
                     start
                         .density(Density::Read)
-                        .on_click(cx.listener(|root, _, _, cx| {
+                        .on_click(kit::clicked(cx, |root| {
                             let app = &mut root.app;
                             app.sessions.gv_start_recording(&app.processing);
-                            cx.notify();
                         })),
                 )
                 .action(
                     kit::Button::secondary("record-not-now", "Not now")
                         .density(Density::Read)
-                        .on_click(cx.listener(|root, _, _, cx| {
+                        .on_click(kit::clicked(cx, |root| {
                             root.app.sessions.gv_not_now();
-                            cx.notify();
                         })),
                 );
             Some(div().pb(S).child(message).into_any_element())
@@ -500,9 +447,8 @@ fn last_time(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyEle
     let link = kit::Link::new("last-time-link", last.label.clone())
         .wrap()
         .hint(last.full.clone())
-        .on_click(cx.listener(move |root, _, _, cx| {
+        .on_click(kit::clicked(cx, move |root| {
             root.app.sessions.gv_open_session(id);
-            cx.notify();
         }));
     let carry = last.carry.map(|carry| {
         let mut button = kit::Button::quiet("carry-over", "Carry over").density(Density::Read);
@@ -528,13 +474,10 @@ fn last_time(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyEle
             .overflow_hidden()
     });
     Some(
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
+        kit::h_flex()
             .gap(XS)
             .min_w_0()
-            .child(kit::text(Type::Small, c.muted, "Last time:").flex_none())
+            .child(kit::secondary_text("Last time:").flex_none())
             .child(div().flex_none().child(link))
             .children(preview)
             .children(carry.map(|carry| div().pl(L - XS).child(carry)))
@@ -555,10 +498,7 @@ fn gone(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         .sessions
         .gv_note_status()
         .map(|status| kit::status(&kit::Status::of(&status)));
-    let title = div()
-        .flex()
-        .flex_row()
-        .items_center()
+    let title = kit::h_flex()
         .gap(L)
         .flex_1()
         .children(name.map(|name| kit::text(Type::Title, c.text, name)))
@@ -580,32 +520,16 @@ fn gone(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         cx,
     );
     scope
-        .surface(div())
-        .flex()
-        .flex_col()
+        .column()
         .size_full()
         .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
+            kit::h_flex()
                 .min_h(Density::Scan.control())
                 .child(title)
                 .children(record),
         )
         .children(record_line)
         .child(div().flex_1().min_h_0().children(editor))
-        .when(!footer.is_empty(), |pane| {
-            pane.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(S)
-                    .pt(S)
-                    .border_t(theme::HAIRLINE_WIDTH)
-                    .border_color(c.hairline)
-                    .children(footer),
-            )
-        })
+        .children(footer::section(footer))
         .into_any_element()
 }

@@ -212,7 +212,8 @@ class MarkdownLayoutTests(unittest.TestCase):
         from markdown_content import IDENTITY, REPORT_FIELDS
         report = json.loads((OUTPUT/'coverage.json').read_text())
         for record in report['entries']:
-            meta, body = load_note(OUTPUT/record['path'])
+            front, body = (OUTPUT/record['path']).read_text().split('\n---\n', 1)
+            meta = yaml.safe_load(front)
             self.assertLessEqual(meta.keys(), IDENTITY)
             self.assertFalse(meta.keys() & REPORT_FIELDS)
             self.assertIn('## Source text', body)

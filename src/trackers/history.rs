@@ -43,23 +43,15 @@ pub struct Removed {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HistoryOwner(std::path::PathBuf);
 
-impl crate::design::results::Owner for HistoryOwner {
-    type Scope = std::path::Path;
-    fn scope(&self) -> &std::path::Path {
-        &self.0
-    }
-}
+crate::design::results::result_scope!(HistoryOwner, 0: std::path::Path);
 
 impl crate::design::results::Kept for Removed {
     type Owner = HistoryOwner;
-    const ENDS: crate::design::results::Ends = crate::design::results::Ends {
-        // An Undo that found its entries changed or gone on disk ends it.
-        owner_changed: crate::design::results::OwnerChanged::Ends,
-        // A read of the ledger keeps it: its Undo checks the entries when pressed.
-        disk_changed: crate::design::results::DiskChanged::Stays,
-        // Its Undo puts the entries back; it leaves only when that works.
-        press: crate::design::results::Press::Undo,
-    };
+    // An Undo that found its entries changed or gone on disk ends it.
+    // A read of the ledger keeps it: its Undo checks the entries when pressed.
+    // Its Undo puts the entries back; it leaves only when that works.
+    const ENDS: crate::design::results::Ends =
+        crate::design::results::Ends::UNDO_UNTIL_OWNER_CHANGE;
     fn owner(&self) -> HistoryOwner {
         self.owner.clone()
     }
@@ -213,14 +205,10 @@ fn removal(
     drawn: &Entry,
 ) -> Result<(Placed, String, String), super::Refused> {
     use super::{Part, Refused};
-    let found = ledger
-        .changes
-        .iter()
-        .find(|entry| entry.id == drawn.id)
+    let at = ledger
+        .position_as_read(drawn, Part::Entry)?
         .ok_or(Refused::Gone(Part::Entry))?;
-    if found != drawn {
-        return Err(Refused::Changed(Part::Entry));
-    }
+    let found = &ledger.changes[at];
     let target = with_dependents(ledger, found);
     let next = ledger.apply(&Op::Remove(target.clone()))?;
     // A later change can cross a mark only because of this entry's value.

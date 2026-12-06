@@ -1,4 +1,5 @@
 use super::history::{BodyRevision, Snapshot, Versions};
+use super::markdown_keys::samples::{boundary, note};
 use super::*;
 use proptest::prelude::*;
 
@@ -118,41 +119,6 @@ impl Doc {
 pub(super) fn input_range(old: &str, new: &str, start: usize) -> Range<usize> {
     let (prefix, suffix) = common(old, new, start);
     prefix..old.len() - suffix
-}
-
-/// Markdown pieces a note is made of, among them the awkward ones: an unclosed fence and an
-/// unclosed comment (each runs to the end), characters of several bytes, nested and loose
-/// lists, a quote of two paragraphs.
-use super::markdown_keys::samples::{GAPS, PIECES};
-
-/// A note: leading blank lines, pieces with gaps between, and a last newline or none.
-pub(super) fn note() -> impl Strategy<Value = String> {
-    (
-        0..3usize,
-        prop::collection::vec((0..PIECES.len(), 0..GAPS.len()), 0..12),
-        any::<bool>(),
-    )
-        .prop_map(|(lead, parts, last_newline)| {
-            let mut text = "\n".repeat(lead);
-            for (piece, gap) in parts {
-                text.push_str(PIECES[piece]);
-                text.push_str(GAPS[gap]);
-            }
-            if !last_newline {
-                while text.ends_with('\n') {
-                    text.pop();
-                }
-            }
-            text
-        })
-}
-
-/// A character boundary of `text`, from a number.
-pub(super) fn boundary(text: &str, pick: usize) -> usize {
-    let bounds: Vec<usize> = (0..=text.len())
-        .filter(|at| text.is_char_boundary(*at))
-        .collect();
-    bounds[pick % bounds.len()]
 }
 
 /// Whether byte `at` is in the middle of a separator (between two segments).

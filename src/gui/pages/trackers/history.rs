@@ -13,7 +13,7 @@ use crate::trackers::history::Row;
 use crate::trackers::history::{REMOVE_PLAYED, in_play, start_words};
 use gpui::{
     AnyElement, Bounds, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
-    Styled, Window, canvas, div, prelude::*, px,
+    Styled, Window, div, prelude::*, px,
 };
 use splat_content::content::Entry;
 use std::cell::RefCell;
@@ -92,10 +92,9 @@ pub(crate) fn render(
                 .into_any_element(),
         );
     }
-    let c = colors();
     #[cfg(test)]
-    ROWS_BUILT.with(|built| built.set(0));
-    let mut column = div().flex().flex_col().pt(S);
+    ROWS_BUILT.set(0);
+    let mut column = kit::v_flex().pt(S);
     for (_, problem) in trackers
         .problems()
         .iter()
@@ -161,7 +160,7 @@ pub(crate) fn render(
             continue;
         }
         if let Some(start) = start {
-            column = column.child(kit::text(Type::Small, c.muted, start));
+            column = column.child(kit::secondary_text(start));
         }
         let shown = root
             .pages
@@ -212,24 +211,17 @@ fn rows_in_view(
                 .flex_col()
                 .children(built),
         )
-        .child(
-            canvas(
-                move |area: Bounds<Pixels>, window: &mut Window, _| {
-                    let view = window.content_mask().bounds;
-                    let range = near_view(area, view, pitch, count);
-                    let mut kept = shown.borrow_mut();
-                    if kept.get(&owner) != Some(&range) {
-                        kept.insert(owner.clone(), range);
-                        window.refresh();
-                    }
-                },
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full(),
-        )
+        .child(kit::on_prepaint(
+            move |area: Bounds<Pixels>, window: &mut Window, _| {
+                let view = window.content_mask().bounds;
+                let range = near_view(area, view, pitch, count);
+                let mut kept = shown.borrow_mut();
+                if kept.get(&owner) != Some(&range) {
+                    kept.insert(owner.clone(), range);
+                    window.refresh();
+                }
+            },
+        ))
         .into_any_element()
 }
 
@@ -280,9 +272,8 @@ fn history_row(
     .item(
         kit::MenuItem::new("Remove")
             .blocked((!removable).then_some(REMOVE_PLAYED))
-            .on_click(cx.listener(move |root, _, _, cx| {
+            .on_click(kit::clicked(cx, move |root| {
                 root.app.trackers.remove(id, &entry);
-                cx.notify();
             })),
     );
     let words = div()
@@ -294,10 +285,7 @@ fn history_row(
         .truncate()
         .child(row.words.clone())
         .tooltip(kit::tooltip::tip(row.words.clone().into()));
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
+    kit::h_flex()
         .gap(S)
         .h(Density::Read.control())
         .child(words)
@@ -336,15 +324,11 @@ pub(crate) fn footer(
         ElementId::Name(format!("tracker-history-footer-{note}").into()),
         scope,
         messages.into_plain(),
-        cx.listener(
-            |root, pressed: &kit::messages::Pressed<HistoryPress>, _, cx| {
-                if let Some(press) = pressed.take() {
-                    match press.id {
-                        HistoryPress::UndoRemove => root.app.trackers.undo_remove(press.ticket),
-                    }
-                    cx.notify();
-                }
-            },
-        ),
+        kit::messages::handler(cx, |root, press, _, cx| {
+            match press.id {
+                HistoryPress::UndoRemove => root.app.trackers.undo_remove(press.ticket),
+            }
+            cx.notify();
+        }),
     )
 }

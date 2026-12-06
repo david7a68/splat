@@ -16,9 +16,7 @@ use super::{DmScreen, GridId};
 use crate::design::outcome::{
     Done, FaultMessage, KeptOutcome, Messages, PaneFrame, Sentence, Severity, Verb,
 };
-use crate::design::results::{
-    DiskChanged, Ends, FailedAct, File, Kept, Limit, Owner, OwnerChanged, Press, Refusal, Ticket,
-};
+use crate::design::results::{Ends, FailedAct, File, Kept, Limit, Owner, Refusal, Ticket};
 use std::path::{Path, PathBuf};
 
 /// Why an act does not apply.
@@ -155,14 +153,29 @@ impl crate::design::outcome::Fault for RefusalFault<'_> {
     }
 }
 
-/// The file of one campaign's DM screen: the owner of its Undo.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ScreenFile(pub PathBuf);
+/// The identity shared by a DM screen's views, its actions, and its Undo.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ScreenFile(pub(super) PathBuf);
 
 impl Owner for ScreenFile {
-    type Scope = Path;
-    fn scope(&self) -> &Path {
-        &self.0
+    type Scope = Self;
+    fn scope(&self) -> &Self {
+        self
+    }
+}
+
+#[cfg(test)]
+impl ScreenFile {
+    pub(crate) fn read(&self) -> std::io::Result<Vec<u8>> {
+        std::fs::read(&self.0)
+    }
+
+    pub(crate) fn text(&self) -> std::io::Result<String> {
+        std::fs::read_to_string(&self.0)
+    }
+
+    pub(crate) fn outside_change(&self, _: crate::gui::harness::OutsideScreenChange, bytes: &[u8]) {
+        splat_campaign::file_batch::outside::write(&self.0, bytes).expect("the DM screen file");
     }
 }
 
@@ -184,13 +197,9 @@ impl ScreenUndo {
 
 impl Kept for ScreenUndo {
     type Owner = ScreenFile;
-    const ENDS: Ends = Ends {
-        // Every write by Splat ends it (`DmScreen::wrote`).
-        owner_changed: OwnerChanged::Ends,
-        // A change from outside ends it, unless the file still holds what the act wrote.
-        disk_changed: DiskChanged::Checked,
-        press: Press::Undo,
-    };
+    // Every write by Splat ends it (`DmScreen::wrote`).
+    // A change from outside ends it, unless the file still holds what the act wrote.
+    const ENDS: Ends = Ends::UNDO_WHILE_FILES_MATCH;
     fn owner(&self) -> ScreenFile {
         self.file.clone()
     }

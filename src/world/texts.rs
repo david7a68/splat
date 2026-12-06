@@ -23,8 +23,9 @@
 //!   notes saved since the last reload wait until the DM leaves them (`Texts::poll`).
 use super::Change;
 use crate::lookup::Item;
-use crate::note_draft::{DraftState, FileDraft, NoteFile, Own, Refusal, WriteUndo};
+use crate::note_draft::{DraftState, DroppedBody, FileDraft, NoteFile, Refusal, WriteUndo};
 use crate::persistence::Campaign;
+use indexmap::{IndexMap, map::Entry};
 use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
@@ -110,9 +111,8 @@ pub enum Place {
 pub enum TextState {
     /// The words are saved, or wait for the timer.
     Writing,
-    /// The file changed on disk under unsaved words: the DM chooses. The draft's words and the
-    /// file's, for the comparison.
-    Conflict { draft: String, disk: String },
+    /// The file changed on disk under unsaved words: the file's words for the comparison.
+    Conflict { disk: Arc<str> },
     /// The file is gone from its place.
     Missing,
     /// The last save failed; the words wait in the draft. Its words.
@@ -139,7 +139,7 @@ struct Text {
     relative: String,
     /// The words `Reload and lose my draft` dropped, and the file's bytes then (the reload's),
     /// for `Undo reload` until the next edit.
-    dropped: Option<(String, Option<Own>)>,
+    dropped: Option<DroppedBody>,
     /// The draw that last drew an editor of it (`Store::draw`): it is shown while that is the
     /// last completed draw, however many times the frame logic runs between two draws.
     drawn_in: u64,
@@ -153,7 +153,7 @@ struct Text {
 }
 
 impl Text {
-    fn open(campaign: &Campaign, item: &Item) -> Result<Self, String> {
+    fn open(campaign: &Campaign, item: &Item, place: Place) -> Result<Self, String> {
         let text = super::file_fault::read_note(&campaign.path, &item.entry.path)?;
         let file = WorldFile {
             name: item.entry.name.clone(),
@@ -177,24 +177,20 @@ impl Text {
             drawn_in: 0,
             writing_in: 0,
             stale: false,
-            place: Place::World,
+            place,
         })
+    }
+
+    fn edited_at(&mut self, place: Place) {
+        self.draft.edited();
+        self.dropped = None;
+        self.place = place;
     }
 
     fn state(&self) -> TextState {
         match &self.draft.state {
-            // The bytes the save met (`FileDraft::disk`), as Splat reads them: a `\r\n` file
-            // does not show every line as different.
             DraftState::Conflict => TextState::Conflict {
-                draft: self.draft.body.as_str().to_owned(),
-                disk: self.draft.disk().map_or_else(String::new, |bytes| {
-                    let text = crate::note_editor::normalise_line_endings(bytes);
-                    self.draft
-                        .file
-                        .split(&text)
-                        .map_or(text.as_ref(), |(_, words)| words)
-                        .to_owned()
-                }),
+                disk: self.draft.disk_words().unwrap_or_default(),
             },
             DraftState::Missing => TextState::Missing,
             DraftState::Failed(words) => TextState::Failed(words.clone()),
@@ -296,7 +292,7 @@ impl Written {
 
 #[derive(Default)]
 struct Store {
-    texts: Vec<Text>,
+    texts: IndexMap<(Uuid, Uuid), Text>,
     /// The draw now going on (`Texts::begin_draw`): the facts "shown" and "has the keyboard"
     /// are of a draw, never of a pass of the frame logic.
     draw: u64,
@@ -308,9 +304,7 @@ struct Store {
 
 impl Store {
     fn find(&mut self, campaign: Uuid, id: Uuid) -> Option<&mut Text> {
-        self.texts
-            .iter_mut()
-            .find(|text| text.campaign == campaign && text.id == id)
+        self.texts.get_mut(&(campaign, id))
     }
 }
 
@@ -344,18 +338,9 @@ impl Texts {
     pub fn view(&self, campaign: &Campaign, item: &Item, place: Place) -> Result<TextView, String> {
         let mut store = self.store.borrow_mut();
         let draw = store.draw;
-        let text = match store
-            .texts
-            .iter()
-            .position(|text| text.campaign == campaign.id && text.id == item.entry.id)
-        {
-            Some(at) => &mut store.texts[at],
-            None => {
-                let mut text = Text::open(campaign, item)?;
-                text.place = place;
-                store.texts.push(text);
-                store.texts.last_mut().expect("just pushed")
-            }
+        let text = match store.texts.entry((campaign.id, item.entry.id)) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => entry.insert(Text::open(campaign, item, place)?),
         };
         text.follow_item(campaign, item);
         text.drawn_in = draw;
@@ -383,9 +368,7 @@ impl Texts {
         let mut store = self.store.borrow_mut();
         let text = store.find(campaign, id)?;
         let applied = text.draft.body.edit(base, edit);
-        text.draft.edited();
-        text.dropped = None;
-        text.place = place;
+        text.edited_at(place);
         Some(applied)
     }
 
@@ -396,17 +379,10 @@ impl Texts {
         let Some(text) = store.find(campaign, id) else {
             return false;
         };
-        let stepped = if back {
-            text.draft.body.undo()
-        } else {
-            text.draft.body.redo()
-        };
-        if stepped.is_none() {
+        if text.draft.body.step(back).is_none() {
             return false;
         }
-        text.draft.edited();
-        text.dropped = None;
-        text.place = place;
+        text.edited_at(place);
         true
     }
 
@@ -451,9 +427,7 @@ impl Texts {
             .body
             .own_words(words, Some((caret..caret, false)))
         {
-            text.draft.edited();
-            text.dropped = None;
-            text.place = place;
+            text.edited_at(place);
         }
     }
 
@@ -468,9 +442,7 @@ impl Texts {
             return;
         }
         let _ = text.draft.body.own_words(words.to_owned(), None);
-        text.draft.edited();
-        text.dropped = None;
-        text.place = place;
+        text.edited_at(place);
     }
 
     /// The editor of the note has the keyboard in the draw going on.
@@ -504,7 +476,7 @@ impl Texts {
     pub fn save_pending(&self) {
         let mut store = self.store.borrow_mut();
         let mut wrote = 0;
-        for text in &mut store.texts {
+        for text in store.texts.values_mut() {
             if text.draft.autosaves() && text.save() {
                 wrote += 1;
             }
@@ -535,7 +507,7 @@ impl Texts {
         let mut reload = crate::lookup::Changed::Nothing;
         let draw = store.draw;
         let mut wrote = 0;
-        for text in &mut store.texts {
+        for text in store.texts.values_mut() {
             // Facts of the last completed draw, which this pass only reads.
             let (shown, writing) = (text.drawn_in == draw, text.writing_in == draw);
             #[cfg(not(any(test, feature = "test-support")))]
@@ -561,7 +533,7 @@ impl Texts {
         }
         store.writes += wrote;
         // A draft shown in the last draw, or with words to keep, stays.
-        store.texts.retain(|text| {
+        store.texts.retain(|_, text| {
             text.drawn_in == draw
                 || text.writing_in == draw
                 || text.draft.unsaved()
@@ -573,11 +545,11 @@ impl Texts {
     /// Whether the timer has words to save soon, or a shown text looks at its file (the frame
     /// logic asks for a frame then).
     pub fn timer_busy(&self) -> bool {
-        self.store
-            .borrow()
+        let store = self.store.borrow();
+        store
             .texts
-            .iter()
-            .any(|text| text.draft.autosaves() || text.drawn_in == self.store.borrow().draw)
+            .values()
+            .any(|text| text.draft.autosaves() || text.drawn_in == store.draw)
     }
 
     /// `Overwrite with my draft`: the draft's words over the file's, the file's head kept. Its
@@ -635,9 +607,9 @@ impl Texts {
         let text = store
             .find(campaign, id)
             .ok_or("This text is no longer open.")?;
-        let words = text.draft.body.as_str().to_owned();
+        let words = text.draft.body.shared();
         text.draft.reload()?;
-        text.dropped = Some((words, text.draft.based_on().cloned()));
+        text.dropped = Some(text.draft.keep_dropped(words));
         Ok(())
     }
 
@@ -650,15 +622,15 @@ impl Texts {
     }
 
     /// `Undo reload`: the dropped words come back as unsaved words over the bytes the reload
-    /// read (`FileDraft::take_back`). A file that changed again since meets the conflict choice,
+    /// read (`FileDraft::undo_reload`). A file that changed again since meets the conflict choice,
     /// and one that holds another note now is this note gone (`Missing`).
     pub fn undo_reload(&self, campaign: Uuid, id: Uuid) {
         let mut store = self.store.borrow_mut();
         let Some(text) = store.find(campaign, id) else {
             return;
         };
-        if let Some((words, baseline)) = text.dropped.take() {
-            text.draft.take_back(words, baseline);
+        if let Some(body) = text.dropped.take() {
+            text.draft.undo_reload(body);
         }
     }
 
@@ -668,7 +640,7 @@ impl Texts {
         self.store
             .borrow()
             .texts
-            .iter()
+            .values()
             .filter(|text| text.campaign == campaign && text.draft.unsaved())
             .map(|text| {
                 (
@@ -694,7 +666,7 @@ impl Texts {
             .store
             .borrow()
             .texts
-            .iter()
+            .values()
             .filter(|text| {
                 text.campaign == campaign
                     && text.place == place
@@ -727,7 +699,7 @@ impl Texts {
         self.store
             .borrow()
             .texts
-            .iter()
+            .values()
             .filter(|text| text.campaign == campaign && text.place == place && text.draft.unsaved())
             .map(|text| (text.id, text.draft.file.name.clone()))
             .collect()
@@ -738,7 +710,7 @@ impl Texts {
         self.store
             .borrow()
             .texts
-            .iter()
+            .values()
             .map(|text| text.campaign)
             .collect()
     }
@@ -749,7 +721,7 @@ impl Texts {
         self.store
             .borrow()
             .texts
-            .iter()
+            .values()
             .any(|text| text.id == id && text.place == place && text.draft.unsaved())
     }
 
@@ -758,19 +730,19 @@ impl Texts {
         self.store
             .borrow()
             .texts
-            .iter()
+            .values()
             .any(|text| text.draft.unsaved())
     }
 
     /// `Discard draft` of a text whose note is gone or cannot be read: the draft leaves the
     /// store and comes back to the caller, which keeps it for `Undo discard` (`restore`).
     pub fn discard(&self, campaign: Uuid, id: Uuid) -> Option<Discarded> {
-        let mut store = self.store.borrow_mut();
-        let at = store
+        let text = self
+            .store
+            .borrow_mut()
             .texts
-            .iter()
-            .position(|text| text.campaign == campaign && text.id == id)?;
-        Some(Discarded(Box::new(store.texts.remove(at))))
+            .shift_remove(&(campaign, id))?;
+        Some(Discarded(Box::new(text)))
     }
 
     /// Whether `Undo discard` of `discarded` can be made now: refused, with its reason, while
@@ -794,25 +766,22 @@ impl Texts {
     pub fn restore(&self, discarded: Discarded) -> Result<(), (Discarded, String)> {
         let mut store = self.store.borrow_mut();
         let Discarded(mut text) = discarded;
-        let open = store
-            .texts
-            .iter()
-            .position(|open| open.campaign == text.campaign && open.id == text.id);
-        if let Some(at) = open {
-            if store.texts[at].draft.unsaved() {
+        let key = (text.campaign, text.id);
+        if let Entry::Occupied(open) = store.texts.entry(key) {
+            if open.get().draft.unsaved() {
                 let reason = format!(
                     "{} has unsaved words now. Save or discard them first.",
                     text.draft.file.name
                 );
                 return Err((Discarded(text), reason));
             }
-            let open = store.texts.remove(at);
+            let open = open.shift_remove();
             text.relative = open.relative;
             text.draft.path = open.draft.path;
             text.drawn_in = open.drawn_in;
         }
         text.draft.meet_file();
-        store.texts.push(*text);
+        store.texts.insert(key, *text);
         Ok(())
     }
 
@@ -998,18 +967,7 @@ impl Texts {
     /// The draft's words of the note, for a check.
     #[cfg(any(test, feature = "test-support"))]
     pub fn words(&self, campaign: Uuid, id: Uuid) -> Option<String> {
-        self.store
-            .borrow_mut()
-            .find(campaign, id)
-            .map(|text| text.draft.body.as_str().to_owned())
-    }
-
-    /// A test's failing disk for the note's draft (`FileDraft::failing_write`).
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn fail_writes(&self, campaign: Uuid, id: Uuid, code: Option<i32>) {
-        if let Some(text) = self.store.borrow_mut().find(campaign, id) {
-            text.draft.failing_write = code;
-        }
+        self.words_of(campaign, id)
     }
 }
 

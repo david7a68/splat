@@ -43,109 +43,52 @@ const fn rgb(hex: u32) -> Color {
     Color::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
 }
 
-#[derive(Clone, Copy)]
-pub struct Turn {
-    pub current: Color,
-    pub next: Color,
-}
-#[derive(Clone, Copy)]
-pub struct Hp {
-    pub healthy: Color,
-    pub damaged: Color,
-    pub bloodied: Color,
-    pub zero: Color,
-    pub temp: Color,
-    pub unknown: Color,
-    pub track: Color,
-}
-#[derive(Clone, Copy)]
-pub struct Participant {
-    pub absent: Color,
-    pub concentrating: Color,
-    pub condition: Color,
-    pub changed: Color,
-}
-#[derive(Clone, Copy)]
-pub struct Side {
-    pub party: Color,
-    pub enemies: Color,
-    pub other: Color,
-}
-#[derive(Clone, Copy)]
-pub struct Sync {
-    pub off: Color,
-    pub first_read: Color,
-    pub matching: Color,
-    pub pending: Color,
-    pub conflict: Color,
-    pub read_only: Color,
-    pub error: Color,
-}
-#[derive(Clone, Copy)]
-pub struct Connection {
-    pub connected: Color,
-    pub offline: Color,
-    pub busy: Color,
-}
-#[allow(dead_code)]
-#[derive(Clone, Copy)]
-pub struct Document {
-    pub clean: Color,
-    pub unsaved: Color,
-    pub saved: Color,
-    pub invalid: Color,
-    pub external: Color,
-    pub read_only: Color,
-}
-#[derive(Clone, Copy)]
-pub struct ResultTones {
-    pub error: Color,
-    pub warning: Color,
-    pub success: Color,
-    pub info: Color,
+/// The palette has the same roles in the design data and in the renderer. Mapping the
+/// palette converts every role and preserves its family.
+macro_rules! palette {
+    (roles { $($role:ident),+ } families { $($field:ident: $family:ident { $($member:ident),+ }),+ }) => {
+        $(
+            #[derive(Clone, Copy, Debug)]
+            pub struct $family<C = Color> {
+                $(pub $member: C),+
+            }
+        )+
+
+        #[derive(Clone, Copy, Debug)]
+        pub struct Colors<C = Color> {
+            $(pub $role: C,)+
+            $(pub $field: $family<C>),+
+        }
+
+        impl<C> Colors<C> {
+            pub fn map<T>(self, convert: impl Fn(C) -> T) -> Colors<T> {
+                Colors {
+                    $($role: convert(self.$role),)+
+                    $($field: $family {
+                        $($member: convert(self.$field.$member)),+
+                    }),+
+                }
+            }
+        }
+    };
 }
 
-/// One theme. A later theme is another value of this struct. Every family is
-/// complete, even where no screen uses one state yet (see the brief, section 6).
-#[allow(dead_code)]
-#[derive(Clone, Copy)]
-pub struct Colors {
-    pub page: Color,
-    pub rail: Color,
-    pub raised: Color,
-    pub well: Color,
-    pub hover: Color,
-    /// A hovered row on the raised surface (a menu's, a drop-down's, a picker's list): the page's
-    /// `hover` is too close to `raised` to see there.
-    pub raised_hover: Color,
-    pub selected: Color,
-    /// The bar at a selected row's start: the selected state's mark beside its fill, warm so it
-    /// is not read as the turn's or the focus's blue.
-    pub selected_mark: Color,
-    pub current_row: Color,
-    pub hairline: Color,
-    pub rule: Color,
-    pub field_border: Color,
-    pub text: Color,
-    pub muted: Color,
-    pub faint: Color,
-    pub disabled: Color,
-    pub accent: Color,
-    pub accent_fill: Color,
-    pub accent_hover: Color,
-    pub on_accent: Color,
-    pub focus: Color,
-    pub destructive: Color,
-    /// A microphone is live. Always with the word and the icon.
-    pub recording: Color,
-    pub turn: Turn,
-    pub hp: Hp,
-    pub participant: Participant,
-    pub side: Side,
-    pub sync: Sync,
-    pub connection: Connection,
-    pub document: Document,
-    pub result: ResultTones,
+palette! {
+    roles {
+        page, rail, raised, well, hover, raised_hover, selected, selected_mark, current_row,
+        hairline, rule, field_border, text, muted, faint, disabled, accent,
+        accent_fill, accent_hover, on_accent, focus, destructive, recording
+    }
+    families {
+        turn: Turn { current, next },
+        hp: Hp { healthy, damaged, bloodied, zero, temp, unknown, track },
+        participant: Participant { absent, concentrating, condition, changed },
+        side: Side { party, enemies, other },
+        sync: Sync { off, first_read, matching, pending, conflict, read_only, error },
+        connection: Connection { connected, offline, busy },
+        document: Document { clean, unsaved, saved, invalid, external, read_only },
+        result: ResultTones { error, warning, success, info }
+    }
 }
 
 const GREEN: Color = rgb(0x93BF97);
@@ -357,30 +300,6 @@ impl RunScale {
     }
 }
 
-/// The named type scale. See `docs/design-system.md`.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Type {
-    Display,
-    Title,
-    Section,
-    Heading,
-    Body,
-    Strong,
-    Name,
-    Small,
-    Label,
-    Numeral,
-    NumeralLarge,
-    Round,
-    Prose,
-    ProseCompact,
-    ProseStrong,
-    ProseItalic,
-    StatLabel,
-    Stat,
-    Mono,
-}
-
 pub const FAMILY_UI: &str = "ui";
 pub const FAMILY_UI_MEDIUM: &str = "ui-medium";
 pub const FAMILY_UI_SEMIBOLD: &str = "ui-semibold";
@@ -392,99 +311,55 @@ pub const FAMILY_SERIF_TITLE: &str = "serif-title";
 pub const FAMILY_SERIF_SMALL: &str = "serif-small";
 pub const FAMILY_SERIF_SMALL_STRONG: &str = "serif-small-strong";
 
-impl Type {
-    pub const ALL: [Self; 19] = [
-        Self::Display,
-        Self::Title,
-        Self::Section,
-        Self::Heading,
-        Self::Body,
-        Self::Strong,
-        Self::Name,
-        Self::Small,
-        Self::Label,
-        Self::Numeral,
-        Self::NumeralLarge,
-        Self::Round,
-        Self::Prose,
-        Self::ProseCompact,
-        Self::ProseStrong,
-        Self::ProseItalic,
-        Self::StatLabel,
-        Self::Stat,
-        Self::Mono,
-    ];
+/// Keep the name, font size, line height and family of each design role together.
+macro_rules! type_scale {
+    ($( $role:ident => ($name:literal, $size:literal, $line:literal, $family:ident) ),+ $(,)?) => {
+        /// The named type scale. See `docs/design-system.md`.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        pub enum Type { $( $role ),+ }
 
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Display => "display",
-            Self::Title => "title",
-            Self::Section => "section",
-            Self::Heading => "heading",
-            Self::Body => "body",
-            Self::Strong => "strong",
-            Self::Name => "name",
-            Self::Small => "small",
-            Self::Label => "label",
-            Self::Numeral => "numeral",
-            Self::NumeralLarge => "numeral-large",
-            Self::Round => "round",
-            Self::Prose => "prose",
-            Self::ProseCompact => "prose-compact",
-            Self::ProseStrong => "prose-strong",
-            Self::ProseItalic => "prose-italic",
-            Self::StatLabel => "stat-label",
-            Self::Stat => "stat",
-            Self::Mono => "mono",
-        }
-    }
+        impl Type {
+            pub const ALL: [Self; 19] = [$( Self::$role ),+];
 
-    pub fn size(self) -> f32 {
-        match self {
-            Self::Display => 26.0,
-            Self::Title => 20.0,
-            Self::Section => 17.0,
-            Self::Heading | Self::Body | Self::Strong | Self::Numeral => 14.0,
-            Self::Name => 15.0,
-            Self::Small => 12.0,
-            Self::Label => 11.0,
-            Self::NumeralLarge | Self::Round => 18.0,
-            Self::Prose | Self::ProseStrong | Self::ProseItalic => 16.0,
-            Self::ProseCompact => 15.0,
-            Self::StatLabel | Self::Stat | Self::Mono => 13.0,
-        }
-    }
+            pub const fn name(self) -> &'static str {
+                match self { $( Self::$role => $name ),+ }
+            }
 
-    /// The line height, for prose and for fixed rows.
-    pub fn line(self) -> f32 {
-        match self {
-            Self::Display => 32.0,
-            Self::Title => 26.0,
-            Self::Section => 23.0,
-            Self::Heading | Self::Body | Self::Strong | Self::Name | Self::Numeral => 20.0,
-            Self::Small => 16.0,
-            Self::Label => 14.0,
-            Self::NumeralLarge | Self::Round => 22.0,
-            Self::Prose | Self::ProseStrong | Self::ProseItalic => 24.0,
-            Self::ProseCompact => 22.0,
-            Self::StatLabel | Self::Stat | Self::Mono => 18.0,
-        }
-    }
+            pub const fn size(self) -> f32 {
+                match self { $( Self::$role => $size ),+ }
+            }
 
-    pub fn family(self) -> &'static str {
-        match self {
-            Self::Display | Self::Title | Self::Section => FAMILY_SERIF_TITLE,
-            Self::Heading | Self::Name | Self::Label | Self::Numeral => FAMILY_UI_SEMIBOLD,
-            Self::Body | Self::Small | Self::Mono => FAMILY_UI,
-            Self::Strong => FAMILY_UI_MEDIUM,
-            Self::NumeralLarge | Self::Round => FAMILY_UI_BOLD,
-            Self::Prose | Self::ProseCompact => FAMILY_SERIF,
-            Self::ProseStrong => FAMILY_SERIF_SEMIBOLD,
-            Self::ProseItalic => FAMILY_SERIF_ITALIC,
-            Self::StatLabel => FAMILY_SERIF_SMALL_STRONG,
-            Self::Stat => FAMILY_SERIF_SMALL,
+            pub const fn line(self) -> f32 {
+                match self { $( Self::$role => $line ),+ }
+            }
+
+            pub const fn family(self) -> &'static str {
+                match self { $( Self::$role => $family ),+ }
+            }
         }
-    }
+    };
+}
+
+type_scale! {
+    Display => ("display", 26.0, 32.0, FAMILY_SERIF_TITLE),
+    Title => ("title", 20.0, 26.0, FAMILY_SERIF_TITLE),
+    Section => ("section", 17.0, 23.0, FAMILY_SERIF_TITLE),
+    Heading => ("heading", 14.0, 20.0, FAMILY_UI_SEMIBOLD),
+    Body => ("body", 14.0, 20.0, FAMILY_UI),
+    Strong => ("strong", 14.0, 20.0, FAMILY_UI_MEDIUM),
+    Name => ("name", 15.0, 20.0, FAMILY_UI_SEMIBOLD),
+    Small => ("small", 12.0, 16.0, FAMILY_UI),
+    Label => ("label", 11.0, 14.0, FAMILY_UI_SEMIBOLD),
+    Numeral => ("numeral", 14.0, 20.0, FAMILY_UI_SEMIBOLD),
+    NumeralLarge => ("numeral-large", 18.0, 22.0, FAMILY_UI_BOLD),
+    Round => ("round", 18.0, 22.0, FAMILY_UI_BOLD),
+    Prose => ("prose", 16.0, 24.0, FAMILY_SERIF),
+    ProseCompact => ("prose-compact", 15.0, 22.0, FAMILY_SERIF),
+    ProseStrong => ("prose-strong", 16.0, 24.0, FAMILY_SERIF_SEMIBOLD),
+    ProseItalic => ("prose-italic", 16.0, 24.0, FAMILY_SERIF_ITALIC),
+    StatLabel => ("stat-label", 13.0, 18.0, FAMILY_SERIF_SMALL_STRONG),
+    Stat => ("stat", 13.0, 18.0, FAMILY_SERIF_SMALL),
+    Mono => ("mono", 13.0, 18.0, FAMILY_UI),
 }
 
 #[cfg(test)]

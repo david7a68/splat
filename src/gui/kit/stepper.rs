@@ -132,11 +132,10 @@ impl Stepper {
         self
     }
 
-    /// The new value, after a − or + or a typed number.
-    pub fn on_change(mut self, handler: impl Fn(&i64, &mut Window, &mut App) + 'static) -> Self {
-        self.on_change = Some(Rc::new(handler));
-        self
-    }
+    event_handler!(
+        /// The new value, after a − or + or a typed number.
+        on_change(&i64)
+    );
 }
 
 /// What a text field takes around its words: the input's own padding (10 px a side), the
@@ -429,7 +428,7 @@ impl RenderOnce for Stepper {
 fn wheel_layer(
     on_wheel: impl Fn(&gpui::ScrollEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    gpui::canvas(
+    super::covering_canvas(gpui::canvas(
         |bounds, window, _| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),
         move |_, hitbox, window, _| {
             window.on_mouse_event(move |event: &gpui::ScrollEvent, phase, window, cx| {
@@ -438,11 +437,7 @@ fn wheel_layer(
                 }
             });
         },
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
+    ))
 }
 
 #[cfg(test)]

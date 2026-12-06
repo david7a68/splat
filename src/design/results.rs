@@ -218,6 +218,29 @@ pub trait Owner: Clone + Eq {
     fn scope(&self) -> &Self::Scope;
 }
 
+/// Declare the scope of a result owner. The field names the campaign, folder, or run whose
+/// results are visible together. An owner with a single scope uses `()`.
+#[macro_export]
+macro_rules! result_scope {
+    ($owner:ty, ()) => {
+        impl $crate::design::results::Owner for $owner {
+            type Scope = ();
+            fn scope(&self) -> &() {
+                &()
+            }
+        }
+    };
+    ($owner:ty, $($field:tt).+ : $scope:ty) => {
+        impl $crate::design::results::Owner for $owner {
+            type Scope = $scope;
+            fn scope(&self) -> &Self::Scope {
+                &self.$($field).+
+            }
+        }
+    };
+}
+pub use crate::result_scope;
+
 /// One kind of kept result.
 pub trait Kept {
     type Owner: Owner;
@@ -255,6 +278,24 @@ pub struct Ends {
     pub disk_changed: DiskChanged,
     /// Its own action is pressed.
     pub press: Press,
+}
+
+impl Ends {
+    pub const UNDO_UNTIL_OWNER_CHANGE: Self = Self {
+        owner_changed: OwnerChanged::Ends,
+        disk_changed: DiskChanged::Stays,
+        press: Press::Undo,
+    };
+    pub const UNDO_WHILE_FILES_MATCH: Self = Self {
+        owner_changed: OwnerChanged::Ends,
+        disk_changed: DiskChanged::Checked,
+        press: Press::Undo,
+    };
+    pub const NOTICE_UNTIL_OWNER_CHANGE: Self = Self {
+        owner_changed: OwnerChanged::Ends,
+        disk_changed: DiskChanged::Stays,
+        press: Press::Nothing,
+    };
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -494,30 +535,13 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
     /// is done; Undo and then the same action again is a new action with a new order. A kind
     /// with a [`Kept::LIFE`] does not compile here: [`Results::record_timed`] arms its end.
     pub fn record(&mut self, value: T) {
-        const {
-            assert!(
-                T::LIFE.is_none(),
-                "this kind has a life: record it with `record_timed`, which arms its end"
-            )
-        };
-        self.keep(value);
+        self.keep_untimed(value);
     }
 
     /// `record`, and the owner's [`Hold`] on the entry, for a later revision on an event that is
     /// no press ([`Results::revise_held`]): the Timeline's removal follows the run's updates.
     pub fn record_held(&mut self, value: T) -> Hold {
-        const {
-            assert!(
-                T::LIFE.is_none(),
-                "this kind has a life: record it with `record_timed`, which arms its end"
-            )
-        };
-        self.keep(value);
-        let order = self
-            .entries
-            .last()
-            .map(|entry| entry.order)
-            .expect("the entry just kept");
+        let order = self.keep_untimed(value);
         Hold { order }
     }
 
@@ -526,18 +550,7 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
     /// with [`Results::undo_or_refuse_kept`], which keeps a refusal on the entry, and reads the
     /// entry with [`Results::get_by`] only when the store's revision changed.
     pub fn record_ticketed(&mut self, value: T) -> Ticket {
-        const {
-            assert!(
-                T::LIFE.is_none(),
-                "this kind has a life: record it with `record_timed`, which arms its end"
-            )
-        };
-        self.keep(value);
-        let order = self
-            .entries
-            .last()
-            .map(|entry| entry.order)
-            .expect("the entry just kept");
+        let order = self.keep_untimed(value);
         Ticket { order }
     }
 
@@ -549,14 +562,8 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
         hold: &Hold,
         change: impl FnOnce(&mut T) -> R,
     ) -> Result<R, Gone> {
-        let entry = self
-            .entries
-            .iter_mut()
-            .find(|entry| entry.order == hold.order)
-            .ok_or(Gone)?;
-        let done = change(&mut entry.value);
-        self.changed();
-        Ok(done)
+        let at = self.position_by(hold.order).ok_or(Gone)?;
+        Ok(self.revise_at(at, change))
     }
 
     /// `record` for a kind with a [`Kept::LIFE`]: it also asks `ctx` for a repaint at its end
@@ -577,7 +584,17 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
         self.expire(ctx);
     }
 
-    fn keep(&mut self, value: T) {
+    fn keep_untimed(&mut self, value: T) -> ResultOrder {
+        const {
+            assert!(
+                T::LIFE.is_none(),
+                "this kind has a life: record it with `record_timed`, which arms its end"
+            )
+        };
+        self.keep(value)
+    }
+
+    fn keep(&mut self, value: T) -> ResultOrder {
         let owner = value.owner();
         self.entries.retain(|entry| !entry.is(&owner));
         let order = act_order();
@@ -590,6 +607,7 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
             lock: None,
         });
         self.changed();
+        order
     }
 
     /// The owner's update for a kind with a [`Kept::LIFE`]: each result whose life passed on the
@@ -715,6 +733,15 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
         self.entries.iter().position(|entry| entry.is(owner))
     }
 
+    fn position_by(&self, order: ResultOrder) -> Option<usize> {
+        self.entries.iter().position(|entry| entry.order == order)
+    }
+
+    fn remove_at(&mut self, at: usize) -> T {
+        self.changed();
+        self.entries.remove(at).value
+    }
+
     /// Undo the owner's result with `run`. The result leaves the store only when `run` returns
     /// `Ok`; then it is returned with `run`'s value. On `Err` it stays, with its order, so its
     /// Undo can be pressed again. `None`: the owner has no result.
@@ -723,17 +750,8 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
         owner: &O,
         run: impl FnOnce(&T) -> Result<R, E>,
     ) -> Option<Result<(T, R), E>> {
-        const {
-            assert!(
-                matches!(T::ENDS.press, Press::Undo),
-                "this kind has no Undo: its press is not `Press::Undo`"
-            )
-        };
-        let at = self.position(owner)?;
-        Some(run(&self.entries[at].value).map(|done| {
-            self.changed();
-            (self.entries.remove(at).value, done)
-        }))
+        const { Self::assert_undo() };
+        self.position(owner).map(|at| self.undo_at(at, run))
     }
 
     /// The Undo of the entry `ticket` names, as `undo` does by owner: it leaves only when `run`
@@ -744,24 +762,25 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
         ticket: Ticket,
         run: impl FnOnce(&T) -> Result<R, E>,
     ) -> Result<(T, R), ByTicket<E>> {
-        const {
-            assert!(
-                matches!(T::ENDS.press, Press::Undo),
-                "this kind has no Undo: its press is not `Press::Undo`"
-            )
-        };
-        let at = self
-            .entries
-            .iter()
-            .position(|entry| entry.order == ticket.order)
-            .ok_or(ByTicket::Gone)?;
-        match run(&self.entries[at].value) {
-            Ok(done) => {
-                self.changed();
-                Ok((self.entries.remove(at).value, done))
-            }
-            Err(error) => Err(ByTicket::Failed(error)),
-        }
+        const { Self::assert_undo() };
+        let at = self.position_by(ticket.order).ok_or(ByTicket::Gone)?;
+        self.undo_at(at, run).map_err(ByTicket::Failed)
+    }
+
+    const fn assert_undo() {
+        assert!(
+            matches!(T::ENDS.press, Press::Undo),
+            "this kind has no Undo: its press is not `Press::Undo`"
+        );
+    }
+
+    fn undo_at<R, E>(
+        &mut self,
+        at: usize,
+        run: impl FnOnce(&T) -> Result<R, E>,
+    ) -> Result<(T, R), E> {
+        let done = run(&self.entries[at].value)?;
+        Ok((self.remove_at(at), done))
     }
 
     /// The opt-in recorded Undo: as [`Results::undo_by`], and a refused attempt is kept. On
@@ -786,20 +805,14 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
         ticket: &Ticket,
         run: impl FnOnce(&T) -> Result<R, Refusal>,
     ) -> Result<(T, R), ByTicket<()>> {
-        const {
-            assert!(
-                matches!(T::ENDS.press, Press::Undo),
-                "this kind has no Undo: its press is not `Press::Undo`"
-            )
-        };
+        const { Self::assert_undo() };
         let at = self.at_order(ticket.order).ok_or(ByTicket::Gone)?;
         let result = run(&self.entries[at].value);
         let order = act_order();
-        // Either way its line changes: it goes, or it opens with the refusal's words.
-        self.changed();
         match result {
-            Ok(done) => Ok((self.entries.remove(at).value, done)),
+            Ok(done) => Ok((self.remove_at(at), done)),
             Err(refusal) => {
+                self.changed();
                 self.entries[at].refused = Some(Refused { order, refusal });
                 Err(ByTicket::Failed(()))
             }
@@ -846,31 +859,23 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
 
     /// The offer `ticket` names, used up by its press; `None` when it was replaced or ended.
     pub fn use_press_by(&mut self, ticket: Ticket) -> Option<T> {
-        const {
-            assert!(
-                matches!(T::ENDS.press, Press::Use),
-                "this kind is not used up by its press: its press is not `Press::Use`"
-            )
-        };
-        let at = self
-            .entries
-            .iter()
-            .position(|entry| entry.order == ticket.order)?;
-        self.changed();
-        Some(self.entries.remove(at).value)
+        const { Self::assert_use() };
+        let at = self.position_by(ticket.order)?;
+        Some(self.remove_at(at))
     }
 
     /// The owner's offer, used up by its press whatever the action's outcome.
     pub fn use_press(&mut self, owner: &O) -> Option<T> {
-        const {
-            assert!(
-                matches!(T::ENDS.press, Press::Use),
-                "this kind is not used up by its press: its press is not `Press::Use`"
-            )
-        };
+        const { Self::assert_use() };
         let at = self.position(owner)?;
-        self.changed();
-        Some(self.entries.remove(at).value)
+        Some(self.remove_at(at))
+    }
+
+    const fn assert_use() {
+        assert!(
+            matches!(T::ENDS.press, Press::Use),
+            "this kind is not used up by its press: its press is not `Press::Use`"
+        );
     }
 
     /// Change the value of the entry `ticket` names, in place: the same entry, so the same
@@ -884,15 +889,8 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
         ticket: &Ticket,
         change: impl FnOnce(&mut T) -> R,
     ) -> Result<R, Gone> {
-        let entry = self
-            .entries
-            .iter_mut()
-            .find(|entry| entry.order == ticket.order)
-            .ok_or(Gone)?;
-        let done = change(&mut entry.value);
-        // A change in place, which the store cannot see: its words may differ.
-        self.changed();
-        Ok(done)
+        let at = self.position_by(ticket.order).ok_or(Gone)?;
+        Ok(self.revise_at(at, change))
     }
 
     /// `revise_by` for the owner's entry, whichever it is now. [`Gone`] when the owner has none.
@@ -901,14 +899,14 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
     /// in the same frame as the read it follows (Sessions' `end_what_changed` holds only the
     /// session, not a ticket).
     pub fn revise<R>(&mut self, owner: &O, change: impl FnOnce(&mut T) -> R) -> Result<R, Gone> {
-        let entry = self
-            .entries
-            .iter_mut()
-            .find(|entry| entry.is(owner))
-            .ok_or(Gone)?;
-        let done = change(&mut entry.value);
+        let at = self.position(owner).ok_or(Gone)?;
+        Ok(self.revise_at(at, change))
+    }
+
+    fn revise_at<R>(&mut self, at: usize, change: impl FnOnce(&mut T) -> R) -> R {
+        let done = change(&mut self.entries[at].value);
         self.changed();
-        Ok(done)
+        done
     }
 
     /// `revise_by` for every entry whose value `holds` (a note file moved, and each Undo that
@@ -935,20 +933,15 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
     /// The one event for a kind whose words or Undo rest on state that a later write or a
     /// reload can change (R11: a copy's registration says what the campaign chose, until the
     /// copy's use changes). Each entry checks that state itself ([`Reconcile`]) and is revised
-    /// in place through [`Results::revise_by`]: the same entry, ticket, order and Undo. The
+    /// in place: the same entry, ticket, order and Undo. The
     /// caller picks no entry, so no predicate reaches a newer result. Call it when the state's
     /// generation changes (a reload), never each frame: a check may read files.
     pub fn reconcile(&mut self, with: &T::With)
     where
         T: Reconcile,
     {
-        let tickets: Vec<Ticket> = self
-            .entries
-            .iter()
-            .map(|entry| Ticket { order: entry.order })
-            .collect();
-        for ticket in &tickets {
-            let _ = self.revise_by(ticket, |value| value.reconcile(with));
+        for at in 0..self.entries.len() {
+            self.revise_at(at, |value| value.reconcile(with));
         }
     }
 
@@ -1186,11 +1179,7 @@ mod tests {
 
     impl Kept for Done {
         type Owner = Note;
-        const ENDS: Ends = Ends {
-            owner_changed: OwnerChanged::Ends,
-            disk_changed: DiskChanged::Checked,
-            press: Press::Undo,
-        };
+        const ENDS: Ends = Ends::UNDO_WHILE_FILES_MATCH;
         fn owner(&self) -> Note {
             self.note.clone()
         }
@@ -1542,11 +1531,7 @@ mod tests {
         struct Linked(ById, &'static str);
         impl Kept for Linked {
             type Owner = ById;
-            const ENDS: Ends = Ends {
-                owner_changed: OwnerChanged::Ends,
-                disk_changed: DiskChanged::Checked,
-                press: Press::Undo,
-            };
+            const ENDS: Ends = Ends::UNDO_WHILE_FILES_MATCH;
             fn owner(&self) -> ById {
                 self.0.clone()
             }
@@ -1858,12 +1843,8 @@ mod tests {
         struct Timed(Note, String);
         impl Kept for Timed {
             type Owner = Note;
-            const ENDS: Ends = Ends {
-                owner_changed: OwnerChanged::Ends,
-                disk_changed: DiskChanged::Stays,
-                // A plain notice: only a kind with no action ends by time.
-                press: Press::Nothing,
-            };
+            // A plain notice: only a kind with no action ends by time.
+            const ENDS: Ends = Ends::NOTICE_UNTIL_OWNER_CHANGE;
             const LIFE: Option<Duration> = Some(Duration::from_secs(30));
             fn owner(&self) -> Note {
                 self.0.clone()
@@ -1982,20 +1963,17 @@ mod tests {
     /// The staged counts of `STAGED`: a new call fails, and a lower count asks to lower it.
     #[test]
     fn staged_calls_only_shrink() {
-        let mut files = Vec::new();
-        collect(&crate::workspace().join("src"), &mut files);
-        collect(&crate::workspace().join("crates/campaign/src"), &mut files);
         let mut faults = Vec::new();
-        for (pattern, instead, allowed) in STAGED {
-            for (path, text) in &files {
-                // The store itself and this table name the patterns.
-                if path == "src/design/results.rs" {
-                    continue;
-                }
+        crate::rust_sources(&["src", "crates/campaign/src"], |path, text| {
+            // The store itself and this table name the patterns.
+            if path == "src/design/results.rs" {
+                return;
+            }
+            for (pattern, instead, allowed) in STAGED {
                 let count = text.matches(pattern).count();
                 let allowed = allowed
                     .iter()
-                    .find(|(file, _)| file == path)
+                    .find(|(file, _)| *file == path)
                     .map_or(0, |(_, count)| *count);
                 if count > allowed {
                     faults.push(format!(
@@ -2007,7 +1985,7 @@ mod tests {
                     ));
                 }
             }
-        }
+        });
         assert!(faults.is_empty(), "{}", faults.join("\n"));
     }
 
@@ -2019,8 +1997,6 @@ mod tests {
     /// or `RefCell` inside one is not `Sync` and does not compile.
     #[test]
     fn results_are_never_behind_interior_mutability() {
-        let mut files = Vec::new();
-        collect(&crate::workspace().join("src"), &mut files);
         let wrappers: Vec<String> = ["Cell", "RefCell", "OnceCell", "Mutex", "RwLock"]
             .into_iter()
             .flat_map(|w| {
@@ -2059,8 +2035,12 @@ mod tests {
             }
         }
         let mut faults = Vec::new();
-        for (path, text) in &files {
-            let compact: String = code_only(text).split_whitespace().collect();
+        crate::rust_sources(&["src"], |path, text| {
+            let mut compact = String::new();
+            let tokens = text
+                .parse()
+                .unwrap_or_else(|error| panic!("{path} does not parse: {error}"));
+            compact_tokens(tokens, &mut compact);
             for pattern in &patterns {
                 if compact.contains(pattern.as_str()) {
                     faults.push(format!(
@@ -2068,131 +2048,34 @@ mod tests {
                     ));
                 }
             }
-        }
+        });
         assert!(faults.is_empty(), "{}", faults.join("\n"));
     }
 
-    /// The code of `text` with string and char literals and comments blanked, kept to the same
-    /// length and lines, so brackets in them do not count.
-    fn code_only(text: &str) -> String {
-        let chars: Vec<char> = text.chars().collect();
-        let mut out = String::with_capacity(text.len());
-        let mut i = 0;
-        let blank = |out: &mut String, c: char| out.push(if c == '\n' { '\n' } else { ' ' });
-        while i < chars.len() {
-            let c = chars[i];
-            let next = chars.get(i + 1).copied();
-            if c == '/' && next == Some('/') {
-                while i < chars.len() && chars[i] != '\n' {
-                    blank(&mut out, chars[i]);
-                    i += 1;
+    /// Code tokens for the spelling check, without whitespace, comments or literal text.
+    fn compact_tokens(tokens: proc_macro2::TokenStream, out: &mut String) {
+        use proc_macro2::{Delimiter, TokenTree};
+        for token in tokens {
+            match token {
+                TokenTree::Group(group) => {
+                    let (open, close) = match group.delimiter() {
+                        Delimiter::Parenthesis => ("(", ")"),
+                        Delimiter::Brace => ("{", "}"),
+                        Delimiter::Bracket => ("[", "]"),
+                        Delimiter::None => ("", ""),
+                    };
+                    out.push_str(open);
+                    compact_tokens(group.stream(), out);
+                    out.push_str(close);
                 }
-            } else if c == '/' && next == Some('*') {
-                let mut depth = 0;
-                while i < chars.len() {
-                    if chars[i] == '/' && chars.get(i + 1) == Some(&'*') {
-                        depth += 1;
-                        blank(&mut out, '/');
-                        blank(&mut out, '*');
-                        i += 2;
-                    } else if chars[i] == '*' && chars.get(i + 1) == Some(&'/') {
-                        depth -= 1;
-                        blank(&mut out, '*');
-                        blank(&mut out, '/');
-                        i += 2;
-                        if depth == 0 {
-                            break;
-                        }
-                    } else {
-                        blank(&mut out, chars[i]);
-                        i += 1;
+                TokenTree::Ident(name) => out.push_str(&name.to_string()),
+                TokenTree::Punct(mark) => out.push(mark.as_char()),
+                TokenTree::Literal(value) => {
+                    let value = value.to_string();
+                    if value.starts_with(|c: char| c.is_ascii_digit()) {
+                        out.push_str(&value);
                     }
                 }
-            } else if c == 'r'
-                && matches!(next, Some('"') | Some('#'))
-                && (i == 0 || !(chars[i - 1].is_alphanumeric() || chars[i - 1] == '_'))
-            {
-                let mut j = i + 1;
-                let mut hashes = 0;
-                while chars.get(j) == Some(&'#') {
-                    hashes += 1;
-                    j += 1;
-                }
-                if chars.get(j) != Some(&'"') {
-                    out.push(c);
-                    i += 1;
-                    continue;
-                }
-                j += 1;
-                while j < chars.len() {
-                    if chars[j] == '"' && (0..hashes).all(|h| chars.get(j + 1 + h) == Some(&'#')) {
-                        j += 1 + hashes;
-                        break;
-                    }
-                    j += 1;
-                }
-                for &skipped in &chars[i..j.min(chars.len())] {
-                    blank(&mut out, skipped);
-                }
-                i = j;
-            } else if c == '"' {
-                blank(&mut out, c);
-                i += 1;
-                while i < chars.len() && chars[i] != '"' {
-                    if chars[i] == '\\' {
-                        blank(&mut out, chars[i]);
-                        i += 1;
-                    }
-                    if i < chars.len() {
-                        blank(&mut out, chars[i]);
-                        i += 1;
-                    }
-                }
-                if i < chars.len() {
-                    blank(&mut out, '"');
-                    i += 1;
-                }
-            } else if c == '\'' {
-                // A char literal ('{', '\n', '\u{7b}'); otherwise a lifetime.
-                let close = if next == Some('\\') {
-                    (i + 2..chars.len().min(i + 12)).find(|&j| chars[j] == '\'')
-                } else {
-                    (chars.get(i + 2) == Some(&'\'')).then_some(i + 2)
-                };
-                match close {
-                    Some(end) => {
-                        for &skipped in &chars[i..=end] {
-                            blank(&mut out, skipped);
-                        }
-                        i = end + 1;
-                    }
-                    None => {
-                        out.push(c);
-                        i += 1;
-                    }
-                }
-            } else {
-                out.push(c);
-                i += 1;
-            }
-        }
-        out
-    }
-
-    fn collect(folder: &std::path::Path, files: &mut Vec<(String, String)>) {
-        for item in std::fs::read_dir(folder).expect("read source folder") {
-            let path = item.expect("source entry").path();
-            if path.is_dir() {
-                collect(&path, files);
-            } else if path.extension().is_some_and(|ext| ext == "rs") {
-                let text = std::fs::read_to_string(&path).expect("read source file");
-                files.push((
-                    path.strip_prefix(crate::workspace())
-                        .expect("path in workspace")
-                        .to_string_lossy()
-                        .replace('\\', "/"),
-                    text,
-                ));
             }
         }
     }

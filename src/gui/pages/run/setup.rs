@@ -59,21 +59,14 @@ pub(super) fn render(
                 .flex()
                 .flex_col()
                 .child(
-                    panel::group_drop_zone(
-                        div().flex().flex_col().flex_1().min_h_0(),
-                        "run-setup-drop",
-                        cx,
-                    )
-                    .child(kit::scroll_column("run-setup-rows", rows(run, cx))),
+                    panel::group_drop_zone(kit::v_flex().flex_1().min_h_0(), "run-setup-drop", cx)
+                        .child(kit::scroll_column("run-setup-rows", rows(run, cx))),
                 )
                 .children(message_footer(run, cx)),
         )
         .child(kit::rule())
         .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
+            kit::h_flex()
                 .pt(theme::XS)
                 .h(px(super::live::FOOTER_HEIGHT))
                 .flex_none()
@@ -95,9 +88,7 @@ pub(super) fn render(
 fn message_footer(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
     let messages = super::footer::messages(run, true, cx);
     (!messages.is_empty()).then(|| {
-        div()
-            .flex()
-            .flex_col()
+        kit::v_flex()
             .flex_none()
             .gap(theme::S)
             .py(theme::S)
@@ -117,9 +108,7 @@ fn header(
     let blocked = run.setup_blocked();
     let default_roll = run.initiative.grouping;
     let tied = run.tied_count();
-    let mut title = div()
-        .flex()
-        .flex_col()
+    let mut title = kit::v_flex()
         .flex_1()
         .min_w_0()
         .child(run_title(run, run.state_words(false)));
@@ -149,9 +138,7 @@ fn header(
                 .on_click(on_command(cx, Command::RollNpcs(mode))),
         );
     }
-    let roll = div()
-        .flex()
-        .flex_row()
+    let roll = kit::flex_row()
         .gap(px(2.0))
         .child(
             kit::Button::secondary("run-roll-npcs", "Roll NPCs")
@@ -163,7 +150,7 @@ fn header(
                 .on_click(roll_npcs(cx, default_roll)),
         )
         .child(modes);
-    let begin = div().flex().flex_col().items_end().child(
+    let begin = kit::v_flex().items_end().child(
         kit::Button::primary("run-begin-combat", "Begin combat")
             .density(Density::Glance)
             .when_some(begin_focus, |button, handle| button.focus_handle(handle))
@@ -173,9 +160,7 @@ fn header(
                 run.run_command(Command::Begin);
             })),
     );
-    let first = div()
-        .flex()
-        .flex_row()
+    let first = kit::flex_row()
         .items_start()
         .gap(theme::S)
         .child(title)
@@ -184,11 +169,9 @@ fn header(
     // Why Begin combat waits, or who goes first, on the line under the header: it wraps there
     // and never pushes the button into the side panel.
     let ready = if let Some(reason) = blocked.clone() {
-        div()
-            .flex()
-            .flex_row()
+        kit::flex_row()
             .justify_end()
-            .child(kit::text(Type::Small, c.muted, reason).min_w_0())
+            .child(kit::secondary_text(reason).min_w_0())
             .into_any_element()
     } else {
         let first = run
@@ -208,27 +191,18 @@ fn header(
         );
         // The status's mark, then its words as kit text, which records them where they are
         // drawn (`Shell::texts`).
-        div()
-            .flex()
-            .flex_row()
+        kit::flex_row()
             .justify_end()
             .items_start()
             .gap(theme::XS)
             .child(kit::icon(icons::OK, Type::Small, c.muted).flex_none())
-            .child(kit::text(Type::Small, c.muted, words).min_w_0())
+            .child(kit::secondary_text(words).min_w_0())
             .into_any_element()
     };
     let undo = if run.history.is_empty() {
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
+        kit::h_flex()
             .gap(theme::S)
-            .child(kit::text(
-                Type::Small,
-                c.muted,
-                run.empty_undo_words().to_owned(),
-            ))
+            .child(kit::secondary_text(run.empty_undo_words().to_owned()))
             .child(super::undo_button(
                 run,
                 &super::page_scope(),
@@ -257,19 +231,14 @@ fn header(
         .density(Density::Read)
         .selected(run.panel == Panel::Groups && !run.hide_panel)
         .on_click(on_run(cx, |run| run.show_arrivals()));
-    div()
-        .flex()
-        .flex_col()
+    kit::v_flex()
         .flex_none()
         .gap(theme::XS)
         .pb(theme::XS)
         .child(first)
         .child(ready)
         .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
+            kit::h_flex()
                 .gap(theme::S)
                 .h(Density::Read.control())
                 .child(add)
@@ -301,10 +270,8 @@ fn roster_faults(run: &Run) -> Vec<AnyElement> {
 /// The rows, under their `INITIATIVE` label.
 fn rows(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
     let c = colors();
-    let mut column = div().flex().flex_col().w_full().child(
-        div()
-            .flex()
-            .flex_row()
+    let mut column = kit::v_flex().w_full().child(
+        kit::flex_row()
             .h(px(28.0))
             .items_end()
             .child(div().flex_1())
@@ -352,7 +319,6 @@ fn row(
     everyone_set: bool,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let c = colors();
     let p = &run.state.participants[index];
     let selected = run.panel == Panel::Record && run.selected == index;
     let detail = detail_line(run, p);
@@ -377,7 +343,7 @@ fn row(
         .min_h(Density::Scan.control())
         .px(theme::S)
         .cursor_pointer()
-        .child(kit::text(Type::Body, c.text, name.clone()))
+        .child(kit::body_text(name.clone()))
         .on_click(on_run(cx, move |run| {
             run.selected = index;
             run.return_focus = run.lookup_open;
@@ -400,7 +366,7 @@ fn row(
                 .into_iter()
                 .enumerate()
                 .flat_map(|(at, (words, color))| {
-                    let dot = (at > 0).then(|| kit::text(Type::Small, c.muted, "·"));
+                    let dot = (at > 0).then(|| kit::secondary_text("·"));
                     dot.into_iter()
                         .chain(std::iter::once(kit::text(Type::Small, color, words)))
                 }),
@@ -570,14 +536,12 @@ fn row(
             div()
                 .w(px(36.0))
                 .flex_none()
-                .child(kit::text(Type::Small, c.muted, place.clone())),
+                .child(kit::secondary_text(place.clone())),
             format!("Place of {name}: {place}"),
         ))
         .child(div().w(px(100.0)).flex_none().child(absent))
         .child(menu);
-    let mut block = div()
-        .flex()
-        .flex_col()
+    let mut block = kit::v_flex()
         .w_full()
         .relative()
         .when(selected, kit::selected_look)
@@ -588,10 +552,7 @@ fn row(
         let mode = p.initiative_mode;
         let modes = [-1_i8, 0, 1];
         block = block.child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
+            kit::h_flex()
                 .gap(theme::M)
                 .pl(theme::S)
                 .pb(theme::XS)
@@ -612,17 +573,14 @@ fn row(
                     )
                     .width(px(170.0))
                     .density(Density::Read)
-                    .on_select(cx.listener(
-                        move |root: &mut SplatRoot, at: &usize, _, cx| {
-                            if let Some(run) = root.app.encounters.run_mut()
-                                && let Some(picked) = modes.get(*at).copied()
-                                && picked != mode
-                            {
-                                run.run_command(Command::RollMode(index, picked));
-                            }
-                            cx.notify();
-                        },
-                    )),
+                    .on_select(kit::on_edit(cx, move |root, at: &usize| {
+                        if let Some(run) = root.app.encounters.run_mut()
+                            && let Some(picked) = modes.get(*at).copied()
+                            && picked != mode
+                        {
+                            run.run_command(Command::RollMode(index, picked));
+                        }
+                    })),
                 ),
         );
     }
@@ -696,20 +654,17 @@ fn initiative_field(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> Any
             .name(format!("Initiative for {}", p.name))
             .tight()
             .focus(focus)
-            .on_change(
-                cx.listener(move |root: &mut SplatRoot, words: &str, _, cx| {
-                    if let Some(run) = root.app.encounters.run_mut() {
-                        let text = super::number_text(words);
-                        let parsed = crate::design::parse_signed(&text);
-                        run.setup_inputs.insert(index, text);
-                        run.focus_field = None;
-                        if parsed != run.state.participants[index].initiative {
-                            run.run_command(Command::Initiative(index, parsed));
-                        }
+            .on_change(kit::on_edit(cx, move |root, words: &str| {
+                if let Some(run) = root.app.encounters.run_mut() {
+                    let text = super::number_text(words);
+                    let parsed = crate::design::parse_signed(&text);
+                    run.setup_inputs.insert(index, text);
+                    run.focus_field = None;
+                    if parsed != run.state.participants[index].initiative {
+                        run.run_command(Command::Initiative(index, parsed));
                     }
-                    cx.notify();
-                }),
-            )
+                }
+            }))
             .on_enter(plain(cx, move |root, _, cx| {
                 if let Some(run) = root.app.encounters.run_mut() {
                     run.initiative_entered(index);

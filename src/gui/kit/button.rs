@@ -13,15 +13,15 @@
 //!   with `…` in the room its parent gives, and the whole words are its hover and its name.
 use super::focus::Ring;
 use super::{OnClick, target, tooltip::tip};
+use crate::gui::kit::wrapping_row;
 use crate::gui::theme::{
     CONTROL_HEIGHT, Density, FOCUS_WIDTH, HAIRLINE_WIDTH, ICON_SLOT, M, RADIUS_CONTROL, S, Type,
     TypeExt, XS, colors,
 };
 use gpui::{
-    App, ClickEvent, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, Pixels,
-    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
+    App, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
-use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Kind {
@@ -135,6 +135,23 @@ impl Button {
         Self::new(Kind::Secondary, id, label)
     }
 
+    /// The main action when this view gives it that role, otherwise a secondary action.
+    pub fn primary_when(
+        primary: bool,
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+    ) -> Self {
+        Self::new(
+            if primary {
+                Kind::Primary
+            } else {
+                Kind::Secondary
+            },
+            id,
+            label,
+        )
+    }
+
     /// A light action among words or in a row: no edge, `S` padding.
     pub fn quiet(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
         Self::new(Kind::Quiet, id, label)
@@ -230,14 +247,10 @@ impl Button {
         self
     }
 
-    /// What a press does.
-    pub fn on_click(
-        mut self,
-        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_click = Some(Rc::new(handler));
-        self
-    }
+    event_handler!(
+        /// What a press does.
+        on_click(&gpui::ClickEvent)
+    );
 
     /// Whether it is the view's one primary action (a dialog gives the keyboard to a safe one).
     pub(super) fn is_primary(&self) -> bool {
@@ -432,22 +445,13 @@ impl RenderOnce for Button {
                         .min_w_0()
                         .truncate()
                         .child(self.label.clone())
-                        .child(
-                            gpui::canvas(
-                                |_, _, _| {},
-                                move |bounds, _, window, cx| {
-                                    let now = bounds.size.width + px(0.5) < needs;
-                                    if *cut.read(cx) != now {
-                                        cut.update(cx, |cut, _| *cut = now);
-                                        window.refresh();
-                                    }
-                                },
-                            )
-                            .absolute()
-                            .top_0()
-                            .left_0()
-                            .size_full(),
-                        ),
+                        .child(super::on_paint(move |bounds, window, cx| {
+                            let now = bounds.size.width + px(0.5) < needs;
+                            if *cut.read(cx) != now {
+                                cut.update(cx, |cut, _| *cut = now);
+                                window.refresh();
+                            }
+                        })),
                 )
             }
             None => button.child(self.label.clone()),
@@ -530,27 +534,20 @@ pub fn line(actions: impl IntoIterator<Item = Button>) -> gpui::Div {
     // hang: at a line's start the action stands where `line_start` puts it, and after another
     // it stands `reach - hang` (at least `S`) after that one's frame.
     let reach = actions.iter().map(Button::hang).fold(px(0.0), Pixels::max) + S;
-    div()
-        .flex()
-        .flex_row()
-        .flex_wrap()
-        .items_center()
-        .gap_y(S)
-        .ml(-reach)
-        .children(
-            actions
-                .into_iter()
-                // An action shrinks only when it is alone on its line and still too wide.
-                // (A flex box, so the action shrinks with it; its own hang stays a margin.)
-                .map(|action| {
-                    div()
-                        .flex()
-                        .flex_shrink(1.0)
-                        .min_w_0()
-                        .ml(reach)
-                        .child(action)
-                }),
-        )
+    wrapping_row().gap_y(S).ml(-reach).children(
+        actions
+            .into_iter()
+            // An action shrinks only when it is alone on its line and still too wide.
+            // (A flex box, so the action shrinks with it; its own hang stays a margin.)
+            .map(|action| {
+                div()
+                    .flex()
+                    .flex_shrink(1.0)
+                    .min_w_0()
+                    .ml(reach)
+                    .child(action)
+            }),
+    )
 }
 
 /// A disabled control is drawn at this opacity.
@@ -614,13 +611,7 @@ impl IconButton {
         self
     }
 
-    pub fn on_click(
-        mut self,
-        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_click = Some(Rc::new(handler));
-        self
-    }
+    event_handler!(on_click(&gpui::ClickEvent));
 }
 
 impl RenderOnce for IconButton {

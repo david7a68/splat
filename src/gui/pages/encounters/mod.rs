@@ -75,9 +75,6 @@ pub struct State {
     pub ledger_keys: crate::gui::kit::KeyList,
 }
 
-/// Once, when the root is built.
-pub(crate) fn init(_root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context<SplatRoot>) {}
-
 /// Once per frame, before anything draws: the roster pane's scroll place ends when its draft
 /// closes (no encounter or group is open), so the same file opened again starts at the top.
 pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context<SplatRoot>) {
@@ -121,10 +118,7 @@ pub(crate) fn render(
     let body = match shown {
         None => div().into_any_element(),
         Some(PageShown::OtherCampaign(fault)) => div()
-            .child(crate::gui::kit::Message::new(
-                crate::gui::kit::messages::tone(fault.tone),
-                fault.words,
-            ))
+            .child(crate::gui::kit::Message::new(fault.tone, fault.words))
             .into_any_element(),
         Some(PageShown::List) => list::render(root, window, cx),
         Some(PageShown::Encounter) => editor::render(root, window, cx),

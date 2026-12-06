@@ -11,14 +11,7 @@ use splat::content::{
     dice_text::{self, D20, RollLink},
 };
 
-pub const ABILITIES: [&str; 6] = [
-    "strength",
-    "dexterity",
-    "constitution",
-    "intelligence",
-    "wisdom",
-    "charisma",
-];
+pub use splat_content::combat::ABILITIES;
 pub const DETAILS: [(&str, &str); 10] = [
     ("movement_text", "Speed"),
     ("skills_text", "Skills"),

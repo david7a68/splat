@@ -491,16 +491,8 @@ mod tests {
         parse::prepare(
             source,
             &parse::Inputs {
-                mode: parse::Mode::Reader,
-                index: None,
-                from: None,
                 art,
-                managed: None,
-                sections: None,
-                folds: &crate::gui::kit::markdown::parse::as_written,
-                fold_headings: false,
-                embeds: None,
-                source: parse::Source::Tracked,
+                ..parse::Inputs::reader(parse::Source::Tracked)
             },
         )
     }

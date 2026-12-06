@@ -263,8 +263,9 @@ pub(super) fn matches(shown: &Shown<'_>, within: Range<usize>, query: &Needle) -
 
 #[cfg(test)]
 mod tests {
-    use super::super::parse::{Inputs, Mode, Source, prepare};
+    use super::super::parse::{Inputs, Source, prepare};
     use super::*;
+    use crate::gui::kit::v_flex;
 
     /// Each match of `query` in `markdown`, as Read (or Write, `written`) draws it, with the
     /// open block at `hole`: the drawn words it marks (a cell as `row,column=words`), else its
@@ -297,22 +298,11 @@ mod tests {
     ) -> Vec<(String, Option<String>)> {
         let prepared = prepare(
             markdown,
-            &Inputs {
-                mode: Mode::Reader,
-                index: None,
-                from: None,
-                art: &|_| None,
-                managed: None,
-                sections: None,
-                folds: &crate::gui::kit::markdown::parse::as_written,
-                fold_headings: false,
-                embeds: None,
-                source: if written {
-                    Source::Written
-                } else {
-                    Source::Tracked
-                },
-            },
+            &Inputs::reader(if written {
+                Source::Written
+            } else {
+                Source::Tracked
+            }),
         );
         let shown = Shown {
             blocks: &prepared.blocks,
@@ -426,9 +416,7 @@ mod tests {
         shell.update(move |root, _, cx| {
             let find = draw.clone();
             root.pages.reader.preview = Some(std::rc::Rc::new(move |_, _, _| {
-                div()
-                    .flex()
-                    .flex_col()
+                v_flex()
                     .w(gpui::px(600.0))
                     .child(FindBar::new("find", &find))
                     .child(
@@ -456,9 +444,7 @@ mod tests {
             shell.press("ctrl-a");
             shell.type_text(words);
             shell
-                .texts()
-                .into_iter()
-                .map(|(text, _)| text)
+                .visible_words()
                 .find(|text| text.contains(" of ") || text == "No matches")
         };
         assert_eq!(count(&mut shell, "A gate").as_deref(), Some("1 of 1"));

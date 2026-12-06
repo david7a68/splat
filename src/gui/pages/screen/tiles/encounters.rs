@@ -28,6 +28,7 @@ use crate::design::memo::{Memo, Revised, Revision};
 use crate::design::outcome::{KeptLine, PaneFrame, Said, UndoStep};
 use crate::encounter_run::JoinRefused;
 use crate::gui::pages::sessions::{plan_act, with_plan};
+use crate::gui::theme::TypeFace;
 use crate::gui::theme::{MIN_TARGET, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::screen::{FreeWords, TabKey, TileAnswer};
@@ -94,7 +95,7 @@ pub(super) fn view(
         root,
         room,
         list,
-        MIN_TARGET + Type::Small.line() + XS * 2.0,
+        MIN_TARGET + Type::Small.line_px() + XS * 2.0,
         move |root, at, controls, window, cx| {
             row(
                 root,
@@ -356,10 +357,7 @@ fn line(row: &ComingRow) -> Line {
         ComingRow::Many(row) => {
             let words = format!("{} {}", row.words(), row.paths.join(", "));
             Line {
-                second: div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
+                second: kit::h_flex()
                     .gap(XS)
                     .w_full()
                     .min_w_0()
@@ -453,9 +451,7 @@ fn row(
             (Act::Join(_), None) => Some(icons::ADD),
             (_, None) => Some(icons::RUN),
         };
-        div()
-            .flex()
-            .flex_row()
+        kit::flex_row()
             .flex_none()
             .items_center()
             .gap(XS)
@@ -465,10 +461,7 @@ fn row(
                 |part| part.child(kit::text::one_line(Type::Small, act_color, word)),
             )
     });
-    let first = div()
-        .flex()
-        .flex_row()
-        .items_center()
+    let first = kit::h_flex()
         .gap(S)
         .w_full()
         .child(
@@ -480,9 +473,7 @@ fn row(
                 .child(title),
         )
         .children(act_part);
-    let content = div()
-        .flex()
-        .flex_col()
+    let content = kit::v_flex()
         .w_full()
         .min_w_0()
         .child(first)

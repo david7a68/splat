@@ -7,6 +7,7 @@
 //!   between whole characters (graphemes). So no line ends at a dot.
 //! - [`words`] and [`tile_label`]: the same form as words (`Str: 8`), from `design::fact`.
 //! - [`roll_tile`]: a stat tile whose value rolls: its muted label line over the caller's link.
+use crate::gui::kit::v_flex;
 use crate::gui::theme::{Type, TypeExt, colors};
 use gpui::{Div, IntoElement, ParentElement, Styled, div};
 use std::fmt::Display;
@@ -28,9 +29,7 @@ pub fn fact_line(label: &str, values: impl IntoIterator<Item = impl Display>) ->
 /// A stat tile whose value rolls: the label line (sentence-case muted `Small` words, cut to the
 /// tile) above the caller's roll link.
 pub fn roll_tile(label: &str, link: impl IntoElement) -> Div {
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .child(
             div()
                 .ty(Type::Small)

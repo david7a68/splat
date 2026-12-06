@@ -2,7 +2,6 @@
 //! above the page; it holds the recording alerts first, then another session's live recording,
 //! the notices that arrived by themselves, and the note's warning with its choices. At most a
 //! third of the window; it scrolls past that.
-use super::footer::tone;
 use crate::design::outcome::plain::ChoiceForm as Kind;
 use crate::gui::{SplatRoot, kit, theme};
 use crate::sessions::page::gpui_facade::{BannerAct, BannerChoice, BannerMessage};
@@ -24,9 +23,7 @@ pub(super) fn render(
         .gv_banner(&root.app.processing, run_open)?;
     let c = colors();
     let other = banner.other.map(|other| {
-        div()
-            .flex()
-            .flex_row()
+        kit::flex_row()
             .items_baseline()
             .gap(XS)
             .child(kit::icon(
@@ -39,7 +36,7 @@ pub(super) fn render(
                 theme::color(other.status.word_color()),
                 other.words,
             ))
-            .child(kit::text(Type::Small, c.muted, other.detail))
+            .child(kit::secondary_text(other.detail))
     });
     let messages = banner
         .messages
@@ -63,9 +60,7 @@ pub(super) fn render(
             .max_h(most)
             .child(kit::scroll_column(
                 "session-banner",
-                div()
-                    .flex()
-                    .flex_col()
+                kit::v_flex()
                     .gap(S)
                     .py(XS)
                     .children(other)
@@ -82,7 +77,7 @@ fn message(at: usize, message: BannerMessage, cx: &mut Context<SplatRoot>) -> An
         hover,
         choices,
     } = message;
-    let mut shown = kit::Message::new(tone(words_tone), words.clone());
+    let mut shown = kit::Message::new(words_tone, words.clone());
     let mut dismiss = None;
     for choice in choices {
         let BannerChoice {
@@ -110,11 +105,7 @@ fn message(at: usize, message: BannerMessage, cx: &mut Context<SplatRoot>) -> An
                 );
             }
             _ => {
-                let button = if kind == Kind::Primary {
-                    kit::Button::primary(id, label)
-                } else {
-                    kit::Button::secondary(id, label)
-                };
+                let button = kit::Button::primary_when(kind == Kind::Primary, id, label);
                 shown = shown.action(
                     button
                         .density(theme::Density::Read)
@@ -137,9 +128,7 @@ fn message(at: usize, message: BannerMessage, cx: &mut Context<SplatRoot>) -> An
             .into_any_element(),
         None => words.into_any_element(),
     };
-    div()
-        .flex()
-        .flex_row()
+    kit::flex_row()
         .items_start()
         .gap(S)
         .child(words)

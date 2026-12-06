@@ -201,6 +201,14 @@ pub struct KeyRow<A: 'static> {
 }
 
 impl<A> KeyRow<A> {
+    pub const fn new(action: A, chords: &'static [Chord], words: &'static str) -> Self {
+        Self {
+            action,
+            chords,
+            words,
+        }
+    }
+
     /// Its keys as the panel lists them: `U or Ctrl+Z`.
     pub fn keys(&self) -> String {
         self.chords
@@ -449,36 +457,16 @@ mod tests {
     }
 
     const ROWS: &[KeyRow<Act>] = &[
-        KeyRow {
-            action: Act::Next,
-            chords: &[Chord::Plain("n")],
-            words: "Next turn",
-        },
-        KeyRow {
-            action: Act::Undo,
-            chords: &[Chord::Plain("u"), Chord::Ctrl("z")],
-            words: "Undo",
-        },
-        KeyRow {
-            action: Act::Heal,
-            chords: &[Chord::Shift("enter")],
-            words: "Heal",
-        },
-        KeyRow {
-            action: Act::Arm,
-            chords: &[Chord::CtrlDigit],
-            words: "Arm",
-        },
-        KeyRow {
-            action: Act::Target,
-            chords: &[Chord::Click(Held::Ctrl)],
-            words: "Target",
-        },
-        KeyRow {
-            action: Act::Tab,
-            chords: &[Chord::CtrlShift("tab"), Chord::Alt("f6")],
-            words: "Tab",
-        },
+        KeyRow::new(Act::Next, &[Chord::Plain("n")], "Next turn"),
+        KeyRow::new(Act::Undo, &[Chord::Plain("u"), Chord::Ctrl("z")], "Undo"),
+        KeyRow::new(Act::Heal, &[Chord::Shift("enter")], "Heal"),
+        KeyRow::new(Act::Arm, &[Chord::CtrlDigit], "Arm"),
+        KeyRow::new(Act::Target, &[Chord::Click(Held::Ctrl)], "Target"),
+        KeyRow::new(
+            Act::Tab,
+            &[Chord::CtrlShift("tab"), Chord::Alt("f6")],
+            "Tab",
+        ),
     ];
 
     #[test]

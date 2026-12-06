@@ -6,34 +6,15 @@
 //! in its footer (`kit::Pane::footer`); a notice that came by itself sits at the top of the pane's
 //! body; a row's fault sits on its row. The tone comes from what happened (`Tone`), never from the
 //! caller's taste: Error for a failure, Warning for a risk, Success for a done act, Info otherwise.
-use crate::gui::icons;
+use crate::gui::kit::{flex_row, v_flex, wrapping_row};
+use crate::gui::theme::TypeFace;
 use crate::gui::theme::{Density, L, LIST_MEASURE, MARK_WIDTH, S, Type, TypeExt, XS, colors};
 use gpui::{
-    AnyElement, App, Div, Hsla, IntoElement, ParentElement, RenderOnce, SharedString, Styled,
-    Window, div, prelude::*,
+    AnyElement, App, Div, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window,
+    div, prelude::*,
 };
 
-/// A message's tone (`design::Tone`).
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Tone {
-    Info,
-    Success,
-    Warning,
-    Error,
-}
-
-impl Tone {
-    /// Its icon and colour.
-    pub fn parts(self) -> (&'static str, Hsla) {
-        let result = colors().result;
-        match self {
-            Self::Info => (icons::INFO, result.info),
-            Self::Success => (icons::SUCCESS, result.success),
-            Self::Warning => (icons::WARN, result.warning),
-            Self::Error => (icons::ERROR, result.error),
-        }
-    }
-}
+pub use crate::design::Tone;
 
 /// One message: its tone, words, and actions (usually `kit::Button`s; Undo first, quiet).
 ///
@@ -78,7 +59,9 @@ impl Message {
     pub fn lead(window: &Window) -> gpui::Pixels {
         let icon = [Tone::Info, Tone::Success, Tone::Warning, Tone::Error]
             .into_iter()
-            .map(|tone| super::measure::icon_width(window, Type::Body, tone.parts().0))
+            .map(|tone| {
+                super::measure::icon_width(window, Type::Body, tone.parts_in(colors().result).0)
+            })
             .fold(gpui::px(0.0), gpui::Pixels::max);
         MARK_WIDTH + (S - MARK_WIDTH + gpui::px(1.0)) + icon + XS
     }
@@ -144,7 +127,7 @@ impl Message {
 
 impl RenderOnce for Message {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let (icon, color) = self.tone.parts();
+        let (icon, color) = self.tone.parts_in(colors().result);
         let ty = if self.small { Type::Small } else { Type::Body };
         let words = div().ty(ty).text_color(colors().text).min_w_0();
         #[cfg(test)]
@@ -167,17 +150,15 @@ impl RenderOnce for Message {
             None => super::target(words, self.words).into_any_element(),
         };
         let band = actions_band(self.actions, self.destructive);
-        let words: Div = div().flex().flex_col().flex_1().min_w_0();
+        let words: Div = v_flex().flex_1().min_w_0();
         let words = if self.details.is_empty() && !self.actions_under {
             // FK3: the actions start `L` after the words' last letter when they fit on the words'
             // line, else on a line under the words, at their edge. A column gap lies only between
             // parts on one line, so a wrapped band starts at the edge. The band reaches as far
             // above the words' line as its controls are taller than it.
-            let overhang = (Density::Read.control() - ty.line()) / 2.0;
+            let overhang = (Density::Read.control() - ty.line_px()) / 2.0;
             words.child(
-                div()
-                    .flex()
-                    .flex_row()
+                flex_row()
                     .flex_wrap()
                     .items_start()
                     .gap_x(L + self.hang)
@@ -203,9 +184,7 @@ impl RenderOnce for Message {
         } else {
             words
         };
-        div()
-            .flex()
-            .flex_row()
+        flex_row()
             .items_start()
             // In a row it gives way to the row's other parts, and its words wrap there.
             .min_w_0()
@@ -232,7 +211,7 @@ impl RenderOnce for Message {
                         .flex_none()
                         .ml_auto()
                         .items_center()
-                        .h(ty.line())
+                        .h(ty.line_px())
                         .child(dismiss),
                 )
             })
@@ -266,21 +245,9 @@ fn actions_band(actions: Vec<AnyElement>, destructive: Option<AnyElement>) -> Op
     if actions.is_empty() && destructive.is_none() {
         return None;
     }
-    let safe = (!actions.is_empty()).then(|| {
-        div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_center()
-            .gap(S)
-            .children(actions)
-    });
+    let safe = (!actions.is_empty()).then(|| wrapping_row().gap(S).children(actions));
     Some(
-        div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_center()
+        wrapping_row()
             .gap_x(L)
             .gap_y(S)
             .children(safe)
