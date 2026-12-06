@@ -1912,6 +1912,13 @@ Read the row for your class level. A slot is spent when you cast a spell of that
 /// Print the harness names that start with `start` (for a failed step's message).
 /// Whether the reader pane (right of its Read tab's left edge) lays out text holding `words`
 /// in view: inside its clip and under no dialog (`Shell::texts`). It proves layout, not ink.
+/// The duplicate-identity fault's words for an entry, as the footer and the reader draw them.
+fn duplicate_entry() -> crate::design::outcome::Sentence {
+    crate::design::outcome::Fault::cause(&crate::world::DuplicateIdentity(
+        crate::world::IdentityNoun::Entry,
+    ))
+}
+
 fn reader_shows(shell: &mut Shell, words: &str) -> bool {
     let reader = shell.bounds("Read").expect("the reader's Read tab").left() - px(4.0);
     shell
@@ -2937,7 +2944,7 @@ fn package_duplicate_id() {
     let separate_copy = "Make Cinder Wolf copy.md a separate entry";
     let separate_original = "Make Cinder Wolf.md a separate entry";
     assert!(
-        reader_shows(&mut shell, crate::world::DUPLICATE_ENTRY)
+        reader_shows(&mut shell, duplicate_entry().as_str())
             && shell.bounds(separate_original).is_some(),
         "the copy's reader lays out the duplicate warning and both choices: {:?}",
         names_starting("Make")
@@ -4089,7 +4096,7 @@ fn package_folder_copied() {
         hover_shows(
             &mut shell,
             "Undo package registration",
-            crate::content_workspace::UNDO_ENDED
+            crate::content_workspace::UNDO_ENDED_REASON.as_str()
         ),
         "the blocked Undo says why on hover"
     );
@@ -4254,7 +4261,7 @@ fn package_folder_copied() {
         "the original stays open"
     );
     assert!(
-        reader_shows(&mut shell, crate::world::DUPLICATE_ENTRY) && shell.bounds(single).is_some(),
+        reader_shows(&mut shell, duplicate_entry().as_str()) && shell.bounds(single).is_some(),
         "{:?}",
         names_starting("Make")
     );
@@ -4323,7 +4330,7 @@ fn package_folder_copied() {
         "with the same four repairs and their consequences"
     );
     assert!(
-        reader_shows(&mut shell, crate::world::DUPLICATE_ENTRY),
+        reader_shows(&mut shell, duplicate_entry().as_str()),
         "and the same warning"
     );
 
@@ -4660,7 +4667,7 @@ fn reason_at_result(shell: &mut Shell, words: &str) -> bool {
         return false;
     };
     texts.iter().any(|(text, seen)| {
-        text == crate::content_workspace::UNDO_ENDED
+        text == crate::content_workspace::UNDO_ENDED_REASON.as_str()
             && seen.left() == result.left()
             && seen.top() > result.bottom()
     })

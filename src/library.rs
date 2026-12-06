@@ -3893,12 +3893,6 @@ mod tests {
         let mut closed = places;
         closed.campaigns = true;
         assert_eq!(closed.copy(), None);
-        // The checks find the typed Undo lock by the same words.
-        assert_eq!(
-            crate::content_workspace::UNDO_ENDED_REASON.as_str(),
-            crate::content_workspace::UNDO_ENDED
-        );
-
         assert_eq!(
             closed.create().as_ref().map(|reason| reason.as_str()),
             Some("Open a campaign or add a package to create entries.")
@@ -7397,19 +7391,6 @@ mod tests {
                 .contains(&format!("encounters now {choice}")),
             "FD2-same-words: {USE_COPY} / {}",
             USE_COPY_RESULT.as_str()
-        );
-        // M-L0.4b: the typed footer's checked words are the shared words of World and the
-        // workspace, which other pages still draw.
-        assert_eq!(
-            design::outcome::Fault::cause(&crate::world::DuplicateIdentity(
-                crate::world::IdentityNoun::Entry
-            ))
-            .as_str(),
-            crate::world::DUPLICATE_ENTRY
-        );
-        assert_eq!(
-            manifest_replace_help("Package.md").as_str(),
-            crate::content_workspace::manifest_replace_consequence("Package.md")
         );
     }
 
