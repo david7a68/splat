@@ -652,9 +652,7 @@ fn session_destination(
         crate::markdown_view::LinkTarget::Note(note) if note.starts_with('#') && from.is_some() => {
             Some(index.note_link(note, from))
         }
-        crate::markdown_view::LinkTarget::Note(note) => {
-            Some(index.note_link(note, None))
-        }
+        crate::markdown_view::LinkTarget::Note(note) => Some(index.note_link(note, None)),
         crate::markdown_view::LinkTarget::Lookup(words) => Some(index.bold_name(words)),
         _ => None,
     }
