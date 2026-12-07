@@ -581,7 +581,8 @@ enum Edits {
     /// The events are as the file holds them.
     #[default]
     Saved,
-    /// An edit waits for its pause before it saves.
+    /// A write waits: an edit's, after its pause; or one that failed or was not confirmed,
+    /// until the DM's retry (`save`).
     Waiting,
     /// The file changed on disk under the edits. Saving stops until the DM chooses.
     Conflict,
@@ -596,13 +597,19 @@ enum EditsMove {
     Conflict,
     /// The edits are written, or a read of the file dropped them.
     Settle,
+    /// The DM asked for a write of the events as they are (`Book::save_again`): it waits until
+    /// it is written, so a failed one is there for the retry.
+    Requested,
+    /// The edits are on disk, but the system did not confirm the folder: the retry writes them
+    /// again.
+    Unconfirmed,
 }
 
 impl Edits {
     fn after(self, step: EditsMove) -> Self {
         match (self, step) {
             (Self::Conflict, EditsMove::Edit) | (_, EditsMove::Conflict) => Self::Conflict,
-            (_, EditsMove::Edit) => Self::Waiting,
+            (_, EditsMove::Edit | EditsMove::Requested | EditsMove::Unconfirmed) => Self::Waiting,
             (_, EditsMove::Settle) => Self::Saved,
         }
     }
@@ -1436,12 +1443,16 @@ impl Book {
         self.accept_events(events);
         self.set_saved(self.events.clone());
         self.merged_outside = outside;
-        self.move_edits(EditsMove::Settle);
+        self.move_edits(if unsynced.is_some() {
+            EditsMove::Unconfirmed
+        } else {
+            EditsMove::Settle
+        });
         self.run_write = false;
         self.reordered.clear();
         self.moved_under_edit = None;
-        // A folder the system did not confirm shows as the book's error, and waits for a retry,
-        // which writes the same bytes again.
+        // A folder the system did not confirm shows as the book's error, and the write waits for
+        // a retry (`Unconfirmed`), which writes the same bytes again.
         self.error = unsynced;
         Ok(())
     }
@@ -1467,6 +1478,13 @@ impl Book {
         if let Err(error) = self.write() {
             self.error = Some(format!("The timeline was not saved. {error}"));
         }
+    }
+
+    /// `Try to save again`, after a failed or unconfirmed write: the write that waits for it
+    /// (`Edits::Waiting`) is made now.
+    pub fn retry_save(&mut self) {
+        self.error = None;
+        self.save();
     }
 
     /// An edit typed against an older version of an event meets a newer one from the file:
@@ -1517,6 +1535,8 @@ impl Book {
         if let Some((fact, session, played, road)) = self.pending_run.take() {
             self.apply_run(&fact, session, played, road.as_ref());
         }
+        // The restore waits until it is written: a failed one stays for the DM's retry (`save`).
+        self.move_edits(EditsMove::Requested);
         if let Err(error) = self.write() {
             self.error = Some(format!("The timeline was not saved. {error}"));
         }
@@ -3926,6 +3946,41 @@ mod tests {
         book.poll(&StateContext::new());
         assert!(book.unreadable().is_none());
         assert_eq!(book.events[1].result, "Round 4");
+        // The file goes again, with no edit waiting, and the folder refuses the restore. The
+        // restore waits for the DM's retry, and says so.
+        book.save();
+        assert!(!book.unsaved(), "{:?}", book.error);
+        fs::rename(&path, dir.path().join("Moved again.md")).unwrap();
+        book.reload();
+        assert!(book.gone() && !book.unsaved());
+        use std::os::unix::fs::PermissionsExt;
+        let open = fs::metadata(dir.path()).unwrap().permissions();
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o555)).unwrap();
+        book.save_again();
+        fs::set_permissions(dir.path(), open).unwrap();
+        assert!(!path.exists(), "the folder refused the restore");
+        assert!(book.not_saved(), "the failed restore says so");
+        // The retry writes the events, but the system does not confirm the folder: that too
+        // waits for the next retry, which writes again.
+        splat_campaign::file_batch::fail_folder_sync(true);
+        book.retry_save();
+        assert_eq!(fs::read(&path).ok().as_deref(), book.baseline(), "restored");
+        assert!(book.not_saved(), "the unconfirmed write says so");
+        book.retry_save();
+        splat_campaign::file_batch::fail_folder_sync(false);
+        assert!(
+            book.not_saved(),
+            "the retry wrote again, and was not confirmed"
+        );
+        book.retry_save();
+        let restored = fs::read(&path).expect("the retry wrote the file");
+        assert_eq!(
+            Some(&restored[..]),
+            book.baseline(),
+            "the bytes Splat holds"
+        );
+        assert!(String::from_utf8(restored).unwrap().contains(&rest));
+        assert!(!book.not_saved(), "{:?}", book.error);
     }
 
     #[test]
