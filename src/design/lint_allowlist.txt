@@ -100,6 +100,16 @@ src/gui/pages/run/setup.rs plain-name 5
 # Run: Begin combat's button (Enter after the last initiative goes there) and the first
 # Conditions toggle (C moves the keyboard there).
 src/gui/pages/run/mod.rs page-focus 2
+# DM screen: the types a tile kind may keep from frame to frame (`tile::ViewState`): handles that
+# live while the tile lives, caches keyed by revisions and `Stamped` values, each named whole. The
+# shared ones (the encounters' rows, the tab strip's scroll, measure and reveal, the picker's
+# scroll) are in `tile.rs`; a kind's own are beside its type.
+src/gui/pages/screen/tile.rs hand-view-state 5
+src/gui/pages/screen/tiles/due.rs hand-view-state 1
+src/gui/pages/screen/tiles/entries.rs hand-view-state 1
+src/gui/pages/screen/tiles/party.rs hand-view-state 2
+src/gui/pages/screen/tiles/quick.rs hand-view-state 1
+src/gui/pages/screen/tiles/section.rs hand-view-state 4
 # DM screen: the band's grid dots (Tab stops), each tile's box and its rows' parts (the tile
 # contract's focus rule), and the shared strip's unselected tabs (Tab stops).
 src/gui/pages/screen/band.rs page-focus 2

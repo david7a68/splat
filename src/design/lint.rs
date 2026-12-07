@@ -1683,6 +1683,9 @@ fn raw_colours_and_sizes_stay_inside_the_design_system() {
                 "straight-apostrophe" => "Use ’ in UI words",
                 "reason-end-mark" => "End a blocked reason with `.`, `?` or `!`",
                 "hand-create-reasons" => "Declare a form's reasons with `create_reasons!`",
+                "hand-view-state" => {
+                    "Declare a tile kind's kept state with `view_state!`. A new type a kind may keep is a decision: raise the file's count with the reason in the PR"
+                }
                 "banned-alias" => {
                     "Name a banned owner or function as clippy.toml names it: an alias (`use … as …`, `type … =`) hides it from review"
                 }

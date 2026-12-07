@@ -29,11 +29,16 @@ pub(crate) const NOTHING_DUE: &str = "Nothing is due";
 /// A notice's words show on at most this many lines; the rest is in its hover.
 const WORD_LINES: usize = 3;
 
-/// What the Due tile keeps from frame to frame: the Due list, by the trackers' revision.
-#[derive(Default)]
-pub(crate) struct Kept {
-    list: Memo<Revision, Arc<DueList>>,
+crate::view_state! {
+    /// What the Due tile keeps from frame to frame: the Due list, by the trackers' revision.
+    #[derive(Default)]
+    pub(crate) struct Kept {
+        list: Memo<Revision, Arc<DueList>>,
+    }
 }
+
+/// The Due list as it resolves, by revision.
+impl super::super::ViewState for Memo<Revision, Arc<DueList>> {}
 
 /// The Due list as the tile shows it: its rows, the contract's list of them (each by its
 /// notice's reference, with an act and a second act), and whether the trackers' newest act is on a notice (then its result is in this tile).
