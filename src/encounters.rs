@@ -1198,7 +1198,7 @@ impl Draft {
         }
     }
     /// Write the draft: `Refused` when its check against a read made now finds a fault.
-    fn save(&mut self, campaign: &Campaign, modules: &[Module]) -> Result<(), EditorMessage> {
+    fn save(&mut self, campaign: &Campaign, modules: &[Module]) -> Result<(), ActFault> {
         if self.baseline.is_none() {
             self.path = named_note_path(&campaign.path, "Encounters", &self.name)?;
         }
@@ -1208,8 +1208,7 @@ impl Draft {
             self.baseline.as_deref(),
             ("encounter", &self.name),
         )?;
-        let snapshot = Snapshot::load(campaign, modules)?;
-        self.validate(&snapshot)?;
+        let snapshot = self.check_now(campaign, modules)?;
         let text = self.write_text(&snapshot)?;
         let entry = Entry::parse(&self.path, &text)?;
         debug_assert_eq!(entry.id, self.id);
@@ -1317,6 +1316,18 @@ impl Draft {
         self.new_results.clear();
         self.results_ended = true;
         unsynced.map_or(Ok(()), |words| Err(words.into()))
+    }
+    /// Save's and Start's check: read the campaign now and check this draft against that read.
+    /// A refusal carries the read, so the page shows what the check saw (`take_refused_read`).
+    fn check_now(&self, campaign: &Campaign, modules: &[Module]) -> Result<Snapshot, ActFault> {
+        let read = FreshRead::make(campaign, modules)?;
+        match self.validate(&read.snapshot) {
+            Ok(()) => Ok(read.snapshot),
+            Err(invalid) => Err(ActFault::Refused {
+                invalid,
+                read: Box::new(read),
+            }),
+        }
     }
     fn validate(&self, snapshot: &Snapshot) -> Result<(), Invalid> {
         #[cfg(any(test, feature = "test-support"))]
@@ -3511,23 +3522,53 @@ enum EditorMessage {
     Refused(Invalid),
 }
 
-/// Save's and Start's answer: a failure from words, a refusal only from the check that found it.
-/// Nothing turns words into a refusal, and `?` keeps a refusal typed to its caller.
-impl From<String> for EditorMessage {
+/// A read of the campaign made now, on the caller's thread, with the basis it began from.
+struct FreshRead {
+    snapshot: Snapshot,
+    basis: reading::Basis,
+}
+
+impl FreshRead {
+    fn make(campaign: &Campaign, modules: &[Module]) -> Result<Self, String> {
+        // A change Splat makes while this read runs (a worker's save of a sheet) may be missing
+        // from it: its basis no longer holds then, and the idle page reads again.
+        let basis = reading::Basis::begin(reading::Inputs { campaign, modules });
+        Ok(Self {
+            snapshot: Snapshot::load(campaign, modules)?,
+            basis,
+        })
+    }
+}
+
+/// Why Save or Start did not act. Words are a failure. A refusal comes only from the draft's
+/// check of the read the act made at the press (`Draft::check_now`), and carries that read: no
+/// words become a refusal, and the page needs no second read to show it.
+enum ActFault {
+    Failed(String),
+    Refused {
+        invalid: Invalid,
+        read: Box<FreshRead>,
+    },
+}
+
+impl From<String> for ActFault {
     fn from(words: String) -> Self {
         Self::Failed(words)
     }
 }
 
-impl From<&str> for EditorMessage {
+impl From<&str> for ActFault {
     fn from(words: &str) -> Self {
         Self::Failed(words.to_owned())
     }
 }
 
-impl From<Invalid> for EditorMessage {
-    fn from(invalid: Invalid) -> Self {
-        Self::Refused(invalid)
+impl ActFault {
+    fn into_text(self) -> String {
+        match self {
+            Self::Failed(words) => words,
+            Self::Refused { invalid, .. } => invalid.text,
+        }
     }
 }
 
@@ -5553,13 +5594,11 @@ impl Encounters {
                     });
                 }
             }
-            Err(EditorMessage::Refused(invalid)) => {
-                // Save checked a read made now, newer than the list: the page takes it, so the
-                // refusal watch checks the same files.
-                self.read_now(active, modules, true);
+            Err(ActFault::Refused { invalid, read }) => {
+                let invalid = self.take_refused_read(invalid, *read);
                 self.refused(invalid);
             }
-            Err(EditorMessage::Failed(words)) => self.act_failed(words),
+            Err(ActFault::Failed(words)) => self.act_failed(words),
         }
     }
     /// Open the creature on this row beside the roster, with `focus` taking the keyboard: the
@@ -5739,37 +5778,48 @@ impl Encounters {
     }
     /// Read the campaign again now: a row must not show a new creature as unavailable.
     fn reload_snapshot(&mut self, active: &Campaign, modules: &[Module]) {
-        self.read_now(active, modules, false);
-    }
-    /// Read the campaign on this frame's thread; `keep_names` keeps the creature names of the
-    /// read it replaces, so a row of a deleted creature still says its name (`take_read`).
-    fn read_now(&mut self, active: &Campaign, modules: &[Module], keep_names: bool) {
         // A read made now is newer than any read still in flight or asked for: that one's
         // result is older and must not replace this one when it lands.
         self.reading.step(reading::Event::ReadNow);
-        // A change Splat makes while this read runs (a worker's save of a sheet) may be missing
-        // from it: its basis no longer holds then, and the idle page reads again.
-        let basis = reading::Basis::begin(reading::Inputs {
-            campaign: active,
-            modules,
-        });
-        match Snapshot::load(active, modules) {
-            // The saved settings and the manifest's text are this read's; the DM's drafts stay
-            // where they live (`take_read`).
-            Ok(mut snapshot) => {
-                snapshot.basis = Some(basis);
-                self.take_read(&mut snapshot, keep_names);
-                // Every new snapshot, however it was read, says the same about the run folder.
-                self.note_run_folder(&mut snapshot);
-                self.snapshot = Some(snapshot);
-                self.end_reused_removals();
-                self.note_run_facts();
-            }
+        match FreshRead::make(active, modules) {
+            Ok(read) => self.install_read(read, false),
             Err(e) => {
                 self.forget_ready_lines();
                 self.fail(e);
             }
         }
+    }
+    /// Save or Start refused from the read it made at the press, newer than the list. The page
+    /// takes that read, with no second one, and keeps the creature names it knew, as a refresh
+    /// does. So the rows, the footer and the refusal watch check the same files and name a
+    /// deleted creature alike. The refusal is the draft's check of the page's read, the one the
+    /// watch makes; `invalid`, the act's own, stands only when that check finds nothing.
+    fn take_refused_read(&mut self, invalid: Invalid, read: FreshRead) -> Invalid {
+        // Newer than any read in flight or asked for (`reload_snapshot`).
+        self.reading.step(reading::Event::ReadNow);
+        self.install_read(read, true);
+        self.snapshot
+            .as_ref()
+            .zip(self.draft.as_ref())
+            .and_then(|(snapshot, draft)| draft.validate(snapshot).err())
+            .unwrap_or(invalid)
+    }
+    /// A read made on this frame's thread becomes the list. `keep_names` keeps the creature
+    /// names of the read it replaces (`take_read`).
+    fn install_read(&mut self, read: FreshRead, keep_names: bool) {
+        let FreshRead {
+            mut snapshot,
+            basis,
+        } = read;
+        snapshot.basis = Some(basis);
+        // The saved settings and the manifest's text are this read's; the DM's drafts stay
+        // where they live (`take_read`).
+        self.take_read(&mut snapshot, keep_names);
+        // Every new snapshot, however it was read, says the same about the run folder.
+        self.note_run_folder(&mut snapshot);
+        self.snapshot = Some(snapshot);
+        self.end_reused_removals();
+        self.note_run_facts();
     }
     /// The DM did what the message asked, so it goes.
     fn clear_creature_block(&mut self) {
@@ -5859,7 +5909,7 @@ impl Encounters {
         &self,
         campaign: &Campaign,
         modules: &[Module],
-    ) -> Result<crate::encounter_run::Run, EditorMessage> {
+    ) -> Result<crate::encounter_run::Run, ActFault> {
         if self.open_fight() == OpenFight::Going {
             return Err(BLOCKED_BY_RUN.into());
         }
@@ -5874,8 +5924,7 @@ impl Encounters {
         if fresh.baseline != draft.baseline {
             return Err("The encounter changed on disk. Reload it before running.".into());
         }
-        let snapshot = Snapshot::load(campaign, modules)?;
-        fresh.validate(&snapshot)?;
+        let snapshot = fresh.check_now(campaign, modules)?;
         let mut rows = Vec::new();
         // The participants the rows before this one make (`encounter_run::keyed`).
         let mut placed = 0usize;
@@ -7331,13 +7380,11 @@ impl Encounters {
                 self.go_to_run = true;
                 self.error = None;
             }
-            Err(EditorMessage::Refused(invalid)) => {
-                // Start checked a read made now, newer than the list: the page takes it, so the
-                // refusal watch checks the same files.
-                self.read_now(active, modules, true);
+            Err(ActFault::Refused { invalid, read }) => {
+                let invalid = self.take_refused_read(invalid, *read);
                 self.start_refused(invalid);
             }
-            Err(EditorMessage::Failed(words)) => self.act_failed(words),
+            Err(ActFault::Failed(words)) => self.act_failed(words),
         }
     }
 
@@ -9859,7 +9906,7 @@ mod tests {
             typed
                 .save(&campaign, &[])
                 .unwrap_err()
-                .text()
+                .into_text()
                 .contains("Loot heading")
         );
     }
@@ -10140,7 +10187,7 @@ mod tests {
             editor
                 .start_run(&campaign, &[])
                 .err()
-                .map(EditorMessage::into_text)
+                .map(ActFault::into_text)
                 .as_deref(),
             Some(BLOCKED_BY_RUN)
         );
@@ -10435,7 +10482,7 @@ mod tests {
             panic!("a fight with an unknown starting presence started");
         };
         assert_eq!(
-            error.text(),
+            error.into_text(),
             "Row 2 (Cinder Wolf): Splat cannot tell if it starts in the fight."
         );
     }

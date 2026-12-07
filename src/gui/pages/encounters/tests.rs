@@ -2958,16 +2958,25 @@ fn a_creature_deleted_outside_splat_refuses_start_and_save() {
         // No read lands between the deletion and the press.
         shell.update(|root, _, _| root.app.encounters.hold_reads = true);
         std::fs::remove_file(&cultist).unwrap();
-        shell.click(if act == "Start fight" {
+        let button = if act == "Start fight" {
             "id:encounter-start"
         } else {
             "id:encounter-save"
-        });
+        };
+        shell.click(button);
         shell.update(|root, _, _| root.app.encounters.hold_reads = false);
         let lines = footer(&mut shell);
         assert!(
             warned(&lines),
             "{act}: the deleted creature, as a warning: {lines:?}"
+        );
+        // The page now holds the read that saw the deletion: the act pressed again refuses
+        // from it, the ordinary path, and says the same, with the rows' names.
+        shell.click(button);
+        assert_eq!(
+            footer(&mut shell),
+            lines,
+            "{act}: the same footer as a press after the page read the deletion"
         );
         assert_eq!(
             shell.read(|root| root.app.page),
