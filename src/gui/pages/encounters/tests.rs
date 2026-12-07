@@ -2890,6 +2890,161 @@ fn a_changed_file_shows_the_draft_beside_it() {
     assert!(std::fs::read_to_string(&path).unwrap().contains(" again"));
 }
 
+/// Issue #1209: a roster creature's file is deleted outside Splat after the editor read the
+/// campaign, and Start fight or Save comes before the next read. Each checks a read made at the
+/// press, and the footer says the deleted creature in its warning tone, never as a failed act.
+/// A replacement ends it through the refusal watch, and the replacement's Undo brings it back.
+#[test]
+fn a_creature_deleted_outside_splat_refuses_start_and_save() {
+    use crate::design::Tone;
+    let mut shell = Shell::new("encounter-deleted-creature", Seed::Campaign);
+    let cultist = shell.read(|root| {
+        root.app
+            .campaigns
+            .modules()
+            .iter()
+            .find(|module| module.name == "Ashen Marches")
+            .map(|module| module.path.join("Creatures/Ember Cultist.md"))
+            .expect("the package")
+    });
+    let text = std::fs::read_to_string(&cultist).unwrap();
+    let footer = |shell: &mut Shell| {
+        shell.settle();
+        shell.update(|root, _, _| {
+            let path = root.app.campaigns.active_campaign().unwrap().path;
+            root.app
+                .encounters
+                .editor_footer(&path)
+                .into_iter()
+                .map(|line| (line.tone, line.words))
+                .collect::<Vec<_>>()
+        })
+    };
+    // The deleted creature, in its warning tone, and no line in the error tone.
+    let warned = |lines: &[(Tone, String)]| {
+        lines
+            .iter()
+            .any(|(tone, words)| *tone == Tone::Warning && words.contains("Ember Cultist"))
+            && lines.iter().all(|(tone, _)| *tone != Tone::Error)
+    };
+    let cleared = |lines: &[(Tone, String)]| {
+        lines
+            .iter()
+            .all(|(tone, _)| !matches!(tone, Tone::Warning | Tone::Error))
+    };
+    // Replace both rows, then Undo the replacement.
+    let repair_and_undo = |shell: &mut Shell, act: &str| {
+        let replace = first_target(shell, "Replace… ");
+        shell.click(&replace);
+        shell.click("Replacement creature");
+        shell.type_text("Cinder");
+        shell.click("Use Cinder Wolf");
+        let lines = footer(shell);
+        assert!(cleared(&lines), "{act}: the replacement ends it: {lines:?}");
+        let undo = first_target(shell, "Undo ");
+        shell.click(&undo);
+        let lines = footer(shell);
+        assert!(warned(&lines), "{act}: Undo brings it back: {lines:?}");
+    };
+    // A group's Save takes the same path: it refuses from its own read, and the page takes that
+    // read, so the member's row says the deleted creature (Save's words point there) and the
+    // footer says no failure.
+    ready(&mut shell);
+    shell.click("New group");
+    shell.type_text("Cult Cell");
+    shell.click("Find a creature");
+    shell.type_text("Ember");
+    shell.click("Add Ember Cultist");
+    shell.update(|root, _, _| root.app.encounters.hold_reads = true);
+    std::fs::remove_file(&cultist).unwrap();
+    shell.press("ctrl-s");
+    shell.update(|root, _, _| root.app.encounters.hold_reads = false);
+    shell.settle();
+    let (lines, elsewhere) = shell.update(|root, _, _| {
+        let path = root.app.campaigns.active_campaign().unwrap().path;
+        let encounters = &mut root.app.encounters;
+        let lines: Vec<_> = encounters
+            .group_footer(&path)
+            .into_iter()
+            .map(|line| (line.tone, line.words))
+            .collect();
+        (
+            lines,
+            encounters.group_frame(None).and_then(|view| view.elsewhere),
+        )
+    });
+    assert!(
+        lines.iter().all(|(tone, _)| *tone != Tone::Error),
+        "Save group: no failure: {lines:?}"
+    );
+    assert!(
+        elsewhere.is_some(),
+        "Save group: the member's row says the deleted creature: {lines:?}"
+    );
+    assert_eq!(
+        shell.read(|root| root.app.encounters.group_open()),
+        Some(true),
+        "Save group: nothing saved"
+    );
+    shell.capture("encounter-deleted-creature__00-group-save-refused__1200x800");
+    std::fs::write(&cultist, &text).unwrap();
+    shell.click("Discard");
+    reload(&mut shell);
+    for act in ["Start fight", "Save encounter"] {
+        ready(&mut shell);
+        open_encounter(&mut shell, "Shrine of Cinders");
+        if act == "Save encounter" {
+            shell.click("Encounter name");
+            shell.press("end");
+            shell.type_text(" again");
+        }
+        assert!(cleared(&footer(&mut shell)), "{act}: the roster is whole");
+        // No read lands between the deletion and the press.
+        shell.update(|root, _, _| root.app.encounters.hold_reads = true);
+        std::fs::remove_file(&cultist).unwrap();
+        let button = if act == "Start fight" {
+            "id:encounter-start"
+        } else {
+            "id:encounter-save"
+        };
+        shell.click(button);
+        shell.update(|root, _, _| root.app.encounters.hold_reads = false);
+        let lines = footer(&mut shell);
+        assert!(
+            warned(&lines),
+            "{act}: the deleted creature, as a warning: {lines:?}"
+        );
+        // The page now holds the read that saw the deletion: the act pressed again refuses
+        // from it, the ordinary path, and says the same, with the rows' names.
+        shell.click(button);
+        assert_eq!(
+            footer(&mut shell),
+            lines,
+            "{act}: the same footer as a press after the page read the deletion"
+        );
+        assert_eq!(
+            shell.read(|root| root.app.page),
+            Page::Encounters,
+            "{act}: no fight started"
+        );
+        shell.capture(&format!(
+            "encounter-deleted-creature__{}-refused__1200x800",
+            if act == "Start fight" {
+                "01-start"
+            } else {
+                "02-save"
+            }
+        ));
+        repair_and_undo(&mut shell, act);
+        // The creature comes back for the next act, and the list reads it.
+        std::fs::write(&cultist, &text).unwrap();
+        if act == "Start fight" {
+            shell.click("id:encounter-back");
+            reload(&mut shell);
+        }
+    }
+}
+
 /// Beside Lookup at the smallest window, the roster and Add participants take turns under
 /// tabs; a dragged Add participants width is kept for `ui_state`.
 #[test]
