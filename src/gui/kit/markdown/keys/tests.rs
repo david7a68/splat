@@ -426,6 +426,222 @@ fn enter_goes_on_with_a_list_a_task_list_and_a_quote() {
     assert!(faults.is_empty(), "{faults:#?}");
 }
 
+/// C: Tab (`Nest`) and Shift+Tab (`Unnest`) in a list item. `None`: the key does nothing.
+#[test]
+fn tab_nests_a_list_item_and_shift_tab_moves_it_out() {
+    use MarkdownKey::{Nest, Unnest};
+    #[rustfmt::skip]
+    let table: &[(MarkdownKey, &str, Option<&str>)] = &[
+        // In: under the item above, blanks to its words.
+        (Nest, "- ash\n- bi‸rch", Some("- ash\n  - bi‸rch")),
+        (Nest, "- ash\n- ‸birch", Some("- ash\n  - ‸birch")),
+        (Nest, "- ash\n‸- birch", Some("- ash\n  ‸- birch")),
+        (Nest, "- [ ] ash\n- [x] birch‸", Some("- [ ] ash\n  - [x] birch‸")),
+        (Nest, "- ash\n- birch‸\n- fir", Some("- ash\n  - birch‸\n- fir")),
+        // What is in the item moves with it.
+        (Nest, "- ash\n- birch‸\n\t- fir\n\n\t  more fir", Some("- ash\n\t- birch‸\n\t\t- fir\n\n\t\t  more fir")),
+        // It joins the items already nested in the item above, at their indent.
+        (Nest, "- ash\n  - oak\n- birch‸", Some("- ash\n  - oak\n  - birch‸")),
+        (Nest, "- ash\n\t- oak\n- birch‸", Some("- ash\n\t- oak\n\t- birch‸")),
+        // A tab where a line of the item is indented with one.
+        (Nest, "- [ ] Vault\n- [ ] Gate‸\n\tFind the key", Some("- [ ] Vault\n\t- [ ] Gate‸\n\t\tFind the key")),
+        // A tab where the note nests its lists with tabs.
+        (Nest, "- a\n\t- b\n\nWords\n\n- ash\n- birch‸", Some("- a\n\t- b\n\nWords\n\n- ash\n\t- birch‸")),
+        // A note that indents with blanks gets blanks, to the words of the item above.
+        (Nest, "- ash\n  - oak\n- birch\n- fir‸", Some("- ash\n  - oak\n- birch\n  - fir‸")),
+        (Nest, "1. ash\n   - oak\n2. birch\n3. fir‸", Some("1. ash\n   - oak\n2. birch\n   1. fir‸")),
+        // A tab too short for the words above: blanks.
+        (Nest, "100. ash\n101. birch‸", Some("100. ash\n     1. birch‸")),
+        // A numbered item starts its list at 1, or counts on in the list it joins; the items
+        // below it count again.
+        (Nest, "1. ash\n2. birch‸", Some("1. ash\n   1. birch‸")),
+        (Nest, "1. ash\n2. birch‸\n3. fir", Some("1. ash\n   1. birch‸\n3. fir")),
+        (Nest, "1. ash\n\t1. oak\n2. birch‸", Some("1. ash\n\t1. oak\n\t2. birch‸")),
+        (Nest, "1. ash\n2. ‸12birch", Some("1. ash\n   1. ‸12birch")),
+        // A number with more or fewer digits keeps the item's other lines under its words.
+        (Nest, "10. ash\n11. birch‸\n    - oak", Some("10. ash\n    1. birch‸\n       - oak")),
+        // The indent follows the list's own nesting, not another list's.
+        (Nest, "- Old\n- New‸\n\t- [ ] Key\n\nSomething else\n\n- Root\n  - Leaf", Some("- Old\n\t- New‸\n\t\t- [ ] Key\n\nSomething else\n\n- Root\n  - Leaf")),
+        (Nest, "- Root\n  - Leaf\n\nSomething else\n\n- Old\n- New‸\n\t- [ ] Key", Some("- Root\n  - Leaf\n\nSomething else\n\n- Old\n\t- New‸\n\t\t- [ ] Key")),
+        // Blanks before a top-level marker are no nesting.
+        (Nest, "  - Scout\n- Vault\n- Gate‸\n\t- Key", Some("  - Scout\n- Vault\n\t- Gate‸\n\t\t- Key")),
+        // A tab that stops short of the words above: blanks.
+        (Nest, "- Camp\n\t- Tent\n- Rooms\n  1. Vault\n  2. Gate‸", Some("- Camp\n\t- Tent\n- Rooms\n  1. Vault\n     1. Gate‸")),
+        // Where it cannot join the list (another delimiter, words between), it starts at 1.
+        (Nest, "1. ash\n   1) oak\n   2) elm\n2. birch‸", Some("1. ash\n   1) oak\n   2) elm\n   1. birch‸")),
+        (Nest, "1. ash\n   1. oak\n   2. elm\n\n   Old roots.\n2. birch‸", Some("1. ash\n   1. oak\n   2. elm\n\n   Old roots.\n   1. birch‸")),
+        // A selection that ends at the start of a line holds nothing of that line's item.
+        (Nest, "- ash\n- «birch\n»- fir", Some("- ash\n  - «birch\n»- fir")),
+        // Numbers count as the Reader draws them, also in a list written `1.` throughout.
+        (Nest, "1. ash\n   1. gem\n   1. map\n1. ke‸y", Some("1. ash\n   1. gem\n   1. map\n   3. ke‸y")),
+        // A new indent inside a comment, HTML or code would change their words.
+        (Nest, "- one\n- two‸\n  <!-- a\n  b -->", None),
+        (Nest, "- Vault\n- Trap‸ <!-- Reminder\n  open gate -->", None),
+        (Nest, "- Vault\n- Trap‸ %% Reminder\n  open gate %%", None),
+        (Nest, "- Vault\n- Trap‸ <span\n  title=gate>x</span>", None),
+        (Nest, "- Vault\n- Trap‸\n\n  <div>\n  gate\n  </div>", None),
+        (Unnest, "- Vault\n\t- Trap‸\n\t  ```\n  \t\tfire()\n\t  ```", None),
+        (Nest, "- Vault\n- Trap‸\n\n      fire()", None),
+        // A comment on one line moves with its item.
+        (Nest, "- Vault\n- Trap‸ <!-- Reminder -->", Some("- Vault\n  - Trap‸ <!-- Reminder -->")),
+        // A line of the items indented another way would leave its place.
+        (Nest, "- Vault\n  - [x] Witness-A\n  - Trap‸\n\t- [x] Witness-B\n- [ ] Witness-C", None),
+        (Unnest, "- Vault\n  - Trap‸\nlazy words", None),
+        // A selection over several items moves them all.
+        (Nest, "- ash\n- b«irch\n- f»ir", Some("- ash\n  - b«irch\n  - f»ir")),
+        (Nest, "- ash\n- b«irch\n\t- oak\n- f»ir", Some("- ash\n\t- b«irch\n\t\t- oak\n\t- f»ir")),
+        // The first item has no item above it.
+        (Nest, "- ash‸", None),
+        (Nest, "- ash\n- birch\n\t- oak‸", None),
+        // Not a list item, in a quote, or on another item's line.
+        (Nest, "ash‸", None),
+        (Nest, "‸", None),
+        (Nest, "> - ash\n> - birch‸", None),
+        (Nest, "- ash\n- - birch‸", None),
+        (Nest, "```\n- ash\n- birch‸\n```", None),
+        // Out: to the indent of the parent item, after it.
+        (Unnest, "- ash\n\t- bi‸rch", Some("- ash\n- bi‸rch")),
+        (Unnest, "- ash\n  - birch‸", Some("- ash\n- birch‸")),
+        (Unnest, "- ash\n\t- birch‸\n\t\t- fir", Some("- ash\n- birch‸\n\t- fir")),
+        (Unnest, "- ash\n\t- oak\n\t- birch‸\n- fir", Some("- ash\n\t- oak\n- birch‸\n- fir")),
+        // Another delimiter starts a list of its own, at 1.
+        (Unnest, "1. Vault\n2. Gate\n   1) Key‸", Some("1. Vault\n2. Gate\n1) Key‸")),
+        (Unnest, "9. Vault\n   1. Gate‸\n      - Key", Some("9. Vault\n10. Gate‸\n    - Key")),
+        // The items after it, now its own, start their numbered list at 1.
+        (Unnest, "9. Vault\n   1. Gate‸\n   2. Key", Some("9. Vault\n10. Gate‸\n    1. Key")),
+        (Unnest, "1. Vault\n   1. Gate‸\n   2. Key\n   3. Lock", Some("1. Vault\n2. Gate‸\n   1. Key\n   3. Lock")),
+        // They join the list it already holds as they are.
+        (Unnest, "1. Vault\n   1. Gate‸\n      1. Trap\n   2. Key", Some("1. Vault\n2. Gate‸\n   1. Trap\n   2. Key")),
+        (Unnest, "9. Vault\n   1. Gate‸\n      - Trap\n   2. Key\n      See the map", Some("9. Vault\n10. Gate‸\n    - Trap\n    1. Key\n       See the map")),
+        // A restarted number with fewer digits keeps its item's words in place, and a comment
+        // in the lines the move changes stops it.
+        (Unnest, "1. Vault\n\n    9. Gate‸\n\n    10. Key\n        more", Some("1. Vault\n\n2. Gate‸\n\n    1. Key\n       more")),
+        (Unnest, "9. Vault\n   1. Gate‸\n   2. Key %% Secret\n      answer %%", None),
+        // A selection's end at a line start stays before that line's new indent.
+        (Unnest, "9. Vault\n   1. «Gate\n»   2. Key", Some("9. Vault\n10. «Gate\n»    1. Key")),
+        // The items after it in its list are then its own.
+        (Unnest, "- ash\n\t- birch‸\n\t- fir", Some("- ash\n- birch‸\n\t- fir")),
+        (Unnest, "1. ash\n\t1. birch‸\n2. fir", Some("1. ash\n2. birch‸\n2. fir")),
+        (Unnest, "- [ ] ash\n\t- [ ] birch‸", Some("- [ ] ash\n- [ ] birch‸")),
+        (Unnest, "- ash\n\t- «birch\n\t- f»ir", Some("- ash\n- «birch\n- f»ir")),
+        (Unnest, "1. ash\n1. birch\n   1. ke‸y\n1. lock", Some("1. ash\n1. birch\n3. ke‸y\n1. lock")),
+        // What the parent holds after the list would become the moved item's.
+        (Unnest, "- Vault\n  - Tr‸ap\n\n  Only the vault has the seal.", None),
+        // A top-level item has no level out.
+        (Unnest, "- ash‸", None),
+        (Unnest, "- ash\n- birch‸", None),
+        (Unnest, "> - ash\n>   - birch‸", None),
+        (Unnest, "birch‸", None),
+        // Tab and Shift+Tab give back the item.
+        (Unnest, "- ash\n\t- bi‸rch\n- fir", Some("- ash\n- bi‸rch\n- fir")),
+    ];
+    let faults: Vec<String> = table
+        .iter()
+        .filter_map(|(key, before, after)| {
+            let got = press(*key, before);
+            (got.as_deref() != *after)
+                .then(|| format!("{key:?} on {before:?}: {got:?}, not {after:?}"))
+        })
+        .collect();
+    assert!(faults.is_empty(), "{faults:#?}");
+    // An item with a code block does not move, whatever its indents: a new indent could change
+    // the code's words.
+    let code = |words: &str| {
+        use pulldown_cmark::{Event, Tag, TagEnd};
+        let (mut open, mut text) = (false, String::new());
+        for (event, _) in parse(words) {
+            match event {
+                Event::Start(Tag::CodeBlock(_)) => open = true,
+                Event::End(TagEnd::CodeBlock) => open = false,
+                Event::Text(words) if open => text.push_str(&words),
+                _ => {}
+            }
+        }
+        text
+    };
+    for base in ["- Vault\n  - Key\n", "- Vault\n", "1. Vault\n   1. Key\n"] {
+        for marker in ["- ", "1. "] {
+            for fence in ["  ", "   ", "    ", "\t", "  \t", "\t  "] {
+                for indent in [
+                    "  ", "    ", "\t", "\t ", "   \t", " \t", "\t  ", "  \t ", "      ",
+                ] {
+                    let words = format!(
+                        "{base}{marker}Trap\n{fence}```\n{fence}when ready:\n{indent}fire()\n{fence}```"
+                    );
+                    let at = words.find("Trap").unwrap() + 1;
+                    for key in [Nest, Unnest] {
+                        if let Some(proposal) = markdown_key(key, &words, at..at, false) {
+                            let mut after = words.clone();
+                            after.replace_range(proposal.edit.range.clone(), &proposal.edit.text);
+                            assert_eq!(
+                                code(&after),
+                                code(&words),
+                                "{key:?}: {words:?} became {after:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // The rule itself refuses what the Reader would refuse there: a line of the items without
+    // the first item's indent.
+    for (key, before) in [
+        (
+            Nest,
+            "- Vault\n  - [x] Witness-A\n  - Trap‸\n\t- [x] Witness-B\n- [ ] Witness-C",
+        ),
+        (Unnest, "- Vault\n  - Trap‸\nlazy words"),
+    ] {
+        let (words, selection) = marked(before);
+        assert!(
+            markdown_key(key, &words, selection, false).is_none(),
+            "{key:?} on {before:?}"
+        );
+    }
+    // The Reader holds every moved item to its declared depth, also one the edit's bytes end
+    // before: an edit that moves only the first line of the items is refused.
+    {
+        let words = "- Vault\n- Trap\n\t- Witness\n- Gate";
+        let mut proposal = markdown_key(Nest, words, 10..10, false).expect("Trap nests");
+        let trap = words.find("- Trap").unwrap();
+        proposal.edit.range = trap..trap;
+        proposal.edit.text = "\t".into();
+        let answer = INDEX
+            .with(|index| accepts_by(words, &proposal, Some(index), None, &art, None, Tier::Whole));
+        assert!(!answer, "{:?}", proposal.declared);
+    }
+    // The edit holds only the bytes it changes: a selection in an item below stays on its
+    // words in another view of the note.
+    {
+        use splat_content_ui::note_editor::history::{Versions, path};
+        let mut words = "- a\n- b\n- c is closed\n- d".to_owned();
+        let mut versions = Versions::new();
+        let revision = versions.snapshot(&words).revision;
+        let closed = words.find("closed").unwrap();
+        let proposal = guarded(Nest, &words, 6..6, false).expect("b nests");
+        versions.edit(&mut words, revision, proposal.edit.into_edit());
+        let snapshot = versions.snapshot(&words);
+        let path = path(&snapshot, revision, None).expect("a path");
+        let kept = path.iter().fold(closed..closed + 6, |held, (change, _)| {
+            change.covering(held)
+        });
+        assert_eq!(&words[kept], "closed", "in {words:?}");
+    }
+    // Where the caret is in a list item, Tab is the list's, also where the item cannot move.
+    use splat_content_ui::note_editor::markdown_keys::in_list_item;
+    for (words, at, inside) in [
+        ("- ash", 3, true),
+        ("- ash\n\t- birch", 10, true),
+        ("1. ash\n\n   more ash", 14, true),
+        ("ash", 1, false),
+        ("- ash\n\nbirch", 9, false),
+        ("", 0, false),
+    ] {
+        assert_eq!(in_list_item(words, at..at), inside, "{words:?} at {at}");
+    }
+}
+
 /// B: Ctrl+B (`Strong`) and Ctrl+I (`Emphasis`). `None`: the key does nothing.
 #[test]
 fn strong_and_emphasis_toggle_around_the_words() {

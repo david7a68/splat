@@ -163,6 +163,25 @@ fn keystrokes(window: &Window, cx: &mut Context<NoteState>) -> Subscription {
     })
 }
 
+/// Every keystroke in the editor's window, before it is dispatched: whether the one before it
+/// was the editor's own Escape (`NoteState::after_escape`). Each keystroke disarms the Escape;
+/// the editor's Escape action arms it again after. Kept for the editor's life, as Escape, then
+/// Tab, needs no gesture.
+fn escapes(window: &Window, cx: &mut Context<NoteState>) -> Subscription {
+    let this = cx.weak_entity();
+    let home = window.window_handle();
+    cx.intercept_keystrokes(move |_, window, cx| {
+        if window.window_handle() != home {
+            return;
+        }
+        if let Some(this) = this.upgrade() {
+            this.update(cx, |this, _| {
+                this.after_escape = std::mem::take(&mut this.escape_armed);
+            });
+        }
+    })
+}
+
 /// A press while the button is held and the pointer within the slop (`Pointer::Pressed`): what
 /// it is on, what it selects and its byte (`press_grip`), where it was made, its Shift and its
 /// click count, and the frame it was read on.
@@ -660,6 +679,11 @@ pub struct NoteState {
     links_state: links::Links,
     /// What this view keeps of the note's heading folds between frames (`folds::Kept`).
     folded: folds::Kept,
+    /// Whether the window's last keystroke was the editor's own Escape (`escapes`).
+    escape_armed: bool,
+    /// Whether the keystroke before the one being dispatched was Escape: then Tab moves the
+    /// keyboard on, also from a list item (`Key::Tab`).
+    after_escape: bool,
     /// The type the text area was last drawn in (`frame`): its rows are fitted again in the
     /// frame after one in another type.
     area_fit: AreaFit,
@@ -702,6 +726,8 @@ impl NoteState {
             cx.observe_in(&input, window, |this: &mut Self, _, window, cx| {
                 this.input(Input::TextArea, window, cx);
             }),
+            // Escape, then Tab, leaves a list item (`Key::Tab`).
+            escapes(window, cx),
             // Tab reached the note: open it and give the keyboard to the text area.
             cx.on_focus(&focus, window, |this: &mut Self, window, cx| {
                 this.input(Input::Focus, window, cx);
@@ -742,6 +768,8 @@ impl NoteState {
             held_drop: None,
             links_state: links::Links::default(),
             folded: folds::Kept::default(),
+            escape_armed: false,
+            after_escape: false,
             area_fit: AreaFit::default(),
             _subscriptions: subscriptions,
         }
@@ -2059,27 +2087,46 @@ impl NoteState {
                 }
                 plain
             }
-            Key::Markdown(key) => {
-                // The Reader decides whether the rule's edit is what it declares
-                // (`kit::markdown::keys`).
-                let reader = crate::gui::kit::markdown::KeyReader::of(cx);
-                let (from, managed) = (self.links.from, self.managed);
-                let edit = self.dm(window, cx, |model, _, _| {
-                    model.markdown_key(key, |words, proposal| {
-                        reader.accepts(words, proposal, from, managed)
-                    })
-                });
-                match edit {
-                    Some(edit) => {
-                        self.note.edited(edit);
-                        true
-                    }
-                    // Enter where no rule applies is the text area's line break; Ctrl+B and
-                    // Ctrl+I do nothing there.
-                    None => key != MarkdownKey::Enter,
+            // Enter where no rule applies is the text area's line break; Ctrl+B, Ctrl+I,
+            // Ctrl+] and Ctrl+[ do nothing there.
+            Key::Markdown(key) => self.markdown_key(key, window, cx) || key != MarkdownKey::Enter,
+            Key::Tab(back) => {
+                // Escape, then Tab: the keyboard moves on, also from a list item. While the link
+                // picker is open, Tab is the picker's (`links::tab_in` takes it first).
+                if self.after_escape || self.links_state.is_open() {
+                    return false;
+                }
+                let key = if back {
+                    MarkdownKey::Unnest
+                } else {
+                    MarkdownKey::Nest
+                };
+                // A list item that cannot go in or out keeps the keyboard; elsewhere Tab moves
+                // it on, with one reading of the words.
+                self.dm(window, cx, |model, _, _| model.in_list_item()) && {
+                    self.markdown_key(key, window, cx);
+                    true
                 }
             }
         }
+    }
+
+    /// A Markdown key's rule (`NoteModel::markdown_key`): true when it made its edit. The Reader
+    /// decides whether the rule's edit is what it declares (`kit::markdown::keys`).
+    fn markdown_key(
+        &mut self,
+        key: MarkdownKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let reader = crate::gui::kit::markdown::KeyReader::of(cx);
+        let (from, managed) = (self.links.from, self.managed);
+        let edit = self.dm(window, cx, |model, _, _| {
+            model.markdown_key(key, |words, proposal| {
+                reader.accepts(words, proposal, from, managed)
+            })
+        });
+        edit.map(|edit| self.note.edited(edit)).is_some()
     }
 
     /// The find's replace (Ctrl+H, `kit::find::Replacer`): `ranges`, drawn on the words
@@ -2989,13 +3036,18 @@ pub(super) enum Key {
     /// Ctrl+Shift+[ (`true`): the section the caret is in folds under its heading;
     /// Ctrl+Shift+]: the heading at the caret opens (`folds`).
     Fold(bool),
+    /// Tab, or Shift+Tab (`true`). In a list item, the list's: the item goes one level in or
+    /// out (`MarkdownKey::Nest`), or nothing happens where it cannot. Elsewhere, and right after
+    /// Escape, the keyboard moves on to the next control (or the one before).
+    Tab(bool),
 }
 
 impl Key {
     /// The key while the input method holds marked text (`NoteState::dispatch`). A Markdown key
     /// that rewrites the words is taken and does nothing (`None`): the composition goes on, as
     /// in a plain text area. Enter is the text area's line break. Every other key acts as
-    /// always; `Note::dm` ends the composition first.
+    /// always (Tab too: it leaves the note, or nests a list item); `Note::dm` ends the
+    /// composition first.
     const fn while_composing(self) -> Option<Self> {
         match self {
             Self::Markdown(MarkdownKey::Enter) => Some(Self::Native),
@@ -3148,7 +3200,12 @@ pub(super) fn keys(frame: Div, state: &Entity<NoteState>) -> Div {
     // Escape closes the link picker and leaves the words; else the text area's.
     let escapes = state.clone();
     let frame = frame.capture_action(move |_: &library::Escape, window, cx| {
-        if escapes.read(cx).owns_keys(window, cx) && links::escape(&escapes, window, cx) {
+        if !escapes.read(cx).owns_keys(window, cx) {
+            return;
+        }
+        // Escape, then Tab, moves on (`Key::Tab`).
+        escapes.update(cx, |state, _| state.escape_armed = true);
+        if links::escape(&escapes, window, cx) {
             cx.stop_propagation();
         }
     });
@@ -3171,12 +3228,14 @@ pub(super) fn keys(frame: Div, state: &Entity<NoteState>) -> Div {
     });
     let frame = take::<library::Paste>(frame, state, Key::Paste { plain: false });
     let frame = take::<PastePlain>(frame, state, Key::Paste { plain: true });
-    // Tab and Shift+Tab go into the NPC card while it is open (`links::tab_in`); else on, out of
-    // the note.
+    // Tab and Shift+Tab go into the NPC card while it is open (`links::tab_in`); else they
+    // are a list item's (`Key::Tab`); else on, out of the note.
     let frame = tab_in::<library::IndentInline>(frame, state, true);
     let frame = tab_in::<library::OutdentInline>(frame, state, false);
-    let frame = take::<library::Indent>(frame, state, Key::Native);
-    let frame = take::<library::Outdent>(frame, state, Key::Native);
+    let frame = take::<library::IndentInline>(frame, state, Key::Tab(false));
+    let frame = take::<library::OutdentInline>(frame, state, Key::Tab(true));
+    let frame = take::<library::Indent>(frame, state, Key::Markdown(MarkdownKey::Nest));
+    let frame = take::<library::Outdent>(frame, state, Key::Markdown(MarkdownKey::Unnest));
     let frame = take::<library::Undo>(frame, state, Key::Step(true));
     let frame = take::<library::Redo>(frame, state, Key::Step(false));
     let frame = take::<library::SelectAll>(frame, state, Key::Whole(Whole::All));

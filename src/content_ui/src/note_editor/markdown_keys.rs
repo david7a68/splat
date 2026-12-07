@@ -1,5 +1,6 @@
 //! The keys that rewrite Markdown around the selection: Enter goes on with a list, a task list or
-//! a quote, and Ctrl+B and Ctrl+I put strong and emphasis marks around words or take them away.
+//! a quote, Ctrl+B and Ctrl+I put strong and emphasis marks around words or take them away, and
+//! Tab and Shift+Tab nest a list item under the item above it or move it one level out.
 //! Each is one pure function of the words and the selection ([`markdown_key`]), which gives the
 //! key's one edit or nothing (the key then does what it does without these rules). The note editor
 //! (`NoteModel::markdown_key`) and the plain Markdown source field call the same function, so the
@@ -25,6 +26,12 @@ pub enum MarkdownKey {
     Strong,
     /// Ctrl+I: `*` around the words, or taken away.
     Emphasis,
+    /// Tab or Ctrl+]: the list items the selection is on go one level in, under the item above
+    /// them.
+    Nest,
+    /// Shift+Tab or Ctrl+[: the list items the selection is on go one level out, after their
+    /// parent item.
+    Unnest,
 }
 
 /// What a key's edit changes in what the Reader draws, by the rule's own word: the editor's
@@ -60,6 +67,15 @@ pub enum Declared {
     /// Ctrl+B or Ctrl+I with a caret: an empty pair of marks put in or taken away. Its stars
     /// show as they are, or as a rule on a line of their own.
     Pair,
+    /// Tab or Shift+Tab (`out`) in a list item: the list items that start in bytes `moved` of
+    /// the words before the edit are one level deeper (or one level out), with everything in
+    /// them; the numbers of the items of the list at bytes `list` (the outermost, before the
+    /// edit) may change. Nothing else changes, and the words of a code block stay exact.
+    Nest {
+        moved: Range<usize>,
+        out: bool,
+        list: Range<usize>,
+    },
 }
 
 /// A key's edit as its rule proposes it, with what it declares it changes (`Declared`). The
@@ -108,6 +124,8 @@ pub fn markdown_key(
         MarkdownKey::Enter => enter(&reading, selection.clone())?,
         MarkdownKey::Strong => toggle(&reading, selection.clone(), 2)?,
         MarkdownKey::Emphasis => toggle(&reading, selection.clone(), 1)?,
+        MarkdownKey::Nest => nest(&reading, &selection, false)?,
+        MarkdownKey::Unnest => nest(&reading, &selection, true)?,
     };
     Some(Proposal {
         edit: Replacement {
@@ -506,6 +524,51 @@ impl<'a> Reading<'a> {
         (self.nodes[parent].kind == ITEM).then_some(parent)
     }
 
+    /// The innermost list item that holds a part of the line with byte `at`: on an item's
+    /// marker line, that item, not its parent.
+    fn item_at(&self, at: usize) -> Option<usize> {
+        let line = line_start(self.words, at)..line_end(self.words, at);
+        self.nodes
+            .iter()
+            .rposition(|b| b.kind == ITEM && Self::holds(b, &line))
+    }
+
+    /// The blanks before list item `i`'s marker on its line; `None` when something else is
+    /// there (a quote's `>`, the marker of an item on the same line).
+    fn indent(&self, i: usize) -> Option<&'a str> {
+        let marker = self.nodes[i].start;
+        let indent = &self.words[line_start(self.words, marker)..marker];
+        indent.bytes().all(blank).then_some(indent)
+    }
+
+    /// The items of list `list`, in order.
+    fn items_of(&self, list: usize) -> impl Iterator<Item = usize> + '_ {
+        (0..self.nodes.len())
+            .filter(move |&i| self.nodes[i].kind == ITEM && self.nodes[i].parent == Some(list))
+    }
+
+    /// The byte after list item `i`'s marker (its bullet, or the `.` or `)` after its number).
+    fn delimiter(&self, i: usize) -> Option<u8> {
+        let bytes = self.words.as_bytes();
+        let marker = self.nodes[i].start;
+        let digits = bytes[marker..]
+            .iter()
+            .take_while(|b| b.is_ascii_digit())
+            .count();
+        bytes.get(marker + digits).copied()
+    }
+
+    /// List item `i`'s number and the bytes of its digits, when it is a numbered item.
+    fn number(&self, i: usize) -> Option<(u64, Range<usize>)> {
+        let marker = self.nodes[i].start;
+        let digits = self.words.as_bytes()[marker..]
+            .iter()
+            .take_while(|b| b.is_ascii_digit())
+            .count();
+        let number = self.words[marker..marker + digits].parse().ok()?;
+        Some((number, marker..marker + digits))
+    }
+
     /// The marks of the line that starts at `line`: those of the innermost list item or quote
     /// (only a quote with `quotes_only`) whose marks are on it, with that block.
     fn line_marks(&self, line: usize, quotes_only: bool) -> Option<(usize, Marks)> {
@@ -776,6 +839,350 @@ fn enter(reading: &Reading, selection: Range<usize>) -> Option<(Rewrite, Declare
         (true, false, _) => Declared::QuoteEnds,
     };
     Some((rewrite, declared))
+}
+
+/// Whether the selection starts in a list item: there Tab and Shift+Tab are the list's keys
+/// (`MarkdownKey::Nest`), also where an item cannot go in or out.
+pub fn in_list_item(words: &str, selection: Range<usize>) -> bool {
+    let at = floor_boundary(words, selection.start.min(selection.end));
+    Reading::of(words).item_at(at).is_some()
+}
+
+/// Tab (`out` false) or Shift+Tab. The items the selection is on (from the item of its start's
+/// line to the item of its end's line, as items of one list) go one level in: the first one's
+/// marker lines up with the items already nested in the item above it, or goes one indent
+/// deeper (a tab, or blanks to the words of the item above where the note indents with blanks
+/// or a tab is too short); everything in the items moves with them. Or they go one level out, to
+/// their parent item's indent; the items after them in their list are then theirs. A numbered
+/// item that starts a list counts from 1, one that joins a numbered list counts on from it.
+/// Not in a quote, not on a line with another item's marker before its own, not over code,
+/// HTML or a comment of several lines, not where a line of the items lacks the first item's
+/// indent, and not out of a parent that holds more after the list (that would become the moved
+/// item's). The edit holds only the bytes it changes; it
+/// declares the outermost list, whose numbers may change.
+fn nest(reading: &Reading, selection: &Range<usize>, out: bool) -> Option<(Rewrite, Declared)> {
+    let (words, nodes) = (reading.words, &reading.nodes);
+    // The items of one list that hold the selection's ends: each end's item, or the item it is in.
+    let chain = |at: usize| {
+        std::iter::successors(reading.item_at(at), |&i| reading.parent_item(i)).collect::<Vec<_>>()
+    };
+    // A selection's end item is the item of its last character: a selection that ends at the
+    // start of a line holds nothing of that line's item.
+    let end = if selection.is_empty() {
+        selection.end
+    } else {
+        words[..selection.end]
+            .char_indices()
+            .next_back()
+            .map_or(selection.start, |(at, _)| at)
+    };
+    let ends = chain(end);
+    let (first, last) = chain(selection.start).into_iter().find_map(|first| {
+        ends.iter()
+            .find(|&&last| nodes[last].parent == nodes[first].parent)
+            .map(|&last| (first, last))
+    })?;
+    if nodes[last].start < nodes[first].start {
+        return None;
+    }
+    let list = nodes[first].parent?;
+    // Not in a quote: its marks would need the indent after them.
+    if std::iter::successors(Some(list), |&at| nodes[at].parent).any(|at| nodes[at].kind.quote()) {
+        return None;
+    }
+    let old = reading.indent(first)?;
+    // The new indent of the first item's marker, and its new number.
+    let (new, number) = if out {
+        let parent = reading.parent_item(first)?;
+        // What the parent holds after the list would be the last moved item's: no move.
+        if nodes[parent].end > nodes[list].end {
+            return None;
+        }
+        // The number after the parent's, as the Reader counts it (from its list's start), where
+        // the item joins the parent's list: a numbered parent, the same delimiter. Else 1, for
+        // a list of its own.
+        let outer: Vec<usize> = reading.items_of(nodes[parent].parent?).collect();
+        let number = reading.number(first).map(|(_, digits)| {
+            let next = reading
+                .number(*outer.first()?)
+                .filter(|_| reading.delimiter(parent) == reading.delimiter(first))
+                .and_then(|(start, _)| {
+                    let index = outer.iter().position(|&i| i == parent)?;
+                    reading.number(parent)?;
+                    Some(start.saturating_add(index as u64 + 1))
+                });
+            Some((next.unwrap_or(1), digits))
+        });
+        let number = number.flatten();
+        (reading.indent(parent)?.to_owned(), number)
+    } else {
+        let above = reading
+            .items_of(list)
+            .take_while(|&i| nodes[i].start < nodes[first].start)
+            .last()?;
+        let nested = (0..nodes.len()).rev().find(|&i| {
+            nodes[i].parent == Some(above) && matches!(nodes[i].kind, Kind::Tag(TagEnd::List(_)))
+        });
+        let joined = nested.and_then(|list| {
+            let items: Vec<usize> = reading.items_of(list).collect();
+            Some((list, *items.first()?, items.len()))
+        });
+        let new = match joined {
+            Some((_, nested_first, _)) => reading.indent(nested_first)?.to_owned(),
+            None => {
+                let items = line_start(words, nodes[first].start)..line_end(words, nodes[last].end);
+                format!("{old}{}", indent_unit(reading, above, &words[items]))
+            }
+        };
+        // The number after the nested list's last item, as the Reader counts it (its start and
+        // its count), where the item joins that list: it is the last thing in the item above,
+        // with the same delimiter. Else 1, for a list of its own.
+        let number = reading.number(first).map(|(_, digits)| {
+            let next = joined
+                .filter(|&(list, nested_first, _)| {
+                    nodes[list].end == nodes[above].end
+                        && reading.delimiter(nested_first) == reading.delimiter(first)
+                })
+                .and_then(|(_, nested_first, count)| {
+                    let (start, _) = reading.number(nested_first)?;
+                    Some(start.saturating_add(count as u64))
+                })
+                .unwrap_or(1);
+            (next, digits)
+        });
+        (new, number)
+    };
+    if new == old {
+        return None;
+    }
+    let moved = line_start(words, nodes[first].start)..line_end(words, nodes[last].end);
+    // The outermost list: the items whose numbers the move changes are in it.
+    let outer = std::iter::successors(Some(list), |&at| nodes[at].parent)
+        .filter(|&at| matches!(nodes[at].kind, Kind::Tag(TagEnd::List(_))))
+        .last()?;
+    let outer = line_start(words, nodes[outer].start)..line_end(words, nodes[outer].end);
+    // A number with more or fewer digits moves its item's words: the lines the item holds keep
+    // their place under them, blanks added or taken after their indent.
+    let wider = number.as_ref().map_or(0, |(number, digits)| {
+        number.to_string().len() as isize - digits.len() as isize
+    });
+    // Going out, the items after the moved ones in their list become the last one's. Going
+    // out alone with a wider or narrower number, they keep their place under its words. Where
+    // they start a list of their own (no list of their marker ends it), a numbered list of
+    // them starts at 1: one
+    // that starts at another number could not start under its words.
+    let after_it = out && first == last && wider != 0;
+    let restart = out
+        .then(|| {
+            reading
+                .items_of(list)
+                .find(|&i| nodes[i].start > nodes[last].start)
+        })
+        .flatten()
+        .filter(|&next| {
+            !(0..nodes.len()).any(|i| {
+                nodes[i].parent == Some(last)
+                    && matches!(nodes[i].kind, Kind::Tag(TagEnd::List(_)))
+                    && nodes[i].end == nodes[last].end
+                    && reading
+                        .items_of(i)
+                        .next()
+                        .is_some_and(|item| reading.delimiter(item) == reading.delimiter(next))
+            })
+        })
+        .and_then(|i| {
+            let (number, digits) = reading.number(i)?;
+            (number != 1).then_some((i, digits))
+        });
+    let through = [
+        Some(moved.end),
+        after_it.then(|| line_end(words, nodes[list].end)),
+        restart
+            .as_ref()
+            .map(|(i, _)| line_end(words, nodes[*i].end)),
+    ]
+    .into_iter()
+    .flatten()
+    .max()
+    .unwrap_or(moved.end);
+    // The blanks a line's indent gains (or loses) for the numbers' change of width.
+    let gains = |at: usize| {
+        let mut gains = 0;
+        if (nodes[first].start < at && at < nodes[first].end) || (after_it && at > moved.end) {
+            gains += wider;
+        }
+        if let Some((i, digits)) = &restart
+            && nodes[*i].start < at
+            && at < nodes[*i].end
+        {
+            gains += 1 - digits.len() as isize;
+        }
+        gains
+    };
+    // Only words whose indent is no part of them move: no code, HTML block, or inline HTML or
+    // comment over several lines is in the lines the move changes.
+    let meets = |range: &Range<usize>| range.start < through && moved.start < range.end;
+    let blocks = nodes
+        .iter()
+        .filter(|node| matches!(node.kind, Kind::Tag(TagEnd::CodeBlock | TagEnd::HtmlBlock)))
+        .map(|node| node.start..node.end);
+    let inline = nodes
+        .iter()
+        .filter(|node| node.kind == Kind::Html)
+        .map(|node| node.start..node.end)
+        .chain(super::comments::comments(words))
+        .filter(|range| words[range.clone()].contains('\n'));
+    if blocks.chain(inline).any(|range| meets(&range)) {
+        return None;
+    }
+    // The edits, in order: each line of the items takes the new indent in place of the old
+    // one, with the blanks it gains; the first item's number; the restarted item's. A line of
+    // the items without the old indent (a lazy line, a child indented another way) would leave
+    // its place in the items: no move. Nor where a tab after the indent would stop at another
+    // column relative to the line's start.
+    let mut edits: Vec<(Range<usize>, String)> = Vec::new();
+    let mut at = moved.start;
+    while at <= through {
+        let end = line_end(words, at);
+        let held = at > moved.end;
+        let gains = gains(at);
+        if !words[at..end].trim().is_empty() && (!held || gains != 0) {
+            if !words[at..end].starts_with(old) {
+                return None;
+            }
+            let (mut from, mut to) = (
+                at + old.len(),
+                if held { old.to_owned() } else { new.clone() },
+            );
+            if gains > 0 {
+                to.push_str(&" ".repeat(gains as usize));
+            } else {
+                from += words[from..end]
+                    .bytes()
+                    .take(gains.unsigned_abs())
+                    .take_while(|&b| b == b' ')
+                    .count();
+            }
+            if column(&words[at..from]) % 4 != column(&to) % 4 && words[from..end].contains('\t') {
+                return None;
+            }
+            if words[at..from] != to {
+                edits.push((at..from, to));
+            }
+        }
+        if at == moved.start
+            && let Some((number, digits)) = &number
+        {
+            edits.push((digits.clone(), number.to_string()));
+        }
+        if let Some((i, digits)) = &restart
+            && at == line_start(words, nodes[*i].start)
+        {
+            edits.push((digits.clone(), "1".to_owned()));
+        }
+        at = end + 1;
+    }
+    // The edit holds the changed bytes only, so a selection elsewhere in the list stays.
+    let range = edits.first()?.0.start..edits.last()?.0.end;
+    let mut text = String::new();
+    let mut from = range.start;
+    for (edit, with) in &edits {
+        text.push_str(&words[from..edit.start]);
+        text.push_str(with);
+        from = edit.end;
+    }
+    text.push_str(&words[from..range.end]);
+    if text == words[range.clone()] {
+        return None;
+    }
+    // A byte of the words before in the words after: one inside an indent goes after the new
+    // one, one inside a number after the new number, but at its start before it. A selection's
+    // end at the start of an indent stays before it: the line is not in the selection.
+    let map = |p: usize, end: bool| {
+        let mut delta = 0_isize;
+        for (edit, with) in &edits {
+            if p < edit.start {
+                break;
+            }
+            let start = (edit.start as isize + delta) as usize;
+            if p <= edit.end {
+                return if p == edit.start
+                    && (end || (edit.start != edit.end && words.as_bytes()[p].is_ascii_digit()))
+                {
+                    start
+                } else {
+                    start + with.len()
+                };
+            }
+            delta += with.len() as isize - edit.len() as isize;
+        }
+        (p as isize + delta) as usize
+    };
+    let after = map(selection.start, false)..map(selection.end, !selection.is_empty());
+    Some((
+        (range, text, after),
+        Declared::Nest {
+            moved,
+            out,
+            list: outer,
+        },
+    ))
+}
+
+/// The column after `blanks` at a line's start, a tab stopping at the next multiple of 4.
+fn column(blanks: &str) -> usize {
+    blanks
+        .chars()
+        .fold(0, |at, c| if c == '\t' { at / 4 * 4 + 4 } else { at + 1 })
+}
+
+/// One indent deeper than list item `above`, for `items` nested under it with no list there yet:
+/// blanks to the words of `above`; a tab where a line of the items is indented with one, or
+/// where `above`'s list nests its items with tabs (a list that nests none follows the note's
+/// nested items), but not where a tab is too short to reach those words.
+fn indent_unit(reading: &Reading, above: usize, items: &str) -> String {
+    let (words, nodes) = (reading.words, &reading.nodes);
+    let marker = nodes[above].start;
+    let bytes = words.as_bytes();
+    let mut text = marker;
+    while text < bytes.len() && !blank(bytes[text]) && bytes[text] != b'\n' {
+        text += 1;
+    }
+    while text < bytes.len() && blank(bytes[text]) {
+        text += 1;
+    }
+    let width = text - marker;
+    // A tab after `above`'s indent that stops short of its words is too short.
+    let lead = reading.indent(above).unwrap_or_default();
+    let short = column(&format!("{lead}\t")) < column(lead) + width;
+    // How the lists nest: as `above`'s outermost list's nested items do, else as the note's.
+    let outer = std::iter::successors(nodes[above].parent, |&at| nodes[at].parent)
+        .filter(|&at| matches!(nodes[at].kind, Kind::Tag(TagEnd::List(_))))
+        .last()
+        .map_or(0..words.len(), |list| nodes[list].start..nodes[list].end);
+    let nested = |within: Range<usize>| {
+        (0..nodes.len())
+            .filter(|&i| nodes[i].kind == ITEM && within.contains(&nodes[i].start))
+            .filter(|&i| reading.parent_item(i).is_some())
+            .filter_map(|i| reading.indent(i).filter(|indent| !indent.is_empty()))
+            .map(|indent| !indent.contains('\t'))
+            .next()
+    };
+    // A line of the moved items indented with a tab keeps its place only under a tab.
+    let tabbed = items.lines().skip(1).any(|line| {
+        line.chars()
+            .take_while(|c| *c == ' ' || *c == '\t')
+            .any(|c| c == '\t')
+    });
+    let blanks = !tabbed
+        && nested(outer)
+            .or_else(|| nested(0..words.len()))
+            .unwrap_or(true);
+    if blanks || short || words[marker..text].contains('\t') {
+        " ".repeat(width)
+    } else {
+        "\t".to_owned()
+    }
 }
 
 /// Ctrl+B (`mark` 2) or Ctrl+I (1) on the selection (`toggle_marks`). The key acts only where

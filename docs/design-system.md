@@ -435,8 +435,9 @@ window's state does not go in one.
   `.focusable()` written anywhere else (`ring-by-hand`).
 - Tab and Shift+Tab move the keyboard out of a `TextEditor` and type nothing, so the keyboard is never
   caught in a field of several lines. A caller whose words need a tab sets `indent(true)`: then Tab and
-  Shift+Tab indent and outdent, and Escape, then Tab or Shift+Tab, moves the keyboard on. The note editor
-  has its own keys.
+  Shift+Tab indent and outdent, and Escape, then Tab or Shift+Tab, moves the keyboard on. In Markdown
+  source (`markdown_source()`) and in the note editor, Tab and Shift+Tab in a list item nest it or move
+  it out, and Escape, then Tab or Shift+Tab, moves the keyboard on there too (the note's Markdown keys).
 - A link has the `Link` role and is at least 24 px high. A word narrower than 24 px keeps 24 px of width
   from the link's own minimum size, never from spaces in the text: the word starts at the text edge, the
   underline covers only the word, and the next item starts after the whole target. So two short links
@@ -3673,10 +3674,31 @@ moves the blocks below it.
   marks, and the selection stays on its words. With no selection the key puts in a pair, the caret
   between; between an empty pair, it takes the pair away. The pair's own stars, and a rule or a
   paragraph of stars alone that it makes on a blank line, are its declared change; anything else it
-  would change makes the key do nothing. The same key again gives back the words. Each key is one
+  would change makes the key do nothing. The same key again gives back the words. Tab or Ctrl+]
+  in a list item nests the items the selection is on under the item above them, with everything in
+  them: the first one's marker lines up with the items already nested there, or goes one level
+  deeper: blanks to the words of the item above, or a tab where a line of the items is indented with
+  one or the list nests its items with tabs (a list that nests none follows the note's nested
+  items) and a tab reaches those words. Shift+Tab or Ctrl+[ moves them
+  one level out, to their parent item's indent; the items after them in their list are then
+  theirs (a numbered list of them starts at 1, unless they join a list of their own marker
+  that the moved item ends with). A numbered item that starts a list counts from 1, one that joins a numbered list with the same
+  delimiter (going in, the last thing in the item above; going out, its parent's list) counts on,
+  as the Reader counts. A number with more or fewer digits keeps the item's other lines under its
+  words. It declares the moved items one level in or out; the list's numbers
+  may change with them, and nothing else may change. The edit
+  holds only the bytes it changes, so a selection elsewhere in the list stays. The first item of a
+  list cannot go in and a top-level item cannot go out; an item in a quote moves neither way, an
+  item whose parent holds more after its list (a paragraph) does not go out, and no items move that
+  hold code, an HTML block, or inline HTML or a comment over several lines, that hold a line
+  without the first item's indent, or where a tab after the indent would stop at another column. In a list item Tab and Shift+Tab are the
+  list's, also where the item cannot move, and Escape, then Tab or Shift+Tab, moves the keyboard on
+  (only the Tab right after the editor's own Escape); while the NPC card is open they go into it
+  (`links::tab_in`); everywhere else they move the keyboard on (`markdown_keys::in_list_item`). Ctrl+] and Ctrl+[ do nothing where no item
+  moves. The plain Markdown source field (`TextEditor::markdown_source`) does the same. Each key is one
   Undo step, and Undo gives back the words and the selection from before it. While the input
-  method holds marked text, Enter acts as before, and Ctrl+B and Ctrl+I do nothing: the composition
-  goes on. Ctrl+Shift+Z is Redo in every text area, as Ctrl+Y is.
+  method holds marked text, Enter acts as before, and Ctrl+B, Ctrl+I, Ctrl+] and Ctrl+[ do
+  nothing: the composition goes on. Tab ends the composition first, then acts. Ctrl+Shift+Z is Redo in every text area, as Ctrl+Y is.
   Ctrl+V of one address the Reader follows (`https://` or `http://`, `note_editor::web_link`) over
   selected words on one line makes them a link, `[words](url)` (`markdown_keys::link_over`; a URL with a
   bracket goes in `<…>`), one Undo step, the caret after it. The Reader decides

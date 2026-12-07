@@ -5378,6 +5378,18 @@ fn link_picker_in_the_note() {
             && tails.last() == Some(&""),
         "Ctrl+Z takes back the link, then the `[[`, then the slash with its break: {tails:?}"
     );
+    // In a list item with the NPC card open, Tab is the card's, not the list's: the item stays
+    // where it is.
+    shell.type_text("\n- Ash\n- Birch /gen");
+    shell.press("enter");
+    assert!(shell.bounds("Save to World").is_some(), "the NPC card");
+    let listed = note_words(&mut shell);
+    shell.press("tab");
+    assert_eq!(
+        note_words(&mut shell),
+        listed,
+        "Tab with the NPC card open leaves the item in place"
+    );
 }
 
 /// The event `id` as the Timeline holds it.

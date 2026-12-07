@@ -12,7 +12,8 @@
 //!   declares happens: a new item's mark (the next number, an empty task box), a quote's new
 //!   line, the item gone or one level out, the quote's end, the key's style on (or off) its
 //!   words, every one of them words the Reader shows (and the Lookup link of a bold name the
-//!   campaign knows), a pair's own stars.
+//!   campaign knows), a pair's own stars, the moved list items one level in or out (the list's
+//!   numbers may change with them).
 //!
 //! It runs once for each key press, never on a frame, in two tiers. The one parse of the words
 //! before and after the edit (cheap, O(the note)) says that every top-level block outside the
@@ -189,7 +190,10 @@ pub(crate) fn accepts_by(
     } = &proposal.edit;
     // Enter replaces the selection first: the words without it are the ones the rule declares
     // against, and the edit's bytes are the same bytes without the selection.
-    let enter = !matches!(proposal.declared, Declared::Style { .. } | Declared::Pair);
+    let enter = !matches!(
+        proposal.declared,
+        Declared::Style { .. } | Declared::Pair | Declared::Nest { .. }
+    );
     let (whole_base, cut) = if enter {
         let selection = selection.range();
         if selection.start < range.start || range.end < selection.end {
@@ -237,6 +241,11 @@ pub(crate) fn accepts_by(
             after: shift(after.start)..shift(after.end),
             strong: *strong,
             on: *on,
+        },
+        Declared::Nest { moved, out, list } => Declared::Nest {
+            moved: shift(moved.start)..shift(moved.end),
+            out: *out,
+            list: shift(list.start)..shift(list.end),
         },
         other => other.clone(),
     };
@@ -308,7 +317,11 @@ pub(crate) fn accepts_by(
             break;
         };
         let shifted = |at: usize| (at as isize + moved) as usize;
-        if x.start < cut.end
+        // A block of the moved items is held, also where the edit's bytes end before it: its
+        // declared depth is checked with the rest.
+        let in_moved = matches!(declared, Declared::Nest { moved, .. } if moved.contains(&x.start));
+        if in_moved
+            || x.start < cut.end
             || y.start < edited.end
             || (shifted(x.start)..shifted(x.end)) != y
             || !(a[i].drawn_eq(&b[j])
@@ -322,18 +335,35 @@ pub(crate) fn accepts_by(
     // Every other block with words holds the edit: it starts in it or before it and ends in it
     // or after. (A gap or a blank line draws nothing, and a quote's start and end mark no
     // bytes; the stream compares the quote marks.)
+    // A nested list item's move declares its whole list: an item after the edit in it may
+    // count again.
+    let (list_old, list_new) = match declared {
+        Declared::Nest { list, .. } => (
+            Some(list.clone()),
+            Some(list.start..(list.end as isize + moved) as usize),
+        ),
+        _ => (None, None),
+    };
     let holds = |blocks: &[Block],
                  sources: &[Option<super::source::BlockSource>],
                  at: usize,
-                 edit: &Range<usize>| {
+                 edit: &Range<usize>,
+                 list: &Option<Range<usize>>| {
         !inked(&blocks[at])
             || matches!(blocks[at], Block::QuoteStart | Block::QuoteEnd)
-            || span(sources, at).is_some_and(|x| x.start <= edit.end && x.end >= edit.start)
+            || span(sources, at).is_some_and(|x| {
+                (x.start <= edit.end && x.end >= edit.start)
+                    || list
+                        .as_ref()
+                        .is_some_and(|list| list.start <= x.start && x.end <= list.end)
+            })
     };
-    if !held_old.clone().all(|at| holds(a, old_sources, at, &cut))
+    if !held_old
+        .clone()
+        .all(|at| holds(a, old_sources, at, &cut, &list_old))
         || !held_new
             .clone()
-            .all(|at| holds(b, new_sources, at, &edited))
+            .all(|at| holds(b, new_sources, at, &edited, &list_new))
     {
         return false;
     }
@@ -497,6 +527,41 @@ pub(crate) fn accepts_by(
                     lead.number = parent.number.map(|number| number + 1);
                 }
             }
+        }
+        Declared::Nest { moved, out, .. } => {
+            // The items that start in the moved lines, and everything in them, are one level
+            // deeper (or out); the list's numbers may change, but not whether an item has one.
+            for (token, start) in &mut before {
+                if let Token::Para(para) = token
+                    && start.is_some_and(|start| moved.contains(&start))
+                {
+                    let Some(depth) = (if *out {
+                        para.depth.checked_sub(1)
+                    } else {
+                        Some(para.depth + 1)
+                    }) else {
+                        return false;
+                    };
+                    para.depth = depth;
+                }
+            }
+            for (token, _) in before.iter_mut().chain(now.iter_mut()) {
+                if let Token::Para(Para {
+                    lead: Some(lead), ..
+                }) = token
+                {
+                    lead.number = lead.number.map(|_| 0);
+                }
+            }
+            // Only indents change: every character stays exactly, blanks too (a code block's
+            // words keep their indent).
+            let exact = |stream: Vec<(Token, Option<usize>)>| {
+                stream
+                    .into_iter()
+                    .map(|(token, _)| token)
+                    .collect::<Vec<_>>()
+            };
+            return links.0 == links.1 && exact(before) == exact(now);
         }
         Declared::QuoteEnds => {
             let quote = |token: &Token| matches!(token, Token::Other(Other::Quote(_)));

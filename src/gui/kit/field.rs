@@ -874,7 +874,14 @@ impl RenderOnce for TextEditor {
         if let Some(links) = self.links.clone() {
             frame = follow_links_in(frame, &input, &state.read(cx).press, links, None);
         }
-        frame = tab_keys(frame, &self.id, self.indent, window, cx);
+        frame = tab_keys(
+            frame,
+            &self.id,
+            &input,
+            (self.indent, self.markdown),
+            window,
+            cx,
+        );
         if self.markdown {
             frame = super::markdown_source::keys(frame, &input);
             frame = frame.relative().child(section_rules(
@@ -901,24 +908,35 @@ pub(super) fn past_slop(at: gpui::Point<gpui::Pixels>, now: gpui::Point<gpui::Pi
 
 /// Tab and Shift+Tab in a text editor move the keyboard to the next and the last control, so
 /// the keyboard is never caught in a field of several lines. With `indent`, they indent and
-/// outdent, and Escape, then Tab or Shift+Tab, moves the keyboard on. They are gpui-base's
-/// indent actions, taken here before the text area acts on them.
-fn tab_keys(frame: Div, id: &ElementId, indent: bool, window: &mut Window, cx: &mut App) -> Div {
-    // Escape opened the way out: the next Tab or Shift+Tab moves the keyboard on.
-    let out = window
-        .use_keyed_state(
-            ElementId::NamedChild(std::sync::Arc::new(id.clone()), "tab-out".into()),
-            cx,
-            |_, _| Rc::new(std::cell::Cell::new(false)),
-        )
-        .read(cx)
-        .clone();
+/// outdent; in Markdown source (`nests`), in a list item they nest the item or move it out
+/// (`markdown_source::tab`). Then Escape, then Tab or Shift+Tab, moves the keyboard on: while
+/// the selection and the words are still those Escape found. They are gpui-base's indent
+/// actions, taken here before the text area acts on them.
+fn tab_keys(
+    frame: Div,
+    id: &ElementId,
+    input: &Entity<TextareaState>,
+    (indent, nests): (bool, bool),
+    window: &mut Window,
+    cx: &mut App,
+) -> Div {
+    let out = window.use_keyed_state(
+        ElementId::NamedChild(std::sync::Arc::new(id.clone()), "tab-out".into()),
+        cx,
+        TabOut::new,
+    );
     let moves = {
-        let out = out.clone();
+        let (out, input) = (out.clone(), input.clone());
         Rc::new(move |back: bool, window: &mut Window, cx: &mut App| {
-            if indent && !out.replace(false) {
-                // The text area indents.
-                return;
+            if !out.read(cx).after {
+                if indent {
+                    // The text area indents.
+                    return;
+                }
+                if nests && super::markdown_source::tab(&input, back, window, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
             }
             if back {
                 window.focus_prev(cx);
@@ -929,7 +947,6 @@ fn tab_keys(frame: Div, id: &ElementId, indent: bool, window: &mut Window, cx: &
         })
     };
     let back = moves.clone();
-    let escaped = out.clone();
     frame
         .capture_action(move |_: &gpui_component::input::IndentInline, window, cx| {
             moves(false, window, cx)
@@ -937,13 +954,40 @@ fn tab_keys(frame: Div, id: &ElementId, indent: bool, window: &mut Window, cx: &
         .capture_action(
             move |_: &gpui_component::input::OutdentInline, window, cx| back(true, window, cx),
         )
-        .capture_action(move |_: &gpui_component::input::Escape, _, _| escaped.set(true))
-        // A key that types closes the way out again.
-        .capture_key_down(move |event, _, _| {
-            if event.keystroke.key != "escape" {
-                out.set(false);
-            }
+        .capture_action(move |_: &gpui_component::input::Escape, _, cx| {
+            out.update(cx, |out, _| out.armed = true);
         })
+}
+
+/// The way out of a field whose Tab is its own (`tab_keys`): the field's Escape arms it, every
+/// keystroke in the window disarms it before it is dispatched, so the next Tab or Shift+Tab
+/// after Escape, and only that one, moves the keyboard on.
+struct TabOut {
+    /// Whether the window's last keystroke was the field's Escape.
+    armed: bool,
+    /// Whether the keystroke before the one being dispatched was the field's Escape.
+    after: bool,
+    _keystrokes: gpui::Subscription,
+}
+
+impl TabOut {
+    fn new(window: &mut Window, cx: &mut gpui::Context<Self>) -> Self {
+        let this = cx.weak_entity();
+        let home = window.window_handle();
+        let keystrokes = cx.intercept_keystrokes(move |_, window, cx| {
+            if window.window_handle() != home {
+                return;
+            }
+            if let Some(this) = this.upgrade() {
+                this.update(cx, |out, _| out.after = std::mem::take(&mut out.armed));
+            }
+        });
+        Self {
+            armed: false,
+            after: false,
+            _keystrokes: keystrokes,
+        }
+    }
 }
 
 /// Ctrl+click on a link in the Markdown source of `input`, inside `frame`: a completed click with

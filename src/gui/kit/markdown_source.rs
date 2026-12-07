@@ -225,15 +225,27 @@ pub(crate) fn bindings() -> [gpui::KeyBinding; 4] {
     ]
 }
 
-/// The Markdown keys in a plain source field (`TextEditor::markdown_source`): Enter, Ctrl+B and
-/// Ctrl+I go through the rules the note editor uses (`markdown_keys`), each as one replace that
-/// the text area's own Undo takes back as one step. Shift+Enter, Ctrl+Enter, and Enter where no
-/// rule applies act as before.
+/// The Markdown keys in a plain source field (`TextEditor::markdown_source`): Enter, Ctrl+B,
+/// Ctrl+I, Ctrl+] and Ctrl+[ go through the rules the note editor uses (`markdown_keys`), each
+/// as one replace that the text area's own Undo takes back as one step. Shift+Enter, Ctrl+Enter,
+/// and Enter where no rule applies act as before; Ctrl+B, Ctrl+I, Ctrl+] and Ctrl+[ do nothing
+/// there. (Tab and Shift+Tab: `tab`.)
 pub(crate) fn keys(frame: gpui::Div, input: &gpui::Entity<TextareaState>) -> gpui::Div {
     use gpui::InteractiveElement as _;
     let (enter, strong, emphasis) = (input.clone(), input.clone(), input.clone());
     let (plain, paste) = (input.clone(), input.clone());
+    let (nest, unnest) = (input.clone(), input.clone());
     frame
+        // Ctrl+] and Ctrl+[ are the list's keys only: where no rule applies (or the input method
+        // composes) they do nothing, as in the note editor.
+        .capture_action(move |_: &library::Indent, window, cx| {
+            rewrite(&nest, Rule::Key(MarkdownKey::Nest), window, cx);
+            cx.stop_propagation();
+        })
+        .capture_action(move |_: &library::Outdent, window, cx| {
+            rewrite(&unnest, Rule::Key(MarkdownKey::Unnest), window, cx);
+            cx.stop_propagation();
+        })
         .capture_action(move |_: &library::Paste, window, cx| {
             let text = cx.read_from_clipboard().and_then(|item| item.text());
             if text.is_some_and(|text| rewrite(&paste, Rule::Link(&text), window, cx)) {
@@ -260,6 +272,41 @@ pub(crate) fn keys(frame: gpui::Div, input: &gpui::Entity<TextareaState>) -> gpu
             rewrite(&emphasis, Rule::Key(MarkdownKey::Emphasis), window, cx);
             cx.stop_propagation();
         })
+}
+
+/// Tab (`back` false) or Shift+Tab in a plain source field: in a list item, the item goes one
+/// level in or out (`MarkdownKey::Nest`), and where it cannot nothing happens; true then (the
+/// key is taken). False elsewhere: the keyboard moves on. Marked text of the input method is
+/// committed first, as the note editor ends a composition before Tab acts.
+pub(crate) fn tab(
+    input: &gpui::Entity<TextareaState>,
+    back: bool,
+    window: &mut gpui::Window,
+    cx: &mut gpui::App,
+) -> bool {
+    use gpui::EntityInputHandler as _;
+    input.update(cx, |input, cx| {
+        if input.marked_text_range(window, cx).is_some() {
+            input.unmark_text(window, cx);
+        }
+    });
+    let key = if back {
+        MarkdownKey::Unnest
+    } else {
+        MarkdownKey::Nest
+    };
+    // Outside a list item, one reading of the words; in one, Tab is the list's.
+    let listed = {
+        let input = input.read(cx);
+        splat_content_ui::note_editor::markdown_keys::in_list_item(
+            &input.value(),
+            input.selected_range(),
+        )
+    };
+    listed && {
+        rewrite(input, Rule::Key(key), window, cx);
+        true
+    }
 }
 
 /// Ctrl+Shift+V: the clipboard's text into `input` as typed words, over the selection, with
