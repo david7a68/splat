@@ -4973,8 +4973,37 @@ fn link_picker_in_the_note() {
         shell.bounds("Save to World").is_some(),
         "the NPC card offers Save to World"
     );
+    // Issue 1216: Tab and Shift+Tab from the note go into the card, to its first control and its
+    // last, and stay inside it; the card stays open all the way.
+    let note = note_handle(&mut shell);
+    let keyboard_on = |shell: &mut Shell, name: &str| {
+        shell.settle();
+        crate::gui::kit::probe::focused()
+            .zip(shell.bounds(name))
+            .is_some_and(|((focused, _), place)| focused.contains(&place.center()))
+    };
+    let in_card = |shell: &mut Shell, name: &str| {
+        let note = note.clone();
+        !shell.update(move |_, window, cx| note.focused(window, cx))
+            && keyboard_on(shell, name)
+            && shell.bounds("Save to World").is_some()
+    };
+    shell.press("tab");
+    assert!(
+        in_card(&mut shell, "NPC name"),
+        "Tab from the note reaches the card's name, and the card stays"
+    );
+    shell.press("shift-tab");
+    assert!(
+        in_card(&mut shell, "Discard"),
+        "Shift+Tab from the card's first control goes round to its last"
+    );
+    shell.press("tab");
+    assert!(
+        in_card(&mut shell, "NPC name"),
+        "Tab from the card's last control goes round to its first"
+    );
     // The DM's own name, then one part rolled again: the name stays, and Enter saves it.
-    shell.click("NPC name");
     shell.press("ctrl-a");
     shell.type_text("Pell Marrow");
     // Tab from the name reaches Reroll name, then Reroll look. Enter on a focused Reroll rolls
@@ -5012,7 +5041,20 @@ fn link_picker_in_the_note() {
     shell.type_text("/gen");
     shell.press("enter");
     assert!(shell.bounds("Save to World").is_some(), "the NPC card");
+    // Shift+Tab from the note reaches the card's last control; Escape there closes the card and
+    // gives the note the keyboard back.
+    shell.press("shift-tab");
+    assert!(
+        in_card(&mut shell, "Discard"),
+        "Shift+Tab from the note reaches the card's last control, and the card stays"
+    );
     shell.press("escape");
+    let back = note_handle(&mut shell);
+    assert!(
+        shell.bounds("Save to World").is_none()
+            && shell.update(move |_, window, cx| back.focused(window, cx)),
+        "Escape in the card closes it, and the note has the keyboard"
+    );
     assert!(
         note_words(&mut shell).ends_with("]] joined "),
         "Escape leaves no command words: {:?}",
