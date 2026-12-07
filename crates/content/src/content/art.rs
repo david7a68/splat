@@ -30,7 +30,7 @@ struct ArtFile {
 }
 
 mod creature_type {
-    use super::super::links::fold;
+    use crate::content::links::fold;
 
     /// A creature type as the art index keys it: folded ([`fold`]) by construction, so a
     /// package's `Beast` and a creature's `beast` find one picture. A package's key and a
@@ -124,8 +124,7 @@ impl ArtIndex {
         images.add(&mut self.entries, file.entries);
         images.add(&mut self.links, file.links);
         images.add(&mut self.creature_types, file.creature_types);
-        let rejected = images.rejected;
-        match rejected.iter().next() {
+        match images.rejected.iter().next() {
             Some(relative) => Err(format!("{ART_FILE}: unusable image path: {relative}")),
             None => Ok(()),
         }
@@ -247,10 +246,10 @@ mod tests {
         let index = ArtIndex::load([root.path()]);
         assert!(index.creature_type("Beast").is_some());
         assert!(index.creature_type("beast").is_some());
-        // A package key with capitals finds the type in any case.
         assert_eq!(
             index.creature_type("fey"),
-            Some(root.path().join("Types/fey.webp").as_path())
+            Some(root.path().join("Types/fey.webp").as_path()),
+            "a package key with capitals finds the type in any case"
         );
         assert!(index.creature_type("Fey").is_some());
         assert!(index.creature_type("undead").is_none());
