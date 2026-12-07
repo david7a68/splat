@@ -207,6 +207,16 @@ impl<'de> Deserialize<'de> for One {
     }
 }
 
+/// A built-in catalogue, parsed into its typed form (each pin a [`Pin`], each version [`One`]).
+/// One that does not load (another version, a cut pin) gives `refusal`, the catalogue's own
+/// words, to every entry point that reads it: never a panic.
+pub(crate) fn bundled<T: serde::de::DeserializeOwned>(
+    text: &str,
+    refusal: &str,
+) -> Result<T, String> {
+    serde_json::from_str(text).map_err(|_| refusal.to_owned())
+}
+
 fn sorted_value<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Value, D::Error> {
     Value::deserialize(deserializer).map(sorted)
 }

@@ -1789,9 +1789,10 @@ mod tests {
         files
     }
 
-    /// The held NPC's row shows above another view (so its card is not the view: `HeldNpc`).
-    fn row_shown(page: &WorldPage, npc: &str) -> bool {
-        page.held_name() == Some(npc)
+    /// The held NPC's row shows above another view, and its card is not the view: what the
+    /// page's caller reads (`WorldPage::card`), not only `HeldNpc`'s state.
+    fn row_shown(page: &WorldPage, index: &ContentIndex, npc: &str) -> bool {
+        page.held_name() == Some(npc) && page.card(index).is_none()
     }
 
     /// The pane's footer words and Undo labels, with no note open.
@@ -1902,7 +1903,7 @@ mod tests {
         for (id, path) in &paths {
             let reached = path(&mut page);
             let kept = held(&page).as_deref() == Some(npc.as_str());
-            let shown = row_shown(&page, &npc);
+            let shown = row_shown(&page, &index, &npc);
             if !(reached && kept && shown) {
                 failed.push(format!("{id}: reached {reached}, kept {kept}, row {shown}"));
                 // Hold the same NPC again so the next path starts from the same state.

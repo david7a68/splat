@@ -62,14 +62,20 @@ impl TryFrom<RawConversion> for Conversion {
         })
     }
 }
-fn registry() -> &'static Registry {
-    static REGISTRY: OnceLock<Registry> = OnceLock::new();
-    REGISTRY.get_or_init(|| {
-        serde_json::from_str(include_str!(
-            "../../../../builtin/dndbeyond/conversions.json"
-        ))
-        .expect("checked conversion registry")
-    })
+/// The conversion registry, or its refusal when it does not load.
+fn registry() -> Result<&'static Registry, String> {
+    static REGISTRY: OnceLock<Result<Registry, String>> = OnceLock::new();
+    REGISTRY
+        .get_or_init(|| {
+            load_registry(include_str!(
+                "../../../../builtin/dndbeyond/conversions.json"
+            ))
+        })
+        .as_ref()
+        .map_err(Clone::clone)
+}
+fn load_registry(text: &str) -> Result<Registry, String> {
+    super::bundled(text, "Unknown conversion registry")
 }
 fn builtin() -> Result<&'static BTreeMap<String, &'static Entry>, String> {
     static BUILTIN: OnceLock<Result<BTreeMap<String, &'static Entry>, String>> = OnceLock::new();
@@ -85,7 +91,7 @@ fn builtin() -> Result<&'static BTreeMap<String, &'static Entry>, String> {
 }
 /// Resolve only a source-pinned match to its canonical shared definition.
 pub(super) fn shared_reference(identity: &str, source: &Value) -> Result<Option<Uuid>, String> {
-    let Some(spec) = registry()
+    let Some(spec) = registry()?
         .sources
         .get(identity)
         .filter(|s| s.source_sha256 == fingerprint(source))
@@ -335,7 +341,7 @@ impl<'a> Rules<'a> {
         source: &Value,
         fields: &mut Value,
     ) -> Result<bool, String> {
-        let Some(spec) = registry()
+        let Some(spec) = registry()?
             .sources
             .get(identity)
             .filter(|s| s.source_sha256 == fingerprint(source))
@@ -361,7 +367,7 @@ impl<'a> Rules<'a> {
         Ok(true)
     }
     fn add_source(&mut self, identity: &str, source: &Value) -> Result<Option<Uuid>, String> {
-        let Some(spec) = registry()
+        let Some(spec) = registry()?
             .sources
             .get(identity)
             .filter(|s| s.source_sha256 == fingerprint(source))
@@ -433,6 +439,8 @@ pub(super) fn complete(
     notes: &mut Vec<ContentNote>,
     body: &str,
 ) -> Result<(), String> {
+    // A registry that does not load refuses the conversion here, before any note changes.
+    registry()?;
     let mut rules = Rules::new(record);
     let mut creature = notes.pop().ok_or("Missing creature")?;
     for original in notes.iter_mut() {
@@ -868,6 +876,13 @@ mod tests {
         }
         assert!(serde_json::from_value::<One>(json!(1)).is_ok());
         assert!(serde_json::from_value::<One>(json!(2)).is_err());
+        // A registry of another version refuses with its own words, not a panic.
+        let shipped = include_str!("../../../../builtin/dndbeyond/conversions.json");
+        assert!(load_registry(shipped).is_ok());
+        assert_eq!(
+            load_registry(&shipped.replacen("\"version\": 1", "\"version\": 2", 1)).err(),
+            Some("Unknown conversion registry".into())
+        );
         // A conversion names exactly one target (`Target`).
         let raw = |builtin: Value, parameters: Value| {
             let raw = json!({"name": "Rope", "source_sha256": "0a".repeat(32), "builtin": builtin,
@@ -878,7 +893,7 @@ mod tests {
         assert!(raw(Value::Null, json!({})));
         assert!(!raw(json!("dnd2024:equipment/rope"), json!({})));
         assert!(!raw(Value::Null, Value::Null));
-        for spec in registry().sources.values() {
+        for spec in registry().unwrap().sources.values() {
             if let Target::Builtin(key) = &spec.target {
                 let entry = &builtin().unwrap()[key];
                 let meta = crate::content::definitions::conversion(entry)
@@ -1101,11 +1116,13 @@ mod conversion_tests {
     }
     #[test]
     fn legacy_and_revised_tinderboxes_have_different_action_costs() {
-        let Target::Parameters(legacy) = &registry().sources["item:2103445194:90"].target else {
+        let Target::Parameters(legacy) = &registry().unwrap().sources["item:2103445194:90"].target
+        else {
             panic!("the legacy tinderbox has its own parameters");
         };
         assert_eq!(legacy["light_exposed_fuel"]["economy"], "action");
-        let Target::Builtin(revised) = &registry().sources["item:2103445194:434"].target else {
+        let Target::Builtin(revised) = &registry().unwrap().sources["item:2103445194:434"].target
+        else {
             panic!("the revised tinderbox is a shared rule");
         };
         assert_eq!(revised, "dnd2024:equipment/tinderbox_5_sp");
