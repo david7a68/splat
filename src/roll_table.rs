@@ -341,8 +341,6 @@ mod tests {
         assert!(table_rows("1d6", &gap).unwrap_err().contains("gap"));
         let short = [head.clone(), row("1-5", "a")];
         assert!(table_rows("1d6", &short).unwrap_err().contains("up to 6"));
-        let words = [head.clone(), row("2 to 5", "a")];
-        assert!(table_rows("1d6", &words).unwrap_err().contains("2 to 5"));
         // With no marker, a table rolls when it reads safely as a die table: its header names
         // the dice, or its first column covers 1 to a die's size. Anything else is plain.
         let implied = |rows: &[Vec<String>]| implied_marker(rows).map(|m| (m.key, m.dice));

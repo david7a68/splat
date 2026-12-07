@@ -29,7 +29,7 @@ pub(crate) fn render(
     let view = root.app.timeline_page.view(&root.app.timeline);
     if view.rows.is_empty() {
         // An unreadable file has its own message, and no filter caused it.
-        if root.app.timeline.unreadable.is_some() {
+        if root.app.timeline.unreadable().is_some() {
             return div().into_any_element();
         }
         return kit::empty_state(

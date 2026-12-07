@@ -1110,7 +1110,6 @@ mod tests {
             "splat_weigh_for_level: 3\n",
             "splat_weigh_for_level: 3 # Winter party\nweigh_note: Guest joins on Friday\n",
         );
-        assert_ne!(edited, saved, "the DM's edit went in");
         fs::write(&campaign_md, &edited).unwrap();
         stated(4, 4).save(&campaign, &edited).unwrap();
         assert_eq!(

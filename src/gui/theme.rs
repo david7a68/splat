@@ -1,14 +1,48 @@
 //! Splat's tokens as GPUI values: colours, the type ramp, spacing, radii, widths and fonts.
 //!
 //! The colours come from `src/design/tokens.rs` (`design::Color`, turned into GPUI colours by
-//! [`color`]); the sizes are their GPUI copy. `docs/design-system.md` explains every value. A test
-//! (`the_gpui_theme_is_the_design_tokens`) keeps the two equal.
+//! [`color`]), and so do the sizes: each reads the token of its own name (`token_sizes!`, and
+//! `token_roles!` for [`Type::token`] and [`Density::token`]), and the design lint
+//! (`theme-copies-token`) finds a number copied here.
+//! `docs/design-system.md` explains every value. A test (`the_gpui_theme_is_the_design_tokens`)
+//! keeps the colours equal.
 //!
 //! Pages and kit parts take every colour, size and font from here, never a literal. Text styles
 //! come from [`Type`] through [`TypeExt::ty`]; spaces from [`XS`]..[`XXL`]; control heights from
 //! [`Density`].
+use crate::design::tokens;
 use gpui::{App, FontStyle, FontWeight, Hsla, Pixels, Rgba, SharedString, Styled, TextAlign, px};
 use std::sync::LazyLock;
+
+/// A GPUI size per design token, under the token's own name: `px(tokens::NAME)` is written by
+/// the macro, so a size cannot read another token (`L` cannot hold `tokens::M`).
+macro_rules! token_sizes {
+    ($($(#[$doc:meta])* $name:ident),* $(,)?) => {
+        $($(#[$doc])* pub const $name: Pixels = px(tokens::$name);)*
+    };
+}
+
+/// A GPUI role enum that mirrors a token enum, role for role, with `ALL` and `token()`. Each role
+/// is named once and reads the token of its own name, so a role cannot map to another role's
+/// token (`Body` cannot read `tokens::Type::Small`), and a role the tokens lack does not build.
+macro_rules! token_roles {
+    (
+        $(#[$meta:meta])*
+        pub enum $name:ident: tokens::$token:ident { $($(#[$doc:meta])* $role:ident),* $(,)? }
+    ) => {
+        $(#[$meta])*
+        pub enum $name { $($(#[$doc])* $role,)* }
+
+        impl $name {
+            pub const ALL: [Self; [$(stringify!($role)),*].len()] = [$(Self::$role),*];
+
+            /// The design token of this role, the one of its own name: the owner of its sizes.
+            pub const fn token(self) -> tokens::$token {
+                match self { $(Self::$role => tokens::$token::$role,)* }
+            }
+        }
+    };
+}
 
 /// Whose turn it is and whose is next.
 #[derive(Clone, Copy, Debug)]
@@ -253,20 +287,21 @@ pub fn colors() -> &'static Colors {
 }
 
 // Spacing: a 4 px grid.
-pub const XS: Pixels = px(4.0);
-pub const S: Pixels = px(8.0);
-pub const M: Pixels = px(12.0);
-pub const L: Pixels = px(16.0);
-pub const XL: Pixels = px(24.0);
-pub const XXL: Pixels = px(32.0);
+token_sizes! {
+    XS,
+    S,
+    M,
+    L,
+    XL,
+    XXL,
+    /// An icon and its gap before a word: the body glyph, `XS`, and 2 px.
+    ICON_SLOT,
+    RADIUS_CONTROL,
+    RADIUS_LAYER,
+    HAIRLINE_WIDTH,
+    FOCUS_WIDTH,
+}
 
-/// An icon and its gap before a word: the body glyph, `XS`, and 2 px.
-pub const ICON_SLOT: Pixels = px(20.0);
-
-pub const RADIUS_CONTROL: Pixels = px(3.0);
-pub const RADIUS_LAYER: Pixels = px(6.0);
-pub const HAIRLINE_WIDTH: Pixels = px(1.0);
-pub const FOCUS_WIDTH: Pixels = px(2.0);
 /// The accent bar of a selected navigation item and of a message's tone.
 pub const MARK_WIDTH: Pixels = px(3.0);
 /// The underline of a chosen segment.
@@ -279,24 +314,27 @@ pub const LINE_GAP: Pixels = px(6.0);
 pub const RAIL_ITEM_GAP: Pixels = px(2.0);
 /// The width of a column's drag handle.
 pub const SPLITTER_WIDTH: Pixels = px(10.0);
-/// The minimum size of every target (WCAG 2.5.8).
-pub const MIN_TARGET: Pixels = px(24.0);
 
-pub const RAIL_WIDTH: Pixels = px(136.0);
-pub const RAIL_WIDE_WIDTH: Pixels = px(188.0);
-pub const RAIL_WIDE_FROM: Pixels = px(1400.0);
-pub const RAIL_DRAG_MAX_WIDTH: Pixels = px(320.0);
-pub const PANEL_MIN_WIDTH: Pixels = px(340.0);
-pub const PANEL_MAX_WIDTH: Pixels = px(560.0);
-pub const PANEL_DRAG_MAX_WIDTH: Pixels = px(720.0);
-pub const RUN_LIST_KEEPS: Pixels = px(454.0);
-/// What a side panel leaves for the page beside it: the run's list and its margins.
-pub const PANEL_LEAVES_PAGE: Pixels = px(454.0 + 2.0 * 12.0);
-/// What the rail leaves for the page and a side panel.
-pub const RAIL_LEAVES_WINDOW: Pixels = px(454.0 + 2.0 * 12.0 + 340.0);
-pub const READER_MEASURE: Pixels = px(488.0);
-pub const FORM_WIDTH: Pixels = px(560.0);
-pub const LIST_MEASURE: Pixels = px(880.0);
+token_sizes! {
+    /// The minimum size of every target (WCAG 2.5.8).
+    MIN_TARGET,
+    RAIL_WIDTH,
+    RAIL_WIDE_WIDTH,
+    RAIL_WIDE_FROM,
+    RAIL_DRAG_MAX_WIDTH,
+    PANEL_MIN_WIDTH,
+    PANEL_MAX_WIDTH,
+    PANEL_DRAG_MAX_WIDTH,
+    RUN_LIST_KEEPS,
+    /// What a side panel leaves for the page beside it: the run's list and its margins.
+    PANEL_LEAVES_PAGE,
+    /// What the rail leaves for the page and a side panel.
+    RAIL_LEAVES_WINDOW,
+    READER_MEASURE,
+    FORM_WIDTH,
+    LIST_MEASURE,
+}
+
 /// A tooltip's widest line.
 pub const TOOLTIP_WIDTH: Pixels = px(320.0);
 /// A dialog's distance from the window's top and sides.
@@ -306,91 +344,33 @@ pub const DIALOG_INSET: Pixels = XXL;
 /// one-line text field, so a field and the button beside it share a top and a bottom.
 pub const CONTROL_HEIGHT: Pixels = Density::Scan.control();
 
-/// How dense a control is, by what it is for (`docs/design-system.md`, Space, shape and density).
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Density {
-    /// The run's `Next turn` and damage entry.
-    Glance,
-    /// Run setup, Encounters, Party, Lookup results, the rail.
-    Scan,
-    /// Library, Settings, Campaign, the run's footer.
-    Read,
+token_roles! {
+    /// How dense a control is, by what it is for (`docs/design-system.md`, Space, shape and density).
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    pub enum Density: tokens::Density {
+        /// The run's `Next turn` and damage entry.
+        Glance,
+        /// Run setup, Encounters, Party, Lookup results, the rail.
+        Scan,
+        /// Library, Settings, Campaign, the run's footer.
+        Read,
+    }
 }
 
 impl Density {
     /// A control's height.
     pub const fn control(self) -> Pixels {
-        match self {
-            Self::Glance => px(36.0),
-            Self::Scan => px(30.0),
-            Self::Read => px(28.0),
-        }
+        px(self.token().control())
     }
 
     /// A list row's height.
     pub const fn row(self) -> Pixels {
-        match self {
-            Self::Glance => px(36.0),
-            Self::Scan => px(32.0),
-            Self::Read => px(28.0),
-        }
+        px(self.token().row())
     }
 }
 
-/// The run's own type and row scale (`RunScale::fit`).
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub struct RunScale {
-    pub row: f32,
-    pub name: f32,
-    pub hp: f32,
-    pub hp_max: f32,
-    pub stat: f32,
-    pub condition: f32,
-    pub mark: f32,
-    pub max_width: f32,
-}
-
-pub const RUN_COMPACT: RunScale = RunScale {
-    row: 38.0,
-    name: 16.0,
-    hp: 20.0,
-    hp_max: 13.0,
-    stat: 15.0,
-    condition: 14.0,
-    mark: 12.0,
-    max_width: 560.0,
-};
-pub const RUN_REGULAR: RunScale = RunScale {
-    row: 52.0,
-    name: 18.0,
-    hp: 24.0,
-    hp_max: 15.0,
-    stat: 16.0,
-    condition: 15.0,
-    mark: 13.0,
-    max_width: 640.0,
-};
-pub const RUN_LARGE: RunScale = RunScale {
-    row: 68.0,
-    name: 22.0,
-    hp: 30.0,
-    hp_max: 18.0,
-    stat: 19.0,
-    condition: 16.0,
-    mark: 14.0,
-    max_width: 760.0,
-};
-
-impl RunScale {
-    /// The largest scale whose rows all fit `height` with no scrolling.
-    pub fn fit(height: f32, width: f32, rows: usize) -> Self {
-        let each = height / rows.max(1) as f32;
-        [RUN_LARGE, RUN_REGULAR]
-            .into_iter()
-            .find(|scale| each >= scale.row && width >= scale.max_width - 120.0)
-            .unwrap_or(RUN_COMPACT)
-    }
-}
+/// The run's own type and row scale (`RunScale::fit`): the design tokens' own, in `f32`.
+pub use tokens::{RUN_COMPACT, RUN_LARGE, RUN_REGULAR, RunScale};
 
 /// The fallback order of every family (docs/design-system.md, Type: Fallback): Source Serif 4
 /// for symbols such as `× – ½`, then Phosphor.
@@ -431,84 +411,41 @@ pub mod family {
     pub const ICONS: &str = crate::gui::icons::FAMILY;
 }
 
-/// Each role in the type ramp (`docs/design-system.md`, Type). Do not add sizes outside it.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Type {
-    Display,
-    Title,
-    Section,
-    Heading,
-    Body,
-    Strong,
-    Name,
-    Small,
-    Label,
-    Numeral,
-    NumeralLarge,
-    Round,
-    Prose,
-    ProseCompact,
-    ProseStrong,
-    ProseItalic,
-    StatLabel,
-    Stat,
-    Mono,
+token_roles! {
+    /// Each role in the type ramp (`docs/design-system.md`, Type). Do not add sizes outside it.
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+    pub enum Type: tokens::Type {
+        Display,
+        Title,
+        Section,
+        Heading,
+        Body,
+        Strong,
+        Name,
+        Small,
+        Label,
+        Numeral,
+        NumeralLarge,
+        Round,
+        Prose,
+        ProseCompact,
+        ProseStrong,
+        ProseItalic,
+        StatLabel,
+        Stat,
+        Mono,
+    }
 }
 
 impl Type {
-    pub const ALL: [Self; 19] = [
-        Self::Display,
-        Self::Title,
-        Self::Section,
-        Self::Heading,
-        Self::Body,
-        Self::Strong,
-        Self::Name,
-        Self::Small,
-        Self::Label,
-        Self::Numeral,
-        Self::NumeralLarge,
-        Self::Round,
-        Self::Prose,
-        Self::ProseCompact,
-        Self::ProseStrong,
-        Self::ProseItalic,
-        Self::StatLabel,
-        Self::Stat,
-        Self::Mono,
-    ];
-
     /// The size in pixels.
     pub const fn size(self) -> Pixels {
-        px(match self {
-            Self::Display => 26.0,
-            Self::Title => 20.0,
-            Self::Section => 17.0,
-            Self::Heading | Self::Body | Self::Strong | Self::Numeral => 14.0,
-            Self::Name => 15.0,
-            Self::Small => 12.0,
-            Self::Label => 11.0,
-            Self::NumeralLarge | Self::Round => 18.0,
-            Self::Prose | Self::ProseStrong | Self::ProseItalic => 16.0,
-            Self::ProseCompact => 15.0,
-            Self::StatLabel | Self::Stat | Self::Mono => 13.0,
-        })
+        px(self.token().size())
     }
 
     /// The line height in pixels.
     pub const fn line(self) -> Pixels {
-        px(match self {
-            Self::Display => 32.0,
-            Self::Title => 26.0,
-            Self::Section => 23.0,
-            Self::Heading | Self::Body | Self::Strong | Self::Name | Self::Numeral => 20.0,
-            Self::Small => 16.0,
-            Self::Label => 14.0,
-            Self::NumeralLarge | Self::Round => 22.0,
-            Self::Prose | Self::ProseStrong | Self::ProseItalic => 24.0,
-            Self::ProseCompact => 22.0,
-            Self::StatLabel | Self::Stat | Self::Mono => 18.0,
-        })
+        px(self.token().line())
     }
 
     /// The family.
@@ -731,7 +668,6 @@ fn size_scroll_bars(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::design::tokens;
 
     fn same(name: &str, gpui: Hsla, token: crate::design::Color) {
         let rgba = gpui.to_rgb();
@@ -768,8 +704,8 @@ mod tests {
         assert_eq!(Type::icons().fallbacks, order, "the icon font");
     }
 
-    /// The GPUI theme and the design tokens are one design: the colours arrive whole, and the
-    /// sizes are the same.
+    /// The GPUI theme and the design tokens are one design: the colours arrive whole. (The sizes
+    /// read their tokens; the design lint's `theme-copies-token` finds a copy.)
     #[test]
     fn the_gpui_theme_is_the_design_tokens() {
         let (g, e) = (colors(), tokens::colors());
@@ -811,44 +747,5 @@ mod tests {
         ] {
             same(name, a, b);
         }
-        for ty in Type::ALL {
-            let token = match ty {
-                Type::Display => tokens::Type::Display,
-                Type::Title => tokens::Type::Title,
-                Type::Section => tokens::Type::Section,
-                Type::Heading => tokens::Type::Heading,
-                Type::Body => tokens::Type::Body,
-                Type::Strong => tokens::Type::Strong,
-                Type::Name => tokens::Type::Name,
-                Type::Small => tokens::Type::Small,
-                Type::Label => tokens::Type::Label,
-                Type::Numeral => tokens::Type::Numeral,
-                Type::NumeralLarge => tokens::Type::NumeralLarge,
-                Type::Round => tokens::Type::Round,
-                Type::Prose => tokens::Type::Prose,
-                Type::ProseCompact => tokens::Type::ProseCompact,
-                Type::ProseStrong => tokens::Type::ProseStrong,
-                Type::ProseItalic => tokens::Type::ProseItalic,
-                Type::StatLabel => tokens::Type::StatLabel,
-                Type::Stat => tokens::Type::Stat,
-                Type::Mono => tokens::Type::Mono,
-            };
-            assert_eq!(f32::from(ty.size()), token.size(), "{ty:?} size");
-            assert_eq!(f32::from(ty.line()), token.line(), "{ty:?} line");
-        }
-        for (density, token) in [
-            (Density::Glance, tokens::Density::Glance),
-            (Density::Scan, tokens::Density::Scan),
-            (Density::Read, tokens::Density::Read),
-        ] {
-            assert_eq!(f32::from(density.control()), token.control());
-            assert_eq!(f32::from(density.row()), token.row());
-        }
-        assert_eq!(RUN_LARGE.row, tokens::RUN_LARGE.row);
-        assert_eq!(f32::from(L), tokens::L);
-        assert_eq!(f32::from(RAIL_WIDTH), tokens::RAIL_WIDTH);
-        assert_eq!(f32::from(PANEL_LEAVES_PAGE), tokens::PANEL_LEAVES_PAGE);
-        assert_eq!(f32::from(RAIL_LEAVES_WINDOW), tokens::RAIL_LEAVES_WINDOW);
-        assert_eq!(f32::from(READER_MEASURE), tokens::READER_MEASURE);
     }
 }

@@ -322,12 +322,84 @@ impl Kept for MovedRow {
     }
 }
 
-/// `Links now say “<title>”.` and `Undo link update`: the notes a link update wrote. The update's
-/// own state (what each note held) stays with the session page (`updated_links`); this entry is
-/// its result, and ends with it.
+/// `Links now say “<title>”.` and `Undo link update`, or why no link changed: the page's last
+/// link update, with all of its state, which is held here only. A new update replaces it; its
+/// Undo, its expiry (`Sessions::expire_event_link_undo`) and a campaign switch end it.
 pub(super) struct LinkUpdate {
     pub page: Page,
     pub title: String,
+    /// The notes and events right after the update: an edit of them since ends it.
+    pub witness: super::LinkUndoState,
+    pub state: LinkState,
+}
+
+/// What one link update did.
+pub(super) enum LinkState {
+    /// No note was written, and why: a note was blocked, or its write failed. It has no Undo.
+    Blocked(String),
+    /// Notes were written. Their Undo waits, and `retry` says whether the result outlives the
+    /// usual expiry.
+    Written { writes: LinkWrites, retry: Retry },
+}
+
+/// Whether a written link update's result outlives the usual expiry, so the DM can retry.
+pub(super) enum Retry {
+    /// The whole update was written: the usual expiry ends it.
+    No,
+    /// The update stopped part way: the warning that names the notes it wrote. The result stays
+    /// until its Undo.
+    Partial(String),
+    /// An Undo left notes as they were (its refusal is on the entry). The result stays, so the
+    /// DM can press Undo again.
+    UndoRefused,
+}
+
+/// The notes a link update wrote that its Undo has not put back: at least one. Only `new`
+/// makes one, so a written update always has an Undo to do.
+pub(super) struct LinkWrites(Vec<super::LinkWrite>);
+
+impl LinkWrites {
+    /// The writes, or `None` when there are none.
+    pub fn new(writes: Vec<super::LinkWrite>) -> Option<Self> {
+        (!writes.is_empty()).then_some(Self(writes))
+    }
+
+    pub fn as_slice(&self) -> &[super::LinkWrite] {
+        &self.0
+    }
+}
+
+impl LinkUpdate {
+    /// The notes its Undo puts back, while it has an Undo.
+    pub fn writes(&self) -> Option<&LinkWrites> {
+        match &self.state {
+            LinkState::Written { writes, .. } => Some(writes),
+            LinkState::Blocked(_) => None,
+        }
+    }
+
+    /// Why the update did not finish, while it says so.
+    pub fn problem(&self) -> Option<&str> {
+        match &self.state {
+            LinkState::Blocked(why)
+            | LinkState::Written {
+                retry: Retry::Partial(why),
+                ..
+            } => Some(why),
+            LinkState::Written { .. } => None,
+        }
+    }
+
+    /// Whether the usual expiry ends it: not while notes wait for a retried Undo.
+    pub fn expires(&self) -> bool {
+        !matches!(
+            self.state,
+            LinkState::Written {
+                retry: Retry::Partial(_) | Retry::UndoRefused,
+                ..
+            }
+        )
+    }
 }
 
 impl Kept for LinkUpdate {
@@ -344,9 +416,8 @@ impl Kept for LinkUpdate {
     }
 }
 
-/// One kind of the plan's kept result whose data the plan's own fields hold: a scene act's Undo
-/// (`Scenes::added`, `Scenes::removed`), the group removed from tonight (`removed_group`), the
-/// deleted run (`deleted_run`). One of each kind per campaign, as each kind's data is held once.
+/// One kind of the plan's kept result. One of each kind per campaign: a new act of a kind
+/// replaces the last one's result, with its data.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum PlanKind {
     SceneAdded,
@@ -370,16 +441,66 @@ impl Owner for PlanOwner {
     }
 }
 
-/// A plan result in the plan's store: its owner only, for the footer's order (issued at the act)
-/// and the press's ticket. Its words and its Undo come from the data its kind holds, which ends
-/// it: when that data goes (an Undo, the note's next edit, another act of the kind), the plan
-/// ends this entry before its footer is made (`Sessions::end_plan_marks`).
-pub(super) struct PlanMark(pub PlanOwner);
+/// A plan result in the plan's store: the campaign's session folder and the data of its act,
+/// which is held here only. The entry is the result: its footer order (issued at the act), the
+/// press's ticket, its words and its Undo all come from it, so a result cannot stand without
+/// its data, nor its data without a result. Whatever ends the data (an Undo, the note's next
+/// edit, another act of the kind, a campaign switch) ends the entry.
+pub(super) struct PlanMark {
+    pub root: PathBuf,
+    pub held: Held,
+}
+
+/// The data of one plan result, by its kind (`Held::kind`).
+pub(super) enum Held {
+    /// `Scene added to tonight.`: the act's Undo, and the scene's words, which a refused Undo
+    /// names.
+    SceneAdded {
+        undo: crate::sessions::NoteUndo,
+        words: String,
+    },
+    /// A scene taken out of tonight: its words and its Undo.
+    SceneRemoved {
+        words: String,
+        undo: crate::sessions::NoteUndo,
+    },
+    /// A group removed from tonight: its session, the words the removal took, and its name.
+    GroupRemoved {
+        session: Option<Uuid>,
+        act: crate::sessions::note_body::ActUndo,
+        name: String,
+    },
+    /// A saved run the DM deleted from the plan, with the removal action it replaces in the
+    /// plan (the book's removal of that run's own event when the deletion happened).
+    DeletedRun {
+        deleted: crate::encounter_run::DeletedRun,
+        replaces: Option<u64>,
+    },
+}
+
+impl Held {
+    pub fn kind(&self) -> PlanKind {
+        match self {
+            Self::SceneAdded { .. } => PlanKind::SceneAdded,
+            Self::SceneRemoved { .. } => PlanKind::SceneRemoved,
+            Self::GroupRemoved { .. } => PlanKind::GroupRemoved,
+            Self::DeletedRun { .. } => PlanKind::DeletedRun,
+        }
+    }
+
+    /// A scene act's Undo, for a kind that holds one.
+    pub fn scene_undo(&self) -> Option<&crate::sessions::NoteUndo> {
+        match self {
+            Self::SceneAdded { undo, .. } | Self::SceneRemoved { undo, .. } => Some(undo),
+            Self::GroupRemoved { .. } | Self::DeletedRun { .. } => None,
+        }
+    }
+}
 
 impl Kept for PlanMark {
     type Owner = PlanOwner;
     const ENDS: Ends = Ends {
-        // Its data was dropped (`end_plan_marks`).
+        // Its data was dropped (the note's next edit, another note).
         owner_changed: OwnerChanged::Ends,
         // A reload keeps the data it undoes; the data's own checks end it.
         disk_changed: DiskChanged::Stays,
@@ -387,7 +508,10 @@ impl Kept for PlanMark {
         press: Press::Undo,
     };
     fn owner(&self) -> PlanOwner {
-        self.0.clone()
+        PlanOwner {
+            root: self.root.clone(),
+            kind: self.held.kind(),
+        }
     }
 }
 

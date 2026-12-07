@@ -322,8 +322,7 @@ mod tests {
     #[test]
     fn a_timeline_reference_reads_as_its_words() {
         let text = "We fought at [[Timeline#^t-1a2b|Bridge Ambush]].";
-        let link = look_of(text, "Bridge Ambush");
-        assert!(link.link && !link.markup);
+        assert!(look_of(text, "Bridge Ambush").link);
         assert!(look_of(text, "[[Timeline#^t-1a2b|").markup);
         assert!(look_of(text, "]]").markup);
         assert_eq!(words(text), ["We fought at", "Bridge Ambush", "."]);

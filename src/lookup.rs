@@ -699,6 +699,10 @@ pub enum Origin {
     Book,
     Sheet,
 }
+// The rank is the declared order (`Ord` is derived): a reorder of the variants does not compile.
+const _: () = assert!(
+    (Origin::Own as u8) < (Origin::Book as u8) && (Origin::Book as u8) < (Origin::Sheet as u8)
+);
 
 pub fn entry_origin(entry: Option<&Entry>, private: bool) -> Origin {
     let from_sheet = entry.is_some_and(|entry| {
@@ -1476,7 +1480,7 @@ impl ContentIndex {
             }
             let owner = owner_name(campaign.id, true);
             for note in scan.notes {
-                if let world::properties::Properties::Unread(words) = &note.properties {
+                if let Some(words) = note.properties.unread_words() {
                     property_faults.push(format!("{}: {words}", note.path));
                 }
                 items.extend(note_items(note, &owner, &scan.images, &session_names));
@@ -1943,12 +1947,12 @@ impl ContentIndex {
                 else {
                     return FullLoad("the file is no longer a plain World note");
                 };
-                let errors = match &note.properties {
-                    world::properties::Properties::Unread(words) => {
-                        vec![format!("{}: {words}", note.path)]
-                    }
-                    _ => Vec::new(),
-                };
+                let errors = note
+                    .properties
+                    .unread_words()
+                    .map(|words| format!("{}: {words}", note.path))
+                    .into_iter()
+                    .collect::<Vec<_>>();
                 // The note comes after its headings, which are items of their own.
                 let mut items = note_items(note, CAMPAIGN_OWNER, &self.images, &self.session_names);
                 let Some(main) = items.pop() else {
@@ -4762,7 +4766,6 @@ mod tests {
         assert_eq!(item.origin(), Origin::Own, "the DM's own entry ranks first");
         item.from_sheet = true;
         assert_eq!(item.origin(), Origin::Sheet, "a sheet's copy ranks last");
-        assert!(Origin::Own < Origin::Book && Origin::Book < Origin::Sheet);
     }
 
     fn browsed_lookup() -> Lookup {

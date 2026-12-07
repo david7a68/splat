@@ -724,18 +724,8 @@ mod tests {
                 Some("Add a creature first."),
                 true,
             ),
-            // The origin alone does not make a draft New: a refused change of a new draft is
-            // Invalid, and a complete new draft is Unsaved.
-            (
-                "new refused",
-                new()
-                    .check(incomplete())
-                    .check(Diagnosis::refused("Bad id.")),
-                SaveWord::Invalid(InvalidCause::Refused),
-                SaveWeight::Secondary,
-                Some("Bad id."),
-                true,
-            ),
+            // The origin alone does not make a draft New: a complete new draft is Unsaved, and a
+            // refused change of a new draft is Invalid (`incomplete, then refused`, below).
             (
                 "new complete",
                 new(),

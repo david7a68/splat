@@ -116,21 +116,12 @@ pub struct Participant {
     pub shared_roll: Option<String>,
     pub present: bool,
     pub conditions: Vec<Condition>,
-    /// Concentration, its spell and its owed saves change only by `Participant::concentrate`
-    /// (and a hit adds a save, `State::take_damage`), so they never disagree in memory or in a
-    /// file Splat writes. Read them by `concentrates`, `conc_spell` and `conc_saves`.
-    concentration: bool,
-    /// The concentration saves this participant still owes, oldest first, each by its DC: one
-    /// for each hit while it concentrates (`State::take_damage`). They are made in order. A
-    /// failed save or the end of concentration clears them. Saved with the run: a file
-    /// without it has none pending.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    conc_saves: Vec<u32>,
-    /// The spell this participant concentrates on, when a spell tile named it
-    /// (`Run::concentrate_on`): a second spell ends the first. None for concentration marked
-    /// by hand. Saved with the run: a file without it names no spell.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    conc_spell: Option<String>,
+    /// Concentration, with its spell and its owed saves: they exist only while it is `On`.
+    /// It changes only by `Participant::concentrate` (and a hit adds a save,
+    /// `State::take_damage`). Read it by `concentrates`, `conc_spell` and `conc_saves`. Saved
+    /// as three fields of the row (`ConcentrationFile`).
+    #[serde(flatten)]
+    concentration: Concentration,
     pub successes: u8,
     pub failures: u8,
     pub notes: String,
@@ -196,6 +187,83 @@ impl SheetShadow {
     }
 }
 
+/// A participant's concentration. Its spell and the saves it owes belong to `On`, so neither
+/// can stand while the participant does not concentrate: `Off` carries nothing. Its moves are
+/// `Participant::concentrate`, and a hit adds a save (`State::take_damage`).
+///
+/// ```compile_fail
+/// use splat_campaign::encounter_run::Concentration;
+/// // A spell without concentration cannot be written.
+/// let _ = Concentration::Off { spell: Some("Moonbeam".into()), saves: vec![] };
+/// ```
+///
+/// Its twin compiles and differs only in the state: the spell under `On`.
+///
+/// ```
+/// use splat_campaign::encounter_run::Concentration;
+/// let _ = Concentration::On { spell: Some("Moonbeam".into()), saves: vec![] };
+/// ```
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "ConcentrationFile", into = "ConcentrationFile")]
+pub enum Concentration {
+    #[default]
+    Off,
+    On {
+        /// The spell, when a spell tile named it (`Run::concentrate_on`): a second spell ends
+        /// the first. None for concentration marked by hand.
+        spell: Option<String>,
+        /// The saves still owed, oldest first, each by its DC: one for each hit while it
+        /// concentrates (`State::take_damage`). They are made in order. A failed save or the
+        /// end of concentration clears them.
+        saves: Vec<u32>,
+    },
+    /// Read from a file that says the row does not concentrate, yet names a spell or owed
+    /// saves beside it. It reads as `Off`, and the values are not kept. No run or Undo step
+    /// opens with it (`valid_state`, #1138), so Splat never writes it.
+    Leftover,
+}
+
+/// How a run file holds `Concentration`: three fields of the row. A file without the saves has
+/// none pending, and one without the spell names none.
+#[derive(Clone, Serialize, Deserialize)]
+struct ConcentrationFile {
+    concentration: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    conc_saves: Vec<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    conc_spell: Option<String>,
+}
+impl From<ConcentrationFile> for Concentration {
+    fn from(file: ConcentrationFile) -> Self {
+        if file.concentration {
+            Self::On {
+                spell: file.conc_spell,
+                saves: file.conc_saves,
+            }
+        } else if file.conc_saves.is_empty() && file.conc_spell.is_none() {
+            Self::Off
+        } else {
+            Self::Leftover
+        }
+    }
+}
+impl From<Concentration> for ConcentrationFile {
+    fn from(concentration: Concentration) -> Self {
+        match concentration {
+            Concentration::Off | Concentration::Leftover => Self {
+                concentration: false,
+                conc_saves: Vec::new(),
+                conc_spell: None,
+            },
+            Concentration::On { spell, saves } => Self {
+                concentration: true,
+                conc_saves: saves,
+                conc_spell: spell,
+            },
+        }
+    }
+}
+
 /// A move of a participant's concentration (`Participant::concentrate`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConcMove<'a> {
@@ -211,45 +279,63 @@ pub enum ConcMove<'a> {
 impl Participant {
     /// Whether this participant concentrates.
     pub fn concentrates(&self) -> bool {
-        self.concentration
+        matches!(self.concentration, Concentration::On { .. })
     }
 
     /// The spell it concentrates on, when a spell tile named it.
     pub fn conc_spell(&self) -> Option<&str> {
-        self.conc_spell.as_deref()
+        match &self.concentration {
+            Concentration::On { spell, .. } => spell.as_deref(),
+            Concentration::Off | Concentration::Leftover => None,
+        }
     }
 
     /// The concentration saves it owes, oldest first, by DC.
     pub fn conc_saves(&self) -> &[u32] {
-        &self.conc_saves
+        match &self.concentration {
+            Concentration::On { saves, .. } => saves,
+            Concentration::Off | Concentration::Leftover => &[],
+        }
     }
 
     /// The one move of concentration: the mark, its spell and the saves owed change together
     /// here and nowhere else. It gives the spell that ended, if a cast ended one.
     pub fn concentrate(&mut self, to: ConcMove<'_>) -> Option<String> {
-        match to {
-            ConcMove::Mark => {
-                self.concentration = true;
+        match (to, &mut self.concentration) {
+            (ConcMove::Mark, Concentration::On { .. }) => None,
+            (ConcMove::Mark, off) => {
+                *off = Concentration::On {
+                    spell: None,
+                    saves: Vec::new(),
+                };
                 None
             }
-            ConcMove::Cast(spell) => {
-                let ended = self
-                    .conc_spell
-                    .take()
-                    .filter(|old| self.concentration && old != spell);
+            (ConcMove::Cast(cast), Concentration::On { spell, saves }) => {
+                let ended = spell.replace(cast.to_owned()).filter(|old| old != cast);
                 if ended.is_some() {
-                    self.conc_saves.clear();
+                    saves.clear();
                 }
-                self.concentration = true;
-                self.conc_spell = Some(spell.to_owned());
                 ended
             }
-            ConcMove::End => {
-                self.concentration = false;
-                self.conc_spell = None;
-                self.conc_saves.clear();
+            (ConcMove::Cast(cast), off) => {
+                *off = Concentration::On {
+                    spell: Some(cast.to_owned()),
+                    saves: Vec::new(),
+                };
                 None
             }
+            (ConcMove::End, concentration) => {
+                *concentration = Concentration::Off;
+                None
+            }
+        }
+    }
+
+    /// The concentration saves it owes, to change: none while it does not concentrate.
+    fn conc_saves_mut(&mut self) -> Option<&mut Vec<u32>> {
+        match &mut self.concentration {
+            Concentration::On { saves, .. } => Some(saves),
+            Concentration::Off | Concentration::Leftover => None,
         }
     }
 
@@ -394,9 +480,7 @@ impl Participant {
             shared_roll: None,
             present,
             conditions: conditions.clone(),
-            concentration: false,
-            conc_saves: Vec::new(),
-            conc_spell: None,
+            concentration: Concentration::Off,
             successes: counter("successes"),
             failures: counter("failures"),
             notes: String::new(),
@@ -602,10 +686,13 @@ impl<C> State<C> {
     /// end of concentration clears them (`Participant::concentrate`).
     pub fn take_damage(&mut self, dealt: impl IntoIterator<Item = (usize, i64)>) {
         for (row, damage) in dealt {
-            if let Some(p) = self.participants.get_mut(row).filter(|p| p.concentration)
+            if let Some(saves) = self
+                .participants
+                .get_mut(row)
+                .and_then(Participant::conc_saves_mut)
                 && damage > 0
             {
-                p.conc_saves.push((damage / 2).clamp(10, 30) as u32);
+                saves.push((damage / 2).clamp(10, 30) as u32);
             }
         }
     }
@@ -614,16 +701,14 @@ impl<C> State<C> {
     pub fn conc_check(&self, row: usize) -> Option<u32> {
         self.participants
             .get(row)
-            .filter(|p| p.concentration)
-            .and_then(|p| p.conc_saves.first().copied())
+            .and_then(|p| p.conc_saves().first().copied())
     }
 
     /// How many concentration saves this row owes after the next one.
     pub fn conc_saves_after(&self, row: usize) -> usize {
         self.participants
             .get(row)
-            .filter(|p| p.concentration)
-            .map_or(0, |p| p.conc_saves.len().saturating_sub(1))
+            .map_or(0, |p| p.conc_saves().len().saturating_sub(1))
     }
 
     /// Record this row's concentration save: made, or failed so that concentration ends.
@@ -632,7 +717,9 @@ impl<C> State<C> {
             .conc_check(row)
             .ok_or("No concentration save is due for this participant.")?;
         let p = &mut self.participants[row];
-        p.conc_saves.remove(0);
+        if let Some(saves) = p.conc_saves_mut() {
+            saves.remove(0);
+        }
         if made {
             Ok(format!(
                 "{}: concentration save made (DC {dc}).",
@@ -997,8 +1084,8 @@ fn valid_state<C>(state: &State<C>) -> bool {
                 && (-1..=1).contains(&p.initiative_mode)
                 // Concentration saves are owed only while the row concentrates, each DC as
                 // `take_damage` gives it.
-                && (p.concentration || (p.conc_saves.is_empty() && p.conc_spell.is_none()))
-                && p.conc_saves.iter().all(|dc| (10..=30).contains(dc))
+                && p.concentration != Concentration::Leftover
+                && p.conc_saves().iter().all(|dc| (10..=30).contains(dc))
         })
         && (state.phase == Phase::Setup || (state.unfit_for_combat().is_none() && state.round > 0))
 }
@@ -1067,7 +1154,7 @@ impl From<&Participant> for FightRow {
             temporary_hp: p.temporary_hp,
             conditions: p.conditions.clone(),
             present: p.present,
-            concentration: p.concentration,
+            concentration: p.concentrates(),
         }
     }
 }

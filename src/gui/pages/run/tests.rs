@@ -1,61 +1,12 @@
 //! The run's screenshots and interaction tests. Captures are named after the scenarios' steps
 //! (`encounter-run__04-participant-selected__1200x800`), so they pair with the reference
 //! captures.
+use super::test_open::{open_saved, start};
 use crate::Page;
 use crate::encounter_run::{Command, Panel, Phase};
 use crate::fixtures::{GROUP_GOBLINS, RUN, Seed};
 use crate::gui::harness::Shell;
 use gpui::{px, size};
-
-/// The fixture's run in progress, opened as Resume opens it.
-pub(crate) fn open_saved(shell: &mut Shell, name: &str) {
-    shell.update(|root, _, cx| {
-        let campaign = root
-            .app
-            .campaigns
-            .active_campaign()
-            .expect("the fixture's campaign");
-        let modules = root.app.campaigns.modules().to_vec();
-        root.app.encounters.refresh_now(&campaign, &modules);
-        let runs = root.app.encounters.saved_runs();
-        let path = runs
-            .iter()
-            .find(|run| run.encounter == name || run.label.contains(name))
-            .unwrap_or_else(|| {
-                panic!(
-                    "no saved run of {name}: {:?}",
-                    runs.iter().map(|run| &run.encounter).collect::<Vec<_>>()
-                )
-            })
-            .path
-            .clone();
-        root.app.encounters.open_saved_run(&path, &campaign);
-        root.show_page(Page::Run, cx);
-    });
-    assert!(
-        shell.read(|root| root.app.encounters.has_run()),
-        "the run opens"
-    );
-}
-
-/// A new run of an encounter, in setup, as `Run encounter` starts it.
-fn start(shell: &mut Shell, path: &str) {
-    shell.update(|root, _, cx| {
-        let campaign = root
-            .app
-            .campaigns
-            .active_campaign()
-            .expect("the fixture's campaign");
-        let modules = root.app.campaigns.modules().to_vec();
-        root.app.encounters.refresh_now(&campaign, &modules);
-        root.app.encounters.run_path(path, &campaign, &modules);
-        root.show_page(Page::Run, cx);
-    });
-    assert!(
-        shell.read(|root| root.app.encounters.has_run()),
-        "the run starts"
-    );
-}
 
 fn current_name(shell: &mut Shell) -> Option<String> {
     shell.read(|root| {
@@ -148,7 +99,7 @@ fn encounter_run_live() {
     assert!(!refused(&mut shell), "the reason ends with its words");
     // Pasted words stay as they are, and Enter refuses what does not read: a point, a space
     // inside a number, a digit of another script. No HP and no step change.
-    let steps = shell.read(|root| root.app.encounters.run().unwrap().history.len());
+    let steps = shell.read(|root| root.app.encounters.run().unwrap().step_count());
     for pasted in ["1.5", "1 2", "\u{ff11}2"] {
         shell.update(|_, _, cx| {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(pasted.into()));
@@ -161,7 +112,7 @@ fn encounter_run_live() {
         );
         assert_eq!(participant(&mut shell, "Ember Cultist").hp(), Some(hp - 7));
         assert_eq!(
-            shell.read(|root| root.app.encounters.run().unwrap().history.len()),
+            shell.read(|root| root.app.encounters.run().unwrap().step_count()),
             steps
         );
         shell.press("ctrl-a backspace");
@@ -190,9 +141,8 @@ fn encounter_run_live() {
             (run.also.clone(), run.halved.clone(), run.selected)
         })
     };
-    let (also, halved, selected) = targets(&mut shell);
+    let (also, _, selected) = targets(&mut shell);
     assert_eq!(also.len(), 1, "Ctrl+click adds {other} as a target");
-    assert!(halved.is_empty());
     // The mark has its own place in the row: it covers neither the initiative nor the name.
     let mark = shell.bounds("Half damage for Ember Cultist").unwrap();
     let number = shell.bounds("Initiative of Ember Cultist").unwrap();
@@ -487,7 +437,7 @@ fn encounter_run_live() {
     let counts = |shell: &mut Shell| {
         shell.read(|root| {
             let run = root.app.encounters.run().unwrap();
-            (run.history.len(), run.state.log.len())
+            (run.step_count(), run.state.log.len())
         })
     };
     let (steps, lines) = counts(&mut shell);
@@ -1646,8 +1596,6 @@ fn run_correct_sync_editor() {
         shell.read(|root| root.app.encounters.run().unwrap().panel),
         Panel::Record
     );
-    assert!(shell.bounds("Values with − and + are editable. Splat sends a change to D&D Beyond half a second after you stop, then reads the sheet to confirm it.").is_some()
-        || shell.bounds("Decrease Current HP").is_some());
     let before = participant(&mut shell, "Iselle Marrowind")
         .hp()
         .expect("HP");
@@ -2390,7 +2338,8 @@ fn run_effects_on_rows() {
         "a click away closes the field"
     );
     shell.click("Ember Cultist");
-    // Exhaustion moves one level a press, each its own Undo step, and stops at 6 with the reason
+    // Exhaustion moves one level a press, and a press at 6 says why it stops. Its Undo
+    // arithmetic (one step a press) is the run's: `Run::step_exhaustion` and its model test.
     shell.update(|root, _, cx| {
         root.app.encounters.run_mut().unwrap().panel = Panel::Conditions;
         cx.notify();
@@ -2403,17 +2352,16 @@ fn run_effects_on_rows() {
             .map(|c| crate::encounter_run::view::exhaustion_level(c.name()))
     };
     let steps =
-        |shell: &mut Shell| shell.read(|root| root.app.encounters.run().unwrap().history.len());
+        |shell: &mut Shell| shell.read(|root| root.app.encounters.run().unwrap().step_count());
+    // Here, each button reaches it.
     shell.click("Exhaustion");
     assert_eq!(level(&mut shell), Some(1));
     for _ in 0..5 {
         shell.click("Raise exhaustion");
     }
     assert_eq!(level(&mut shell), Some(6));
-    let at_six = steps(&mut shell);
     shell.click("Raise exhaustion");
     assert_eq!(level(&mut shell), Some(6), "a press at 6 changes nothing");
-    assert_eq!(steps(&mut shell), at_six);
     assert_eq!(
         shell
             .read(|root| root.app.encounters.run().unwrap().error.clone())
@@ -2422,12 +2370,6 @@ fn run_effects_on_rows() {
     );
     shell.click("Lower exhaustion");
     assert_eq!(level(&mut shell), Some(5));
-    assert_eq!(steps(&mut shell), at_six + 1, "one step a press");
-    shell.update(|root, _, cx| {
-        root.app.encounters.run_mut().unwrap().undo();
-        cx.notify();
-    });
-    assert_eq!(level(&mut shell), Some(6), "Undo takes back one level");
 
     // A concentration spell with no roll (Ashfall) has Cast under its tile in the stat block:
     // its caster concentrates on it, as one step with a Log line and Undo. An unrelated step

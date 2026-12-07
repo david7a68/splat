@@ -191,7 +191,7 @@ pub(crate) fn render(
         .child(header);
     if let Some(problem) = problems(root, cx) {
         page = page.child(problem);
-        if root.app.timeline.conflict && root.app.timeline.unreadable.is_none() {
+        if root.app.timeline.conflict() && root.app.timeline.unreadable().is_none() {
             return page
                 .child(div().flex_1().min_h_0().child(comparison(root)))
                 .into_any_element();
@@ -215,7 +215,7 @@ pub(crate) fn render(
     }
     page = page.child(kit::gap(XS));
     let book = &root.app.timeline;
-    if book.events().is_empty() && book.unreadable.is_none() {
+    if book.events().is_empty() && book.unreadable().is_none() {
         let open_run = root.app.timeline_page.open_run.is_some();
         let label = "Start with day 1";
         let start = if open_run {
@@ -447,19 +447,19 @@ fn problems(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElem
         Reload,
     }
     let book = &root.app.timeline;
-    let message = if let Some(error) = &book.unreadable {
-        let mut message = FaultMessage::new(&Unread(error.clone())).choice(Choice::new(
+    let message = if let Some(error) = book.unreadable() {
+        let mut message = FaultMessage::new(&Unread(error.to_owned())).choice(Choice::new(
             MessageChoice::Choice("Read the file again"),
             Repair::ReadAgain,
         ));
-        if book.gone {
+        if book.gone() {
             message = message.choice(Choice::new(
                 MessageChoice::Choice("Save this timeline there again"),
                 Repair::SaveAgain,
             ));
         }
         message
-    } else if book.conflict {
+    } else if book.conflict() {
         FaultMessage::new(&Changed)
             .choice(Choice::new(
                 MessageChoice::Choice("Overwrite with my timeline"),
@@ -604,7 +604,7 @@ fn add_strip(
     let blocked = root
         .app
         .timeline
-        .unreadable
+        .unreadable()
         .is_some()
         .then_some("The timeline file must be repaired first.");
     let label = div().ty(Type::Label).text_color(colors().text).child("Add");

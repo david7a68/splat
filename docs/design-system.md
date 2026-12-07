@@ -204,8 +204,11 @@ panel and measure widths (`READER_MEASURE`, `LIST_MEASURE`, `FORM_WIDTH`, `PANEL
 `fit`) and `Type` (the 19 roles). Set text with `.ty(Type::Body)` and icons with `.icon_font(Type::Body)`
 (trait `TypeExt`). `theme::install` loads the fonts and sets gpui-component's theme from the tokens. The
 colours are `design::Color` tokens (8-bit sRGB); `theme::color` turns one into a GPUI colour, and
-`colors()` is built from them. A test (`the_gpui_theme_is_the_design_tokens`) keeps the GPUI colours, type
-and sizes equal to `design::tokens`.
+`colors()` is built from them. A test (`the_gpui_theme_is_the_design_tokens`) keeps the GPUI colours equal
+to `design::tokens`. The sizes, the type ramp, `Density` and `RunScale` read their tokens, each the token of
+its own name (`token_sizes!`, `token_roles!`), so a size or a role cannot read another one's token; only a
+size that `design::tokens` does not have (`MARK_WIDTH`, `LINE_GAP`) is a number in the theme, and the design
+lint (`theme-copies-token`) finds a copied one.
 
 ### Motion and scrolling
 
@@ -4753,7 +4756,9 @@ a change it did not see.
   only state a kind keeps in its tile is view state: what lives while the tile lives (a scroll place, a
   caret, the keyboard), caches keyed by revisions, and values that name something in the tile's data (the
   shown tab's pin, a chosen item), which are stamped with what they were made from and read as empty once
-  that changed (`tile::Stamped`). A source check (`a_tile_kind_keeps_only_view_state`) holds the kinds to it.
+  that changed (`tile::Stamped`). The types hold the kinds to it: each kept state is declared with
+  `view_state!`, which takes only fields of a type with a `tile::ViewState` impl, and each such impl, the
+  list of types a kind may keep, is a count in the design lint (`hand-view-state`).
 - **Settings.** A kind that has settings gives a draft of them and its form (`tiles::Draft`,
   `tiles::settings_form`). `Settings` in Arrange mode, and `Add tile` for such a kind, open the form in a
   dialog titled `<Title> settings` with `Cancel` and `Save`. The draft holds its tile as it was; `Save`

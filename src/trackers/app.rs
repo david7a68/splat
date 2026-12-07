@@ -11,9 +11,9 @@ pub(super) use reader::Reader;
 pub fn clock(book: &Book) -> Clock<'_> {
     Clock {
         changes: book.changes(),
-        conflict: book.conflict,
+        conflict: book.conflict(),
         moved_under_edit: book.moved_under_edit.as_deref(),
-        unreadable: book.unreadable.as_deref(),
+        unreadable: book.unreadable(),
         events: book.events(),
     }
 }

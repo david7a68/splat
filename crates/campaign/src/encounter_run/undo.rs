@@ -28,9 +28,22 @@ const SLOT: usize = 2 * (std::mem::size_of::<serde_yaml_ng::Value>() + 16);
 /// The most a step's text can grow when it is decoded: a few bytes of text name one slot.
 const DECODED: usize = 64;
 
-/// The state before each step, oldest first, with each step's name, whether a sheet made it,
+/// One step as `save` writes it, borrowed from the run: the state before it, its name, and
+/// whether a sheet made it. One value per step, so a step's parts cannot fall out of line.
+pub struct Kept<'a, C> {
+    pub before: &'a State<C>,
+    pub label: &'a str,
+    pub from_sheet: bool,
+}
+
+/// One step as `read` gives it back: the state before it, its name, whether a sheet made it,
 /// and the words in its name that name the row it acted on (`Step::target`).
-pub type History<C> = (Vec<State<C>>, Vec<String>, Vec<bool>, Vec<Option<String>>);
+pub struct Opened<C> {
+    pub before: State<C>,
+    pub label: String,
+    pub from_sheet: bool,
+    pub target: Option<String>,
+}
 
 /// The file's form. It is written from steps that are already text, and read as the newest
 /// steps, still as text.
@@ -122,8 +135,6 @@ fn same_row(a: &Participant, b: &Participant) -> bool {
         present,
         conditions,
         concentration,
-        conc_saves,
-        conc_spell,
         successes,
         failures,
         notes,
@@ -142,8 +153,6 @@ fn same_row(a: &Participant, b: &Participant) -> bool {
         && initiative == &b.initiative
         && present == &b.present
         && concentration == &b.concentration
-        && conc_saves == &b.conc_saves
-        && conc_spell == &b.conc_spell
         && successes == &b.successes
         && failures == &b.failures
         && npc == &b.npc
@@ -346,18 +355,16 @@ impl Step {
 /// The steps for the run file, oldest first. `now` is the run's current state, which the file
 /// holds whole. When the steps are more than the file may hold, the oldest stay out of it.
 pub fn save<C>(
-    history: &[State<C>],
-    labels: &[String],
-    from_sheet: &[bool],
+    kept: &[Kept<'_, C>],
     now: &State<C>,
     saved_bytes: usize,
 ) -> Result<Box<RawValue>, String> {
     let mut steps = Vec::new();
     let mut bytes = 0;
     // The newest step is the one the DM needs first, so the budget is spent from that end.
-    for at in (0..history.len()).rev() {
-        let after = history.get(at + 1).unwrap_or(now);
-        let step = Step::of(&history[at], after, &labels[at], from_sheet[at]);
+    for (at, one) in kept.iter().enumerate().rev() {
+        let after = kept.get(at + 1).map_or(now, |next| next.before);
+        let step = Step::of(one.before, after, one.label, one.from_sheet);
         let step = serde_json::value::to_raw_value(&step).map_err(|e| e.to_string())?;
         bytes += step.get().len();
         if bytes > saved_bytes {
@@ -408,12 +415,12 @@ impl<'de: 'a, 'a> Deserialize<'de> for Newest<'a> {
 /// keeps, or states that would take too much memory: then the newest steps that fit are read.
 /// One step is decoded at a time, and only while its text can fit. Its state is built only
 /// after its weight is known to fit.
-pub fn read<C>(saved: &RawValue, now: &State<C>, memory_bytes: usize) -> Option<History<C>> {
+pub fn read<C>(saved: &RawValue, now: &State<C>, memory_bytes: usize) -> Option<Vec<Opened<C>>> {
     let saved: Saved<Newest<'_>> = serde_json::from_str(saved.get()).ok()?;
     if saved.version != VERSION {
         return None;
     }
-    let mut history = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let mut history: Vec<Opened<C>> = Vec::new();
     let mut memory: usize = 0;
     let mut weights: Vec<usize> = now
         .participants
@@ -427,23 +434,25 @@ pub fn read<C>(saved: &RawValue, now: &State<C>, memory_bytes: usize) -> Option<
             break;
         }
         let mut step: Step = serde_json::from_str(text.get()).ok()?;
-        let after = history.0.last().unwrap_or(now);
+        let after = history.last().map_or(now, |newer| &newer.before);
         let rows = step.row_weights(after, &weights)?;
         memory = memory.saturating_add(step.weight(after, &rows));
         if memory > memory_bytes {
             break;
         }
-        history.3.push(step.target(after));
-        history.1.push(std::mem::take(&mut step.label));
-        history.2.push(step.from_sheet);
-        let state = step.before(after)?;
-        history.0.push(state);
+        let target = step.target(after);
+        let label = std::mem::take(&mut step.label);
+        let from_sheet = step.from_sheet;
+        let before = step.before(after)?;
+        history.push(Opened {
+            before,
+            label,
+            from_sheet,
+            target,
+        });
         weights = rows;
     }
-    history.0.reverse();
-    history.1.reverse();
-    history.3.reverse();
-    history.2.reverse();
+    history.reverse();
     Some(history)
 }
 
@@ -492,8 +501,6 @@ fn row_weight(row: &Participant, kept: &Participant) -> usize {
         present: _,
         conditions,
         concentration: _,
-        conc_saves,
-        conc_spell,
         successes: _,
         failures: _,
         notes,
@@ -515,8 +522,8 @@ fn row_weight(row: &Participant, kept: &Participant) -> usize {
         owned(initiative_group),
         owned(shared_roll),
         owned(conditions),
-        owned(conc_saves),
-        owned(conc_spell),
+        owned(row.conc_saves()),
+        owned(&row.conc_spell()),
         owned(combat_values),
         owned(started),
     ]

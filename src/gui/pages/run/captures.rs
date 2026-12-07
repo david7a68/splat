@@ -3,6 +3,7 @@
 //! so it pairs with its reference by name.
 //! The asserts only check that each state was reached, so a fixture change fails here rather
 //! than giving a wrong picture.
+use super::test_open::{open_saved, start};
 use crate::Page;
 use crate::encounter_run::{Command, Panel, Phase, Run};
 use crate::fixtures::{RUN, RUN_12, RUN_20, RUN_ARENA, Seed};
@@ -14,74 +15,6 @@ const SHRINE: &str = "Encounters/Shrine of Cinders.md";
 
 fn small(name: &str, seed: Seed) -> Shell {
     Shell::with_size(name, seed, size(px(960.0), px(640.0)))
-}
-
-/// Close the open run, if any, as Close run does when nothing waits.
-fn close(shell: &mut Shell) {
-    shell.update(|root, _, cx| {
-        if root.app.encounters.has_run() {
-            let campaign = root.app.campaigns.active_campaign().expect("the campaign");
-            root.app.encounters.close_shown_run(&campaign);
-            root.app.run_page_end(true);
-        }
-        cx.notify();
-    });
-    assert!(
-        !shell.read(|root| root.app.encounters.has_run()),
-        "the run closes"
-    );
-}
-
-/// The fixture’s run in progress, opened as Resume opens it.
-fn open_saved(shell: &mut Shell, name: &str) {
-    close(shell);
-    shell.update(|root, _, cx| {
-        let campaign = root
-            .app
-            .campaigns
-            .active_campaign()
-            .expect("the fixture’s campaign");
-        let modules = root.app.campaigns.modules().to_vec();
-        root.app.encounters.refresh_now(&campaign, &modules);
-        let runs = root.app.encounters.saved_runs();
-        let path = runs
-            .iter()
-            .find(|run| run.encounter == name || run.label.contains(name))
-            .unwrap_or_else(|| {
-                panic!(
-                    "no saved run of {name}: {:?}",
-                    runs.iter().map(|run| &run.encounter).collect::<Vec<_>>()
-                )
-            })
-            .path
-            .clone();
-        root.app.encounters.open_saved_run(&path, &campaign);
-        root.show_page(Page::Run, cx);
-    });
-    assert!(
-        shell.read(|root| root.app.encounters.has_run()),
-        "the run opens"
-    );
-}
-
-/// A new run of an encounter, in setup, as `Start fight` starts it.
-fn start(shell: &mut Shell, path: &str) {
-    close(shell);
-    shell.update(|root, _, cx| {
-        let campaign = root
-            .app
-            .campaigns
-            .active_campaign()
-            .expect("the fixture’s campaign");
-        let modules = root.app.campaigns.modules().to_vec();
-        root.app.encounters.refresh_now(&campaign, &modules);
-        root.app.encounters.run_path(path, &campaign, &modules);
-        root.show_page(Page::Run, cx);
-    });
-    assert!(
-        shell.read(|root| root.app.encounters.has_run()),
-        "the run starts"
-    );
 }
 
 /// Change the open run, then settle.
@@ -232,7 +165,6 @@ fn library_read(shell: &mut Shell) {
 fn rolls_tiles(shell: &mut Shell) {
     open_saved(shell, RUN);
     select(shell, ATTACKER);
-    assert!(with_run(shell, |run| run.panel == Panel::Reference));
     target_starting(shell, "Bite");
 }
 
@@ -722,10 +654,6 @@ fn run_add_creature() {
     shell.type_text("wolf");
     let (matches, _) = with_run(&mut shell, |run| run.creature_matches());
     assert!(matches.len() > 1, "wolf finds several creatures");
-    assert!(
-        has_target(&mut shell, "Clear the creature search"),
-        "typed words can be cleared"
-    );
     for name in [
         "Clear the creature search",
         "Add Goblin Wave to the initiative list",
@@ -1995,7 +1923,7 @@ fn run_roster_conflict() {
         on_run(&mut shell, |run| {
             run.state.participants[at].name = name.into();
             if empty_history {
-                run.history.clear();
+                run.simulate_no_steps();
             } else {
                 run.run_command(Command::Condition(at, "Prone".into()));
             }
@@ -2036,7 +1964,7 @@ fn run_roster_conflict() {
             .find(|name| name.starts_with("Nothing to undo: "))
             .and_then(|name| shell.bounds(&name))
             .map_or(undo.left(), |reason| reason.left());
-        let empty_now = with_run(&mut shell, |run| run.history.is_empty());
+        let empty_now = with_run(&mut shell, |run| run.step_count() == 0);
         assert_eq!(
             band != undo.left(),
             empty_now,

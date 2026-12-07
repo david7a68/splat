@@ -108,13 +108,6 @@ pub fn manifest_fault_tone(on_disk: bool) -> crate::design::Tone {
         crate::design::Tone::Warning
     }
 }
-/// What `Replace with a basic <path>` keeps and what it replaces, in Campaign and in Library.
-pub fn manifest_replace_consequence(path: &str) -> String {
-    format!(
-        "This keeps the package name and its links. It replaces the other contents of {path}, including its description. The entries stay unchanged."
-    )
-}
-
 pub fn package_manifest_path(module: &Module) -> String {
     match content::read_folder(&module.path) {
         Ok(folder) => manifest_path_in(&folder, module),
@@ -379,11 +372,6 @@ impl PackageCopy {
         ContentEdits::write(files)
     }
 }
-
-/// [`UNDO_ENDED_REASON`]'s words, for the visual checks that find them on screen.
-#[cfg(any(test, feature = "test-support"))]
-pub const UNDO_ENDED: &str =
-    "A file changed on disk after this change. Undo is no longer available.";
 
 /// Why a kept result's Undo is blocked: a file it wrote changed after the write.
 pub const UNDO_ENDED_REASON: crate::design::outcome::Sentence =
@@ -3301,7 +3289,6 @@ mod tests {
                 fs::remove_file(&manifest).unwrap();
             }
             let catalogue = Catalogue::load(std::slice::from_ref(&module), None).unwrap();
-            assert!(catalogue.entries.contains_key(&id));
             assert_eq!(catalogue.entries[&id].owner, module.id);
             assert!(
                 catalogue.manifest_problems[&module.id].contains(if deleted {
@@ -3662,7 +3649,6 @@ mod tests {
         let original = splat::content::formats::fixture("Fixture.md", &format!("splat_id: {}\nsplat_kind: rule\nsplat_name: Ash Exposure\nsplat_rule: {{}}\nsplat_reading:\n  title: Ash Exposure\n  summary: Keep these words.\n  related:\n    {}: Read Captain Varra\n", Uuid::new_v4(), old.id), "\nCaptain Varra keeps her name here.\n").expect("schema-2 fixture");
         // A property that a person typed keeps its quotes; the writer would drop them.
         let original = original.replacen("---\n\n", "custom: 'keep the quotes'\n---\n\n", 1);
-        assert!(original.contains("custom: 'keep the quotes'\n---\n"));
         let new_id = Uuid::new_v4();
         let changed = redirect_reference(&original, &old, new_id).unwrap();
         assert!(changed.contains(&new_id.to_string()));

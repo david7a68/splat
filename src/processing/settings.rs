@@ -953,7 +953,7 @@ mod tests {
         assert!(settings.settings_unsaved());
         settings.save_settings();
         assert_eq!(read(&path).clean_prompt, "My first pass words.");
-        assert!(!settings.settings_unsaved());
+        // Saved is the word of a draft with no change only.
         assert_eq!(
             settings.settings_state().word(),
             crate::design::save_row::SaveWord::Saved

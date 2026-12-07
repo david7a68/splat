@@ -35,14 +35,17 @@ pub(crate) use party::PARTY_WORK;
 #[cfg(test)]
 pub(crate) use quick::NONE_CHOSEN;
 
-/// What each kind keeps from frame to frame, in its tile's window state (`TileState`).
-#[derive(Default)]
-pub(crate) struct Kept {
-    pub(crate) party: party::Kept,
-    pub(crate) quick: quick::Kept,
-    pub(crate) due: due::Kept,
-    pub(crate) encounters: encounters::Kept,
-    pub(crate) section: section::Kept,
+crate::view_state! {
+    /// What each kind keeps from frame to frame, in its tab's window state (`TabState`). Each
+    /// kind declares its own with `view_state!`, so one declared another way does not fit here.
+    #[derive(Default)]
+    pub(crate) struct Kept {
+        pub(crate) party: party::Kept,
+        pub(crate) quick: quick::Kept,
+        pub(crate) due: due::Kept,
+        pub(crate) encounters: encounters::Kept,
+        pub(crate) section: section::Kept,
+    }
 }
 
 /// The form of the settings draft open (`super::settings::draft`): its fields edit that draft

@@ -84,6 +84,8 @@ impl Filtered {
 }
 
 impl Facet {
+    /// Each kind's facts are next to each other, and each kind in [`Filtered::ALL`] has one,
+    /// or the build fails ([`Facet::grouped`]): [`Filtered::facets`] cuts its kind's part out.
     pub const ALL: [Facet; 17] = [
         Facet::Habitat,
         Facet::Type,
@@ -104,8 +106,56 @@ impl Facet {
         Facet::WorldTag,
     ];
 
+    /// Whether `all` keeps each kind's facts next to each other, and has a fact for each kind
+    /// in [`Filtered::ALL`]. [`Facet::ALL`] is checked when it builds:
+    ///
+    /// ```compile_fail
+    /// use splat_content::content::creature_filter::Facet;
+    /// // A creature fact after a spell fact: the creature menu would hold the spell's facts.
+    /// const _: () = assert!(Facet::grouped(&[Facet::Habitat, Facet::SpellLevel, Facet::Rarity, Facet::Type]));
+    /// ```
+    /// The same facts, each kind together, build, and each kind's menu (`Filtered::facets`)
+    /// holds that kind's facts only:
+    /// ```
+    /// use splat_content::content::creature_filter::{Facet, Filtered};
+    /// const _: () = assert!(Facet::grouped(&[Facet::Habitat, Facet::Type, Facet::SpellLevel, Facet::Rarity]));
+    /// for kind in Filtered::ALL {
+    ///     let menu = kind.facets();
+    ///     assert!(!menu.is_empty() && menu.iter().all(|facet| facet.filtered() == kind));
+    /// }
+    /// ```
+    pub const fn grouped(all: &[Facet]) -> bool {
+        // Where a kind's facts start, none of that kind came before.
+        let mut at = 1;
+        while at < all.len() {
+            let kind = all[at].filtered() as u8;
+            if kind != all[at - 1].filtered() as u8 {
+                let mut before = 0;
+                while before < at {
+                    if all[before].filtered() as u8 == kind {
+                        return false;
+                    }
+                    before += 1;
+                }
+            }
+            at += 1;
+        }
+        let mut kind = 0;
+        while kind < Filtered::ALL.len() {
+            let mut at = 0;
+            while at < all.len() && all[at].filtered() as u8 != Filtered::ALL[kind] as u8 {
+                at += 1;
+            }
+            if at == all.len() {
+                return false;
+            }
+            kind += 1;
+        }
+        true
+    }
+
     /// The kind of entry that has this fact. [`Facet::ALL`] keeps each kind's facts together.
-    pub fn filtered(self) -> Filtered {
+    pub const fn filtered(self) -> Filtered {
         match self {
             Facet::Habitat
             | Facet::Type
@@ -198,6 +248,11 @@ impl Facet {
             .find(|facet| facet.search_names().contains(&word))
     }
 }
+
+const _: () = assert!(
+    Facet::grouped(&Facet::ALL),
+    "the facts of a kind are apart in Facet::ALL"
+);
 
 const SIZES: [&str; 6] = ["Tiny", "Small", "Medium", "Large", "Huge", "Gargantuan"];
 const TYPES: [&str; 14] = [
@@ -1352,7 +1407,8 @@ mod tests {
             [("Cantrip".to_owned(), 1), ("3".to_owned(), 1)]
         );
 
-        // Each kind owns its facts, together in `Facet::ALL`.
+        // Each kind owns its facts: the slice the menu reads (`Filtered::facets`) holds that
+        // kind's facts and no other's (`Facet::grouped` checks the list, not the cut).
         for filtered in Filtered::ALL {
             let facets = filtered.facets();
             assert!(!facets.is_empty());

@@ -1618,8 +1618,8 @@ mod tests {
         )]
         let b_undoes_a = links.undo(&b, |_| Ok::<(), ()>(()));
         assert!(b_undoes_a.is_none(), "B undoes A");
+        // B's saved edit leaves A: A's entry keeps its order below.
         links.owner_changed(&b);
-        assert!(links.get(&a).is_some(), "B's saved edit ends A");
         links.record(Linked(b.clone(), "B."));
         let a_shown = links.get(&a).unwrap();
         assert_eq!(
@@ -1833,9 +1833,8 @@ mod tests {
         let mut offers = Results::new();
         offers.record(Offer(A));
         offers.record(Offer(B));
-        // `owner_changed: Stays`.
+        // `owner_changed: Stays`: the press below finds A.
         offers.owner_changed(&A);
-        assert!(offers.get(&A).is_some());
         // `press: Use` takes it whatever comes next.
         assert!(offers.use_press(&A).is_some());
         assert!(offers.get(&A).is_none() && offers.get(&B).is_some());

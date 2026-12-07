@@ -14,13 +14,18 @@ use std::rc::Rc;
 
 const TAB_MOST: Pixels = px(160.0);
 
-#[derive(Default)]
-pub(super) struct State {
-    scroll: ScrollHandle,
-    width: Rc<Cell<Pixels>>,
-    revealed: Option<(Tabs, TabId, i32)>,
-    pub(super) search: entries::Picker,
-    pub(super) search_rows: gpui::UniformListScrollHandle,
+crate::view_state! {
+    /// The tab strip's view state: its scroll and measure, its stamped reveal, and the entry
+    /// picker. `pub(crate)` only so it can name the default of `TileState`'s bound field; the
+    /// module stays private to the page.
+    #[derive(Default)]
+    pub(crate) struct State {
+        scroll: ScrollHandle,
+        width: Rc<Cell<Pixels>>,
+        revealed: Option<(Tabs, TabId, i32)>,
+        pub(super) search: entries::Picker,
+        pub(super) search_rows: gpui::UniformListScrollHandle,
+    }
 }
 
 impl State {

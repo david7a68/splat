@@ -176,7 +176,6 @@ fn caret_position(source: &str, pick: usize) -> usize {
 /// The segments of `source` cover it (M1).
 fn check_cover(source: &str) {
     let segments = segments(source);
-    assert!(!segments.is_empty(), "at least one segment");
     assert_eq!(segments[0].text.start, 0, "the first starts at 0");
     assert_eq!(
         segments.last().unwrap().text.end,

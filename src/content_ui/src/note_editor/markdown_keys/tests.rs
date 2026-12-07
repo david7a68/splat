@@ -210,9 +210,7 @@ fn a_url_over_words_links_them() {
     let link = |words: &str, selected: &str, pasted: &str| {
         let start = words.find(selected).unwrap();
         link_over(words, start..start + selected.len(), false, pasted).map(|proposal| {
-            let Edit::Replace { range, text, .. } = proposal.edit else {
-                unreachable!("a link is one replace");
-            };
+            let Replacement { range, text, .. } = proposal.edit;
             let mut words = words.to_owned();
             words.replace_range(range, &text);
             words

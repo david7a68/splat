@@ -17,7 +17,7 @@ use gpui::{HighlightStyle, StrikethroughStyle, px};
 use gpui_component::input::{self as library, TextDecoration, TextareaState};
 use pulldown_cmark::{Event, LinkType, Options, Parser, Tag};
 use splat_content_ui::markdown_source::{Role, source_looks};
-use splat_content_ui::note_editor::history::Edit;
+use splat_content_ui::note_editor::history::Replacement;
 use splat_content_ui::note_editor::markdown_keys::{MarkdownKey, markdown_key};
 use std::ops::Range;
 
@@ -338,12 +338,9 @@ fn rewrite(
                 proposal.edit
             }
         };
-        let Edit::Replace {
+        let Replacement {
             range, text, after, ..
-        } = edit
-        else {
-            return false;
-        };
+        } = edit;
         // Placing the selection where it is ends the text area's typing group: no typed letter
         // before or after joins the key's step.
         input.set_selected_range_with_direction(selection, reversed, cx);

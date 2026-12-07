@@ -218,7 +218,7 @@ fn header(
             .child(kit::text(Type::Small, c.muted, words).min_w_0())
             .into_any_element()
     };
-    let undo = if run.history.is_empty() {
+    let undo = if run.step_count() == 0 {
         div()
             .flex()
             .flex_row()

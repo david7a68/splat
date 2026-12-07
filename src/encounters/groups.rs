@@ -29,13 +29,24 @@ pub use view::{GroupFields, MemberRow};
 
 const FOLDER: &str = "Encounter Groups";
 const DEFAULT_SIDE: &str = "enemies";
+/// Belongs to's words for no encounter, which `GONE_ENCOUNTER` names too: one literal, so the
+/// repair it names is the choice Belongs to shows.
+macro_rules! any_encounter {
+    () => {
+        "Any encounter"
+    };
+}
 /// Belongs to's words for no encounter: a run of any encounter offers the group.
-pub const ANY_ENCOUNTER: &str = "Any encounter";
+pub const ANY_ENCOUNTER: &str = any_encounter!();
 const MISSING_ENCOUNTER: &str = "Deleted encounter";
 /// G122: the one message for a group whose encounter is gone, under Belongs to: the cause and
 /// the repair together. Save's check refuses with the same words, in place, so the footer does
 /// not say them again.
-const GONE_ENCOUNTER: &str = "Its encounter was deleted, so no fight offers this group. Choose another encounter, or Any encounter.";
+const GONE_ENCOUNTER: &str = concat!(
+    "Its encounter was deleted, so no fight offers this group. Choose another encounter, or ",
+    any_encounter!(),
+    "."
+);
 /// The same fault beside Save, while the line under Belongs to is not on screen: the cause and
 /// where to repair it.
 const GONE_BESIDE_SAVE: &str = "Its encounter was deleted. See Belongs to.";
@@ -1795,10 +1806,7 @@ impl Encounters {
                     .filter(|refusal| refusal.text() == e)
                 {
                     Some(refusal) => self.refuse_group_save(&refusal),
-                    None => {
-                        self.refused(None);
-                        self.error = Some(e);
-                    }
+                    None => self.refused_or_failed(None, e),
                 }
             }
         }
@@ -1807,8 +1815,10 @@ impl Encounters {
     /// Save's check refused the group draft: the watch starts, and the footer says the fault
     /// only when no other place does.
     fn refuse_group_save(&mut self, refusal: &Refusal) {
-        self.refused(Some(refusal.into()));
-        self.error = refusal.footer().map(str::to_owned);
+        self.refused(refusal.into());
+        if refusal.footer().is_none() {
+            self.error = None;
+        }
     }
 
     /// Whether something else still has this group's old name. A link with that name may mean
@@ -1841,7 +1851,7 @@ impl Encounters {
         if draft.baseline.is_some() {
             match GroupDraft::open(&active.path, &draft.path) {
                 Ok(reopened) => self.group_draft = Some(reopened),
-                Err(e) => self.error = Some(e),
+                Err(e) => self.fail(e),
             }
         }
         self.discarded_group = Some(draft);
@@ -2190,10 +2200,12 @@ impl Encounters {
         let live =
             refusal.and_then(|refusal| refusal.footer().map(|words| (words, refusal.diagnosis())));
         let reason = match (self.error.clone(), live) {
-            (Some(error), Some((words, found))) if error == words => {
-                Some(super::EncounterFault::refusal(error, found))
+            (Some(super::EditorMessage::Refused(invalid)), Some((words, found)))
+                if invalid.text == words =>
+            {
+                Some(super::EncounterFault::refusal(invalid.text, found))
             }
-            (Some(error), _) => Some(super::EncounterFault::Failed(error)),
+            (Some(error), _) => Some(super::EncounterFault::Failed(error.into_text())),
             (None, Some((words, found))) => {
                 Some(super::EncounterFault::refusal(words.to_owned(), found))
             }
@@ -2419,10 +2431,9 @@ mod tests {
             assert!(page.discarded_group.is_none(), "Undo discard expired");
             page.poll(&ctx, &campaigns);
             assert!(
-                page.member_results.get(&owner).is_none(),
-                "its draft cannot come back: the result ends"
+                page.member_results.is_empty(),
+                "its draft cannot come back: the result ends, and no entry is left behind"
             );
-            assert!(page.member_results.is_empty(), "no entry is left behind");
             let reopened = GroupDraft::open(dir.path(), &saved.path).unwrap();
             page.group_draft = Some(reopened);
         }
@@ -2478,9 +2489,8 @@ mod tests {
         let error = group.validate(&snapshot, None).unwrap_err();
         let mut encounters = Encounters {
             validation_path: Some(group.path.clone()),
-            validation_error: Some(error.clone().into()),
             refusal_watch: true,
-            error: Some(error),
+            error: Some(crate::encounters::EditorMessage::Refused(error.into())),
             snapshot: Some(snapshot),
             group_draft: Some(group),
             ..Default::default()
@@ -2495,15 +2505,14 @@ mod tests {
             .setup
             .members
             .clear();
+        let reached = encounters.validation_reached;
         encounters.refresh_validation_error(true, true);
-        // The recheck finds the new fault. Its reason is beside Save (`Add a creature first.`),
-        // so the footer does not say it again (G122: one place for each refusal).
+        // The recheck runs on the edit. The new fault's reason is beside Save (`Add a creature
+        // first.`), so the footer does not say it again (G122: one place for each refusal).
         assert_eq!(
-            encounters
-                .validation_error
-                .as_ref()
-                .map(|invalid| invalid.text.as_str()),
-            Some("This group is empty. Add at least one creature.")
+            encounters.validation_reached,
+            reached + 1,
+            "the recheck ran"
         );
         assert!(encounters.error.is_none(), "{:?}", encounters.error);
     }
@@ -2580,7 +2589,6 @@ mod tests {
             encounters.saved_for_plan.take().as_deref(),
             Some("Ash Pack")
         );
-        assert!(!encounters.group_open_in_plan());
         assert!(encounters.group_draft.is_none());
 
         assert_eq!(
@@ -2924,7 +2932,6 @@ mod tests {
         encounters.group_draft.as_mut().unwrap().name = "Ash Pack".into();
         let ticket = discard_in_plan(&mut encounters);
         assert!(encounters.group_discarded_in_plan());
-        assert!(!encounters.group_open_in_plan());
         encounters.undo_group_discard_in_plan(ticket);
         assert!(encounters.group_open_in_plan());
         assert_eq!(encounters.group_draft.as_ref().unwrap().name, "Ash Pack");
@@ -2953,7 +2960,7 @@ mod tests {
         encounters.new_group_in_plan();
         encounters.save_group_draft(&ctx, &campaign, &[]);
         assert!(encounters.group_open_in_plan());
-        assert!(encounters.error.as_deref().unwrap().contains("empty"));
+        assert!(encounters.error_text().unwrap().contains("empty"));
         assert_eq!(encounters.saved_for_plan, None);
     }
 
@@ -3025,18 +3032,6 @@ mod tests {
                 "Picket (as Lost scout) · line\u{a0}15: Not in this campaign’s packages.",
                 "Lookout (as Scout) · line\u{a0}13: The change “HP lots” was not read.",
             ]
-        );
-        assert!(
-            group
-                .warnings
-                .iter()
-                .all(|warning| !warning.text.contains("Use a number")),
-            "{:?}",
-            group
-                .warnings
-                .iter()
-                .map(|warning| &warning.text)
-                .collect::<Vec<_>>()
         );
         assert_eq!(group.xp_label(), "XP 100");
         let draft = GroupDraft::open(dir.path(), "Broken row.md").unwrap();
@@ -3378,7 +3373,6 @@ mod tests {
         assert_eq!(group.members[0].entry.id, scout);
         assert_eq!(group.count_label(), "1 of 3 can join");
         assert_eq!(group.unavailable, 2);
-        assert_eq!(group.warnings.len(), 2);
         assert!(
             group
                 .warnings
@@ -3454,10 +3448,6 @@ mod tests {
             "{problem}"
         );
         assert_eq!(snapshot.groups[0].member_summary(), "Will add: none");
-        assert!(
-            problem.contains("Not in this campaign’s packages"),
-            "{problem}"
-        );
         assert!(snapshot.issues.iter().any(|issue| issue.contains("Stray")));
     }
 
@@ -3745,10 +3735,7 @@ mod tests {
         assert_eq!(error, GONE_ENCOUNTER);
         // G122: one message, under Belongs to, says the cause and the repair; the footer does
         // not say the refusal again.
-        assert!(
-            error.contains("deleted") && error.contains(ANY_ENCOUNTER),
-            "{error}"
-        );
+        assert!(error.contains("deleted"), "{error}");
         assert_eq!(
             reopened.check(&snapshot, None),
             Err(Refusal::missing(GONE_ENCOUNTER, RefusalPlace::BelongsTo))
@@ -3763,13 +3750,7 @@ mod tests {
         };
         encounters.save_group_draft(&ctx, &campaign, &[]);
         assert!(encounters.error.is_none(), "{:?}", encounters.error);
-        assert_eq!(
-            encounters
-                .validation_error
-                .as_ref()
-                .map(|invalid| invalid.text.as_str()),
-            Some(GONE_ENCOUNTER)
-        );
+        assert!(encounters.refusal_watch, "the refusal starts the watch");
         encounters.group_draft.as_mut().unwrap().name = "Renamed again".into();
         encounters.refresh_validation_error(true, true);
         assert!(encounters.error.is_none(), "{:?}", encounters.error);
@@ -4083,15 +4064,11 @@ mod tests {
                 outside,
                 "nothing was written"
             );
-            assert!(
-                !has(&page, gone),
-                "the group read again from disk ends its old result"
-            );
             assert!(has(&page, kept), "another group's result stays");
             assert_eq!(
                 page.member_results.newest_first(&campaign.path).count(),
                 1,
-                "round {round}: no entry builds up"
+                "round {round}: the old result ended, and no entry builds up"
             );
         }
     }

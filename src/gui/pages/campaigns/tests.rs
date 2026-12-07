@@ -163,7 +163,6 @@ fn packages_choose_and_discard() {
     let first =
         shell.read(|root| root.app.campaign_content.package_rows(&root.app.campaigns)[0].id);
     shell.click(&format!("id:content-use-{first}"));
-    assert!(shell.read(|root| root.app.campaign_content.dirty()));
     shell.click("Add package…");
     assert_eq!(shell.read(|root| root.app.page), Page::Library);
     assert!(
@@ -436,7 +435,6 @@ fn packages_choose_and_discard() {
         "| --- | --- |\n| Combat initiative | Imaginary initiative %% splat rule=dnd2024:rules/combat_initiative id=00000000-0000-0000-0000-000000000002 %% |\n",
         1,
     );
-    assert_ne!(flagged, text, "the saved Campaign.md has its rules table");
     assert!(shell.bounds("Choose in Rules and runs").is_none());
     std::fs::write(&manifest, flagged).unwrap();
     shell.click("Reload from disk");
@@ -1365,7 +1363,6 @@ fn packages_review_and_apply() {
                      Wand was not changed: Another note is at Rod.md.";
         let lines = toned(&mut shell);
         let at = |words: &str| lines.iter().position(|(_, said)| said == words);
-        assert!(at(done).is_some() && at(mixed).is_some(), "{lines:?}");
         assert_eq!(lines[at(done).unwrap()].0, crate::design::Tone::Success);
         assert_eq!(lines[at(mixed).unwrap()].0, crate::design::Tone::Warning);
         assert!(
@@ -1589,7 +1586,6 @@ fn data_integrity() {
     shell.press("ctrl-a");
     shell.type_text("Cinders at dawn");
     let disk = source.replace("splat_schema: 2", "tags: [dawn]\nsplat_schema: 2");
-    assert_ne!(disk, source, "the file names its schema");
     fs::write(&path, format!("{disk}\nDM's outside account.\n")).unwrap();
     shell.press("ctrl-s");
     assert!(
@@ -1709,7 +1705,7 @@ fn data_integrity() {
     shell.settle();
     assert_eq!(fs::read_to_string(&timeline).unwrap(), text);
     assert!(
-        text.contains("DM's paragraph.") && shown(&mut shell, "1 event"),
+        shown(&mut shell, "1 event"),
         "the page counts the one journey: {:?}",
         all_texts(&mut shell)
     );

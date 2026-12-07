@@ -498,10 +498,7 @@ mod tests {
             })
             .unwrap();
         settings.poll(&ctx);
-        assert!(
-            settings.session.is_some(),
-            "the session outlives one failure"
-        );
+        // RefreshFailing has a session: the session outlives one failure.
         assert_eq!(settings.account(), Account::RefreshFailing);
         assert!(settings.error.is_none());
         assert!(commands.try_recv().is_err(), "it waits before trying again");

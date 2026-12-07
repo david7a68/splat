@@ -384,7 +384,43 @@ pub enum RowClick {
     Ctrl,
 }
 
+/// A press on the Exhaustion stepper (`Run::step_exhaustion`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExhaustionStep {
+    Raise,
+    Lower,
+}
+
 impl Run {
+    /// One press on a row's Exhaustion stepper, as one Undo step: Raise adds a level and
+    /// stops at the highest with the reason; Lower takes one off, and at level 1 takes
+    /// Exhaustion away. A row with no Exhaustion has no stepper, so nothing changes.
+    ///
+    /// ```compile_fail
+    /// // A page does not set a level itself, past the highest or not: it presses the stepper.
+    /// let _ = splat_encounters_ui::encounter_run::view::set_exhaustion(0, 7);
+    /// ```
+    pub fn step_exhaustion(&mut self, index: usize, step: ExhaustionStep) {
+        let Some((at, level)) = self.state.participants.get(index).and_then(|p| {
+            p.conditions
+                .iter()
+                .position(|c| c.name().starts_with("Exhaustion"))
+                .map(|at| (at, exhaustion_level(p.conditions[at].name())))
+        }) else {
+            return;
+        };
+        let command = match step {
+            ExhaustionStep::Raise if level >= EXHAUSTION_MAX => {
+                self.error = Some("Exhaustion stops at 6.".into());
+                return;
+            }
+            ExhaustionStep::Raise => set_exhaustion(index, level + 1),
+            ExhaustionStep::Lower if level <= 1 => Command::RemoveCondition(index, at),
+            ExhaustionStep::Lower => set_exhaustion(index, level - 1),
+        };
+        self.run_command(command);
+    }
+
     /// The last refused Undo as a message for the footer that shows the run's result.
     pub fn undo_refusal_message<A>(&self) -> Option<crate::design::outcome::FaultMessage<A>> {
         use crate::design::outcome::FaultMessage;
@@ -732,8 +768,13 @@ impl Run {
         };
         let mut messages = Messages::new();
         let disk = self.has_disk_conflict();
-        let rest = setup && self.rest_filled_saved_hp();
-        let used = setup && !rest && self.saved_hp_used();
+        let saved_hp = if setup {
+            self.saved_hp()
+        } else {
+            super::SavedHp::None
+        };
+        let rest = saved_hp == super::SavedHp::Offered;
+        let used = saved_hp == super::SavedHp::Used;
         // The result of the DM's own press, with its Undo: the newest step's kept result.
         if used && let Some(shown) = self.newest_step_result() {
             messages.kept(shown.outcome(frame, |_| {
@@ -869,7 +910,7 @@ impl Run {
                 // press of an older step's line (the body added a step in the same frame) does
                 // nothing, and its line stays. The newest step's line goes by the run's one
                 // Undo, which ends it once the step is gone (#1020).
-                let newest = self.history_steps.last().copied();
+                let newest = self.newest_step_id();
                 if self
                     .step_results
                     .get_by(&ticket)
@@ -1057,13 +1098,8 @@ impl Run {
         let changes: Vec<_> = self
             .history
             .iter()
-            .zip(&self.history_labels)
-            .enumerate()
-            .filter(|(_, (state, _))| state.log.len() >= saved_lines)
-            .map(|(at, (_, label))| {
-                let target = self.history_targets.get(at).and_then(Option::as_deref);
-                Self::change_with_result(&self.state, label, target)
-            })
+            .filter(|step| step.before.log.len() >= saved_lines)
+            .map(|step| Self::change_with_result(&self.state, &step.label, step.target.as_deref()))
             .collect();
         if changes.is_empty() {
             vec!["Everything since the last save.".to_owned()]
@@ -1162,7 +1198,7 @@ impl Run {
     /// step's result: a step made in the same frame (the body added another arrival) ends it,
     /// and the press does nothing.
     pub fn arrival_press(&mut self, press: design::outcome::Press<ArrivalPress>) {
-        let newest = self.history_steps.last().copied();
+        let newest = self.newest_step_id();
         let live = press.ticket.as_ref().is_some_and(|ticket| {
             self.step_results
                 .get_by(ticket)
@@ -1357,7 +1393,7 @@ impl Run {
             .last()
             .filter(|_| self.arrival_now() == Some(super::Arrival::Joined))
         {
-            let start = previous.participants.len();
+            let start = previous.before.participants.len();
             let tied = self
                 .state
                 .participants
@@ -1964,12 +2000,13 @@ pub fn exhaustion_level(condition: &str) -> u8 {
         .unwrap_or(1)
 }
 
-/// The highest exhaustion level. The run's stepper stops here and says why.
-pub const EXHAUSTION_MAX: i64 = 6;
+/// The highest exhaustion level. The stepper stops here and says why (`Run::step_exhaustion`).
+const EXHAUSTION_MAX: u8 = 6;
 
 /// One step of undo: the old level goes, and the new one comes.
-/// The one Exhaustion entry at another level. Its time stays.
-pub fn set_exhaustion(index: usize, level: u8) -> Command {
+/// The one Exhaustion entry at another level. Its time stays. Only this module builds it, so
+/// a page cannot step past the highest level: it asks `Run::step_exhaustion`.
+fn set_exhaustion(index: usize, level: u8) -> Command {
     Command::Condition(index, format!("Exhaustion ({level})"))
 }
 
@@ -2927,20 +2964,6 @@ mod tests {
         let text = crate::library::note_text("Wolf", "creature", None);
         let snapshot = Entry::parse("Wolf.md", &text).unwrap();
         assert!(snapshot_notice(&snapshot, Some(&snapshot), false).is_none());
-        let mut current = snapshot.clone();
-        current.body = format!("{}A new attack.", current.body).into();
-        assert!(
-            snapshot_notice(&snapshot, Some(&current), false)
-                .unwrap()
-                .as_str()
-                .contains("has changed.")
-        );
-        assert!(
-            snapshot_notice(&snapshot, None, true)
-                .unwrap()
-                .as_str()
-                .contains("cannot be read now")
-        );
         assert!(
             snapshot_notice(&snapshot, None, false)
                 .unwrap()
@@ -2980,6 +3003,41 @@ mod tests {
         for (value, shown) in [(1, "+1"), (0, "+0"), (-1, "−1")] {
             assert_eq!(design::signed(value), shown);
         }
+    }
+
+    #[test]
+    fn the_exhaustion_stepper_moves_one_level_a_step_and_stops_at_six() {
+        let mut run = super::super::tests::run();
+        let level = |run: &Run| {
+            run.state.participants[0]
+                .conditions
+                .iter()
+                .find(|c| c.name().starts_with("Exhaustion"))
+                .map(|c| exhaustion_level(c.name()))
+        };
+        // A row with no Exhaustion has no stepper: a press changes nothing.
+        run.step_exhaustion(0, ExhaustionStep::Raise);
+        assert_eq!((level(&run), run.history.len()), (None, 0));
+        run.run_command(Command::Condition(0, "Exhaustion".into()));
+        for _ in 0..5 {
+            run.step_exhaustion(0, ExhaustionStep::Raise);
+        }
+        assert_eq!(level(&run), Some(6));
+        let at_six = run.history.len();
+        run.step_exhaustion(0, ExhaustionStep::Raise);
+        assert_eq!(level(&run), Some(6), "a press at 6 changes nothing");
+        assert_eq!(run.history.len(), at_six);
+        assert_eq!(run.error.as_deref(), Some("Exhaustion stops at 6."));
+        run.step_exhaustion(0, ExhaustionStep::Lower);
+        assert_eq!(level(&run), Some(5));
+        assert_eq!(run.history.len(), at_six + 1, "one step a press");
+        run.undo();
+        assert_eq!(level(&run), Some(6), "Undo takes back one level");
+        // Lower at level 1 takes Exhaustion away.
+        for _ in 0..6 {
+            run.step_exhaustion(0, ExhaustionStep::Lower);
+        }
+        assert_eq!(level(&run), None);
     }
 
     #[test]

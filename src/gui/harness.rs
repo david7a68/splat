@@ -50,6 +50,75 @@ pub(crate) enum MouseInput {
     Up,
 }
 
+pub(crate) use outside::OutsideWriter;
+
+/// The two ways a test lands a change of the DM screen's file, as a sync or an editor would:
+/// [`Shell::outside_change`] and [`Shell::unread_screen_change`]. They are this module's only
+/// code, so nothing else in the harness can make the leave they write with.
+mod outside {
+    use super::Shell;
+    use crate::gui::SplatRoot;
+
+    /// The harness's leave to change the DM screen's file as a sync or an editor would
+    /// (`screen::ScreenFile::outside_write`). Its field is private to this module, which holds
+    /// only the two ways a test lands a change of `DM screen.json`.
+    pub(crate) struct OutsideWriter(());
+
+    impl Shell {
+        /// An outside change of the active campaign's `DM screen.json` (a sync, an editor), the one
+        /// way a test lands one: `bytes` go into the file; the DM screen's follower is brought to the
+        /// wake it asked for, on its own clock, and the frame it asked the context's waker for comes
+        /// due (it must have asked for both: a page that forgets its wake fails here); then the
+        /// production poll's own timer fires, which takes that frame and runs the frame logic. The
+        /// page must have read the file then, before any frame is drawn: no sleep, no other part's
+        /// timer, no frame logic run by the test. One frame after it shows what it took.
+        pub(crate) fn outside_change(&mut self, bytes: &[u8]) {
+            let (file, before) = self.read(|root| {
+                let screen = &root.app.screen;
+                (
+                    screen.file().expect("a campaign is open"),
+                    screen.revision(),
+                )
+            });
+            file.outside_write(&OutsideWriter(()), bytes)
+                .expect("the DM screen file");
+            // No settle here: a frame drawn now would read the file before the poll does.
+            let root = self.root.clone();
+            let (asked, waker) = self
+                .cx
+                .update_window(self.window, |_, _, cx| {
+                    root.update(cx, |root, _| {
+                        (root.app.screen.follower_to_its_wake(), root.ctx.waker())
+                    })
+                })
+                .expect("the window");
+            assert!(
+                asked && waker.come_due_of(crate::screen::ASKS_FOR_ITS_WAKE),
+                "the DM screen asked for the frame that reads its file"
+            );
+            self.cx.advance_clock(crate::gui::POLL_EVERY);
+            self.cx.run_until_parked();
+            assert!(
+                self.read(|root| root.app.screen.revision()) != before,
+                "the page read its file at the wake it asked for, before any frame"
+            );
+            self.closed_after_a_frame();
+        }
+
+        /// The other way a test lands a change of the active campaign's `DM screen.json`: `bytes` go
+        /// into the file and nothing reads them yet, as a sync that lands between the page's looks.
+        /// The page holds the bytes it read until a commit or an Undo finds the change, or the window
+        /// comes back. Call it inside one update with the act that must meet the change, so no frame
+        /// and no look reads the file first. Only this and [`Self::outside_change`] write the file
+        /// ([`OutsideWriter`]).
+        pub(crate) fn unread_screen_change(root: &SplatRoot, bytes: &[u8]) {
+            let file = root.app.screen.file().expect("a campaign is open");
+            file.outside_write(&OutsideWriter(()), bytes)
+                .expect("the DM screen file");
+        }
+    }
+}
+
 /// The app in a headless window.
 pub(crate) struct Shell {
     cx: HeadlessAppContext,
@@ -306,56 +375,6 @@ impl Shell {
         self.closed_after_a_frame();
     }
 
-    /// An outside change of the active campaign's `DM screen.json` (a sync, an editor), the one
-    /// way a test lands one: `bytes` go into the file; the DM screen's follower is brought to the
-    /// wake it asked for, on its own clock, and the frame it asked the context's waker for comes
-    /// due (it must have asked for both: a page that forgets its wake fails here); then the
-    /// production poll's own timer fires, which takes that frame and runs the frame logic. The
-    /// page must have read the file then, before any frame is drawn: no sleep, no other part's
-    /// timer, no frame logic run by the test. One frame after it shows what it took.
-    pub(crate) fn outside_change(&mut self, bytes: &[u8]) {
-        let (path, before) = self.read(|root| {
-            let screen = &root.app.screen;
-            (
-                screen.path().expect("a campaign is open"),
-                screen.revision(),
-            )
-        });
-        splat_campaign::file_batch::outside::write(&path, bytes).expect("the DM screen file");
-        // No settle here: a frame drawn now would read the file before the poll does.
-        let root = self.root.clone();
-        let (asked, waker) = self
-            .cx
-            .update_window(self.window, |_, _, cx| {
-                root.update(cx, |root, _| {
-                    (root.app.screen.follower_to_its_wake(), root.ctx.waker())
-                })
-            })
-            .expect("the window");
-        assert!(
-            asked && waker.come_due_of(crate::screen::ASKS_FOR_ITS_WAKE),
-            "the DM screen asked for the frame that reads its file"
-        );
-        self.cx.advance_clock(super::POLL_EVERY);
-        self.cx.run_until_parked();
-        assert!(
-            self.read(|root| root.app.screen.revision()) != before,
-            "the page read its file at the wake it asked for, before any frame"
-        );
-        self.closed_after_a_frame();
-    }
-
-    /// The other way a test lands a change of the active campaign's `DM screen.json`: `bytes` go
-    /// into the file and nothing reads them yet, as a sync that lands between the page's looks.
-    /// The page holds the bytes it read until a commit or an Undo finds the change, or the window
-    /// comes back. Call it inside one update with the act that must meet the change, so no frame
-    /// and no look reads the file first. Only this and [`Self::outside_change`] write the file
-    /// (`only_the_harness_writes_the_dm_screen_file`).
-    pub(crate) fn unread_screen_change(root: &SplatRoot, bytes: &[u8]) {
-        let path = root.app.screen.path().expect("a campaign is open");
-        splat_campaign::file_batch::outside::write(&path, bytes).expect("the DM screen file");
-    }
-
     /// An outside change of the campaign's file `name` (a note edited in Obsidian, a sync), read
     /// the way the app reads it, with no flag set by the test: `bytes` go into the file, the
     /// window gets the focus back (`focus_window_again`), the app's check of the files finds the
@@ -433,6 +452,20 @@ impl Shell {
     pub(crate) fn wait(&mut self, time: Duration) {
         self.cx.advance_clock(time);
         self.settle();
+    }
+
+    /// Wait for background work (a read on another thread) until `ready`: each step lets 50 ms
+    /// of app time pass and gives the thread 20 ms of real time. A wait that runs out fails with
+    /// `why`, so no test goes on in a state that is not ready.
+    pub(crate) fn wait_until(&mut self, why: &str, ready: impl Fn(&SplatRoot) -> bool) {
+        for _ in 0..400 {
+            if self.read(&ready) {
+                return;
+            }
+            self.wait(Duration::from_millis(50));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(self.read(&ready), "the wait ran out: {why}");
     }
 
     /// Another window takes the focus, and the app's window gets it back: the DM came back from

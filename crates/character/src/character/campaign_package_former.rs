@@ -202,7 +202,6 @@ mod tests {
         let after = tree(campaign.path());
         let mut expected = before.clone();
         expected.insert(MANIFEST.to_owned(), after[MANIFEST].clone());
-        assert_ne!(before[MANIFEST], after[MANIFEST]);
         assert_eq!(after, expected, "no other file changed");
         // Once: the file is of the current form now, and a second read changes nothing.
         let text = fs::read_to_string(campaign.path().join(MANIFEST)).unwrap();

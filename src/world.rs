@@ -18,6 +18,8 @@ mod kept;
 pub mod lines;
 #[path = "world/model.rs"]
 pub mod model;
+#[path = "world/owned.rs"]
+mod owned;
 #[path = "world/properties.rs"]
 pub mod properties;
 #[path = "world/related.rs"]
@@ -65,6 +67,8 @@ use std::{
     sync::Arc,
 };
 use uuid::Uuid;
+
+pub use owned::{OfCampaign, Owned, owned};
 
 /// The kind of a plain note's Lookup item. No file holds this kind.
 pub const NOTE_KIND: &str = "world_note";
@@ -1860,8 +1864,7 @@ pub fn make_entry(
     texts.write(campaign, relative, None, |text| {
         if let Some((front, _)) = sessions::split_note(text) {
             // Splat writes nothing over properties it cannot read.
-            if let properties::Properties::Unread(words) = properties::Properties::read(Some(front))
-            {
+            if let Some(words) = properties::Properties::read(Some(front)).unread_words() {
                 return Err(words);
             }
             let changes = entry_fields(id, name, kind)
@@ -2276,6 +2279,27 @@ impl ChangeKind {
     }
 }
 
+impl OfCampaign for Change {
+    const REFUSED: &'static str = "This change belongs to another campaign. Nothing was changed.";
+    fn campaign(&self) -> Uuid {
+        self.campaign
+    }
+}
+
+impl OfCampaign for FileRename {
+    const REFUSED: &'static str = "This rename belongs to another campaign. Nothing was renamed.";
+    fn campaign(&self) -> Uuid {
+        self.campaign
+    }
+}
+
+impl OfCampaign for edit::EditDraft {
+    const REFUSED: &'static str = "This draft belongs to another campaign. Nothing was saved.";
+    fn campaign(&self) -> Uuid {
+        self.campaign
+    }
+}
+
 impl Change {
     /// Its Undo step: the kind's, with the name of the note it changed (`ChangeKind::undo_step`).
     pub fn undo_step(&self, note: &str) -> UndoStep {
@@ -2292,19 +2316,7 @@ impl Change {
     /// wrote, and never while the note holds unsaved words, so an Undo never takes back words
     /// typed after it.
     pub fn undo(&self, texts: &texts::Texts, campaign: &Campaign) -> Result<(), String> {
-        if campaign.id != self.campaign {
-            return Err("This change belongs to another campaign. Nothing was changed.".into());
-        }
-        // A note the act made goes with it, only while it holds what Splat wrote: checked
-        // before the value is put back, so a refusal changes nothing.
-        if let Some(reason) = self.created.iter().find_map(|made| made.changed(campaign)) {
-            return Err(reason);
-        }
-        texts.undo_write(campaign, &self.path, &self.undo)?;
-        for made in &self.created {
-            made.remove(campaign)?;
-        }
-        Ok(())
+        owned(self, campaign)?.undo(texts)
     }
 
     /// The change, with the notes its act made for its value (`NewNote::make`).
@@ -2324,6 +2336,27 @@ impl Change {
     }
 }
 
+impl Owned<'_, '_, Change> {
+    /// `Change::undo`, in the change's own campaign.
+    fn undo(&self, texts: &texts::Texts) -> Result<(), String> {
+        let (change, campaign) = (self.object(), self.campaign());
+        // A note the act made goes with it, only while it holds what Splat wrote: checked
+        // before the value is put back, so a refusal changes nothing.
+        if let Some(reason) = change
+            .created
+            .iter()
+            .find_map(|made| made.changed(campaign))
+        {
+            return Err(reason);
+        }
+        texts.undo_write(campaign, &change.path, &change.undo)?;
+        for made in &change.created {
+            made.remove(campaign)?;
+        }
+        Ok(())
+    }
+}
+
 /// A note's file renamed to match its name (FD5), and the links that named its old file now
 /// naming the new one (`link_rename`). Undo moves it back and puts back each linking file it
 /// still owns. Neither move replaces a file, and each checks that the file still holds the text
@@ -2335,6 +2368,50 @@ pub(crate) struct FileRename {
     to: String,
     text: String,
     links: crate::link_rename::LinkEdits,
+}
+
+impl Owned<'_, '_, FileRename> {
+    /// `FileRename::undo`, in the rename's own campaign.
+    fn undo(&self, texts: &texts::Texts) -> Result<Option<String>, String> {
+        let (rename, campaign) = (self.object(), self.campaign());
+        // The move back must be able to work before any link goes back: the old path is free,
+        // and the file holds what the rename left in it.
+        if campaign.path.join(&rename.from).exists() {
+            return Err(format!(
+                "{} already exists. Nothing was renamed.",
+                rename.from
+            ));
+        }
+        let left = rename.links.wrote(&rename.to).unwrap_or(&rename.text);
+        if file_fault::read_note(&campaign.path, &rename.to)
+            .ok()
+            .as_deref()
+            != Some(left)
+        {
+            return Err(format!(
+                "{} changed on disk. Nothing was renamed.",
+                rename.to
+            ));
+        }
+        let kept = match rename.links.undo() {
+            Ok(kept) if kept.is_empty() => None,
+            Ok(kept) => Some(crate::link_rename::kept_words(&kept)),
+            Err(words) => Some(words),
+        };
+        move_note(
+            &campaign.path,
+            &rename.to,
+            &rename.from,
+            &rename.text,
+            || {},
+        )?;
+        texts.moved(
+            campaign,
+            splat::content::file_id(&rename.text).whole(),
+            &rename.from,
+        );
+        Ok(kept)
+    }
 }
 
 /// A file rename decided before any write (`FileRename::plan`): the index it was decided on,
@@ -2636,37 +2713,7 @@ impl FileRename {
     /// links first), then moves the file back. Ok: the words that name each linking file that
     /// changed since, which keeps its words.
     fn undo(&self, texts: &texts::Texts, campaign: &Campaign) -> Result<Option<String>, String> {
-        if campaign.id != self.campaign {
-            return Err("This rename belongs to another campaign. Nothing was renamed.".into());
-        }
-        // The move back must be able to work before any link goes back: the old path is free,
-        // and the file holds what the rename left in it.
-        if campaign.path.join(&self.from).exists() {
-            return Err(format!(
-                "{} already exists. Nothing was renamed.",
-                self.from
-            ));
-        }
-        let left = self.links.wrote(&self.to).unwrap_or(&self.text);
-        if file_fault::read_note(&campaign.path, &self.to)
-            .ok()
-            .as_deref()
-            != Some(left)
-        {
-            return Err(format!("{} changed on disk. Nothing was renamed.", self.to));
-        }
-        let kept = match self.links.undo() {
-            Ok(kept) if kept.is_empty() => None,
-            Ok(kept) => Some(crate::link_rename::kept_words(&kept)),
-            Err(words) => Some(words),
-        };
-        move_note(&campaign.path, &self.to, &self.from, &self.text, || {})?;
-        texts.moved(
-            campaign,
-            splat::content::file_id(&self.text).whole(),
-            &self.from,
-        );
-        Ok(kept)
+        owned(self, campaign)?.undo(texts)
     }
 
     fn message(&self) -> String {
@@ -2846,8 +2893,6 @@ impl IdentityNoun {
         format!("{filename} is now a separate {}.", self.word())
     }
 }
-
-pub const DUPLICATE_ENTRY: &str = "These two files claim to be the same entry.";
 
 /// The duplicate-identity repair's one form (M0178), on Library, World and Encounters: the
 /// fault is two files that claim one identity, in the warning tone; each file has the repair
@@ -4963,7 +5008,8 @@ mod tests {
             "unread-named: {message}"
         );
         // Review repair 3: the Undo belongs to its campaign. Another campaign with a note at the
-        // same relative path moves nothing (where it shows is its owner's: `NoteOwner`).
+        // same relative path, holding the same bytes, moves nothing (where it shows is its
+        // owner's: `NoteOwner`).
         let other_dir = tempfile::tempdir().unwrap();
         let other = Campaign {
             id: Uuid::new_v4(),
@@ -4971,11 +5017,17 @@ mod tests {
             ..campaign.clone()
         };
         std::fs::create_dir_all(other_dir.path().join("Notes")).unwrap();
-        std::fs::write(other_dir.path().join("Notes/Rook.md"), text).unwrap();
-        assert!(
+        std::fs::write(
+            other_dir.path().join("Notes/Rook.md"),
+            on_disk("Notes/Rook.md"),
+        )
+        .unwrap();
+        assert_eq!(
             rename
                 .undo(&crate::world::texts::Texts::new(), &other)
-                .is_err(),
+                .err()
+                .as_deref(),
+            Some(<FileRename as OfCampaign>::REFUSED),
             "review-3-undo-refused"
         );
         assert!(
@@ -6040,16 +6092,18 @@ mod tests {
             .unwrap();
         let after = change.after().to_owned();
         // Lead ruling, round 24 review: a change belongs to its campaign. Another campaign with a
-        // note at the same path does not have it undone, and keeps its bytes (where it shows is
-        // its owner's: `NoteOwner`).
+        // note at the same path, holding the same bytes, does not have it undone and keeps its
+        // bytes (where it shows is its owner's: `NoteOwner`). Its Undo acts only after `owned`.
         let other_dir = tempfile::tempdir().unwrap();
         let other = sample_campaign(other_dir.path());
         fs::create_dir_all(other_dir.path().join("NPCs")).unwrap();
         fs::write(other_dir.path().join(path), &after).unwrap();
-        assert!(
+        assert_eq!(
             change
                 .undo(&crate::world::texts::Texts::new(), &other)
-                .is_err(),
+                .err()
+                .as_deref(),
+            Some(<Change as OfCampaign>::REFUSED),
             "owner-undo-refused"
         );
         assert_eq!(
@@ -8043,7 +8097,6 @@ mod tests {
         // Clear, and another entry shown after it, keep it; its choice ends it.
         lookup.clear();
         let notices = |lookup: &mut Reader| lookup.gone_logs(campaign.id).count();
-        assert_eq!(notices(&mut lookup), 1);
         assert_eq!(notices(&mut lookup), 1);
         // The entry comes back with its ID, the DM types again, and it goes again: both lost
         // drafts keep their notice (Astra's review of PR 287).

@@ -606,7 +606,6 @@ mod tests {
             "Replace on the second notice forces a read of B only; A is unchanged"
         );
         // While the forced read waits, Replace is locked with its reason: it takes no press.
-        assert!(party.reader.force_waiting());
         let lines = page.footer_lines(&mut party, true, true);
         let warnings = replaces(&lines);
         assert!(

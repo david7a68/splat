@@ -1,7 +1,10 @@
 //! Source checks (tests only), read from Rust syntax, never from text.
 //!
 //! - [`syntax_rules`]: a renaming import or a type alias of a `clippy.toml` ban, which would hide
-//!   it from review, and a `CreateReasons` impl by hand, which could leave a reason out of `ALL`.
+//!   it from review, a `CreateReasons` impl by hand, which could leave a reason out of `ALL`,
+//!   and a `ViewState` impl by hand (`hand-view-state`): each is a type a DM screen tile kind may
+//!   keep, so the allowlist's counts are that list; a kept state gets its own impl from
+//!   `view_state!`, after its fields were checked.
 use syn::visit::{self, Visit};
 
 const CLIPPY: &str = include_str!("../../../clippy.toml");
@@ -110,6 +113,13 @@ impl<'ast> Visit<'ast> for Rules {
         }) {
             self.found.push("hand-create-reasons");
         }
+        if node.trait_.as_ref().is_some_and(|(_, path, _)| {
+            path.segments
+                .last()
+                .is_some_and(|last| last.ident == "ViewState")
+        }) {
+            self.found.push("hand-view-state");
+        }
         visit::visit_item_impl(self, node);
     }
 }
@@ -135,6 +145,15 @@ mod tests {
         assert_eq!(
             rules("impl design::CreateReasons for Why {}"),
             ["hand-create-reasons"]
+        );
+        assert_eq!(
+            rules("impl super::ViewState for Option<Revised<usize>> {}"),
+            ["hand-view-state"]
+        );
+        assert_eq!(
+            rules("view_state! { struct Kept { list: Memo<Revision, RowList> } }"),
+            Vec::<&str>::new(),
+            "the macro's own impl is not one by hand"
         );
         // Review of PR 305: an alias would hide a banned name from review, so a renaming import
         // or a type alias of any banned owner or function is refused, in an allowed function
