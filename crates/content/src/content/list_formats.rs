@@ -1265,7 +1265,8 @@ pub(super) fn canonical(fields: &Mapping) -> Mapping {
     fields
 }
 
-/// Write a list note. `entry` is the model of `fields` and `body`.
+/// Write a list note. `entry` is the model of `fields` and `body`. The returned text, with its data
+/// folded, must read back to the same model, or nothing is returned.
 pub(super) fn write(entry: &Entry, fields: &Mapping, body: &str) -> Result<String, String> {
     let (changes, lists, data) = render(&entry.fields)?;
     let newline = if body.contains("\r\n") { "\r\n" } else { "\n" };
@@ -1280,7 +1281,6 @@ pub(super) fn write(entry: &Entry, fields: &Mapping, body: &str) -> Result<Strin
             .replace('\n', newline),
         );
     }
-    // Check the text that is returned, after the fold.
     let after = formats::folded_data(&after);
     let checked = Entry::parse(&entry.path, &after)?;
     if canonical(&entry.fields) != canonical(&checked.fields) || !checked.flags.is_empty() {
