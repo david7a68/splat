@@ -4113,7 +4113,8 @@ impl Encounters {
     }
     /// Save or a start checks this draft now. A refusal starts the watch (`refused`). It stays
     /// through a later Save, so an Undo that brings the fault back says so again; another draft
-    /// ends it.
+    /// ends it. A group's Save also comes here, so it ends an encounter's watch; a group's
+    /// refusal starts none (its footer reads its current check).
     fn watch_refusals(&mut self, path: String) {
         self.validation_path = Some(path);
         self.validated = None;

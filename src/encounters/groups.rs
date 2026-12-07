@@ -3740,8 +3740,8 @@ mod tests {
             reopened.check(&snapshot, None),
             Err(Refusal::missing(GONE_ENCOUNTER, RefusalPlace::BelongsTo))
         );
-        // The keyboard's Save goes the same way as the blocked button: the refusal starts the
-        // watch and the footer stays empty. A check after the next edit keeps it so.
+        // The keyboard's Save goes the same way as the blocked button: the footer stays empty,
+        // and the next edit keeps it so.
         let ctx = StateContext::new();
         let mut encounters = Encounters {
             snapshot: Some(snapshot),
