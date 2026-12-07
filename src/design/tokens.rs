@@ -306,6 +306,7 @@ impl Density {
 
 // Every control and row meets the minimum target; a smaller one does not build.
 const _: () = {
+    assert!(MIN_TARGET >= 24.0);
     let mut at = 0;
     while at < Density::ALL.len() {
         let density = Density::ALL[at];

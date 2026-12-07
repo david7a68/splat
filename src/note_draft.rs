@@ -53,8 +53,9 @@ pub enum DraftState {
     Saved,
     /// The file changed outside Splat during an edit. Saving stops until the DM chooses.
     Conflict {
-        /// The exact bytes of this note's file the draft met (`read_own`): the conflict view
-        /// shows them, and Overwrite replaces only them.
+        /// The bytes of this note's file the draft met (`read_own`) or last followed
+        /// (`conflict_with_followed`): the conflict view shows them, and Overwrite replaces only
+        /// them.
         disk: Own,
     },
     /// The file is gone from the folder. It may have been moved or renamed.
@@ -345,7 +346,8 @@ impl<F: NoteFile> FileDraft<F> {
         self.baseline.as_ref()
     }
 
-    /// While `Conflict`: the file's bytes the save met, which the conflict view shows.
+    /// While `Conflict`: the file's bytes the draft met or last followed, which the conflict view
+    /// shows.
     pub fn disk(&self) -> Option<&str> {
         match &self.state {
             DraftState::Conflict { disk } => Some(disk.as_str()),
