@@ -1480,7 +1480,7 @@ impl ContentIndex {
             }
             let owner = owner_name(campaign.id, true);
             for note in scan.notes {
-                if let world::properties::Properties::Unread(words) = &note.properties {
+                if let Some(words) = note.properties.unread_words() {
                     property_faults.push(format!("{}: {words}", note.path));
                 }
                 items.extend(note_items(note, &owner, &scan.images, &session_names));
@@ -1947,12 +1947,12 @@ impl ContentIndex {
                 else {
                     return FullLoad("the file is no longer a plain World note");
                 };
-                let errors = match &note.properties {
-                    world::properties::Properties::Unread(words) => {
-                        vec![format!("{}: {words}", note.path)]
-                    }
-                    _ => Vec::new(),
-                };
+                let errors = note
+                    .properties
+                    .unread_words()
+                    .map(|words| format!("{}: {words}", note.path))
+                    .into_iter()
+                    .collect::<Vec<_>>();
                 // The note comes after its headings, which are items of their own.
                 let mut items = note_items(note, CAMPAIGN_OWNER, &self.images, &self.session_names);
                 let Some(main) = items.pop() else {

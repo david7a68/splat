@@ -13,12 +13,24 @@ pub enum Properties {
     None,
     /// The names and values, in the file's order.
     Read(Mapping),
-    /// The front matter does not parse: why, in the DM's words.
-    Unread(String),
+    /// The front matter does not parse. `line` is the bad line, counted from the file's top, when
+    /// the parser names one. The DM's words come from [`Properties::unread_words`], so no other
+    /// text (the parser's own message) can stand in for them:
+    ///
+    /// ```compile_fail
+    /// splat_content_ui::world::properties::Properties::Unread("did not find".into());
+    /// ```
+    ///
+    /// Its twin, the line alone, compiles:
+    ///
+    /// ```
+    /// splat_content_ui::world::properties::Properties::Unread { line: Some(2) };
+    /// ```
+    Unread { line: Option<usize> },
 }
 
 /// The words Read gives a front matter that does not parse. `line` counts from the file's top.
-pub fn unread_words(line: Option<usize>) -> String {
+fn unread_words(line: Option<usize>) -> String {
     let place = line.map_or_else(String::new, |line| format!(" (line {line})"));
     format!(
         "The properties at the top of this note cannot be read{place}. Splat shows the note and changes nothing in them. Fix them in Obsidian."
@@ -42,11 +54,19 @@ impl Properties {
             Ok(Value::Null) => Self::None,
             Ok(Value::Mapping(map)) if map.is_empty() => Self::None,
             Ok(Value::Mapping(map)) => Self::Read(map),
-            Ok(_) => Self::Unread(unread_words(None)),
+            Ok(_) => Self::Unread { line: None },
             // The YAML's line, after the opening fence's.
-            Err(error) => {
-                Self::Unread(unread_words(error.location().map(|place| place.line() + 1)))
-            }
+            Err(error) => Self::Unread {
+                line: error.location().map(|place| place.line() + 1),
+            },
+        }
+    }
+
+    /// Why the properties cannot be read, in the DM's words; `None` when they can.
+    pub fn unread_words(&self) -> Option<String> {
+        match self {
+            Self::Unread { line } => Some(unread_words(*line)),
+            _ => None,
         }
     }
 
@@ -141,20 +161,18 @@ mod tests {
 
     #[test]
     fn a_front_matter_that_does_not_parse_names_its_line() {
-        let read = Properties::read(Some(&front("aliases: [Old Rook\ntags: x")));
-        let Properties::Unread(words) = read else {
-            panic!("{read:?}");
-        };
-        assert!(words.contains("cannot be read (line "), "{words}");
         // The line in the file: the fence is line 1, so the bad line here is line 3.
+        let read = Properties::read(Some(&front("aliases: [Old Rook\ntags: x")));
+        assert_eq!(read, Properties::Unread { line: Some(3) });
+        let words = read.unread_words().unwrap_or_default();
+        assert!(words.contains("cannot be read (line 3)."), "{words}");
         assert_eq!(
             Properties::read(Some(&front("name: Rook\ntags: harbor: north\nrole: x"))),
-            Properties::Unread(unread_words(Some(3)))
+            Properties::Unread { line: Some(3) }
         );
-        assert!(!words.contains("did not find"), "{words}");
         assert_eq!(
             Properties::read(Some(&front("- a list"))),
-            Properties::Unread(unread_words(None))
+            Properties::Unread { line: None }
         );
     }
 }
