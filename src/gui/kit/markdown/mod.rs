@@ -158,9 +158,8 @@ pub struct Markdown {
     wide_tables: bool,
     /// A heading draws its rule (`unruled_headings` leaves it out).
     heading_rules: bool,
-    /// The note's id (`document`): its folds, its rolls and its headings' jump.
-    document: Option<uuid::Uuid>,
-    /// The file the document is, which its links resolve from (`document`).
+    /// The file the document is (`document`): its links resolve from it, and its note's id
+    /// keeps its folds, its rolls and its headings' jump (`note`).
     file: Option<NoteFile>,
     /// The note whose roll tables these are, when links do not resolve from it (`rolls_of`).
     rolls: Option<uuid::Uuid>,
@@ -401,7 +400,6 @@ impl Markdown {
             measure: Some(READER_MEASURE),
             wide_tables: false,
             heading_rules: true,
-            document: None,
             file: None,
             rolls: None,
             on_link: None,
@@ -490,8 +488,12 @@ impl Markdown {
     /// says where it came from.
     pub fn document(mut self, file: impl Into<Option<NoteFile>>) -> Self {
         self.file = file.into();
-        self.document = self.file.as_ref().map(NoteFile::id);
         self
+    }
+
+    /// The id of the note this document is (`document`).
+    fn note(&self) -> Option<uuid::Uuid> {
+        self.file.as_ref().map(NoteFile::id)
     }
 
     /// The note whose roll tables these are, when it is not the `document` links resolve from
@@ -1290,7 +1292,7 @@ impl Markdown {
         // A note's reader draws the notes its paragraphs embed (`lookup::embed`), inside the
         // notes shown around it; Write and the compact rows draw each embed as a link.
         let embeds: Option<Rc<[uuid::Uuid]>> = self
-            .document
+            .note()
             .filter(|_| matches!(mode, Mode::Reader | Mode::Compact) && !self.written)
             .map(|document| self.embedded_in.iter().copied().chain([document]).collect());
         let key = WordsKey {
@@ -1314,7 +1316,7 @@ impl Markdown {
         let reader = crate::roll_table::Reader::new(
             Key::new("gpui_reader").with(format!("{:?}", self.id)),
             self.rolls
-                .or(self.document)
+                .or(self.note())
                 .map_or(crate::roll_table::Document::HostWords, |id| {
                     crate::roll_table::Document::Note(id)
                 }),
@@ -1324,7 +1326,7 @@ impl Markdown {
         // The callouts' state is this document's, inside the notes shown around it.
         let fold_owner: Option<Rc<[uuid::Uuid]>> = embeds
             .clone()
-            .or_else(|| self.document.map(|document| Rc::from([document])));
+            .or_else(|| self.note().map(|document| Rc::from([document])));
         kept.update(cx, |kept, _| kept.folds.of(fold_owner));
         // The words' blocks with each callout held as `folds` says: the drawn ones, or the
         // ones the find searches (`Folds::find`).
@@ -1769,6 +1771,8 @@ fn embed_reader(
 impl RenderOnce for Markdown {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let ready = self.prepare(window, cx);
+        // The note's id, for its headings' jump.
+        let note = self.note();
         let own = self.own_found(&ready, cx);
         let parts = own
             .as_ref()
@@ -1889,7 +1893,6 @@ impl RenderOnce for Markdown {
             prose_measure: if self.wide_tables { self.measure } else { None },
             heading_rules: self.heading_rules,
             table_width,
-            document: self.document,
             file: self.file.clone(),
             follow: Follow {
                 on_link: self.on_link.clone(),
@@ -1988,7 +1991,7 @@ impl RenderOnce for Markdown {
         // A typed jump to one of the drawn headings: its row's top comes from the heights, and
         // it is taken once they are complete (`placed::Jump`).
         let jump = self.landing.as_ref().and_then(|landing| {
-            let want = landing.wanted(self.document)?;
+            let want = landing.wanted(note)?;
             let key = match &want {
                 jump::Want::Heading(key) => key,
                 // The row whose source holds the byte; the line's own top comes from the drawn
@@ -2007,7 +2010,7 @@ impl RenderOnce for Markdown {
                         below: px(0.0),
                         line: Some(*at),
                         want: want.clone(),
-                        document: self.document,
+                        document: note,
                         landing: landing.clone(),
                         opening: false,
                     });
@@ -2029,7 +2032,7 @@ impl RenderOnce for Markdown {
                 below,
                 line: None,
                 want: want.clone(),
-                document: self.document,
+                document: note,
                 landing: landing.clone(),
                 opening: false,
             })
@@ -2101,7 +2104,7 @@ impl RenderOnce for Markdown {
                 Some(rows::row_of(&rows, kept.read(cx).controls.block(viewing.control)?).0)
             }),
             // The document's width, for the next frame's prose type, table columns and heights.
-            landing: self.landing.clone().map(|landing| (landing, self.document)),
+            landing: self.landing.clone().map(|landing| (landing, note)),
             width: Rc::new(move |width: Pixels, window: &mut Window, cx: &mut App| {
                 let changed = measured
                     .read(cx)
@@ -2604,7 +2607,6 @@ struct Draw {
     heading_rules: bool,
     /// The width tables share, once the document has one.
     table_width: Option<Pixels>,
-    document: Option<uuid::Uuid>,
     /// The file the document's links resolve from (`Markdown::document`).
     file: Option<NoteFile>,
     /// Where a press on a link goes (`follow`).

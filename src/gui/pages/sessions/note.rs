@@ -791,26 +791,6 @@ fn read(root: &mut SplatRoot, beside: bool, cx: &mut Context<SplatRoot>) -> AnyE
         .into_any_element()
 }
 
-/// Where a link in the note's words goes, as its press opens it: a note link by the one link rule
-/// (`ContentIndex::note_link`, as World and Lookup), a bold name by the link index's.
-fn session_destination(
-    target: &crate::markdown_view::LinkTarget,
-    from: Option<&crate::lookup::NoteFile>,
-    cx: &gpui::App,
-) -> Option<crate::lookup::card::Destination> {
-    let index = kit::markdown::link_index_of(cx)?;
-    match target {
-        // A link to a heading of the note its words are (an embedded note's own `[[#Heading]]`)
-        // goes to that note's heading.
-        crate::markdown_view::LinkTarget::Note(note) if note.starts_with('#') && from.is_some() => {
-            Some(index.note_link(note, from))
-        }
-        crate::markdown_view::LinkTarget::Note(note) => Some(index.note_link(note, None)),
-        crate::markdown_view::LinkTarget::Lookup(words) => Some(index.bold_name(words)),
-        _ => None,
-    }
-}
-
 /// What each of Read's documents is drawn with.
 struct Read {
     scroll: gpui::ScrollHandle,
@@ -845,8 +825,7 @@ fn parts(
                             .full_width()
                             .jump_in(scroll)
                             .find(find)
-                            .on_note(link)
-                            .destinations(session_destination);
+                            .on_note(link);
                     if let Some(probe) = read.probes.get(first + at) {
                         document = document.source_probe(probe);
                     }
@@ -855,15 +834,15 @@ fn parts(
                     }
                     document.into_any_element()
                 }
-                ReadPart::Embed { from, label, words } => {
+                ReadPart::Embed {
+                    from,
+                    file,
+                    label,
+                    words,
+                } => {
                     let object = match &from {
                         EmbedFrom::Session(object) | EmbedFrom::Note(object) => *object,
                     };
-                    // The embedded note's file, as the index holds it for its id.
-                    let file = kit::markdown::link_index_of(cx).and_then(|index| {
-                        let at = index.position(object)?;
-                        Some(crate::lookup::NoteFile::of(&index.items[at].entry))
-                    });
                     kit::markdown::embedded(
                         {
                             let link_id = ElementId::Name(format!("{id}-from").into());
@@ -893,13 +872,12 @@ fn parts(
                             ElementId::Name(format!("{id}-{object}").into()),
                             words,
                         )
-                        // Its links resolve from the embedded note.
+                        // Its links resolve from the embedded note's file.
                         .document(file)
                         .full_width()
                         .jump_in(scroll)
                         .find(find)
-                        .on_note(link)
-                        .destinations(session_destination),
+                        .on_note(link),
                     )
                 }
                 ReadPart::Gone(words) => kit::Message::new(kit::Tone::Warning, words)

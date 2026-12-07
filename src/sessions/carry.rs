@@ -1202,6 +1202,8 @@ enum Shown {
     /// note.
     Words {
         from: super::gpui_facade::EmbedFrom,
+        /// The file the words are from.
+        file: crate::lookup::NoteFile,
         label: String,
         words: String,
     },
@@ -1436,6 +1438,7 @@ impl Sessions {
                         {
                             Some(words) => Shown::Words {
                                 from: EmbedFrom::Session(note.id),
+                                file: crate::lookup::NoteFile::of(&item.entry),
                                 label: note.label(),
                                 words: super::words_to_read(&words, book),
                             },
@@ -1452,6 +1455,7 @@ impl Sessions {
                             }),
                             Some(Some(words)) => Shown::Words {
                                 from: EmbedFrom::Note(item.entry.id),
+                                file: crate::lookup::NoteFile::of(&item.entry),
                                 label: item.entry.name.clone(),
                                 words: super::words_to_read(&words, book),
                             },
@@ -1652,8 +1656,14 @@ impl Sessions {
                     lines: Arc::clone(lines),
                 }),
                 Chunk::Embed(at) => match prepared.embeds.get(*at).map(|embed| &embed.shown) {
-                    Some(Shown::Words { from, label, words }) => Some(ReadPart::Embed {
+                    Some(Shown::Words {
+                        from,
+                        file,
+                        label,
+                        words,
+                    }) => Some(ReadPart::Embed {
                         from: from.clone(),
+                        file: file.clone(),
                         label: label.clone(),
                         words: words.clone(),
                     }),
