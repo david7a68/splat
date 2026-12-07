@@ -3578,8 +3578,18 @@ mod tests {
             .map(|entry| campaign.join(&entry.path))
             .collect()
     }
-    /// The outcomes of an Apply, one per reviewed proposal, in order (`Slots` makes its lines).
-    fn outcomes(applied: &Applied) -> Vec<Outcome> {
+    /// The outcomes of an Apply, after checking it gave one line per reviewed proposal, in order.
+    /// `Slots` fixes how many lines there are, not which proposal each line pairs with.
+    fn outcomes(applied: &Applied, reviewed: &[Proposal]) -> Vec<Outcome> {
+        assert_eq!(
+            applied
+                .lines()
+                .iter()
+                .map(|line| &line.proposal)
+                .collect::<Vec<_>>(),
+            reviewed.iter().collect::<Vec<_>>(),
+            "one line per reviewed proposal"
+        );
         applied
             .lines()
             .iter()
@@ -3647,7 +3657,7 @@ mod tests {
         let old = campaign_notes(campaign.path(), "item").remove(0);
         let applied = apply(campaign.path(), &destinations, &records, &keys);
         assert_eq!(
-            outcomes(&applied),
+            outcomes(&applied, &keys),
             [Outcome::Moved {
                 archived: vec![old.with_extension("md.splat-archive")],
                 kept: None
@@ -3886,7 +3896,7 @@ mod tests {
         assert_eq!(proposals[0].change, Move::ToCampaign);
         let applied = apply(campaign.path(), &only_other(), &records, &proposals);
         assert_eq!(
-            outcomes(&applied),
+            outcomes(&applied, &proposals),
             [Outcome::Moved {
                 archived: Vec::new(),
                 kept: None
@@ -3905,7 +3915,7 @@ mod tests {
         assert!(matches!(&proposals[0].change, Move::ToPackage(name) if name.contains("Other")));
         let applied = apply(campaign.path(), &only_other(), &records, &proposals);
         assert_eq!(
-            outcomes(&applied),
+            outcomes(&applied, &proposals),
             [Outcome::Moved {
                 archived: vec![note.with_extension("md.splat-archive")],
                 kept: None
@@ -3941,7 +3951,7 @@ mod tests {
         let applied = apply(campaign.path(), &none(), &records, &proposals);
         assert!(
             matches!(
-                &outcomes(&applied)[0],
+                &outcomes(&applied, &proposals)[0],
                 Outcome::Unfinished {
                     left: Left::Sheets(_),
                     ..
@@ -3986,7 +3996,7 @@ mod tests {
         let (before, shared_before) = (tree(campaign.path()), tree(shared.path()));
         let applied = apply(campaign.path(), &none(), &records, &proposals);
         assert!(
-            matches!(&outcomes(&applied)[0], Outcome::NotDone { reason, added: None, .. } if reason.starts_with("Example: ")),
+            matches!(&outcomes(&applied, &proposals)[0], Outcome::NotDone { reason, added: None, .. } if reason.starts_with("Example: ")),
             "{applied:?}"
         );
         assert_eq!(tree(campaign.path()), before, "nothing written");
@@ -4038,7 +4048,7 @@ mod tests {
             Some(unreadable_words("Characters/D&D Beyond/Example.md").as_str())
         );
         let applied = apply(campaign.path(), &destinations, &[], &proposals);
-        assert_eq!(outcomes(&applied), [Outcome::Stale]);
+        assert_eq!(outcomes(&applied, &proposals), [Outcome::Stale]);
         assert!(note.exists());
         // A note that requires the definition by a link to its name, with no id, made
         // unreadable. While it cannot be read, no removal runs (it may use anything): each
@@ -4084,7 +4094,10 @@ mod tests {
         );
         let reviewed = [by_name("Wand"), by_name("Orb")];
         let applied = apply(campaign.path(), &none(), &records, &reviewed);
-        assert_eq!(outcomes(&applied), [Outcome::Stale, Outcome::Stale]);
+        assert_eq!(
+            outcomes(&applied, &reviewed),
+            [Outcome::Stale, Outcome::Stale]
+        );
         assert!(campaign.path().join(&wand.path).exists(), "Wand stays");
         fs::write(
             &custom,
@@ -4888,7 +4901,7 @@ mod tests {
                     Err(error) if error == unreadable_words("Broken.md")
                 ));
                 let applied = apply(campaign.path(), &enabled(&folder), &records, &proposals);
-                assert_eq!(outcomes(&applied), [Outcome::Stale]);
+                assert_eq!(outcomes(&applied, &proposals), [Outcome::Stale]);
                 fs::remove_file(&broken).unwrap();
                 // F2: the second holder's own note cannot be parsed (its id still in it). The
                 // holders come from the manifest, so it is still in the one shared row, which
@@ -4923,7 +4936,7 @@ mod tests {
                 let (before, package_before) = (tree(campaign.path()), tree(shared.path()));
                 for reviewed in [&proposals, &now] {
                     let applied = apply(campaign.path(), &enabled(&folder), &records, reviewed);
-                    assert_eq!(outcomes(&applied), [Outcome::Stale]);
+                    assert_eq!(outcomes(&applied, reviewed), [Outcome::Stale]);
                 }
                 assert_eq!(
                     tree(campaign.path()),
@@ -4970,7 +4983,7 @@ mod tests {
             let blocked = block_path_record(campaign.path(), &records[0]);
             let twice = [proposals[0].clone(), proposals[0].clone()];
             let applied = apply(campaign.path(), &enabled(&folder), &records, &twice);
-            let got = outcomes(&applied);
+            let got = outcomes(&applied, &twice);
             assert!(
                 matches!(&got[0], Outcome::Unfinished { left: Left::Sheets(sheets), .. } if sheets == &["Example".to_owned()]),
                 "{got:?}"
@@ -5055,7 +5068,7 @@ mod tests {
                 faults::disarm();
                 assert!(
                     matches!(
-                        &outcomes(&applied)[0],
+                        &outcomes(&applied, &rows)[0],
                         Outcome::Unfinished {
                             left: Left::CleanUp,
                             ..
@@ -5083,7 +5096,7 @@ mod tests {
                 Then::Plain => {
                     let mut archived = olds.iter().map(archive).collect::<Vec<_>>();
                     archived.sort();
-                    let got = outcomes(&applied);
+                    let got = outcomes(&applied, &rows);
                     let Outcome::Moved {
                         archived: mut got_archived,
                         kept: None,
@@ -5103,7 +5116,7 @@ mod tests {
                 Then::Edited => {
                     let other = &olds[1];
                     assert_eq!(
-                        outcomes(&applied),
+                        outcomes(&applied, &rows),
                         [Outcome::Moved {
                             archived: vec![archive(other)],
                             kept: Some("It has personal notes.".into())
@@ -5132,7 +5145,7 @@ mod tests {
                 }
                 Then::Copied => {
                     assert_eq!(
-                        outcomes(&applied),
+                        outcomes(&applied, &rows),
                         [Outcome::Moved {
                             archived: vec![archive(&olds[1])],
                             kept: Some(unreadable_words("Copy.md"))
@@ -5143,7 +5156,7 @@ mod tests {
                 }
                 Then::Retried => {
                     assert_eq!(
-                        outcomes(&applied),
+                        outcomes(&applied, &rows),
                         [Outcome::Moved {
                             archived: Vec::new(),
                             kept: None
@@ -5159,7 +5172,7 @@ mod tests {
                 }
                 Then::Away | Then::Gone => {
                     assert_eq!(
-                        outcomes(&applied),
+                        outcomes(&applied, &rows),
                         [Outcome::Moved {
                             archived: Vec::new(),
                             kept: Some("Its package note is not available now.".into())
@@ -5289,7 +5302,7 @@ mod tests {
         super::super::disk::faults::arm(1, super::super::disk::faults::Kind::Error);
         let applied = apply(campaign.path(), &enabled(&folder), &records, &proposals);
         super::super::disk::faults::disarm();
-        let added: Vec<Option<PathBuf>> = outcomes(&applied)
+        let added: Vec<Option<PathBuf>> = outcomes(&applied, &proposals)
             .into_iter()
             .map(|outcome| match outcome {
                 Outcome::NotDone { added, .. } => added,
@@ -5389,7 +5402,10 @@ mod tests {
         );
         assert_eq!(rows[0].blocked, None);
         let applied = apply(campaign.path(), &none(), &records, &rows);
-        assert_eq!(outcomes(&applied), [Outcome::Removed { archived: None }]);
+        assert_eq!(
+            outcomes(&applied, &rows),
+            [Outcome::Removed { archived: None }]
+        );
         assert!(elsewhere.exists(), "the file outside stays");
     }
     fn recovery_stays_inside(through_link: bool) {
@@ -5436,7 +5452,7 @@ mod tests {
         let finish: Vec<_> = rows.into_iter().filter(|p| p.key == IDENTITY).collect();
         let applied = apply(&campaign, &enabled(&folder), &records, &finish);
         assert_eq!(
-            outcomes(&applied),
+            outcomes(&applied, &finish),
             [Outcome::Moved {
                 archived: Vec::new(),
                 kept: Some("Its record names a path outside the campaign package.".into())
@@ -5970,7 +5986,7 @@ mod tests {
         let keys = proposals.clone();
         let applied = apply(campaign.path(), &destinations, &records, &keys);
         assert_eq!(
-            outcomes(&applied),
+            outcomes(&applied, &keys),
             [Outcome::Moved {
                 archived: vec![note.with_extension("md.splat-archive")],
                 kept: None
@@ -6043,7 +6059,7 @@ mod tests {
 
         let applied = apply(campaign.path(), &none(), &records, &proposals);
         assert_eq!(
-            outcomes(&applied),
+            outcomes(&applied, &proposals),
             [Outcome::Moved {
                 archived: Vec::new(),
                 kept: None
