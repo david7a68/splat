@@ -1058,7 +1058,9 @@ The GPUI app does not yet meet these rules:
   (gpui-component's decorations set colour, weight, slant, fill and lines only): headings keep the prose size
   (bold), and code keeps the prose face (inline code on its fill). A `splat:` mark stays whole (faint) and
   does not fold to `⋯` off the caret's line: gpui-component's editor cannot hide text safely.
-- The session note (`NoteEditor`): a table opens whole, in `Mono`; the note's Read summary and expanded embeds are Read's only (Write draws the note as written).
+- The session note (`NoteEditor`): a table opens whole, in `Mono`, and the text area is as tall as the rows it
+  wraps to in that type, with no scroll bar. The note's Read summary and expanded embeds are Read's only
+  (Write draws the note as written).
   A long note (about 100 KB) costs well over a frame per key: every frame lays out every drawn block. On the
   session page, Tab does not stop at a drawn link; move the caret into it and press Ctrl+Enter. Up and Down
   follow rule V, so on a soft-wrapped row they can land one stop away from a plain text field's, which
@@ -1526,7 +1528,9 @@ a note's words (`note_editor::parse`, with `[[links]]` read as links), and the R
 it: the note model's segments, the headings and the Markdown keys read the same parse, so they cannot
 disagree with what is drawn. The Reader resolves each wiki link at its own link in that parse
 (`ContentIndex::wiki_link`), never by a rewrite of the words, so the index cannot change a block: a `|`
-inside a link in a table row is a table cell's bar, as Obsidian reads it (write `\|` there). The read views
+inside a link in a table row is a table cell's bar, as Obsidian reads it (write `\|` there). A row with more
+cells than the table's head still shows them all: its cells past the head's get columns of their own
+(`parse::excess_cells`; the parse drops them), so no words are hidden. The read views
 (World, Lookup, a session's Read) get the words with links the index wrote when it loaded
 (`world::with_named_links`): it writes only the links that parse finds, and keeps a link whose `|` holds its
 line apart from a table's head, so every view draws the blocks and cells the note editor draws. A link that

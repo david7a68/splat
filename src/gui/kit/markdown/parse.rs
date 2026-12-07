@@ -1527,6 +1527,36 @@ impl Blocks {
 
 /// What a paragraph whose words are `words` embeds (`lookup::embed`): none when it is not only
 /// an embed of a note, or when the embed stays a link.
+/// The cells of a table row past its header's count, which the parse leaves out: `rest` is the
+/// row's words after its last parsed cell, and starts at byte `start`. A cell ends at a `|` with
+/// no `\` before it, as the parse cuts cells; the space after the row's last `|` is no cell. Each
+/// range is a cell's words without the space around them, in the bytes `start` counts.
+fn excess_cells(rest: &str, start: usize) -> Vec<Range<usize>> {
+    let bytes = rest.as_bytes();
+    let mut bars = (0..bytes.len())
+        .filter(|&at| bytes[at] == b'|' && (at == 0 || bytes[at - 1] != b'\\'))
+        .chain(std::iter::once(bytes.len()));
+    // The words before the first `|` are the last parsed cell's end (its space).
+    let Some(mut from) = bars
+        .next()
+        .filter(|&bar| bar < bytes.len())
+        .map(|bar| bar + 1)
+    else {
+        return Vec::new();
+    };
+    let mut cells = Vec::new();
+    for bar in bars {
+        let piece = &rest[from..bar];
+        let words = piece.trim();
+        if bar < bytes.len() || !words.is_empty() {
+            let lead = piece.len() - piece.trim_start().len();
+            cells.push(start + from + lead..start + from + lead + words.len());
+        }
+        from = (bar + 1).min(bytes.len());
+    }
+    cells
+}
+
 fn embedded(words: &str, inputs: &Inputs<'_>) -> Option<Embedded> {
     let (chain, index) = inputs.embeds.zip(inputs.index)?;
     let (name, heading) = crate::lookup::embed::target(words)?;
@@ -1601,6 +1631,9 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
         }
     };
     let mut table: Option<Vec<Vec<String>>> = None;
+    // Where the table row's last parsed cell ends: the row's words after it are the cells the
+    // parse left out (`excess_cells`).
+    let mut cell_end = 0;
     let mut row_starts = Vec::new();
     let mut cell_sources: Vec<Vec<Map>> = Vec::new();
     let mut figures: Vec<Figure> = Vec::new();
@@ -1942,6 +1975,32 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                     }
                 }
             }
+            Event::End(TagEnd::TableCell) if table.is_some() => cell_end = range.end,
+            // A row with more cells than its header keeps them: the parse drops them (as GFM
+            // does), so the Reader takes them from the row's words, and no words are hidden. A
+            // `|` inside a `[[link]]` cuts a cell (`note_editor::parse`), and the words after it
+            // show in a column of their own.
+            Event::End(TagEnd::TableRow) if table.is_some() => {
+                let start = cell_end.clamp(range.start, range.end);
+                for cell in excess_cells(&parsed[start..range.end], start) {
+                    let raw = &parsed[cell.clone()];
+                    let text = raw.replace("\\|", "|");
+                    if let Some((maps, offsets)) =
+                        cell_sources.last_mut().zip(blocks.offsets.as_ref())
+                    {
+                        let mut map = Map::default();
+                        if text == raw {
+                            map.copy(offsets, cell.clone());
+                        } else {
+                            map.push(text.len(), offsets.range(cell.clone()), false);
+                        }
+                        maps.push(map);
+                    }
+                    if let Some(row) = table.as_mut().and_then(|rows| rows.last_mut()) {
+                        row.push(text);
+                    }
+                }
+            }
             Event::End(TagEnd::Table) => {
                 if let Some(mut rows) = table.take() {
                     let mut sources = std::mem::take(&mut cell_sources);
@@ -1969,7 +2028,8 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                             .filter_map(|name| rows.first()?.iter().position(|cell| cell == name))
                             .collect()
                     } else {
-                        (0..rows.first().map_or(0, Vec::len)).collect()
+                        // Every row's cells, a row's cells past its header's too.
+                        (0..rows.iter().map(Vec::len).max().unwrap_or(0)).collect()
                     };
                     // A table with no marker that reads safely as a die table rolls as it stands.
                     let implied = if rolls.is_none()
@@ -3480,7 +3540,8 @@ mod tests {
         // The read views (World, Lookup, a session's Read) draw the words with the links the
         // index wrote (`world::with_links`): the same blocks and cells as the note editor's
         // Reader. A row with a link's `|` unescaped has a cell more than the table's head, and
-        // that cell is not drawn; with the `|` escaped the link shows its words in its cell.
+        // that cell is drawn in a column of its own (no words are hidden); with the `|` escaped
+        // the link shows its words in its cell.
         let cells = |blocks: &[Block]| {
             blocks
                 .iter()
@@ -3506,8 +3567,28 @@ mod tests {
                 "the views agree on {source:?}"
             );
         }
-        assert_eq!(cells(&indexed(row))[0][1], ["[[Fireball", "Bridge]]"]);
+        assert_eq!(
+            cells(&indexed(row))[0][1],
+            ["[[Fireball", "Bridge]]", "2 gp"]
+        );
         assert_eq!(cells(&indexed(&row_escaped))[0][1], ["Bridge", "2 gp"]);
+        // Every cell past the head's is drawn: an empty one between bars, one with no bar after
+        // it, an escaped `|` as a `|`; the space after the row's last bar is no cell.
+        let wide = "| A | B |\n|---|---|\n| 1 | 2 | 3 | | x \\| y\n| 4 | 5 | 6 |\n| 7 |\n";
+        let blocks = indexed(wide);
+        assert_eq!(
+            cells(&blocks)[0][1..],
+            [
+                vec!["1", "2", "3", "", "x | y"],
+                vec!["4", "5", "6"],
+                vec!["7", ""]
+            ]
+        );
+        let Some(Block::Table(table)) = blocks.first() else {
+            panic!("a table: {blocks:?}");
+        };
+        assert_eq!(table.columns.len(), 5, "a column for each cell");
+        assert_eq!((table.cell(0, 4), table.cell(1, 4)), ("", "x | y"));
         // A link over a line break is no link: its source shows, as with no index.
         let split = "Cast [[Fireball|the\nblast]] now.";
         assert_eq!(

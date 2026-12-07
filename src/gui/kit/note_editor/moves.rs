@@ -317,6 +317,17 @@ thread_local! {
     pub(crate) static FRAMES_ASKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// The text area's rows: at least one, and as many as its words wrap to (it never scrolls).
+const AREA_ROWS: (usize, usize) = (1, usize::MAX);
+
+/// The type the text area was last drawn in, and whether its rows wait to be fitted to it
+/// (`NoteState::frame`).
+#[derive(Default)]
+struct AreaType {
+    drawn: Option<Type>,
+    refit: bool,
+}
+
 /// The time the text area's own drag takes for one step of `AutoScroll::compute_delta`; a frame
 /// scrolls by that speed times the time since the frame before, at most `LONGEST_FRAME`.
 const SCROLL_STEP: std::time::Duration = std::time::Duration::from_millis(16);
@@ -622,6 +633,9 @@ pub struct NoteState {
     links_state: links::Links,
     /// What this view keeps of the note's heading folds between frames (`folds::Kept`).
     folded: folds::Kept,
+    /// The type the text area was last drawn in (`frame`): its rows are fitted again in the
+    /// frame after one in another type.
+    area_type: AreaType,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -632,7 +646,7 @@ impl NoteState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let input = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, usize::MAX));
+        let input = cx.new(|cx| TextareaState::new(window, cx).auto_grow(AREA_ROWS.0, AREA_ROWS.1));
         let focus = cx.focus_handle().tab_stop(true);
         let subscriptions = vec![
             cx.subscribe_in(
@@ -700,6 +714,7 @@ impl NoteState {
             held_drop: None,
             links_state: links::Links::default(),
             folded: folds::Kept::default(),
+            area_type: AreaType::default(),
             _subscriptions: subscriptions,
         }
     }
@@ -913,10 +928,26 @@ impl NoteState {
         let note_window = model.window();
         let (start, end) = (note_window.start().get(), note_window.end().get());
         let selection = model.drawn_selection();
+        let ty = self.seat_type();
+        // The text area fits its rows to its words when they change or its width does, not when
+        // only its type does (a table opened after a paragraph: `Mono` wraps to more rows): it
+        // would scroll inside, or end in empty rows. It wraps its words in the new type while
+        // the frame that first draws it in that type is laid out, so the frame after it fits
+        // the rows again.
+        if self.area_type.refit {
+            self.area_type.refit = false;
+            self.note.input().update(cx, |input, cx| {
+                input.set_auto_grow(AREA_ROWS.0, AREA_ROWS.1, cx);
+            });
+        }
+        if hole.is_some() && self.area_type.drawn.replace(ty) != Some(ty) {
+            self.area_type.refit = true;
+            cx.notify();
+        }
         Frame {
             input: self.note.input().clone(),
             focused: self.owns_keys(window, cx),
-            ty: self.seat_type(),
+            ty,
             hole,
             selection,
             words: self.note.words(),

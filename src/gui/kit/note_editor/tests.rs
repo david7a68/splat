@@ -8311,6 +8311,37 @@ fn a_heading_seat_takes_the_heading_type() {
             "{words}: the seat's type is {ty:?}"
         );
     }
+    // The text area fits the rows its words wrap to in the seat's type: a long table row opened
+    // from a paragraph (a narrower type) shows every row, with nothing to scroll.
+    let words = "Before the table.\n\n| Name | Race | Features |\n| --- | --- | --- |\n| \
+        [[Advocate Halori]] | Tiefling | An old tiefling with many dull iron [[Horn Rings\\|horn \
+        rings]], worn smooth. An official's sash and an old pistol, both plain. Soft-spoken, \
+        unhurried, and kind in a way that makes people tell him more than they meant to. |\n";
+    pair.reset(&mut shell, Which::Note, words, 2..2, false);
+    let end = words.len() - 1;
+    let note = pair.note.clone();
+    shell.update(move |_, window, cx| note.set_caret(end, window, cx));
+    let note = pair.note.clone();
+    let (area, last, offset, rows) = shell.update(move |_, _, cx| {
+        let input = note.input(cx);
+        let input = input.read(cx);
+        let text = input.value().to_string();
+        let last = input.range_to_bounds(&(text.len()..text.len()));
+        let rows = (0..=text.len())
+            .filter(|at| text.is_char_boundary(*at))
+            .filter_map(|at| input.range_to_bounds(&(at..at)))
+            .map(|caret| f32::from(caret.top()).round() as i32)
+            .collect::<std::collections::BTreeSet<_>>()
+            .len();
+        (input.input_bounds(), last, input.scroll_offset(), rows)
+    });
+    assert!(rows > 4, "the row wraps: {rows} rows");
+    assert_eq!(offset.y, px(0.0), "the open table does not scroll");
+    let last = last.expect("the end's caret place");
+    assert!(
+        last.bottom() <= area.bottom() + px(0.5),
+        "the open table's last row ({last:?}) is inside its text area ({area:?})"
+    );
     // R9: the styles follow the words the text area holds, whoever changed them: `## ` typed
     // before a paragraph's words gives it a section rule; `**x**` typed is styled at once.
     pair.reset(&mut shell, Which::Note, "Raven", 0..0, false);
