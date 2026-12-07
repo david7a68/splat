@@ -1955,11 +1955,6 @@ fn i20_x26_all_machine_fences_are_folded_and_empty_defaults_are_omitted() {
         let old = note(kind, &format!("splat_{kind}: {{}}"), "# Rook\n");
         let new = old.write("Rook.md").unwrap();
         assert!(!new.contains("```"), "{new}");
-        assert_eq!(
-            model(&old),
-            model(&new),
-            "{kind}: the empty note reads back as it was before the write"
-        );
     }
 }
 

@@ -1280,11 +1280,13 @@ pub(super) fn write(entry: &Entry, fields: &Mapping, body: &str) -> Result<Strin
             .replace('\n', newline),
         );
     }
+    // Check the text that is returned, after the fold.
+    let after = formats::folded_data(&after);
     let checked = Entry::parse(&entry.path, &after)?;
     if canonical(&entry.fields) != canonical(&checked.fields) || !checked.flags.is_empty() {
         return Err("The written note does not read back to the same values.".into());
     }
-    Ok(formats::folded_data(&after))
+    Ok(after)
 }
 
 pub fn patch(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, String> {
