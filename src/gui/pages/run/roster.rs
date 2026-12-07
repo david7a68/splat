@@ -461,21 +461,7 @@ fn columns(run: &Run, scale: RunScale, fit: Fit, width: f32, window: &Window) ->
             + f32::from(theme::S)
     })
     .fold((scale.mark * 8.5).clamp(84.0, 118.0), f32::max);
-    view::row_columns(to_design(scale), narrow, width, longest, state_width)
-}
-
-/// The theme's run scale as the design's.
-fn to_design(scale: RunScale) -> crate::design::RunScale {
-    crate::design::RunScale {
-        row: scale.row,
-        name: scale.name,
-        hp: scale.hp,
-        hp_max: scale.hp_max,
-        stat: scale.stat,
-        condition: scale.condition,
-        mark: scale.mark,
-        max_width: scale.max_width,
-    }
+    view::row_columns(scale, narrow, width, longest, state_width)
 }
 
 /// The name line's height.

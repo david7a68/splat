@@ -91,8 +91,7 @@ impl Campaigns {
         match self.persist(data) {
             Ok(()) => {
                 self.clear_form();
-                // The result of registering a removed campaign ends with it.
-                self.campaign_copy = None;
+                // The result of registering a removed campaign ends with it, and its Undo.
                 self.results.owner_changed(&super::FormResult::Added);
                 let written = self
                     .store

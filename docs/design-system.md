@@ -204,8 +204,10 @@ panel and measure widths (`READER_MEASURE`, `LIST_MEASURE`, `FORM_WIDTH`, `PANEL
 `fit`) and `Type` (the 19 roles). Set text with `.ty(Type::Body)` and icons with `.icon_font(Type::Body)`
 (trait `TypeExt`). `theme::install` loads the fonts and sets gpui-component's theme from the tokens. The
 colours are `design::Color` tokens (8-bit sRGB); `theme::color` turns one into a GPUI colour, and
-`colors()` is built from them. A test (`the_gpui_theme_is_the_design_tokens`) keeps the GPUI colours, type
-and sizes equal to `design::tokens`.
+`colors()` is built from them. A test (`the_gpui_theme_is_the_design_tokens`) keeps the GPUI colours equal
+to `design::tokens`. The sizes, the type ramp, `Density` and `RunScale` read their tokens; only a size that
+`design::tokens` does not have (`MARK_WIDTH`, `LINE_GAP`) is a number in the theme, and the design lint
+(`theme-copies-token`) finds a copied one.
 
 ### Motion and scrolling
 
