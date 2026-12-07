@@ -411,6 +411,37 @@ impl Edit {
     }
 }
 
+/// A replace that is one step of its own: the bytes `range` become `text`, with the selections
+/// `before` and `after` it. A Markdown key's rule, a pasted link, a pick and a find's replace
+/// make one. It has no joining and no other kind, so it is a replace with `Joining::Alone` by its
+/// type; [`Replacement::into_edit`] is the one place that makes the history's [`Edit`] from it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Replacement {
+    pub range: Range<usize>,
+    pub text: String,
+    pub before: Selection,
+    pub after: Selection,
+}
+
+impl Replacement {
+    /// The history's edit: `Edit::Replace`, a step of its own (`Joining::Alone`).
+    pub fn into_edit(self) -> Edit {
+        let Self {
+            range,
+            text,
+            before,
+            after,
+        } = self;
+        Edit::Replace {
+            range,
+            text,
+            before,
+            after,
+            joining: Joining::Alone,
+        }
+    }
+}
+
 /// What the draft did with the DM's edit: the revision it made, the revision it was made on,
 /// and whether the edit was carried (its view's words were of an older revision: the edit's range
 /// moved through the changes since, or was clipped into the words where the log does not reach

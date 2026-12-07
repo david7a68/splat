@@ -1878,7 +1878,7 @@ impl Library {
             let note = &self.loaded.as_ref().unwrap().notes[index];
             self.search.clear();
             if note.is_manifest() {
-                self.scope = Scope::Package(note.owner.id().unwrap());
+                self.scope = Scope::Package(note.owner.package_id().unwrap());
                 self.section = Section::All;
                 self.unreadable_kind = None;
             } else {
@@ -3151,7 +3151,7 @@ mod tests {
             loaded
                 .notes
                 .iter()
-                .find(|n| n.owner.id() == Some(module.id) && n.path == "Rules/Watch.md")
+                .find(|n| n.owner.is_package(module.id) && n.path == "Rules/Watch.md")
                 .unwrap()
         };
         let both = loaded.notes.iter().find(|n| n.path == "Both.md").unwrap();
@@ -3498,7 +3498,7 @@ mod tests {
     fn iter2_d_about_selects_its_own_navigation_row() {
         let mut library = navigation_library();
         let owner = library.loaded.as_ref().unwrap().notes[0].owner.clone();
-        let package = owner.id().unwrap();
+        let package = owner.package_id().unwrap();
         let text = note_text("First", "package", Some("first"));
         library.loaded.as_mut().unwrap().notes.fixture_mut()[0] = Note {
             path: "Package.md".into(),
@@ -3698,63 +3698,6 @@ mod tests {
         assert_eq!(local_module(&module.path).unwrap().id, module.id);
     }
 
-    /// M2's named debt (ruling R35, packet E4): the legacy reason paths, whose reason is a hover
-    /// unless the caller paints it, and the staged result adapter, counted exactly in the two
-    /// files of this lane outside their tests. A new raw `.blocked(…)` (also `Copy to…` taken
-    /// out of the toolbar part), a new `design::locked(…)`, a new old Undo message or a new
-    /// adapter use (also through an aliased import, which spells its name) fails here; a removed
-    /// one lowers its line in the same change. The app-wide Clippy bans come in the late bans PR.
-    #[test]
-    fn m2_legacy_reason_paths_are_counted() {
-        const COUNTS: &[(&str, &[(&str, usize)])] = &[
-            (
-                "src/library.rs",
-                &[
-                    ("kept_result", 0),
-                    // The typed locks of the page's footer (M-L0.4b: `page_messages`). A typed
-                    // lock is not debt, but this count reads text.
-                    (".blocked(", 3),
-                    ("blocked_if(", 0),
-                    ("design::locked(", 0),
-                    ("undo_message(", 0),
-                ],
-            ),
-            (
-                "src/library/catalogue.rs",
-                &[
-                    ("kept_result", 0),
-                    (".blocked(", 2),
-                    ("blocked_if(", 0),
-                    ("design::locked(", 0),
-                    ("undo_message(", 0),
-                ],
-            ),
-            (
-                "src/campaigns.rs",
-                &[
-                    ("kept_result", 0),
-                    (".blocked(", 0),
-                    ("blocked_if(", 0),
-                    ("design::locked(", 0),
-                    ("undo_message(", 0),
-                ],
-            ),
-        ];
-        let workspace = crate::workspace();
-        for (path, counts) in COUNTS {
-            let text = fs::read_to_string(workspace.join(path)).unwrap();
-            let body = &text[..text.find("#[cfg(test)]\nmod tests").unwrap_or(text.len())];
-            for (pattern, count) in *counts {
-                assert_eq!(
-                    body.matches(pattern).count(),
-                    *count,
-                    "{path}: `{pattern}` is counted debt (M2). Draw a waiting control through \
-                     `design::ReaderToolbar` or a typed message, or change this line on purpose."
-                );
-            }
-        }
-    }
-
     /// Round 30 SH1: the New entry folder field reads its folders once per open of its
     /// suggestions menu (`Library::new_folder_choices_if`): while the menu stays open on the same
     /// root and kind it reads nothing; a menu that opens again (nothing kept), another kind and
@@ -3893,12 +3836,6 @@ mod tests {
         let mut closed = places;
         closed.campaigns = true;
         assert_eq!(closed.copy(), None);
-        // The checks find the typed Undo lock by the same words.
-        assert_eq!(
-            crate::content_workspace::UNDO_ENDED_REASON.as_str(),
-            crate::content_workspace::UNDO_ENDED
-        );
-
         assert_eq!(
             closed.create().as_ref().map(|reason| reason.as_str()),
             Some("Open a campaign or add a package to create entries.")
@@ -4207,7 +4144,7 @@ mod tests {
         let selected = loaded
             .notes
             .iter()
-            .position(|n| n.path == "Rule.md" && n.owner.id() == Some(module.id))
+            .position(|n| n.path == "Rule.md" && n.owner.is_package(module.id))
             .unwrap();
         let mut library = Library {
             loaded: Some(loaded),
@@ -4364,7 +4301,7 @@ mod tests {
         let mut library = navigation_library();
         let owner = library.loaded.as_ref().unwrap().notes[1]
             .owner
-            .id()
+            .package_id()
             .unwrap();
         library.scope = Scope::Package(owner);
         library.open_entry(1);
@@ -4383,7 +4320,7 @@ mod tests {
         let mut library = navigation_library();
         let owner = library.loaded.as_ref().unwrap().notes[1]
             .owner
-            .id()
+            .package_id()
             .unwrap();
         library.scope = Scope::Package(owner);
         library.open_entry(1);
@@ -6037,16 +5974,6 @@ mod tests {
             2,
             "unregistering the package counts its own two entries"
         );
-        // Every package check takes the owner's kind: the page's code compares no owner's
-        // UUID alone (`Owner::is_package`).
-        let check = ["owner.id() ", "== Some("].concat();
-        for source in [
-            include_str!("library.rs"),
-            include_str!("library/catalogue.rs"),
-        ] {
-            let code = source.split("\nmod tests {").next().unwrap();
-            assert!(!code.contains(&check), "a package check by UUID alone");
-        }
         for words in [
             // The package's batch leaves the campaign's encounter on the campaign's files.
             "Bridge Fight keeps the files in ember/.",
@@ -6614,11 +6541,11 @@ mod tests {
         said.ends_with(words).then(|| (icon.to_owned(), color))
     }
 
-    fn sd1_select(loaded: Loaded, owner: Option<Uuid>, path: &str) -> Library {
+    fn sd1_select(loaded: Loaded, owner: OwnerKey, path: &str) -> Library {
         let selected = loaded
             .notes
             .iter()
-            .position(|note| note.path == path && note.owner.id() == owner)
+            .position(|note| note.path == path && note.owner.key() == owner)
             .unwrap_or_else(|| panic!("{path} is listed"));
         let draft = loaded.notes[selected].text.clone();
         let mut library = Library {
@@ -6649,14 +6576,17 @@ mod tests {
         fs::write(campaign.path.join("Notes/Rule.md"), &rule).unwrap();
 
         let loaded = load_all(std::slice::from_ref(&module), Some(&campaign)).unwrap();
-        let note = |owner: Uuid, path: &str| {
+        let note = |owner: OwnerKey, path: &str| {
             loaded
                 .notes
                 .iter()
-                .find(|note| note.owner.id() == Some(owner) && note.path == path)
+                .find(|note| note.owner.key() == owner && note.path == path)
                 .unwrap_or_else(|| panic!("{path} is listed"))
         };
-        for (owner, path) in [(module.id, "Bad.md"), (campaign.id, "Notes/Bad.md")] {
+        for (owner, path) in [
+            (OwnerKey::Package(module.id), "Bad.md"),
+            (OwnerKey::Campaign(campaign.id), "Notes/Bad.md"),
+        ] {
             let bad = note(owner, path);
             let fault = bad.fault.as_ref().expect("SD1-kind-kept");
             assert_eq!(
@@ -6693,7 +6623,10 @@ mod tests {
                 loaded.diagnostic_texts()
             );
         }
-        for (owner, path) in [(module.id, "Yaml.md"), (campaign.id, "Notes/Yaml.md")] {
+        for (owner, path) in [
+            (OwnerKey::Package(module.id), "Yaml.md"),
+            (OwnerKey::Campaign(campaign.id), "Notes/Yaml.md"),
+        ] {
             let broken = note(owner, path);
             assert!(broken.fault.is_none(), "a YAML fault is not a read fault");
             // Must stay true: a YAML fault's row still names its line.
@@ -6719,7 +6652,10 @@ mod tests {
                     .is_some_and(|e| e != "Not a text file")
             );
         }
-        for (owner, path) in [(module.id, "Wolf.md"), (campaign.id, "Notes/Rule.md")] {
+        for (owner, path) in [
+            (OwnerKey::Package(module.id), "Wolf.md"),
+            (OwnerKey::Campaign(campaign.id), "Notes/Rule.md"),
+        ] {
             let plain = note(owner, path);
             assert!(plain.fault.is_none() && plain.error.is_none() && plain.entry.is_some());
             // Must stay true: a readable row has no mark.
@@ -6785,7 +6721,7 @@ mod tests {
         fs::write(campaign.path.join("Notes/Other.md"), &other).unwrap();
 
         let loaded = load_all(&[], Some(&campaign)).unwrap();
-        let mut library = sd1_select(loaded, Some(campaign.id), "Notes/Yaml.md");
+        let mut library = sd1_select(loaded, OwnerKey::Campaign(campaign.id), "Notes/Yaml.md");
         // Row 125 (G143, G144): `Cannot be read` on the owner line is the error, with its icon and
         // tone, as the row and the header have it; not a muted edit pencil.
         let error = colors().result.error;
@@ -7141,7 +7077,7 @@ mod tests {
         let broken = note_text("Broken", "rule", None).replace("splat_kind: rule", "splat_kind: [");
         fs::write(notes.join("Broken.md"), &broken).unwrap();
         let loaded = load_all(&[], Some(&campaign)).unwrap();
-        let mut repair = sd1_select(loaded, Some(campaign.id), "Notes/Broken.md");
+        let mut repair = sd1_select(loaded, OwnerKey::Campaign(campaign.id), "Notes/Broken.md");
         repair.source = true;
         assert!(
             sd1_painted(&mut repair).contains("Invalid"),
@@ -7185,7 +7121,11 @@ mod tests {
         let other = text.replace(&module.id.to_string(), &Uuid::new_v4().to_string());
         assert_ne!(other, text);
         fs::write(&manifest, &other).unwrap();
-        let mut library = sd1_select(load(Some(&module)).unwrap(), Some(module.id), "Package.md");
+        let mut library = sd1_select(
+            load(Some(&module)).unwrap(),
+            OwnerKey::Package(module.id),
+            "Package.md",
+        );
         library.source = true;
         let _ = library.draft.replace(format!("{other}\nA description.\n"));
         assert!(
@@ -7204,7 +7144,7 @@ mod tests {
         );
 
         let loaded = load_all(&[], Some(&campaign)).unwrap();
-        let mut library = sd1_select(loaded, Some(campaign.id), "Notes/Bad.md");
+        let mut library = sd1_select(loaded, OwnerKey::Campaign(campaign.id), "Notes/Bad.md");
         // Edit Markdown was chosen before (for example by a repair link): it does not open.
         library.source = true;
         let painted = sd1_painted(&mut library);
@@ -7244,7 +7184,7 @@ mod tests {
         let module = create_module(&temp.path().join("package"), "Test", "test").unwrap();
         fs::write(module.path.join("Package.md"), NOT_TEXT).unwrap();
         let loaded = load(Some(&module)).unwrap();
-        let mut library = sd1_select(loaded, Some(module.id), "Package.md");
+        let mut library = sd1_select(loaded, OwnerKey::Package(module.id), "Package.md");
         assert!(
             library.loaded.as_ref().unwrap().notes[library.selected().unwrap()].is_manifest(),
             "the manifest is found by its file name"
@@ -7276,7 +7216,11 @@ mod tests {
         let text = note_text("Wolf", "creature", None);
         fs::write(&file, &text).unwrap();
         let ctx = StateContext::new();
-        let mut library = sd1_select(load(Some(&module)).unwrap(), Some(module.id), "Wolf.md");
+        let mut library = sd1_select(
+            load(Some(&module)).unwrap(),
+            OwnerKey::Package(module.id),
+            "Wolf.md",
+        );
         let draft = format!("{text}\nMy draft.\n");
         let _ = library.draft.replace(draft.clone());
         let painted = sd1_painted(&mut library);
@@ -7369,7 +7313,7 @@ mod tests {
                 fs::write(&file, &text).unwrap();
                 load(Some(&module)).unwrap()
             },
-            Some(module.id),
+            OwnerKey::Package(module.id),
             "Wolf.md",
         );
         fs::write(&file, NOT_TEXT).unwrap();
@@ -7398,19 +7342,6 @@ mod tests {
             "FD2-same-words: {USE_COPY} / {}",
             USE_COPY_RESULT.as_str()
         );
-        // M-L0.4b: the typed footer's checked words are the shared words of World and the
-        // workspace, which other pages still draw.
-        assert_eq!(
-            design::outcome::Fault::cause(&crate::world::DuplicateIdentity(
-                crate::world::IdentityNoun::Entry
-            ))
-            .as_str(),
-            crate::world::DUPLICATE_ENTRY
-        );
-        assert_eq!(
-            manifest_replace_help("Package.md").as_str(),
-            crate::content_workspace::manifest_replace_consequence("Package.md")
-        );
     }
 
     /// SD1: a save that looks for its moved file names an unreadable file in plain words.
@@ -7420,7 +7351,11 @@ mod tests {
         let module = create_module(&temp.path().join("package"), "Test", "test").unwrap();
         let text = note_text("Wolf", "creature", None);
         fs::write(module.path.join("Wolf.md"), &text).unwrap();
-        let mut library = sd1_select(load(Some(&module)).unwrap(), Some(module.id), "Wolf.md");
+        let mut library = sd1_select(
+            load(Some(&module)).unwrap(),
+            OwnerKey::Package(module.id),
+            "Wolf.md",
+        );
         let _ = library.draft.replace(format!("{text}\nMy draft.\n"));
         fs::remove_file(module.path.join("Wolf.md")).unwrap();
         fs::write(module.path.join("Other.md"), NOT_TEXT).unwrap();

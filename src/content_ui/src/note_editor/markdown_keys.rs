@@ -11,7 +11,7 @@
 //! declares the edit changes in what the Reader draws (`Proposal`, `Declared`); the editor,
 //! which has the Reader and the campaign's index, checks the Reader's own blocks before and
 //! after (`kit::markdown::keys`) and makes the edit only where nothing else changes.
-use super::history::{Edit, Joining};
+use super::history::Replacement;
 use super::{Selection, floor_boundary, parse};
 use pulldown_cmark::{Event, LinkType, Tag, TagEnd};
 use std::ops::Range;
@@ -62,11 +62,32 @@ pub enum Declared {
     Pair,
 }
 
-/// A key's edit as its rule proposes it, with what it declares it changes (`Declared`).
+/// A key's edit as its rule proposes it, with what it declares it changes (`Declared`). The
+/// edit is a [`Replacement`], one step of its own by its type: no other kind of edit, and no
+/// other joining, can be proposed.
+///
+/// ```compile_fail
+/// use splat_content_ui::note_editor::history::{Edit, Exact};
+/// use splat_content_ui::note_editor::markdown_keys::{Declared, Proposal};
+/// // A proposal that is not a replace: `edit` takes a `Replacement`, not an `Edit`.
+/// let _ = Proposal {
+///     edit: Edit::Exact(Exact::SetTask { at: 0, done: true }),
+///     declared: Declared::Pair,
+/// };
+/// ```
+///
+/// ```
+/// use splat_content_ui::note_editor::history::{Edit, Joining};
+/// use splat_content_ui::note_editor::markdown_keys::{MarkdownKey, markdown_key};
+/// let proposal = markdown_key(MarkdownKey::Strong, "ash", 0..3, false).expect("Ctrl+B acts");
+/// assert!(matches!(
+///     proposal.edit.into_edit(),
+///     Edit::Replace { joining: Joining::Alone, .. }
+/// ));
+/// ```
 #[derive(Clone, Debug, PartialEq)]
 pub struct Proposal {
-    /// A replace, one step of its own (`Joining::Alone`).
-    pub edit: Edit,
+    pub edit: Replacement,
     pub declared: Declared,
 }
 
@@ -89,12 +110,11 @@ pub fn markdown_key(
         MarkdownKey::Emphasis => toggle(&reading, selection.clone(), 1)?,
     };
     Some(Proposal {
-        edit: Edit::Replace {
+        edit: Replacement {
             range,
             text,
             before: Selection::of(selection, reversed),
             after: Selection::of(after.clone(), reversed && !after.is_empty()),
-            joining: Joining::Alone,
         },
         declared,
     })
@@ -958,7 +978,7 @@ fn pair(reading: &Reading, at: usize, mark: usize, stars: bool) -> Option<(Rewri
 /// editor makes the edit only where the Reader draws that one link (`KeyReader::accepts_link`).
 #[derive(Clone, Debug)]
 pub struct LinkProposal {
-    pub edit: Edit,
+    pub edit: Replacement,
     pub url: String,
     pub label: Range<usize>,
 }
@@ -1005,12 +1025,11 @@ pub fn link_over(
     let caret = range.start + text.len();
     let label = range.start + 1..range.start + 1 + selected.len();
     Some(LinkProposal {
-        edit: Edit::Replace {
+        edit: Replacement {
             before: Selection::of(range.clone(), reversed),
             after: Selection::of(caret..caret, false),
             range,
             text,
-            joining: Joining::Alone,
         },
         url: url.to_owned(),
         label,

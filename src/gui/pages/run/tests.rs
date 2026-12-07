@@ -99,7 +99,7 @@ fn encounter_run_live() {
     assert!(!refused(&mut shell), "the reason ends with its words");
     // Pasted words stay as they are, and Enter refuses what does not read: a point, a space
     // inside a number, a digit of another script. No HP and no step change.
-    let steps = shell.read(|root| root.app.encounters.run().unwrap().history.len());
+    let steps = shell.read(|root| root.app.encounters.run().unwrap().step_count());
     for pasted in ["1.5", "1 2", "\u{ff11}2"] {
         shell.update(|_, _, cx| {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(pasted.into()));
@@ -112,7 +112,7 @@ fn encounter_run_live() {
         );
         assert_eq!(participant(&mut shell, "Ember Cultist").hp(), Some(hp - 7));
         assert_eq!(
-            shell.read(|root| root.app.encounters.run().unwrap().history.len()),
+            shell.read(|root| root.app.encounters.run().unwrap().step_count()),
             steps
         );
         shell.press("ctrl-a backspace");

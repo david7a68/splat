@@ -2847,8 +2847,6 @@ impl IdentityNoun {
     }
 }
 
-pub const DUPLICATE_ENTRY: &str = "These two files claim to be the same entry.";
-
 /// The duplicate-identity repair's one form (M0178), on Library, World and Encounters: the
 /// fault is two files that claim one identity, in the warning tone; each file has the repair
 /// `Make <file> a separate <noun>` ([`separate_choice`]), with what it leaves as its help line

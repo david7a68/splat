@@ -608,7 +608,7 @@ pub fn iter14_e_changed_files_end_every_undo_result(
                     .notes
                     .iter()
                     .position(|note| {
-                        note.owner.id() == Some(original.id) && note.path == *original_path
+                        note.owner.is_package(original.id) && note.path == *original_path
                     })
                     .unwrap();
                 let _ = library.draft.replace(format!(
