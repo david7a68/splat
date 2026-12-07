@@ -196,6 +196,13 @@ impl SheetShadow {
 /// // A spell without concentration cannot be written.
 /// let _ = Concentration::Off { spell: Some("Moonbeam".into()), saves: vec![] };
 /// ```
+///
+/// Its twin compiles and differs only in the state: the spell under `On`.
+///
+/// ```
+/// use splat_campaign::encounter_run::Concentration;
+/// let _ = Concentration::On { spell: Some("Moonbeam".into()), saves: vec![] };
+/// ```
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "ConcentrationFile", into = "ConcentrationFile")]
 pub enum Concentration {
