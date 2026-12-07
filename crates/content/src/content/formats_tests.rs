@@ -992,7 +992,11 @@ fn fmt_f3_roster_custom_sides_party_slots_and_controller_round_trip() {
     let new = old.write("Encounter.md").unwrap();
     assert!(new.contains("splat_sides:"));
     assert!(new.contains("Rivals (player) | 1 |  |"));
-    assert_eq!(model(&old.write("Rook.md").unwrap()), model(&new));
+    assert_eq!(
+        model(&old),
+        model(&new),
+        "the roster reads back as it was before the write"
+    );
     let mut setup = model(&new)["splat_encounter"].clone();
     setup["roster"][0]["initial"]["hp"] = 13.into();
     let edited = formats::patch_model(&new, &[("splat_encounter", Some(setup.clone()))]).unwrap();
@@ -1879,6 +1883,11 @@ fn i20_x25_plain_vitals_need_no_prose_presence_hints() {
         "# Rook\n",
     );
     let new = old.write("Rook.md").unwrap();
+    assert_eq!(
+        model(&old),
+        model(&new),
+        "the creature reads back as it was before the write"
+    );
     for path in [
         "splat_creature/armor_class_text",
         "splat_creature/hit_points_text",
@@ -1921,6 +1930,11 @@ fn i20_x26_all_machine_fences_are_folded_and_empty_defaults_are_omitted() {
         let new = old
             .write("Rook.md")
             .unwrap_or_else(|e| panic!("{kind}: {e}"));
+        assert_eq!(
+            model(&old),
+            model(&new),
+            "{kind}: the note reads back as it was before the write"
+        );
         assert!(
             new.contains("> [!note]- Splat data (edit in Splat)"),
             "{new}"
