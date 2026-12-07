@@ -19,7 +19,8 @@
 //! their own; Enter or Space acts on the control with the keyboard (its own click); Tab stays
 //! inside; Escape closes it and gives the keyboard back to its opener. A popover taller than its
 //! room scrolls by key: Down and Up by a line when no other Tab stop is left to move to (the Keys
-//! panel's one button), Page Down and Page Up by its view, Home and End to its ends.
+//! panel's one button), Page Down and Page Up by its view less a line, Home and End to its ends.
+//! Tab and Shift+Tab bring the control with the keyboard back into view.
 //!
 //! A menu's keys (`watch_keys`): as it opens, its chosen item, else its first enabled one, takes
 //! the keyboard. Down and Up move over the enabled items and wrap at the ends, Home and End go to
@@ -402,8 +403,9 @@ const WALK: usize = 4096;
 /// panel): while the keyboard is in it and not in a text field or a key list, Down and Up move it
 /// to the next and the previous Tab stop inside the layer, wrapping. A layer taller than its room
 /// scrolls by key: Down and Up by a line when it holds no other Tab stop to move to, Page Down
-/// and Page Up by its view, Home and End to its ends (`scroll::key_step`). True when it took the
-/// key.
+/// and Page Up by its view less a line, Home and End to its ends (`scroll::key_step`). Tab and
+/// Shift+Tab bring the control with the keyboard back into view and go on to the focus trap. True
+/// when it took the key.
 fn popover_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
     let Some((frame, scroll)) = state_ref(window, cx)
         .filter(|popup| popup.open.is_some())
@@ -411,11 +413,18 @@ fn popover_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool
     else {
         return false;
     };
-    if keystroke.modifiers.modified()
-        || !(frame.is_focused(window) || frame.contains_focused(window, cx))
-        || super::field::typing(window)
-        || super::key_list::walking(window)
-    {
+    if !(frame.is_focused(window) || frame.contains_focused(window, cx)) {
+        return false;
+    }
+    let mods = keystroke.modifiers;
+    if keystroke.key == "tab" && !(mods.control || mods.alt || mods.platform || mods.function) {
+        // A scroll key may have taken the control with the keyboard out of view; Tab and
+        // Shift+Tab bring it back, also when they leave the keyboard on it (the layer's only
+        // stop). The focus trap moves the keyboard.
+        super::focus::show_again(window, cx);
+        return false;
+    }
+    if mods.modified() || super::field::typing(window) || super::key_list::walking(window) {
         return false;
     }
     match keystroke.key.as_str() {

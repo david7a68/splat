@@ -42,6 +42,9 @@ struct Focus(HashMap<WindowId, Seen>);
 struct Seen {
     last: Option<WeakFocusHandle>,
     due: bool,
+    /// A key that left the keyboard where it was asks for it to come into view again in the
+    /// next frame (`show_again`).
+    again: bool,
     /// The page's ask in this frame (`reveal::ask`): shown on any input, with its own align.
     /// Cleared each frame, so an ask no column took does not outlast its frame.
     page_ask: Option<(Bounds<Pixels>, Align)>,
@@ -65,8 +68,8 @@ pub(super) fn keeps(id: WindowId, cx: &App) -> bool {
 
 /// Once per frame, before anything draws (the root's render): the control with the keyboard is
 /// due to come into view in this frame when the keyboard moved to it since the last frame, by
-/// a key. A press that gives the keyboard moves nothing, and a frame where the focus stayed
-/// builds no reveal.
+/// a key, or when a key asked for it again (`show_again`). A press that gives the keyboard moves
+/// nothing, and a frame where the focus stayed builds no reveal.
 pub fn note_focus(window: &Window, cx: &mut App) {
     let now = window.focused(cx);
     let id = window.window_handle().window_id();
@@ -76,9 +79,18 @@ pub fn note_focus(window: &Window, cx: &mut App) {
         (None, None) => false,
         _ => true,
     };
-    seen.due = moved && now.is_some() && window.last_input_was_keyboard();
+    let again = std::mem::take(&mut seen.again);
+    seen.due = (moved || again) && now.is_some() && window.last_input_was_keyboard();
     seen.last = now.as_ref().map(FocusHandle::downgrade);
     seen.page_ask = None;
+}
+
+/// The control with the keyboard comes into view in the next frame, though no key moved the
+/// keyboard: a Tab in a layer whose only Tab stop its scroll took out of view (`kit::menu`).
+pub(super) fn show_again(window: &mut Window, cx: &mut App) {
+    let id = window.window_handle().window_id();
+    cx.default_global::<Focus>().0.entry(id).or_default().again = true;
+    window.refresh();
 }
 
 /// Keep `ask` as the page's ask in this frame (`reveal::ask`).

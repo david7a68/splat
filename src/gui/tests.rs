@@ -389,8 +389,9 @@ fn the_global_keys_open_and_close_panels() {
 
 /// The Keys panel's list scrolls by key while the panel has the keyboard: its one Tab stop is
 /// `Report a problem`, so Down and Up scroll it by a line, Page Down and Page Up by its view, and
-/// Home and End go to its ends. Down alone reaches the last row. At the size where the list first
-/// ran past the panel, and at the narrowest window.
+/// Home and End go to its ends. Tab and Shift+Tab bring the button back into view. Down alone
+/// reaches the last row. At the size where the list first ran past the panel, and at the
+/// narrowest window.
 #[test]
 fn the_keys_panel_scrolls_by_key() {
     for (w, h) in [(1200.0, 800.0), (960.0, 1080.0)] {
@@ -430,6 +431,16 @@ fn the_keys_panel_scrolls_by_key() {
         assert_eq!(at(), most, "{w}x{h}: End goes to the end");
         assert!(end_shown(&mut shell), "{w}x{h}: End shows the last row");
         shell.capture(&format!("gpui-keys__01-panel-end__{w}x{h}"));
+        // `Report a problem` kept the keyboard out of view: Tab and Shift+Tab bring it back.
+        for tab in ["tab", "shift-tab"] {
+            shell.press("end");
+            shell.press(tab);
+            let button = shell.bounds("Report a problem").expect("the button");
+            assert!(
+                button.top() >= scroll.bounds().top() - px(1.0),
+                "{w}x{h}: {tab} brings Report a problem into view: {button:?}"
+            );
+        }
         shell.press("home");
         assert_eq!(at(), px(0.0), "{w}x{h}: Home goes to the top");
         let mut presses = 0;
