@@ -400,18 +400,27 @@ pub(crate) fn tiles_hidden(root: &mut SplatRoot, left: &Left) {
         }
     }
     root.pages.screen.tiles_hidden(left);
-    root.app.trackers.tiles_hidden(&|grid, tab| match left {
+    let gone = |grid: &str, tab: &str| match left {
         Left::All => true,
         Left::Removed { tabs, .. } => tabs
             .iter()
             .any(|key| key.grid().0 == grid && key.local_name() == tab),
+    };
+    root.app.trackers.tiles_hidden(&gone);
+    // A rest asked in a party tab that left asks no more (its owner, `Rests::end_asks`).
+    root.app.rests.end_asks(|asked_in| match asked_in {
+        crate::rests::AskedIn::Tile { grid, tile } => gone(grid, tile),
+        crate::rests::AskedIn::Plan => false,
     });
 }
 
 fn tab_hidden(root: &mut SplatRoot, key: &TabKey) {
-    root.app
-        .trackers
-        .tiles_hidden(&|grid, tab| grid == key.grid().0 && tab == key.local_name());
+    let gone = |grid: &str, tab: &str| grid == key.grid().0 && tab == key.local_name();
+    root.app.trackers.tiles_hidden(&gone);
+    root.app.rests.end_asks(|asked_in| match asked_in {
+        crate::rests::AskedIn::Tile { grid, tile } => gone(grid, tile),
+        crate::rests::AskedIn::Plan => false,
+    });
     root.app.screen.end_tab_refusal(key);
 }
 
@@ -825,7 +834,13 @@ fn result_elements<A: Clone + 'static>(
     lines: Vec<crate::design::outcome::plain::PlainLine<A>>,
     press: impl Fn(&kit::messages::Pressed<A>, &mut Window, &mut gpui::App) + 'static,
 ) -> Vec<tile::PageLine> {
-    let orders: Vec<_> = lines.iter().map(|line| line.ticket_order()).collect();
+    let keys: Vec<_> = lines
+        .iter()
+        .map(|line| match line.ticket_order() {
+            Some(order) => (Some(order), None),
+            None => (None, Some(line.words.clone())),
+        })
+        .collect();
     let width = root.page_width(window, cx).min(theme::LIST_MEASURE);
     let rendered = kit::messages::lines_in(
         id,
@@ -839,10 +854,13 @@ fn result_elements<A: Clone + 'static>(
         cx,
         press,
     );
-    orders
-        .into_iter()
+    keys.into_iter()
         .zip(rendered)
-        .map(|(order, element)| tile::PageLine { order, element })
+        .map(|((order, said), element)| tile::PageLine {
+            order,
+            said,
+            element,
+        })
         .collect()
 }
 
@@ -975,10 +993,18 @@ fn footer(
     if lines.is_empty() && contributed.is_empty() {
         return None;
     }
-    let mut shown = std::collections::HashSet::new();
+    // Each kept result once, by its order, and each answer once, by its words.
+    let (mut shown, mut said) = (
+        std::collections::HashSet::new(),
+        std::collections::HashSet::new(),
+    );
     let to_page = contributed
         .into_iter()
-        .filter(|line| line.order.is_none_or(|order| shown.insert(order)))
+        .filter(|line| match (line.order, &line.said) {
+            (Some(order), _) => shown.insert(order),
+            (None, Some(words)) => said.insert(words.clone()),
+            (None, None) => true,
+        })
         .map(|line| line.element);
     let lines = result_elements(
         root,

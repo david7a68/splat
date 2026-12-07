@@ -87,7 +87,7 @@ pub enum SheetAction {
     RestoreLife { full: bool },
 }
 impl SheetAction {
-    fn name(&self) -> &'static str {
+    pub fn name(&self) -> &'static str {
         match self {
             Self::ShortRest { .. } => "short rest",
             Self::LongRest { .. } => "long rest",
@@ -755,6 +755,131 @@ fn act(
         })),
     ))
 }
+/// The one lock of each character's sheet: a sync's exchange and a sheet action sent outside a
+/// sync ([`send_once`]) never talk to one sheet at the same time.
+fn character_lock(id: &str) -> Result<Arc<Mutex<()>>, String> {
+    static LOCKS: OnceLock<Mutex<BTreeMap<String, Arc<Mutex<()>>>>> = OnceLock::new();
+    Ok(LOCKS
+        .get_or_init(Default::default)
+        .lock()
+        .map_err(|_| "Sync lock unavailable.")?
+        .entry(id.to_owned())
+        .or_default()
+        .clone())
+}
+
+/// What a sheet action sent outside a sync did ([`send_once`]): whether D&D Beyond took it, in
+/// the words of [`act`], and the sheet as read after it, when it could be read.
+#[derive(Debug)]
+pub struct SentOnce {
+    pub taken: Result<(), String>,
+    pub record: Option<EntitySnapshot>,
+}
+
+/// One sheet action on its way to one character outside a sync. Its answer comes once.
+pub struct Sending {
+    receiver: mpsc::Receiver<SentOnce>,
+    /// Test builds never reach D&D Beyond: a test gives the answer itself
+    /// ([`Sending::simulate_answer`]).
+    #[cfg(any(test, feature = "test-support"))]
+    simulated: mpsc::Sender<SentOnce>,
+}
+
+impl Sending {
+    /// The answer, once it came. A thread that ended without one is an answer too: D&D Beyond
+    /// may have taken the action, so the words say to check the sheet.
+    pub fn answer(&self) -> Option<SentOnce> {
+        match self.receiver.try_recv() {
+            Ok(sent) => Some(sent),
+            Err(mpsc::TryRecvError::Empty) => None,
+            Err(mpsc::TryRecvError::Disconnected) => Some(SentOnce {
+                taken: Err(
+                    "Splat could not confirm it. Check the sheet on D&D Beyond before you try again."
+                        .into(),
+                ),
+                record: None,
+            }),
+        }
+    }
+
+    /// D&D Beyond's answer in a test build, which never reaches it.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn simulate_answer(&self, sent: SentOnce) {
+        let _ = self.simulated.send(sent);
+    }
+}
+
+/// Send `action` once to character `id` of `campaign`, outside a running sync (a rest for the
+/// party, or for one player from the DM screen): read the sheet, send the action, read the sheet
+/// again ([`act`]), under the character's lock ([`character_lock`]). It is never sent again by
+/// itself. `waker` asks for a frame when the answer comes. Test builds send nothing.
+pub fn send_once(
+    session: Session,
+    campaign: String,
+    id: String,
+    action: SheetAction,
+    waker: crate::state_context::Waker,
+) -> Sending {
+    let (tx, receiver) = mpsc::channel();
+    #[cfg(any(test, feature = "test-support"))]
+    {
+        let _ = (session, campaign, id, action, waker);
+        Sending {
+            receiver,
+            simulated: tx,
+        }
+    }
+    #[cfg(not(any(test, feature = "test-support")))]
+    {
+        std::thread::spawn(move || {
+            let sent = (|| {
+                let lock = character_lock(&id)?;
+                let _guard = lock
+                    .lock()
+                    .map_err(|_| "Character sync lock unavailable.")?;
+                let client = Client::builder()
+                    .timeout(Duration::from_secs(20))
+                    .redirect(Policy::none())
+                    .build()
+                    .map_err(|_| "Could not create the sync client.")?;
+                let mut live = Live {
+                    session,
+                    client,
+                    id,
+                    campaign,
+                    active: Arc::new(AtomicBool::new(true)),
+                };
+                Ok::<_, String>(send_with(&mut live, &action))
+            })()
+            .unwrap_or_else(|error| SentOnce {
+                taken: Err(format!("Splat did not send the {}. {error}", action.name())),
+                record: None,
+            });
+            let _ = tx.send(sent);
+            waker.request_repaint();
+        });
+        Sending { receiver }
+    }
+}
+
+/// [`send_once`]'s work on its thread, over any transport.
+#[cfg_attr(
+    all(feature = "test-support", not(test)),
+    allow(dead_code, reason = "test builds send nothing; the unit tests call it")
+)]
+fn send_with(transport: &mut impl Transport, action: &SheetAction) -> SentOnce {
+    match act(transport, action) {
+        Ok((outcome, taken)) => SentOnce {
+            taken: taken.unwrap_or(Ok(())),
+            record: outcome.remote.record,
+        },
+        Err(error) => SentOnce {
+            taken: Err(error),
+            record: None,
+        },
+    }
+}
+
 struct Pending {
     receiver: mpsc::Receiver<Result<(Outcome, ActionResult), String>>,
     sent: Groups,
@@ -1343,15 +1468,8 @@ impl CombatSync {
             });
             let ctx = ctx.waker();
             std::thread::spawn(move || {
-                static LOCKS: OnceLock<Mutex<BTreeMap<String, Arc<Mutex<()>>>>> = OnceLock::new();
                 let result = (|| {
-                    let lock = LOCKS
-                        .get_or_init(Default::default)
-                        .lock()
-                        .map_err(|_| "Sync lock unavailable.")?
-                        .entry(id.clone())
-                        .or_default()
-                        .clone();
+                    let lock = character_lock(&id)?;
                     let _guard = lock
                         .lock()
                         .map_err(|_| "Character sync lock unavailable.")?;
@@ -2405,6 +2523,34 @@ mod tests {
         .unwrap();
         assert!(matches!(taken, Some(Err(e)) if e.contains("Check the sheet")));
         assert_eq!(fake.read_count, 2);
+
+        // Sent outside a sync (a rest for the party): the same one write between two reads,
+        // and the sheet read after it comes back with the answer.
+        let long = SheetAction::LongRest {
+            reset_max_hp_bonus: false,
+            reduce_exhaustion: true,
+        };
+        let mut fake = Fake::new(full_remote(true));
+        let sent = send_with(&mut fake, &long);
+        assert_eq!(sent.taken, Ok(()));
+        assert_eq!((fake.read_count, fake.writes.len()), (2, 1));
+        assert_eq!(fake.writes[0].route, "/character/rest/long");
+        let mut fake = Fake::new(full_remote(false));
+        let sent = send_with(&mut fake, &long);
+        assert!(matches!(sent.taken, Err(e) if e.contains("cannot edit")));
+        assert!(
+            fake.writes.is_empty(),
+            "a sheet this sign-in cannot edit gets nothing"
+        );
+        let mut fake = Fake::new(full_remote(true));
+        fake.failure_after_apply = true;
+        let sent = send_with(&mut fake, &long);
+        assert!(matches!(sent.taken, Err(e) if e.contains("Check the sheet")));
+        assert_eq!(
+            fake.writes.len(),
+            1,
+            "an uncertain write is never sent again"
+        );
     }
     #[test]
     fn a_rest_waits_for_unsent_changes_and_conflicts_and_goes_only_once() {

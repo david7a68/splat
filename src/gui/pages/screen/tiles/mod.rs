@@ -77,6 +77,7 @@ pub(super) fn footer<'f>(
     cx: &mut Context<SplatRoot>,
 ) {
     match kind {
+        Kind::Party => party::footer(root, key, frame, lines),
         Kind::QuickActions(quick) if !quick.is_empty() => {
             let owns = quick::owns_newest(root, quick, key, cx);
             trackers_footer(root, key, frame, lines, owns);
@@ -91,7 +92,6 @@ pub(super) fn footer<'f>(
         }
         // The entry tile's pin results are the DM screen file's own (`screen::DmScreen::footer`).
         Kind::QuickActions(_)
-        | Kind::Party
         | Kind::Encounters
         | Kind::Run
         | Kind::Section(_)
@@ -165,13 +165,13 @@ pub(super) fn press(
                 root.app.trackers.press_footer(action, ticket, asker);
             }
         }
+        Kind::Party => party::press(root, press),
         #[cfg(test)]
         Kind::Unknown(unknown) if unknown.word() == Some(test_rows::WORD) => {
             test_rows::footer_press(root, press);
         }
         // The entry tile's pin results are the DM screen file's own (`screen::DmScreen::footer`).
-        Kind::Party
-        | Kind::Encounters
+        Kind::Encounters
         | Kind::Run
         | Kind::Section(_)
         | Kind::Lookup

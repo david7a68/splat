@@ -79,6 +79,8 @@ pub(crate) enum TileAct {
     #[cfg(test)]
     Undo,
     Tracker(crate::trackers::view::TrackerPress),
+    /// A press of the party's rests' line (`crate::rests`).
+    Rest(crate::rests::RestPress),
 }
 
 /// What a tab sends to the page footer: only lines its data's owner issued. A kept result
@@ -251,9 +253,12 @@ impl Room {
     }
 }
 
-/// A line for the page footer, with its owner's press handler.
+/// A line for the page footer, with its owner's press handler: a kept result, by its order, or
+/// an owner's answer, by its words (`said`). Two tabs that offer one owner's acts give the same
+/// line, and the page shows it once.
 pub(super) struct PageLine {
     pub order: Option<crate::design::ResultOrder>,
+    pub said: Option<String>,
     pub element: AnyElement,
 }
 
@@ -294,8 +299,14 @@ impl RowId {
 pub(crate) struct RowParts {
     pub act: bool,
     pub link: bool,
-    pub aside: bool,
+    /// How many acts stand beside the row, at most [`ASIDES`].
+    pub asides: u8,
+    /// The row has a menu ([`RowMenu`]).
+    pub menu: bool,
 }
+
+/// The most acts a row has beside it.
+pub(crate) const ASIDES: usize = 2;
 
 impl RowParts {
     fn has(self, part: RowPart) -> bool {
@@ -303,7 +314,7 @@ impl RowParts {
             RowPart::Row => true,
             RowPart::Act => self.act,
             RowPart::Link => self.link,
-            RowPart::Aside => self.aside,
+            RowPart::Aside(at) => at < self.asides,
         }
     }
 }
@@ -359,7 +370,7 @@ impl RowList {
             .collect();
         Self(std::sync::Arc::new(crate::design::memo::Revised::new(
             RowData {
-                any_aside: items.iter().any(|(_, parts)| parts.aside),
+                any_aside: items.iter().any(|(_, parts)| parts.asides > 0),
                 parts: items.iter().map(|(_, parts)| *parts).collect(),
                 ids,
             },
@@ -383,7 +394,7 @@ struct RowHandles {
     row: gpui::FocusHandle,
     act: gpui::FocusHandle,
     link: gpui::FocusHandle,
-    aside: gpui::FocusHandle,
+    asides: [gpui::FocusHandle; ASIDES],
 }
 
 impl RowHandles {
@@ -392,7 +403,7 @@ impl RowHandles {
             row: cx.focus_handle().tab_stop(true),
             act: cx.focus_handle().tab_stop(true),
             link: cx.focus_handle().tab_stop(true),
-            aside: cx.focus_handle().tab_stop(true),
+            asides: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
         }
     }
 
@@ -402,9 +413,14 @@ impl RowHandles {
             (RowPart::Row, &self.row),
             (RowPart::Act, &self.act),
             (RowPart::Link, &self.link),
-            (RowPart::Aside, &self.aside),
         ]
         .into_iter()
+        .chain(
+            self.asides
+                .iter()
+                .enumerate()
+                .map(|(at, focus)| (RowPart::Aside(at as u8), focus)),
+        )
         .find_map(|(part, focus)| focus.is_focused(window).then_some(part))
     }
 }
@@ -415,7 +431,8 @@ enum RowPart {
     Row,
     Act,
     Link,
-    Aside,
+    /// An act beside the row, by its place.
+    Aside(u8),
 }
 
 /// What the keyboard does at a change of the rows (`RowFocus::follow`).
@@ -590,6 +607,18 @@ impl RowFocus {
         let held = self.held(window, cx).is_some();
         *self = Self::default();
         held
+    }
+
+    /// The row and the act beside it that has the keyboard, by their places.
+    #[cfg(test)]
+    pub(crate) fn handles_focused_aside(&self, window: &Window) -> Option<(usize, usize)> {
+        self.handles.iter().enumerate().find_map(|(row, handles)| {
+            handles
+                .asides
+                .iter()
+                .position(|focus| focus.is_focused(window))
+                .map(|at| (row, at))
+        })
     }
 
     /// The identities' words of the rows, in their order.
@@ -953,7 +982,7 @@ pub(super) fn render(
         .filter(|_| !arranging)
         .map(|(tab, _)| root.pages.screen.tab(tab, cx).body.clone());
     let (content, scroll) = match view.body {
-        Body::Rows(rows) => {
+        Body::Rows(Rows { rows, slot, foot }) => {
             let (tab, _) = active.as_ref().expect("rows belong to a selected tab");
             let handle = root
                 .pages
@@ -964,15 +993,44 @@ pub(super) fn render(
                 .borrow()
                 .base_handle
                 .clone();
-            (
-                div()
-                    .relative()
+            let rows = div()
+                .relative()
+                .size_full()
+                .child(rows)
+                .child(kit::scroll::foot_rule(&handle));
+            // The foot shows while the tile keeps one row beside it.
+            // The room under the title line (and the tab strip, when it shows one).
+            let strip = if has_strip {
+                Density::Read.row()
+            } else {
+                px(0.0)
+            };
+            let room = height - Density::Read.row() - strip - theme::UNDERLINE_WIDTH - S;
+            let foot_height = Density::Read.control() + S;
+            let content = match foot.filter(|_| room >= slot + foot_height) {
+                Some(foot) => div()
+                    .flex()
+                    .flex_col()
                     .size_full()
-                    .child(rows.0)
-                    .child(kit::scroll::foot_rule(&handle))
+                    .child(div().flex_1().min_h_0().child(rows))
+                    .child(
+                        div()
+                            .id(ElementId::Name(
+                                format!("screen-tile-{}-{}-foot", key.grid().0, key.tile().0)
+                                    .into(),
+                            ))
+                            .flex_none()
+                            .h(foot_height)
+                            .pt(S)
+                            .flex()
+                            .flex_row()
+                            .items_start()
+                            .child(foot),
+                    )
                     .into_any_element(),
-                None,
-            )
+                None => rows.into_any_element(),
+            };
+            (content, None)
         }
         Body::Fills(content) => (content, None),
         other => (body(other), scroll),
@@ -1055,7 +1113,7 @@ fn body(body: Body) -> AnyElement {
     let c = colors();
     match body {
         Body::Content(content) | Body::Fills(content) => content,
-        Body::Rows(rows) => rows.0,
+        Body::Rows(rows) => rows.rows,
         Body::Empty { words, action } => div()
             .flex()
             .flex_col()
@@ -1102,7 +1160,28 @@ fn missing_status(id: ElementId, words: SharedString) -> AnyElement {
 
 /// A tile's rows, made only by [`rows`].
 /// The rows' element and one row's height (with its second act's line in a narrow tile).
-pub(super) struct Rows(AnyElement);
+pub(super) struct Rows {
+    rows: AnyElement,
+    /// One row's height, with its acts' line in a narrow tile.
+    slot: Pixels,
+    foot: Option<AnyElement>,
+}
+
+impl Body {
+    /// Rows with a line of the kind's own controls under them (the party tile's rests for the
+    /// whole party): one `Read` control high, its controls from the text edge. The contract draws
+    /// it only while the tile keeps one row beside it; the kind offers its acts another way too
+    /// (a row's menu). Any other body takes no foot.
+    pub fn foot(self, foot: AnyElement) -> Self {
+        match self {
+            Self::Rows(rows) => Self::Rows(Rows {
+                foot: Some(foot),
+                ..rows
+            }),
+            other => other,
+        }
+    }
+}
 
 /// One row as a kind gives it: its accessible name, its hover, its content and its act (with the
 /// act's words when the row shows it as a quiet button, `Done`), and at most one second act
@@ -1115,7 +1194,9 @@ pub(super) struct RowContent {
     pub act: RowAct,
     /// The act's words, shown as a quiet button at the row's end, inside its ring.
     pub act_words: Option<SharedString>,
-    pub aside: Option<Aside>,
+    /// The acts beside the row, at most [`ASIDES`].
+    pub asides: Vec<Aside>,
+    pub menu: Option<RowMenu>,
 }
 
 /// A row's second act (a Due notice's `Dismiss`): a quiet button outside the row's focus ring
@@ -1123,11 +1204,32 @@ pub(super) struct RowContent {
 /// tile (`Room::narrow`). Tab reaches it after the row, its press is its own (never the row's
 /// act), and a plain key runs it while the row or that button has the keyboard.
 pub(super) struct Aside {
+    /// Its words; empty for an icon alone (`icon`), whose name is then its words on hover.
     pub label: &'static str,
+    pub icon: Option<&'static str>,
     /// Its accessible name: the label with what it acts on (`Dismiss: Bell`).
     pub name: String,
     /// Its key, as GPUI names it (`delete`).
-    pub key: &'static str,
+    pub key: Option<&'static str>,
+    /// Why it cannot act now: it is drawn off, with the reason on hover.
+    pub blocked: Option<String>,
+    pub act: RowAct,
+}
+
+/// A row's menu (`kit::LayerMenu`): a right-click on the row opens it, and so do Shift+F10 and
+/// the Menu key while the row or a control in it has the keyboard. The kit's menu takes the
+/// keyboard and gives it back to the row. It holds the row's acts that may not stand beside it,
+/// so a row whose acts do not fit keeps them (the party tile's rests).
+pub(super) struct RowMenu {
+    pub choices: Vec<MenuChoice>,
+}
+
+/// One choice of a row's menu: its words, why it cannot act now (shown under its words), a rule
+/// before it that starts a group, and its act.
+pub(super) struct MenuChoice {
+    pub label: String,
+    pub blocked: Option<String>,
+    pub rule_before: bool,
     pub act: RowAct,
 }
 
@@ -1349,8 +1451,8 @@ pub(super) fn rows(
     let under = (room.narrow() && list.any_aside).then_some(Density::Read.control() + XS);
     let slot = height + under.unwrap_or_default();
     let count = list.len();
-    Body::Rows(Rows(
-        div()
+    Body::Rows(Rows {
+        rows: div()
             .relative()
             .size_full()
             .child(revealer)
@@ -1387,9 +1489,15 @@ pub(super) fn rows(
                                     let mut given = row(root, at, &controls, window, cx);
                                     given.act =
                                         InputOwner::Tab(presentation.clone()).row(given.act);
-                                    if let Some(aside) = &mut given.aside {
+                                    for aside in &mut given.asides {
                                         aside.act = InputOwner::Tab(presentation.clone())
                                             .row(aside.act.clone());
+                                    }
+                                    for choice in
+                                        given.menu.iter_mut().flat_map(|menu| &mut menu.choices)
+                                    {
+                                        choice.act = InputOwner::Tab(presentation.clone())
+                                            .row(choice.act.clone());
                                     }
                                     Some(row_element(
                                         &controls.name,
@@ -1407,7 +1515,9 @@ pub(super) fn rows(
                     )),
             )
             .into_any_element(),
-    ))
+        slot,
+        foot: None,
+    })
 }
 
 /// The tile's `count` rows of one `height` under a field that keeps the keyboard (the entry
@@ -1485,11 +1595,11 @@ fn row_element(
         given.act_words.is_some(),
         "act words as declared"
     );
-    debug_assert_eq!(
-        parts.aside,
-        given.aside.is_some(),
-        "a second act as declared"
+    debug_assert!(
+        given.asides.len() <= usize::from(parts.asides),
+        "acts beside the row as declared"
     );
+    debug_assert_eq!(parts.menu, given.menu.is_some(), "a menu as declared");
     let act = given.act.clone();
     let content = div()
         .id(ElementId::Name(format!("screen-row-{item}").into()))
@@ -1534,52 +1644,114 @@ fn row_element(
     }
     // Every row stops `XS` before the scroll lane, so its ring never touches the scroll bar; it
     // is `slot` tall, as every row of the tile is.
-    let line = div().w_full().h(slot).pr(XS);
-    let Some(aside) = given.aside.filter(|_| parts.aside) else {
-        return line
-            .child(row)
-            .when(parts.aside, |line| {
-                line.child(stand_in_target(&handles.aside))
+    let mut line = div().w_full().h(slot).pr(XS);
+    // The row's menu: a right-click on the row, and Shift+F10 or the Menu key while the row or a
+    // control in it has the keyboard. Its layer is drawn after the line while it is open.
+    let mut menu_layer = None;
+    if let Some(menu) = given.menu.filter(|_| parts.menu) {
+        let id = ElementId::Name(format!("screen-row-menu-{item}").into());
+        let (opener, keyed) = (id.clone(), id.clone());
+        line = line
+            .on_mouse_down(gpui::MouseButton::Right, move |_, window, cx| {
+                kit::menu::open_popup(opener.clone(), window, cx);
             })
-            .into_any_element();
-    };
-    let (keyed, key) = (aside.act.clone(), aside.key);
-    let button = kit::Button::quiet(
-        ElementId::Name(format!("screen-row-aside-{item}").into()),
-        aside.label,
-    )
-    .name(aside.name)
-    .focus_handle(&handles.aside)
-    .density(Density::Read);
-    // Under the words, it starts at their edge (`line_start`).
-    let button = own_press(
-        if under { button.line_start() } else { button },
-        aside.act,
-        cx,
-    );
+            .on_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
+                let (key, m) = (&event.keystroke.key, &event.keystroke.modifiers);
+                let shift_f10 =
+                    key == "f10" && m.shift && !m.control && !m.alt && !m.platform && !m.function;
+                if shift_f10 || (key == "menu" && !m.modified()) {
+                    cx.stop_propagation();
+                    kit::menu::open_popup(keyed.clone(), window, cx);
+                }
+            });
+        if kit::menu::is_open(&id, window, cx) {
+            let mut layer = kit::LayerMenu::new(id);
+            for choice in menu.choices {
+                let act = choice.act;
+                // Named by its words: a row's menu holds each of its words once.
+                let mut item = kit::MenuItem::new(choice.label)
+                    .blocked(choice.blocked)
+                    .on_click(cx.listener(move |root, _, window, cx| {
+                        act(root, window, cx);
+                        cx.notify();
+                    }));
+                if choice.rule_before {
+                    item = item.rule_before();
+                }
+                layer = layer.item(item);
+            }
+            menu_layer = Some(layer.into_any_element());
+        }
+    }
+    let declared = usize::from(parts.asides);
+    let asides: Vec<Aside> = given.asides.into_iter().take(declared).collect();
+    // A declared act the kind did not give keeps its focus handle in the row.
+    let missing: Vec<gpui::Div> = handles.asides[..declared.min(ASIDES)]
+        .iter()
+        .skip(asides.len())
+        .map(stand_in_target)
+        .collect();
+    if asides.is_empty() {
+        return with_menu(line.child(row).children(missing), menu_layer);
+    }
+    let mut keyed: Vec<(&'static str, RowAct)> = Vec::new();
+    let buttons: Vec<gpui::Div> = asides
+        .into_iter()
+        .zip(&handles.asides)
+        .enumerate()
+        .map(|(at, (aside, focus))| {
+            // The first keeps the one-act id, so a row's first act is named alike everywhere.
+            let id = match at {
+                0 => format!("screen-row-aside-{item}"),
+                _ => format!("screen-row-aside-{item}-{at}"),
+            };
+            let mut button = kit::Button::quiet(ElementId::Name(id.into()), aside.label)
+                .name(aside.name.clone())
+                .focus_handle(focus)
+                .blocked(aside.blocked)
+                .density(Density::Read);
+            if let Some(icon) = aside.icon {
+                button = button.icon(icon).hint(aside.name);
+            }
+            if let Some(key) = aside.key {
+                keyed.push((key, aside.act.clone()));
+            }
+            // Under the words, the first starts at their edge (`line_start`).
+            own_press(
+                if under && at == 0 {
+                    button.line_start()
+                } else {
+                    button
+                },
+                aside.act,
+                cx,
+            )
+        })
+        .collect();
     let keys = cx.listener(move |root, event: &gpui::KeyDownEvent, window, cx| {
         let keystroke = &event.keystroke;
-        if keystroke.key == key && !keystroke.modifiers.modified() {
+        if keystroke.modifiers.modified() {
+            return;
+        }
+        if let Some((_, act)) = keyed.iter().find(|(key, _)| keystroke.key == *key) {
             cx.stop_propagation();
-            keyed(root, window, cx);
+            act(root, window, cx);
             cx.notify();
         }
     });
-    if under {
+    let line = if under {
         // Under the words, at their edge: the row's padding, less the button's own.
-        line.flex()
-            .flex_col()
-            .on_key_down(keys)
-            .child(row)
-            .child(
-                div()
-                    .flex_1()
-                    .pl(kit::list::STEADY_INSET)
-                    .flex()
-                    .items_start()
-                    .child(button),
-            )
-            .into_any_element()
+        line.flex().flex_col().on_key_down(keys).child(row).child(
+            div()
+                .flex_1()
+                .pl(kit::list::STEADY_INSET)
+                .flex()
+                .flex_row()
+                .items_start()
+                .gap(XS)
+                .children(buttons)
+                .children(missing),
+        )
     } else {
         line.flex()
             .flex_row()
@@ -1587,8 +1759,27 @@ fn row_element(
             .gap(XS)
             .on_key_down(keys)
             .child(div().flex_1().min_w_0().child(row))
-            .child(div().flex_none().child(button))
-            .into_any_element()
+            .children(
+                buttons
+                    .into_iter()
+                    .map(|button| div().flex_none().child(button)),
+            )
+            .children(missing)
+    };
+    with_menu(line, menu_layer)
+}
+
+/// A row's line with its open menu's layer after it, which opens from there.
+fn with_menu(line: gpui::Div, layer: Option<AnyElement>) -> AnyElement {
+    match layer {
+        Some(layer) => div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .child(line)
+            .child(layer)
+            .into_any_element(),
+        None => line.into_any_element(),
     }
 }
 
@@ -1698,12 +1889,14 @@ mod tests {
     const ROW: RowParts = RowParts {
         act: false,
         link: false,
-        aside: false,
+        asides: 0,
+        menu: false,
     };
     const LINKED: RowParts = RowParts {
         act: false,
         link: true,
-        aside: false,
+        asides: 0,
+        menu: false,
     };
 
     fn list(rows: &[(&str, RowParts)]) -> RowList {

@@ -343,7 +343,13 @@ state stays inside one session.
 
 **Carried state**:
 Each player's HP and temporary HP from the last fight of the session being played, which the next run starts
-from. A long rest the DM marks starts everyone at full instead.
+from. A long rest the DM marks starts everyone at full instead. A long rest one player's sheet took from the DM
+screen replaces that player's value until a later fight.
+
+**Party rest**:
+A short or long rest the DM takes in play, from the DM screen or the plan of the session being played. It goes to
+every sheet on D&D Beyond once, so it asks first, and it puts its event on the Timeline. A rest for one player goes
+to that sheet only.
 
 **Order of play**:
 The order in which fights were last played and long rests were ruled, across the campaign. Carried state follows

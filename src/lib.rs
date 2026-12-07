@@ -101,6 +101,7 @@ use splat_sessions_ui::processing;
 use splat_sessions_ui::recording;
 use splat_sessions_ui::sessions;
 mod places;
+mod rests;
 mod screen;
 mod settings;
 #[cfg(test)]
@@ -175,6 +176,9 @@ struct Splat {
     dndbeyond: dndbeyond::DndBeyond,
     party: party::Party,
     party_page: splat_party_page::PartyPage,
+    /// The party's rests taken in play: their ask, what is on its way to D&D Beyond, and the
+    /// result.
+    rests: rests::Rests,
     encounters: encounters::Encounters,
     lookup: lookup::Lookup,
     /// The house rules' trackers and the ledger; Lookup shows them, and the rail counts them.
@@ -224,6 +228,7 @@ impl Default for Splat {
             dndbeyond: Default::default(),
             party: Default::default(),
             party_page: Default::default(),
+            rests: Default::default(),
             encounters: Default::default(),
             lookup: Default::default(),
             trackers: trackers::Trackers::with_ids(hermetic::new_uuid),
@@ -690,6 +695,8 @@ impl Splat {
                     values: Default::default(),
                     missing: Vec::new(),
                 };
+                // The fight that gave each member's value.
+                let mut from = std::collections::BTreeMap::new();
                 for (run, name) in state.fights {
                     let read = directory
                         .as_ref()
@@ -699,12 +706,15 @@ impl Splat {
                     match read {
                         // A later fight has the newer word on anyone who was in it.
                         Ok(values) => {
+                            from.extend(values.keys().map(|id| (*id, run)));
                             carry.values.extend(values);
                             carry.from = name;
                         }
                         Err(_) => carry.missing.push(name),
                     }
                 }
+                // A long rest a sheet took from the DM screen replaces its fight value.
+                self.party.drop_rested(&mut carry, from);
                 carry
             });
         self.party.tonight.revise(|tonight| {
@@ -733,6 +743,9 @@ impl Splat {
             Some("Wait for processing to finish, or cancel it, to change campaigns.")
         } else if self.campaign_content.applying() {
             Some("Wait until Apply has finished.")
+        } else if self.rests.waiting() {
+            // Its answer holds a sheet of this campaign's party, for this campaign's folder.
+            Some("Wait for D&D Beyond to answer the rest to change campaigns.")
         } else if self.sessions.busy_with_edit() || self.timeline.not_saved() {
             Some("Resolve the unsaved session file to change campaigns.")
         } else if self.world_page.dirty()
@@ -2019,6 +2032,7 @@ impl Splat {
             session.clone(),
             self.page == Page::Party,
         );
+        self.follow_rests();
         self.encounters
             .tick_sync(ctx, session, epoch, active.as_ref());
     }
