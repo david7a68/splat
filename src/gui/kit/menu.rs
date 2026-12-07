@@ -422,11 +422,12 @@ fn popover_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool
         key @ ("down" | "up") => {
             let start = window.focused(cx);
             let stepped = step_in(&frame, key == "down", window, cx);
+            if stepped && window.focused(cx) != start {
+                return true;
+            }
             // The walk came back to the stop it left (the layer's only one), or found none: the
             // arrow scrolls the layer.
-            (stepped && window.focused(cx) != start)
-                || super::scroll::key_step(&scroll, key, window)
-                || stepped
+            super::scroll::key_step(&scroll, key, window) || stepped
         }
         key @ ("pagedown" | "pageup" | "home" | "end") => {
             super::scroll::key_step(&scroll, key, window)
