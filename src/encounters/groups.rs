@@ -1,7 +1,7 @@
 //! Encounter groups: their notes, their editor, and the overrides form they share with the
 //! roster. A group is prepared here and added to a run from the run's own panel.
 #![allow(deprecated)] // Old message functions; Wave 2 moves this file to `design::outcome`.
-use super::{Creature, EditorPane, Encounters, Snapshot};
+use super::{ActFault, Creature, EditorPane, Encounters, FreshRead, Snapshot};
 use crate::design::memo::Revised;
 use crate::design::text_draft::{KeptCompare, TextDraft};
 use crate::state_context::StateContext;
@@ -895,6 +895,10 @@ impl GroupDraft {
         saving: Option<Uuid>,
     ) -> Result<String, String> {
         self.validate(snapshot, saving)?;
+        self.text_to_save(snapshot, campaign)
+    }
+    /// The note's new text, once its check passed (`checked`, `check_now`).
+    fn text_to_save(&self, snapshot: &Snapshot, campaign: &Campaign) -> Result<String, String> {
         let text = self.write_text(snapshot)?;
         let entry = Entry::parse(&self.path, &text)?;
         if snapshot.catalogue.entries.values().any(|e| {
@@ -906,10 +910,27 @@ impl GroupDraft {
         }
         Ok(text)
     }
-    fn save(&mut self, campaign: &Campaign, modules: &[Module]) -> Result<(), String> {
+    /// Save's check: read the campaign now and check this group against that read. A refusal
+    /// carries the read, so the page shows what the check saw (`take_refused_read`).
+    fn check_now(
+        &self,
+        campaign: &Campaign,
+        modules: &[Module],
+    ) -> Result<Snapshot, ActFault<Refusal>> {
+        let read = FreshRead::make(campaign, modules)?;
+        match self.check(&read.snapshot, None) {
+            Ok(()) => Ok(read.snapshot),
+            Err(refusal) => Err(ActFault::Refused {
+                refusal,
+                read: Box::new(read),
+            }),
+        }
+    }
+    /// Write the group: `Refused` when its check against a read made now finds a fault.
+    fn save(&mut self, campaign: &Campaign, modules: &[Module]) -> Result<(), ActFault<Refusal>> {
         self.check_disk(campaign)?;
-        let snapshot = Snapshot::load(campaign, modules)?;
-        let text = self.checked(&snapshot, campaign, None)?;
+        let snapshot = self.check_now(campaign, modules)?;
+        let text = self.text_to_save(&snapshot, campaign)?;
         // Create the manifest first so a new campaign keeps its package selections.
         let document = CampaignDocument::load(campaign)?;
         if document.baseline.is_none() {
@@ -924,9 +945,9 @@ impl GroupDraft {
             .done()?;
             // On disk: the baseline moves; a folder the system did not confirm shows after.
             self.saved_text(&text);
-            return unsynced.map_or(Ok(()), Err);
+            return unsynced.map_or(Ok(()), |words| Err(words.into()));
         }
-        self.write(campaign, &text)
+        Ok(self.write(campaign, &text)?)
     }
     pub(super) fn check_disk(&mut self, campaign: &Campaign) -> Result<(), String> {
         self.touch();
@@ -1723,6 +1744,16 @@ fn single_change(label: &str, value: Option<Change>) -> Overrides {
     preview
 }
 
+impl ActFault<Refusal> {
+    #[cfg(test)]
+    fn into_text(self) -> String {
+        match self {
+            Self::Failed(words) => words,
+            Self::Refused { refusal, .. } => refusal.text().to_owned(),
+        }
+    }
+}
+
 impl Encounters {
     /// Why Save would refuse the open group now, if it would. Checked again only when the
     /// campaign's read (its revision) or the draft (its own revision) changes: never for a held
@@ -1798,18 +1829,13 @@ impl Encounters {
                     self.close_group_in_plan();
                 }
             }
-            Err(e) => {
-                let refused = self.snapshot.as_ref().is_some_and(|snapshot| {
-                    draft
-                        .check(snapshot, None)
-                        .is_err_and(|refusal| refusal.text() == e)
-                });
-                if refused {
-                    self.refuse_group_save();
-                } else {
-                    self.act_failed(e);
-                }
+            Err(ActFault::Refused { read, .. }) => {
+                // The footer says the refusal from the draft's check of the page's read
+                // (`refuse_group_save`), so the page takes the read that refused.
+                self.take_refused_read(*read);
+                self.refuse_group_save();
             }
+            Err(ActFault::Failed(words)) => self.act_failed(words),
         }
     }
 
@@ -2706,7 +2732,7 @@ mod tests {
         let mut second = GroupDraft::new();
         second.name = " PATROL ".into();
         second.add(scout);
-        let error = second.save(&campaign, &[]).unwrap_err();
+        let error = second.save(&campaign, &[]).unwrap_err().into_text();
         assert!(error.contains("Another group"), "{error}");
         assert!(!dir.path().join(&second.path).exists());
         // A group keeps its own name through an edit.
@@ -2720,7 +2746,7 @@ mod tests {
         )
         .unwrap();
         second.name = "ford".into();
-        let error = second.save(&campaign, &[]).unwrap_err();
+        let error = second.save(&campaign, &[]).unwrap_err().into_text();
         assert!(error.contains("An encounter"), "{error}");
     }
 
@@ -3170,10 +3196,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let campaign = campaign(dir.path());
         let mut draft = GroupDraft::new();
-        let error = draft.save(&campaign, &[]).unwrap_err();
+        let error = draft.save(&campaign, &[]).unwrap_err().into_text();
         assert!(error.contains("empty"), "{error}");
         draft.add(Uuid::new_v4());
-        let error = draft.save(&campaign, &[]).unwrap_err();
+        let error = draft.save(&campaign, &[]).unwrap_err().into_text();
         assert_eq!(error, "Unknown creature: Not in this campaign’s packages.");
         assert!(!dir.path().join(&draft.path).exists());
 
@@ -3345,13 +3371,13 @@ mod tests {
             "max_hp".into(),
             serde_yaml_ng::from_str("{add: -10}").unwrap(),
         );
-        let error = draft.save(&campaign, &[]).unwrap_err();
+        let error = draft.save(&campaign, &[]).unwrap_err().into_text();
         assert!(error.starts_with("Scout: Maximum HP"), "{error}");
         draft.setup.members[0].overrides.clear();
         draft.setup.members[0]
             .overrides
             .insert("level".into(), 3.into());
-        let error = draft.save(&campaign, &[]).unwrap_err();
+        let error = draft.save(&campaign, &[]).unwrap_err().into_text();
         assert!(error.contains("Unknown override level"), "{error}");
         assert!(!dir.path().join(&draft.path).exists());
     }
@@ -3731,7 +3757,7 @@ mod tests {
         // The editor will not write the same broken reference again, and says what to do.
         let mut reopened = GroupDraft::open(dir.path(), &draft.path).unwrap();
         reopened.name = "Renamed".into();
-        let error = reopened.save(&campaign, &[]).unwrap_err();
+        let error = reopened.save(&campaign, &[]).unwrap_err().into_text();
         assert_eq!(error, GONE_ENCOUNTER);
         // G122: one message, under Belongs to, says the cause and the repair; the footer does
         // not say the refusal again.
@@ -4177,7 +4203,7 @@ mod tests {
         .unwrap();
         let mut draft = GroupDraft::new();
         draft.add(id);
-        let error = draft.save(&campaign, &[]).unwrap_err();
+        let error = draft.save(&campaign, &[]).unwrap_err().into_text();
         assert!(
             error == "Blank: It has no maximum HP. Set it with this member’s Edit button.",
             "{error}"

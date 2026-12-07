@@ -1323,8 +1323,8 @@ impl Draft {
         let read = FreshRead::make(campaign, modules)?;
         match self.validate(&read.snapshot) {
             Ok(()) => Ok(read.snapshot),
-            Err(invalid) => Err(ActFault::Refused {
-                invalid,
+            Err(refusal) => Err(ActFault::Refused {
+                refusal,
                 read: Box::new(read),
             }),
         }
@@ -3541,25 +3541,33 @@ impl FreshRead {
 }
 
 /// Why Save or Start did not act. Words are a failure. A refusal comes only from the draft's
-/// check of the read the act made at the press (`Draft::check_now`), and carries that read: no
-/// words become a refusal, and the page needs no second read to show it.
-enum ActFault {
+/// check (`R`: an encounter's `Invalid`, a group's `Refusal`) of the read the act made at the
+/// press (`Draft::check_now`, `GroupDraft::check_now`), and carries that read: no words become a
+/// refusal, and the page needs no second read to show it (`take_refused_read`).
+enum ActFault<R = Invalid> {
     Failed(String),
-    Refused {
-        invalid: Invalid,
-        read: Box<FreshRead>,
-    },
+    Refused { refusal: R, read: Box<FreshRead> },
 }
 
-impl From<String> for ActFault {
+impl<R> From<String> for ActFault<R> {
     fn from(words: String) -> Self {
         Self::Failed(words)
     }
 }
 
-impl From<&str> for ActFault {
+impl<R> From<&str> for ActFault<R> {
     fn from(words: &str) -> Self {
         Self::Failed(words.to_owned())
+    }
+}
+
+/// A test's `unwrap` says the fault, not the read.
+impl<R: std::fmt::Debug> std::fmt::Debug for ActFault<R> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Failed(words) => f.debug_tuple("Failed").field(words).finish(),
+            Self::Refused { refusal, .. } => f.debug_tuple("Refused").field(refusal).finish(),
+        }
     }
 }
 
@@ -3567,7 +3575,7 @@ impl ActFault {
     fn into_text(self) -> String {
         match self {
             Self::Failed(words) => words,
-            Self::Refused { invalid, .. } => invalid.text,
+            Self::Refused { refusal, .. } => refusal.text,
         }
     }
 }
@@ -5594,8 +5602,9 @@ impl Encounters {
                     });
                 }
             }
-            Err(ActFault::Refused { invalid, read }) => {
-                let invalid = self.take_refused_read(invalid, *read);
+            Err(ActFault::Refused { refusal, read }) => {
+                self.take_refused_read(*read);
+                let invalid = self.draft_refusal(refusal);
                 self.refused(invalid);
             }
             Err(ActFault::Failed(words)) => self.act_failed(words),
@@ -5792,12 +5801,15 @@ impl Encounters {
     /// Save or Start refused from the read it made at the press, newer than the list. The page
     /// takes that read, with no second one, and keeps the creature names it knew, as a refresh
     /// does. So the rows, the footer and the refusal watch check the same files and name a
-    /// deleted creature alike. The refusal is the draft's check of the page's read, the one the
-    /// watch makes; `invalid`, the act's own, stands only when that check finds nothing.
-    fn take_refused_read(&mut self, invalid: Invalid, read: FreshRead) -> Invalid {
+    /// deleted creature alike.
+    fn take_refused_read(&mut self, read: FreshRead) {
         // Newer than any read in flight or asked for (`reload_snapshot`).
         self.reading.step(reading::Event::ReadNow);
         self.install_read(read, true);
+    }
+    /// The open draft's refusal after `take_refused_read`: its check of the page's read, the one
+    /// the watch makes. `invalid`, the act's own, stands only when that check finds nothing.
+    fn draft_refusal(&self, invalid: Invalid) -> Invalid {
         self.snapshot
             .as_ref()
             .zip(self.draft.as_ref())
@@ -7380,8 +7392,9 @@ impl Encounters {
                 self.go_to_run = true;
                 self.error = None;
             }
-            Err(ActFault::Refused { invalid, read }) => {
-                let invalid = self.take_refused_read(invalid, *read);
+            Err(ActFault::Refused { refusal, read }) => {
+                self.take_refused_read(*read);
+                let invalid = self.draft_refusal(refusal);
                 self.start_refused(invalid);
             }
             Err(ActFault::Failed(words)) => self.act_failed(words),

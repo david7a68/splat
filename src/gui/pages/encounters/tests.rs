@@ -2946,6 +2946,50 @@ fn a_creature_deleted_outside_splat_refuses_start_and_save() {
         let lines = footer(shell);
         assert!(warned(&lines), "{act}: Undo brings it back: {lines:?}");
     };
+    // A group's Save takes the same path: it refuses from its own read, and the page takes that
+    // read, so the member's row says the deleted creature (Save's words point there) and the
+    // footer says no failure.
+    ready(&mut shell);
+    shell.click("New group");
+    shell.type_text("Cult Cell");
+    shell.click("Find a creature");
+    shell.type_text("Ember");
+    shell.click("Add Ember Cultist");
+    shell.update(|root, _, _| root.app.encounters.hold_reads = true);
+    std::fs::remove_file(&cultist).unwrap();
+    shell.press("ctrl-s");
+    shell.update(|root, _, _| root.app.encounters.hold_reads = false);
+    shell.settle();
+    let (lines, elsewhere) = shell.update(|root, _, _| {
+        let path = root.app.campaigns.active_campaign().unwrap().path;
+        let encounters = &mut root.app.encounters;
+        let lines: Vec<_> = encounters
+            .group_footer(&path)
+            .into_iter()
+            .map(|line| (line.tone, line.words))
+            .collect();
+        (
+            lines,
+            encounters.group_frame(None).and_then(|view| view.elsewhere),
+        )
+    });
+    assert!(
+        lines.iter().all(|(tone, _)| *tone != Tone::Error),
+        "Save group: no failure: {lines:?}"
+    );
+    assert!(
+        elsewhere.is_some(),
+        "Save group: the member's row says the deleted creature: {lines:?}"
+    );
+    assert_eq!(
+        shell.read(|root| root.app.encounters.group_open()),
+        Some(true),
+        "Save group: nothing saved"
+    );
+    shell.capture("encounter-deleted-creature__00-group-save-refused__1200x800");
+    std::fs::write(&cultist, &text).unwrap();
+    shell.click("Discard");
+    reload(&mut shell);
     for act in ["Start fight", "Save encounter"] {
         ready(&mut shell);
         open_encounter(&mut shell, "Shrine of Cinders");
