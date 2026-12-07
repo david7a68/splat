@@ -634,13 +634,13 @@ fn text_editor(
         TextState::Failed(words) => (Some(words), false),
         TextState::Writing => (None, false),
     };
-    // Write's links are the note's own (Write draws every embed as a link).
+    // Write's links are the note's own (Write draws every embed as a link), and resolve from
+    // the file it shows.
+    let file = crate::lookup::NoteFile::of(&item.entry);
+    let from = file.clone();
     let follow = cx.listener(move |root: &mut SplatRoot, note: &str, _, cx| {
         if let Some((_, index)) = super::world(root)
-            && let Some(position) = index.position(id)
-            && let Some(nav) = host
-                .reader(root)
-                .follow(&index.items[position], &index, note)
+            && let Some(nav) = host.reader(root).follow(&from, &index, note)
         {
             host.take_nav(root, nav, &index);
         }
@@ -658,7 +658,7 @@ fn text_editor(
     )
     .handle(&handle)
     .name("Text")
-    .document(id)
+    .document(file)
     .file(std::path::Path::new(&item.entry.path))
     .entry(item.entry.name.clone())
     .managed(crate::world::texts::managed_block)
@@ -2098,7 +2098,7 @@ impl RenderOnce for NoteSections {
         }
         let mut markdown = kit::markdown::Markdown::new(id, words)
             .sections(kit::markdown::SectionLook::Note, at_top)
-            .document(item.entry.id)
+            .document(crate::lookup::NoteFile::of(&item.entry))
             .jump_in(&scroll)
             .when_some(landing.as_ref(), |markdown, landing| {
                 markdown.lands(landing)

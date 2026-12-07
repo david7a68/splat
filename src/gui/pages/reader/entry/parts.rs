@@ -201,7 +201,7 @@ pub fn facts(facts: &[(String, String)], window: &Window) -> Option<Div> {
 pub fn source_prose(
     id: impl Into<ElementId>,
     text: &str,
-    document: Option<uuid::Uuid>,
+    document: Option<crate::lookup::NoteFile>,
 ) -> AnyElement {
     let text = text
         .split("\n\n")

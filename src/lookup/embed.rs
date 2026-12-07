@@ -111,7 +111,8 @@ impl crate::design::outcome::Fault for Fault {
 pub enum Shown {
     /// The note's words, or its heading's, as the index read them, under the note's name.
     Note {
-        id: Uuid,
+        /// The embedded note's file.
+        file: super::NoteFile,
         label: String,
         words: String,
     },
@@ -122,11 +123,16 @@ pub enum Shown {
     Link,
 }
 
-/// What the embed `name#heading` shows in the note `chain.last()`, where `chain` is the notes
-/// shown around it, the outermost first (one note: an embed of the note the reader shows). The
-/// words come from the index, never from the disk. O(the embedded note's words).
-pub fn shown(index: &ContentIndex, name: &str, heading: Option<&str>, chain: &[Uuid]) -> Shown {
-    let from = chain.last().copied();
+/// What the embed `name#heading` shows in the file `from` of the note `chain.last()`, where
+/// `chain` is the notes shown around it, the outermost first (one note: an embed of the note the
+/// reader shows). The words come from the index, never from the disk. O(the embedded note's
+/// words).
+pub fn shown(
+    index: &ContentIndex,
+    (name, heading): (&str, Option<&str>),
+    from: Option<&super::NoteFile>,
+    chain: &[Uuid],
+) -> Shown {
     let target = match heading {
         Some(heading) => format!("{name}#{heading}"),
         None => name.to_owned(),
@@ -136,7 +142,7 @@ pub fn shown(index: &ContentIndex, name: &str, heading: Option<&str>, chain: &[U
         Go::Item(at, _) => {
             let item = &index.items[at];
             let id = item.entry.id;
-            if from == Some(id) {
+            if chain.last() == Some(&id) {
                 fault(Fault::Itself {
                     name: name.to_owned(),
                 })
@@ -149,7 +155,7 @@ pub fn shown(index: &ContentIndex, name: &str, heading: Option<&str>, chain: &[U
             } else {
                 match (part(&item.entry.body, heading), heading) {
                     (Some(words), _) => Shown::Note {
-                        id,
+                        file: super::NoteFile::of(&item.entry),
                         label: index.name_of(item).to_owned(),
                         words,
                     },
@@ -162,6 +168,10 @@ pub fn shown(index: &ContentIndex, name: &str, heading: Option<&str>, chain: &[U
                 }
             }
         }
+        // A note's embed of its own heading.
+        Go::Own(_) => fault(Fault::Itself {
+            name: name.to_owned(),
+        }),
         Go::Many(found) => fault(Fault::Many {
             name: name.to_owned(),
             count: found.len(),

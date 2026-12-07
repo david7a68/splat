@@ -137,6 +137,7 @@ fn broken_link_warnings(
     let mut lines = Vec::new();
     let mut front = false;
     let mut fence = false;
+    let from = crate::lookup::NoteFile::of(entry);
     for (at, line) in draft.lines().enumerate() {
         let trimmed = line.trim();
         if at == 0 && trimmed == "---" {
@@ -155,7 +156,7 @@ fn broken_link_warnings(
             continue;
         }
         for target in crate::world::links_in(line) {
-            if index.link_is_missing(&target, entry.id) && skip != Some(at + 1) {
+            if index.link_is_missing(&target, &from) && skip != Some(at + 1) {
                 lines.push(crate::sentence!(
                     "Line {}: This link names no entry.",
                     at + 1

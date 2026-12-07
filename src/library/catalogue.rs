@@ -1424,7 +1424,8 @@ impl Loaded {
                 .filter(|(_, note)| note.owner != Owner::Builtin && !note.is_manifest())
                 .filter_map(|(at, note)| {
                     let entry = note.entry.as_ref()?;
-                    let count = index.broken_link_count(&entry.body, entry.id);
+                    let count =
+                        index.broken_link_count(&entry.body, &crate::lookup::NoteFile::of(entry));
                     (count > 0).then_some((at, count))
                 })
                 .collect()

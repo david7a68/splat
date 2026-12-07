@@ -3573,10 +3573,11 @@ fn library_navigation() {
     // opens neither, and the rule stays open.
     let spell = package_folder(&mut shell).join("Spells/Ashfall.md");
     // The spell has a `Recovery` heading far down, as the rule will, and an `Embers` heading
-    // its Reader draws, far down too.
+    // its Reader draws, far down too, with a link to it at its top.
     let filler = "The watch keeps the road clear of ash.\n\n".repeat(40);
     let spell_text = format!(
-        "{}\n\n{filler}### Embers\n\nThe embers glow.\n\n{filler}## Recovery\n\nThe ash settles.\n",
+        "{}\n\n[[#Embers|Down to the embers]]\n\n{filler}### Embers\n\nThe embers glow.\n\n\
+         {filler}## Recovery\n\nThe ash settles.\n",
         std::fs::read_to_string(&spell).unwrap()
     );
     std::fs::write(&spell, &spell_text).unwrap();
@@ -3648,6 +3649,31 @@ fn library_navigation() {
         offset,
         "a link that opens nothing does not scroll the rule to its heading"
     );
+    // A link in the spell to a heading of its own is in the file on screen: the copy with its id
+    // and path is no choice, and the spell jumps to the heading.
+    open_row(&mut shell, "Ashfall · ");
+    assert_eq!(open_name(&mut shell).as_deref(), Some("Ashfall"));
+    let own = crate::gui::kit::probe::find_all("Down to the embers")
+        .into_iter()
+        .min_by(|a, b| f32::from(a.size.width).total_cmp(&f32::from(b.size.width)))
+        .expect("the link to the spell's own heading");
+    shell.click_at(own.center());
+    shell.settle();
+    let down = shell.read(|root| root.pages.library.reader_scroll.offset().y);
+    assert_eq!(
+        (open_name(&mut shell).as_deref(), down < gpui::px(-200.0)),
+        (Some("Ashfall"), true),
+        "a link to its own heading jumps in a file whose id and path a copy has: {down:?}"
+    );
+    open_row(&mut shell, "Ash Exposure · ");
+    shell.update(|root, _, _| {
+        root.pages
+            .library
+            .reader_scroll
+            .set_offset(gpui::point(gpui::px(0.0), gpui::px(0.0)));
+    });
+    shell.settle();
+    assert_eq!(open_name(&mut shell).as_deref(), Some("Ash Exposure"));
     // Without the copy, the link opens the spell at its heading: one its Reader draws, on the
     // spell's first show (issue 982: the request lives until the Reader places the heading),
     // and, back in the rule, one the entry draws.

@@ -506,8 +506,8 @@ pub struct TextEditor {
 /// What Ctrl+click on a link in a text editor does (`TextEditor::follow_links`).
 #[derive(Clone, Default)]
 pub(super) struct Links {
-    /// The note being edited, for a link relative to it.
-    pub(super) from: Option<uuid::Uuid>,
+    /// The file of the note being edited, which its links resolve from.
+    pub(super) from: Option<crate::lookup::NoteFile>,
     /// The caller's own way to open a note link; else the Reader's (Lookup opens it).
     pub(super) on_note: Option<OnChange>,
     /// The caller's acts under a roll table, in a note's drawn words (`Markdown::on_table`).
@@ -704,7 +704,7 @@ impl TextEditor {
     /// in Lookup, a web link in the browser. A link that names nothing in the campaign and a dice
     /// link do nothing (rolls are made in a reader). A plain press only places the caret. `from` is
     /// the note being edited.
-    pub fn follow_links(mut self, from: Option<uuid::Uuid>) -> Self {
+    pub fn follow_links(mut self, from: Option<crate::lookup::NoteFile>) -> Self {
         let on_note = self.links.take().and_then(|links| links.on_note);
         self.links = Some(Links {
             from,
@@ -1134,7 +1134,7 @@ pub(super) fn follow_link(
                 .and_then(|ctx| ctx.get(crate::requests::LINK_INDEX));
             if index.is_some_and(|index| {
                 matches!(
-                    index.resolve_link(&note, links.from),
+                    index.resolve_link(&note, links.from.as_ref()),
                     crate::world::Go::Missing(_)
                 )
             }) {
@@ -1144,7 +1144,7 @@ pub(super) fn follow_link(
                 Some(on_note) => on_note(&note, window, cx),
                 None => {
                     if let Some(ctx) = &ctx {
-                        crate::markdown_view::send_note_link(ctx, note, links.from);
+                        crate::markdown_view::send_note_link(ctx, note, links.from.clone());
                     }
                 }
             }

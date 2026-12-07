@@ -214,13 +214,6 @@ enum Source {
     Heading(Uuid, String),
 }
 
-/// A link's target as its note name and its heading part (after `#`), each trimmed: the one
-/// reading of a link's words (`links::LinkText`).
-fn link_parts(target: &str) -> (&str, Option<&str>) {
-    let link = splat::content::links::LinkText::of(target);
-    (link.name, link.heading)
-}
-
 /// The campaign's notes and usable entries, as the one link rule reads them (`links::leads`).
 impl splat::content::links::LinkIndex for ContentIndex {
     type At = usize;
@@ -239,16 +232,38 @@ impl splat::content::links::LinkIndex for ContentIndex {
     }
 }
 
-/// A link to a heading of the note it is in (`[[#Ford]]`): the heading, as `resolve_link`
-/// reads it. The note on screen is the file it is in, also when a sync copy of it (another
-/// file with its id) is in the index.
-pub fn own_heading(target: &str) -> Option<String> {
-    let target = target.split('|').next().unwrap_or(target);
-    match link_parts(target) {
-        ("", Some(heading)) if !heading.starts_with('^') => {
-            Some(heading.rsplit('#').next().unwrap_or(heading).to_owned())
+/// The file a link is written in: its note's id and its path. The link resolver
+/// (`ContentIndex::resolve_link`) takes this, not the id alone: a sync copy is another file with
+/// the same id, and a link to a heading of its own note (`[[#Ford]]`) stays in the file it is
+/// written in.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct NoteFile {
+    id: Uuid,
+    path: std::sync::Arc<str>,
+}
+
+impl NoteFile {
+    /// The file `entry` was read from.
+    pub fn of(entry: &Entry) -> Self {
+        Self::new(entry.id, &entry.path)
+    }
+
+    /// The file `path` of the note `id`.
+    pub fn new(id: Uuid, path: &str) -> Self {
+        Self {
+            id,
+            path: path.into(),
         }
-        _ => None,
+    }
+
+    /// The note's id.
+    pub fn id(&self) -> Uuid {
+        self.id
+    }
+
+    /// The file's path, as the index keeps it.
+    pub fn path(&self) -> &str {
+        &self.path
     }
 }
 
@@ -1326,13 +1341,15 @@ impl ContentIndex {
     /// `splat-note:`), one to a place in the same note (`#Door`), and one to a file that is not
     /// a note (`map.png`). The reader draws it (`relative_note`) and a file rename changes it
     /// (`world::FileRename`) by this one rule.
-    pub fn relative_link(&self, destination: &str, from: Option<Uuid>) -> Option<RelativeLink> {
+    pub fn relative_link(
+        &self,
+        destination: &str,
+        from: Option<&NoteFile>,
+    ) -> Option<RelativeLink> {
         let link = splat::content::links::RelativePath::of(destination)?;
         // The folder of the note the link is in, from the campaign's root.
         let folder = from
-            .and_then(|id| self.position(id))
-            .map(|at| self.items[at].entry.path.as_str())
-            .and_then(|path| path.rsplit_once('/'))
+            .and_then(|file| file.path().rsplit_once('/'))
             .map_or("", |(folder, _)| folder);
         let placed = link.placed(folder);
         if let Some(at) = placed.as_deref().and_then(|placed| self.at_path(placed)) {
@@ -2419,7 +2436,7 @@ impl ContentIndex {
         else {
             return Vec::new();
         };
-        match self.resolve_link(target, Some(id)) {
+        match self.resolve_link(target, Some(&NoteFile::of(&self.items[at].entry))) {
             Go::Many(choices) => choices,
             _ => Vec::new(),
         }
@@ -2583,14 +2600,15 @@ impl ContentIndex {
 
     /// Where a link in a note leads.
     pub fn follow(&self, target: &str, from: &Item) -> Go {
-        self.resolve_link(target, Some(from.entry.id))
+        self.resolve_link(target, Some(&NoteFile::of(&from.entry)))
     }
 
     /// Shared Obsidian link rule for every reader. Only World notes and entries
     /// this campaign can use are name targets. Explicit reference keys still work.
     /// The note is chosen by the one link rule (`links::leads_to`), which the use index also
-    /// follows: a campaign copy stands for the entry it was copied from.
-    pub fn resolve_link(&self, target: &str, from: Option<Uuid>) -> Go {
+    /// follows: a campaign copy stands for the entry it was copied from. A link to its own note
+    /// (`[[#Ford]]`) goes to the file `from` it is written in, never to another file with its id.
+    pub fn resolve_link(&self, target: &str, from: Option<&NoteFile>) -> Go {
         use splat::content::links::{Leads, LinkText, leads_to};
         let target = target.split('|').next().unwrap_or(target);
         let link = LinkText::of(target);
@@ -2604,9 +2622,8 @@ impl ContentIndex {
             .heading
             .map(|h| h.rsplit('#').next().unwrap_or(h).to_owned());
         match leads {
-            Leads::Own => from
-                .and_then(|id| self.position(id))
-                .map_or_else(|| Go::Missing(target.into()), |at| Go::Item(at, heading)),
+            Leads::Own if from.is_some() => Go::Own(heading),
+            Leads::Own => Go::Missing(target.into()),
             Leads::One(at) => Go::Item(at, heading),
             Leads::Many(found) => Go::Many(found),
             Leads::Missing => Go::Missing(link.name.into()),
@@ -2657,7 +2674,7 @@ impl ContentIndex {
     }
 
     /// Prepare wiki links in any reader, retaining exactly the note's display words.
-    pub fn broken_link_count(&self, body: &str, from: Uuid) -> usize {
+    pub fn broken_link_count(&self, body: &str, from: &NoteFile) -> usize {
         let visible = body
             .lines()
             .filter(|line| !presentation::hidden_provenance_line(line))
@@ -2670,7 +2687,7 @@ impl ContentIndex {
     }
 
     /// A link from this page names nothing the campaign can open.
-    pub fn link_is_missing(&self, target: &str, from: Uuid) -> bool {
+    pub fn link_is_missing(&self, target: &str, from: &NoteFile) -> bool {
         let page = target
             .split(['|', '#'])
             .next()
@@ -2783,7 +2800,7 @@ impl ContentIndex {
     /// a link to its file, found as the saved rewrite finds it (`world::Images`). The one place
     /// a `[[link]]` meets the index: it decides words and a destination, never the blocks
     /// around it.
-    pub fn wiki_link(&self, target: &str, embed: bool, from: Option<Uuid>) -> WikiLink {
+    pub fn wiki_link(&self, target: &str, embed: bool, from: Option<&NoteFile>) -> WikiLink {
         let target = target.trim_end_matches('\\').trim();
         if embed && world::is_image(target) {
             return match self.images.find(target) {
@@ -2811,7 +2828,7 @@ impl ContentIndex {
     pub fn reader_destination<'d>(
         &self,
         destination: &'d str,
-        from: Option<Uuid>,
+        from: Option<&NoteFile>,
     ) -> std::borrow::Cow<'d, str> {
         match destination.strip_prefix(crate::markdown_view::NOTE_LINK) {
             Some(target) if matches!(self.resolve_link(target, from), Go::Missing(_)) => {
@@ -2917,8 +2934,9 @@ impl ContentIndex {
                 )
             }));
         }
+        let from = NoteFile::of(entry);
         for target in world::links_in(&entry.body) {
-            match self.resolve_link(&target, Some(entry.id)) {
+            match self.resolve_link(&target, Some(&from)) {
                 Go::Item(at, _) => found.push(at),
                 Go::Many(many) => found.extend(many),
                 _ => {}
@@ -4197,7 +4215,7 @@ impl Lookup {
     }
 
     /// Open one entry from a link somewhere else in the app.
-    pub fn open_note_link(&mut self, target: &str, from: Option<Uuid>, ctx: &StateContext) {
+    pub fn open_note_link(&mut self, target: &str, from: Option<&NoteFile>, ctx: &StateContext) {
         if let Some(index) = &self.index {
             let to = index.note_link(target, from);
             self.open_destination(&to);
@@ -5227,10 +5245,19 @@ mod tests {
             .filter(|item| ["Guard.md", "Guard copy.md"].contains(&item.entry.path.as_str()))
             .collect();
         assert_eq!(guards.len(), 2);
-        for guard in guards {
+        for guard in &guards {
             assert_eq!(
                 guard.subtitle,
                 format!("Creature · CR 1 · {} Same entry in two files", icons::WARN)
+            );
+            // A link to a heading of its own note (`[[#Ford]]`) stays in the file it is written
+            // in, though the index finds the id in only one of the two files.
+            let to = copied.note_link("#Ford", Some(&NoteFile::of(&guard.entry)));
+            assert!(
+                matches!(&to, card::Destination::Object { path, heading: Some(heading), .. }
+                    if *path == guard.entry.path && heading == "Ford"),
+                "{}: {to:?}",
+                guard.entry.path
             );
         }
         std::fs::remove_file(dir.path().join("Guard copy.md")).unwrap();
@@ -6084,8 +6111,9 @@ mod tests {
         let place = &index.items[index.place_of(npc).unwrap()].entry;
         assert_ne!(place.id, old_id);
         assert_eq!(place.path, "Moved/Watch House.md");
+        let from = NoteFile::of(&index.items[index.position(npc).unwrap()].entry);
         assert!(matches!(
-            index.resolve_link("Watch House", Some(npc)),
+            index.resolve_link("Watch House", Some(&from)),
             Go::Item(..)
         ));
         std::fs::write(campaign.path.join("Watch House.md"), "Second place\n").unwrap();
@@ -6103,7 +6131,10 @@ mod tests {
         let (_dir, campaign) = campaign_with(&[("A/Twin.md", "One\n"), ("B/Twin.md", "Two\n")]);
         let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
         assert_eq!(
-            index.broken_link_count("[[Gone]] and [[Twin]] and [[A/Twin]]", Uuid::nil()),
+            index.broken_link_count(
+                "[[Gone]] and [[Twin]] and [[A/Twin]]",
+                &NoteFile::new(Uuid::nil(), "Note.md")
+            ),
             1
         );
     }
@@ -6117,16 +6148,14 @@ mod tests {
         entry.key = None;
         let (_dir, campaign) = campaign_with(&[]);
         let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
-        assert_eq!(index.broken_link_count(&entry.body, entry.id), 0);
+        let from = NoteFile::of(&entry);
+        assert_eq!(index.broken_link_count(&entry.body, &from), 0);
         assert_eq!(
-            index.broken_link_count("[[../../srd-5.2.1/pages/258|page 258]]", entry.id),
+            index.broken_link_count("[[../../srd-5.2.1/pages/258|page 258]]", &from),
             0
         );
         assert_eq!(
-            index.broken_link_count(
-                &format!("{}\n[[A truly missing note]]", entry.body),
-                entry.id
-            ),
+            index.broken_link_count(&format!("{}\n[[A truly missing note]]", entry.body), &from),
             1
         );
     }
@@ -6227,7 +6256,9 @@ mod tests {
             matches!(index.follow("Ashori Deepcut", from), Go::Missing(name) if name == "Ashori Deepcut")
         );
         assert!(matches!(index.follow("Timeline#^t-1", from), Go::Timeline(id) if id == "t-1"));
-        assert!(matches!(index.follow("#Anywhere", from), Go::Item(position, _) if position == at));
+        assert!(
+            matches!(index.follow("#Anywhere", from), Go::Own(Some(heading)) if heading == "Anywhere")
+        );
         // Who links to a note is listed on it.
         let verori = index.position(world::note_id("Powers/Verori.md")).unwrap();
         assert_eq!(index.mentions_of(index.items[verori].entry.id), [at]);
@@ -7568,14 +7599,14 @@ mod tests {
             index.errors
         );
         assert!(
-            matches!(index.resolve_link("#Door", Some(rule.id)), Go::Item(at, Some(heading)) if index.items[at].entry.id == rule.id && heading == "Door"),
+            matches!(index.resolve_link("#Door", Some(&NoteFile::of(&rule))), Go::Own(Some(heading)) if heading == "Door"),
             "a link to a heading keeps it"
         );
         assert!(
-            matches!(index.resolve_link("#^door-1", Some(rule.id)), Go::Item(at, Some(heading)) if index.items[at].entry.id == rule.id && heading == "^door-1")
+            matches!(index.resolve_link("#^door-1", Some(&NoteFile::of(&rule))), Go::Own(Some(heading)) if heading == "^door-1")
         );
         assert!(
-            matches!(index.resolve_link("Place#Door", Some(rule.id)), Go::Many(found) if found.len() == 2)
+            matches!(index.resolve_link("Place#Door", Some(&NoteFile::of(&rule))), Go::Many(found) if found.len() == 2)
         );
         assert!(matches!(
             index.resolve_link("Campaign rule|these words", None),

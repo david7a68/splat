@@ -1452,7 +1452,7 @@ impl Splat {
         if let Some(target) = markdown_view::take_note_link(ctx) {
             let from = ctx.take(requests::CLICKED_READER_DOCUMENT).flatten();
             self.notes_give_way();
-            self.lookup.open_note_link(&target, from, ctx);
+            self.lookup.open_note_link(&target, from.as_ref(), ctx);
         }
         if let Some(to) = markdown_view::take_destination(ctx) {
             self.notes_give_way();

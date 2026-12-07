@@ -9,9 +9,10 @@ use uuid::Uuid;
 /// The content index that readers resolve their links in (set by `Splat::poll_background`).
 pub const LINK_INDEX: Slot<Arc<crate::lookup::ContentIndex>> = Slot::new("reader_link_index");
 
-/// The note a reader showed when the DM pressed a note link in it: `None` for a reader with no
+/// The file a reader showed when the DM pressed a note link in it: `None` for a reader with no
 /// note of its own.
-pub const CLICKED_READER_DOCUMENT: Slot<Option<Uuid>> = Slot::new("clicked_reader_document");
+pub const CLICKED_READER_DOCUMENT: Slot<Option<crate::lookup::NoteFile>> =
+    Slot::new("clicked_reader_document");
 
 /// Use a package's entry in the campaign: the package and the entry.
 pub const USE_PACKAGE_ENTRY: Slot<(Uuid, Uuid)> = Slot::new("use_package_entry");

@@ -54,7 +54,7 @@ impl KeyReader {
         &self,
         words: &str,
         proposal: &Proposal,
-        from: Option<uuid::Uuid>,
+        from: Option<&crate::lookup::NoteFile>,
         managed: Option<Managed>,
     ) -> bool {
         let art = |url: &str| {
@@ -72,7 +72,7 @@ impl KeyReader {
         &self,
         words: &str,
         proposal: &LinkProposal,
-        from: Option<uuid::Uuid>,
+        from: Option<&crate::lookup::NoteFile>,
         managed: Option<Managed>,
     ) -> bool {
         let art = |url: &str| {
@@ -94,7 +94,7 @@ pub(crate) fn accepts_link(
     words: &str,
     proposal: &LinkProposal,
     index: Option<&crate::lookup::ContentIndex>,
-    from: Option<uuid::Uuid>,
+    from: Option<&crate::lookup::NoteFile>,
     art: &dyn Fn(&str) -> Option<PathBuf>,
     managed: Option<Managed>,
 ) -> bool {
@@ -157,7 +157,7 @@ pub(crate) fn accepts(
     words: &str,
     proposal: &Proposal,
     index: Option<&crate::lookup::ContentIndex>,
-    from: Option<uuid::Uuid>,
+    from: Option<&crate::lookup::NoteFile>,
     art: &dyn Fn(&str) -> Option<PathBuf>,
     managed: Option<Managed>,
 ) -> bool {
@@ -177,7 +177,7 @@ pub(crate) fn accepts_by(
     words: &str,
     proposal: &Proposal,
     index: Option<&crate::lookup::ContentIndex>,
-    from: Option<uuid::Uuid>,
+    from: Option<&crate::lookup::NoteFile>,
     art: &dyn Fn(&str) -> Option<PathBuf>,
     managed: Option<Managed>,
     tier: Tier,

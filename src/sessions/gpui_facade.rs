@@ -1393,6 +1393,8 @@ pub enum ReadPart {
     /// An embedded note, or a note's heading, under `From <note>`.
     Embed {
         from: EmbedFrom,
+        /// The file the words are from: their links resolve from it (a sync copy has its id).
+        file: crate::lookup::NoteFile,
         label: String,
         words: String,
     },

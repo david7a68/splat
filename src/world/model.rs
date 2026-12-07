@@ -726,10 +726,19 @@ impl Reader {
         }
     }
 
-    /// A press on a note link in the body: the note it names, a choice of several, or a note
-    /// that does not exist.
-    pub fn follow(&mut self, item: &Item, index: &ContentIndex, target: &str) -> Option<Nav> {
-        let followed = index.follow(target, item);
+    /// A press on a note link in the body of the file `from`: the note it names, a choice of
+    /// several, or a note that does not exist.
+    pub fn follow(
+        &mut self,
+        from: &crate::lookup::NoteFile,
+        index: &ContentIndex,
+        target: &str,
+    ) -> Option<Nav> {
+        let followed = match index.resolve_link(target, Some(from)) {
+            // The file on screen, at the heading.
+            Go::Own(heading) => Go::Item(index.at_file(from.id(), from.path())?, heading),
+            go => go,
+        };
         if let Go::Many(positions) = &followed {
             self.choose_link(positions.clone(), target);
         }

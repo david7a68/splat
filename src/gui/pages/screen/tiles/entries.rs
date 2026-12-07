@@ -595,13 +595,12 @@ enum Named {
     Bold(String),
 }
 
-/// A press on a link that names an entry, in the entry `from` of `tile`: with Ctrl (`pin_it`) it
+/// A press on a link that names an entry, in the entry of `tile`: with Ctrl (`pin_it`) it
 /// pins that entry here (one named by no single entry opens Lookup on it); else it opens in
 /// Lookup, as a press in any reader does.
 fn follow_named(
     root: &mut SplatRoot,
     tile: &TabKey,
-    from: uuid::Uuid,
     named: Named,
     pin_it: bool,
     window: &mut Window,
@@ -619,13 +618,14 @@ fn follow_named(
                 crate::lookup::card::Destination::Object { id, path, .. } => index.place(*id, path),
                 _ => None,
             },
-            Named::Bold(words) => match index.resolve_link(words, Some(from)) {
+            Named::Bold(words) => match index.resolve_link(words, None) {
                 crate::world::Go::Item(at, _) => Some(at),
                 crate::world::Go::Many(_)
                 | crate::world::Go::Missing(_)
                 | crate::world::Go::Timeline(_)
                 | crate::world::Go::Reload(_)
-                | crate::world::Go::Join(_) => None,
+                | crate::world::Go::Join(_)
+                | crate::world::Go::Own(_) => None,
             },
         };
         if let Some(at) = found
@@ -675,15 +675,7 @@ fn reader(
             cx,
             move |root: &mut SplatRoot, to: &crate::lookup::card::Destination, window, cx| {
                 let pin_it = window.modifiers().control;
-                follow_named(
-                    root,
-                    &followed,
-                    id,
-                    Named::Note(to.clone()),
-                    pin_it,
-                    window,
-                    cx,
-                );
+                follow_named(root, &followed, Named::Note(to.clone()), pin_it, window, cx);
                 cx.notify();
             },
         ))
@@ -699,7 +691,6 @@ fn reader(
                 follow_named(
                     root,
                     &followed,
-                    id,
                     Named::Bold(words.to_owned()),
                     pin_it,
                     window,
@@ -719,7 +710,6 @@ fn reader(
             follow_named(
                 root,
                 &on_open,
-                id,
                 Named::Entry(link.clone()),
                 pin_it,
                 window,

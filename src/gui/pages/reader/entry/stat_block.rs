@@ -571,7 +571,7 @@ fn skills_detail(out: &mut Out<'_>, text: &str) -> AnyElement {
                 kit::Markdown::new(id, markdown)
                     .skills()
                     .full_width()
-                    .document(out.document)
+                    .document(out.document.clone())
                     .entry(out.name.clone())
                     .when_some(out.jump.as_ref(), |markdown, column| {
                         markdown.jump_in(column)

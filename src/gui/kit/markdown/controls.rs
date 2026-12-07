@@ -347,7 +347,7 @@ fn controls_of(
                 Block::Embed(embed) => {
                     // The same embed while it shows the same note, or the same warning.
                     let shows = match &embed.shown {
-                        super::parse::Embedded::Note { id, .. } => id.to_string(),
+                        super::parse::Embedded::Note { file, .. } => file.id().to_string(),
                         super::parse::Embedded::Fault(words) => words.clone(),
                     };
                     let act = Act::of("embed", shows);
