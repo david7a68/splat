@@ -3993,6 +3993,11 @@ Timeline work.
   words as they are. A pick is an exact edit (`Exact::Pick`): when the draft's words changed since the
   row was drawn, the draft refuses it and no word changes. While an input method composes, Escape and
   Ctrl+K are the composition's.
+- While the NPC card is open, Tab and Shift+Tab in the note go to its first and its last control
+  (`links::tab_in`). Inside the picker (the card, the Ctrl+K search field) Tab and Shift+Tab stay inside
+  it (its focus trap) until it closes: the card and the NPC it rolled stay until `Save to World`,
+  `Discard`, Escape or a press outside. A press on no control of the picker leaves the keyboard where it
+  was.
 - The written link is one step of its own: one Ctrl+Z takes it back, and leaves the marks and the
   words as typed.
 - `NoteHandle::insert_link(key)` is the one way to put a note's link in a note from elsewhere: at the

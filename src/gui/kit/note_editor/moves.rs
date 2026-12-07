@@ -3033,6 +3033,17 @@ fn take<A: Action>(frame: Div, state: &Entity<NoteState>, key: Key) -> Div {
     })
 }
 
+/// Take Tab (`forward`) or Shift+Tab, action `A`, before the text area while the note's own
+/// input has the keyboard: into the NPC card while it is open (`links::tab_in`).
+fn tab_in<A: Action>(frame: Div, state: &Entity<NoteState>, forward: bool) -> Div {
+    let state = state.clone();
+    frame.capture_action(move |_: &A, window, cx| {
+        if state.read(cx).owns_keys(window, cx) && links::tab_in(&state, forward, window, cx) {
+            cx.stop_propagation();
+        }
+    })
+}
+
 /// Whether the link picker is open.
 /// The files held over the note land: each embedded as an image (`links::attach`).
 /// Files from another program held in the window (`NoteState::hold_drop`), as the last move
@@ -3160,6 +3171,10 @@ pub(super) fn keys(frame: Div, state: &Entity<NoteState>) -> Div {
     });
     let frame = take::<library::Paste>(frame, state, Key::Paste { plain: false });
     let frame = take::<PastePlain>(frame, state, Key::Paste { plain: true });
+    // Tab and Shift+Tab go into the NPC card while it is open (`links::tab_in`); else on, out of
+    // the note.
+    let frame = tab_in::<library::IndentInline>(frame, state, true);
+    let frame = tab_in::<library::OutdentInline>(frame, state, false);
     let frame = take::<library::Indent>(frame, state, Key::Native);
     let frame = take::<library::Outdent>(frame, state, Key::Native);
     let frame = take::<library::Undo>(frame, state, Key::Step(true));

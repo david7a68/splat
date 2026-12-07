@@ -456,7 +456,12 @@ pub(crate) fn layer_scroll(window: &Window, cx: &App) -> Option<ScrollHandle> {
 /// Give the keyboard to the next (`forward`) or the previous Tab stop inside `frame`, wrapping;
 /// true when one took it. The walk goes over the window's Tab stops and leaves the keyboard where it
 /// was when none is inside.
-fn step_in(frame: &FocusHandle, forward: bool, window: &mut Window, cx: &mut App) -> bool {
+pub(super) fn step_in(
+    frame: &FocusHandle,
+    forward: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
     let start = window.focused(cx);
     for _ in 0..WALK {
         if forward {
