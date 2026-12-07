@@ -2035,8 +2035,9 @@ impl NoteState {
             // Ctrl+] and Ctrl+[ do nothing there.
             Key::Markdown(key) => self.markdown_key(key, window, cx) || key != MarkdownKey::Enter,
             Key::Tab(back) => {
-                // Escape, then Tab: the keyboard moves on, also from a list item.
-                if self.after_escape {
+                // Escape, then Tab: the keyboard moves on, also from a list item. While the link
+                // picker is open (an NPC card's controls), Tab is the picker's: it moves on.
+                if self.after_escape || self.links_state.is_open() {
                     return false;
                 }
                 let key = if back {

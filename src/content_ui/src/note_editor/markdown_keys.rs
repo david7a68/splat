@@ -69,8 +69,13 @@ pub enum Declared {
     Pair,
     /// Tab or Shift+Tab (`out`) in a list item: the list items that start in bytes `moved` of
     /// the words before the edit are one level deeper (or one level out), with everything in
-    /// them; the numbers of the list's items may change. Nothing else changes.
-    Nest { moved: Range<usize>, out: bool },
+    /// them; the numbers of the items of the list at bytes `list` (the outermost, before the
+    /// edit) may change. Nothing else changes, and the words of a code block stay exact.
+    Nest {
+        moved: Range<usize>,
+        out: bool,
+        list: Range<usize>,
+    },
 }
 
 /// A key's edit as its rule proposes it, with what it declares it changes (`Declared`). The
@@ -839,15 +844,27 @@ pub fn in_list_item(words: &str, selection: Range<usize>) -> bool {
 /// or a tab is too short); everything in the items moves with them. Or they go one level out, to
 /// their parent item's indent; the items after them in their list are then theirs. A numbered
 /// item that starts a list counts from 1, one that joins a numbered list counts on from it.
-/// Not in a quote, and not on a line with another item's marker before its own. The edit runs to
-/// the end of the outermost list, so the items whose numbers change are in it.
+/// Not in a quote, not on a line with another item's marker before its own, not where a new
+/// indent would fall inside HTML or a comment, and not out of a parent that holds more after
+/// the list (that would become the moved item's). The edit holds only the bytes it changes; it
+/// declares the outermost list, whose numbers may change.
 fn nest(reading: &Reading, selection: &Range<usize>, out: bool) -> Option<(Rewrite, Declared)> {
     let (words, nodes) = (reading.words, &reading.nodes);
     // The items of one list that hold the selection's ends: each end's item, or the item it is in.
     let chain = |at: usize| {
         std::iter::successors(reading.item_at(at), |&i| reading.parent_item(i)).collect::<Vec<_>>()
     };
-    let ends = chain(selection.end);
+    // A selection's end item is the item of its last character: a selection that ends at the
+    // start of a line holds nothing of that line's item.
+    let end = if selection.is_empty() {
+        selection.end
+    } else {
+        words[..selection.end]
+            .char_indices()
+            .next_back()
+            .map_or(selection.start, |(at, _)| at)
+    };
+    let ends = chain(end);
     let (first, last) = chain(selection.start).into_iter().find_map(|first| {
         ends.iter()
             .find(|&&last| nodes[last].parent == nodes[first].parent)
@@ -865,10 +882,18 @@ fn nest(reading: &Reading, selection: &Range<usize>, out: bool) -> Option<(Rewri
     // The new indent of the first item's marker, and its new number.
     let (new, number) = if out {
         let parent = reading.parent_item(first)?;
-        let number = reading
-            .number(parent)
-            .zip(reading.number(first))
-            .map(|((number, _), (_, digits))| (number.saturating_add(1), digits));
+        // What the parent holds after the list would be the last moved item's: no move.
+        if nodes[parent].end > nodes[list].end {
+            return None;
+        }
+        // The number after the parent's, as the Reader counts it: from its list's start.
+        let outer: Vec<usize> = reading.items_of(nodes[parent].parent?).collect();
+        let next = reading.number(*outer.first()?).and_then(|(start, _)| {
+            let index = outer.iter().position(|&i| i == parent)?;
+            reading.number(parent)?;
+            Some(start.saturating_add(index as u64 + 1))
+        });
+        let number = next.zip(reading.number(first)).map(|(next, (_, digits))| (next, digits));
         (reading.indent(parent)?.to_owned(), number)
     } else {
         let above = reading
@@ -880,16 +905,21 @@ fn nest(reading: &Reading, selection: &Range<usize>, out: bool) -> Option<(Rewri
         });
         let joined = nested.and_then(|list| {
             let items: Vec<usize> = reading.items_of(list).collect();
-            Some((*items.first()?, *items.last()?))
+            Some((*items.first()?, items.len()))
         });
         let new = match joined {
             Some((nested_first, _)) => reading.indent(nested_first)?.to_owned(),
             None => format!("{old}{}", indent_unit(reading, above)),
         };
+        // The number after the nested list's last item, as the Reader counts it: its start and
+        // its count; 1 for a list of its own.
         let number = reading.number(first).map(|(_, digits)| {
             let next = joined
-                .and_then(|(_, nested_last)| reading.number(nested_last))
-                .map_or(1, |(number, _)| number.saturating_add(1));
+                .and_then(|(nested_first, count)| {
+                    let (start, _) = reading.number(nested_first)?;
+                    Some(start.saturating_add(count as u64))
+                })
+                .unwrap_or(1);
             (next, digits)
         });
         (new, number)
@@ -902,7 +932,15 @@ fn nest(reading: &Reading, selection: &Range<usize>, out: bool) -> Option<(Rewri
     let outer = std::iter::successors(Some(list), |&at| nodes[at].parent)
         .filter(|&at| matches!(nodes[at].kind, Kind::Tag(TagEnd::List(_))))
         .last()?;
-    let range = moved.start..moved.end.max(line_end(words, nodes[outer].end));
+    let outer = line_start(words, nodes[outer].start)..line_end(words, nodes[outer].end);
+    // The blocks whose words the Reader does not show it, where a new indent would change
+    // them unseen: HTML and comments.
+    let hidden: Vec<Range<usize>> = nodes
+        .iter()
+        .filter(|node| node.kind == Kind::Tag(TagEnd::HtmlBlock))
+        .map(|node| node.start..node.end)
+        .chain(super::comments::comments(words))
+        .collect();
     // The edits, in order: each line of the items that starts with the old indent takes the new
     // one; the first item's number.
     let mut edits: Vec<(Range<usize>, String)> = Vec::new();
@@ -910,15 +948,20 @@ fn nest(reading: &Reading, selection: &Range<usize>, out: bool) -> Option<(Rewri
     while at <= moved.end {
         let end = line_end(words, at);
         if !words[at..end].trim().is_empty() && words[at..end].starts_with(old) {
+            if hidden.iter().any(|block| block.start < at && at < block.end) {
+                return None;
+            }
             edits.push((at..at + old.len(), new.clone()));
         }
-        if at == nodes[first].start - old.len()
+        if at == moved.start
             && let Some((number, digits)) = &number
         {
             edits.push((digits.clone(), number.to_string()));
         }
         at = end + 1;
     }
+    // The edit holds the changed bytes only, so a selection elsewhere in the list stays.
+    let range = edits.first()?.0.start..edits.last()?.0.end;
     let mut text = String::new();
     let mut from = range.start;
     for (edit, with) in &edits {
@@ -954,7 +997,14 @@ fn nest(reading: &Reading, selection: &Range<usize>, out: bool) -> Option<(Rewri
         (p as isize + delta) as usize
     };
     let after = map(selection.start)..map(selection.end);
-    Some(((range, text, after), Declared::Nest { moved, out }))
+    Some((
+        (range, text, after),
+        Declared::Nest {
+            moved,
+            out,
+            list: outer,
+        },
+    ))
 }
 
 /// One indent deeper than list item `above`, for an item nested under it with no list there yet:

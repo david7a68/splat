@@ -454,6 +454,12 @@ fn tab_nests_a_list_item_and_shift_tab_moves_it_out() {
         (Nest, "1. ash\n2. birch‸\n3. fir", Some("1. ash\n\t1. birch‸\n3. fir")),
         (Nest, "1. ash\n\t1. oak\n2. birch‸", Some("1. ash\n\t1. oak\n\t2. birch‸")),
         (Nest, "1. ash\n2. ‸12birch", Some("1. ash\n\t1. ‸12birch")),
+        // A selection that ends at the start of a line holds nothing of that line's item.
+        (Nest, "- ash\n- «birch\n»- fir", Some("- ash\n\t- «birch\n»- fir")),
+        // Numbers count as the Reader draws them, also in a list written `1.` throughout.
+        (Nest, "1. ash\n   1. gem\n   1. map\n1. ke‸y", Some("1. ash\n   1. gem\n   1. map\n   3. ke‸y")),
+        // A new indent inside a comment would change its words unseen.
+        (Nest, "- one\n- two‸\n  <!-- a\n  b -->", None),
         // A selection over several items moves them all.
         (Nest, "- ash\n- b«irch\n- f»ir", Some("- ash\n\t- b«irch\n\t- f»ir")),
         (Nest, "- ash\n- b«irch\n\t- oak\n- f»ir", Some("- ash\n\t- b«irch\n\t\t- oak\n\t- f»ir")),
@@ -476,6 +482,9 @@ fn tab_nests_a_list_item_and_shift_tab_moves_it_out() {
         (Unnest, "1. ash\n\t1. birch‸\n2. fir", Some("1. ash\n2. birch‸\n2. fir")),
         (Unnest, "- [ ] ash\n\t- [ ] birch‸", Some("- [ ] ash\n- [ ] birch‸")),
         (Unnest, "- ash\n\t- «birch\n\t- f»ir", Some("- ash\n- «birch\n- f»ir")),
+        (Unnest, "1. ash\n1. birch\n   1. ke‸y\n1. lock", Some("1. ash\n1. birch\n3. ke‸y\n1. lock")),
+        // What the parent holds after the list would become the moved item's.
+        (Unnest, "- Vault\n  - Tr‸ap\n\n  Only the vault has the seal.", None),
         // A top-level item has no level out.
         (Unnest, "- ash‸", None),
         (Unnest, "- ash\n- birch‸", None),
@@ -493,6 +502,59 @@ fn tab_nests_a_list_item_and_shift_tab_moves_it_out() {
         })
         .collect();
     assert!(faults.is_empty(), "{faults:#?}");
+    // The words of a code block in a moved item stay exact, whatever its indents: the Reader
+    // refuses a move that changes them.
+    let code = |words: &str| {
+        use pulldown_cmark::{Event, Tag, TagEnd};
+        let (mut open, mut text) = (false, String::new());
+        for (event, _) in parse(words) {
+            match event {
+                Event::Start(Tag::CodeBlock(_)) => open = true,
+                Event::End(TagEnd::CodeBlock) => open = false,
+                Event::Text(words) if open => text.push_str(&words),
+                _ => {}
+            }
+        }
+        text
+    };
+    let mut moved = 0;
+    for base in ["- Vault\n  - Key\n", "- Vault\n", "1. Vault\n   1. Key\n"] {
+        for marker in ["- ", "1. "] {
+            for fence in ["  ", "   ", "    ", "\t", "  \t", "\t  "] {
+                for indent in ["  ", "    ", "\t", "\t ", "   \t", " \t", "\t  ", "  \t ", "      "] {
+                    let words = format!(
+                        "{base}{marker}Trap\n{fence}```\n{fence}when ready:\n{indent}fire()\n{fence}```"
+                    );
+                    let at = words.find("Trap").unwrap() + 1;
+                    let Some(proposal) = guarded(Nest, &words, at..at, false) else {
+                        continue;
+                    };
+                    let mut after = words.clone();
+                    after.replace_range(proposal.edit.range.clone(), &proposal.edit.text);
+                    assert_eq!(code(&after), code(&words), "{words:?} became {after:?}");
+                    moved += 1;
+                }
+            }
+        }
+    }
+    assert!(moved > 0, "some items with code move");
+    // The edit holds only the bytes it changes: a selection in an item below stays on its
+    // words in another view of the note.
+    {
+        use splat_content_ui::note_editor::history::{Versions, path};
+        let mut words = "- a\n- b\n- c is closed\n- d".to_owned();
+        let mut versions = Versions::new();
+        let revision = versions.snapshot(&words).revision;
+        let closed = words.find("closed").unwrap();
+        let proposal = guarded(Nest, &words, 6..6, false).expect("b nests");
+        versions.edit(&mut words, revision, proposal.edit.into_edit());
+        let snapshot = versions.snapshot(&words);
+        let path = path(&snapshot, revision, None).expect("a path");
+        let kept = path
+            .iter()
+            .fold(closed..closed + 6, |held, (change, _)| change.covering(held));
+        assert_eq!(&words[kept], "closed", "in {words:?}");
+    }
     // Where the caret is in a list item, Tab is the list's, also where the item cannot move.
     use splat_content_ui::note_editor::markdown_keys::in_list_item;
     for (words, at, inside) in [

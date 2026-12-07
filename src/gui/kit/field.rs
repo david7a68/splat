@@ -874,8 +874,14 @@ impl RenderOnce for TextEditor {
         if let Some(links) = self.links.clone() {
             frame = follow_links_in(frame, &input, &state.read(cx).press, links, None);
         }
-        let nests = self.markdown.then(|| input.clone());
-        frame = tab_keys(frame, &self.id, self.indent, nests, window, cx);
+        frame = tab_keys(
+            frame,
+            &self.id,
+            &input,
+            (self.indent, self.markdown),
+            window,
+            cx,
+        );
         if self.markdown {
             frame = super::markdown_source::keys(frame, &input);
             frame = frame.relative().child(section_rules(
@@ -902,37 +908,42 @@ pub(super) fn past_slop(at: gpui::Point<gpui::Pixels>, now: gpui::Point<gpui::Pi
 
 /// Tab and Shift+Tab in a text editor move the keyboard to the next and the last control, so
 /// the keyboard is never caught in a field of several lines. With `indent`, they indent and
-/// outdent; in Markdown source (`nests`, its text area), in a list item they nest the item or
-/// move it out (`markdown_source::tab`). Then Escape, then Tab or Shift+Tab, moves the keyboard
-/// on. They are gpui-base's indent actions, taken here before the text area acts on them.
+/// outdent; in Markdown source (`nests`), in a list item they nest the item or move it out
+/// (`markdown_source::tab`). Then Escape, then Tab or Shift+Tab, moves the keyboard on: while
+/// the selection and the words are still those Escape found. They are gpui-base's indent
+/// actions, taken here before the text area acts on them.
 fn tab_keys(
     frame: Div,
     id: &ElementId,
-    indent: bool,
-    nests: Option<Entity<TextareaState>>,
+    input: &Entity<TextareaState>,
+    (indent, nests): (bool, bool),
     window: &mut Window,
     cx: &mut App,
 ) -> Div {
-    // Escape opened the way out: the next Tab or Shift+Tab moves the keyboard on.
-    let out = window
+    // Escape opened the way out, at this selection in these words: the next Tab or Shift+Tab
+    // moves the keyboard on. Any key that moves the caret or types closes it again.
+    type Out = Rc<std::cell::RefCell<Option<(Range<usize>, SharedString)>>>;
+    let out: Out = window
         .use_keyed_state(
             ElementId::NamedChild(std::sync::Arc::new(id.clone()), "tab-out".into()),
             cx,
-            |_, _| Rc::new(std::cell::Cell::new(false)),
+            |_, _| Out::default(),
         )
         .read(cx)
         .clone();
     let moves = {
-        let out = out.clone();
+        let (out, input) = (out.clone(), input.clone());
         Rc::new(move |back: bool, window: &mut Window, cx: &mut App| {
-            if !out.replace(false) {
+            let escaped = out.take().is_some_and(|(selection, words)| {
+                let input = input.read(cx);
+                input.selected_range() == selection && input.value() == words
+            });
+            if !escaped {
                 if indent {
                     // The text area indents.
                     return;
                 }
-                if let Some(input) = &nests
-                    && super::markdown_source::tab(input, back, window, cx)
-                {
+                if nests && super::markdown_source::tab(&input, back, window, cx) {
                     cx.stop_propagation();
                     return;
                 }
@@ -946,7 +957,7 @@ fn tab_keys(
         })
     };
     let back = moves.clone();
-    let escaped = out.clone();
+    let input = input.clone();
     frame
         .capture_action(move |_: &gpui_component::input::IndentInline, window, cx| {
             moves(false, window, cx)
@@ -954,12 +965,9 @@ fn tab_keys(
         .capture_action(
             move |_: &gpui_component::input::OutdentInline, window, cx| back(true, window, cx),
         )
-        .capture_action(move |_: &gpui_component::input::Escape, _, _| escaped.set(true))
-        // A key that types closes the way out again.
-        .capture_key_down(move |event, _, _| {
-            if event.keystroke.key != "escape" {
-                out.set(false);
-            }
+        .capture_action(move |_: &gpui_component::input::Escape, _, cx| {
+            let input = input.read(cx);
+            out.replace(Some((input.selected_range(), input.value())));
         })
 }
 

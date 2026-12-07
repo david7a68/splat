@@ -7503,6 +7503,55 @@ fn undo_goes_back_across_blocks() {
             (nested.to_owned(), false),
             "{which:?}: Escape, then Tab, moves the keyboard on"
         );
+        // A move after Escape closes the way out: Tab nests again.
+        pair.reset(&mut shell, which, flat, at(9), false);
+        shell.press("escape left tab");
+        assert_eq!(
+            (pair.state(&mut shell, which), has_keyboard(&mut shell)),
+            ((nested.to_owned(), at(9), false), true),
+            "{which:?}: Escape, Left, Tab nests the item"
+        );
+        // Where no item can move, Ctrl+] and Ctrl+[ change nothing; during a composition
+        // neither does Ctrl+], and the composition goes on.
+        for key in ["ctrl-]", "ctrl-["] {
+            pair.reset(&mut shell, which, "- ash", at(5), false);
+            shell.press(key);
+            assert_eq!(
+                pair.state(&mut shell, which).0,
+                "- ash",
+                "{which:?}: {key} on a first item"
+            );
+        }
+        pair.reset(&mut shell, which, flat, at(13), false);
+        let (note, plain) = (pair.note.clone(), pair.plain.clone());
+        let input = shell.update(move |_, window, cx| match which {
+            Which::Note => {
+                note.compose("ふ", window, cx);
+                note.input(cx)
+            }
+            Which::Plain => {
+                plain.compose("ふ", window, cx);
+                plain.input()
+            }
+        });
+        shell.press("ctrl-]");
+        let held = input.clone();
+        let marked = shell.update(move |_, window, cx| {
+            use gpui::EntityInputHandler as _;
+            held.update(cx, |input, cx| input.marked_text_range(window, cx).is_some())
+        });
+        assert!(marked, "{which:?}: Ctrl+] leaves the composition marked");
+        assert!(
+            pair.state(&mut shell, which).0.starts_with(flat),
+            "{which:?}: Ctrl+] during a composition moves nothing"
+        );
+        // Tab ends the composition, its letter where it was composed, then nests the item.
+        shell.press("tab");
+        assert_eq!(
+            pair.state(&mut shell, which).0,
+            format!("{nested}ふ"),
+            "{which:?}: Tab during a composition"
+        );
         pair.reset(&mut shell, which, "Birch", at(5), false);
         shell.press("tab");
         assert!(

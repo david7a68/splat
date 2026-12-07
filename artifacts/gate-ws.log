@@ -1,0 +1,1875 @@
+   Compiling num-traits v0.2.19
+   Compiling digest v0.10.7
+   Compiling splat-assets v0.1.0 (/home/david/.t3/worktrees/splat/t3-582e508d-a1c58012379fbbd2/crates/assets)
+   Compiling zeroize_derive v1.5.0
+   Compiling block-padding v0.3.3
+   Compiling zeroize v1.9.0
+   Compiling sha2 v0.10.9
+   Compiling sha1 v0.10.7
+   Compiling hmac v0.12.1
+   Compiling inout v0.1.4
+   Compiling moxcms v0.8.1
+   Compiling num-integer v0.1.47
+   Compiling num-complex v0.4.6
+   Compiling proptest v1.12.0
+   Compiling rustls-pki-types v1.15.1
+   Compiling hkdf v0.12.4
+   Compiling cipher v0.4.4
+   Compiling num-bigint v0.4.8
+   Compiling num-iter v0.1.46
+   Compiling rustls-webpki v0.103.15
+   Compiling webpki-roots v1.0.9
+   Compiling aes v0.8.4
+   Compiling cbc v0.1.2
+   Compiling webpki-roots v0.26.11
+   Compiling rustls v0.23.45
+   Compiling num-rational v0.4.2
+   Compiling proptest-state-machine v0.3.1
+   Compiling image v0.25.10
+   Compiling num v0.4.3
+   Compiling dbus-secret-service v4.1.0
+   Compiling keyring v3.6.3
+   Compiling splat-content v0.1.0 (/home/david/.t3/worktrees/splat/t3-582e508d-a1c58012379fbbd2/crates/content)
+   Compiling tokio-rustls v0.26.5
+   Compiling tungstenite v0.29.0
+   Compiling hyper-rustls v0.27.9
+   Compiling reqwest v0.12.28
+   Compiling splat-campaign v0.1.0 (/home/david/.t3/worktrees/splat/t3-582e508d-a1c58012379fbbd2/crates/campaign)
+   Compiling splat-execution v0.1.0 (/home/david/.t3/worktrees/splat/t3-582e508d-a1c58012379fbbd2/crates/execution)
+   Compiling splat-design v0.1.0 (/home/david/.t3/worktrees/splat/t3-582e508d-a1c58012379fbbd2/src/design)
+   Compiling splat-character v0.1.0 (/home/david/.t3/worktrees/splat/t3-582e508d-a1c58012379fbbd2/crates/character)
+   Compiling splat-trackers v0.1.0 (/home/david/.t3/worktrees/splat/t3-582e508d-a1c58012379fbbd2/src/trackers)
+   Compiling splat-content-ui v0.1.0 (/home/david/.t3/worktrees/splat/t3-582e508d-a1c58012379fbbd2/src/content_ui)
+   Compiling splat-cli v0.1.0 (/home/david/.t3/worktrees/splat/t3-582e508d-a1c58012379fbbd2/crates/cli)
+   Compiling splat-party v0.1.0 (/home/david/.t3/worktrees/splat/t3-582e508d-a1c58012379fbbd2/src/party_support)
+   Compiling splat-session-records v0.1.0 (/home/david/.t3/worktrees/splat/t3-582e508d-a1c58012379fbbd2/src/session_records)
+   Compiling splat-library-page v0.1.0 (/home/david/.t3/worktrees/splat/t3-582e508d-a1c58012379fbbd2/src/library_page)
+   Compiling splat-campaign-packages v0.1.0 (/home/david/.t3/worktrees/splat/t3-582e508d-a1c58012379fbbd2/src/campaign_packages)
+   Compiling splat-world-page v0.1.0 (/home/david/.t3/worktrees/splat/t3-582e508d-a1c58012379fbbd2/src/world_page)
+   Compiling splat-sessions-ui v0.1.0 (/home/david/.t3/worktrees/splat/t3-582e508d-a1c58012379fbbd2/src/sessions_ui)
+   Compiling splat-encounters-ui v0.1.0 (/home/david/.t3/worktrees/splat/t3-582e508d-a1c58012379fbbd2/src/encounters_ui)
+   Compiling splat-party-page v0.1.0 (/home/david/.t3/worktrees/splat/t3-582e508d-a1c58012379fbbd2/src/party_page)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2m 42s
+     Running unittests src/lib.rs (target/debug/deps/splat_assets-1caff908f0e93bea)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/deps/splat_campaign-5cbaad63eb9838c0)
+
+running 26 tests
+test changes::tests::a_change_under_a_watched_folder_moves_its_count_and_a_live_file_waits_for_its_end ... ok
+test encounter_run::effect::tests::a_turn_moves_each_effect_by_its_clock_and_a_stat_block_gives_its_counters ... ok
+test encounter_run::effect::tests::typed_words_read_a_time_at_their_end_and_keep_anything_else_as_words ... ok
+test encounter_run::effect::tests::a_run_file_keeps_a_label_as_a_string_and_an_effect_as_one_object ... ok
+test encounter_run::effect::tests::a_count_says_its_rounds_then_last_round_then_time_is_up ... ok
+test note::tests::the_fences_read_any_line_ending ... ok
+test roll_table::fault_count_keeps_valid_tables_and_counts_each_invalid_table_once ... ok
+test file_batch::owned::tests::each_owned_file_has_its_own_path ... ok
+test file_batch::tests::a_write_replaces_and_removes_a_file_that_holds_the_bytes_read ... ok
+test file_batch::tests::integrity_d26_a_second_file_conflict_rolls_back_the_first ... ok
+test timeline::formats::tests::a_result_edit_keeps_comments_properties_and_prose ... ok
+test file_batch::trash::tests::a_record_escapes_the_path ... ok
+test file_batch::trash::tests::the_top_of_a_disk_is_the_highest_folder_on_its_device ... ok
+test file_batch::tests::integrity_a_second_sync_after_the_swap_stays_beside ... ok
+test timeline::formats::tests::i19_x14_custom_fields_are_visible_and_deleting_one_keeps_it_deleted ... ok
+test timeline::formats::tests::fmt_f3_timeline_bad_items_duplicates_and_missing_ids_survive ... ok
+test timeline::formats::tests::i19_x15_day_number_out_of_order_is_flagged_on_its_line ... ok
+test timeline::formats::tests::t11_9_a_check_line_is_one_quoted_string_and_an_older_reader_keeps_it ... ok
+test timeline::formats::tests::i20_x23_every_write_renumbers_days_after_add_remove_move_and_outside_edits ... ok
+test file_batch::tests::integrity_a_sync_between_the_check_and_the_move_keeps_its_words ... ok
+test trackers::ledger::tests::a_file_that_cannot_be_read_is_never_written_over ... ok
+test timeline::formats::tests::t11_9_checks_patch_their_own_lines_and_keep_the_dms ... ok
+test timeline::formats::tests::fmt_f3_session_link_wins_and_invalid_link_uses_fallback ... ok
+test trackers::ledger::tests::a_retry_adds_an_entry_once_and_undo_refuses_an_entry_changed_on_disk ... ok
+test trackers::ledger::tests::the_designs_ledger_reads_and_writes_back_every_field ... ok
+test timeline::formats::tests::i20_x24_app_and_file_kind_words_read_in_any_case_with_or_without_colons ... ok
+
+test result: ok. 26 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/deps/splat_campaign_packages-0470fa30de13c799)
+
+running 13 tests
+test campaign_content::tests::package_counts_share_one_form ... ok
+test campaign_content::tests::outside_words_keep_a_path_s_spelling ... ok
+test campaign_content::tests::an_unclosed_list_names_and_marks_its_opening_line ... ok
+test campaign_content::tests::finding_a_package_rejects_another_packages_folder ... ok
+test campaign_content::tests::folder_recovery_requires_exactly_one_matching_identity ... ok
+test campaign_content::tests::a_check_reaches_the_sidebar_and_the_review_list_and_changes_nothing ... ok
+test campaign_content::tests::undo_discard_stays_in_its_campaign ... ok
+test campaign_content::tests::iter14_e_changed_choices_end_undo_package_removal ... ok
+test campaign_content::tests::iter8_e_campaign_deleted_manifest_action_does_not_guess_a_filename ... ok
+test campaign_content::tests::removal_of_a_moved_package_names_its_users ... ok
+test campaign_content::tests::a_broken_note_blocks_only_what_it_requires ... ok
+test campaign_content::tests::a_recovery_undo_keeps_its_own_campaign_and_folder ... ok
+test campaign_content::tests::closure_follows_a_selection_change ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.74s
+
+     Running unittests src/lib.rs (target/debug/deps/splat_character-8ca169600ad303af)
+
+running 136 tests
+test character::build::tests::implemented_contracts_ask_only_for_what_this_module_handles ... ok
+test character::build::tests::a_subclass_chosen_late_grants_what_its_level_allows ... ok
+test character::build::tests::feat_milestones_follow_their_own_rule_and_the_table ... ok
+test character::build::tests::pact_magic_stays_separate_and_outside_levels_hide_combined_slots ... ok
+test character::build::tests::multiclass_uses_total_level_and_the_shared_slot_table ... ok
+test character::build::tests::a_level_change_grants_only_the_levels_crossed ... ok
+test character::build::tests::a_later_level_can_add_a_weapon_mastery_choice ... ok
+test character::build::tests::subclass_rules_apply ... ok
+test character::build::tests::known_values_at_a_level ... ok
+test character::build::tests::column_rules_reach_the_result ... ok
+test character::build::tests::feat_prerequisites_are_enforced ... ok
+test character::build::tests::rage_takes_its_uses_from_the_rages_column ... ok
+test character::cache::tests::a_character_id_cannot_leave_the_cache ... ok
+test character::build::tests::barbarian_mastery_accepts_melee_weapons_only ... ok
+test character::build::tests::subclass_levels_match_the_table_and_grants_are_complete ... ok
+test character::build::tests::every_table_matches_its_published_rows ... ok
+test character::build::tests::every_subclass_grants_the_same_features_by_both_paths ... ok
+test character::build::tests::slot_columns_match_the_published_table ... ok
+test character::cache::tests::a_bad_portrait_leaves_the_old_one_and_the_roster_alone ... ok
+test character::cache::tests::another_characters_portrait_stays ... ok
+test character::campaign::tests::overwrite_archives_edited_former_copies_and_keeps_older_archives ... ok
+test character::cache::tests::a_portrait_is_cached_as_a_square_and_a_new_one_replaces_it ... ok
+test character::campaign::tests::overwrite_carries_readable_personal_notes_over ... ok
+test character::campaign::tests::edited_retired_copy_blocks_publication_before_any_file_changes ... ok
+test character::campaign::tests::retires_only_unreferenced_unannotated_copies_and_preserves_all_bytes ... ok
+test character::campaign::tests::overwrite_keeps_an_edited_former_copy_that_another_entry_needs ... ok
+test character::campaign::tests::unchanged_copy_keeps_its_file ... ok
+test character::campaign::tests::overwrite_gets_past_an_edited_note_that_no_longer_parses ... ok
+test character::campaign::tests::overwrite_that_fails_its_checks_changes_nothing ... ok
+test character::campaign_package::former::tests::the_conversion_walks_the_notes_once ... ok
+test character::campaign::tests::a_later_read_of_the_same_sheet_keeps_its_file_and_a_change_replaces_it ... ok
+test character::campaign::tests::a_second_overwrite_of_the_same_edits_adds_no_archive ... ok
+test character::campaign_package::tests::a_definition_no_package_lists_goes_to_the_campaign_package_for_every_character ... ok
+test character::campaign_package::tests::a_leftover_from_an_interrupted_retire_is_archived_and_not_overwritten ... ok
+test character::campaign_package::tests::a_note_that_changes_while_it_retires_stays ... ok
+test character::campaign_package::tests::a_note_with_several_traits_takes_ids_and_no_rule_data ... ok
+test character::campaign_package::tests::a_package_note_with_other_rule_data_cannot_take_a_definition ... ok
+test character::campaign_package::tests::a_default_save_uses_the_campaigns_own_identity ... ok
+test character::campaign::tests::fmt_f1_character_names_do_not_replace_another_character ... ok
+test character::campaign_package::tests::a_new_definition_goes_to_the_note_that_lists_its_id_whatever_its_name_or_words ... ok
+test character::campaign_package::tests::a_selection_of_other_entries_is_not_a_destination ... ok
+test character::campaign_package::tests::a_spell_has_one_identity_everywhere ... ok
+test character::campaign_package::tests::a_trait_looks_first_in_the_characters_species_note ... ok
+test character::campaign::tests::overwrite_replaces_edits_archives_them_and_leaves_other_notes ... ok
+test character::campaign_package::tests::a_package_that_is_not_the_one_registered_takes_nothing ... ok
+test character::campaign_package::tests::empty_identities_are_not_identities ... ok
+test character::campaign::tests::overwrite_clears_every_conflict_in_the_bundle_and_reports_each_archive ... ok
+test character::campaign_package::tests::a_note_the_campaign_no_longer_selects_takes_no_writes ... ok
+test character::campaign_package::tests::a_change_of_packages_moves_nothing_until_it_is_applied ... ok
+test character::campaign_package::tests::a_note_goes_when_a_move_leaves_nothing_using_it ... ok
+test character::campaign_package::tests::a_note_that_no_route_knows_is_offered_for_removal ... ok
+test character::campaign_package::former::tests::an_older_manifest_is_converted_once_and_no_other_file_changes ... ok
+test character::campaign_package::tests::fmt_f1_import_routes_stay_in_the_end_fence_when_refreshed ... ok
+test character::campaign_package::tests::an_id_listed_on_two_notes_is_blocked_until_one_note_has_it ... ok
+test character::campaign::tests::an_unreadable_copy_is_written_again_only_while_its_generated_words_are_unchanged ... ok
+test character::campaign_package::tests::sheets_without_saved_data_block_a_move ... ok
+test character::campaign_package::tests::a_route_keeps_its_link_while_its_package_is_away ... ok
+test character::campaign_package::tests::words_match_only_as_whole_words ... ok
+test character::check::tests::a_changed_level_is_a_changed_source ... ok
+test character::check::tests::a_changed_option_or_feature_is_not_compared ... ok
+test character::campaign_package::tests::matching_words_alone_only_suggest_a_move_and_applying_it_writes_the_id ... ok
+test character::check::tests::a_choice_kept_for_a_later_level_does_not_count_yet ... ok
+test character::check::tests::a_choice_the_rule_forbids_is_invalid ... ok
+test character::check::tests::a_correct_sheet_matches_and_has_no_findings ... ok
+test character::campaign_package::tests::a_record_keeps_both_its_ends ... ok
+test character::check::tests::a_missing_subclass_is_reported_at_level_three ... ok
+test character::check::tests::a_pick_the_row_does_not_offer_or_a_repeat_is_invalid ... ok
+test character::check::tests::a_warlock_compares_pact_slots_and_has_no_spell_slots ... ok
+test character::check::tests::a_wrong_total_or_die_is_a_difference ... ok
+test character::check::tests::a_tool_row_on_the_same_feature_is_not_a_skill_answer ... ok
+test character::check::tests::an_unlinked_class_is_not_compared_and_keeps_its_levels ... ok
+test character::check::tests::changed_class_traits_do_not_prove_saves_or_skills ... ok
+test character::check::tests::each_feat_level_counts_its_own_answer ... ok
+test character::check::tests::every_shipped_link_points_at_its_own_class_in_the_catalogue ... ok
+test character::check::tests::multiclass_slots_are_not_compared_because_they_are_not_imported ... ok
+test character::check::tests::the_same_option_id_in_another_definition_proves_nothing ... ok
+test character::check::tests::a_subclass_needs_its_own_pin_and_brings_its_features ... ok
+test character::check::tests::feat_prerequisites_read_the_ability_label ... ok
+test character::disk::tests::a_record_holds_each_file_from_before_its_first_write_to_after_its_last ... ok
+test character::disk::tests::every_write_passes_a_fault_point ... ok
+test character::check::tests::weapon_mastery_slots_from_several_levels_count_as_one_choice ... ok
+test character::presentation::tests::descriptions_keep_paragraphs_lists_and_inline_words ... ok
+test character::disk::tests::one_reader_of_the_campaigns_notes ... ok
+test character::check::tests::unset_and_excess_choices_are_reported ... ok
+test character::profile::tests::a_2014_background_brings_its_feature_details_characteristics_and_notes ... ok
+test character::profile::tests::a_2024_background_names_its_feats_and_adds_no_second_feature ... ok
+test character::profile::tests::a_background_feature_must_exist ... ok
+test character::profile::tests::a_custom_background_takes_its_feature_from_the_chosen_one ... ok
+test character::profile::tests::a_sheet_with_no_coins_lists_none ... ok
+test character::profile::tests::a_sheet_without_these_parts_adds_no_fields ... ok
+test character::profile::tests::companions_custom_items_and_custom_actions_are_imported_with_their_gaps ... ok
+test character::profile::tests::sheet_text_cannot_change_the_note_structure ... ok
+test character::rules::campaign_options::tests::active_bargain_imports_benefit_and_cost_and_deselect_removes_grant ... ok
+test character::rules::campaign_options::tests::active_schema_rejects_missing_selections_and_checks_rule_references ... ok
+test character::rules::campaign_options::tests::absent_unselected_and_unknown_are_distinct_and_grant_nothing ... ok
+test character::rules::campaign_options::tests::selected_reward_with_unresolved_spell_reports_gap_on_character ... ok
+test character::campaign_package::tests::personal_notes_and_edits_block_a_move ... ok
+test character::rules::conversion_tests::class_spells_bind_supplied_class_totals_and_slot_pools ... ok
+test character::rules::conversion_tests::coverage_includes_character_casting_and_resource_rules ... ok
+test character::rules::conversion_tests::editing_converted_mechanics_invalidates_coverage ... ok
+test character::rules::campaign_options::tests::source_drift_and_disallowed_choice_never_receive_verified_rules ... ok
+test character::rules::conversion_tests::legacy_and_revised_tinderboxes_have_different_action_costs ... ok
+test character::rules::conversion_tests::exact_source_closes_gap_but_same_id_with_changed_rules_does_not ... ok
+test character::rules::conversion_tests::repeated_rules_share_identity_but_still_check_source_drift ... ok
+test character::rules::campaign_options::tests::all_option_definitions_and_transitive_references_validate ... ok
+test character::rules::tests::registry_uses_existing_complete_rules_and_exact_source_fingerprints ... ok
+test character::rules::conversion_tests::shared_backpack_supports_imported_contents ... ok
+test character::rules::campaign_options::tests::all_three_systems_use_scoped_selected_definitions ... ok
+test character::tests::cache_roundtrip_and_roster_scope_preserve_latest_records ... ok
+test character::rules::conversion_tests::matching_items_spells_and_features_reference_shared_entries_without_copies ... ok
+test character::tests::campaign_copy_does_not_overwrite_unmanaged_notes ... ok
+test character::tests::entry_uses_creature_schema_without_claiming_execution ... ok
+test character::tests::failed_validation_does_not_replace_cache ... ok
+test character::tests::campaign_bundle_uses_content_inventory_and_normalized_sheet ... ok
+test character::tests::imported_attack_totals_and_duplicate_profiles_survive_refresh ... ok
+test character::tests::inventory_instances_and_creature_identity_remain_stable ... ok
+test character::tests::missing_totals_or_wrong_membership_are_errors ... ok
+test character::tests::malformed_character_extensions_are_rejected ... ok
+test character::campaign_package::tests::the_check_walks_the_notes_once ... ok
+test character::tests::supplied_totals_are_not_recomputed_and_source_data_is_lossless ... ok
+test memo::a_memo_builds_once_per_input_and_forgets_the_oldest ... ok
+test character::tests::spells_are_referenced_content_without_free_attack_actions ... ok
+test character::campaign_package::tests::an_existing_note_waits_for_review_then_moves_when_applied ... ok
+test character::tests::publishing_a_moved_character_updates_its_identity_and_keeps_notes ... ok
+test character::campaign_package::tests::a_failed_apply_can_run_again ... ok
+test character::tests::campaign_copy_is_complete_parseable_and_keeps_personal_notes ... ok
+test character::tests::containers_are_structured_and_dependency_edits_block_the_whole_refresh ... ok
+test character::campaign_package::tests::one_id_has_one_file_whatever_a_sheet_names_it ... ok
+test character::campaign_package::tests::returning_to_the_campaign_cannot_send_a_definition_to_another_package ... ok
+test character::campaign_package::tests::recovery_stays_inside_the_campaign_package ... ok
+test character::campaign_package::tests::a_note_that_cannot_be_read_blocks_removal ... ok
+test character::campaign_package::tests::saves_at_the_same_time_keep_each_others_routes ... ok
+test character::campaign_package::tests::a_committed_move_waits_for_its_sheets_and_any_save_pays ... ok
+test character::campaign::tests::splats_own_concurrent_saves_are_not_conflicts_and_keep_personal_notes ... ok
+test character::campaign_package::tests::two_holders_of_one_id_move_as_one ... ok
+test character::campaign_package::tests::sweep::apply_stopped_at_any_write_keeps_the_invariants_and_finishes ... ok
+
+test result: ok. 136 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.65s
+
+     Running unittests src/bin/execution-proof.rs (target/debug/deps/execution_proof-b66fa193bd153276)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/format-notes.rs (target/debug/deps/format_notes-5844ab5665ceb0f3)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/verify-content.rs (target/debug/deps/verify_content-cbe073c72887544e)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/deps/splat_content-7bc46f2d41ad733e)
+
+running 185 tests
+test content::art::tests::a_package_without_art_adds_nothing ... ok
+test content::art::tests::a_note_with_no_json_block_is_an_error ... ok
+test content::art::tests::a_linked_folder_cannot_lead_out_of_the_package ... ok
+test content::art::tests::an_image_still_to_arrive_is_left_out ... ok
+test content::art::tests::finds_a_default_picture_by_creature_type ... ok
+test content::art::tests::finds_art_by_entry_key_and_by_link ... ok
+test content::contracts::tests::closed_contract_shapes_reject_unknown_fields_and_wrong_types ... ok
+test content::contracts::tests::fingerprint_is_stable_across_mapping_order ... ok
+test content::art::tests::refuses_bad_files_and_other_versions ... ok
+test content::art::tests::refuses_paths_outside_the_package_and_formats_it_cannot_draw ... ok
+test content::art::tests::the_package_registered_first_wins ... ok
+test content::creature_filter::tests::any_habitat_is_found_under_every_habitat ... ok
+test content::creature_filter::tests::a_filter_needs_one_chosen_value_of_each_fact ... ok
+test content::creature_filter::tests::choices_count_creatures_and_sort_challenge_by_number ... ok
+test content::creature_filter::tests::printed_lists_name_only_their_values ... ok
+test content::dice_text::tests::an_older_attack_carries_the_damage_of_its_hit ... ok
+test content::creature_filter::tests::search_terms_name_facts_and_plain_words_search_them ... ok
+test content::dice_text::tests::book_minus_signs_older_to_hit_and_plain_dice_are_rollable ... ok
+test content::dice_text::tests::an_attack_carries_the_damage_of_its_hit_and_each_group_is_a_link ... ok
+test content::dice_text::tests::a_conditional_part_says_its_condition_and_whether_it_replaces_or_adds ... ok
+test content::dice_text::tests::a_save_dc_knows_its_ability_damage_and_half_but_an_escape_dc_is_text ... ok
+test content::dice_text::tests::a_save_takes_only_the_damage_of_its_failure ... ok
+test content::dice_text::tests::links_survive_markdown_and_come_back_whole ... ok
+test content::creature_filter::tests::stat_block_rows_become_facts ... ok
+test content::creature_filter::tests::spells_and_items_have_facts_of_their_kind ... ok
+test content::dice_text::tests::resolve_rolls_the_parts_whose_conditions_hold ... ok
+test content::dice_text::tests::skills_give_each_bonus_its_place ... ok
+test content::encounter_group::tests::a_roster_slot_with_a_bad_override_names_its_slot ... ok
+test content::encounter_group::tests::a_group_can_belong_to_one_encounter_by_its_id ... ok
+test content::encounter_group::tests::an_invalid_group_is_refused_in_words ... ok
+test content::encounter_group::tests::an_unresolved_or_wrong_creature_is_reported_by_validation ... ok
+test content::fields::tests::packed_rules_keep_their_fields_cold_until_read ... ok
+test content::formats_tests::fmt_f1_malformed_flat_property_stays_and_note_loads ... ok
+test content::encounter_group::tests::a_group_note_keeps_its_order_counts_side_and_notes ... ok
+test content::encounter_group::tests::a_group_for_a_missing_or_wrong_encounter_is_reported_by_validation ... ok
+test content::formats_tests::fmt_f1_flat_scalar_edit_preserves_position_comment_and_all_noise ... ok
+test content::formats_tests::fmt_f1_line_editor_checks_the_complete_model ... ok
+test content::formats_tests::fmt_f1_malformed_rows_stay_with_line_flags_and_first_row_wins ... ok
+test content::formats_tests::fmt_f1_model_edits_keep_flat_references_and_end_fences ... ok
+test content::formats_tests::fmt_f1_machine_kinds_and_character_have_independent_writes ... ok
+test content::formats_tests::fmt_f1_one_edit_one_cell_and_noise_survives ... ok
+test content::formats_tests::fmt_f1_world_write_and_obsidian_properties_rewrite ... ok
+test content::formats_tests::fmt_f1_provenance_mechanics_and_package_writes ... ok
+test content::formats_tests::fmt_f1_write_round_trip_for_small_kinds ... ok
+test content::formats_tests::fmt_f2_book_notes_keep_mechanics_without_second_stat_source ... ok
+test content::formats_tests::fmt_f2_native_blank_hp_and_missing_ability_table_can_be_set ... ok
+test content::formats_tests::fmt_f2_hit_points_hint_shows_the_shape_and_other_numbers_keep_theirs ... ok
+test content::formats_tests::fmt_f2_clearing_optional_text_changes_only_its_cell ... ok
+test content::formats_tests::fmt_f2_edit_uses_the_first_alias_row_and_keeps_duplicate_bytes ... ok
+test content::formats_tests::fmt_f2_spell_item_edits_preserve_other_cells_and_extras ... ok
+test content::formats_tests::fmt_f3_campaign_name_only_package_gets_id_on_save ... ok
+test content::formats_tests::fmt_f2_creature_spell_item_independent_writes ... ok
+test content::formats_tests::fmt_f3_campaign_toggle_ignores_unrelated_tasks_and_rule_edit_is_one_cell ... ok
+test content::formats_tests::fmt_f3_group_golden_one_cell_noise_and_bad_changes ... ok
+test content::formats_tests::fmt_f2_printed_identity_fills_missing_properties_and_writes_reader_case ... ok
+test content::formats_tests::fmt_f2_one_cell_edit_keeps_formula_crlf_comments_and_unknown_rows ... ok
+test content::formats_tests::fmt_f3_roster_custom_sides_party_slots_and_controller_round_trip ... ok
+test content::formats_tests::i19_challenge_derives_missing_xp_and_pb_and_flags_explicit_mismatches ... ok
+test content::formats_tests::fmt_f3_campaign_golden_toggle_noise_and_bad_rows ... ok
+test content::formats_tests::fmt_f3_table_append_without_final_newline_and_remove_preserve_noise ... ok
+test content::formats_tests::i19_package_and_character_data_are_folded_and_editable ... ok
+test content::formats_tests::fmt_f2_missing_rows_insert_in_order_and_unrelated_flags_do_not_block_edit ... ok
+test content::formats_tests::i19_package_tasks_and_only_links_accept_obsidian_lists_without_selecting_all ... ok
+test content::formats_tests::fmt_f3_roster_golden_one_cell_noise_and_bad_rows ... ok
+test content::formats_tests::i19_world_properties_accept_case_and_explain_bad_values ... ok
+test content::formats_tests::i19_write_uses_human_words_and_puts_hints_after_tables ... ok
+test content::formats_tests::fmt_f2_malformed_cells_stay_first_alias_wins_and_old_yaml_is_ignored ... ok
+test content::formats_tests::i19_write_folds_printed_stats_and_keeps_book_text ... ok
+test content::formats_tests::i19_x16_starting_hp_lives_in_the_changes_cell ... ok
+test content::formats_tests::i19_write_keeps_explicit_challenge_mismatch_and_flags_it ... ok
+test content::formats_tests::i19_x5_unknown_rule_choice_is_flagged_and_not_used ... ok
+test content::formats_tests::i19_x3_copied_roster_row_becomes_a_new_saved_slot ... ok
+test content::formats_tests::i19_x5_visible_rule_choice_wins_over_its_saved_id ... ok
+test content::formats_tests::i19_x9_saved_links_use_catalogue_names_and_keep_custom_aliases ... ok
+test content::formats_tests::i20_x21_note_keeps_text_on_both_sides_of_machine_comments ... ok
+test content::formats_tests::i20_x20_wiki_links_keep_five_obsidian_table_columns_and_read_both_forms ... ok
+test content::formats_tests::i20_x22_named_package_alias_also_refreshes_the_backup_id ... ok
+test content::formats_tests::i20_x28_member_side_moves_with_its_visible_row ... ok
+test content::formats_tests::i20_x27_copied_party_row_is_flagged_and_monster_copy_keeps_only_visible_cells ... ok
+test content::formats_tests::i20_x30_changes_accept_speed_units_and_explain_group_start_hp ... ok
+test content::formats_tests::i20_x31_package_prose_is_kept_and_bad_list_items_are_flagged ... ok
+test content::formats_tests::i20_x25_plain_vitals_need_no_prose_presence_hints ... ok
+test content::formats_tests::i19_x4_unique_creature_names_read_and_save_as_named_links ... ok
+test content::formats_tests::unread_values_use_curly_quotes_on_one_line ... ok
+test content::formats_tests::i20_x22_visible_vault_link_wins_over_backup_id_in_roster_group_and_only ... ok
+test content::formats_tests::i20_x26_all_machine_fences_are_folded_and_empty_defaults_are_omitted ... ok
+test content::formats_tests::i20_x29_renamed_rule_is_found_by_its_id ... ok
+test content::formats_tests::readable_link_to_a_path_that_two_notes_share_is_refused_and_a_key_still_resolves ... ok
+test content::formats_tests::loot_is_the_last_term_of_a_changes_cell_in_a_roster_and_a_group ... ok
+test content::formats_tests::world_relations_and_dates_read_from_flat_properties_and_stay_on_a_patch ... ok
+test content::formats_tests::world_write_keeps_both_reference_identity_and_readable_link ... ok
+test content::formats_tests::write_missing_reference_keeps_identity ... ok
+test content::formats_tests::i19_derived_cells_and_speed_spellings_read_without_flags_and_write_back ... ok
+test content::formats_tests::written_optional_spell_rows_do_not_repeat_in_reader_prose ... ok
+test content::formats_tests::write_composite_type_with_independent_tags_round_trips ... ok
+test content::formats_tests::write_saved_creature_values_are_authoritative ... ok
+test content::inspiration::tests::an_srd_51_rule_gives_advantage ... ok
+test content::inspiration::tests::other_rules_are_not_inspiration_and_bad_parameters_are_refused ... ok
+test content::formats_tests::write_spell_and_item_optional_values_round_trip ... ok
+test content::inspiration::tests::the_srd_521_rule_rerolls_one_die ... ok
+test content::list_formats::former::tests::a_former_roster_takes_the_count_column_and_nothing_else ... ok
+test content::loot::tests::the_section_reads_and_writes_without_touching_other_text ... ok
+test content::overrides::tests::a_block_survives_its_note_form_and_a_run_save ... ok
+test content::overrides::tests::a_card_shows_each_base_and_changed_value ... ok
+test content::list_formats::iter6_b::unread_change_names_the_value_and_a_number_repair ... ok
+test content::overrides::tests::a_change_that_leaves_a_stat_invalid_names_the_creature ... ok
+test content::loot::tests::a_line_is_a_roll_only_when_it_names_one_key ... ok
+test content::overrides::tests::a_card_shows_what_conditions_a_creature_starts_with_and_ends_with ... ok
+test content::loot::tests::loot_is_the_last_term_of_a_changes_cell_and_keeps_its_commas ... ok
+test content::overrides::tests::invalid_blocks_are_refused_in_words ... ok
+test content::overrides::tests::each_override_applies_and_none_changes_nothing ... ok
+test content::overrides::tests::a_linked_character_cannot_change_what_its_sheet_decides ... ok
+test content::overrides::tests::iter_two_override_range_messages_name_only_the_limit_that_was_crossed ... ok
+test content::overrides::tests::a_speed_only_in_text_is_still_a_base_value ... ok
+test content::spell_rolls::tests::a_casters_spell_attack_bonus_is_read_from_its_words ... ok
+test content::overrides::tests::the_fingerprint_follows_every_override_and_ignores_their_absence ... ok
+test content::spell_rolls::tests::a_save_spell_rolls_its_failure_damage_with_the_casters_dc ... ok
+test content::overrides::tests::identical_creatures_differ_by_mechanics_and_not_by_labels ... ok
+test content::spell_list::tests::a_list_line_reads_its_allowance_items_and_notes ... ok
+test content::schema_tests::a_saved_copy_with_schema_one_is_unreadable ... ok
+test content::spell_rolls::tests::a_spell_with_no_attack_or_save_rolls_nothing ... ok
+test content::spell_rolls::tests::later_conditional_and_other_choice_damage_is_left_out ... ok
+test content::spell_rolls::tests::an_attack_spell_rolls_its_hit_at_the_level_cast ... ok
+test content::tests::allows_missing_optional_dependencies_and_ignores_non_splat_metadata ... ok
+test content::tests::a_file_replaced_during_a_load_is_not_a_failed_load ... ok
+test content::tests::detects_duplicate_ids_keys_namespaces_and_bad_references ... ok
+test content::tests::body_data_rejects_conflicts_malformed_tables_and_dangling_markers ... ok
+test content::tests::copy_origins_may_be_unavailable_but_must_be_valid_references ... ok
+test content::tests::damaged_frontmatter_with_splat_like_keys_is_reported ... ok
+test content::tests::editing_cloned_fields_keeps_other_entries_and_serialization_independent ... ok
+test content::tests::directory_keeps_readable_entries_skips_hidden_files_and_names_unreadable_notes ... ok
+test content::tests::iter8_e_campaign_plain_root_manifest_names_are_ignored ... ok
+test content::schema_tests::writer_keeps_models_and_exact_output_for_every_note_kind ... ok
+test content::tests::nested_mapped_tables_use_stable_paths_at_each_level ... ok
+test content::tests::mapped_nullable_values_and_sections_preserve_distinctions ... ok
+test content::tests::preserves_unknown_properties_and_body_without_writes ... ok
+test content::tests::mapped_root_ranges_and_custom_compound_fields_are_lossless ... ok
+test content::tests::mapped_tables_preserve_nested_values_and_stable_rows ... ok
+test content::tests::mapped_tables_reject_conflicts_bad_codecs_and_unknown_rows ... ok
+test content::tests::rejects_duplicate_yaml_keys_at_any_depth_and_future_schema ... ok
+test content::tests::rejects_invalid_inventory_authority_and_containment ... ok
+test content::tests::rejects_cross_setup_cycles_and_even_empty_tables_with_dual_authority ... ok
+test content::tests::unmarked_examples_are_not_interpreted_as_data ... ok
+test content::uses::tests::a_reader_hidden_link_is_no_use ... ok
+test dice::tests::a_reroll_replaces_one_die_and_makes_the_keeps_again ... ok
+test content::tests::validates_stat_alternatives_and_pool_bounds ... ok
+test content::tests::verifies_separate_item_pools_and_rejects_unknown_or_overfull_pools ... ok
+test dice::tests::critical_doubles_dice_but_keeps_flat_modifier ... ok
+test dice::tests::keep_highest_and_lowest_drop_the_other_d20 ... ok
+test dice::tests::seeded_stream_has_stable_known_values ... ok
+test file_fault::tests::every_kind_names_its_file_and_a_recovery ... ok
+test file_fault::tests::the_pane_names_try_again_once ... ok
+test file_fault::tests::faults_name_the_file_not_the_computer_path ... ok
+test dice::tests::rejects_invalid_or_unbounded_expressions ... ok
+test markdown_events::tests::a_list_and_an_item_start_at_the_marker ... ok
+test matching::index::tests::a_run_finds_the_words_that_hold_it ... ok
+test matching::choices::tests::a_choice_list_finds_by_its_index_and_tells_rows_of_one_name_apart ... ok
+test matching::blocks::tests::an_insert_keeps_the_order_and_splits_a_full_block ... ok
+test matching::names::tests::a_search_keeps_the_names_that_hold_its_words ... ok
+test matching::tests::a_name_ranks_as_typed_then_by_words_then_with_a_typo ... ok
+test matching::tests::a_row_found_another_way_is_not_a_typo ... ok
+test matching::tests::a_small_typo_fits_only_a_long_enough_word ... ok
+test matching::tests::a_small_word_stays_while_it_is_the_last_word ... ok
+test matching::tests::a_word_of_the_name_fits_only_one_typed_word ... ok
+test matching::tests::many_repeated_words_are_matched_quickly ... ok
+test matching::tests::swapped_letters_are_one_change ... ok
+test matching::tests::text_needs_each_typed_word_somewhere ... ok
+test matching::tests::text_ranks_after_the_name_and_a_typo_in_text_comes_last ... ok
+test matching::tests::the_best_assignment_wins ... ok
+test matching::tests::words_match_in_any_order_without_small_words ... ok
+test content::schema_tests::schema_one_notes_of_every_kind_are_unreadable ... ok
+test content::tests::reads_all_seventeen_design_notes_together ... ok
+test content::tests::parallel_directory_reads_preserve_order_errors_and_external_edits ... ok
+test content::builtin::tests::altered_or_missing_content_fails_verification ... ok
+test content::builtin::tests::complete_embedded_source_loads_without_network ... ok
+test content::tests::a_load_resolves_each_link_by_one_lookup ... ok
+test content::dice_text::tests::every_builtin_attack_roll_and_damage_group_gets_a_link ... ok
+test content::definitions::tests::cannot_hide_unconverted_clauses ... ok
+test content::definitions::tests::editing_body_mechanics_requires_a_new_fingerprint ... ok
+test content::definitions::tests::every_builtin_name_starts_with_a_word ... ok
+test content::creature_filter::tests::every_builtin_creature_has_its_core_facts ... ok
+test matching::index::tests::an_applied_change_finds_what_a_new_index_finds ... ok
+test content::formats_tests::fmt_f1_bundled_files_parse_within_budget ... ok
+test matching::index::tests::the_walk_finds_exactly_the_words_within_the_limit ... ok
+test content::schema_tests::every_builtin_note_is_schema_two_without_flags ... ok
+
+test result: ok. 185 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.49s
+
+     Running tests/content_startup.rs (target/debug/deps/content_startup-21b8672dca624814)
+
+running 1 test
+test concurrent_builtin_and_definition_loads_finish_with_one_worker ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.71s
+
+     Running unittests src/lib.rs (target/debug/deps/splat_content_ui-97ad285b6319bc6b)
+
+running 295 tests
+test auth::tests::rejects_cookie_injection ... ok
+test content_workspace::tests::a_copy_keeps_an_independent_heading_and_the_rest_of_the_prose ... ok
+test auth::tests::exchanges_cookie_and_authorizes_requests ... ok
+test campaigns::tests::copied_package_folder_names_the_duplicate_identity_without_registering_it ... ok
+test art::tests::a_creature_falls_back_to_its_origin_and_then_to_its_type ... ok
+test campaigns::tests::deleted_campaign_manifest_needs_explicit_repair_and_keeps_held_choices ... ok
+test campaigns::tests::copied_campaign_can_register_with_new_identities_and_kept_fields ... ok
+test campaigns::tests::import_and_reopen_preserve_campaign_identity_and_custom_settings ... ok
+test campaigns::tests::iter20_e_sd2_undo_keeps_a_campaign_opened_since ... ok
+test auth::tests::rejects_bad_responses_without_exposing_the_body ... ok
+test campaigns::tests::iter20_e_sd2_register_campaign_undo_follows_its_named_result ... ok
+test campaigns::tests::import_form_names_the_proposed_folder_whole ... ok
+test content_workspace::tests::i19_source_change_replaces_a_named_link_and_its_backup_together ... ok
+test content_workspace::tests::identity_repair_keeps_a_different_heading_and_other_fields ... ok
+test content_workspace::tests::independent_copy_keeps_original_and_blocks_private_transitive_dependencies ... ok
+test art::tests::the_loader_follows_the_registered_packages ... ok
+test content_workspace::tests::invalid_notes_prevent_creation_of_a_second_manifest ... ok
+test content_workspace::tests::iter_2_c_missing_member_names_its_owner_and_retained_name ... ok
+test campaigns::tests::broken_campaign_manifest_does_not_hide_other_campaigns ... ok
+test content_workspace::tests::folder_identity_repair_redirects_its_links_and_undo_checks_every_file ... ok
+test content_workspace::tests::manifest_mismatch_names_what_to_repair ... ok
+test campaigns::tests::unregistering_remembers_legacy_names_and_finding_a_folder_restores_one_registration ... ok
+test content_workspace::tests::old_package_selections_load_and_missing_names_stay_out_of_identifiers ... ok
+test content_workspace::tests::campaign_selection_save_preserves_notes_and_rejects_external_edits ... ok
+test content_workspace::tests::patch_preserves_unrelated_frontmatter_comments_and_body ... ok
+test campaigns::tests::one_to_one_links_replace_and_unlink_without_changing_other_campaigns ... ok
+test content_workspace::tests::reconnecting_a_related_entry_preserves_prose_and_unrelated_fields ... ok
+test content_workspace::tests::rule_groups_are_indivisible_and_cycles_are_errors ... ok
+test content_workspace::tests::selections_keep_dependency_reasons_and_optional_entries_separate ... ok
+test content_workspace::tests::sharing_reconnects_dependencies_and_checks_every_source_before_writing ... ok
+test content_workspace::tests::new_work_extends_partial_selections_and_keeps_whole_packages ... ok
+test content_workspace::tests::package_copy_refuses_broken_files_without_changing_the_manifest ... ok
+test content_workspace::tests::invalid_campaign_note_can_be_repaired_without_losing_manifest ... ok
+test content_workspace::tests::unrelated_parse_errors_do_not_block_independent_copy ... ok
+test creature_filter::tests::challenge_ranges_read_as_words ... ok
+test dndbeyond::tests::disconnect_discards_pending_campaign_response ... ok
+test content_workspace::tests::missing_package_counts_campaign_entries_once_not_individual_references ... ok
+test dndbeyond::tests::reads_numeric_and_string_ids_and_optional_details ... ok
+test dndbeyond::tests::rejects_unexpected_and_duplicate_data ... ok
+test dndbeyond::tests::visibility_keeps_request_marker_until_setting_leaves_view ... ok
+test history::tests::a_place_that_is_gone_is_dropped ... ok
+test history::tests::a_step_swaps_the_open_entry_with_where_it_goes ... ok
+test history::tests::leaving_for_a_new_entry_drops_what_was_ahead ... ok
+test history::tests::retain_and_a_limit_keep_the_open_entry_between_its_neighbours ... ok
+test library::creature::tests::a_hand_written_creature_reads_as_a_stat_block_with_only_what_it_has ... ok
+test library::creature::tests::creature_identity_uses_book_case_and_keeps_tags ... ok
+test library::creature::tests::custom_prose_around_structured_data_is_preserved ... ok
+test library::creature::tests::fmt_f2_rejected_hp_uses_the_vital_row_without_becoming_a_stat ... ok
+test library::creature::tests::incomplete_stats_keep_unrepresented_source_details ... ok
+test library::creature::tests::internal_anchors_are_hidden_without_removing_authored_text ... ok
+test library::creature::tests::prose_vitals_warn_and_use_updates_the_fight_source ... ok
+test library::creature::tests::source_cr_and_speed_are_shown_once_without_markdown_breaks ... ok
+test library::creature::tests::copied_stat_action_keeps_one_line_per_stat_in_book_order ... ok
+test library::creature::tests::book_stat_action_updates_the_marked_map_and_reader_uses_its_value ... ok
+test content_workspace::tests::private_character_pulls_shared_rules_without_explicit_package_selection ... ok
+test library::presentation::reading_tests::a_header_without_number_rows_stays_prose ... ok
+test library::presentation::reading_tests::a_motto_on_its_own_line_is_a_heading ... ok
+test library::presentation::reading_tests::a_printed_difficulty_table_reads_as_a_table ... ok
+test library::presentation::reading_tests::a_real_stat_block_keeps_its_actions_apart ... ok
+test library::presentation::reading_tests::a_table_across_both_columns_stays_with_its_entry ... ok
+test library::presentation::reading_tests::a_table_with_a_wrapped_header_reads_as_a_table ... ok
+test library::presentation::reading_tests::a_wrapped_sentence_does_not_start_a_paragraph_at_a_capital ... ok
+test content_workspace::tests::a_built_in_that_names_itself_copies_and_the_copy_names_the_copy ... ok
+test content_workspace::tests::builtin_catalogue_and_guard_copy_use_one_owner_and_preserve_attribution ... ok
+test content_workspace::tests::a_partial_selection_can_route_to_what_its_entries_require ... ok
+test content_workspace::tests::copied_aboleth_keeps_book_stats_in_readable_tables ... ok
+test library::presentation::reading_tests::corrected_printing_errors_reach_the_reader ... ok
+test library::presentation::reading_tests::printed_hyphens_go_and_real_compounds_stay ... ok
+test library::presentation::reading_tests::run_in_titles_are_titles ... ok
+test library::reader::tests::an_encounter_counts_the_creatures_its_rows_bring ... ok
+test library::reader::tests::campaign_spell_uses_the_book_fact_order_and_true_flags_only ... ok
+test library::reader::tests::item_source_is_hidden_only_when_fully_represented ... ok
+test library::reader::tests::source_facts_keep_wrapped_materials_and_unrecognised_prose ... ok
+test content_workspace::tests::duplicate_keys_keep_both_files_and_other_content_available ... ok
+test library::presentation::reading_tests::across_the_corpus_named_actions_start_their_own_paragraph ... ok
+test library::spells::tests::dump_creatures ... ignored, needs SPLAT_CREATURE_PACKAGES and SPLAT_CREATURE_DUMP
+test link_rename::tests::a_changed_file_is_kept_and_named_and_undo_puts_back_each_file_it_still_owns ... ok
+test link_rename::tests::properties_that_would_not_read_stay_and_markdown_links_follow_the_file ... ok
+test lookup::embed::tests::an_embed_line_names_a_note_or_its_heading ... ok
+test lookup::embed::tests::an_embeds_words_leave_out_the_notes_comments ... ok
+test library::presentation::reading_tests::across_the_corpus_only_titles_turn_bold ... ok
+test library::presentation::reading_tests::across_the_corpus_number_rows_stay_rows ... ok
+test content_workspace::tests::unreadable_package_note_keeps_its_id_path_and_file_line ... ok
+test lookup::tests::a_new_name_keeps_the_dms_letters ... ok
+test content_workspace::tests::the_campaign_package_is_private_and_listed_with_the_packages ... ok
+test library::presentation::reading_tests::across_the_corpus_reflow_keeps_every_word_in_order ... ok
+test library::spells::tests::a_list_item_gives_its_name_and_the_level_cast ... ok
+test library::spells::tests::an_unchanged_frame_resolves_no_spell_again ... ok
+test lookup::tests::a_note_a_heading_and_past_play_are_all_found ... ok
+test lookup::tests::a_fact_has_one_home_and_shows_on_every_page_it_concerns ... ok
+test lookup::tests::a_typo_never_comes_before_a_result_as_typed ... ok
+test lookup::tests::a_package_named_campaign_is_not_the_dms_own_entry ... ok
+test content_workspace::tests::broken_or_deleted_package_manifest_keeps_entries_and_reports_repair ... ok
+test content_workspace::tests::changed_package_id_keeps_entries_and_repairs_the_actual_manifest ... ok
+test content_workspace::tests::each_missing_package_and_entry_is_one_issue ... ok
+test lookup::tests::a_result_links_by_name_when_that_finds_it_and_exactly_when_not ... ok
+test lookup::tests::a_typo_in_note_text_comes_last ... ok
+test lookup::tests::an_entry_file_finds_its_own_file_or_says_why ... ok
+test lookup::tests::bold_words_open_a_unique_note_and_search_missing_or_ambiguous_names ... ok
+test lookup::tests::broken_link_count_ignores_resolved_and_ambiguous_links ... ok
+test lookup::tests::campaign_aboleth_copy_has_no_false_broken_links ... ok
+test lookup::tests::a_changed_world_note_reads_only_itself ... ok
+test lookup::tests::a_place_inside_itself_is_reported_and_still_listed ... ok
+test content_workspace::tests::fmt_f1_readable_requirements_resolve_or_stay_flagged ... ok
+test lookup::tests::names_match_whole_words_only ... ok
+test lookup::tests::fmt_f1_world_references_use_file_key_id_then_unique_name ... ok
+test lookup::tests::opening_an_entry_from_elsewhere_clears_the_old_search ... ok
+test lookup::tests::package_files_are_checked_without_an_active_campaign ... ok
+test lookup::tests::links_resolve_as_obsidian_does_and_do_not_guess ... ok
+test lookup::tests::repaired_note_has_a_distinct_name_link_and_no_false_mention ... ok
+test lookup::tests::forward_returns_to_what_back_left_until_another_entry ... ok
+test lookup::tests::a_search_ranks_only_what_its_words_can_match ... ok
+test lookup::tests::moved_world_entries_keep_stat_block_place_and_npc_ids ... ok
+test lookup::tests::what_the_dm_wrote_ranks_as_typed_before_a_typo ... ok
+test lookup::tests::copied_world_notes_stay_visible_in_world_and_lookup ... ok
+test lookup::tests::the_creature_picker_puts_a_typo_last ... ok
+test content_workspace::tests::manifest_write_preserves_identity_entries_and_supports_safe_undo ... ok
+test lookup::tests::moved_plain_note_changes_ephemeral_id_but_name_links_still_resolve ... ok
+test markdown_source::tests::a_heading_takes_the_readers_face_and_its_marks_are_quiet ... ok
+test markdown_source::tests::a_quote_reads_as_italic_with_its_mark_quiet ... ok
+test markdown_source::tests::a_timeline_reference_reads_as_its_words ... ok
+test markdown_source::tests::a_web_link_reads_as_its_words ... ok
+test markdown_source::tests::code_keeps_its_words_as_typed ... ok
+test markdown_source::tests::emphasis_shows_as_itself_and_keeps_its_marks ... ok
+test markdown_source::tests::every_character_stays_in_order_whatever_the_markup ... ok
+test markdown_source::tests::list_and_quote_marks_are_quiet ... ok
+test markdown_source::tests::markup_that_is_not_closed_is_only_words ... ok
+test markdown_source::tests::only_splats_own_generated_mark_folds ... ok
+test markdown_source::tests::the_line_after_a_heading_is_plain_so_the_caret_is_its_usual_height ... ok
+test note_draft::body::tests::the_words_a_note_shows_are_counted_once_a_revision ... ok
+test note_editor::callout::tests::a_callout_is_read_from_its_first_line ... ok
+test note_editor::comments::tests::comments_are_found_outside_code ... ok
+test note_editor::folds::tests::a_change_costs_the_folds_one_read_of_the_headings ... ok
+test note_editor::folds::tests::a_fold_holds_while_its_words_are_the_ones_it_hid ... ok
+test lookup::tests::wiki_links_share_campaign_scope_aliases_headings_and_reference_keys ... ok
+test note_editor::history::tests::a_carried_edit_lands_where_the_followed_selection_is ... ok
+test note_editor::history::tests::a_view_behind_catches_up_by_changes ... ok
+test note_editor::history::tests::a_window_follows_the_words_and_holds_the_caret ... ok
+test note_editor::history::tests::a_window_holds_its_selection ... ok
+test note_editor::history::tests::a_write_that_normalises_moves_its_selection ... ok
+test note_editor::history::tests::the_changes_between_two_words_make_the_newer ... ok
+test lookup::tests::words_find_a_name_in_any_order_and_with_a_typo ... ok
+test note_editor::markdown_keys::tests::a_url_over_words_links_them ... ok
+test lookup::tests::world_entries_form_a_tree_and_name_themselves_in_mentions ... ok
+test lookup::tests::a_write_while_a_read_runs_lands_in_the_next_index ... ok
+test note_editor::structure::tests::a_byte_names_its_block_and_its_task ... ok
+test note_editor::tests::a_caret_move_changes_no_byte ... ok
+test note_editor::tests::a_hold_at_rest_opens_at_its_end ... ok
+test note_editor::tests::a_hold_ends_with_whole_pairs ... ok
+test note_editor::tests::a_hold_inside_the_open_block_is_the_selection ... ok
+test note_editor::tests::a_hold_inside_the_seat_keeps_its_bytes ... ok
+test note_editor::tests::a_hold_shows_its_part_in_the_seat ... ok
+test note_editor::tests::a_kept_selection_is_one_the_dm_made ... ok
+test note_editor::tests::a_new_note_is_at_rest_until_it_opens ... ok
+test note_editor::tests::a_selection_the_change_touches_becomes_a_caret_at_its_end ... ok
+test note_editor::tests::a_task_box_changes_one_byte ... ok
+test note_editor::history::tests::a_late_edit_lands_exactly_once ... ok
+test note_editor::tests::each_leaf_block_and_blank_run_is_one_segment ... ok
+test note_editor::tests::every_move_from_a_hold ... ok
+test note_editor::history::tests::the_history_replays_to_the_words ... ok
+test note_editor::tests::an_edit_changes_only_the_seat ... ok
+test note_editor::tests::no_move_panics_on_any_number ... ok
+test note_editor::tests::the_seat_is_the_segments_the_selection_touches ... ok
+test note_editor::tests::typing_joins_and_a_move_or_newline_starts_a_step ... ok
+test note_editor::tests::seat_matches_the_touched_segments ... ok
+test note_editor::tests::widen_then_settle ... ok
+test note_editor::tests::segments_cover_the_source ... ok
+test note_template::tests::names_and_formats_fill_and_an_unknown_one_stays ... ok
+test note_template::tests::a_templates_own_properties_stay_and_splats_are_added ... ok
+test npc_generator::tests::a_bad_table_says_so_and_the_list_stands_in ... ok
+test npc_generator::tests::a_campaign_table_replaces_only_its_own_part ... ok
+test npc_generator::tests::a_reroll_changes_one_part_and_keeps_the_others ... ok
+test npc_generator::tests::the_first_table_decides_its_key_even_when_it_is_bad ... ok
+test npc_generator::tests::the_first_table_wins_and_other_keys_are_left_alone ... ok
+test npc_generator::tests::the_same_dice_give_the_same_npc_and_every_list_entry_can_come_up ... ok
+test npc_generator::tests::with_no_tables_the_built_in_lists_give_a_name_and_three_attributes ... ok
+test persistence::tests::external_edits_are_preserved ... ok
+test persistence::tests::ambiguous_legacy_links_block_writes_and_preserve_file ... ok
+test persistence::tests::invalid_and_future_settings_are_preserved ... ok
+test persistence::tests::module_registration_round_trips_without_changing_campaigns ... ok
+test persistence::tests::legacy_versions_preserve_ids_paths_and_unique_links_without_rewriting ... ok
+test roll_table::tests::a_bad_first_column_is_named_in_curly_quotes ... ok
+test persistence::tests::rejects_duplicate_remote_links_including_numeric_aliases ... ok
+test roll_table::tests::a_table_must_cover_what_its_dice_can_roll ... ok
+test roll_table::tests::a_tables_roll_state_follows_its_control ... ok
+test roll_table::tests::a_marker_finds_the_table_right_after_it_and_no_later_one ... ok
+test roll_table::tests::a_typed_result_finds_its_row_without_dice ... ok
+test roll_table::tests::markers_need_their_key_and_dice ... ok
+test roll_table::tests::two_notes_with_one_table_keep_their_own_results ... ok
+test rolls::tests::a_bonus_is_its_own_part_and_bad_words_are_refused ... ok
+test rolls::tests::a_check_has_no_natural_mark ... ok
+test rolls::tests::a_run_change_adds_to_the_bonus_and_says_what_it_replaced ... ok
+test rolls::tests::a_stat_block_gives_one_chip_per_action_in_order_and_skips_the_printed_quote ... ok
+test rolls::tests::a_tile_says_where_its_action_lands ... ok
+test rolls::tests::a_tile_shows_a_runs_changes_in_the_numbers_it_rolls ... ok
+test rolls::tests::advantage_keeps_the_higher_d20_and_the_log_names_both ... ok
+test rolls::tests::an_attack_rolls_its_damage_critical_on_a_natural_20 ... ok
+test rolls::tests::critical_damage_doubles_dice_and_keeps_each_type ... ok
+test sheet_writer::tests::a_claim_settles_before_it_saves_and_another_computer_waits_until_it_runs_out ... ok
+test sheet_writer::tests::a_name_that_needs_quotes_reads_back ... ok
+test sheet_writer::tests::a_note_that_cannot_be_written_stops_automatic_saves ... ok
+test sheet_writer::tests::a_note_that_is_not_splats_is_never_replaced_and_stops_automatic_saves ... ok
+test sheet_writer::tests::a_released_turn_goes_to_the_next_computer ... ok
+test rolls::tests::a_tiles_number_is_its_place_in_the_whole_list_of_actions ... ok
+test sheet_writer::tests::an_end_too_far_ahead_comes_from_a_wrong_clock_and_does_not_hold_the_turn ... ok
+test sheet_writer::tests::the_holder_renews_only_when_half_its_turn_has_gone ... ok
+test sheet_writer::tests::two_claims_that_obsidian_sync_merged_name_one_holder_for_both ... ok
+test test_support::tests::cached_work_verdicts_fail_on_their_faults ... ok
+test world::attach::tests::a_saved_image_has_a_free_name_and_its_undo_keeps_a_changed_file ... ok
+test world::attach::tests::an_image_is_what_its_bytes_say_and_its_embed_names_it ... ok
+test world::attach::tests::an_image_goes_where_obsidian_puts_it_while_splat_can_show_it ... ok
+test note_editor::markdown_keys::tests::select_drawn_cuts_no_construct ... ok
+test note_editor::markdown_keys::tests::select_drawn_cuts_no_construct_in_fixed_notes ... ok
+test world::edit::tests::iter11_d_fd2_unread_values_name_their_text_and_line ... ok
+test lookup::tests::search_ranks_exact_then_prefix_then_word_and_covers_built_in_content ... ok
+test note_editor::tests::undo_and_redo_give_back_exact_bytes ... ok
+test lookup::tests::the_generator_reads_world_notes_and_not_session_notes ... ok
+test world::checks::tests::the_checks_find_open_questions_and_facts_with_no_home_or_two ... ok
+test world::edit::tests::iter10_d_sd1_overwrite_adds_the_draft_group_and_keeps_the_outside_group ... ok
+test lookup::tests::link_names_find_what_a_search_of_every_item_finds ... ok
+test world::edit::tests::iter10_d_sd1_overwrite_removes_only_the_draft_group ... ok
+test lookup::tests::mentions_cost_the_text_and_match_the_plain_rule ... ok
+test world::edit::tests::iter11_d_sd1_groups_compare_by_target ... ok
+test world::edit::tests::iter8_fd5_object_groups_are_rejected_by_the_note_reader ... ok
+test world::edit::tests::iter11_d_sd1_overwrite_adds_a_group_once_when_obsidian_added_it_too ... ok
+test world::edit::tests::iter11_d_sd1_overwrite_removes_a_group_obsidian_respelled ... ok
+test lookup::tests::one_link_rule_for_lookup_and_the_use_index ... ok
+test world::edit::tests::iter8_d2_clean_edit_notices_repair_when_another_field_is_still_unread ... ok
+test world::edit::tests::iter8_d2_other_edits_keep_unread_group_bytes ... ok
+test world::edit::tests::iter8_d2_unread_object_groups_cannot_be_replaced_by_edit ... ok
+test world::edit::tests::the_title_line_and_front_matter_stay_out_of_the_text ... ok
+test world::file_fault::tests::iter18_d_kinds_come_from_the_error_kind_and_hide_system_words ... ok
+test world::file_fault::tests::iter18_d_world_reads_and_saves_name_the_file_not_the_system ... ok
+test world::first_image_tests::the_first_image_shown ... ok
+test world::lines::tests::a_line_knows_its_dates_and_its_long_sentences ... ok
+test world::lines::tests::a_log_line_goes_at_the_end_of_the_log_and_makes_one_when_needed ... ok
+test world::lines::tests::a_long_line_shows_the_words_around_the_name ... ok
+test world::lines::tests::a_note_reads_as_lines_with_their_headings_labels_and_links ... ok
+test world::lines::tests::a_note_that_starts_with_a_list_has_no_summary ... ok
+test world::lines::tests::the_first_heading_is_the_title_and_a_log_keeps_its_own_headings ... ok
+test world::properties::tests::a_front_matter_that_does_not_parse_names_its_line ... ok
+test world::properties::tests::aliases_and_tags_read_as_obsidian_writes_them ... ok
+test world::repair::tests::iter5_d_repair_keeps_bad_input_and_does_not_write_on_read ... ok
+test world::repair::tests::iter5_d_repair_keeps_draft_when_source_disappears_and_recovers ... ok
+test world::edit::tests::iter8_fd5_adding_a_group_keeps_untouched_stored_values ... ok
+test world::edit::tests::iter9_d_source_preparation_stays_behind_the_generation_cache ... ok
+test world::edit::tests::iter12_d_ad2_overwrite_that_only_changes_unread_groups_writes_nothing ... ok
+test world::edit::tests::save_writes_every_change_once_keeps_the_identity_and_undoes ... ok
+test world::edit::tests::iter9_d_readable_group_add_keeps_raw_group_text ... ok
+test world::tests::a_generated_npc_saves_its_attributes_and_never_replaces_a_note ... ok
+test world::edit::tests::iter9_d_failed_reads_and_two_faults_keep_disk_bytes ... ok
+test world::tests::a_new_entry_parses_and_never_replaces_a_note ... ok
+test world::tests::a_note_is_found_by_its_role_and_not_its_folder ... ok
+test world::tests::a_session_folder_at_the_root_hides_no_world_note ... ok
+test world::tests::an_add_to_fight_refusal_belongs_to_its_campaign_and_run ... ok
+test world::tests::dates_count_back_from_day_one_and_say_a_span_once ... ok
+test world::edit::tests::iter9_d_read_and_live_changes_keep_reported_unread_disk_bytes ... ok
+test world::tests::groups_save_as_a_list_and_an_empty_list_leaves_no_property ... ok
+test world::tests::headings_skip_code_and_keep_their_words ... ok
+test world::tests::i19_h1_world_notice_names_the_change_and_undo ... ok
+test world::tests::integrity_d27_focus_checks_include_run_json_files ... ok
+test lookup::tests::the_indexed_search_finds_what_ranking_every_item_finds ... ok
+test lookup::tests::world_picker_lists_follow_the_last_load ... ok
+test world::edit::tests::lead_review_a_discarded_draft_belongs_to_its_campaign ... ok
+test world::tests::a_change_result_reads_its_file_only_at_a_new_index_load ... ok
+test world::tests::a_file_rename_reads_the_files_again_before_it_decides ... ok
+test world::tests::iter15_d_ad2_the_card_promises_the_path_the_save_writes ... ok
+test world::tests::iter12_d_fd1_a_place_with_two_matches_needs_fixing ... ok
+test world::tests::iter9_lead_duplicate_with_one_path_names_no_other_file ... ok
+test world::tests::links_become_reader_links_outside_code ... ok
+test world::tests::making_an_npc_links_its_creature_and_keeps_that_creatures_file ... ok
+test world::tests::obsidian_paths_encode_query_characters_spaces_and_unicode ... ok
+test world::tests::a_crlf_note_is_read_with_line_feeds_and_rewritten_only_when_its_text_is ... ok
+test world::tests::iter24_d_fd5_file_rename_is_guarded_and_undone ... ok
+test world::tests::renaming_links_keeps_aliases_headings_code_and_other_targets ... ok
+test world::tests::a_file_rename_costs_the_frame_the_same_at_any_size ... ok
+test world::tests::title_line_actions_keep_their_words_beside_or_under_the_title ... ok
+test world::tests::plain_note_creation_uses_a_stable_path_identity_and_never_replaces_a_file ... ok
+test world::tests::world_identity_repair_writes_only_its_file_and_undo_keeps_later_edits ... ok
+test world::texts::tests::join_keeps_the_head_and_split_gives_the_words_back ... ok
+test world::edit::tests::iter9_d_readable_list_layouts_keep_raw_groups ... ok
+test world::tests::a_log_line_follows_the_disk_and_a_failed_write_keeps_the_words ... ok
+test world::tests::r9_status_shows_in_the_status_row_or_on_the_kind_line_never_both ... ok
+test world::tests::undo_restores_exact_bytes_and_refuses_a_later_disk_edit ... ok
+test library::index::tests::the_index_finds_what_testing_every_note_finds ... ok
+test world::tests::a_change_in_play_writes_the_field_and_a_log_line_and_one_undo_removes_both ... ok
+test world::tests::iter13_d_sd2_mixed_link_problems_need_fixing_and_missing_ones_are_broken ... ok
+test world::tests::iter8_d2_compact_reader_warns_only_for_nonempty_unresolved_links ... ok
+test world::tests::s30_both_readers_show_the_same_value_rows_and_change ... ok
+test world::tests::iter11_d_fd1_each_missing_group_is_a_broken_link ... ok
+test world::tests::iter8_optional_links_warn_only_when_set_and_unresolved ... ok
+test world::tests::every_world_write_saves_unsaved_text_words_first ... ok
+test library::index::tests::a_search_reads_only_the_notes_its_words_or_facts_can_match ... ok
+test library::index::tests::a_followed_index_is_a_new_index ... ok
+test lookup::tests::a_changed_world_note_is_followed_as_a_load_reads_it ... ok
+
+test result: ok. 294 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 4.48s
+
+     Running unittests src/lib.rs (target/debug/deps/splat_design-07e05392b161e029)
+
+running 49 tests
+test design::comparison::tests::alignment_preserves_both_sources_and_marks_only_real_gaps ... ok
+test design::components::adjacent_draft_lines_form_one_change ... ok
+test design::components::tests::bloodied_is_half_or_less_and_zero_stands_alone ... ok
+test design::components::iter3_comparisons_count_only_actual_insertions_and_deletions ... ok
+test design::components::tests::counts_use_separators_and_hide_zero ... ok
+test design::fitting::tests::the_selector_takes_the_first_fit_in_order ... ok
+test design::layout::tests::title_placement_follows_the_ruling_at_each_boundary ... ok
+test design::list_place::tests::a_frame_where_nothing_changed_looks_at_one_row ... ok
+test design::list_place::tests::a_list_keeps_its_top_row_by_id_for_each_campaign_and_view ... ok
+test design::memo::tests::a_memo_works_once_per_change ... ok
+test design::outcome::tests::a_chosen_count_groups_its_digits ... ok
+test design::outcome::tests::a_fault_has_one_form_and_its_tone_from_its_severity ... ok
+test design::outcome::tests::a_file_line_opens_the_right_place ... ok
+test design::outcome::tests::outside_words_get_a_capital_and_an_end_mark ... ok
+test design::outcome::tests::a_template_is_a_sentence_in_the_dms_words ... ok
+test design::results::tests::a_failed_undo_keeps_its_entry_and_its_order ... ok
+test design::results::tests::a_result_shows_only_in_its_own_scope ... ok
+test design::results::refusal::tests::each_refused_act_says_what_was_not_done_why_and_the_next_step ... ok
+test design::list_place::tests::the_least_recently_used_place_leaves_first ... ok
+test design::layout::bans::tests::the_syntax_rules_find_aliases_and_hand_made_reasons ... ok
+test design::results::tests::a_ticket_reaches_only_its_own_entry ... ok
+test design::results::tests::each_object_keeps_the_order_its_own_action_issued ... ok
+test design::save_row::tests::one_function_decides_the_word_the_weight_and_the_reason ... ok
+test design::save_row::tests::only_the_origin_makes_a_draft_new ... ok
+test design::results::tests::a_timed_store_does_no_entry_work_before_its_end ... ok
+test design::results::tests::end_events_do_what_the_kind_says ... ok
+test design::results::tests::reconcile_revises_each_entry_in_place ... ok
+test design::save_row::tests::the_word_takes_its_causes_tone ... ok
+test design::save_row::tests::the_lock_reason_names_save_only_while_save_would_run ... ok
+test design::text_draft::tests::each_byte_change_is_a_new_revision_and_nothing_else_is ... ok
+test design::tokens::tests::neighbouring_meanings_have_distinct_colours ... ok
+test design::tokens::tests::large_text_and_ui_tokens_meet_three_to_one ... ok
+test design::tokens::tests::no_pure_black_or_white_in_the_neutrals ... ok
+test design::tokens::tests::row_states_stand_apart ... ok
+test design::tokens::tests::text_tokens_meet_contrast_on_their_surfaces ... ok
+test design::tokens::tests::the_current_row_stands_out_and_its_text_stays_readable ... ok
+test design::tokens::tests::the_run_scale_grows_only_when_rows_fit ... ok
+test state_context::tests::a_pass_moves_the_frame_clock_and_counts ... ok
+test design::lint::no_lint_level_frees_raw_calls_outside_the_source ... ok
+test state_context::tests::a_slot_keeps_its_value_by_its_type_and_its_key ... ok
+test design::lint::the_lint_finds_what_it_should ... ok
+test state_context::tests::the_soonest_repaint_request_wins_and_is_taken_once ... ok
+test design::lint::format_owners_reject_old_fractions_and_sheet_separators ... ok
+test design::lint::the_message_rules_find_what_they_should ... ok
+test design::comparison::tests::repeated_and_empty_lines_keep_the_longest_unchanged_sequence ... ok
+test frame_clock::tests::the_frame_clock_is_read_only_where_a_timer_starts_or_ends ... ok
+test design::results::tests::staged_calls_only_shrink ... ok
+test design::results::tests::results_are_never_behind_interior_mutability ... ok
+test design::lint::raw_colours_and_sizes_stay_inside_the_design_system ... ok
+
+test result: ok. 49 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.79s
+
+     Running unittests src/lib.rs (target/debug/deps/splat_encounters_ui-9cb3e0d4884e9921)
+
+running 329 tests
+test encounter_run::dock::tests::amount_reads_a_sign_as_its_verb_and_a_sum_as_its_total ... ok
+test encounter_run::rolling::tests::a_grant_that_waits_to_be_sent_can_be_spent_only_once ... ok
+test encounter_run::rolling::tests::a_condition_only_the_dm_knows_asks_before_the_roll ... ok
+test encounter_run::rolling::tests::a_rule_of_advantage_spends_inspiration_before_the_roll ... ok
+test encounter_run::rolling::tests::a_rule_of_reroll_rerolls_the_d20_after_the_roll ... ok
+test encounter_run::rolling::tests::a_condition_the_run_can_tell_picks_the_damage ... ok
+test encounter_run::dock::tests::enter_on_amount_acts_on_every_target_or_keeps_the_words_with_a_reason ... ok
+test encounter_run::rolling::tests::a_rule_of_reroll_rerolls_any_die_of_a_roll_made_for_a_player ... ok
+test encounter_run::rolling::tests::a_players_save_damage_can_reroll_a_die_for_all_of_its_targets ... ok
+test encounter_run::rolling::tests::a_lone_target_that_saves_is_given_its_half_and_its_row_says_so ... ok
+test encounter_run::rolling::tests::a_save_finishes_when_its_damage_applies_and_undo_arms_it_again ... ok
+test encounter_run::rolling::tests::a_result_stays_with_its_participant_when_rows_move_or_go ... ok
+test encounter_run::rolling::tests::a_saves_damage_follows_its_condition_or_asks_when_the_targets_differ ... ok
+test encounter_run::rolling::tests::a_sync_that_starts_later_is_sent_the_spent_inspiration ... ok
+test encounter_run::rolling::tests::an_attack_armed_with_advantage_says_so_in_its_hint_and_on_each_row ... ok
+test encounter_run::rolling::tests::an_armed_attack_rolls_against_each_clicked_row_and_its_damage_fills_amount ... ok
+test encounter_run::rolling::tests::an_attack_shows_its_total_against_the_rows_ac_with_no_verdict ... ok
+test encounter_run::rolling::tests::an_attacks_results_end_with_the_next_action_or_turn_and_not_with_stop ... ok
+test encounter_run::rolling::tests::applied_damage_ends_the_chance_to_reroll ... ok
+test encounter_run::rolling::tests::inspiration_pays_for_advantage_on_one_roll_of_an_armed_action ... ok
+test encounter_run::rolling::tests::damage_that_a_condition_settled_is_rolled_again_for_new_targets ... ok
+test encounter_run::rolling::tests::the_chance_to_hit_counts_natural_ones_and_twenties_and_advantage ... ok
+test encounter_run::rolling::tests::a_check_rolls_at_once_onto_the_actors_row_and_a_save_falls_back_to_the_modifier ... ok
+test encounter_run::rolling::tests::a_selection_by_the_keyboard_ends_the_saves_damage_and_its_reroll ... ok
+test encounter_run::rolling::tests::a_rows_menu_rolls_a_targets_save_again_and_keeps_every_target ... ok
+test encounter_run::rolling::tests::a_save_reroll_ends_when_its_action_stops_or_its_targets_change ... ok
+test encounter_run::rolling::tests::a_step_that_applies_no_amount_and_a_typed_amount_leave_the_saves_damage_right ... ok
+test encounter_run::rolling::tests::a_second_roll_and_a_reroll_keep_the_current_damage_and_the_half_marks ... ok
+test encounter_run::rolling::tests::a_selection_by_the_keyboard_does_not_keep_damage_a_condition_settled ... ok
+test encounter_run::rolling::tests::spent_inspiration_stays_with_the_run_until_the_sheet_shows_none ... ok
+test encounter_run::rolling::tests::a_target_added_after_the_roll_shows_what_enter_gives_it_not_an_older_result ... ok
+test encounter_run::rolling::tests::amount_follows_the_targets_the_saves_and_the_half_marks ... ok
+test encounter_run::rolling::tests::undo_of_the_turn_never_shows_an_older_result_over_a_new_saves_words ... ok
+test encounter_run::rolling::tests::undo_of_a_saves_damage_takes_a_later_actions_result_and_reroll_away ... ok
+test encounter_run::rolling::tests::a_new_saves_damage_takes_an_older_result_off_its_target ... ok
+test encounter_run::rolling::tests::without_an_inspiration_rule_nobody_has_inspiration ... ok
+test encounter_run::tests::a_change_with_nobody_present_ends_and_says_so ... ok
+test encounter_run::tests::a_changed_creature_is_no_longer_identical_to_its_like ... ok
+test encounter_run::tests::a_change_made_after_stopping_sync_by_hand_is_kept_too ... ok
+test encounter_run::tests::a_change_the_sheet_already_has_is_not_a_conflict ... ok
+test encounter_run::tests::a_change_made_during_a_stop_survives_reconnect_as_a_conflict ... ok
+test encounter_run::tests::a_change_not_yet_sent_when_the_session_ends_is_kept_too ... ok
+test encounter_run::tests::a_change_to_another_row_moves_it_and_keeps_the_turn ... ok
+test encounter_run::tests::a_change_to_the_maximum_alone_still_says_so ... ok
+test encounter_run::tests::a_ctrl_click_on_the_selected_row_gives_the_selection_to_another_target ... ok
+test encounter_run::tests::a_changed_file_stops_saving_and_autosave_does_not_retry ... ok
+test encounter_run::tests::a_delay_past_an_absent_row_acts_later_this_round ... ok
+test encounter_run::tests::a_condition_recorded_before_the_first_read_is_kept_as_a_conflict ... ok
+test encounter_run::tests::a_creature_form_says_what_it_still_needs ... ok
+test encounter_run::tests::a_conflict_choice_is_a_named_undo_step ... ok
+test encounter_run::tests::a_dice_roll_stays_in_the_log_and_is_not_an_undo_step ... ok
+test encounter_run::tests::a_delete_knows_about_changes_that_never_reached_dnd_beyond ... ok
+test encounter_run::rolling::tests::no_damage_takes_the_place_of_a_result_applied_before ... ok
+test encounter_run::tests::a_changed_arrival_keeps_its_changes_through_setup_and_combat ... ok
+test encounter_run::tests::a_drop_uses_the_total_typed_beside_the_group_and_a_failure_keeps_it ... ok
+test encounter_run::tests::a_file_this_campaign_cannot_open_is_unreadable ... ok
+test encounter_run::tests::a_deleted_run_comes_back_as_it_was ... ok
+test encounter_run::tests::a_creature_found_in_the_campaign_keeps_its_values_unless_the_dm_types_others ... ok
+test encounter_run::tests::a_failed_roll_leaves_the_dice_where_they_were ... ok
+test encounter_run::tests::a_display_name_cannot_share_a_number_given_to_a_duplicate ... ok
+test encounter_run::tests::a_first_sync_with_no_change_is_ordinary_and_names_what_it_replaced ... ok
+test encounter_run::tests::a_creature_made_up_at_the_table_joins_is_undone_and_stays_in_the_saved_run ... ok
+test encounter_run::tests::a_monster_does_not_carry_anything ... ok
+test encounter_run::tests::a_condition_recorded_while_stopped_survives_a_close_as_a_conflict ... ok
+test encounter_run::tests::a_group_added_in_setup_gets_fresh_keys_full_hp_and_one_roll ... ok
+test encounter_run::tests::a_maximum_set_while_sync_was_off_is_replaced_only_with_a_message ... ok
+test encounter_run::tests::a_maximum_the_sheet_decides_is_refused_with_the_reason_not_replaced ... ok
+test encounter_run::tests::a_named_step_undoes_as_before_with_sync_on ... ok
+test encounter_run::tests::a_row_placed_while_the_current_row_waits_goes_beside_the_others ... ok
+test encounter_run::tests::a_group_added_mid_round_takes_its_place_and_the_current_turn_stays ... ok
+test encounter_run::tests::a_player_starts_from_the_last_fight_and_the_sheet_is_one_step_back ... ok
+test encounter_run::tests::a_run_that_keeps_the_party_synced_starts_by_itself_and_respects_a_stop ... ok
+test encounter_run::tests::a_read_only_sheet_leaves_the_runs_value_alone_at_a_first_read ... ok
+test encounter_run::tests::a_run_keeps_its_encounter_and_says_how_it_stands ... ok
+test encounter_run::tests::a_run_offers_its_encounters_groups_and_those_for_any_encounter ... ok
+test encounter_run::tests::a_later_rest_restores_saved_setup_once_with_undo_but_keeps_combat_hp ... ok
+test encounter_run::tests::a_run_with_a_schema_one_copy_does_not_open_and_is_kept ... ok
+test encounter_run::tests::a_save_from_before_groups_and_overrides_still_opens ... ok
+test encounter_run::tests::a_session_that_ends_stops_each_sync_says_so_and_keeps_unsent_changes_counted ... ok
+test encounter_run::tests::a_saved_run_keeps_a_roster_slots_overrides ... ok
+test encounter_run::tests::a_saved_run_keeps_its_encounter_and_an_older_save_has_none ... ok
+test encounter_run::tests::a_run_saved_before_undo_was_kept_still_opens ... ok
+test encounter_run::tests::a_setup_with_nothing_done_is_untouched_until_sync_changes_it ... ok
+test encounter_run::tests::a_saved_run_reopens_with_added_groups_and_their_changes ... ok
+test encounter_run::tests::a_close_with_no_change_reads_as_usual_after_it ... ok
+test encounter_run::tests::a_steps_footer_result_belongs_to_its_step ... ok
+test encounter_run::tests::a_search_shows_the_whole_name_first_then_names_that_start_with_it ... ok
+test encounter_run::tests::a_sync_stopped_as_a_duplicate_does_not_hide_stop_sync ... ok
+test encounter_run::tests::a_table_roll_keeps_its_row_in_the_log_and_undo_takes_it_back ... ok
+test encounter_run::tests::a_sync_panel_choice_keeps_earlier_steps ... ok
+test encounter_run::tests::a_tie_out_of_roster_order_is_no_change_to_wait_for ... ok
+test encounter_run::tests::a_tie_keeps_its_order_unless_the_campaign_uses_the_roster ... ok
+test encounter_run::tests::a_sheet_update_drops_an_atomic_step_and_logs_its_unsafe_earlier_steps ... ok
+test encounter_run::tests::a_spell_slot_not_sent_asks_after_a_restart_of_sync_and_a_close_says_it_is_lost ... ok
+test encounter_run::tests::a_turn_that_moves_from_another_page_lets_go_of_the_targets ... ok
+test encounter_run::tests::a_tie_with_the_current_turn_goes_after_it_and_keeps_the_group_together ... ok
+test encounter_run::tests::a_sheet_update_keeps_unrelated_steps_and_never_restores_old_sheet_values ... ok
+test encounter_run::tests::a_stop_for_one_player_lasts_after_the_run_reopens ... ok
+test encounter_run::tests::a_sheet_update_names_conditions_and_temp_hp_from_what_to_what ... ok
+test encounter_run::tests::a_slots_starting_hp_stands_only_when_it_fits_the_changed_maximum ... ok
+test encounter_run::tests::a_wrong_initiative_moves_its_row_and_the_turn_stays_with_one_step_back ... ok
+test encounter_run::tests::an_ended_fight_takes_no_arrivals_and_an_undo_of_the_ending_does ... ok
+test encounter_run::tests::a_turn_moves_each_effect_by_its_clock ... ok
+test encounter_run::tests::an_npc_joins_the_fight_under_their_own_name_and_undo_removes_them ... ok
+test encounter_run::tests::an_older_save_with_no_match_asks_rather_than_replaces ... ok
+test encounter_run::tests::an_open_run_reports_when_its_file_was_saved ... ok
+test encounter_run::tests::an_open_conflict_survives_stop_sync_and_a_close ... ok
+test encounter_run::tests::a_typed_total_uses_no_dice_under_any_rule ... ok
+test encounter_run::tests::after_a_restart_a_change_since_the_saved_values_is_kept ... ok
+test encounter_run::tests::an_absent_participant_needs_no_initiative_to_begin ... ok
+test encounter_run::tests::arrival_tie_can_move_before_and_undo_keeps_the_current_turn ... ok
+test encounter_run::tests::arrival_identity_and_round_survive_a_restart_and_undo_clears_them ... ok
+test encounter_run::tests::an_added_creature_counts_as_the_dms_step_and_follows_the_side_rule ... ok
+test encounter_run::tests::damage_before_the_first_read_is_kept_as_a_conflict ... ok
+test encounter_run::tests::arrivals_weigh_each_member_on_its_side_against_the_saved_levels ... ok
+test encounter_run::tests::damage_uses_temporary_hp_healing_caps_and_undo_restores_state ... ok
+test encounter_run::tests::each_override_reaches_the_participant_and_the_entry_is_not_touched ... ok
+test encounter_run::tests::by_side_joins_the_side_or_rolls_once_for_a_side_with_none ... ok
+test encounter_run::tests::group_summary_counts_members_and_changes ... ok
+test encounter_run::tests::failed_npc_roll_is_atomic_and_surprise_uses_disadvantage ... ok
+test encounter_run::tests::explicit_makes_each_addition_its_own_initiative_group ... ok
+test encounter_run::tests::close_is_refused_in_every_phase_while_sync_has_not_finished ... ok
+test encounter_run::tests::initiative_digits_merge_into_one_undo_step ... ok
+test encounter_run::tests::initiative_requires_input_preserves_dm_ties_and_rolls_use_supplied_bonus_once ... ok
+test encounter_run::tests::integrity_d11_a_missing_run_folder_is_reported ... ok
+test encounter_run::tests::initiative_groups_are_a_roll_choice_only_when_an_npc_has_a_group ... ok
+test encounter_run::tests::integrity_d23_renamed_runs_are_found_and_duplicates_are_named ... ok
+test encounter_run::tests::hp_above_the_sheets_maximum_never_sends_a_negative_value ... ok
+test encounter_run::tests::an_older_save_whose_match_equals_the_run_asks_once ... ok
+test encounter_run::tests::individual_rolls_each_member_alone_and_a_typed_total_still_applies_to_all ... ok
+test encounter_run::tests::a_sheet_change_while_the_run_was_closed_removes_that_characters_saved_steps ... ok
+test encounter_run::tests::a_group_that_cannot_join_leaves_the_run_as_it_was ... ok
+test encounter_run::tests::identical_rolls_once_for_a_mixed_group_with_the_first_members_bonus ... ok
+test encounter_run::tests::identical_keeps_a_group_as_one_roll_when_npcs_are_rolled_later ... ok
+test encounter_run::tests::integrity_d25_an_external_run_folder_still_checks_the_campaign ... ok
+test encounter_run::tests::iter_2_b_concentration_undo_names_the_recorded_direction ... ok
+test encounter_run::tests::iter_3_b_exhaustion_undo_names_both_levels_and_restores_them ... ok
+test encounter_run::tests::an_open_conflict_is_found_again_after_an_app_close_or_a_crash ... ok
+test encounter_run::tests::iter4_b_resumed_setup_blocks_unread_rows_and_rereads_only_the_changed_file ... ok
+test encounter_run::tests::live_initiative_says_whether_the_place_has_passed ... ok
+test encounter_run::tests::integrity_d25_a_moved_campaign_is_never_created_again ... ok
+test encounter_run::tests::iter_3_b_legacy_recovery_copy_keeps_its_number_and_file ... ok
+test encounter_run::tests::keeping_this_run_replaces_the_changed_file_and_saving_works_again ... ok
+test encounter_run::tests::keeping_the_party_synced_is_saved_and_older_saves_load_with_it_off ... ok
+test encounter_run::tests::moving_an_arrival_before_a_shared_roll_keeps_both_blocks_and_waits ... ok
+test encounter_run::tests::iter7_b_preserved_recovery_copy_starts_with_copy_number ... ok
+test encounter_run::tests::iter_1_b_invalid_arrival_totals_keep_text_and_run_unchanged ... ok
+test encounter_run::tests::missing_or_inconsistent_health_requires_dm_input ... ok
+test encounter_run::tests::no_overrides_behave_and_save_exactly_as_before ... ok
+test encounter_run::tests::next_up_skips_absent_and_dates_are_calendar_dates ... ok
+test encounter_run::tests::one_npc_roll_can_use_another_rule_and_the_campaign_rule_stays ... ok
+test encounter_run::tests::one_amount_on_several_targets_is_one_step_and_half_rounds_down ... ok
+test encounter_run::tests::only_the_dm_moves_a_run_on_the_timeline ... ok
+test encounter_run::tests::panel_choice_does_not_claim_the_sheet_changed ... ok
+test encounter_run::tests::remote_choice_undo_names_one_or_many_characters ... ok
+test encounter_run::tests::names_in_one_addition_never_match_each_other_and_huge_numbers_do_not_overflow ... ok
+test encounter_run::tests::npc_rolls_follow_campaign_grouping_and_never_change_player_initiative ... ok
+test encounter_run::tests::numbers_go_on_from_names_already_in_the_fight_and_a_lone_name_stays_plain ... ok
+test encounter_run::tests::recovery_copies_resume_the_last_closed_run_and_preserve_external_bytes ... ok
+test encounter_run::tests::recovery_copies_keep_the_name_and_number_each_copy ... ok
+test encounter_run::tests::resolved_starting_state_is_independent_for_each_placement ... ok
+test encounter_run::tests::removing_a_condition_the_sheet_holds_is_kept_too ... ok
+test encounter_run::tests::shared_run_state_words_never_show_round_zero ... ok
+test encounter_run::tests::saved_row_keeps_the_close_dialog_change_label ... ok
+test encounter_run::tests::sheet_notice_counts_characters_in_a_combined_update ... ok
+test encounter_run::tests::sync_party_starts_only_those_that_are_off_and_keeps_a_conflict ... ok
+test encounter_run::tests::conditions_concentration_notes_and_manual_ending_can_be_undone ... ok
+test encounter_run::tests::someone_back_with_no_initiative_is_last_until_the_dm_sets_it ... ok
+test encounter_run::tests::the_prep_tab_separates_a_runs_words_from_its_setup ... ok
+test encounter_run::tests::the_current_row_keeps_its_turn_and_moves_when_it_ends ... ok
+test encounter_run::tests::the_same_group_can_be_added_twice_with_separate_creatures ... ok
+test encounter_run::tests::the_undo_notice_clears_on_the_next_run_action ... ok
+test encounter_run::tests::shared_rolls_are_quiet_but_an_independent_equal_total_needs_a_ruling ... ok
+test encounter_run::tests::saving_as_a_new_run_keeps_both_files ... ok
+test encounter_run::tests::the_existing_controls_settle_a_reconnect_conflict ... ok
+test encounter_run::tests::undo_names_the_last_action_and_each_step_goes_back ... ok
+test encounter_run::tests::turns_wrap_skip_absent_keep_identity_and_do_not_grant_returning_actor_extra_turn ... ok
+test encounter_run::tests::undo_before_the_first_read_after_a_restart_is_a_conflict_and_not_a_silent_write ... ok
+test encounter_run::tests::unsent_when_the_session_ends_then_closed_still_asks ... ok
+test encounter_run::tests::redo_puts_back_the_undone_step_on_disk_first ... ok
+test encounter_run::tests::undo_after_a_stop_keeps_what_the_sheet_confirmed ... ok
+test encounter_run::tests::iter_1_b_saved_times_use_age_for_recent_calendar_days ... ok
+test encounter_run::view::tests::card_origin_does_not_repeat_a_name_change_and_joins_group_and_npc ... ok
+test encounter_run::view::tests::change_previews_keep_units_and_ordinals_their_suffix ... ok
+test encounter_run::view::tests::close_names_only_the_live_losses ... ok
+test encounter_run::tests::with_no_change_since_the_last_match_the_first_read_is_ordinary ... ok
+test encounter_run::view::tests::a_replaced_creature_keeps_its_stat_block_name_in_run_rows ... ok
+test encounter_run::tests::undo_takes_a_group_back_whole_and_its_dice_with_it ... ok
+test encounter_run::tests::use_the_saved_hp_is_its_own_step_and_undo_gives_back_the_full_hp ... ok
+test encounter_run::view::tests::hidden_independent_equal_rolls_say_two_tied ... ok
+test encounter_run::view::tests::iter10_b_undo_falls_back_to_its_word_when_a_name_is_lost ... ok
+test encounter_run::view::tests::iter23_s_am1_conflict_words_offer_a_close_only_when_it_can_happen ... ok
+test encounter_run::view::tests::death_saves_follow_party_and_recorded_counts ... ok
+test encounter_run::view::tests::closing_lists_changes_with_their_targets ... ok
+test encounter_run::view::tests::iter4_b_party_sync_off_is_once_in_header_and_mixed_rows_keep_their_state ... ok
+test encounter_run::view::tests::iter_1_b_arrival_total_accepts_blank_and_signed_whole_numbers ... ok
+test encounter_run::view::tests::iter_29_r1_g178_the_pending_line_names_what_waits ... ok
+test encounter_run::view::tests::run_snapshot_notice_distinguishes_unchanged_changed_unreadable_and_deleted ... ok
+test encounter_run::view::tests::iter_29_r1_the_heading_reserves_fight_after_before_the_title ... ok
+test encounter_run::view::tests::initiative_bonus_formats_and_parses_signed_values ... ok
+test encounter_run::view::tests::run_copy_ignores_an_unchanged_source_but_reports_hp_and_source_removal ... ok
+test encounter_run::view::tests::hidden_shared_roll_of_three_has_no_tie_warning ... ok
+test encounter_run::view::tests::iter_2_b_undo_keeps_actions_directions_amounts_and_copy_numbers ... ok
+test encounter_run::view::tests::saving_wait_and_save_failure_have_distinct_statuses ... ok
+test encounter_run::view::tests::the_snapshot_notice_names_the_copy_once ... ok
+test encounter_run::view::tests::the_exhaustion_stepper_moves_one_level_a_step_and_stops_at_six ... ok
+test encounter_run::view::tests::run_snapshot_notice_ignores_metadata_but_keeps_model_and_prose_changes ... ok
+test encounter_run::tests::undo_steps_this_version_cannot_read_are_dropped_and_the_run_says_so_once ... ok
+test encounters::disk::tests::iter_23_b_fb1_differences_name_each_part_in_the_dms_words ... ok
+test encounter_run::tests::a_planned_groups_undo_puts_back_the_file_first ... ok
+test encounter_run::tests::saved_run_roundtrip_keeps_combat_state_and_rejects_external_edits ... ok
+test encounter_settings::tests::a_settings_conflict_leaves_the_old_runs_and_removes_staged_copies ... ok
+test encounter_run::tests::a_run_file_saved_before_effects_opens_with_its_steps_and_keeps_its_words ... ok
+test encounter_run::rolling::tests::a_save_rolls_each_targets_save_and_its_damage_once ... ok
+test encounter_run::tests::a_finished_run_keeps_its_results_and_undoing_the_end_syncs_again ... ok
+test encounters::groups::tests::a_group_discarded_in_the_plan_can_come_back_there ... ok
+test encounter_settings::tests::folder_move_keeps_every_run_and_does_not_replace_a_destination ... ok
+test encounter_run::tests::the_newest_steps_are_kept_when_all_of_them_do_not_fit ... ok
+test encounters::groups::tests::a_group_name_ends_at_its_column_or_clearly_before_it ... ok
+test encounter_run::tests::loot_rolls_after_the_end_and_keeps_each_lines_results_apart ... ok
+test encounters::groups::tests::a_group_edit_rechecks_the_last_validation_failure ... ok
+test encounters::groups::tests::a_bad_override_names_its_member_and_saves_nothing ... ok
+test encounters::groups::tests::a_creature_no_run_could_add_is_refused_when_the_group_is_saved ... ok
+test encounters::groups::tests::a_group_built_in_a_new_encounter_saves_with_it ... ok
+test encounters::groups::tests::a_different_group_clears_search_but_the_same_group_keeps_it ... ok
+test encounter_run::tests::a_full_undo_adds_less_to_the_run_file_than_the_run_itself ... ok
+test encounter_settings::tests::settings_roundtrip_and_external_manifest_edits_are_preserved ... ok
+test encounters::groups::tests::a_group_read_from_disk_says_why_it_cannot_be_added ... ok
+test encounters::groups::tests::a_group_saved_for_an_encounter_from_the_plan_is_not_linked_there ... ok
+test encounters::groups::tests::a_member_keys_its_form_by_its_identity_not_its_place ... ok
+test encounter_settings::tests::the_xp_budget_comes_from_the_rules_the_campaign_uses ... ok
+test encounters::groups::tests::a_group_given_to_another_owner_leaves_the_encounter_when_it_saves ... ok
+test encounters::groups::tests::a_group_that_cannot_be_saved_stops_the_whole_save_and_names_itself ... ok
+test encounters::groups::tests::a_group_that_cannot_save_stays_open_in_the_plan ... ok
+test encounters::groups::tests::an_encounter_draft_left_open_does_not_hide_a_plan_groups_undo ... ok
+test encounters::groups::tests::a_change_to_a_group_alone_leaves_the_encounter_note_as_it_is ... ok
+test encounters::groups::tests::a_link_in_the_note_stays_when_the_owner_does_not_change ... ok
+test encounters::groups::tests::a_run_is_offered_every_creature_but_a_linked_one ... ok
+test encounters::groups::tests::a_group_saved_from_the_plan_goes_back_to_it_and_a_rename_follows ... ok
+test encounters::groups::tests::a_group_saves_reopens_and_keeps_its_notes_and_order ... ok
+test encounters::groups::tests::a_group_taken_up_on_the_encounters_page_links_nothing_but_a_rename_still_follows ... ok
+test encounters::groups::tests::a_group_changed_on_disk_blocks_the_whole_save_and_keeps_the_draft ... ok
+test encounters::groups::tests::an_unread_changes_row_cannot_join_but_other_members_stay_usable ... ok
+test encounters::groups::tests::the_search_adds_to_the_group_the_dm_chose_or_else_to_the_roster ... ok
+test encounter_settings::tests::no_inspiration_rule_comes_first ... ok
+test encounters::groups::tests::a_group_can_belong_to_an_encounter_and_go_back_to_any ... ok
+test encounters::groups::tests::xp_uses_printed_values_or_standard_cr_rewards ... ok
+test encounters::history::tests::a_repeatable_encounter_stays_ready ... ok
+test encounters::history::tests::a_run_whose_encounter_is_gone_does_not_borrow_another_by_name ... ok
+test encounters::history::tests::an_ended_run_retires_its_encounter_unless_it_is_kept_in_ready ... ok
+test encounters::history::tests::an_old_save_matches_by_name_only_when_one_encounter_has_it ... ok
+test encounters::history::tests::an_unfinished_run_appears_only_in_progress ... ok
+test encounters::history::tests::history_follows_the_sessions_and_the_order_of_their_events ... ok
+test encounters::history::tests::recovery_copies_keep_their_encounter_without_guessing_between_duplicates ... ok
+test encounters::history::tests::the_open_run_counts_as_it_is_now_and_not_as_its_file_says ... ok
+test encounters::list::iter_2_c_tests::paused_duplicates_use_session_then_one_save_time ... ok
+test encounters::list::iter_2_c_tests::remove_is_offered_only_for_an_encounter_with_no_saved_run ... ok
+test encounters::settings_drafts::tests::a_draft_is_the_edited_fields_over_the_file ... ok
+test encounters::groups::tests::a_rename_leaves_links_that_may_mean_something_else_with_the_old_name ... ok
+test encounters::tests::a_body_is_replaced_and_the_frontmatter_stays ... ok
+test encounter_run::tests::the_undo_stack_keeps_its_limit_for_a_sync_choice_and_a_rest ... ok
+test encounters::tests::a_dirty_draft_of_the_other_kind_does_not_end_an_undo ... ok
+test encounters::groups::tests::integrity_d8_a_copied_group_keeps_both_files_and_offers_comparison ... ok
+test encounters::groups::tests::an_edit_keeps_what_the_editor_does_not_change ... ok
+test encounters::groups::tests::iter_1_b_available_members_join_a_partly_unavailable_group ... ok
+test encounters::groups::tests::undo_discard_brings_back_the_encounter_draft_results ... ok
+test encounters::groups::tests::undo_discard_brings_back_the_group_member_result ... ok
+test encounters::groups::tests::a_group_whose_encounter_is_gone_stays_usable_and_says_so ... ok
+test encounters::groups::tests::groups_saved_together_cannot_both_take_one_name_for_any_encounter ... ok
+test encounters::tests::a_changed_override_changes_the_roster_fingerprint_and_none_leaves_it_alone ... ok
+test encounters::tests::a_file_with_a_bad_override_says_which_slot_when_opened ... ok
+test encounters::tests::a_stat_row_changes_and_a_missing_one_is_said ... ok
+test encounters::tests::a_named_npc_uses_its_stat_block_and_existing_name_override ... ok
+test encounters::groups::tests::an_empty_group_or_a_missing_creature_cannot_be_saved ... ok
+test encounters::groups::tests::one_name_means_one_thing_to_a_plan ... ok
+test encounters::tests::a_read_made_now_ends_the_older_read_in_flight ... ok
+test encounters::groups::tests::removing_a_saved_group_can_restore_it_without_overwriting_a_new_note ... ok
+test encounters::tests::a_linked_character_cannot_override_what_its_sheet_decides ... ok
+test encounters::tests::a_refresh_keeps_the_name_of_a_deleted_creature ... ok
+test encounters::groups::tests::missing_group_members_keep_display_names_without_exposing_keys ... ok
+test encounters::tests::bulk_replacement_keeps_names_and_starting_values ... ok
+test encounters::tests::creatures_show_campaign_ownership_and_omit_the_main_source ... ok
+test encounters::tests::fmt_f2_creature_editor_preserves_bytes_outside_the_hp_cell ... ok
+test encounters::groups::tests::groups_of_different_encounters_can_share_a_name_and_a_plan_offers_neither ... ok
+test encounters::tests::a_missing_creature_message_takes_its_tone_from_the_fault_kind ... ok
+test encounters::tests::empty_search_puts_campaign_creatures_before_equal_book_names ... ok
+test encounters::tests::combat_sync_is_on_unless_an_encounter_says_off_and_older_notes_do_not_change ... ok
+test encounters::tests::integrity_d8_creature_drafts_follow_moves_and_compare_edits ... ok
+test encounters::tests::a_party_made_by_hand_weighs_and_begins_a_fight ... ok
+test encounters::tests::iter18_b_replacement_words_name_the_rows ... ok
+test encounters::tests::iter21_b_fd3_unread_roster_rows_end_with_one_file_line_at_the_last_words ... ok
+test encounters::tests::edited_roster_rechecks_a_failed_start_and_undo_restores_its_reason ... ok
+test encounters::tests::editing_preserves_notes_unknown_fields_and_detects_external_changes ... ok
+test encounters::tests::a_synced_player_starts_from_the_sheet_and_every_other_slot_from_the_encounter ... ok
+test encounters::tests::missing_roster_names_never_fall_back_to_reference_keys ... ok
+test encounters::tests::iter_2_b_npc_with_deleted_stat_block_stays_in_search_and_cannot_be_added ... ok
+test encounters::tests::repeatable_is_written_only_when_it_is_on ... ok
+test encounters::tests::review290_unnamed_missing_level_still_has_a_reason ... ok
+test encounters::tests::integrity_d8_a_moved_encounter_keeps_the_draft_and_identity ... ok
+test encounters::tests::roster_stats_use_the_search_order_and_keep_other_details_last ... ok
+test encounters::tests::run_copy_word_names_copies_and_not_the_original ... ok
+test encounters::tests::encounter_faults_name_the_row_not_its_key ... ok
+test encounters::tests::a_bad_override_names_its_slot_and_saves_nothing ... ok
+test encounters::tests::the_add_pane_says_where_party_members_come_from_in_plain_words ... ok
+test encounters::tests::dm_run_requires_saved_current_template_and_protects_its_memory_state ... ok
+test encounters::tests::integrity_d8_a_changed_encounter_compares_and_keeps_unknown_fields ... ok
+test encounters::tests::roster_faults_survive_a_row_with_missing_cells ... ok
+test encounters::tests::undo_discard_stays_in_its_campaign ... ok
+test encounters::tests::undo_discard_waits_while_the_other_kind_of_draft_is_open ... ok
+test encounters::tests::iter2_d_duplicate_npc_keeps_its_name_classification ... ok
+test loot_editor::tests::a_key_with_no_table_or_a_bad_table_cannot_roll ... ok
+test loot_editor::tests::link_lines_show_their_names ... ok
+test loot_editor::tests::the_first_table_with_a_key_decides_it_and_a_bad_one_says_why ... ok
+test loot_editor::tests::typed_words_find_tables_and_items_and_roll_finds_tables_only ... ok
+test encounters::tests::unselected_library_creatures_are_not_offered ... ok
+test encounters::tests::the_replacement_picker_ranks_before_it_takes_five ... ok
+test encounters::tests::i19_p2_missing_run_folder_clears_resume_and_reports_one_issue ... ok
+test encounters::tests::invalid_roster_and_missing_creature_cannot_overwrite_saved_encounter ... ok
+test encounters::tests::a_refresh_keeps_settings_only_while_they_are_being_edited ... ok
+test encounters::tests::iter4_b_unread_roster_blocks_direct_and_plan_starts_without_writing ... ok
+test encounters::tests::the_loot_field_owns_a_plain_loot_list_and_leaves_any_other_alone ... ok
+test encounters::tests::history_never_takes_the_live_slot_or_writes_the_saved_run ... ok
+test encounters::tests::the_rail_resumes_the_newest_unfinished_run_and_keeps_a_draft ... ok
+test encounters::tests::overrides_save_with_the_slot_and_reach_the_run ... ok
+test encounters::tests::a_side_override_uses_the_encounters_sides_and_counts_in_its_summary ... ok
+test encounters::tests::save_reopen_party_and_duplicate_monsters_preserves_order_identity_and_state ... ok
+test encounters::groups::tests::a_group_read_again_from_disk_ends_its_old_member_result ... ok
+test encounters::tests::an_older_read_never_lands_after_a_newer_state ... ok
+test encounters::tests::start_fight_with_saves_one_encounter_and_starts_it_again ... ok
+
+test result: ok. 329 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.31s
+
+     Running unittests src/lib.rs (target/debug/deps/splat_execution-63be9b0130f57c86)
+
+running 24 tests
+test execution::tests::body_tables_and_blocks_reconstruct_data_independent_of_headings_and_order ... ok
+test execution::tests::duplicate_nested_step_and_unknown_nested_field_are_rejected ... ok
+test execution::tests::all_required_mechanics_and_numeric_parameter_types_are_checked ... ok
+test execution::tests::area_range_is_measured_to_the_origin_and_members_cannot_be_omitted ... ok
+test execution::tests::compiler_rejects_unknown_mechanics_instead_of_ignoring_them ... ok
+test execution::tests::potion_consumes_only_the_selected_instance_as_a_bonus_action ... ok
+test execution::tests::acid_splash_uses_one_damage_roll_and_independent_saves ... ok
+test execution::tests::negative_spellcasting_modifier_and_healing_cap_are_applied ... ok
+test execution::tests::critical_rolls_extra_dice_without_doubling_flat_damage ... ok
+test execution::tests::revised_cure_wounds_scales_and_caps_healing ... ok
+test execution::tests::natural_one_can_succeed_on_a_save_and_natural_twenty_can_fail ... ok
+test execution::tests::incorrect_scaling_binding_is_rejected ... ok
+test execution::tests::official_guard_attack_commits_even_when_it_misses ... ok
+test execution::tests::long_range_gives_disadvantage_and_advantage_cancels_it ... ok
+test execution::tests::temporary_hp_absorbs_damage_and_skeleton_vulnerability_doubles_bludgeoning ... ok
+test execution::tests::save_success_halves_and_rounds_down_without_natural_one_auto_failure ... ok
+test execution::tests::multiattack_has_independent_rolls_and_one_action_cost ... ok
+test execution::tests::one_spell_slot_limit_applies_across_action_and_bonus_action ... ok
+test execution::tests::unresolved_facts_do_not_spend_resources_or_randomness ... ok
+test execution::tests::every_embedded_profile_compiles_and_every_creature_action_runs ... ok
+test execution::catalogue::tests::cannot_invent_execution_status ... ok
+test execution::tests::supplied_save_is_used_instead_of_ability_calculation ... ok
+test execution::catalogue::tests::specified_contracts_cannot_be_treated_as_no_ops ... ok
+test execution::catalogue::tests::complete_catalogue_is_valid_but_does_not_claim_execution ... ok
+
+test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.73s
+
+     Running unittests src/lib.rs (target/debug/deps/splat_library_page-f4ea29c02a71967c)
+
+running 72 tests
+test library::tests::copying_without_a_destination_is_blocked ... ok
+test library::tests::back_keeps_an_unsaved_homebrew_draft ... ok
+test library::tests::back_returns_to_the_right_owner_and_scope ... ok
+test library::tests::back_keeps_a_campaign_file_apart_from_a_package_file ... ok
+test library::tests::a_followed_link_opens_its_entry_by_id_after_a_reload ... ok
+test library::tests::duplicate_checks_keep_id_key_matches_and_refresh_after_edits ... ok
+test library::tests::a_reload_reselects_the_campaign_file_not_the_package_file ... ok
+test library::tests::creature_template_uses_fields_on_every_read_surface ... ok
+test library::tests::duplicate_repair_keeps_key_named_original_after_atomic_save ... ok
+test library::tests::following_a_link_reveals_an_entry_outside_the_package_scope ... ok
+test library::tests::a_heading_fix_undo_belongs_to_its_whole_file ... ok
+test library::tests::heading_repair_changes_only_the_first_h1 ... ok
+test library::tests::each_folder_repair_names_the_encounters_of_its_own_owner ... ok
+test library::tests::a_heading_fix_and_a_stat_fix_keep_their_own_slots ... ok
+test library::tests::a_stat_fix_undo_belongs_to_its_whole_file ... ok
+test library::tests::create_register_and_edit_preserves_identity_and_external_changes ... ok
+test library::tests::iter20_e_fd2_the_copy_choice_names_what_it_changes ... ok
+test library::tests::imported_overview_renders_as_prose_without_source_markup ... ok
+test library::tests::folder_suggestions_read_once_per_open_menu ... ok
+test library::tests::iter20_e_sd1_a_refused_read_names_its_own_cause ... ok
+test library::tests::iter20_e_sd1_an_unreadable_manifest_offers_no_replacement ... ok
+test library::tests::creature_spell_links_open_named_spells_and_protect_drafts ... ok
+test library::tests::iter20_e_sd1_a_moved_file_search_names_an_unreadable_file ... ok
+test library::tests::iter2_d_about_selects_its_own_navigation_row ... ok
+test library::tests::iter2_d_copied_folder_blocks_add_until_the_path_changes ... ok
+test library::tests::a_gone_manifest_draft_is_created_only_on_a_free_path ... ok
+test library::tests::deleted_duplicate_is_not_treated_as_a_move_to_the_other_file ... ok
+test library::tests::iter20_e_sd1_a_file_that_stops_reading_keeps_the_draft_and_its_bytes ... ok
+test library::tests::i20_c1_stat_flags_reach_list_subtitles_and_header_count ... ok
+test library::tests::iter8_e_new_package_manifest_is_package_md ... ok
+test library::tests::iter8_e_package_plain_readme_is_not_a_second_manifest ... ok
+test library::tests::class_names_have_no_colon_and_old_names_stay_aliases ... ok
+test library::tests::iter8_e_deleted_manifest_notice_and_action_do_not_guess_a_filename ... ok
+test library::tests::duplicate_package_id_save_keeps_both_files ... ok
+test library::tests::library_frame_keeps_campaign_selection_and_draft_independent ... ok
+test library::tests::broken_links_count_in_the_header_once ... ok
+test library::tests::iter8_e_manifest_repair_message_names_actual_file ... ok
+test library::tests::list_metadata_is_refreshed_after_content_changes ... ok
+test library::tests::link_updates_stop_when_a_name_or_filename_is_ambiguous ... ok
+test library::tests::iter10_e_stale_manifest_write_result_clears_on_reload ... ok
+test library::tests::iter9_e_manifest_write_rechecks_the_offered_action ... ok
+test library::tests::moved_draft_save_does_not_duplicate_its_id ... ok
+test library::tests::reader_names_the_package_once ... ok
+test library::tests::library_toolbar_says_the_draft_reason_once ... ok
+test library::tests::a_reference_to_nothing_is_still_reported ... ok
+test library::tests::iter3_d_a_readable_entry_named_like_a_manifest_stays_an_entry ... ok
+test library::tests::iter9_e_empty_or_malformed_manifest_still_opens_for_repair ... ok
+test library::tests::reviewed_summary_keeps_rules_and_source ... ok
+test library::tests::repairing_a_created_package_replaces_its_actual_manifest ... ok
+test library::tests::saving_a_moved_and_edited_note_opens_comparison_before_writing ... ok
+test library::tests::iter9_e_plain_manifest_named_readme_is_never_replaced ... ok
+test library::tests::scope_picker_fits_whole_words_and_reuses_unchanged_choices ... ok
+test library::tests::srd_library_load_time ... ignored
+test library::tests::the_empty_readers_undos_name_their_object_whole ... ok
+test library::tests::undo_discard_is_offered_only_to_the_note_it_came_from ... ok
+test library::tests::user_library_load_time ... ignored
+test library::tests::repeated_rule_headings_name_their_subsection ... ok
+test library::tests::users_of_names_each_kind_of_use_and_follows_an_edit ... ok
+test library::tests::same_name_entries_have_distinct_visible_labels ... ok
+test library::tests::loading_keeps_invalid_notes_available_for_repair ... ok
+test library::tests::iter20_e_sd1_both_load_paths_keep_the_read_fault ... ok
+test library::tests::iter3_d_manifests_never_enter_content_counts_or_results ... ok
+test library::tests::a_save_keeps_the_problems_that_kept_content_from_loading ... ok
+test library::tests::iter13_e_about_row_warns_for_a_counted_manifest_problem ... ok
+test library::tests::manifest_only_hand_repair_keeps_original_and_both_library_files ... ok
+test library::tests::references_resolve_across_the_whole_library ... ok
+test library::tests::package_manifest_failure_keeps_library_entries_and_a_named_warning ... ok
+test library::tests::iter13_e_files_to_fix_count_by_owner_and_path ... ok
+test library::tests::repaired_package_note_reloads_campaign_uses ... ok
+test library::tests::iter20_e_sd1_reader_names_the_fault_and_blocks_source_repair ... ok
+test library::tests::every_kept_result_comes_with_its_mark_from_its_real_writer ... ok
+test library::tests::saving_a_note_moved_to_another_owner_does_not_create_a_second_file ... ok
+
+test result: ok. 70 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 2.28s
+
+     Running unittests src/lib.rs (target/debug/deps/splat_party-1d5864294d01cf6a)
+
+running 54 tests
+test combat_sync::tests::conditions_use_real_ids_level_and_total_hp_with_separate_delete ... ok
+test combat_sync::tests::exact_hp_payload_preserves_untouched_damage_when_only_temp_hp_changes ... ok
+test combat_sync::tests::displayed_fractions_use_one_compact_form ... ok
+test combat_sync::tests::inbound_changes_and_same_field_conflicts_do_not_send_stale_values ... ok
+test combat_sync::tests::initial_connection_only_reads_even_if_given_old_saved_run_values ... ok
+test combat_sync::tests::inspiration_bonus_purse_items_companions_and_hit_dice_are_read_with_their_identities ... ok
+test combat_sync::tests::new_groups_refuse_values_the_sheet_cannot_hold ... ok
+test combat_sync::tests::null_counters_are_zero_but_missing_or_invalid_values_are_not_invented ... ok
+test combat_sync::tests::new_groups_write_exact_payloads_and_read_back_each_change ... ok
+test combat_sync::tests::read_only_permission_and_changed_maximum_block_writes ... ok
+test combat_sync::tests::slot_pools_and_resource_mapping_ids_stay_separate ... ok
+test combat_sync::tests::rests_and_restore_send_once_with_the_sheets_own_values ... ok
+test combat_sync::tests::uncertain_writes_are_read_back_and_never_blindly_retried ... ok
+test combat_sync::tests::a_read_with_nothing_to_send_does_not_hold_a_close_and_a_write_does ... ok
+test combat_sync::tests::a_rest_waits_for_unsent_changes_and_conflicts_and_goes_only_once ... ok
+test combat_sync::tests::response_keeps_newer_edits_and_does_not_conflict_with_own_write ... ok
+test combat_sync::tests::refresh_preserves_unsent_edits_and_blocks_external_conflicts ... ok
+test combat_sync::tests::a_sheet_this_session_cannot_edit_keeps_the_runs_value_and_holds_nothing_up ... ok
+test combat_sync::tests::the_party_page_keeps_an_unsent_hp_change_across_a_restart ... ok
+test combat_sync::view::tests::a_read_only_sheet_changes_nothing ... ok
+test combat_sync::tests::unsent_values_stay_with_their_character ... ok
+test combat_sync::view::tests::a_rest_is_set_up_then_taken_once_or_cancelled ... ok
+test combat_sync::view::tests::the_editor_lists_every_value_the_panel_steps ... ok
+test combat_sync::tests::a_new_session_keeps_what_was_last_matched ... ok
+test members::tests::the_form_names_its_first_wrong_value ... ok
+test combat_sync::view::tests::a_step_changes_one_value_and_moves_the_revision ... ok
+test party::sheet_now_tests::one_line_says_what_a_character_has_left ... ok
+test party_stream::live_monitor::listen_for_user_edit ... ignored, Temporary read-only listener for a user-initiated sheet edit; waits up to 3 minutes
+test party_stream::tests::only_matching_character_updates_trigger_reads ... ok
+test party_sync::tests::a_change_to_any_member_is_read_twice_whichever_is_selected ... ok
+test party_sync::tests::a_warning_stays_until_the_same_thing_saves_and_force_reads_at_once ... ok
+test party_sync::tests::live_parity_cache_and_stream ... ignored, Uses the desktop keyring and active campaign, and writes authorized local character cache
+test party_sync::tests::a_request_by_hand_counts_only_for_the_read_it_asked_for ... ok
+test party_bar::tests::no_item_is_cut_off_and_ac_stays_until_the_portraits_have_gone ... ok
+test party_sync::tests::portraits_come_only_from_dnd_beyond_over_https ... ok
+test party_sync::tests::queued_and_missing_computed_sheets_are_errors_not_empty_characters ... ok
+test members::tests::a_member_made_by_hand_reads_back_and_edits_keep_other_words ... ok
+test party_sync::tests::replacing_one_characters_sheet_keeps_the_other_characters_edits ... ok
+test party_bar::tests::a_fight_holds_the_level_and_places_until_it_ends ... ok
+test party::tests::a_sheets_attack_tile_says_where_it_lands ... ok
+test party_sync::tests::roster_rejects_duplicate_and_invalid_ids ... ok
+test party_sync::tests::stream_driven_refresh_obeys_debounce_and_rate_limits ... ok
+test party_sync::tests::switching_campaign_closes_workers_and_discards_late_replies ... ok
+test members::tests::a_wrong_note_stops_only_itself ... ok
+test members::tests::a_save_changes_only_what_the_dm_changed ... ok
+test members::tests::a_save_keeps_an_outside_change ... ok
+test members::tests::discard_keeps_an_undo_for_its_own_form ... ok
+test party::sheet_now_tests::overview_skills_are_alphabetical_before_filling_columns ... ok
+test party::sheet_now_tests::negative_sheet_modifier_uses_true_minus ... ok
+test party::sheet_now_tests::overview_death_saves_covers_live_stored_hidden_and_all_counts ... ok
+test party_sync::tests::a_closed_gate_stops_cached_saves_before_they_claim_or_write ... ok
+test party::sheet_now_tests::a_sheet_says_what_is_left_and_the_party_line_adds_it_up ... ok
+test party_sync::tests::cached_sheets_wait_for_a_new_claim_and_ask_to_be_saved_after_it ... ok
+test party_sync::tests::only_the_computer_with_the_turn_saves_automatic_reads ... ok
+
+test result: ok. 52 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.12s
+
+     Running unittests src/lib.rs (target/debug/deps/splat_party_page-6386892abfd8021e)
+
+running 1 test
+test page::tests::iter_3_b_storage_actions_stay_with_their_message ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/deps/splat_session_records-fd043cdac389e7c6)
+
+running 63 tests
+test timeline::checks::tests::t11_10_the_first_table_follows_the_four_cases_never_a_key_or_file_order ... ok
+test timeline::checks::tests::t11_9_the_table_menu_and_its_dice_words ... ok
+test timeline::checks::tests::t11_9_one_check_at_each_whole_interval_and_none_at_the_end ... ok
+test timeline::checks::tests::w5_d1_a_road_mark_places_the_fight_only_at_the_check_it_read ... ok
+test timeline::checks::tests::t11_9_a_length_typed_over_a_newer_one_from_disk_waits_for_a_choice ... ok
+test timeline::tests::a_fight_played_on_under_a_later_session_goes_on_there_and_reading_it_does_not ... ok
+test timeline::tests::a_fight_resumed_from_an_older_file_is_still_the_latest_word ... ok
+test timeline::tests::a_length_the_clock_cannot_read_says_so ... ok
+test timeline::tests::a_fight_resumed_late_is_the_latest_word_on_the_party ... ok
+test timeline::tests::a_marker_becomes_an_event_only_when_the_dm_adds_it ... ok
+test timeline::tests::a_new_round_is_not_an_edit_so_undo_stays ... ok
+test timeline::tests::a_reference_keeps_its_identity_and_written_alias ... ok
+test timeline::tests::a_rename_offers_old_link_words_even_before_the_first_save ... ok
+test difficulty::tests::the_word_compares_the_xp_with_the_party_budget_from_the_rules ... ok
+test difficulty::tests::nothing_shows_when_an_input_is_not_known ... ok
+test timeline::tests::a_run_adds_one_event_keeps_the_dms_words_and_undo_takes_it_back ... ok
+test timeline::tests::a_rest_put_back_stays_before_what_was_played_since ... ok
+test timeline::tests::a_run_opened_over_its_own_older_copy_was_not_played ... ok
+test timeline::tests::a_reload_in_a_conflict_has_one_step_of_undo ... ok
+test timeline::tests::a_file_that_goes_keeps_the_events_and_starts_nothing_by_itself ... ok
+test timeline::tests::a_change_on_disk_stops_saving_until_the_dm_chooses ... ok
+test timeline::tests::an_event_goes_after_its_sessions_last_event ... ok
+test difficulty::tests::a_difficulty_line_gives_way_in_one_order ... ok
+test timeline::tests::days_number_in_list_order_and_events_keep_the_day_they_follow ... ok
+test timeline::tests::an_unreadable_file_is_left_alone_and_nothing_saves ... ok
+test timeline::tests::durations_are_read_in_one_closed_form ... ok
+test timeline::tests::fight_summary_uses_run_state_words_without_changing_stored_result ... ok
+test timeline::tests::fights_that_keep_hp_excludes_ended ... ok
+test timeline::tests::fights_that_keep_hp_excludes_setup ... ok
+test timeline::tests::fights_that_keep_hp_includes_paused_round_two_in_its_session ... ok
+test timeline::tests::events_round_trip_and_the_body_names_each_as_a_block ... ok
+test timeline::tests::fights_that_keep_hp_includes_the_open_run ... ok
+test timeline::tests::fights_that_keep_hp_with_no_saved_runs ... ok
+test timeline::tests::a_run_update_does_not_mark_an_unchanged_event_unsaved ... ok
+test timeline::tests::integrity_d22_a_recovery_copy_keeps_one_event_and_its_notes ... ok
+test timeline::tests::integrity_d19_a_folder_change_keeps_a_blocked_draft ... ok
+test timeline::tests::i20_s1_outside_add_remove_and_reorder_survive_a_run_result_save ... ok
+test timeline::tests::integrity_d18_a_timeline_copy_is_named_and_kept ... ok
+test timeline::tests::fmt_f3_dm_move_clears_continuation_and_keeps_next_run_save_working ... ok
+test timeline::tests::long_rest_ruling_can_be_turned_off_on_and_undone ... ok
+test timeline::tests::pr284_review_changed_kind_uses_ordinary_clock ... ok
+test timeline::tests::an_event_can_be_placed_after_any_other_or_first ... ok
+test timeline::tests::pr284_review_duration_beyond_journey ... ok
+test timeline::checks::tests::t11_9_acts_keep_results_through_a_new_length_and_undo_their_own_step ... ok
+test timeline::tests::integrity_d1_unknown_properties_and_event_fields_survive ... ok
+test timeline::tests::markers_are_read_from_a_transcript_and_read_as_words ... ok
+test timeline::tests::reading_an_ended_run_adds_nothing_to_the_story ... ok
+test timeline::tests::fmt_f3_repeated_run_save_changes_only_result_line ... ok
+test timeline::tests::remove_has_one_step_of_undo_until_the_next_edit ... ok
+test timeline::tests::rest_ruling_undo_expires_at_the_next_edit_and_keeps_play_order ... ok
+test timeline::tests::the_clock_adds_exact_durations_and_a_day_moves_to_the_next_boundary ... ok
+test timeline::tests::the_partys_state_follows_the_last_fight_or_a_rest_after_it ... ok
+test timeline::tests::pr284_review_plain_add_undo_bytes ... ok
+test timeline::tests::w5_d1_a_fight_outside_its_journey_now_follows_the_event_before_it ... ok
+test timeline::tests::version_one_timeline_is_unreadable_and_kept ... ok
+test timeline::tests::integrity_d17_a_repaired_timeline_is_polled_again ... ok
+test timeline::tests::i20_s1_separate_edits_keep_both_changes_without_a_conflict ... ok
+test timeline::tests::pr284_review_compact_file_exact_undo ... ok
+test timeline::tests::pr284_review_stale_check_at_begin ... ok
+test timeline::tests::i20_s1_same_event_conflicts_and_overwrite_keeps_other_outside_edits ... ok
+test timeline::tests::w5_d1_a_fight_from_a_check_is_played_at_it_and_undo_restores_the_file ... ok
+test timeline::tests::pr284_r2_undo_matrix ... ok
+test encounters::tests::a_save_indexes_only_the_name_it_changed ... ok
+
+test result: ok. 63 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running unittests src/lib.rs (target/debug/deps/splat_sessions_ui-d58117f0c79ed114)
+
+running 164 tests
+test credentials::tests::delete_failure_is_reported ... ok
+test credentials::tests::missing_session_restores_without_network_and_disconnect_removes_saved_cookie ... ok
+test processing::tests::a_key_fits_only_the_service_it_was_saved_for ... ok
+test processing::tests::a_key_goes_only_over_https_or_to_this_computer ... ok
+test processing::settings::tests::a_refused_save_key_keeps_the_key_in_use ... ok
+test processing::tests::a_stream_error_is_reported_in_the_services_words ... ok
+test processing::tests::a_reply_is_divided_at_its_headings_and_only_there ... ok
+test processing::tests::both_default_prompts_teach_the_markers_and_the_second_holds_the_first_to_the_raw_words ... ok
+test processing::tests::cancel_ends_a_wait_for_a_busy_service ... ok
+test processing::settings::tests::edits_wait_for_save_and_a_save_keeps_an_outside_edit ... ok
+test processing::tests::live_two_passes_with_the_real_codex_command ... ignored
+test processing::tests::a_transcript_that_stops_early_says_how_far_it_got ... ok
+test processing::tests::config_problems_are_named ... ok
+test processing::tests::integrity_d20_processing_keeps_a_transcript_edited_on_disk ... ok
+test processing::tests::a_rejected_key_stops_at_once_with_advice_and_without_the_key ... ok
+test processing::tests::config_reads_an_old_file_and_keeps_no_secret ... ok
+test processing::tests::the_fallback_is_asked_for_only_where_it_exists ... ok
+test processing::tests::the_result_itself_is_checked_for_lost_time_and_lost_words ... ok
+test processing::tests::many_missing_times_name_the_first ... ok
+test processing::tests::the_defaults_are_openai_speech_then_sol_through_the_codex_command ... ok
+test processing::tests::the_transcript_file_reads_back ... ok
+test recording::tests::a_header_left_wrong_by_a_crash_is_repaired ... ok
+test processing::tests::a_missing_codex_command_says_what_to_do ... ok
+test recording::tests::a_size_limit_also_bounds_a_part ... ok
+test processing::tests::a_refusal_is_an_error_and_keeps_no_partial_summary ... ok
+test recording::tests::each_recorder_is_asked_for_the_same_audio ... ok
+test recording::tests::an_empty_recording_goes_only_while_it_is_what_the_check_read ... ok
+test recording::tests::layout_finds_the_sound_after_other_chunks ... ok
+test recording::tests::live_pw_record_writes_a_finished_file ... ignored
+test recording::tests::hearing_ends_by_the_frame_clock ... ok
+test processing::tests::a_result_at_the_length_limit_says_so ... ok
+test processing::tests::transcript_service_failures_use_the_settings_role ... ok
+test recording::tests::sources_leave_out_what_only_hears_the_computer ... ok
+test recording::tests::test_builds_simulate_and_start_no_process ... ok
+test processing::tests::a_local_service_needs_no_key ... ok
+test recording::tests::parts_cover_every_sample_once_each_as_its_own_file ... ok
+test recording::tests::what_is_not_a_recording_is_refused_with_words ... ok
+test recording::tests::the_peak_tells_silence_from_sound ... ok
+test processing::tests::an_openai_compatible_service_gets_its_own_shape ... ok
+test sessions::page::carry::tests::a_draft_recap_becomes_the_embed_and_undo_gives_it_back ... ok
+test sessions::page::gpui_facade::tests::a_session_note_warning_names_its_note_in_every_state ... ok
+test processing::tests::a_recording_is_transcribed_then_cleaned_then_checked_with_claude ... ok
+test sessions::page::plan::tests::a_deleted_run_replaces_a_removal_result_until_the_book_removal_changes ... ok
+test sessions::page::plan::tests::fmt_f1_unlink_plan_task_removes_whole_line_only_in_plan ... ok
+test recording::tests::silence_costs_a_part_no_length ... ok
+test sessions::page::plan::tests::iter23_s_fk4_final_hp_follows_the_party_order ... ok
+test sessions::page::plan::tests::group_removal_deletes_only_an_isolated_plan_link ... ok
+test sessions::page::plan::tests::iter9_c2_legacy_recovery_copy_matches_the_unique_planned_fight ... ok
+test recording::tests::a_cut_goes_to_the_quiet_moment_and_repeats_exactly ... ok
+test sessions::page::carry::tests::carry_over_adds_each_part_once_and_its_undo_is_the_exact_inverse ... ok
+test sessions::page::plan::tests::iter9_c2_legacy_run_does_not_guess_between_equal_planned_names ... ok
+test sessions::page::plan::tests::long_rest_added_on_plan_restores_and_undo_removes_its_ruling ... ok
+test sessions::page::carry::tests::carry_over_from_the_last_time_line_keeps_its_undo_by_the_session ... ok
+test sessions::page::plan::tests::pr284_r2_plain_fight_has_no_travel_notice ... ok
+test sessions::page::plan::tests::pr284_r2_begin_uses_current_occurrence ... ok
+test sessions::page::plan::tests::pr284_r2_confirm_road_moves_a_fight_whose_line_changed_after_begin ... ok
+test sessions::page::plan::tests::pr284_review_words_after_the_mark_stay ... ok
+test sessions::page::plan::tests::remove_takes_the_rows_own_link_and_refuses_a_changed_line ... ok
+test sessions::page::plan::tests::removing_one_planned_fight_keeps_other_links_prose_and_sections ... ok
+test sessions::page::plan::tests::pr284_r2_scene_log_hides_mark ... ok
+test sessions::page::plan::tests::pr284_r2_search_shows_no_mark ... ok
+test sessions::page::plan::tests::pr284_review_begin_reads_current_note ... ok
+test sessions::page::plan::tests::t11_10_a_planned_result_goes_before_the_first_fight_still_to_come ... ok
+test sessions::page::plan::tests::iter5_c_timeline_fight_resumes_by_run_id_without_a_planned_source ... ok
+test sessions::page::plan_order::tests::an_item_moves_whole_and_no_other_byte_changes ... ok
+test sessions::page::plan::tests::undo_remove_follows_a_moved_note_and_not_a_copy ... ok
+test sessions::page::plan_order::tests::each_row_has_its_own_identity_and_moves_within_its_part ... ok
+test sessions::page::tests::a_hidden_list_stays_out_only_while_a_session_is_open ... ok
+test sessions::page::tests::a_moved_note_warns_and_a_failed_write_stays_an_error ... ok
+test sessions::page::plan::tests::row_123_timeline_plans_into_another_session_and_leaves_the_open_one ... ok
+test sessions::page::tests::event_link_update_changes_old_titles_and_keeps_custom_aliases ... ok
+test sessions::page::tests::integrity_d16_a_same_named_world_note_keeps_ambiguous_links ... ok
+test sessions::page::tests::a_selected_session_refuses_a_save_while_the_campaign_folder_is_read_only ... ok
+test sessions::page::tests::integrity_d9_identity_undo_stays_with_its_campaign ... ok
+test sessions::page::tests::iter10_c_known_recorder_errors_use_plain_words ... ok
+test sessions::page::tests::iter1_c_completed_processing_uses_processed_in_the_rail ... ok
+test sessions::page::tests::iter10_c_removal_notice_names_the_removed_fight ... ok
+test sessions::page::tests::iter23_s_fl2_a_missing_note_names_its_new_place_only_when_known ... ok
+test sessions::page::tests::iter8_c_st2_warning_names_duplicate_number_files_and_keeps_ordinary_numbers ... ok
+test sessions::page::tests::iter_2_c_read_plan_compacts_groups_and_keeps_prose_and_unknown_links ... ok
+test sessions::page::plan::tests::rewards_are_a_note_act_with_their_own_undo ... ok
+test sessions::page::tests::event_link_updates_save_and_undo_as_one_batch_without_overwriting_external_edits ... ok
+test sessions::page::tests::move_run_undo_restores_the_event_and_expires_after_an_edit ... ok
+test sessions::page::tests::read_view_keeps_inline_note_and_event_links_without_rewriting_the_note ... ok
+test sessions::page::tests::link_update_undo_expires_on_navigation_note_edits_and_event_edits ... ok
+test sessions::page::tests::read_plan_summary_keeps_mixed_notes_and_repeated_fights_in_the_file ... ok
+test sessions::page::tests::the_page_notice_is_one_entry_of_its_store ... ok
+test sessions::page::tests::the_session_being_played_is_one_test_for_the_log_stamp_and_the_party_bar ... ok
+test sessions::page::tests::recap_uses_prose_and_skips_link_only_lines ... ok
+test sessions::spliced::tests::a_byte_goes_back_to_the_byte_it_came_from ... ok
+test sessions::tests::a_blank_title_leaves_no_colon_and_a_rename_moves_the_heading ... ok
+test sessions::tests::a_clean_draft_follows_the_disk_and_an_edit_does_not ... ok
+test sessions::tests::a_copy_of_a_note_shows_one_row_and_the_plain_file_wins ... ok
+test sessions::tests::a_draft_saves_only_the_body_after_its_pause ... ok
+test sessions::tests::a_failed_note_save_says_plain_words_from_the_error_kind ... ok
+test sessions::tests::a_new_date_moves_the_date_line_and_only_that ... ok
+test sessions::tests::a_new_name_follows_a_link_of_any_case_and_a_link_left_open_stays ... ok
+test sessions::tests::a_new_name_follows_every_link_and_leaves_other_words ... ok
+test sessions::tests::a_draft_stops_at_a_change_made_elsewhere_and_the_dm_chooses ... ok
+test sessions::tests::a_note_never_looks_like_a_library_entry_to_the_catalogue ... ok
+test sessions::tests::a_note_is_created_from_a_template_and_reads_back ... ok
+test sessions::tests::a_note_not_open_keeps_its_frontmatter_and_its_words_through_a_rename ... ok
+test sessions::tests::a_note_that_cannot_be_read_is_named_and_a_stranger_is_not ... ok
+test sessions::tests::a_note_act_follows_the_disk_saves_at_once_and_keeps_its_undo ... ok
+test sessions::tests::a_plan_line_goes_under_the_plan_heading ... ok
+test sessions::tests::a_rule_inside_the_frontmatter_value_does_not_end_it ... ok
+test sessions::tests::a_note_whose_file_went_is_saved_again_under_a_new_id ... ok
+test sessions::tests::a_section_is_found_by_its_heading ... ok
+test sessions::tests::a_summary_nested_in_a_note_keeps_the_notes_sections ... ok
+test sessions::tests::a_table_note_starts_on_a_fresh_line_under_what_happened ... ok
+test sessions::tests::a_task_line_of_the_plan_is_a_scene_line_and_changes_alone ... ok
+test sessions::tests::a_text_divides_at_time_headings_and_loses_nothing ... ok
+test sessions::tests::crlf_notes_keep_their_frontmatter ... ok
+test sessions::tests::details_change_and_the_dms_own_properties_and_words_stay ... ok
+test sessions::tests::discarding_a_deleted_notes_draft_writes_no_file ... ok
+test sessions::tests::fmt_f1_empty_session_title_is_absent ... ok
+test recording::tests::a_recorder_that_ends_by_itself_is_reported_with_its_own_words ... ok
+test sessions::tests::integrity_d10_new_notes_and_templates_refuse_a_gone_folder ... ok
+test sessions::tests::integrity_d12_recordings_keep_results_without_audio ... ok
+test sessions::tests::integrity_d14_moves_are_found_across_session_subfolders ... ok
+test sessions::tests::integrity_d14_save_again_keeps_an_arriving_file ... ok
+test recording::tests::a_file_that_stops_growing_is_stalled ... ok
+test sessions::tests::integrity_d15_an_edit_during_copy_is_never_deleted ... ok
+test sessions::tests::integrity_d9_a_shorter_copy_cannot_take_over_the_known_session ... ok
+test sessions::tests::integrity_d16_links_keep_code_and_other_paths_and_follow_headings ... ok
+test sessions::tests::links_are_read_as_names_and_as_words ... ok
+test sessions::tests::integrity_d9_new_identity_and_undo_keep_both_files ... ok
+test sessions::tests::notes_list_newest_first_and_leave_other_markdown_out ... ok
+test sessions::tests::reading_leaves_out_empty_headings_and_keeps_filled_ones ... ok
+test sessions::tests::recordings_list_newest_first_with_what_was_made_from_them ... ok
+test sessions::tests::integrity_d10_a_missing_configured_session_folder_blocks_access ... ok
+test sessions::tests::templates_list_the_campaigns_own_first_and_replace_a_built_in_of_the_same_name ... ok
+test sessions::tests::a_rewards_block_and_its_undo_are_exact_fragments ... ok
+test sessions::tests::moving_storage_keeps_every_file_and_refuses_collisions ... ok
+test sessions::tests::the_reader_leaves_out_only_what_the_page_already_shows ... ok
+test sessions::tests::the_newest_rewards_block_says_whether_the_next_has_xp ... ok
+test sessions::tests::two_notes_with_one_name_both_survive ... ok
+test sessions::tests::words_go_under_what_happened_or_at_the_end ... ok
+test timeline::choices::tests::two_sessions_of_one_label_show_their_paths ... ok
+test timeline::page::tests::a_long_list_works_out_its_view_once ... ok
+test sessions::page::tests::the_new_session_form_reads_its_template_at_the_press_and_keeps_to_its_campaign ... ok
+test timeline::page::tests::a_removal_keeps_its_linked_note_warning_over_a_campaign_switch ... ok
+test timeline::page::tests::an_untitled_rest_names_its_kind_once_in_the_header ... ok
+test timeline::page::tests::iter12_c2_removal_without_a_session_names_no_other_event ... ok
+test timeline::page::tests::iter12_c_ft4_timeline_removal_names_the_fight_from_its_own_session ... ok
+test timeline::page::tests::iter1_c_day_appears_only_when_filters_hide_day_headings ... ok
+test timeline::page::tests::iter1_c_rest_ruling_actions_name_the_change_and_keep_undo ... ok
+test timeline::page::tests::iter3_c_closed_long_rest_rows_show_both_rulings ... ok
+test timeline::page::tests::the_session_filter_keeps_a_fight_that_went_on_in_it ... ok
+test timeline::page::tests::the_add_result_stays_until_the_next_act_not_a_clock ... ok
+test sessions::tests::the_folder_comes_from_the_manifest_and_stays_inside_the_rules ... ok
+test sessions::tests::sections_lie_inside_the_note ... ok
+test sessions::page::tests::a_folder_move_result_is_its_campaigns_over_a_switch_and_a_lost_folder ... ok
+test sessions::page::plan::tests::add_menus_read_only_the_names_their_words_can_be_in ... ok
+test processing::tests::a_stopped_transcript_resumes_at_the_next_part ... ok
+test sessions::tests::a_scan_reads_only_the_files_that_changed ... ok
+test sessions::page::carry::tests::read_draws_a_session_embed_by_its_target ... ok
+test recording::tests::stop_lets_the_recorder_finish_its_file ... ok
+test recording::tests::dropping_a_recorder_stops_the_process ... ok
+test timeline::page::tests::a_search_tests_only_the_events_its_words_can_match ... ok
+test processing::tests::the_default_pipeline_asks_codex_twice_and_the_second_pass_decides ... ok
+test processing::tests::no_transcript_from_the_second_pass_leaves_the_first_with_a_warning ... ok
+test processing::tests::a_failed_second_pass_keeps_the_first_and_trying_again_does_not_repeat_it ... ok
+test processing::tests::a_busy_service_is_asked_again ... ok
+
+test result: ok. 162 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 2.00s
+
+     Running unittests src/lib.rs (target/debug/deps/splat_trackers-600856ca40b8f7eb)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/deps/splat_world_page-41a1e9c3c7d19790)
+
+running 7 tests
+test page::tests::the_held_npc_moves_by_one_table ... ok
+test page::tests::iter18_d_an_unreadable_row_states_a_short_cause_not_the_system_words ... ok
+test page::tests::iter15_d_ad1_discard_has_undo ... ok
+test page::tests::iter15_d_ad1_every_path_keeps_a_held_npc ... ok
+test page::tests::a_campaign_change_keeps_typed_log_words ... ok
+test page::tests::groups_found_once_per_load_and_search ... ok
+test page::tests::repair_details_read_once_per_index_and_follow_recovery ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.19s
+
+   Doc-tests splat_assets
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests splat_campaign
+
+running 1 test
+test crates/campaign/src/encounter_run.rs - encounter_run::Concentration (line 202) ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test crates/campaign/src/encounter_run.rs - encounter_run::Concentration (line 194) - compile fail ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+all doctests ran in 0.41s; merged doctests compilation took 0.37s
+   Doc-tests splat_campaign_packages
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests splat_character
+
+running 1 test
+test crates/character/src/character/campaign_package.rs - character::campaign_package::apply (line 1825) - compile ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test crates/character/src/character/campaign_package.rs - character::campaign_package::apply (line 1818) - compile fail ... ok
+test crates/character/src/character/campaign_package.rs - character::campaign_package::apply (line 1835) - compile fail ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+all doctests ran in 0.40s; merged doctests compilation took 0.35s
+   Doc-tests splat_content
+
+running 1 test
+test crates/content/src/content/creature_filter.rs - content::creature_filter::Facet::grouped (line 119) ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test crates/content/src/content/creature_filter.rs - content::creature_filter::Facet::grouped (line 112) - compile fail ... ok
+test crates/content/src/file_fault.rs - file_fault::ShownPath (line 96) - compile fail ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+all doctests ran in 0.41s; merged doctests compilation took 0.36s
+   Doc-tests splat_content_ui
+
+running 3 tests
+test src/content_ui/src/../../world/properties.rs - world::properties::Properties::Unread (line 26) ... ok
+test src/content_ui/src/../../world/owned.rs - world::owned::Owned (line 28) ... ok
+test src/content_ui/src/note_editor/markdown_keys.rs - note_editor::markdown_keys::Proposal (line 90) ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 6 tests
+test src/content_ui/src/../../world/owned.rs - world::owned::Owned (line 19) - compile fail ... ok
+test src/content_ui/src/../../world/properties.rs - world::properties::Properties::Unread (line 20) - compile fail ... ok
+test src/content_ui/src/../../note_draft.rs - note_draft::DraftState (line 45) - compile fail ... ok
+test src/content_ui/src/../../note_draft.rs - note_draft::DraftState (line 40) - compile fail ... ok
+test src/content_ui/src/note_editor/markdown_keys.rs - note_editor::markdown_keys::Proposal (line 80) - compile fail ... ok
+test src/content_ui/src/../../library/catalogue.rs - library::Owner::package_id (line 137) - compile fail ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+all doctests ran in 0.55s; merged doctests compilation took 0.43s
+   Doc-tests splat_design
+
+running 41 tests
+test src/design/src/../fact.rs - design::fact (line 16) ... ok
+test src/design/src/../layout.rs - design::layout::EditorHead (line 288) ... ok
+test src/design/src/../memo.rs - design::memo (line 84) ... ok
+test src/design/src/../layout.rs - design::layout::Word (line 16) ... ok
+test src/design/src/../memo.rs - design::memo (line 112) ... ok
+test src/design/src/../layout.rs - design::layout::create_reasons (line 341) ... ok
+test src/design/src/../memo.rs - design::memo (line 130) ... ok
+test src/design/src/../memo.rs - design::memo (line 36) ... ok
+test src/design/src/../outcome.rs - design::outcome::ChoiceWords (line 766) ... ok
+test src/design/src/../outcome.rs - design::outcome::Fault (line 2377) ... ok
+test src/design/src/../outcome.rs - design::outcome::Done (line 1141) ... ok
+test src/design/src/../outcome.rs - design::outcome::ChoiceWords (line 746) ... ok
+test src/design/src/../outcome.rs - design::outcome::Choice (line 984) ... ok
+test src/design/src/../outcome.rs - design::outcome::Done (line 1160) ... ok
+test src/design/src/../outcome.rs - design::outcome::FaultStatus (line 2323) ... ok
+test src/design/src/../outcome.rs - design::outcome::Done (line 1168) ... ok
+test src/design/src/../outcome.rs - design::outcome::FileLine (line 1472) ... ok
+test src/design/src/../outcome.rs - design::outcome::Lead (line 322) ... ok
+test src/design/src/../outcome.rs - design::outcome::MessageChoice (line 923) ... ok
+test src/design/src/../outcome.rs - design::outcome::KeptLine (line 1930) ... ok
+test src/design/src/../outcome.rs - design::outcome::MessageChoice (line 913) ... ok
+test src/design/src/../outcome.rs - design::outcome::Messages (line 2137) ... ok
+test src/design/src/../outcome.rs - design::outcome::plain (line 35) ... ignored
+test src/design/src/../outcome.rs - design::outcome::Notice (line 1337) ... ok
+test src/design/src/../outcome.rs - design::outcome::Said (line 1267) ... ok
+test src/design/src/../outcome.rs - design::outcome::Sentence (line 175) ... ok
+test src/design/src/../outcome.rs - design::outcome::Offer (line 1643) ... ok
+test src/design/src/../outcome.rs - design::outcome::Outcome (line 1576) ... ok
+test src/design/src/../outcome.rs - design::outcome::Sentence (line 185) ... ok
+test src/design/src/../outcome.rs - design::outcome::Undo (line 1090) ... ok
+test src/design/src/../outcome.rs - design::outcome::UndoStep (line 567) ... ok
+test src/design/src/../results/projection.rs - design::results::projection (line 19) ... ok
+test src/design/src/../outcome.rs - design::outcome::UndoStep::words (line 610) ... ok
+test src/design/src/../results.rs - design::results (line 33) ... ok
+test src/design/src/../results/refusal.rs - design::results::refusal (line 130) ... ok
+test src/design/src/../results/refusal.rs - design::results::refusal (line 152) ... ok
+test src/design/src/../save_row.rs - design::save_row (line 28) ... ok
+test src/design/src/../text_draft.rs - design::text_draft (line 32) ... ok
+test src/design/src/../results/refusal.rs - design::results::refusal (line 23) ... ok
+test src/design/src/../text_draft.rs - design::text_draft (line 18) ... ok
+test src/design/src/../results/refusal.rs - design::results::refusal (line 96) ... ok
+
+test result: ok. 40 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 81 tests
+test src/design/src/../layout.rs - design::layout::Word (line 42) - compile fail ... ok
+test src/design/src/../layout.rs - design::layout::Word (line 47) - compile fail ... ok
+test src/design/src/../memo.rs - design::memo (line 79) - compile fail ... ok
+test src/design/src/../layout.rs - design::layout::Word (line 36) - compile fail ... ok
+test src/design/src/../layout.rs - design::layout::Word (line 24) - compile fail ... ok
+test src/design/src/../layout.rs - design::layout::Word (line 28) - compile fail ... ok
+test src/design/src/../memo.rs - design::memo (line 122) - compile fail ... ok
+test src/design/src/../memo.rs - design::memo (line 104) - compile fail ... ok
+test src/design/src/../layout.rs - design::layout::Word (line 32) - compile fail ... ok
+test src/design/src/../memo.rs - design::memo (line 148) - compile fail ... ok
+test src/design/src/../memo.rs - design::memo (line 162) - compile fail ... ok
+test src/design/src/../memo.rs - design::memo (line 154) - compile fail ... ok
+test src/design/src/../memo.rs - design::memo (line 60) - compile fail ... ok
+test src/design/src/../memo.rs - design::memo (line 53) - compile fail ... ok
+test src/design/src/../memo.rs - design::memo (line 69) - compile fail ... ok
+test src/design/src/../layout.rs - design::layout::create_reasons (line 352) - compile fail ... ok
+test src/design/src/../memo.rs - design::memo (line 91) - compile fail ... ok
+test src/design/src/../outcome.rs - design::outcome::Done (line 1145) - compile fail ... ok
+test src/design/src/../memo.rs - design::memo (line 98) - compile fail ... ok
+test src/design/src/../outcome.rs - design::outcome::FileLine (line 1477) - compile fail ... ok
+test src/design/src/../outcome.rs - design::outcome::ChoiceWords (line 759) - compile fail ... ok
+test src/design/src/../outcome.rs - design::outcome::ChoiceWords (line 770) - compile fail ... ok
+test src/design/src/../outcome.rs - design::outcome::KeptLine (line 1953) - compile fail ... ok
+test src/design/src/../outcome.rs - design::outcome::Done (line 1172) - compile fail ... ok
+test src/design/src/../outcome.rs - design::outcome::Choice (line 992) - compile fail ... ok
+test src/design/src/../outcome.rs - design::outcome::ChoiceWords (line 754) - compile fail ... ok
+test src/design/src/../outcome.rs - design::outcome::Done (line 1152) - compile fail ... ok
+test src/design/src/../outcome.rs - design::outcome::Lead (line 325) - compile fail ... ok
+test src/design/src/../outcome.rs - design::outcome::Lead (line 328) - compile fail ... ok
+test src/design/src/../outcome.rs - design::outcome::KeptLine (line 1975) - compile fail ... ok
+test src/design/src/../outcome.rs - design::outcome::KeptLine (line 1997) - compile fail ... ok
+test src/design/src/../outcome.rs - design::outcome::Messages (line 2166) - compile fail ... ok
+test src/design/src/../outcome.rs - design::outcome::KeptLine (line 1957) - compile fail ... ok
+test src/design/src/../outcome.rs - design::outcome::Sentence (line 178) - compile fail ... ok
+test src/design/src/../outcome.rs - design::outcome::Sentence (line 191) - compile fail ... ok
+test src/design/src/../outcome.rs - design::outcome::Outcome (line 1585) - compile fail ... ok
+test src/design/src/../outcome.rs - design::outcome::Messages (line 2150) - compile fail ... ok
+test src/design/src/../outcome.rs - design::outcome::MessageChoice (line 931) - compile fail ... ok
+test src/design/src/../outcome.rs - design::outcome::Notice (line 1342) - compile fail ... ok
+test src/design/src/../outcome.rs - design::outcome::Said (line 1278) - compile fail ... ok
+test src/design/src/../outcome.rs - design::outcome::Sentence (line 194) - compile fail ... ok
+test src/design/src/../outcome.rs - design::outcome::Offer (line 1651) - compile fail ... ok
+test src/design/src/../outcome.rs - design::outcome::Notice (line 1346) - compile fail ... ok
+test src/design/src/../outcome.rs - design::outcome::Said (line 1271) - compile fail ... ok
+test src/design/src/../outcome.rs - design::outcome::Sentence (line 197) - compile fail ... ok
+test src/design/src/../outcome.rs - design::outcome::Sentence (line 200) - compile fail ... ok
+test src/design/src/../outcome.rs - design::outcome::UndoStep (line 570) - compile fail ... ok
+test src/design/src/../outcome.rs - design::outcome::Undo (line 1095) - compile fail ... ok
+test src/design/src/../outcome.rs - design::outcome::UndoStep::words (line 613) - compile fail ... ok
+test src/design/src/../results/refusal.rs - design::results::refusal (line 110) - compile fail ... ok
+test src/design/src/../results/projection.rs - design::results::projection (line 39) - compile fail ... ok
+test src/design/src/../results.rs - design::results (line 171) - compile fail ... ok
+test src/design/src/../results.rs - design::results (line 65) - compile fail ... ok
+test src/design/src/../results.rs - design::results (line 78) - compile fail ... ok
+test src/design/src/../results.rs - design::results (line 138) - compile fail ... ok
+test src/design/src/../results.rs - design::results (line 127) - compile fail ... ok
+test src/design/src/../results/projection.rs - design::results::projection (line 46) - compile fail ... ok
+test src/design/src/../results/projection.rs - design::results::projection (line 62) - compile fail ... ok
+test src/design/src/../results/refusal.rs - design::results::refusal (line 114) - compile fail ... ok
+test src/design/src/../results.rs - design::results (line 114) - compile fail ... ok
+test src/design/src/../results/refusal.rs - design::results::refusal (line 118) - compile fail ... ok
+test src/design/src/../results.rs - design::results (line 152) - compile fail ... ok
+test src/design/src/../results.rs - design::results (line 92) - compile fail ... ok
+test src/design/src/../results.rs - design::results (line 107) - compile fail ... ok
+test src/design/src/../results/refusal.rs - design::results::refusal (line 122) - compile fail ... ok
+test src/design/src/../results/refusal.rs - design::results::refusal (line 41) - compile fail ... ok
+test src/design/src/../results/refusal.rs - design::results::refusal (line 62) - compile fail ... ok
+test src/design/src/../results/refusal.rs - design::results::refusal (line 82) - compile fail ... ok
+test src/design/src/../results/refusal.rs - design::results::refusal (line 58) - compile fail ... ok
+test src/design/src/../results/refusal.rs - design::results::refusal (line 66) - compile fail ... ok
+test src/design/src/../results/refusal.rs - design::results::refusal (line 70) - compile fail ... ok
+test src/design/src/../results/refusal.rs - design::results::refusal (line 54) - compile fail ... ok
+test src/design/src/../results/refusal.rs - design::results::refusal (line 78) - compile fail ... ok
+test src/design/src/../save_row.rs - design::save_row (line 37) - compile fail ... ok
+test src/design/src/../results/refusal.rs - design::results::refusal (line 74) - compile fail ... ok
+test src/design/src/../save_row.rs - design::save_row (line 47) - compile fail ... ok
+test src/design/src/../text_draft.rs - design::text_draft (line 37) - compile fail ... ok
+test src/design/src/../save_row.rs - design::save_row (line 55) - compile fail ... ok
+test src/design/src/../save_row.rs - design::save_row (line 69) - compile fail ... ok
+test src/design/src/../results/refusal.rs - design::results::refusal (line 141) - compile fail ... ok
+test src/design/src/../save_row.rs - design::save_row (line 63) - compile fail ... ok
+
+test result: ok. 81 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.45s
+
+all doctests ran in 0.99s; merged doctests compilation took 0.54s
+   Doc-tests splat_encounters_ui
+
+running 1 test
+test src/encounters_ui/src/../../encounter_run.rs - encounter_run::UndoStep (line 1118) ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 3 tests
+test src/encounters_ui/src/../../encounter_run.rs - encounter_run::UndoStep (line 1124) - compile fail ... ok
+test src/encounters_ui/src/../../encounter_run/view.rs - encounter_run::view::Run::step_exhaustion (line 399) - compile fail ... ok
+test src/encounters_ui/src/../../encounter_run.rs - encounter_run::Run::saved_hp (line 1738) - compile fail ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+all doctests ran in 0.47s; merged doctests compilation took 0.39s
+   Doc-tests splat_execution
+
+running 1 test
+test crates/execution/src/execution/catalogue.rs - execution::catalogue::CatalogueReport::engine_gaps (line 79) - compile fail ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+   Doc-tests splat_library_page
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests splat_party
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests splat_party_page
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests splat_session_records
+
+running 3 tests
+test src/session_records/src/../../timeline.rs - timeline::Book (line 503) - compile fail ... ok
+test src/session_records/src/../../timeline.rs - timeline::Book (line 511) - compile fail ... ok
+test src/session_records/src/../../timeline.rs - timeline::Book (line 498) - compile fail ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+   Doc-tests splat_sessions_ui
+
+running 4 tests
+test src/sessions_ui/src/../../recording.rs - recording::Part (line 685) - compile fail ... ok
+test src/sessions_ui/src/../../sessions.rs - sessions::Draft (line 1948) - compile fail ... ok
+test src/sessions_ui/src/../../sessions.rs - sessions::Draft (line 1942) - compile fail ... ok
+test src/sessions_ui/src/../../sessions.rs - sessions::Draft (line 1936) - compile fail ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+   Doc-tests splat_trackers
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests splat_world_page
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+ws exit 0
