@@ -17,7 +17,9 @@
 //! content's own focus, such as a search field, first). Down and Up move to the next and the
 //! previous Tab stop inside it and wrap, except in a text field or a key list, whose arrows are
 //! their own; Enter or Space acts on the control with the keyboard (its own click); Tab stays
-//! inside; Escape closes it and gives the keyboard back to its opener.
+//! inside; Escape closes it and gives the keyboard back to its opener. A popover taller than its
+//! room scrolls by key: Down and Up by a line when no other Tab stop is left to move to (the Keys
+//! panel's one button), Page Down and Page Up by its view, Home and End to its ends.
 //!
 //! A menu's keys (`watch_keys`): as it opens, its chosen item, else its first enabled one, takes
 //! the keyboard. Down and Up move over the enabled items and wrap at the ends, Home and End go to
@@ -396,13 +398,16 @@ fn menu_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
 /// The most Tab stops a popover's arrow walks over before it gives up.
 const WALK: usize = 4096;
 
-/// The open popover's arrows (a layer with no menu items: `Popover`, a status's list): while the
-/// keyboard is in it and not in a text field or a key list, Down and Up move it to the next and the
-/// previous Tab stop inside the layer, wrapping. True when it took the key.
+/// The open popover's keys (a layer with no menu items: `Popover`, a status's list, the Keys
+/// panel): while the keyboard is in it and not in a text field or a key list, Down and Up move it
+/// to the next and the previous Tab stop inside the layer, wrapping. A layer taller than its room
+/// scrolls by key: Down and Up by a line when it holds no other Tab stop to move to, Page Down
+/// and Page Up by its view, Home and End to its ends (`scroll::key_step`). True when it took the
+/// key.
 fn popover_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
-    let Some(frame) = state_ref(window, cx)
+    let Some((frame, scroll)) = state_ref(window, cx)
         .filter(|popup| popup.open.is_some())
-        .and_then(|popup| popup.frame_focus.clone())
+        .and_then(|popup| Some((popup.frame_focus.clone()?, popup.scroll.clone())))
     else {
         return false;
     };
@@ -414,10 +419,28 @@ fn popover_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool
         return false;
     }
     match keystroke.key.as_str() {
-        "down" => step_in(&frame, true, window, cx),
-        "up" => step_in(&frame, false, window, cx),
+        key @ ("down" | "up") => {
+            let start = window.focused(cx);
+            let stepped = step_in(&frame, key == "down", window, cx);
+            // The walk came back to the stop it left (the layer's only one), or found none: the
+            // arrow scrolls the layer.
+            (stepped && window.focused(cx) != start)
+                || super::scroll::key_step(&scroll, key, window)
+                || stepped
+        }
+        key @ ("pagedown" | "pageup" | "home" | "end") => {
+            super::scroll::key_step(&scroll, key, window)
+        }
         _ => false,
     }
+}
+
+/// Tests: the open layer's scroll, the one its frame follows.
+#[cfg(test)]
+pub(crate) fn layer_scroll(window: &Window, cx: &App) -> Option<ScrollHandle> {
+    state_ref(window, cx)
+        .filter(|popup| popup.open.is_some())
+        .map(|popup| popup.scroll.clone())
 }
 
 /// Give the keyboard to the next (`forward`) or the previous Tab stop inside `frame`, wrapping;

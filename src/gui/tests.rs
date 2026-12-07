@@ -387,6 +387,67 @@ fn the_global_keys_open_and_close_panels() {
     );
 }
 
+/// The Keys panel's list scrolls by key while the panel has the keyboard: its one Tab stop is
+/// `Report a problem`, so Down and Up scroll it by a line, Page Down and Page Up by its view, and
+/// Home and End go to its ends. Down alone reaches the last row. At the size where the list first
+/// ran past the panel, and at the narrowest window.
+#[test]
+fn the_keys_panel_scrolls_by_key() {
+    for (w, h) in [(1200.0, 800.0), (960.0, 1080.0)] {
+        let mut shell = Shell::with_size("gpui-keys-scroll", Seed::Campaign, size(px(w), px(h)));
+        shell.click("Library");
+        shell.press("f1");
+        let scroll = shell
+            .update(|_, window, cx| super::kit::menu::layer_scroll(window, cx))
+            .expect("the Keys panel is open");
+        let most = scroll.max_offset().y;
+        assert!(most > px(0.0), "{w}x{h}: the list is taller than the panel");
+        let at = || -scroll.offset().y;
+        // The last row is in view when the panel's content ends inside the layer's view.
+        let end_shown = |shell: &mut Shell| {
+            let panel = shell.bounds("Keys panel").expect("the panel");
+            panel.bottom() <= scroll.bounds().bottom() + px(1.0)
+        };
+        assert_eq!(at(), px(0.0), "{w}x{h}: it opens at its top");
+        assert!(
+            !end_shown(&mut shell),
+            "{w}x{h}: the last row starts out of view"
+        );
+        shell.press("down");
+        let line = at();
+        assert!(line > px(0.0), "{w}x{h}: Down scrolls the list");
+        shell.press("up");
+        assert_eq!(at(), px(0.0), "{w}x{h}: Up scrolls it back");
+        shell.press("pagedown");
+        assert!(
+            at() > line * 2.0 || at() == most,
+            "{w}x{h}: Page Down scrolls by the view: {:?}",
+            at()
+        );
+        shell.press("pageup");
+        assert_eq!(at(), px(0.0), "{w}x{h}: Page Up scrolls back");
+        shell.press("end");
+        assert_eq!(at(), most, "{w}x{h}: End goes to the end");
+        assert!(end_shown(&mut shell), "{w}x{h}: End shows the last row");
+        shell.capture(&format!("gpui-keys__01-panel-end__{w}x{h}"));
+        shell.press("home");
+        assert_eq!(at(), px(0.0), "{w}x{h}: Home goes to the top");
+        let mut presses = 0;
+        while at() < most && presses < 500 {
+            shell.press("down");
+            presses += 1;
+        }
+        assert!(
+            end_shown(&mut shell),
+            "{w}x{h}: Down alone reaches the last row"
+        );
+        assert!(
+            shell.update(|_, window, cx| super::kit::menu::keyboard_inside(window, cx)),
+            "{w}x{h}: the keyboard stays in the panel"
+        );
+    }
+}
+
 /// Escape: the root's order (an open menu, then Lookup) runs before a page's own Escape binding.
 /// The session form binds Escape to Cancel; a drop-down open in it, or Lookup open beside it,
 /// takes the Escape first and the DM's typed words stay.
