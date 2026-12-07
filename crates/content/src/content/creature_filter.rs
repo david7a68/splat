@@ -246,7 +246,7 @@ impl Facet {
 
 const _: () = assert!(
     Facet::grouped(&Facet::ALL),
-    "a kind's facts are apart in Facet::ALL"
+    "the facts of a kind are apart in Facet::ALL"
 );
 
 const SIZES: [&str; 6] = ["Tiny", "Small", "Medium", "Large", "Huge", "Gargantuan"];
