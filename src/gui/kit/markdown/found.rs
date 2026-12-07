@@ -348,7 +348,7 @@ mod tests {
                     A [label](https://gate.example) and %% the gate is a trap %% done.\n\n\
                     | Who | Where | See |\n| --- | --- | --- |\n\
                     | Ash | the ash gate | [Ford](ford-notes) |\n\
-                    | Bo | [ir**on**](iron) | an iron bar |\n\n\
+                    | Bo | [ir**on**](iron) | an iron bar | spare tusk |\n\n\
                     > [!warning] Bridge out\n> The river rose.\n";
         for written in [false, true] {
             // A phrase across a mark that is not drawn is found where it is drawn.
@@ -394,6 +394,9 @@ mod tests {
         assert_eq!(replaced(note, "ford"), [some("Ford")]);
         assert_eq!(replaced(note, "iron"), [None, some("iron")]);
         assert_eq!(replaced(note, "on"), [some("on"), some("on"), some("on")]);
+        // A cell past the head's (`parse::excess_cells`) is found and replaced as any other.
+        assert_eq!(found(note, true, None, "tusk"), ["2,3=spare tusk"]);
+        assert_eq!(replaced(note, "tusk"), [some("tusk")]);
         // The open block shows its source: there the source is searched, marks and all.
         let first = 0..note.find("\n\n").unwrap();
         assert_eq!(

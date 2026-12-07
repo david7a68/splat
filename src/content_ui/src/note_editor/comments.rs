@@ -1,30 +1,39 @@
 //! Obsidian's comments: `%%` starts one and the next `%%` ends it, inside a line or over many
 //! lines and blocks. Read hides them; Write keeps them. The one function that finds them
 //! (`comments`).
-use super::parse;
+use super::{excess_cells, parse};
 use pulldown_cmark::{Event, Tag, TagEnd};
 use std::ops::Range;
 
 /// The bytes of each comment in `words`, from its opening `%%` to the end of its closing one, in
-/// order. A `%%` in code (a code span or a code block) is a word, not a mark. A comment with no
-/// closing `%%` runs to the end of the words, as Obsidian reads one. O(the words), once for
-/// each preparation of the words.
+/// order. A `%%` in code (a code span or a code block) is a word, not a mark. A table row's
+/// cells past its table's columns (`excess_cells`), which the parse drops and the Reader draws,
+/// are words too. A comment with no closing `%%` runs to the end of the words, as Obsidian reads
+/// one. O(the words), once for each preparation of the words.
 pub fn comments(words: &str) -> Vec<Range<usize>> {
+    /// Each `%%` in `range` of `words`, onto `marks`.
+    fn marks_in(words: &str, range: Range<usize>, marks: &mut Vec<usize>) {
+        let mut at = range.start;
+        while let Some(found) = words[at..range.end].find("%%") {
+            marks.push(at + found);
+            at += found + 2;
+        }
+    }
     if !words.contains("%%") {
         return Vec::new();
     }
     let mut marks = Vec::new();
     let mut code = false;
+    let mut head = 0;
     for (event, range) in parse(words) {
         match event {
             Event::Start(Tag::CodeBlock(_)) => code = true,
             Event::End(TagEnd::CodeBlock) => code = false,
-            Event::Text(_) if !code => {
-                let text = &words[range.clone()];
-                let mut at = 0;
-                while let Some(found) = text[at..].find("%%") {
-                    marks.push(range.start + at + found);
-                    at += found + 2;
+            Event::Text(_) if !code => marks_in(words, range, &mut marks),
+            Event::Start(Tag::Table(alignments)) => head = alignments.len(),
+            Event::End(TagEnd::TableRow) => {
+                for cell in excess_cells(&words[range.clone()], range.start, head) {
+                    marks_in(words, cell, &mut marks);
                 }
             }
             _ => {}
@@ -97,6 +106,13 @@ mod tests {
             ]
         );
         assert!(comments("No marks here.").is_empty());
+        // A row's cells past its header's are words the Reader draws: their marks count.
+        let table = "| A | B |\n|---|---|\n| 1 | 2 | %% hidden %% | 3 |\n";
+        let found: Vec<&str> = comments(table)
+            .into_iter()
+            .map(|range| &table[range])
+            .collect();
+        assert_eq!(found, ["%% hidden %%"]);
         assert_eq!(
             without_comments(words),
             "Seen  seen.\n\n\n\n`%% code %%`\n\n```\n%%\n```\n\nTail "

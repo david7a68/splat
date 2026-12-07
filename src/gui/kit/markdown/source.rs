@@ -141,6 +141,17 @@ impl Map {
         }
     }
 
+    /// Words drawn for the bytes `range` of `parsed`, mapped through `from`: words that are those
+    /// bytes map byte for byte; other words (an escape read, an entity) map as a whole to them.
+    /// The one rule for a drawn run of words, in prose and in a table's cell.
+    pub fn append_words(&mut self, from: &Self, words: &str, parsed: &str, range: Range<usize>) {
+        if parsed.get(range.clone()) == Some(words) {
+            self.copy(from, range);
+        } else {
+            self.push(words.len(), from.range(range), false);
+        }
+    }
+
     pub fn slice(&self, range: Range<usize>) -> Self {
         let mut part = Self::default();
         part.copy(self, range);
