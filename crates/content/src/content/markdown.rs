@@ -1,6 +1,6 @@
 //! Explicit body data only. Ordinary Markdown and code examples are never data.
 use super::{field, local_key};
-use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{CodeBlockKind, Event, Options, Tag, TagEnd};
 use serde_yaml_ng::{Mapping, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -486,7 +486,7 @@ pub fn read(body: &str, fields: &mut Mapping) -> Result<(), String> {
     let mut in_cell = false;
     let mut marked_blocks = BTreeSet::new();
     let mut html_block = false;
-    for (event, range) in Parser::new_ext(body, Options::ENABLE_TABLES).into_offset_iter() {
+    for (event, range) in crate::markdown_events::offset_events(body, Options::ENABLE_TABLES) {
         if code.is_some() {
             match event {
                 Event::Text(text) => code_text.push_str(&text),

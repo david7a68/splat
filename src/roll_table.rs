@@ -239,12 +239,14 @@ pub struct NoteTable {
 /// The tables of a note's words, in order, as its reader draws them: a table in an Obsidian
 /// comment (`%% … %%`, as `note_editor::comments` finds it) is none, and code holds none.
 pub fn note_tables(words: &str) -> Vec<NoteTable> {
-    use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+    use pulldown_cmark::{Event, Options, Tag, TagEnd};
     let hidden = crate::note_editor::comments::comments(words);
     let mut tables = Vec::new();
     let mut marked = false;
     let mut start = None;
-    for (event, range) in Parser::new_ext(words, Options::ENABLE_TABLES).into_offset_iter() {
+    for (event, range) in
+        splat_content::markdown_events::offset_events(words, Options::ENABLE_TABLES)
+    {
         match event {
             Event::Html(ref text) if start.is_none() => marked = rolls_marker(text).is_some(),
             Event::Start(Tag::Table(_)) => start = Some(range.start),

@@ -5,7 +5,7 @@ use super::{
     Entry, Identity, Mapping, Value, character, definitions, field, formats, identity, inventory,
     markdown, stat_blocks,
 };
-use pulldown_cmark::{Event, Options, Parser, Tag};
+use pulldown_cmark::{Event, Options, Tag};
 
 /// `body` is the note text below its properties.
 pub(super) fn entry(path: &str, body: &str, fields: &Mapping) -> Result<Entry, String> {
@@ -63,7 +63,7 @@ fn read_identity(body: &str, fields: &mut Mapping) {
         .section_at_level("Source text", Some(pulldown_cmark::HeadingLevel::H2))
         .map(|s| &body[s.range()])
         .unwrap_or(body);
-    for (event, range) in Parser::new_ext(source, Options::ENABLE_TABLES).into_offset_iter() {
+    for (event, range) in crate::markdown_events::offset_events(source, Options::ENABLE_TABLES) {
         if !matches!(event, Event::Start(Tag::Paragraph)) {
             continue;
         }

@@ -36,7 +36,7 @@
 //! Two offset types keep the two texts apart: a [`NoteByte`] is a byte of the whole note, a
 //! [`SeatByte`] a byte of the seat's text (what the view holds). Only a [`Seat`] turns one into
 //! the other.
-use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag};
+use pulldown_cmark::{Event, HeadingLevel, Options, Tag};
 use std::ops::Range;
 
 pub mod callout;
@@ -62,10 +62,8 @@ const OPTIONS: Options = Options::ENABLE_TABLES
 /// the words, so the blocks, the tables, the headings and the code are the same with any index
 /// or none: a `|` inside a `[[link]]` in a table cuts the cell, as Obsidian reads it (Obsidian
 /// writes `\|` there).
-pub fn parse(
-    words: &str,
-) -> pulldown_cmark::OffsetIter<'_, pulldown_cmark::DefaultBrokenLinkCallback> {
-    Parser::new_ext(words, OPTIONS).into_offset_iter()
+pub fn parse(words: &str) -> splat_content::markdown_events::OffsetEvents<'_> {
+    splat_content::markdown_events::offset_events(words, OPTIONS)
 }
 
 /// Whether a link's destination is a web address the Reader follows (`https://` or `http://`,

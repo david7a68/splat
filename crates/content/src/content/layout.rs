@@ -4,7 +4,8 @@
 //! ranges and line numbers. `replace_cell` changes value bytes, then checks the
 //! complete table model. `replace_value` checks a caller's complete parsed model.
 //! These functions return text only: callers retain their baseline-checked writer.
-use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+use crate::markdown_events::offset_events;
+use pulldown_cmark::{Event, Options, Tag, TagEnd};
 use serde::{Deserialize, Serialize};
 use serde_yaml_ng::Value;
 use std::ops::Range;
@@ -282,8 +283,7 @@ impl<'a> Document<'a> {
         let mut heading = None;
         let mut words = String::new();
         let mut found = None;
-        for (event, range) in Parser::new_ext(self.text, Options::ENABLE_TABLES).into_offset_iter()
-        {
+        for (event, range) in offset_events(self.text, Options::ENABLE_TABLES) {
             match event {
                 Event::Start(Tag::Heading { level, .. }) => {
                     if let Some((depth, start)) = found
@@ -324,9 +324,7 @@ impl Section<'_> {
     }
 
     pub fn table(&self, headers: &[&str]) -> Option<Table> {
-        for (event, range) in
-            Parser::new_ext(&self.text[self.range.clone()], Options::ENABLE_TABLES)
-                .into_offset_iter()
+        for (event, range) in offset_events(&self.text[self.range.clone()], Options::ENABLE_TABLES)
         {
             if !matches!(event, Event::Start(Tag::Table(_))) {
                 continue;
@@ -554,8 +552,7 @@ pub fn replace_value(
 
 /// Original line spans outside fenced and indented code blocks.
 pub fn content_lines(text: &str) -> Vec<Cell> {
-    let code: Vec<_> = Parser::new_ext(text, Options::ENABLE_TABLES)
-        .into_offset_iter()
+    let code: Vec<_> = offset_events(text, Options::ENABLE_TABLES)
         .filter_map(|(event, range)| {
             matches!(event, Event::Start(Tag::CodeBlock(_))).then_some(range)
         })

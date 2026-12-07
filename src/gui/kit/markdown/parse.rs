@@ -929,9 +929,7 @@ enum Wiki {
 /// the code are the parse's with any index and any art, and every event's range is a range of
 /// the words themselves.
 struct ReaderEvents<'a, 'i> {
-    events: std::iter::Peekable<
-        pulldown_cmark::OffsetIter<'a, pulldown_cmark::DefaultBrokenLinkCallback>,
-    >,
+    events: std::iter::Peekable<splat_content::markdown_events::OffsetEvents<'a>>,
     words: &'a str,
     index: Option<&'i crate::lookup::ContentIndex>,
     from: Option<uuid::Uuid>,
