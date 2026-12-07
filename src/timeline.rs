@@ -3981,6 +3981,30 @@ mod tests {
         );
         assert!(String::from_utf8(restored).unwrap().contains(&rest));
         assert!(!book.not_saved(), "{:?}", book.error);
+        // An edit's write is not confirmed either. While it waits, nothing saves it by itself
+        // (`save_pending` is the timer's save), and another device's edit that comes in is not
+        // read over it. The retry keeps that edit: Splat writes only over the bytes it read.
+        splat_campaign::file_batch::fail_folder_sync(true);
+        let ours = book.add(Kind::Event, None);
+        book.save();
+        splat_campaign::file_batch::fail_folder_sync(false);
+        assert!(book.not_saved(), "the unconfirmed edit says so");
+        let mut other = self::book(dir.path());
+        let theirs = other.add(Kind::Event, None);
+        other.save();
+        let outside = fs::read(&path).unwrap();
+        book.save_pending();
+        assert!(book.not_saved(), "nothing saved it by itself");
+        book.last_check = None;
+        book.poll(&StateContext::new());
+        assert!(!book.read_if_changed(), "the file changed under the write");
+        assert_eq!(fs::read(&path).unwrap(), outside, "nothing wrote over it");
+        assert!(book.position(&theirs).is_none());
+        book.retry_save();
+        assert!(!book.not_saved(), "{:?}", book.error);
+        let merged = fs::read_to_string(&path).unwrap();
+        assert!(merged.contains(&theirs), "the other edit is kept");
+        assert!(merged.contains(&ours) && merged.contains(&rest));
     }
 
     #[test]
