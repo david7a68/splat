@@ -102,13 +102,16 @@ fn links() -> Result<&'static Links, String> {
     static LINKS: OnceLock<Result<Links, String>> = OnceLock::new();
     LINKS
         .get_or_init(|| {
-            serde_json::from_str(include_str!(
+            load_links(include_str!(
                 "../../../../builtin/dndbeyond/class-links.json"
             ))
-            .map_err(|e| e.to_string())
         })
         .as_ref()
         .map_err(Clone::clone)
+}
+
+fn load_links(text: &str) -> Result<Links, String> {
+    super::bundled(text, "Unsupported class link version")
 }
 
 fn class_fingerprint(definition: &Value) -> Pin {
@@ -1339,6 +1342,12 @@ mod tests {
     #[test]
     fn every_shipped_link_points_at_its_own_class_in_the_catalogue() {
         let links = super::links().unwrap();
+        // Links of another version refuse with their own words, not a panic.
+        let shipped = include_str!("../../../../builtin/dndbeyond/class-links.json");
+        assert_eq!(
+            load_links(&shipped.replacen("\"version\": 1", "\"version\": 2", 1)).err(),
+            Some("Unsupported class link version".into())
+        );
         let entries = definitions::entries().unwrap();
         let known = |key: &str| entries.iter().any(|e| e.key.as_deref() == Some(key));
         assert!(links.classes.len() >= 2);
