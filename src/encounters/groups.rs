@@ -2986,7 +2986,15 @@ mod tests {
         encounters.new_group_in_plan();
         encounters.save_group_draft(&ctx, &campaign, &[]);
         assert!(encounters.group_open_in_plan());
-        assert!(encounters.error_text().unwrap().contains("empty"));
+        // Save's refusal from its own read: the reason beside Save says it, and no failure is
+        // stored (the group's refusal is not a message, #1210).
+        assert_eq!(encounters.error_text(), None);
+        assert_eq!(
+            encounters
+                .group_frame(None)
+                .and_then(|view| view.empty_reason),
+            Some(EMPTY_REASON)
+        );
         assert_eq!(encounters.saved_for_plan, None);
     }
 
