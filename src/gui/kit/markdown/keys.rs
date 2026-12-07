@@ -317,7 +317,11 @@ pub(crate) fn accepts_by(
             break;
         };
         let shifted = |at: usize| (at as isize + moved) as usize;
-        if x.start < cut.end
+        // A block of the moved items is held, also where the edit's bytes end before it: its
+        // declared depth is checked with the rest.
+        let in_moved = matches!(declared, Declared::Nest { moved, .. } if moved.contains(&x.start));
+        if in_moved
+            || x.start < cut.end
             || y.start < edited.end
             || (shifted(x.start)..shifted(x.end)) != y
             || !(a[i].drawn_eq(&b[j])
@@ -552,7 +556,10 @@ pub(crate) fn accepts_by(
             // Only indents change: every character stays exactly, blanks too (a code block's
             // words keep their indent).
             let exact = |stream: Vec<(Token, Option<usize>)>| {
-                stream.into_iter().map(|(token, _)| token).collect::<Vec<_>>()
+                stream
+                    .into_iter()
+                    .map(|(token, _)| token)
+                    .collect::<Vec<_>>()
             };
             return links.0 == links.1 && exact(before) == exact(now);
         }

@@ -7503,13 +7503,14 @@ fn undo_goes_back_across_blocks() {
             (nested.to_owned(), false),
             "{which:?}: Escape, then Tab, moves the keyboard on"
         );
-        // A move after Escape closes the way out: Tab nests again.
+        // Any key after Escape closes the way out, also where the caret comes back: Tab
+        // nests again.
         pair.reset(&mut shell, which, flat, at(9), false);
-        shell.press("escape left tab");
+        shell.press("escape left right tab");
         assert_eq!(
             (pair.state(&mut shell, which), has_keyboard(&mut shell)),
-            ((nested.to_owned(), at(9), false), true),
-            "{which:?}: Escape, Left, Tab nests the item"
+            ((nested.to_owned(), at(10), false), true),
+            "{which:?}: Escape, Left, Right, Tab nests the item"
         );
         // Where no item can move, Ctrl+] and Ctrl+[ change nothing; during a composition
         // neither does Ctrl+], and the composition goes on.
@@ -7538,7 +7539,9 @@ fn undo_goes_back_across_blocks() {
         let held = input.clone();
         let marked = shell.update(move |_, window, cx| {
             use gpui::EntityInputHandler as _;
-            held.update(cx, |input, cx| input.marked_text_range(window, cx).is_some())
+            held.update(cx, |input, cx| {
+                input.marked_text_range(window, cx).is_some()
+            })
         });
         assert!(marked, "{which:?}: Ctrl+] leaves the composition marked");
         assert!(

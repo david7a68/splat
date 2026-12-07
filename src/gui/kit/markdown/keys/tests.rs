@@ -454,12 +454,26 @@ fn tab_nests_a_list_item_and_shift_tab_moves_it_out() {
         (Nest, "1. ash\n2. birch‸\n3. fir", Some("1. ash\n\t1. birch‸\n3. fir")),
         (Nest, "1. ash\n\t1. oak\n2. birch‸", Some("1. ash\n\t1. oak\n\t2. birch‸")),
         (Nest, "1. ash\n2. ‸12birch", Some("1. ash\n\t1. ‸12birch")),
+        // Where it cannot join the list (another delimiter, words between), it starts at 1.
+        (Nest, "1. ash\n   1) oak\n   2) elm\n2. birch‸", Some("1. ash\n   1) oak\n   2) elm\n   1. birch‸")),
+        (Nest, "1. ash\n   1. oak\n   2. elm\n\n   Old roots.\n2. birch‸", Some("1. ash\n   1. oak\n   2. elm\n\n   Old roots.\n   1. birch‸")),
         // A selection that ends at the start of a line holds nothing of that line's item.
         (Nest, "- ash\n- «birch\n»- fir", Some("- ash\n\t- «birch\n»- fir")),
         // Numbers count as the Reader draws them, also in a list written `1.` throughout.
         (Nest, "1. ash\n   1. gem\n   1. map\n1. ke‸y", Some("1. ash\n   1. gem\n   1. map\n   3. ke‸y")),
-        // A new indent inside a comment would change its words unseen.
+        // A new indent inside a comment, HTML or code would change their words.
         (Nest, "- one\n- two‸\n  <!-- a\n  b -->", None),
+        (Nest, "- Vault\n- Trap‸ <!-- Reminder\n  open gate -->", None),
+        (Nest, "- Vault\n- Trap‸ %% Reminder\n  open gate %%", None),
+        (Nest, "- Vault\n- Trap‸ <span\n  title=gate>x</span>", None),
+        (Nest, "- Vault\n- Trap‸\n\n  <div>\n  gate\n  </div>", None),
+        (Unnest, "- Vault\n\t- Trap‸\n\t  ```\n  \t\tfire()\n\t  ```", None),
+        (Nest, "- Vault\n- Trap‸\n\n      fire()", None),
+        // A comment on one line moves with its item.
+        (Nest, "- Vault\n- Trap‸ <!-- Reminder -->", Some("- Vault\n\t- Trap‸ <!-- Reminder -->")),
+        // A line of the items indented another way would leave its place.
+        (Nest, "- Vault\n  - [x] Witness-A\n  - Trap‸\n\t- [x] Witness-B\n- [ ] Witness-C", None),
+        (Unnest, "- Vault\n  - Trap‸\nlazy words", None),
         // A selection over several items moves them all.
         (Nest, "- ash\n- b«irch\n- f»ir", Some("- ash\n\t- b«irch\n\t- f»ir")),
         (Nest, "- ash\n- b«irch\n\t- oak\n- f»ir", Some("- ash\n\t- b«irch\n\t\t- oak\n\t- f»ir")),
@@ -502,8 +516,8 @@ fn tab_nests_a_list_item_and_shift_tab_moves_it_out() {
         })
         .collect();
     assert!(faults.is_empty(), "{faults:#?}");
-    // The words of a code block in a moved item stay exact, whatever its indents: the Reader
-    // refuses a move that changes them.
+    // An item with a code block does not move, whatever its indents: a new indent could change
+    // the code's words.
     let code = |words: &str| {
         use pulldown_cmark::{Event, Tag, TagEnd};
         let (mut open, mut text) = (false, String::new());
@@ -517,27 +531,58 @@ fn tab_nests_a_list_item_and_shift_tab_moves_it_out() {
         }
         text
     };
-    let mut moved = 0;
     for base in ["- Vault\n  - Key\n", "- Vault\n", "1. Vault\n   1. Key\n"] {
         for marker in ["- ", "1. "] {
             for fence in ["  ", "   ", "    ", "\t", "  \t", "\t  "] {
-                for indent in ["  ", "    ", "\t", "\t ", "   \t", " \t", "\t  ", "  \t ", "      "] {
+                for indent in [
+                    "  ", "    ", "\t", "\t ", "   \t", " \t", "\t  ", "  \t ", "      ",
+                ] {
                     let words = format!(
                         "{base}{marker}Trap\n{fence}```\n{fence}when ready:\n{indent}fire()\n{fence}```"
                     );
                     let at = words.find("Trap").unwrap() + 1;
-                    let Some(proposal) = guarded(Nest, &words, at..at, false) else {
-                        continue;
-                    };
-                    let mut after = words.clone();
-                    after.replace_range(proposal.edit.range.clone(), &proposal.edit.text);
-                    assert_eq!(code(&after), code(&words), "{words:?} became {after:?}");
-                    moved += 1;
+                    for key in [Nest, Unnest] {
+                        if let Some(proposal) = markdown_key(key, &words, at..at, false) {
+                            let mut after = words.clone();
+                            after.replace_range(proposal.edit.range.clone(), &proposal.edit.text);
+                            assert_eq!(
+                                code(&after),
+                                code(&words),
+                                "{key:?}: {words:?} became {after:?}"
+                            );
+                        }
+                    }
                 }
             }
         }
     }
-    assert!(moved > 0, "some items with code move");
+    // The rule itself refuses what the Reader would refuse there: a line of the items without
+    // the first item's indent.
+    for (key, before) in [
+        (
+            Nest,
+            "- Vault\n  - [x] Witness-A\n  - Trap‸\n\t- [x] Witness-B\n- [ ] Witness-C",
+        ),
+        (Unnest, "- Vault\n  - Trap‸\nlazy words"),
+    ] {
+        let (words, selection) = marked(before);
+        assert!(
+            markdown_key(key, &words, selection, false).is_none(),
+            "{key:?} on {before:?}"
+        );
+    }
+    // The Reader holds every moved item to its declared depth, also one the edit's bytes end
+    // before: an edit that moves only the first line of the items is refused.
+    {
+        let words = "- Vault\n- Trap\n\t- Witness\n- Gate";
+        let mut proposal = markdown_key(Nest, words, 10..10, false).expect("Trap nests");
+        let trap = words.find("- Trap").unwrap();
+        proposal.edit.range = trap..trap;
+        proposal.edit.text = "\t".into();
+        let answer = INDEX
+            .with(|index| accepts_by(words, &proposal, Some(index), None, &art, None, Tier::Whole));
+        assert!(!answer, "{:?}", proposal.declared);
+    }
     // The edit holds only the bytes it changes: a selection in an item below stays on its
     // words in another view of the note.
     {
@@ -550,9 +595,9 @@ fn tab_nests_a_list_item_and_shift_tab_moves_it_out() {
         versions.edit(&mut words, revision, proposal.edit.into_edit());
         let snapshot = versions.snapshot(&words);
         let path = path(&snapshot, revision, None).expect("a path");
-        let kept = path
-            .iter()
-            .fold(closed..closed + 6, |held, (change, _)| change.covering(held));
+        let kept = path.iter().fold(closed..closed + 6, |held, (change, _)| {
+            change.covering(held)
+        });
         assert_eq!(&words[kept], "closed", "in {words:?}");
     }
     // Where the caret is in a list item, Tab is the list's, also where the item cannot move.

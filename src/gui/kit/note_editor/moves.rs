@@ -164,19 +164,19 @@ fn keystrokes(window: &Window, cx: &mut Context<NoteState>) -> Subscription {
 }
 
 /// Every keystroke in the editor's window, before it is dispatched: whether the one before it
-/// was Escape with no modifier (`NoteState::after_escape`). Kept for the editor's life, as
-/// Escape, then Tab, needs no gesture.
+/// was the editor's own Escape (`NoteState::after_escape`). Each keystroke disarms the Escape;
+/// the editor's Escape action arms it again after. Kept for the editor's life, as Escape, then
+/// Tab, needs no gesture.
 fn escapes(window: &Window, cx: &mut Context<NoteState>) -> Subscription {
     let this = cx.weak_entity();
     let home = window.window_handle();
-    cx.intercept_keystrokes(move |event, window, cx| {
+    cx.intercept_keystrokes(move |_, window, cx| {
         if window.window_handle() != home {
             return;
         }
-        let escape = event.keystroke.key == "escape" && !event.keystroke.modifiers.modified();
         if let Some(this) = this.upgrade() {
             this.update(cx, |this, _| {
-                this.after_escape = std::mem::replace(&mut this.escape_last, escape);
+                this.after_escape = std::mem::take(&mut this.escape_armed);
             });
         }
     })
@@ -641,8 +641,8 @@ pub struct NoteState {
     links_state: links::Links,
     /// What this view keeps of the note's heading folds between frames (`folds::Kept`).
     folded: folds::Kept,
-    /// Whether the window's last keystroke was Escape with no modifier.
-    escape_last: bool,
+    /// Whether the window's last keystroke was the editor's own Escape (`escapes`).
+    escape_armed: bool,
     /// Whether the keystroke before the one being dispatched was Escape: then Tab moves the
     /// keyboard on, also from a list item (`Key::Tab`).
     after_escape: bool,
@@ -726,7 +726,7 @@ impl NoteState {
             held_drop: None,
             links_state: links::Links::default(),
             folded: folds::Kept::default(),
-            escape_last: false,
+            escape_armed: false,
             after_escape: false,
             _subscriptions: subscriptions,
         }
@@ -3131,7 +3131,12 @@ pub(super) fn keys(frame: Div, state: &Entity<NoteState>) -> Div {
     // Escape closes the link picker and leaves the words; else the text area's.
     let escapes = state.clone();
     let frame = frame.capture_action(move |_: &library::Escape, window, cx| {
-        if escapes.read(cx).owns_keys(window, cx) && links::escape(&escapes, window, cx) {
+        if !escapes.read(cx).owns_keys(window, cx) {
+            return;
+        }
+        // Escape, then Tab, moves on (`Key::Tab`).
+        escapes.update(cx, |state, _| state.escape_armed = true);
+        if links::escape(&escapes, window, cx) {
             cx.stop_propagation();
         }
     });

@@ -547,6 +547,17 @@ impl<'a> Reading<'a> {
             .filter(move |&i| self.nodes[i].kind == ITEM && self.nodes[i].parent == Some(list))
     }
 
+    /// The byte after list item `i`'s marker (its bullet, or the `.` or `)` after its number).
+    fn delimiter(&self, i: usize) -> Option<u8> {
+        let bytes = self.words.as_bytes();
+        let marker = self.nodes[i].start;
+        let digits = bytes[marker..]
+            .iter()
+            .take_while(|b| b.is_ascii_digit())
+            .count();
+        bytes.get(marker + digits).copied()
+    }
+
     /// List item `i`'s number and the bytes of its digits, when it is a numbered item.
     fn number(&self, i: usize) -> Option<(u64, Range<usize>)> {
         let marker = self.nodes[i].start;
@@ -844,9 +855,10 @@ pub fn in_list_item(words: &str, selection: Range<usize>) -> bool {
 /// or a tab is too short); everything in the items moves with them. Or they go one level out, to
 /// their parent item's indent; the items after them in their list are then theirs. A numbered
 /// item that starts a list counts from 1, one that joins a numbered list counts on from it.
-/// Not in a quote, not on a line with another item's marker before its own, not where a new
-/// indent would fall inside HTML or a comment, and not out of a parent that holds more after
-/// the list (that would become the moved item's). The edit holds only the bytes it changes; it
+/// Not in a quote, not on a line with another item's marker before its own, not over code,
+/// HTML or a comment of several lines, not where a line of the items lacks the first item's
+/// indent, and not out of a parent that holds more after the list (that would become the moved
+/// item's). The edit holds only the bytes it changes; it
 /// declares the outermost list, whose numbers may change.
 fn nest(reading: &Reading, selection: &Range<usize>, out: bool) -> Option<(Rewrite, Declared)> {
     let (words, nodes) = (reading.words, &reading.nodes);
@@ -893,7 +905,9 @@ fn nest(reading: &Reading, selection: &Range<usize>, out: bool) -> Option<(Rewri
             reading.number(parent)?;
             Some(start.saturating_add(index as u64 + 1))
         });
-        let number = next.zip(reading.number(first)).map(|(next, (_, digits))| (next, digits));
+        let number = next
+            .zip(reading.number(first))
+            .map(|(next, (_, digits))| (next, digits));
         (reading.indent(parent)?.to_owned(), number)
     } else {
         let above = reading
@@ -905,17 +919,22 @@ fn nest(reading: &Reading, selection: &Range<usize>, out: bool) -> Option<(Rewri
         });
         let joined = nested.and_then(|list| {
             let items: Vec<usize> = reading.items_of(list).collect();
-            Some((*items.first()?, items.len()))
+            Some((list, *items.first()?, items.len()))
         });
         let new = match joined {
-            Some((nested_first, _)) => reading.indent(nested_first)?.to_owned(),
+            Some((_, nested_first, _)) => reading.indent(nested_first)?.to_owned(),
             None => format!("{old}{}", indent_unit(reading, above)),
         };
-        // The number after the nested list's last item, as the Reader counts it: its start and
-        // its count; 1 for a list of its own.
+        // The number after the nested list's last item, as the Reader counts it (its start and
+        // its count), where the item joins that list: it is the last thing in the item above,
+        // with the same delimiter. Else 1, for a list of its own.
         let number = reading.number(first).map(|(_, digits)| {
             let next = joined
-                .and_then(|(nested_first, count)| {
+                .filter(|&(list, nested_first, _)| {
+                    nodes[list].end == nodes[above].end
+                        && reading.delimiter(nested_first) == reading.delimiter(first)
+                })
+                .and_then(|(_, nested_first, count)| {
                     let (start, _) = reading.number(nested_first)?;
                     Some(start.saturating_add(count as u64))
                 })
@@ -933,22 +952,40 @@ fn nest(reading: &Reading, selection: &Range<usize>, out: bool) -> Option<(Rewri
         .filter(|&at| matches!(nodes[at].kind, Kind::Tag(TagEnd::List(_))))
         .last()?;
     let outer = line_start(words, nodes[outer].start)..line_end(words, nodes[outer].end);
-    // The blocks whose words the Reader does not show it, where a new indent would change
-    // them unseen: HTML and comments.
-    let hidden: Vec<Range<usize>> = nodes
+    // Only words whose indent is no part of them move: no code, HTML block, or inline HTML or
+    // comment over several lines is in the items (a new indent would change their words).
+    let meets = |range: &Range<usize>| range.start < moved.end && moved.start < range.end;
+    let blocks = nodes
         .iter()
-        .filter(|node| node.kind == Kind::Tag(TagEnd::HtmlBlock))
+        .filter(|node| matches!(node.kind, Kind::Tag(TagEnd::CodeBlock | TagEnd::HtmlBlock)))
+        .map(|node| node.start..node.end);
+    let inline = nodes
+        .iter()
+        .filter(|node| node.kind == Kind::Html)
         .map(|node| node.start..node.end)
         .chain(super::comments::comments(words))
-        .collect();
-    // The edits, in order: each line of the items that starts with the old indent takes the new
-    // one; the first item's number.
+        .filter(|range| words[range.clone()].contains('\n'));
+    if blocks.chain(inline).any(|range| meets(&range)) {
+        return None;
+    }
+    // The edits, in order: each line of the items takes the new indent in place of the old
+    // one; the first item's number. A line of the items without the old indent (a lazy line,
+    // a child indented another way) would leave its place in the items: no move. Nor where a
+    // tab after the indent would stop at another column relative to the line's start.
+    let column = |blanks: &str| {
+        blanks
+            .chars()
+            .fold(0, |at, c| if c == '\t' { at / 4 * 4 + 4 } else { at + 1 })
+    };
+    let tabs_shift = column(old) % 4 != column(&new) % 4;
     let mut edits: Vec<(Range<usize>, String)> = Vec::new();
     let mut at = moved.start;
     while at <= moved.end {
         let end = line_end(words, at);
-        if !words[at..end].trim().is_empty() && words[at..end].starts_with(old) {
-            if hidden.iter().any(|block| block.start < at && at < block.end) {
+        if !words[at..end].trim().is_empty() {
+            if !words[at..end].starts_with(old)
+                || (tabs_shift && words[at + old.len()..end].contains('\t'))
+            {
                 return None;
             }
             edits.push((at..at + old.len(), new.clone()));

@@ -3669,15 +3669,16 @@ moves the blocks below it.
   deeper (a tab, as Obsidian writes nested lists; blanks to the words of the item above where the
   note indents its lists with blanks, or where a tab is too short). Shift+Tab or Ctrl+[ moves them
   one level out, to their parent item's indent; the items after them in their list are then
-  theirs. A numbered item that starts a list counts from 1, one that joins a numbered list counts
-  on, as the Reader counts. It declares the moved items one level in or out; the list's numbers
-  may change with them, a code block's words stay exact, and nothing else may change. The edit
+  theirs. A numbered item that starts a list counts from 1, one that joins a numbered list (the last
+  thing in the item above, with the same delimiter) counts on, as the Reader counts. It declares the moved items one level in or out; the list's numbers
+  may change with them, and nothing else may change. The edit
   holds only the bytes it changes, so a selection elsewhere in the list stays. The first item of a
   list cannot go in and a top-level item cannot go out; an item in a quote moves neither way, an
-  item whose parent holds more after its list (a paragraph) does not go out, and no item moves
-  where a new indent would fall inside HTML or a comment. In a list item Tab and Shift+Tab are the
+  item whose parent holds more after its list (a paragraph) does not go out, and no items move that
+  hold code, an HTML block, or inline HTML or a comment over several lines, that hold a line
+  without the first item's indent, or where a tab after the indent would stop at another column. In a list item Tab and Shift+Tab are the
   list's, also where the item cannot move, and Escape, then Tab or Shift+Tab, moves the keyboard on
-  (until a key moves the caret or types); everywhere else, and while the link picker is open, they
+  (only the Tab right after the editor's own Escape); everywhere else, and while the link picker is open, they
   move the keyboard on (`markdown_keys::in_list_item`). Ctrl+] and Ctrl+[ do nothing where no item
   moves. The plain Markdown source field (`TextEditor::markdown_source`) does the same. Each key is one
   Undo step, and Undo gives back the words and the selection from before it. While the input
