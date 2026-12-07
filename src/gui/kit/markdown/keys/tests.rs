@@ -459,6 +459,10 @@ fn tab_nests_a_list_item_and_shift_tab_moves_it_out() {
         // The indent follows the list's own nesting, not another list's.
         (Nest, "- Old\n- New‸\n\t- [ ] Key\n\nSomething else\n\n- Root\n  - Leaf", Some("- Old\n\t- New‸\n\t\t- [ ] Key\n\nSomething else\n\n- Root\n  - Leaf")),
         (Nest, "- Root\n  - Leaf\n\nSomething else\n\n- Old\n- New‸\n\t- [ ] Key", Some("- Root\n  - Leaf\n\nSomething else\n\n- Old\n\t- New‸\n\t\t- [ ] Key")),
+        // Blanks before a top-level marker are no nesting.
+        (Nest, "  - Scout\n- Vault\n- Gate‸\n\t- Key", Some("  - Scout\n- Vault\n\t- Gate‸\n\t\t- Key")),
+        // A tab that stops short of the words above: blanks.
+        (Nest, "- Camp\n\t- Tent\n- Rooms\n  1. Vault\n  2. Gate‸", Some("- Camp\n\t- Tent\n- Rooms\n  1. Vault\n     1. Gate‸")),
         // Where it cannot join the list (another delimiter, words between), it starts at 1.
         (Nest, "1. ash\n   1) oak\n   2) elm\n2. birch‸", Some("1. ash\n   1) oak\n   2) elm\n   1. birch‸")),
         (Nest, "1. ash\n   1. oak\n   2. elm\n\n   Old roots.\n2. birch‸", Some("1. ash\n   1. oak\n   2. elm\n\n   Old roots.\n   1. birch‸")),
@@ -499,6 +503,9 @@ fn tab_nests_a_list_item_and_shift_tab_moves_it_out() {
         // Another delimiter starts a list of its own, at 1.
         (Unnest, "1. Vault\n2. Gate\n   1) Key‸", Some("1. Vault\n2. Gate\n1) Key‸")),
         (Unnest, "9. Vault\n   1. Gate‸\n      - Key", Some("9. Vault\n10. Gate‸\n    - Key")),
+        // The items after it, now its own, start their numbered list at 1.
+        (Unnest, "9. Vault\n   1. Gate‸\n   2. Key", Some("9. Vault\n10. Gate‸\n    1. Key")),
+        (Unnest, "1. Vault\n   1. Gate‸\n   2. Key\n   3. Lock", Some("1. Vault\n2. Gate‸\n   1. Key\n   3. Lock")),
         // The items after it in its list are then its own.
         (Unnest, "- ash\n\t- birch‸\n\t- fir", Some("- ash\n- birch‸\n\t- fir")),
         (Unnest, "1. ash\n\t1. birch‸\n2. fir", Some("1. ash\n2. birch‸\n2. fir")),

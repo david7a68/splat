@@ -978,26 +978,51 @@ fn nest(reading: &Reading, selection: &Range<usize>, out: bool) -> Option<(Rewri
     // one; the first item's number. A line of the items without the old indent (a lazy line,
     // a child indented another way) would leave its place in the items: no move. Nor where a
     // tab after the indent would stop at another column relative to the line's start.
-    let column = |blanks: &str| {
-        blanks
-            .chars()
-            .fold(0, |at, c| if c == '\t' { at / 4 * 4 + 4 } else { at + 1 })
-    };
-    // A number with more or fewer digits moves the first item's words: its other lines keep
-    // their place under them.
+    // A number with more or fewer digits moves the first item's words: the lines it then holds
+    // keep their place under them. Its own other lines; and going out alone, the items after
+    // it in its list, which become its own (they keep their indent, but for that).
     let wider = number.as_ref().map_or(0, |(number, digits)| {
         number.to_string().len() as isize - digits.len() as isize
     });
+    let after_it = out && first == last && wider != 0;
+    // Going out, the items after the moved ones in their list become the last one's: a
+    // numbered list there starts at 1, or it could not start under the item's words. A
+    // number of more digits would move that item's words too: no move.
+    let restart = if out {
+        let next = reading
+            .items_of(list)
+            .find(|&i| nodes[i].start > nodes[last].start);
+        match next.and_then(|i| Some((i, reading.number(i)?))) {
+            Some((_, (1, _))) | None => None,
+            Some((i, (_, digits))) if digits.len() == 1 => {
+                Some((line_start(words, nodes[i].start), digits))
+            }
+            Some(_) => return None,
+        }
+    } else {
+        None
+    };
+    let through = if after_it {
+        line_end(words, nodes[list].end)
+    } else if let Some((line, _)) = &restart {
+        line_end(words, *line)
+    } else {
+        moved.end
+    };
     let mut edits: Vec<(Range<usize>, String)> = Vec::new();
     let mut at = moved.start;
-    while at <= moved.end {
+    while at <= through {
         let end = line_end(words, at);
         if !words[at..end].trim().is_empty() {
             if !words[at..end].starts_with(old) {
                 return None;
             }
-            let (mut from, mut to) = (at + old.len(), new.clone());
-            if nodes[first].start < at && at < nodes[first].end {
+            let held = at > moved.end;
+            let (mut from, mut to) = (
+                at + old.len(),
+                if held { old.to_owned() } else { new.clone() },
+            );
+            if (held && after_it) || (nodes[first].start < at && at < nodes[first].end) {
                 if wider > 0 {
                     to.push_str(&" ".repeat(wider as usize));
                 } else {
@@ -1011,12 +1036,19 @@ fn nest(reading: &Reading, selection: &Range<usize>, out: bool) -> Option<(Rewri
             if column(&words[at..from]) % 4 != column(&to) % 4 && words[from..end].contains('\t') {
                 return None;
             }
-            edits.push((at..from, to));
+            if words[at..from] != to {
+                edits.push((at..from, to));
+            }
         }
         if at == moved.start
             && let Some((number, digits)) = &number
         {
             edits.push((digits.clone(), number.to_string()));
+        }
+        if let Some((line, digits)) = &restart
+            && at == *line
+        {
+            edits.push((digits.clone(), "1".to_owned()));
         }
         at = end + 1;
     }
@@ -1067,6 +1099,13 @@ fn nest(reading: &Reading, selection: &Range<usize>, out: bool) -> Option<(Rewri
     ))
 }
 
+/// The column after `blanks` at a line's start, a tab stopping at the next multiple of 4.
+fn column(blanks: &str) -> usize {
+    blanks
+        .chars()
+        .fold(0, |at, c| if c == '\t' { at / 4 * 4 + 4 } else { at + 1 })
+}
+
 /// One indent deeper than list item `above`, for an item nested under it with no list there yet:
 /// a tab, as Obsidian writes nested lists; blanks to the words of `above` where the note indents
 /// its lists with blanks, or where a tab is too short to reach those words.
@@ -1082,7 +1121,10 @@ fn indent_unit(reading: &Reading, above: usize) -> String {
         text += 1;
     }
     let width = text - marker;
-    // How the lists nest: as `above`'s outermost list does, else as the note does.
+    // A tab after `above`'s indent that stops short of its words is too short.
+    let lead = reading.indent(above).unwrap_or_default();
+    let short = column(&format!("{lead}\t")) < column(lead) + width;
+    // How the lists nest: as `above`'s outermost list's nested items do, else as the note's.
     let outer = std::iter::successors(nodes[above].parent, |&at| nodes[at].parent)
         .filter(|&at| matches!(nodes[at].kind, Kind::Tag(TagEnd::List(_))))
         .last()
@@ -1090,6 +1132,7 @@ fn indent_unit(reading: &Reading, above: usize) -> String {
     let nested = |within: Range<usize>| {
         (0..nodes.len())
             .filter(|&i| nodes[i].kind == ITEM && within.contains(&nodes[i].start))
+            .filter(|&i| reading.parent_item(i).is_some())
             .filter_map(|i| reading.indent(i).filter(|indent| !indent.is_empty()))
             .map(|indent| !indent.contains('\t'))
             .next()
@@ -1097,7 +1140,7 @@ fn indent_unit(reading: &Reading, above: usize) -> String {
     let blanks = nested(outer)
         .or_else(|| nested(0..words.len()))
         .unwrap_or(false);
-    if blanks || width > 4 || words[marker..text].contains('\t') {
+    if blanks || short || words[marker..text].contains('\t') {
         " ".repeat(width)
     } else {
         "\t".to_owned()

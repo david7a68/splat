@@ -3667,10 +3667,10 @@ moves the blocks below it.
   in a list item nests the items the selection is on under the item above them, with everything in
   them: the first one's marker lines up with the items already nested there, or goes one indent
   deeper (a tab, as Obsidian writes nested lists; blanks to the words of the item above where the
-  list indents its nested items with blanks (a list with none follows the note), or where a tab is
+  list indents its nested items with blanks (a list with none follows the note's nested items), or where a tab is
   too short). Shift+Tab or Ctrl+[ moves them
   one level out, to their parent item's indent; the items after them in their list are then
-  theirs. A numbered item that starts a list counts from 1, one that joins a numbered list with the same
+  theirs (a numbered list of them starts at 1). A numbered item that starts a list counts from 1, one that joins a numbered list with the same
   delimiter (going in, the last thing in the item above; going out, its parent's list) counts on,
   as the Reader counts. A number with more or fewer digits keeps the item's other lines under its
   words. It declares the moved items one level in or out; the list's numbers
