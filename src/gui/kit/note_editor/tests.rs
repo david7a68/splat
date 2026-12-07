@@ -7467,12 +7467,12 @@ fn undo_goes_back_across_blocks() {
                 Which::Plain => plain.focused(window, cx),
             })
         };
-        let (flat, nested) = ("- ash\n- birch", "- ash\n\t- birch");
+        let (flat, nested) = ("- ash\n- birch", "- ash\n  - birch");
         pair.reset(&mut shell, which, flat, at(9), false);
         shell.press("tab");
         assert_eq!(
             pair.state(&mut shell, which),
-            (nested.to_owned(), at(10), false),
+            (nested.to_owned(), at(11), false),
             "{which:?}: Tab nests the item"
         );
         shell.press("tab");
@@ -7509,7 +7509,7 @@ fn undo_goes_back_across_blocks() {
         shell.press("escape left right tab");
         assert_eq!(
             (pair.state(&mut shell, which), has_keyboard(&mut shell)),
-            ((nested.to_owned(), at(10), false), true),
+            ((nested.to_owned(), at(11), false), true),
             "{which:?}: Escape, Left, Right, Tab nests the item"
         );
         // Where no item can move, Ctrl+] and Ctrl+[ change nothing; during a composition

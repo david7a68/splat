@@ -432,17 +432,19 @@ fn tab_nests_a_list_item_and_shift_tab_moves_it_out() {
     use MarkdownKey::{Nest, Unnest};
     #[rustfmt::skip]
     let table: &[(MarkdownKey, &str, Option<&str>)] = &[
-        // In: under the item above, one tab deeper, as Obsidian writes nested lists.
-        (Nest, "- ash\n- bi‸rch", Some("- ash\n\t- bi‸rch")),
-        (Nest, "- ash\n- ‸birch", Some("- ash\n\t- ‸birch")),
-        (Nest, "- ash\n‸- birch", Some("- ash\n\t‸- birch")),
-        (Nest, "- [ ] ash\n- [x] birch‸", Some("- [ ] ash\n\t- [x] birch‸")),
-        (Nest, "- ash\n- birch‸\n- fir", Some("- ash\n\t- birch‸\n- fir")),
+        // In: under the item above, blanks to its words.
+        (Nest, "- ash\n- bi‸rch", Some("- ash\n  - bi‸rch")),
+        (Nest, "- ash\n- ‸birch", Some("- ash\n  - ‸birch")),
+        (Nest, "- ash\n‸- birch", Some("- ash\n  ‸- birch")),
+        (Nest, "- [ ] ash\n- [x] birch‸", Some("- [ ] ash\n  - [x] birch‸")),
+        (Nest, "- ash\n- birch‸\n- fir", Some("- ash\n  - birch‸\n- fir")),
         // What is in the item moves with it.
         (Nest, "- ash\n- birch‸\n\t- fir\n\n\t  more fir", Some("- ash\n\t- birch‸\n\t\t- fir\n\n\t\t  more fir")),
         // It joins the items already nested in the item above, at their indent.
         (Nest, "- ash\n  - oak\n- birch‸", Some("- ash\n  - oak\n  - birch‸")),
         (Nest, "- ash\n\t- oak\n- birch‸", Some("- ash\n\t- oak\n\t- birch‸")),
+        // A tab where the note nests its lists with tabs.
+        (Nest, "- a\n\t- b\n\nWords\n\n- ash\n- birch‸", Some("- a\n\t- b\n\nWords\n\n- ash\n\t- birch‸")),
         // A note that indents with blanks gets blanks, to the words of the item above.
         (Nest, "- ash\n  - oak\n- birch\n- fir‸", Some("- ash\n  - oak\n- birch\n  - fir‸")),
         (Nest, "1. ash\n   - oak\n2. birch\n3. fir‸", Some("1. ash\n   - oak\n2. birch\n   1. fir‸")),
@@ -450,10 +452,10 @@ fn tab_nests_a_list_item_and_shift_tab_moves_it_out() {
         (Nest, "100. ash\n101. birch‸", Some("100. ash\n     1. birch‸")),
         // A numbered item starts its list at 1, or counts on in the list it joins; the items
         // below it count again.
-        (Nest, "1. ash\n2. birch‸", Some("1. ash\n\t1. birch‸")),
-        (Nest, "1. ash\n2. birch‸\n3. fir", Some("1. ash\n\t1. birch‸\n3. fir")),
+        (Nest, "1. ash\n2. birch‸", Some("1. ash\n   1. birch‸")),
+        (Nest, "1. ash\n2. birch‸\n3. fir", Some("1. ash\n   1. birch‸\n3. fir")),
         (Nest, "1. ash\n\t1. oak\n2. birch‸", Some("1. ash\n\t1. oak\n\t2. birch‸")),
-        (Nest, "1. ash\n2. ‸12birch", Some("1. ash\n\t1. ‸12birch")),
+        (Nest, "1. ash\n2. ‸12birch", Some("1. ash\n   1. ‸12birch")),
         // A number with more or fewer digits keeps the item's other lines under its words.
         (Nest, "10. ash\n11. birch‸\n    - oak", Some("10. ash\n    1. birch‸\n       - oak")),
         // The indent follows the list's own nesting, not another list's.
@@ -467,7 +469,7 @@ fn tab_nests_a_list_item_and_shift_tab_moves_it_out() {
         (Nest, "1. ash\n   1) oak\n   2) elm\n2. birch‸", Some("1. ash\n   1) oak\n   2) elm\n   1. birch‸")),
         (Nest, "1. ash\n   1. oak\n   2. elm\n\n   Old roots.\n2. birch‸", Some("1. ash\n   1. oak\n   2. elm\n\n   Old roots.\n   1. birch‸")),
         // A selection that ends at the start of a line holds nothing of that line's item.
-        (Nest, "- ash\n- «birch\n»- fir", Some("- ash\n\t- «birch\n»- fir")),
+        (Nest, "- ash\n- «birch\n»- fir", Some("- ash\n  - «birch\n»- fir")),
         // Numbers count as the Reader draws them, also in a list written `1.` throughout.
         (Nest, "1. ash\n   1. gem\n   1. map\n1. ke‸y", Some("1. ash\n   1. gem\n   1. map\n   3. ke‸y")),
         // A new indent inside a comment, HTML or code would change their words.
@@ -479,12 +481,12 @@ fn tab_nests_a_list_item_and_shift_tab_moves_it_out() {
         (Unnest, "- Vault\n\t- Trap‸\n\t  ```\n  \t\tfire()\n\t  ```", None),
         (Nest, "- Vault\n- Trap‸\n\n      fire()", None),
         // A comment on one line moves with its item.
-        (Nest, "- Vault\n- Trap‸ <!-- Reminder -->", Some("- Vault\n\t- Trap‸ <!-- Reminder -->")),
+        (Nest, "- Vault\n- Trap‸ <!-- Reminder -->", Some("- Vault\n  - Trap‸ <!-- Reminder -->")),
         // A line of the items indented another way would leave its place.
         (Nest, "- Vault\n  - [x] Witness-A\n  - Trap‸\n\t- [x] Witness-B\n- [ ] Witness-C", None),
         (Unnest, "- Vault\n  - Trap‸\nlazy words", None),
         // A selection over several items moves them all.
-        (Nest, "- ash\n- b«irch\n- f»ir", Some("- ash\n\t- b«irch\n\t- f»ir")),
+        (Nest, "- ash\n- b«irch\n- f»ir", Some("- ash\n  - b«irch\n  - f»ir")),
         (Nest, "- ash\n- b«irch\n\t- oak\n- f»ir", Some("- ash\n\t- b«irch\n\t\t- oak\n\t- f»ir")),
         // The first item has no item above it.
         (Nest, "- ash‸", None),

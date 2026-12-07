@@ -1107,8 +1107,9 @@ fn column(blanks: &str) -> usize {
 }
 
 /// One indent deeper than list item `above`, for an item nested under it with no list there yet:
-/// a tab, as Obsidian writes nested lists; blanks to the words of `above` where the note indents
-/// its lists with blanks, or where a tab is too short to reach those words.
+/// blanks to the words of `above`; a tab where its list nests its items with tabs (a list that
+/// nests none follows the note's nested items), but not where a tab is too short to reach those
+/// words.
 fn indent_unit(reading: &Reading, above: usize) -> String {
     let (words, nodes) = (reading.words, &reading.nodes);
     let marker = nodes[above].start;
@@ -1139,7 +1140,7 @@ fn indent_unit(reading: &Reading, above: usize) -> String {
     };
     let blanks = nested(outer)
         .or_else(|| nested(0..words.len()))
-        .unwrap_or(false);
+        .unwrap_or(true);
     if blanks || short || words[marker..text].contains('\t') {
         " ".repeat(width)
     } else {

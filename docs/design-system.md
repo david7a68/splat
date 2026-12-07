@@ -3665,10 +3665,9 @@ moves the blocks below it.
   paragraph of stars alone that it makes on a blank line, are its declared change; anything else it
   would change makes the key do nothing. The same key again gives back the words. Tab or Ctrl+]
   in a list item nests the items the selection is on under the item above them, with everything in
-  them: the first one's marker lines up with the items already nested there, or goes one indent
-  deeper (a tab, as Obsidian writes nested lists; blanks to the words of the item above where the
-  list indents its nested items with blanks (a list with none follows the note's nested items), or where a tab is
-  too short). Shift+Tab or Ctrl+[ moves them
+  them: the first one's marker lines up with the items already nested there, or goes one level
+  deeper: blanks to the words of the item above, or a tab where the list nests its items with tabs
+  (a list that nests none follows the note's nested items) and a tab reaches those words. Shift+Tab or Ctrl+[ moves them
   one level out, to their parent item's indent; the items after them in their list are then
   theirs (a numbered list of them starts at 1). A numbered item that starts a list counts from 1, one that joins a numbered list with the same
   delimiter (going in, the last thing in the item above; going out, its parent's list) counts on,
