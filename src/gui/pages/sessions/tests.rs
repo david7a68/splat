@@ -193,10 +193,12 @@ fn session_notes_main_states() {
         root.app.sessions.flush();
         cx.notify();
     });
-    assert_eq!(
-        shell.read(|root| root.app.sessions.gv_draft_state().cloned()),
-        Some(crate::sessions::DraftState::Conflict)
-    );
+    assert!(shell.read(|root| {
+        root.app
+            .sessions
+            .gv_draft_state()
+            .is_some_and(crate::sessions::DraftState::is_conflict)
+    }));
     // The line above the change in both columns, the session still processed, and the party strip
     // after the planned rest.
     let draft = note_words(&mut shell);
@@ -239,8 +241,12 @@ fn session_notes_main_states() {
         "the title {title:?} runs into the note's state {state:?}"
     );
     shell.click("Overwrite with my draft");
-    let state = shell.read(|root| root.app.sessions.gv_draft_state().cloned());
-    assert_ne!(state, Some(crate::sessions::DraftState::Conflict));
+    assert!(!shell.read(|root| {
+        root.app
+            .sessions
+            .gv_draft_state()
+            .is_some_and(crate::sessions::DraftState::is_conflict)
+    }));
     // Templates: the built-in one, a customized copy, a new one, and a deleted one.
     shell.click("Templates");
     capture(&mut shell, "session-notes__29-templates-built-in__1200x800");

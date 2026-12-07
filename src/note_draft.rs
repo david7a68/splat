@@ -30,17 +30,59 @@ pub const SAVE_AFTER: Duration = Duration::from_secs(2);
 /// The longest unsaved words wait, however the DM keeps typing (AGENTS.md: a minute at most).
 pub const SAVE_WITHIN: Duration = Duration::from_secs(30);
 
-/// Where a draft stands against its file.
+/// Where a draft stands against its file. A state's data is in its variant, so it lives exactly
+/// as long as the state: the bytes a conflict met go when the conflict ends, and a gone file's
+/// new place goes when the file is back.
+///
+/// A conflict is never made without the bytes it met, and a gone file's state is never one with
+/// no place for what the DM can do next:
+///
+/// ```compile_fail,E0533
+/// # use splat_content_ui::note_draft::DraftState;
+/// let _ = DraftState::Conflict; // <- a conflict with no bytes for its view
+/// ```
+///
+/// ```compile_fail,E0533
+/// # use splat_content_ui::note_draft::DraftState;
+/// let _ = DraftState::Missing; // <- a gone file made by hand, beside loose fields
+/// ```
 #[derive(Clone, Debug, PartialEq)]
 pub enum DraftState {
     Clean,
     Unsaved,
     Saved,
     /// The file changed outside Splat during an edit. Saving stops until the DM chooses.
-    Conflict,
+    Conflict {
+        /// The exact bytes of this note's file the draft met (`read_own`): the conflict view
+        /// shows them, and Overwrite replaces only them.
+        disk: Own,
+    },
     /// The file is gone from the folder. It may have been moved or renamed.
-    Missing,
+    Missing {
+        /// The one file in the folder that holds this note now (a session note's save finds
+        /// it), offered as the place to save to.
+        moved_to: Option<PathBuf>,
+        /// Why `Save as a new file` could not make the file: the draft stays `Missing`, so no
+        /// save writes anywhere until the DM chooses again.
+        save_again_error: Option<String>,
+    },
     Failed(String),
+}
+
+impl DraftState {
+    /// A file that went, with no new place found and no failed `Save as a new file`.
+    pub const MISSING: Self = Self::Missing {
+        moved_to: None,
+        save_again_error: None,
+    };
+
+    pub fn is_conflict(&self) -> bool {
+        matches!(self, Self::Conflict { .. })
+    }
+
+    pub fn is_missing(&self) -> bool {
+        matches!(self, Self::Missing { .. })
+    }
 }
 
 /// What kind of note a file is: where its head ends, and which note it is.
@@ -199,9 +241,6 @@ pub struct FileDraft<F: NoteFile> {
     pub revision: u64,
     /// The kind of note (`NoteFile`).
     pub file: F,
-    /// While `Conflict`: the exact bytes of this note's file the draft met (`read_own`). The
-    /// conflict view shows them, and Overwrite replaces only them.
-    disk: Option<Own>,
     /// What the guarded writer did in this draft's last write (`write_guarded`): an act's Undo
     /// is made from it (`last_write`), never from the draft's words.
     wrote: Option<Wrote>,
@@ -267,7 +306,6 @@ impl<F: NoteFile> FileDraft<F> {
             root: None,
             revision: next_revision(),
             file,
-            disk: None,
             wrote: None,
             writes: 0,
             record: None,
@@ -309,7 +347,19 @@ impl<F: NoteFile> FileDraft<F> {
 
     /// While `Conflict`: the file's bytes the save met, which the conflict view shows.
     pub fn disk(&self) -> Option<&str> {
-        self.disk.as_ref().map(Own::as_str)
+        match &self.state {
+            DraftState::Conflict { disk } => Some(disk.as_str()),
+            _ => None,
+        }
+    }
+
+    /// The words of the file's bytes the save met (`disk`), as the conflict view shows them:
+    /// the head left out, and `\r\n` read as `\n`, so a `\r\n` file differs only where its words
+    /// do.
+    pub fn disk_words(&self) -> Option<String> {
+        let disk = self.disk()?;
+        let words = self.file.split(disk).map_or(disk, |(_, words)| words);
+        Some(crate::note_editor::normalise_line_endings(words).into_owned())
     }
 
     /// Changes whenever the words or the file change, so a reader can skip an unchanged draft.
@@ -349,8 +399,8 @@ impl<F: NoteFile> FileDraft<F> {
         matches!(
             self.state,
             DraftState::Unsaved
-                | DraftState::Conflict
-                | DraftState::Missing
+                | DraftState::Conflict { .. }
+                | DraftState::Missing { .. }
                 | DraftState::Failed(_)
         )
     }
@@ -358,7 +408,7 @@ impl<F: NoteFile> FileDraft<F> {
     pub fn needs_attention(&self) -> bool {
         matches!(
             self.state,
-            DraftState::Conflict | DraftState::Missing | DraftState::Failed(_)
+            DraftState::Conflict { .. } | DraftState::Missing { .. } | DraftState::Failed(_)
         )
     }
 
@@ -440,13 +490,11 @@ impl<F: NoteFile> FileDraft<F> {
     pub fn meet_file(&mut self) -> bool {
         match self.read_file() {
             Read::Gone | Read::Other => {
-                self.state = DraftState::Missing;
-                self.disk = None;
+                self.gone();
                 false
             }
             Read::Unreadable => {
                 self.state = DraftState::Failed(UNREADABLE.to_owned());
-                self.disk = None;
                 false
             }
             Read::Own(bytes) if Some(&bytes) == self.baseline.as_ref() => {
@@ -455,19 +503,30 @@ impl<F: NoteFile> FileDraft<F> {
                 }
                 true
             }
-            Read::Own(bytes) => {
-                self.state = DraftState::Conflict;
-                self.disk = Some(bytes);
+            Read::Own(disk) => {
+                self.state = DraftState::Conflict { disk };
                 false
             }
         }
     }
 
-    /// The file's bytes for the conflict view (`disk`), read now when there are none: only this
-    /// note's.
-    pub fn look_at_file(&mut self) {
-        if self.disk.is_none() {
-            self.disk = self.read_own();
+    /// The DM chooses between the draft's words and the file as it is now, whatever bytes it
+    /// holds (words a drop took come back over a file the draft followed since): a conflict with
+    /// this note's bytes, read now. A file with no bytes of this note is `Missing`, as a save
+    /// finds it.
+    pub fn conflict_with_file(&mut self) {
+        match self.read_file() {
+            Read::Gone | Read::Other => self.gone(),
+            Read::Unreadable => self.state = DraftState::Failed(UNREADABLE.to_owned()),
+            Read::Own(disk) => self.state = DraftState::Conflict { disk },
+        }
+    }
+
+    /// The file is gone from its path. A draft already `Missing` keeps what that state holds
+    /// (the file's new place, a failed `Save as a new file`): it is the same loss.
+    pub fn gone(&mut self) {
+        if !self.state.is_missing() {
+            self.state = DraftState::MISSING;
         }
     }
 
@@ -475,7 +534,7 @@ impl<F: NoteFile> FileDraft<F> {
     /// could not be read.
     pub fn waits_for_file(&self) -> bool {
         match &self.state {
-            DraftState::Missing => true,
+            DraftState::Missing { .. } => true,
             DraftState::Failed(reason) => reason == UNREADABLE,
             _ => false,
         }
@@ -511,7 +570,7 @@ impl<F: NoteFile> FileDraft<F> {
         };
         let Some(baseline) = self.baseline.clone() else {
             // No bytes of the file are this note's: nothing is written over them.
-            self.state = DraftState::Missing;
+            self.gone();
             return;
         };
         self.write_over(&baseline, text, writer);
@@ -625,7 +684,6 @@ impl<F: NoteFile> FileDraft<F> {
                 self.wrote = Some(wrote);
                 self.writes += 1;
                 self.baseline = Some(Own(text));
-                self.disk = None;
                 self.first_edit = None;
                 self.waiting = None;
                 self.record = match writer {
@@ -636,14 +694,14 @@ impl<F: NoteFile> FileDraft<F> {
             }
             // Other bytes since: the DM sees them and chooses again (another note's bytes are
             // this note gone from its path).
-            Err(Refusal::Changed) => {
+            // (A file where the write expected none is the same: the DM sees its bytes.)
+            Err(Refusal::Changed | Refusal::Exists) => {
                 self.meet_file();
             }
             Err(Refusal::ReadOnly(reason)) => self.state = DraftState::Failed(reason.to_owned()),
             Err(refusal @ (Refusal::Io(_) | Refusal::Unreadable(_))) => {
                 self.state = DraftState::Failed(refusal.not_saved().unwrap_or_default());
             }
-            Err(Refusal::Exists) => self.state = DraftState::Conflict,
             // The next write meets the file as it is now (`Changed`) and shows it.
             Err(Refusal::NotRestored(words)) => self.state = DraftState::Failed(words),
         }
@@ -659,20 +717,17 @@ impl<F: NoteFile> FileDraft<F> {
 
     /// The DM keeps this version of the words over the file's bytes the conflict view showed
     /// (`disk`). The head of those bytes is kept, as the DM chose only about the words. Only
-    /// while the file still holds exactly those bytes: else nothing is written, `disk` takes the
-    /// new bytes, and the draft stays in conflict. True when it wrote.
+    /// while the file still holds exactly those bytes: else nothing is written, the conflict
+    /// takes the new bytes, and the draft stays in conflict. True when it wrote.
     pub fn overwrite(&mut self) -> bool {
         // The DM's choice writes the draft's words; it is no act's write.
         self.waiting = None;
-        let Some(shown) = self.disk.clone() else {
+        let DraftState::Conflict { disk } = &self.state else {
             // No conflict: the words go over the bytes Splat read, as a save does.
-            if self.state == DraftState::Conflict {
-                self.look_at_file();
-                return false;
-            }
             self.write();
             return self.state == DraftState::Saved;
         };
+        let shown = disk.clone();
         if let Some((prefix, _)) = self.file.split(&shown.0) {
             self.prefix = prefix.to_owned();
         }
@@ -691,7 +746,6 @@ impl<F: NoteFile> FileDraft<F> {
         let words = words.to_owned();
         let _ = self.body.loaded(|body| body.replace(words));
         self.baseline = Some(text);
-        self.disk = None;
         self.state = DraftState::Clean;
         self.last_edit = None;
         self.first_edit = None;
@@ -738,12 +792,11 @@ impl<F: NoteFile> FileDraft<F> {
             Read::Unreadable => Err(Refused::Unreadable),
             // Unsaved words and a changed file: the conflict view decides first.
             Read::Own(current)
-                if Some(&current) != self.baseline.as_ref()
-                    || self.state == DraftState::Conflict =>
+                if Some(&current) != self.baseline.as_ref() || self.state.is_conflict() =>
             {
                 Err(Refused::Changed)
             }
-            Read::Own(_) if self.state == DraftState::Missing => Err(Refused::Missing),
+            Read::Own(_) if self.state.is_missing() => Err(Refused::Missing),
             Read::Own(_) => self.save_first(),
         }
     }

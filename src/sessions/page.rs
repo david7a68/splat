@@ -1583,14 +1583,13 @@ fn apply_draft_act(draft: &mut Draft, act: &DraftAct) {
     match act {
         // A file changed again since the banner showed it writes nothing: the banner stays,
         // with the new words to compare.
+        // A failed Overwrite leaves the conflict with the bytes the file holds now.
         DraftAct::Overwrite => {
-            if !draft.overwrite() {
-                draft.show_disk();
-            }
+            draft.overwrite();
         }
         DraftAct::Reload => {
             if draft.reload_keeping_undo().is_err() {
-                draft.state = DraftState::Missing;
+                draft.gone();
             }
         }
         DraftAct::SaveAgain => draft.save_again(),
@@ -3217,11 +3216,11 @@ impl Sessions {
                     Cause::NotSaved(File::SessionNote),
                     Recovery::First(Step::Check(File::SessionNote)),
                 )),
-                DraftState::Conflict => Some((
+                DraftState::Conflict { .. } => Some((
                     Cause::Conflict(File::SessionNote),
                     Recovery::First(Step::ChooseWords(File::SessionNote)),
                 )),
-                DraftState::Missing => Some((
+                DraftState::Missing { .. } => Some((
                     Cause::Gone(File::SessionNote),
                     Recovery::First(Step::Check(File::SessionNote)),
                 )),
@@ -3551,7 +3550,7 @@ impl Sessions {
     pub fn notes_changed_on_disk(&self) -> bool {
         self.draft
             .as_ref()
-            .is_some_and(|draft| draft.state == DraftState::Conflict)
+            .is_some_and(|draft| draft.state.is_conflict())
     }
 
     pub fn busy_with_edit(&self) -> bool {
@@ -3781,10 +3780,10 @@ impl Sessions {
             // A saved note is the calm, usual state: muted, never green, in every view.
             DraftState::Clean | DraftState::Saved => (icons::OK, SaveWord::Saved, c.document.clean),
             DraftState::Unsaved => return SaveWord::Saving.status(),
-            DraftState::Conflict => return SaveWord::ChangedOnDisk.status(),
+            DraftState::Conflict { .. } => return SaveWord::ChangedOnDisk.status(),
             // A moved or gone note keeps the draft safe and offers a choice, so it is a warning
             // here, in the rail and in its banner alike. A failed write stays an error (FM5).
-            DraftState::Missing => (icons::WARN, SaveWord::NotSaved, c.document.external),
+            DraftState::Missing { .. } => (icons::WARN, SaveWord::NotSaved, c.document.external),
             DraftState::Failed(_) => return SaveWord::NotSaved.status(),
         };
         Status {
@@ -3805,12 +3804,12 @@ impl Sessions {
             DraftState::Clean => (icons::OK, SaveWord::Saved.words(), c.document.clean),
             DraftState::Saved => (icons::OK, SaveWord::Saved.words(), c.document.saved),
             DraftState::Unsaved => (icons::DRAFT, SaveWord::Unsaved.words(), c.document.unsaved),
-            DraftState::Conflict => (
+            DraftState::Conflict { .. } => (
                 icons::WARN,
                 SaveWord::ChangedOnDisk.words(),
                 c.document.external,
             ),
-            DraftState::Missing => (icons::WARN, "File gone", c.document.external),
+            DraftState::Missing { .. } => (icons::WARN, "File gone", c.document.external),
             DraftState::Failed(_) => (icons::ERROR, SaveWord::NotSaved.words(), c.document.invalid),
         };
         Status { icon, word, color }
@@ -6071,7 +6070,7 @@ mod tests {
         let path = dir.path().join("Session 1.md");
         fs::write(&path, "# Session 1\n").unwrap();
         let mut draft = Draft::without_id(&path).unwrap();
-        draft.state = DraftState::Missing;
+        draft.state = DraftState::MISSING;
         let moved = Sessions::note_save_status(&draft);
         assert_eq!(
             (moved.icon, moved.word, moved.color),
@@ -6239,7 +6238,7 @@ mod tests {
                 .collect()
         };
         let mut changes = prepare();
-        changes[1].0.state = DraftState::Conflict;
+        changes[1].0.conflict_with_file();
         let mut sessions = Sessions::default();
         sessions.update_event_link_notes(changes, title(), &book);
         for (note, before) in notes.iter().zip(&original) {

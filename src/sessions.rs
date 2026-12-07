@@ -1926,13 +1926,32 @@ impl NoteFile for SessionNote {
 /// the words, the baseline, the save state), and what only a session note does: follow a
 /// moved file by its ID, save again as a new file, and keep dropped words for one Undo. Edits
 /// save shortly after they stop, and a change made elsewhere is never overwritten silently.
+///
+/// What the conflict view shows and what a gone file offers live in the draft's state
+/// (`DraftState::Conflict`, `DraftState::Missing`), never in fields beside it that another
+/// state could keep:
+///
+/// ```compile_fail,E0609
+/// fn shown(draft: &mut splat_sessions_ui::sessions::Draft) {
+///     draft.on_disk = Some(String::new()); // <- the conflict's bytes beside any state
+/// }
+/// ```
+///
+/// ```compile_fail,E0609
+/// fn moved(draft: &mut splat_sessions_ui::sessions::Draft) {
+///     draft.moved_to = None; // <- a gone file's new place beside any state
+/// }
+/// ```
+///
+/// ```compile_fail,E0609
+/// fn refused(draft: &mut splat_sessions_ui::sessions::Draft) {
+///     draft.save_again_error = None; // <- a failed new file beside any state
+/// }
+/// ```
 #[derive(Clone)]
 pub struct Draft {
     core: FileDraft<SessionNote>,
     search_folder: PathBuf,
-    /// What the file holds now, once the DM asks to see it during a conflict.
-    pub on_disk: Option<String>,
-    pub moved_to: Option<PathBuf>,
     /// This note's new ID, once it was saved again after its file went.
     pub restored: Option<Uuid>,
     /// The words the DM chose to lose, and how, until the next edit.
@@ -1940,9 +1959,6 @@ pub struct Draft {
     /// The file's text when the words were dropped. If the draft has followed the file since,
     /// Undo meets the conflict choice instead of saving over the newer text.
     dropped_baseline: Option<String>,
-    /// Why `Save as a new file` could not make the file. The draft stays `Missing`, so no save
-    /// writes anywhere until the DM chooses again.
-    pub save_again_error: Option<String>,
 }
 
 /// The core's fields and methods read through the session draft.
@@ -2003,12 +2019,9 @@ impl Draft {
                 .or_else(|| path.parent())
                 .unwrap_or(path)
                 .to_owned(),
-            on_disk: None,
-            moved_to: None,
             restored: None,
             dropped: None,
             dropped_baseline: None,
-            save_again_error: None,
         })
     }
 
@@ -2035,7 +2048,7 @@ impl Draft {
     }
 
     /// Save (`FileDraft::save`). A file that went may have moved: the one note with this ID in
-    /// the folder is offered (`moved_to`).
+    /// the folder is offered (`DraftState::Missing`'s `moved_to`).
     pub fn save(&mut self) {
         self.save_as(Writer::Other);
     }
@@ -2046,15 +2059,18 @@ impl Draft {
             return;
         }
         self.core.save_as(writer);
-        if self.state == DraftState::Missing
+        if self.state.is_missing()
             && let Some(note) = self.core.owner()
         {
             let matches: Vec<_> = list_notes(&self.search_folder)
                 .into_iter()
                 .filter(|found| found.id == note)
                 .collect();
-            if matches.len() == 1 && matches[0].also.is_empty() {
-                self.moved_to = Some(matches[0].path.clone());
+            if matches.len() == 1
+                && matches[0].also.is_empty()
+                && let DraftState::Missing { moved_to, .. } = &mut self.core.state
+            {
+                *moved_to = Some(matches[0].path.clone());
             }
         }
     }
@@ -2064,8 +2080,7 @@ impl Draft {
     pub fn save_again(&mut self) {
         // The new identity is prepared aside and becomes the draft's only once the file exists
         // (`FileDraft::recreate`, which makes the draft anew for it): a failed creation leaves
-        // the draft as it was, still `Missing`.
-        self.save_again_error = None;
+        // the draft as it was, still `Missing`. Each refusal below says why.
         let mut prefix = self.prefix.clone();
         let mut restored = None;
         if self.prefix.contains("session_id:") {
@@ -2112,14 +2127,43 @@ impl Draft {
 
     /// A new file could not be made: say why, and keep the missing-file write block.
     fn refuse_save_again(&mut self, error: String) {
-        self.save_again_error = Some(error);
-        if self.state != DraftState::Missing {
-            self.state = DraftState::Missing;
+        self.core.gone();
+        if let DraftState::Missing {
+            save_again_error, ..
+        } = &mut self.core.state
+        {
+            *save_again_error = Some(error);
+        }
+    }
+
+    /// The one file that holds this note now, offered while the draft is `Missing`.
+    pub fn moved_to(&self) -> Option<&Path> {
+        match &self.state {
+            DraftState::Missing { moved_to, .. } => moved_to.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// Why `Save as a new file` could not make the file, while the draft is `Missing`.
+    pub fn save_again_error(&self) -> Option<&str> {
+        match &self.state {
+            DraftState::Missing {
+                save_again_error, ..
+            } => save_again_error.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// The new place the save found (`moved_to`), taken: the draft no longer offers it.
+    fn take_moved_to(&mut self) -> Option<PathBuf> {
+        match &mut self.core.state {
+            DraftState::Missing { moved_to, .. } => moved_to.take(),
+            _ => None,
         }
     }
 
     pub fn save_moved(&mut self) {
-        if let Some(path) = self.moved_to.take() {
+        if let Some(path) = self.take_moved_to() {
             self.path = path;
             self.revision = splat_content_ui::note_draft::next_revision();
             self.state = DraftState::Unsaved;
@@ -2137,7 +2181,7 @@ impl Draft {
         let words = self.body.as_str().to_owned();
         // Only a file of this note: the moved file's draft is made for it.
         let note = self.core.owner();
-        let followed = self.moved_to.take().and_then(|path| {
+        let followed = self.take_moved_to().and_then(|path| {
             let moved = Self::open(&path, note?)
                 .ok()?
                 .in_campaign(self.core.root.as_deref());
@@ -2149,30 +2193,16 @@ impl Draft {
                 let words = self.file_text().map(body_of).unwrap_or_default().to_owned();
                 let _ = self.body.loaded(|body| body.replace(words));
                 self.revision = splat_content_ui::note_draft::next_revision();
-                self.state = DraftState::Missing;
+                self.core.gone();
             }
         }
         self.dropped = Some(Dropped::Discarded(words));
         self.dropped_baseline = self.file_text().map(str::to_owned);
     }
 
-    /// Read the file's own words, so that the DM can choose knowing both. Its line endings
-    /// are `\n`, as the draft's are, so a file with `\r\n` differs only where its words do.
-    pub fn show_disk(&mut self) {
-        // The bytes the save met, which Overwrite replaces (`FileDraft::disk`); read now only
-        // when there are none.
-        // Another note's bytes at the path are not this note's (`FileDraft::read_own`).
-        self.core.look_at_file();
-        self.on_disk = self
-            .core
-            .disk()
-            .map(|text| normalise_line_endings(body_of(text)).into_owned());
-    }
-
     /// The DM keeps this version over the one on disk (`FileDraft::overwrite`).
-    /// True when it wrote; else the file changed again and the draft shows the new bytes.
+    /// True when it wrote; else the file changed again and the conflict holds the new bytes.
     pub fn overwrite(&mut self) -> bool {
-        self.on_disk = None;
         self.core.overwrite()
     }
 
@@ -2196,7 +2226,7 @@ impl Draft {
             let dropped_baseline = self.dropped_baseline.take();
             if self.file_text() != dropped_baseline.as_deref() && self.state == DraftState::Unsaved
             {
-                self.state = DraftState::Conflict;
+                self.core.conflict_with_file();
             }
         }
     }
@@ -3503,7 +3533,7 @@ mod tests {
         let _ = draft.body.own(|body| body.replace("My draft"));
         draft.edited();
         draft.save();
-        assert_eq!(draft.state, DraftState::Missing);
+        assert_eq!(draft.state, DraftState::MISSING);
         let identity = draft.prefix.clone();
         draft.discard();
         fs::write(&note.path, "Arrived outside").unwrap();
@@ -3511,7 +3541,7 @@ mod tests {
         assert_eq!(fs::read_to_string(&note.path).unwrap(), "Arrived outside");
         assert_eq!(draft.prefix, identity);
         assert_eq!(draft.restored, None);
-        assert_eq!(draft.state, DraftState::Missing);
+        assert!(draft.state.is_missing());
         draft.undo_dropped();
         assert_eq!(draft.body.as_str(), "My draft");
         draft.save();
@@ -3545,7 +3575,13 @@ mod tests {
         let _ = draft.body.own(|body| body.replace("My draft"));
         draft.edited();
         draft.save();
-        assert_eq!(draft.moved_to.as_deref(), Some(moved.as_path()));
+        assert_eq!(
+            draft.state,
+            DraftState::Missing {
+                moved_to: Some(moved.clone()),
+                save_again_error: None
+            }
+        );
         draft.save_moved();
         assert_eq!(draft.state, DraftState::Saved);
         assert!(fs::read_to_string(moved).unwrap().contains("My draft"));
@@ -4368,7 +4404,7 @@ mod tests {
         undo.undo(&mut draft).unwrap();
         assert_eq!(draft.body.as_str(), "Mine\n");
         draft.save();
-        assert_eq!(draft.state, DraftState::Conflict);
+        assert!(draft.state.is_conflict());
         assert_eq!(fs::read_to_string(&note.path).unwrap(), outside);
         assert_eq!(
             draft.apply(note.id, Apply::Now, |words| Some(format!(
@@ -4380,7 +4416,7 @@ mod tests {
         // More typing does not hide the choice.
         draft.body.own(|body| body.push_str("And more\n"));
         draft.edited();
-        assert_eq!(draft.state, DraftState::Conflict);
+        assert!(draft.state.is_conflict());
         // Saving again changes nothing until the DM chooses.
         draft.save();
         assert_eq!(fs::read_to_string(&note.path).unwrap(), outside);
@@ -4394,12 +4430,10 @@ mod tests {
             "X1: nothing written over an unseen edit"
         );
         assert_eq!(fs::read_to_string(&note.path).unwrap(), again);
-        assert_eq!(draft.state, DraftState::Conflict);
-        draft.show_disk();
+        // Only a conflict holds bytes for its view (`DraftState::Conflict`).
         assert!(
             draft
-                .on_disk
-                .as_deref()
+                .disk_words()
                 .is_some_and(|words| words.contains("Second edit")),
             "X1: the view shows the new bytes"
         );
@@ -4440,9 +4474,8 @@ mod tests {
         let _ = draft.body.own(|body| body.replace("Mine again\n"));
         draft.edited();
         draft.save();
-        assert_eq!(draft.state, DraftState::Missing, "Y1: gone from its path");
-        draft.show_disk();
-        assert_eq!(draft.on_disk, None, "Y1: not this note's bytes");
+        // A missing note holds no bytes for the conflict view (`DraftState::Missing`).
+        assert_eq!(draft.state, DraftState::MISSING, "Y1: gone from its path");
         assert!(!draft.overwrite(), "Y1: no overwrite");
         assert!(draft.reload().is_err(), "Y1: no reload");
         assert_eq!(draft.body.as_str(), "Mine again\n");
@@ -4721,11 +4754,11 @@ mod tests {
         let Err(ActFault::NotSaved(_, d)) = result else {
             panic!("{result:?}");
         };
-        assert_eq!(pending.state, DraftState::Conflict);
+        assert!(pending.state.is_conflict());
         assert!(d.live(&pending));
         d.undo(&mut pending).unwrap();
         assert!(!pending.body.contains("Pending"));
-        assert_eq!(pending.state, DraftState::Conflict, "the DM still chooses");
+        assert!(pending.state.is_conflict(), "the DM still chooses");
         assert_eq!(fs::read_to_string(&fourth.path).unwrap(), outside);
     }
 
@@ -4738,8 +4771,7 @@ mod tests {
         let _ = draft.body.own(|body| body.replace("My words\n"));
         draft.edited();
         draft.save();
-        assert_eq!(draft.state, DraftState::Missing);
-        assert_eq!(draft.moved_to, None);
+        assert_eq!(draft.state, DraftState::MISSING);
         assert!(!note.path.exists());
 
         assert_eq!(draft.body.steps(), (1, 0), "the own write is a step");
@@ -4752,7 +4784,7 @@ mod tests {
         assert!(!note.path.exists());
         assert!(list_notes(dir.path()).is_empty());
         // iter-25-S SM1: with no file left, the editor says so.
-        assert_eq!(draft.state, DraftState::Missing);
+        assert_eq!(draft.state, DraftState::MISSING);
         assert_eq!(draft.body.as_str(), "Start\n");
         draft.undo_dropped();
         assert_eq!(draft.body.as_str(), "My words\n");
@@ -4764,7 +4796,7 @@ mod tests {
             .own(|body| body.push_str("Typed after discard\n"));
         draft.edited();
         draft.save();
-        assert_eq!(draft.state, DraftState::Missing);
+        assert_eq!(draft.state, DraftState::MISSING);
         assert!(!note.path.exists());
     }
 
@@ -4780,10 +4812,15 @@ mod tests {
         let _ = draft.body.own(|body| body.replace("My words\n"));
         draft.edited();
         draft.save();
-        assert_eq!(draft.state, DraftState::Missing);
+        assert_eq!(
+            draft.state,
+            DraftState::Missing {
+                moved_to: Some(renamed.clone()),
+                save_again_error: None
+            }
+        );
         assert!(draft.needs_attention() && draft.unsaved());
         assert!(!note.path.exists());
-        assert_eq!(draft.moved_to.as_deref(), Some(renamed.as_path()));
 
         let mut moved = draft.clone();
         moved.save_moved();
@@ -4830,7 +4867,7 @@ mod tests {
         );
         followed.undo_dropped();
         assert_eq!(followed.body.as_str(), "My words\n");
-        assert_eq!(followed.state, DraftState::Conflict);
+        assert!(followed.state.is_conflict());
         followed.save();
         assert_eq!(fs::read_to_string(&renamed).unwrap(), edited_text);
         fs::write(&renamed, &moved_text).unwrap();
@@ -4865,7 +4902,7 @@ mod tests {
         fs::write(&renamed, &other_text).unwrap();
         other.discard();
         assert_eq!(other.path, note.path);
-        assert_eq!(other.state, DraftState::Missing);
+        assert_eq!(other.state, DraftState::MISSING);
         assert_eq!(fs::read_to_string(&renamed).unwrap(), other_text);
         fs::write(&renamed, &moved_text).unwrap();
 

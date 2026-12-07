@@ -442,6 +442,20 @@ impl Shell {
         self.settle();
     }
 
+    /// Wait for background work (a read on another thread) until `ready`: each step lets 50 ms
+    /// of app time pass and gives the thread 20 ms of real time. A wait that runs out fails with
+    /// `why`, so no test goes on in a state that is not ready.
+    pub(crate) fn wait_until(&mut self, why: &str, ready: impl Fn(&SplatRoot) -> bool) {
+        for _ in 0..400 {
+            if self.read(&ready) {
+                return;
+            }
+            self.wait(Duration::from_millis(50));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(self.read(&ready), "the wait ran out: {why}");
+    }
+
     /// Another window takes the focus, and the app's window gets it back: the DM came back from
     /// Obsidian or a file manager.
     pub(crate) fn focus_window_again(&mut self) {
