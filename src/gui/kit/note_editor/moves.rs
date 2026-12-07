@@ -2046,9 +2046,11 @@ impl NoteState {
                     MarkdownKey::Nest
                 };
                 // A list item that cannot go in or out keeps the keyboard; elsewhere Tab moves
-                // it on.
-                self.markdown_key(key, window, cx)
-                    || self.dm(window, cx, |model, _, _| model.in_list_item())
+                // it on, with one reading of the words.
+                self.dm(window, cx, |model, _, _| model.in_list_item()) && {
+                    self.markdown_key(key, window, cx);
+                    true
+                }
             }
         }
     }

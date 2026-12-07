@@ -898,16 +898,22 @@ fn nest(reading: &Reading, selection: &Range<usize>, out: bool) -> Option<(Rewri
         if nodes[parent].end > nodes[list].end {
             return None;
         }
-        // The number after the parent's, as the Reader counts it: from its list's start.
+        // The number after the parent's, as the Reader counts it (from its list's start), where
+        // the item joins the parent's list: a numbered parent, the same delimiter. Else 1, for
+        // a list of its own.
         let outer: Vec<usize> = reading.items_of(nodes[parent].parent?).collect();
-        let next = reading.number(*outer.first()?).and_then(|(start, _)| {
-            let index = outer.iter().position(|&i| i == parent)?;
-            reading.number(parent)?;
-            Some(start.saturating_add(index as u64 + 1))
+        let number = reading.number(first).map(|(_, digits)| {
+            let next = reading
+                .number(*outer.first()?)
+                .filter(|_| reading.delimiter(parent) == reading.delimiter(first))
+                .and_then(|(start, _)| {
+                    let index = outer.iter().position(|&i| i == parent)?;
+                    reading.number(parent)?;
+                    Some(start.saturating_add(index as u64 + 1))
+                });
+            Some((next.unwrap_or(1), digits))
         });
-        let number = next
-            .zip(reading.number(first))
-            .map(|(next, (_, digits))| (next, digits));
+        let number = number.flatten();
         (reading.indent(parent)?.to_owned(), number)
     } else {
         let above = reading
@@ -977,18 +983,35 @@ fn nest(reading: &Reading, selection: &Range<usize>, out: bool) -> Option<(Rewri
             .chars()
             .fold(0, |at, c| if c == '\t' { at / 4 * 4 + 4 } else { at + 1 })
     };
-    let tabs_shift = column(old) % 4 != column(&new) % 4;
+    // A number with more or fewer digits moves the first item's words: its other lines keep
+    // their place under them.
+    let wider = number.as_ref().map_or(0, |(number, digits)| {
+        number.to_string().len() as isize - digits.len() as isize
+    });
     let mut edits: Vec<(Range<usize>, String)> = Vec::new();
     let mut at = moved.start;
     while at <= moved.end {
         let end = line_end(words, at);
         if !words[at..end].trim().is_empty() {
-            if !words[at..end].starts_with(old)
-                || (tabs_shift && words[at + old.len()..end].contains('\t'))
-            {
+            if !words[at..end].starts_with(old) {
                 return None;
             }
-            edits.push((at..at + old.len(), new.clone()));
+            let (mut from, mut to) = (at + old.len(), new.clone());
+            if nodes[first].start < at && at < nodes[first].end {
+                if wider > 0 {
+                    to.push_str(&" ".repeat(wider as usize));
+                } else {
+                    from += words[from..end]
+                        .bytes()
+                        .take(wider.unsigned_abs())
+                        .take_while(|&b| b == b' ')
+                        .count();
+                }
+            }
+            if column(&words[at..from]) % 4 != column(&to) % 4 && words[from..end].contains('\t') {
+                return None;
+            }
+            edits.push((at..from, to));
         }
         if at == moved.start
             && let Some((number, digits)) = &number
@@ -1059,12 +1082,21 @@ fn indent_unit(reading: &Reading, above: usize) -> String {
         text += 1;
     }
     let width = text - marker;
-    let blanks = (0..nodes.len()).any(|i| {
-        nodes[i].kind == ITEM
-            && reading
-                .indent(i)
-                .is_some_and(|indent| !indent.is_empty() && !indent.contains('\t'))
-    });
+    // How the lists nest: as `above`'s outermost list does, else as the note does.
+    let outer = std::iter::successors(nodes[above].parent, |&at| nodes[at].parent)
+        .filter(|&at| matches!(nodes[at].kind, Kind::Tag(TagEnd::List(_))))
+        .last()
+        .map_or(0..words.len(), |list| nodes[list].start..nodes[list].end);
+    let nested = |within: Range<usize>| {
+        (0..nodes.len())
+            .filter(|&i| nodes[i].kind == ITEM && within.contains(&nodes[i].start))
+            .filter_map(|i| reading.indent(i).filter(|indent| !indent.is_empty()))
+            .map(|indent| !indent.contains('\t'))
+            .next()
+    };
+    let blanks = nested(outer)
+        .or_else(|| nested(0..words.len()))
+        .unwrap_or(false);
     if blanks || width > 4 || words[marker..text].contains('\t') {
         " ".repeat(width)
     } else {

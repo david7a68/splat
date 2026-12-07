@@ -295,12 +295,17 @@ pub(crate) fn tab(
     } else {
         MarkdownKey::Nest
     };
-    rewrite(input, Rule::Key(key), window, cx) || {
+    // Outside a list item, one reading of the words; in one, Tab is the list's.
+    let listed = {
         let input = input.read(cx);
         splat_content_ui::note_editor::markdown_keys::in_list_item(
             &input.value(),
             input.selected_range(),
         )
+    };
+    listed && {
+        rewrite(input, Rule::Key(key), window, cx);
+        true
     }
 }
 
