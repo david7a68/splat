@@ -254,19 +254,6 @@ impl Invalid {
     }
 }
 
-/// A group's refusal, with its kind: the encounter page keeps it as its last refusal, and the
-/// save row and the footer give it the refusal's tone (R41).
-impl From<&groups::Refusal> for Invalid {
-    fn from(refusal: &groups::Refusal) -> Self {
-        Self {
-            text: refusal.text().to_owned(),
-            tone: refusal.tone(),
-            missing: refusal.diagnosis().only_incomplete(),
-            rows: None,
-        }
-    }
-}
-
 impl std::fmt::Debug for Invalid {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.text)
@@ -3819,9 +3806,6 @@ pub struct Encounters {
     /// The snapshot revision and edit epoch of the last check. An unchanged frame with the same
     /// key does not check the draft again.
     validated: Option<(Uuid, u64)>,
-    /// How often frames reached that key's guard.
-    #[cfg(any(test, feature = "test-support"))]
-    validation_reached: usize,
     /// Save's check of the open group draft (FN5, AI2), with the snapshot revision and the
     /// draft's own revision it was made for. A frame with no change does not check again.
     group_check: Option<((Uuid, u64), Option<groups::Refusal>)>,
@@ -4116,10 +4100,6 @@ impl Encounters {
         let Some(snapshot) = &self.snapshot else {
             return;
         };
-        #[cfg(any(test, feature = "test-support"))]
-        {
-            self.validation_reached += 1;
-        }
         let key = (snapshot.revision, self.edit_epoch);
         if self.validated == Some(key) {
             return;
