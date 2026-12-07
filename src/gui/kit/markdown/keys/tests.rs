@@ -492,6 +492,9 @@ fn strong_and_emphasis_toggle_around_the_words() {
         (Strong, "<div>\n«x»\n</div>", None),
         (Strong, "<!-- «x» -->", None),
         (Strong, "a <!-- «x» --> b", None),
+        // Issue 1217: a `%%` comment over many blocks beside the edit: the Reader reads it whole.
+        (Strong, "%% a\n\nb %%\n\n- Vault\n- «Trap»", Some("%% a\n\nb %%\n\n- Vault\n- **«Trap»**")),
+        (Strong, "Words %% a\n\n- x\n\nb %%\n\n- Vault\n- «Trap»", Some("Words %% a\n\n- x\n\nb %%\n\n- Vault\n- **«Trap»**")),
         // Taking the marks away would leave a list marker: the key could not put them back.
         (Emphasis, "«*- a*»", None),
         (Emphasis, "*‸* - ", None),
