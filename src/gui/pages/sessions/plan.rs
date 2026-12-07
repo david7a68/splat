@@ -986,10 +986,9 @@ fn scene_words(line: usize, words: &str, cx: &mut Context<SplatRoot>) -> AnyElem
         // A scene's link goes where every note's links go, by the one link rule, with its whole
         // target (its heading, a Timeline event's id): the card shows that place and the click
         // opens it.
-        let to = kit::markdown::link_index_of(cx).map(|index| index.note_link(inside.target, None));
-        let opens = to.clone().unwrap_or_else(|| Destination::Nothing {
-            words: inside.target.to_owned(),
-        });
+        let index = kit::markdown::link_index_of(cx);
+        let opens = Destination::of_link(index.as_deref(), inside.target);
+        let to = index.is_some().then(|| opens.clone());
         let link = kit::Link::object(
             id(format!("plan-scene-link-{line}-{at}")),
             shown.to_owned(),

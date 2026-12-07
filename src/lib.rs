@@ -1752,12 +1752,6 @@ impl Splat {
             self.notes_give_way();
             self.lookup.open_destination(&to);
         }
-        if let Some(name) = self.sessions.wants_lookup.take() {
-            self.notes_give_way();
-            if !self.lookup.open_name(&name) {
-                self.sessions.no_entry_named(&name);
-            }
-        }
         if std::mem::take(&mut self.encounters.go_to_run) {
             if std::mem::take(&mut self.encounters.run_from_session) {
                 self.run_origin = Page::Sessions;

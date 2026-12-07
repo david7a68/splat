@@ -5567,6 +5567,26 @@ fn travel_checks_in_the_plan() {
     shell.click("the site");
     assert!(!open(&mut shell), "Read: a web link does not go to Lookup");
     shell.click("id:session-read-toggle");
+    // The editor's press goes by the one link rule (`Destination::of_link`), as Read and the
+    // plan do: a Timeline event's link, in any case, shows that event on the Timeline.
+    let event = shell.update(|root, _, cx| {
+        let id = root.app.timeline.add(crate::timeline::Kind::Day, None);
+        cx.notify();
+        id
+    });
+    set_note(
+        &mut shell,
+        &format!("First line.\n\nRecall [[timeline#^{event}|the oath]].\n\nLast line."),
+    );
+    let note = note_handle(&mut shell);
+    shell.update(move |_, window, cx| note.set_caret(usize::MAX, window, cx));
+    shell.click("the oath");
+    assert_eq!(
+        shell.read(|root| (root.app.page, root.app.timeline_page.selected.clone())),
+        (crate::Page::Timeline, Some(event)),
+        "Write: a press on an event's link shows that event on the Timeline"
+    );
+    shell.click("Session");
     // S6: a reference link whose definition is in another block works drawn, by Ctrl+click in
     // its source, and by Ctrl+Enter with the caret in it; Ctrl+Enter elsewhere does nothing and
     // adds no line.

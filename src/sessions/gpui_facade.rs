@@ -1815,9 +1815,11 @@ impl Sessions {
         self.wants_lookup_id = Some(id);
     }
 
-    /// A link pressed in the note: an event opens in the Timeline, a name in Lookup.
-    pub fn gv_open_link(&mut self, target: &str) {
-        self.open_note_link(target.to_owned());
+    /// A link pressed in the note's editor or a template, by its whole target: it goes where
+    /// the one link rule says (`Destination::of_link`, then `gv_open_destination`), as a link
+    /// in Read or the plan does.
+    pub fn gv_open_link(&mut self, index: Option<&crate::lookup::ContentIndex>, target: &str) {
+        self.gv_open_destination(&crate::lookup::card::Destination::of_link(index, target));
     }
 
     /// A note link pressed in Read, by where it goes (`Destination`), as the reader of its

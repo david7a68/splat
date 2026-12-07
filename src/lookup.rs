@@ -4005,20 +4005,6 @@ impl Lookup {
         self.reading_written =
             reading.and_then(|place| self.written.iter().position(|note| note.place == place));
     }
-
-    /// The note a session's or a plan's link leads to by the one link rule
-    /// (`ContentIndex::note_link`, which its card shows too), or the choice of the notes that
-    /// share its name. False when it leads to nothing.
-    pub fn open_name(&mut self, name: &str) -> bool {
-        let Some(to) = self.index.as_ref().map(|index| index.note_link(name, None)) else {
-            return false;
-        };
-        matches!(
-            to,
-            card::Destination::Object { .. } | card::Destination::Several { .. }
-        ) && self.open_destination(&to)
-    }
-
     /// Bold prose opens a unique name, or leaves the choice to the DM in Lookup
     /// (`card::Destination::bold_name`, which its card shows too).
     pub fn open_words(&mut self, words: &str) {
@@ -5098,7 +5084,7 @@ mod tests {
             "a session card of [[Room #3]] shows the note Room #3"
         );
         lookup.current = None;
-        assert!(lookup.open_name("Room #3"));
+        assert!(lookup.open_destination(&card::Destination::of_link(Some(&*index), "Room #3")));
         assert_eq!(
             lookup.current,
             index.position(room3),
@@ -5108,18 +5094,21 @@ mod tests {
             matches!(index.resolve_link("Room#3", None), Go::Item(at, Some(heading)) if index.items[at].entry.id == room && heading == "3"),
             "[[Room#3]] opens heading 3 of Room"
         );
-        assert!(lookup.open_name("docket"));
+        assert!(lookup.open_destination(&card::Destination::of_link(Some(&*index), "docket")));
         assert_eq!(
             lookup.current,
             index.position(world::note_id("NPCs/Docket.md"))
         );
         assert!(
-            !lookup.open_name("Ledger"),
+            !lookup.open_destination(&card::Destination::of_link(Some(&*index), "Ledger")),
             "a heading's name alone opens nothing"
         );
-        assert!(!lookup.open_name("dock"), "a part of a name opens nothing");
         assert!(
-            lookup.open_name("Twin"),
+            !lookup.open_destination(&card::Destination::of_link(Some(&*index), "dock")),
+            "a part of a name opens nothing"
+        );
+        assert!(
+            lookup.open_destination(&card::Destination::of_link(Some(&*index), "Twin")),
             "a name that two notes have is a choice"
         );
         lookup.set_query("old search");
@@ -7734,11 +7723,11 @@ mod tests {
                 matches!(index.resolve_link(target, None), Go::Item(at, _) if index.items[at].entry.id == *expected),
                 "{name}: {target} leads to another note, or to none or several"
             );
-            // #1172: a session's or a plan's link press (`Lookup::open_name`) opens the same
+            // #1172: a session's or a plan's link press (`Destination::of_link`) opens the same
             // note.
             lookup.current = None;
             assert!(
-                lookup.open_name(target),
+                lookup.open_destination(&card::Destination::of_link(Some(&*index), target)),
                 "{name}: a session link opens nothing"
             );
             assert_eq!(
