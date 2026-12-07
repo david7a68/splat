@@ -79,22 +79,71 @@ impl Failed {
 
 /// How fault words name the file at `path`: a relative path (in the campaign) as given; an
 /// absolute one by its file name. The one rule for a path in fault words.
-pub fn shown(path: impl AsRef<Path>) -> String {
+pub fn shown(path: impl AsRef<Path>) -> ShownPath {
     let path = path.as_ref();
     if path.is_absolute() || path.has_root() {
-        return path.file_name().map_or_else(
+        return ShownPath(path.file_name().map_or_else(
             || "the folder".to_owned(),
             |name| name.to_string_lossy().into_owned(),
-        );
+        ));
     }
-    path.to_string_lossy().into_owned()
+    ShownPath(path.to_string_lossy().into_owned())
+}
+
+/// A file as fault words name it. Only [`shown`] makes one, so it is never an absolute path of
+/// this computer:
+///
+/// ```compile_fail
+/// use splat_content::file_fault::FileFault;
+/// fn name(fault: &mut FileFault, path: &std::path::Path) {
+///     fault.path = path.display().to_string(); // <- an absolute path in fault words
+/// }
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ShownPath(String);
+
+impl ShownPath {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::ops::Deref for ShownPath {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for ShownPath {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl PartialEq<str> for ShownPath {
+    fn eq(&self, other: &str) -> bool {
+        self.0 == other
+    }
+}
+
+impl PartialEq<&str> for ShownPath {
+    fn eq(&self, other: &&str) -> bool {
+        self.0 == *other
+    }
+}
+
+impl From<ShownPath> for String {
+    fn from(path: ShownPath) -> Self {
+        path.0
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileFault {
     /// The file as fault words name it ([`shown`]): a path relative to the campaign, or a bare
     /// file name. Never absolute.
-    pub path: String,
+    pub path: ShownPath,
     pub kind: Kind,
     pub act: Act,
     /// The system's words, for Technical details, and in brackets for an unknown kind.
@@ -619,7 +668,6 @@ mod tests {
                 words.contains("2026-11-01 21-00.wav"),
                 "names-file: {words}"
             );
-            assert!(!words.contains("/home/dm"), "no-computer-path: {words}");
             assert!(!words.contains("os error"), "no-number: {words}");
         }
         assert_eq!(shown("Sessions/Timeline.md"), "Sessions/Timeline.md");

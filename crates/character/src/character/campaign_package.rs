@@ -1682,7 +1682,8 @@ fn generated_entry(campaign: &Path, note: &Entry) -> Option<Entry> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[must_use = "an Apply’s lines say what was done; a caller that drops them tells the DM nothing"]
 pub struct Applied {
-    pub lines: Vec<Line>,
+    /// Made only from the reviewed proposals (`Slots`): one line for each, in order.
+    lines: Lines,
     /// Made by `apply` alone, as it wrote (`disk::recording`); shared by the copies of a report.
     writes: Arc<Writes>,
     /// The campaign it changed: its Undo asks its notes what still needs a note it removes.
@@ -1738,7 +1739,7 @@ impl Applied {
     #[cfg(any(test, feature = "test-support"))]
     pub fn of_lines(lines: Vec<Line>) -> Self {
         Self {
-            lines,
+            lines: Lines::for_tests(lines),
             writes: Arc::default(),
             campaign: PathBuf::new(),
         }
@@ -1751,10 +1752,15 @@ impl Applied {
         let mut writes = Writes::default();
         writes.mark_not_known(path, why);
         Self {
-            lines,
+            lines: Lines::for_tests(lines),
             writes: Arc::new(writes),
             campaign: PathBuf::new(),
         }
+    }
+
+    /// What was done: one line per reviewed choice, in the order they came.
+    pub fn lines(&self) -> &[Line] {
+        self.lines.as_slice()
     }
 
     /// Whether this Apply wrote anything.
@@ -1790,7 +1796,7 @@ impl Applied {
     /// How many choices are done: moved or removed.
     #[must_use = "the count of what was done is the only reason to ask for it"]
     pub fn done(&self) -> usize {
-        self.lines
+        self.lines()
             .iter()
             .filter(|line| {
                 matches!(
@@ -1820,7 +1826,17 @@ impl Applied {
 /// #![deny(unused_must_use)]
 /// use splat_character::character::campaign_package::{apply, Destinations};
 /// let applied = apply(std::path::Path::new("/c"), &Destinations::default(), &[], &[]);
-/// assert!(applied.lines.is_empty());
+/// assert!(applied.lines().is_empty());
+/// ```
+///
+/// Its lines are one per reviewed proposal, in order, made only from them (`Slots`): a caller
+/// cannot add, drop or swap one.
+///
+/// ```compile_fail
+/// use splat_character::character::campaign_package::{Applied, Line};
+/// fn grow(applied: &mut Applied, line: Line) {
+///     applied.lines.push(line); // <- a line no reviewed proposal gave
+/// }
 /// ```
 ///
 /// Every write it makes goes into its record, as it writes (`disk::recording`): the report's
@@ -1907,28 +1923,86 @@ fn still_needed(campaign: &Path, changes: &[Change]) -> Option<Undone> {
     None
 }
 
+/// One outcome slot for each reviewed proposal, and the lines made from them: the one way to
+/// make [`Applied`]'s lines, so they are one per reviewed proposal, in order, however Apply ends.
+mod slots {
+    use super::{Line, Outcome, Proposal};
+
+    /// A slot per reviewed proposal. It derefs to a slice: a slot can be set, never added or
+    /// removed.
+    pub(super) struct Slots<'a> {
+        reviewed: &'a [Proposal],
+        outcomes: Box<[Option<Outcome>]>,
+    }
+
+    impl<'a> Slots<'a> {
+        pub(super) fn new(reviewed: &'a [Proposal]) -> Self {
+            Self {
+                reviewed,
+                outcomes: vec![None; reviewed.len()].into_boxed_slice(),
+            }
+        }
+
+        /// Every slot not yet set is not done, for `reason`.
+        pub(super) fn stop(&mut self, reason: &str) {
+            for outcome in self.outcomes.iter_mut().filter(|outcome| outcome.is_none()) {
+                *outcome = Some(Outcome::not_done(reason));
+            }
+        }
+
+        /// A line per reviewed proposal, in order; a slot never set says Apply stopped.
+        pub(super) fn into_lines(self) -> Lines {
+            Lines(
+                self.reviewed
+                    .iter()
+                    .zip(self.outcomes)
+                    .map(|(proposal, outcome)| Line {
+                        proposal: proposal.clone(),
+                        outcome: outcome.unwrap_or_else(|| Outcome::not_done("Apply stopped.")),
+                    })
+                    .collect(),
+            )
+        }
+    }
+
+    impl std::ops::Deref for Slots<'_> {
+        type Target = [Option<Outcome>];
+        fn deref(&self) -> &Self::Target {
+            &self.outcomes
+        }
+    }
+
+    impl std::ops::DerefMut for Slots<'_> {
+        fn deref_mut(&mut self) -> &mut Self::Target {
+            &mut self.outcomes
+        }
+    }
+
+    /// An Apply's lines, made only by [`Slots::into_lines`].
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub(super) struct Lines(Box<[Line]>);
+
+    impl Lines {
+        pub(super) fn as_slice(&self) -> &[Line] {
+            &self.0
+        }
+
+        /// Lines made by hand, for a report in a test.
+        #[cfg(any(test, feature = "test-support"))]
+        pub(super) fn for_tests(lines: Vec<Line>) -> Self {
+            Self(lines.into_boxed_slice())
+        }
+    }
+}
+use slots::{Lines, Slots};
+
 fn apply_lines(
     campaign: &Path,
     destinations: &Destinations,
     records: &[EntitySnapshot],
     reviewed: &[Proposal],
-) -> Vec<Line> {
-    let mut outcomes: Vec<Option<Outcome>> = vec![None; reviewed.len()];
-    let lines = |outcomes: Vec<Option<Outcome>>| -> Vec<Line> {
-        reviewed
-            .iter()
-            .zip(outcomes)
-            .map(|(proposal, outcome)| Line {
-                proposal: proposal.clone(),
-                outcome: outcome.unwrap_or_else(|| Outcome::not_done("Apply stopped.")),
-            })
-            .collect()
-    };
-    let stop = |outcomes: &mut Vec<Option<Outcome>>, reason: &str| {
-        for outcome in outcomes.iter_mut().filter(|outcome| outcome.is_none()) {
-            *outcome = Some(Outcome::not_done(reason));
-        }
-    };
+) -> Lines {
+    let mut outcomes = Slots::new(reviewed);
     let mut finishing: Vec<usize> = Vec::new();
     let mut removals: Vec<usize> = Vec::new();
     {
@@ -1937,15 +2011,15 @@ fn apply_lines(
         let manifest = match Manifest::read(&saving, campaign) {
             Ok(manifest) => manifest,
             Err(error) => {
-                stop(&mut outcomes, &error);
-                return lines(outcomes);
+                outcomes.stop(&error);
+                return outcomes.into_lines();
             }
         };
         let fresh = match check_with(&saving, campaign, destinations, records, &manifest) {
             Ok(fresh) => fresh,
             Err(error) => {
-                stop(&mut outcomes, &error);
-                return lines(outcomes);
+                outcomes.stop(&error);
+                return outcomes.into_lines();
             }
         };
         let mut moves = Vec::new();
@@ -1985,8 +2059,8 @@ fn apply_lines(
                 moves,
             ) {
                 Err(error) => {
-                    stop(&mut outcomes, &error);
-                    return lines(outcomes);
+                    outcomes.stop(&error);
+                    return outcomes.into_lines();
                 }
                 Ok(planned) => {
                     for (at, reason) in planned.refused {
@@ -2032,8 +2106,8 @@ fn apply_lines(
                                     archived: None,
                                 });
                             }
-                            stop(&mut outcomes, &reason);
-                            return lines(outcomes);
+                            outcomes.stop(&reason);
+                            return outcomes.into_lines();
                         }
                         finishing.extend(&planned.moves);
                     }
@@ -2061,7 +2135,7 @@ fn apply_lines(
             &mut outcomes,
         );
     }
-    lines(outcomes)
+    outcomes.into_lines()
 }
 
 /// The moves that can go: the planned manifest, the package-note writes, and the refusals.
@@ -3504,19 +3578,10 @@ mod tests {
             .map(|entry| campaign.join(&entry.path))
             .collect()
     }
-    /// The outcomes of an Apply, after checking it gave one line per reviewed proposal, in order.
-    fn outcomes(applied: &Applied, reviewed: &[Proposal]) -> Vec<Outcome> {
-        assert_eq!(
-            applied
-                .lines
-                .iter()
-                .map(|line| &line.proposal)
-                .collect::<Vec<_>>(),
-            reviewed.iter().collect::<Vec<_>>(),
-            "one line per reviewed proposal"
-        );
+    /// The outcomes of an Apply, one per reviewed proposal, in order (`Slots` makes its lines).
+    fn outcomes(applied: &Applied) -> Vec<Outcome> {
         applied
-            .lines
+            .lines()
             .iter()
             .map(|line| line.outcome.clone())
             .collect()
@@ -3582,7 +3647,7 @@ mod tests {
         let old = campaign_notes(campaign.path(), "item").remove(0);
         let applied = apply(campaign.path(), &destinations, &records, &keys);
         assert_eq!(
-            outcomes(&applied, &keys),
+            outcomes(&applied),
             [Outcome::Moved {
                 archived: vec![old.with_extension("md.splat-archive")],
                 kept: None
@@ -3737,7 +3802,7 @@ mod tests {
             assert_eq!(fresh[0].key, proposals[0].key, "{change}");
             let (campaign_files, package_files) = (tree(campaign.path()), tree(shared.path()));
             let applied = apply(campaign.path(), &now, &records, &proposals);
-            assert_eq!(applied.lines[0].outcome, Outcome::Stale, "{change}");
+            assert_eq!(applied.lines()[0].outcome, Outcome::Stale, "{change}");
             assert_eq!(
                 tree(campaign.path()),
                 campaign_files,
@@ -3821,7 +3886,7 @@ mod tests {
         assert_eq!(proposals[0].change, Move::ToCampaign);
         let applied = apply(campaign.path(), &only_other(), &records, &proposals);
         assert_eq!(
-            outcomes(&applied, &proposals),
+            outcomes(&applied),
             [Outcome::Moved {
                 archived: Vec::new(),
                 kept: None
@@ -3840,7 +3905,7 @@ mod tests {
         assert!(matches!(&proposals[0].change, Move::ToPackage(name) if name.contains("Other")));
         let applied = apply(campaign.path(), &only_other(), &records, &proposals);
         assert_eq!(
-            outcomes(&applied, &proposals),
+            outcomes(&applied),
             [Outcome::Moved {
                 archived: vec![note.with_extension("md.splat-archive")],
                 kept: None
@@ -3876,7 +3941,7 @@ mod tests {
         let applied = apply(campaign.path(), &none(), &records, &proposals);
         assert!(
             matches!(
-                &outcomes(&applied, &proposals)[0],
+                &outcomes(&applied)[0],
                 Outcome::Unfinished {
                     left: Left::Sheets(_),
                     ..
@@ -3921,7 +3986,7 @@ mod tests {
         let (before, shared_before) = (tree(campaign.path()), tree(shared.path()));
         let applied = apply(campaign.path(), &none(), &records, &proposals);
         assert!(
-            matches!(&outcomes(&applied, &proposals)[0], Outcome::NotDone { reason, added: None, .. } if reason.starts_with("Example: ")),
+            matches!(&outcomes(&applied)[0], Outcome::NotDone { reason, added: None, .. } if reason.starts_with("Example: ")),
             "{applied:?}"
         );
         assert_eq!(tree(campaign.path()), before, "nothing written");
@@ -3973,7 +4038,7 @@ mod tests {
             Some(unreadable_words("Characters/D&D Beyond/Example.md").as_str())
         );
         let applied = apply(campaign.path(), &destinations, &[], &proposals);
-        assert_eq!(outcomes(&applied, &proposals), [Outcome::Stale]);
+        assert_eq!(outcomes(&applied), [Outcome::Stale]);
         assert!(note.exists());
         // A note that requires the definition by a link to its name, with no id, made
         // unreadable. While it cannot be read, no removal runs (it may use anything): each
@@ -4019,10 +4084,7 @@ mod tests {
         );
         let reviewed = [by_name("Wand"), by_name("Orb")];
         let applied = apply(campaign.path(), &none(), &records, &reviewed);
-        assert_eq!(
-            outcomes(&applied, &reviewed),
-            [Outcome::Stale, Outcome::Stale]
-        );
+        assert_eq!(outcomes(&applied), [Outcome::Stale, Outcome::Stale]);
         assert!(campaign.path().join(&wand.path).exists(), "Wand stays");
         fs::write(
             &custom,
@@ -4342,7 +4404,7 @@ mod tests {
             &records,
             std::slice::from_ref(unknown[0]),
         );
-        assert_eq!(applied.lines[0].outcome, Outcome::Stale);
+        assert_eq!(applied.lines()[0].outcome, Outcome::Stale);
         // #973: the holder fails a check after its fields read (its id is known), and a sync
         // tool left a readable copy of it at another path. The copy never stands for the
         // broken note at the route's path: both rows still wait for that file.
@@ -4502,7 +4564,7 @@ mod tests {
             fs::create_dir_all(record.join("in the way")).unwrap();
             let applied = apply(campaign.path(), &none(), &records, &proposals);
             assert!(
-                matches!(&applied.lines[0].outcome, Outcome::Unfinished { left: Left::Sheets(waiting), error }
+                matches!(&applied.lines()[0].outcome, Outcome::Unfinished { left: Left::Sheets(waiting), error }
                     if waiting == &["Example".to_owned()] && !error.starts_with("Example")),
                 "{applied:?}"
             );
@@ -4688,7 +4750,7 @@ mod tests {
             let rows = finish_row(&[]);
             let applied = apply(campaign.path(), &none(), &records, &rows);
             assert_eq!(
-                applied.lines[0].outcome,
+                applied.lines()[0].outcome,
                 Outcome::Moved {
                     archived: Vec::new(),
                     kept: None
@@ -4826,7 +4888,7 @@ mod tests {
                     Err(error) if error == unreadable_words("Broken.md")
                 ));
                 let applied = apply(campaign.path(), &enabled(&folder), &records, &proposals);
-                assert_eq!(outcomes(&applied, &proposals), [Outcome::Stale]);
+                assert_eq!(outcomes(&applied), [Outcome::Stale]);
                 fs::remove_file(&broken).unwrap();
                 // F2: the second holder's own note cannot be parsed (its id still in it). The
                 // holders come from the manifest, so it is still in the one shared row, which
@@ -4861,7 +4923,7 @@ mod tests {
                 let (before, package_before) = (tree(campaign.path()), tree(shared.path()));
                 for reviewed in [&proposals, &now] {
                     let applied = apply(campaign.path(), &enabled(&folder), &records, reviewed);
-                    assert_eq!(outcomes(&applied, reviewed), [Outcome::Stale]);
+                    assert_eq!(outcomes(&applied), [Outcome::Stale]);
                 }
                 assert_eq!(
                     tree(campaign.path()),
@@ -4908,7 +4970,7 @@ mod tests {
             let blocked = block_path_record(campaign.path(), &records[0]);
             let twice = [proposals[0].clone(), proposals[0].clone()];
             let applied = apply(campaign.path(), &enabled(&folder), &records, &twice);
-            let got = outcomes(&applied, &twice);
+            let got = outcomes(&applied);
             assert!(
                 matches!(&got[0], Outcome::Unfinished { left: Left::Sheets(sheets), .. } if sheets == &["Example".to_owned()]),
                 "{got:?}"
@@ -4993,7 +5055,7 @@ mod tests {
                 faults::disarm();
                 assert!(
                     matches!(
-                        &outcomes(&applied, &rows)[0],
+                        &outcomes(&applied)[0],
                         Outcome::Unfinished {
                             left: Left::CleanUp,
                             ..
@@ -5021,7 +5083,7 @@ mod tests {
                 Then::Plain => {
                     let mut archived = olds.iter().map(archive).collect::<Vec<_>>();
                     archived.sort();
-                    let got = outcomes(&applied, &rows);
+                    let got = outcomes(&applied);
                     let Outcome::Moved {
                         archived: mut got_archived,
                         kept: None,
@@ -5041,7 +5103,7 @@ mod tests {
                 Then::Edited => {
                     let other = &olds[1];
                     assert_eq!(
-                        outcomes(&applied, &rows),
+                        outcomes(&applied),
                         [Outcome::Moved {
                             archived: vec![archive(other)],
                             kept: Some("It has personal notes.".into())
@@ -5070,7 +5132,7 @@ mod tests {
                 }
                 Then::Copied => {
                     assert_eq!(
-                        outcomes(&applied, &rows),
+                        outcomes(&applied),
                         [Outcome::Moved {
                             archived: vec![archive(&olds[1])],
                             kept: Some(unreadable_words("Copy.md"))
@@ -5081,7 +5143,7 @@ mod tests {
                 }
                 Then::Retried => {
                     assert_eq!(
-                        outcomes(&applied, &rows),
+                        outcomes(&applied),
                         [Outcome::Moved {
                             archived: Vec::new(),
                             kept: None
@@ -5097,7 +5159,7 @@ mod tests {
                 }
                 Then::Away | Then::Gone => {
                     assert_eq!(
-                        outcomes(&applied, &rows),
+                        outcomes(&applied),
                         [Outcome::Moved {
                             archived: Vec::new(),
                             kept: Some("Its package note is not available now.".into())
@@ -5227,7 +5289,7 @@ mod tests {
         super::super::disk::faults::arm(1, super::super::disk::faults::Kind::Error);
         let applied = apply(campaign.path(), &enabled(&folder), &records, &proposals);
         super::super::disk::faults::disarm();
-        let added: Vec<Option<PathBuf>> = outcomes(&applied, &proposals)
+        let added: Vec<Option<PathBuf>> = outcomes(&applied)
             .into_iter()
             .map(|outcome| match outcome {
                 Outcome::NotDone { added, .. } => added,
@@ -5327,10 +5389,7 @@ mod tests {
         );
         assert_eq!(rows[0].blocked, None);
         let applied = apply(campaign.path(), &none(), &records, &rows);
-        assert_eq!(
-            outcomes(&applied, &rows),
-            [Outcome::Removed { archived: None }]
-        );
+        assert_eq!(outcomes(&applied), [Outcome::Removed { archived: None }]);
         assert!(elsewhere.exists(), "the file outside stays");
     }
     fn recovery_stays_inside(through_link: bool) {
@@ -5377,7 +5436,7 @@ mod tests {
         let finish: Vec<_> = rows.into_iter().filter(|p| p.key == IDENTITY).collect();
         let applied = apply(&campaign, &enabled(&folder), &records, &finish);
         assert_eq!(
-            outcomes(&applied, &finish),
+            outcomes(&applied),
             [Outcome::Moved {
                 archived: Vec::new(),
                 kept: Some("Its record names a path outside the campaign package.".into())
@@ -5479,7 +5538,7 @@ mod tests {
         let (start, words) = (tree(campaign.path()), fs::read(&note).unwrap());
         let applied = apply(campaign.path(), &destinations, &records, &keys);
         assert!(
-            matches!(&applied.lines[0].outcome, Outcome::Removed { archived: Some(archive) } if archive.exists()),
+            matches!(&applied.lines()[0].outcome, Outcome::Removed { archived: Some(archive) } if archive.exists()),
             "{applied:?}"
         );
         assert!(!note.exists());
@@ -5525,7 +5584,10 @@ mod tests {
         assert_eq!(tree(campaign.path()), start, "the campaign is as it was");
         fs::write(&sheet, &saved).unwrap();
         let applied = apply(campaign.path(), &destinations, &records, &keys);
-        assert!(matches!(&applied.lines[0].outcome, Outcome::Removed { .. }));
+        assert!(matches!(
+            &applied.lines()[0].outcome,
+            Outcome::Removed { .. }
+        ));
 
         // A move whose sheet fails its dry run (here: an edited sheet) is refused, and Apply
         // writes nothing at all. With the edit gone, the same move runs.
@@ -5543,7 +5605,7 @@ mod tests {
         let (before, shared_before) = (tree(campaign.path()), tree(shared.path()));
         let applied = apply(campaign.path(), &none(), &records, &proposals);
         assert!(
-            matches!(&applied.lines[0].outcome, Outcome::NotDone { reason, added: None, archived: None } if reason.starts_with("Example: ")),
+            matches!(&applied.lines()[0].outcome, Outcome::NotDone { reason, added: None, archived: None } if reason.starts_with("Example: ")),
             "{applied:?}"
         );
         assert_eq!(tree(campaign.path()), before, "the campaign is as it was");
@@ -5858,7 +5920,7 @@ mod tests {
             "{blocked:?}"
         );
         let applied = apply(campaign.path(), &destinations, &records, &keys);
-        assert_eq!(applied.lines[0].outcome, Outcome::Stale);
+        assert_eq!(applied.lines()[0].outcome, Outcome::Stale);
         assert_eq!(fs::read_to_string(&backup).unwrap(), text);
         assert_eq!(fs::read_to_string(&note).unwrap(), text);
         assert!(!backup.with_extension("md.splat-archive").exists());
@@ -5867,7 +5929,7 @@ mod tests {
         let applied = apply(campaign.path(), &destinations, &records, &keys);
         let archive = note.with_extension("md.splat-archive");
         assert_eq!(
-            applied.lines[0].outcome,
+            applied.lines()[0].outcome,
             Outcome::Removed {
                 archived: Some(archive.clone())
             }
@@ -5908,7 +5970,7 @@ mod tests {
         let keys = proposals.clone();
         let applied = apply(campaign.path(), &destinations, &records, &keys);
         assert_eq!(
-            outcomes(&applied, &keys),
+            outcomes(&applied),
             [Outcome::Moved {
                 archived: vec![note.with_extension("md.splat-archive")],
                 kept: None
@@ -5981,7 +6043,7 @@ mod tests {
 
         let applied = apply(campaign.path(), &none(), &records, &proposals);
         assert_eq!(
-            outcomes(&applied, &proposals),
+            outcomes(&applied),
             [Outcome::Moved {
                 archived: Vec::new(),
                 kept: None
@@ -6555,7 +6617,6 @@ mod tests {
         /// S4: every line agrees with the disk.
         fn s4(
             root: &Path,
-            reviewed: &[Proposal],
             applied: &Applied,
             before: &BTreeMap<String, Vec<u8>>,
             routes_before: &BTreeMap<String, Route>,
@@ -6563,16 +6624,8 @@ mod tests {
         ) {
             let campaign = root.join("campaign");
             let manifest = Manifest::read(&saving(), &campaign).unwrap();
-            assert_eq!(
-                applied
-                    .lines
-                    .iter()
-                    .map(|line| &line.proposal)
-                    .collect::<Vec<_>>(),
-                reviewed.iter().collect::<Vec<_>>(),
-                "{at}: S4 one line per submitted proposal, in order"
-            );
-            for line in &applied.lines {
+            // One line per submitted proposal, in order: `Slots` makes the lines.
+            for line in applied.lines() {
                 let key = &line.proposal.key;
                 match &line.outcome {
                     Outcome::Moved { .. } => assert!(
@@ -6723,7 +6776,7 @@ mod tests {
                             .is_empty(),
                     );
                     if let Ok(applied) = &result {
-                        for line in &applied.lines {
+                        for line in applied.lines() {
                             unfinished +=
                                 usize::from(matches!(line.outcome, Outcome::Unfinished { .. }));
                             not_done +=
@@ -6736,14 +6789,7 @@ mod tests {
                     if let Ok(applied) = &result
                         && kind == Kind::Error
                     {
-                        s4(
-                            root.path(),
-                            &reviewed,
-                            applied,
-                            &before,
-                            &routes_before,
-                            &at,
-                        );
+                        s4(root.path(), applied, &before, &routes_before, &at);
                     }
                     // S5: check and Apply again, with no fault, until nothing is left.
                     for _ in 0..3 {

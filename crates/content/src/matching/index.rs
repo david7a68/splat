@@ -478,6 +478,9 @@ const MOST_TYPOS: usize = 2;
 #[derive(Clone, Copy)]
 struct Band([u8; 2 * MOST_TYPOS + 1]);
 
+// A row stays a fixed band of cells, held inline: the walk's memory does not grow with a word.
+const _: () = assert!(std::mem::size_of::<Band>() == 2 * MOST_TYPOS + 1);
+
 // The longest edit rows a walk held on this thread, for a test of the walk's memory.
 #[cfg(test)]
 thread_local! {
@@ -643,7 +646,6 @@ mod tests {
                 );
             }
         }
-        assert_eq!(std::mem::size_of::<Band>(), 2 * MOST_TYPOS + 1);
     }
 
     #[test]
