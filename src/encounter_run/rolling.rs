@@ -717,7 +717,12 @@ impl Run {
         let mut random = self.state.random.clone();
         let made = roll(&mut random)?;
         let lines = lines(&made);
-        for state in self.history.iter_mut().chain([&mut self.state]) {
+        for state in self
+            .history
+            .iter_mut()
+            .map(|step| &mut step.before)
+            .chain([&mut self.state])
+        {
             state.log.extend(lines.iter().cloned());
             state.random = random.clone();
         }

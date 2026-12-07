@@ -432,11 +432,8 @@ fn undo_button_keyed(
     } else {
         button
     };
-    kit::Undo::new(scope, None, button, press).blocked(
-        run.history
-            .is_empty()
-            .then(|| run.empty_undo_reason().to_owned()),
-    )
+    kit::Undo::new(scope, None, button, press)
+        .blocked((run.step_count() == 0).then(|| run.empty_undo_reason().to_owned()))
 }
 
 /// A handler with no event that acts on the run, as `on_run` does for a click.
