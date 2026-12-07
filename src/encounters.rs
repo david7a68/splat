@@ -10253,6 +10253,17 @@ mod tests {
         assert!(invalid.tone == missing_creature_tone(unread));
         assert_eq!(invalid.diagnosis().tone(), Some(invalid.tone));
         assert_eq!(missing_creature_mark(unread).0, icons::ERROR);
+        // The footer says it as an error too, and a failed act is an error even when its words
+        // end with a refusal's.
+        assert_eq!(
+            EditorMessage::Refused(invalid.clone()).fault(),
+            EncounterFault::Failed(invalid.text.clone())
+        );
+        let failed = format!("The file did not save. {}", invalid.text);
+        assert_eq!(
+            EditorMessage::Failed(failed.clone()).fault(),
+            EncounterFault::Failed(failed)
+        );
         // Issue #530 (2): a row renamed "Guard" keeps the next step on its Library entry. The
         // page keeps the creature's known name across reads, as for a deleted one.
         let mut snapshot = snapshot;
@@ -10446,6 +10457,10 @@ mod tests {
             assert!(!PARTY_SOURCE.contains(code), "{PARTY_SOURCE}");
             assert!(!PARTY_FROM_CAMPAIGN.contains(code), "{PARTY_FROM_CAMPAIGN}");
         }
+        assert!(
+            PARTY_FROM_CAMPAIGN
+                .ends_with("This editor adds party members from the sheets Splat saved last.")
+        );
     }
 
     #[test]
