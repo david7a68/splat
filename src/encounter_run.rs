@@ -2338,7 +2338,7 @@ impl Run {
         }
         let current = timeline.read_if_changed();
         self.continue_blocked = if current {
-            continue_blocked(timeline.events(), timeline.unreadable.is_none(), self.id)
+            continue_blocked(timeline.events(), timeline.unreadable().is_none(), self.id)
         } else {
             Some(CONTINUE_DISK_CHANGED)
         };
@@ -11415,7 +11415,7 @@ mod tests {
             run.dirty = true;
             run.save().unwrap();
         }
-        if book.unreadable.is_none() {
+        if book.unreadable().is_none() {
             book.save();
         }
     }
@@ -11667,7 +11667,7 @@ mod tests {
         if walk == Walk::Outage {
             fs::write(&timeline, "---\ntimeline_version: [broken\n---\n").unwrap();
             book.reload();
-            assert!(book.unreadable.is_some());
+            assert!(book.unreadable().is_some());
         }
         if walk == Walk::Synced {
             // A sheet that changed after the ending. Its value is a fact, and not a step.
@@ -11714,7 +11714,7 @@ mod tests {
             // Timeline.md is repaired outside Splat. The open run's last word reaches it.
             fs::write(&timeline, valid).unwrap();
             book.poll(&StateContext::new());
-            assert!(book.unreadable.is_none());
+            assert!(book.unreadable().is_none());
         }
         b_is_last(&book, &b, "Won, round 1", "Won · Ended · Round 1", true);
         // Close run, and the file has it.
@@ -11774,7 +11774,7 @@ mod tests {
         ); // #507: a Timeline.md Splat cannot read is an error, fixed on the Timeline page.
         fs::write(&timeline, "---\ntimeline_version: [broken\n---\n").unwrap();
         noted.reload();
-        assert!(noted.unreadable.is_some());
+        assert!(noted.unreadable().is_some());
         again.unend(Unend::Undo, &mut noted);
         assert!(again.ended());
         assert_eq!(

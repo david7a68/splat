@@ -491,6 +491,27 @@ fn new_id() -> String {
 }
 
 /// A campaign's events, kept in step with its file. Edits save shortly after they stop.
+///
+/// What the last read found of the file is one private state (`unreadable`, `gone`): a file
+/// that went always says why, so "gone, with no reason" cannot be written.
+///
+/// ```compile_fail,E0615
+/// let mut book = splat_session_records::timeline::Book::default();
+/// book.gone = true; // <- gone, and nothing says why
+/// ```
+///
+/// ```compile_fail,E0615
+/// let mut book = splat_session_records::timeline::Book::default();
+/// book.unreadable = None; // <- read again by hand, while `gone` stays
+/// ```
+///
+/// Its save state is one private state too (`unsaved`, `conflict`): a conflict is always an
+/// edit not saved, and it moves only as an edit, a conflict or a save does.
+///
+/// ```compile_fail,E0615
+/// let mut book = splat_session_records::timeline::Book::default();
+/// book.conflict = true; // <- a conflict over no edit
+/// ```
 #[derive(Default)]
 pub struct Book {
     /// The Timeline's kept results: a reload, a removal, a ruling.
@@ -518,19 +539,18 @@ pub struct Book {
     pub renamed_links: BTreeMap<String, Vec<String>>,
     link_titles: BTreeMap<String, (String, String)>,
     reordered: std::collections::HashSet<String>,
-    dirty: bool,
+    /// Saved, an edit waiting for its pause, or a conflict (`unsaved`, `conflict`). It moves
+    /// only through `move_edits`.
+    edits: Edits,
     last_edit: Option<Instant>,
     last_check: Option<Instant>,
-    /// The file changed on disk during an edit. Saving stops until the DM chooses.
-    pub conflict: bool,
     /// The file changed on disk, or cannot be read, under an edit that waits for its pause,
     /// as the last read found: why. The save, or a read that finds the file as it was, ends it.
     pub moved_under_edit: Option<String>,
     pub merged_outside: bool,
-    /// The file cannot be read as a timeline. It is left as it is, and nothing saves.
-    pub unreadable: Option<String>,
-    /// The file was here, and it is gone. Its events stay in memory until the DM chooses.
-    pub gone: bool,
+    /// What the last read found of the file (`unreadable`, `gone`): one state, so a file that
+    /// went always says why.
+    read: FileRead,
     pub error: Option<String>,
     /// Each session's note name, for links in the file's body.
     pub session_links: BTreeMap<Uuid, String>,
@@ -554,6 +574,53 @@ pub struct Book {
 /// The events by their names, for the note editor's link picker: one name index made in one walk
 /// of the events, so a search reads the index and never every event. Kept by the book's
 /// revision (`Book::event_names`); a reader holds it weakly, so an old one is freed.
+/// The Timeline's save state. One enum, so a conflict is always an edit not saved; it moves
+/// only by `Edits::after`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Edits {
+    /// The events are as the file holds them.
+    #[default]
+    Saved,
+    /// An edit waits for its pause before it saves.
+    Waiting,
+    /// The file changed on disk under the edits. Saving stops until the DM chooses.
+    Conflict,
+}
+
+/// What happens to the Timeline's edits.
+#[derive(Clone, Copy, Debug)]
+enum EditsMove {
+    /// The DM or a run changed the events. A conflict stays until the DM chooses.
+    Edit,
+    /// The file changed on disk under the edits, or refused their save.
+    Conflict,
+    /// The edits are written, or a read of the file dropped them.
+    Settle,
+}
+
+impl Edits {
+    fn after(self, step: EditsMove) -> Self {
+        match (self, step) {
+            (Self::Conflict, EditsMove::Edit) | (_, EditsMove::Conflict) => Self::Conflict,
+            (_, EditsMove::Edit) => Self::Waiting,
+            (_, EditsMove::Settle) => Self::Saved,
+        }
+    }
+}
+
+/// What the last read found of the Timeline file. One state, so a file that went always has its
+/// reason, and a file that reads has none.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+enum FileRead {
+    /// Read as a timeline, or not there yet (no file was ever read).
+    #[default]
+    Read,
+    /// It cannot be read as a timeline. It is left as it is, and nothing saves.
+    Unreadable(String),
+    /// It was here, and it is gone. Its events stay in memory until the DM chooses.
+    Gone(String),
+}
+
 pub struct EventNames {
     names: splat_content::matching::NameList,
     /// Each event's id, name (`Event::label`), day and link (`reference`), in story order.
@@ -920,14 +987,12 @@ impl Book {
         self.revision.advance();
         let file = self.file();
         self.results.ruling.owner_changed(&file);
-        self.dirty = false;
+        self.move_edits(EditsMove::Settle);
         self.reordered.clear();
-        self.conflict = false;
         self.moved_under_edit = None;
         self.merged_outside = false;
         self.error = None;
-        self.unreadable = None;
-        self.gone = false;
+        self.read = FileRead::Read;
         self.check_copies();
         let Some(path) = &self.path else {
             self.events.clear();
@@ -960,7 +1025,7 @@ impl Book {
                     }
                     Err(error) => {
                         self.events.clear();
-                        self.unreadable = Some(format!(
+                        self.read = FileRead::Unreadable(format!(
                             "{FILE} could not be read, so Splat did not change it. {error}"
                         ));
                     }
@@ -970,8 +1035,7 @@ impl Book {
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 if self.baseline.is_some() {
-                    self.gone = true;
-                    self.unreadable = Some(format!(
+                    self.read = FileRead::Gone(format!(
                         "{FILE} is gone from the folder. It may have been moved or renamed. Splat will not start another by itself."
                     ));
                 } else {
@@ -980,7 +1044,7 @@ impl Book {
             }
             Err(e) => {
                 self.events.clear();
-                self.unreadable = Some(FileFault::read(FILE, &e).message());
+                self.read = FileRead::Unreadable(FileFault::read(FILE, &e).message());
             }
         }
     }
@@ -1042,7 +1106,7 @@ impl Book {
         self.results
             .acts
             .end_refusals(|act| act.owner.file == file, |_| true);
-        self.dirty = true;
+        self.move_edits(EditsMove::Edit);
         self.last_edit = Some(Instant::now());
         self.results.reloaded.owner_changed(&file);
     }
@@ -1320,7 +1384,7 @@ impl Book {
     }
 
     fn write(&mut self) -> Result<(), String> {
-        let path = self.path.as_ref().ok_or("No campaign is open.")?;
+        let path = &self.path.clone().ok_or("No campaign is open.")?;
         let current = fs::read(path).ok();
         let outside = current != self.baseline;
         let mut events = self.events.clone();
@@ -1331,9 +1395,9 @@ impl Book {
             if let Some(disk) = disk.filter(|text| formats::is_v2(text)) {
                 events = self
                     .merged_events(disk, false)
-                    .inspect_err(|_| self.conflict = true)?;
+                    .inspect_err(|_| self.move_edits(EditsMove::Conflict))?;
             } else {
-                self.conflict = true;
+                self.move_edits(EditsMove::Conflict);
                 return Err("Timeline.md changed on disk. Compare it before saving.".into());
             }
         }
@@ -1357,11 +1421,11 @@ impl Book {
             // On disk: the baseline below moves, then the fault is shown.
             outcome @ Written::Unsynced(..) => outcome.words(path),
             Written::Refused(Refusal::Changed | Refusal::Exists) => {
-                self.conflict = true;
+                self.move_edits(EditsMove::Conflict);
                 return Err("Timeline.md changed again on disk. Compare it before saving.".into());
             }
             outcome @ Written::NotRestored { .. } => {
-                self.conflict = true;
+                self.move_edits(EditsMove::Conflict);
                 return Err(outcome.words(path).unwrap_or_default());
             }
             outcome @ Written::Refused(_) => return Err(outcome.words(path).unwrap_or_default()),
@@ -1372,10 +1436,9 @@ impl Book {
         self.accept_events(events);
         self.set_saved(self.events.clone());
         self.merged_outside = outside;
-        self.dirty = false;
+        self.move_edits(EditsMove::Settle);
         self.run_write = false;
         self.reordered.clear();
-        self.conflict = false;
         self.moved_under_edit = None;
         // A folder the system did not confirm shows as the book's error, and waits for a retry,
         // which writes the same bytes again.
@@ -1386,7 +1449,7 @@ impl Book {
     /// Whether the autosave timer saves the book: changes, no conflict, and no failed write,
     /// which waits for the DM's retry.
     fn autosaves(&self) -> bool {
-        self.dirty && !self.conflict && self.error.is_none()
+        self.edits == Edits::Waiting && self.error.is_none()
     }
 
     /// Make now the save the autosave timer would make (`autosaves`), without its wait: a
@@ -1398,7 +1461,7 @@ impl Book {
     }
 
     pub fn save(&mut self) {
-        if !self.dirty || self.conflict || self.unreadable.is_some() || self.path.is_none() {
+        if self.edits != Edits::Waiting || self.unreadable().is_some() || self.path.is_none() {
             return;
         }
         if let Err(error) = self.write() {
@@ -1410,7 +1473,7 @@ impl Book {
     /// saving waits for the DM's choice, as for any edit made on both sides.
     pub fn edited_over_disk(&mut self) {
         self.touch();
-        self.conflict = true;
+        self.move_edits(EditsMove::Conflict);
     }
 
     /// The file changed on disk, and the DM keeps this version.
@@ -1447,8 +1510,7 @@ impl Book {
 
     /// The file went, and the DM keeps these events: they go where it was.
     pub fn save_again(&mut self) {
-        self.gone = false;
-        self.unreadable = None;
+        self.read = FileRead::Read;
         self.baseline = None;
         self.revision.advance();
         // Before the file is written, so that it holds what the open run said meanwhile.
@@ -1462,7 +1524,18 @@ impl Book {
 
     /// An edit is waiting for its pause before it saves.
     pub fn unsaved(&self) -> bool {
-        self.dirty
+        self.edits != Edits::Saved
+    }
+
+    /// The file changed on disk under the edits: saving stops until the DM chooses. A conflict
+    /// is always an edit not saved (`unsaved`, `not_saved`).
+    pub fn conflict(&self) -> bool {
+        self.edits == Edits::Conflict
+    }
+
+    /// The one way the save state moves.
+    fn move_edits(&mut self, step: EditsMove) {
+        self.edits = self.edits.after(step);
     }
 
     /// The count of edits, reads and writes so far. The events are as they were while it stays.
@@ -1637,17 +1710,17 @@ impl Book {
 
     pub fn attention_status(&self) -> Option<crate::design::Status<'static>> {
         self.not_saved().then(|| crate::design::Status {
-            icon: if self.conflict {
+            icon: if self.conflict() {
                 icons::WARN
             } else {
                 icons::ERROR
             },
-            word: if self.conflict {
+            word: if self.conflict() {
                 "Timeline changed on disk"
             } else {
                 "Timeline not saved"
             },
-            color: if self.conflict {
+            color: if self.conflict() {
                 crate::design::colors().document.external
             } else {
                 crate::design::colors().document.invalid
@@ -1658,7 +1731,7 @@ impl Book {
     /// The rail's short words for `attention_status`, as the notes have `Notes changed`: the
     /// rail's column holds them whole; the whole words are its hover.
     pub fn rail_word(&self) -> &'static str {
-        if self.conflict {
+        if self.conflict() {
             "Timeline changed"
         } else {
             "Timeline not saved"
@@ -1671,18 +1744,35 @@ impl Book {
             return None;
         }
         Some(match &self.error {
-            Some(error) if !self.conflict => error.clone(),
+            Some(error) if !self.conflict() => error.clone(),
             _ => "Timeline changed on disk.".to_owned(),
         })
     }
 
+    /// Why the file cannot be read, or that it went: the book then saves nothing by itself.
+    pub fn unreadable(&self) -> Option<&str> {
+        match &self.read {
+            FileRead::Read => None,
+            FileRead::Unreadable(why) | FileRead::Gone(why) => Some(why),
+        }
+    }
+
+    /// The file was here, and it is gone (`unreadable` says so).
+    pub fn gone(&self) -> bool {
+        matches!(self.read, FileRead::Gone(_))
+    }
+
     pub fn not_saved(&self) -> bool {
-        self.dirty && (self.conflict || self.error.is_some())
+        match self.edits {
+            Edits::Saved => false,
+            Edits::Waiting => self.error.is_some(),
+            Edits::Conflict => true,
+        }
     }
 
     pub fn poll(&mut self, ctx: &StateContext) {
         let now = Instant::now();
-        if self.dirty {
+        if self.unsaved() {
             // Test builds save only when told to, so a capture never depends on the clock.
             #[cfg(not(any(test, feature = "test-support")))]
             if self.autosaves()
@@ -1718,23 +1808,23 @@ impl Book {
     /// the file is not read over it: false says that the file changed under that edit, and
     /// the events may lack what it holds until the save settles it.
     pub fn read_if_changed(&mut self) -> bool {
-        if self.dirty {
+        if self.unsaved() {
             return self.check_under_edit();
         }
         // A file that went is looked for again only once it is back.
         if !self
             .path
             .as_ref()
-            .is_some_and(|path| !self.gone || path.exists())
+            .is_some_and(|path| !self.gone() || path.exists())
         {
             return true;
         }
         self.check_copies();
         let current = self.path.as_ref().and_then(|path| fs::read(path).ok());
         // A file that is back is read again, also when it is the file that went.
-        if current != self.baseline || self.gone {
+        if current != self.baseline || self.gone() {
             self.reload();
-            if self.unreadable.is_none()
+            if self.unreadable().is_none()
                 && let Some((fact, session, played, road)) = self.pending_run.take()
             {
                 self.apply_run_keeping_removal(&fact, session, played, road.as_ref());
@@ -2111,7 +2201,7 @@ impl Book {
         played: bool,
         road: Option<&Within>,
     ) {
-        let dm_edit = self.dirty && !self.run_write;
+        let dm_edit = self.unsaved() && !self.run_write;
         self.apply_run_keeping_removal(fact, session, played, road);
         self.run_write = !dm_edit;
     }
@@ -2135,7 +2225,7 @@ impl Book {
         };
         // A run that waits for an unreadable file changes nothing yet, and the cleared events
         // are not the session's state.
-        if self.unreadable.is_some() {
+        if self.unreadable().is_some() {
             self.apply_run(fact, session, played, road);
             return;
         }
@@ -2224,7 +2314,7 @@ impl Book {
         played: bool,
         road: Option<&Within>,
     ) {
-        if self.unreadable.is_some() {
+        if self.unreadable().is_some() {
             self.pending_run = Some((fact.clone(), session, played, road.cloned()));
             return;
         }
@@ -2386,7 +2476,7 @@ mod tests {
         let disk = formats::patch(&baseline, &disk_events, &BTreeMap::new(), false).unwrap();
         fs::write(&path, format!("{disk}\nOutside prose.\n")).unwrap();
         book.save();
-        assert!(!book.conflict && !book.unsaved(), "{:?}", book.error);
+        assert!(!book.unsaved(), "{:?}", book.error);
         let saved = fs::read_to_string(&path).unwrap();
         let events = parse(&saved).unwrap();
         assert_eq!(
@@ -2415,7 +2505,7 @@ mod tests {
         assert!(book.removed().is_some(), "B's edit keeps A's Undo");
         fs::write(&path, &with_a).unwrap();
         book.save();
-        assert!(!book.conflict && !book.unsaved(), "{:?}", book.error);
+        assert!(!book.unsaved(), "{:?}", book.error);
         assert!(
             book.events.iter().any(|event| event.id == a_event),
             "A came back"
@@ -2444,7 +2534,7 @@ mod tests {
         let disk = formats::patch(&before, &disk_events, &BTreeMap::new(), false).unwrap();
         fs::write(&path, &disk).unwrap();
         book.save();
-        assert!(book.conflict && book.not_saved());
+        assert!(book.conflict());
         let (draft, compared_disk) = book.conflict_comparison().unwrap();
         assert_eq!(compared_disk, disk);
         assert_eq!(
@@ -2457,7 +2547,7 @@ mod tests {
         );
         assert!(draft.contains("Outside notes"));
         book.overwrite();
-        assert!(!book.conflict && !book.unsaved());
+        assert!(!book.unsaved());
         assert_eq!(fs::read_to_string(&path).unwrap(), draft);
         // iter-23-S FK2: Overwrite merges A's event back from outside too, so its notice and
         // Undo end there, while the DM's own B edit wins.
@@ -2479,7 +2569,7 @@ mod tests {
         )
         .unwrap();
         book.save();
-        assert!(book.conflict, "the same B event changed on both sides");
+        assert!(book.conflict(), "the same B event changed on both sides");
         assert!(book.removed().is_some());
         // The merge itself ends A's notice, even when the write after it fails.
         use std::os::unix::fs::PermissionsExt;
@@ -2494,7 +2584,7 @@ mod tests {
         );
         assert!(book.removed().is_none());
         book.overwrite();
-        assert!(!book.conflict, "{:?}", book.error);
+        assert!(!book.conflict(), "{:?}", book.error);
         assert_eq!(
             book.events.iter().find(|e| e.id == b_event).unwrap().title,
             "My B road"
@@ -2521,10 +2611,10 @@ mod tests {
         let disk = formats::patch(&before, &disk_events, &BTreeMap::new(), false).unwrap();
         fs::write(&path, format!("{disk}Outside prose.\n")).unwrap();
         book.events[0].result = "Round 2".into();
-        book.dirty = true;
+        book.move_edits(EditsMove::Edit);
         book.run_write = true;
         book.save();
-        assert!(!book.conflict && !book.unsaved(), "{:?}", book.error);
+        assert!(!book.unsaved(), "{:?}", book.error);
         disk_events[1].result = "Round 2".into();
         assert_eq!(book.events, disk_events);
         assert!(fs::read_to_string(path).unwrap().contains("Outside prose."));
@@ -2615,13 +2705,13 @@ mod tests {
         let path = dir.path().join(FILE);
         fs::write(&path, "broken").unwrap();
         let mut book = book(dir.path());
-        assert!(book.unreadable.is_some());
+        assert!(book.unreadable().is_some());
         book.record_change(None, &fact(RunState::Running), None, None);
         let mut repaired = event(Kind::Travel, "1 hour");
         repaired.id = "t-repaired".into();
         fs::write(&path, render(&[repaired], &BTreeMap::new()).unwrap()).unwrap();
         book.poll(&StateContext::new());
-        assert!(book.unreadable.is_none());
+        assert!(book.unreadable().is_none());
         assert_eq!(book.events.len(), 2);
         assert_eq!(book.events[1].run, Some(fact(RunState::Running).id));
         // iter-23-S FK2: a reload that leaves the removal's session alone keeps its Undo, and
@@ -2634,7 +2724,7 @@ mod tests {
         let saved = fs::read_to_string(&path).unwrap();
         fs::write(&path, "broken").unwrap();
         book.reload();
-        assert!(book.unreadable.is_some());
+        assert!(book.unreadable().is_some());
         let later = RunFact {
             round: 5,
             ..fact(RunState::Running)
@@ -2643,7 +2733,7 @@ mod tests {
         fs::write(&path, &saved).unwrap();
         book.last_check = None;
         book.poll(&StateContext::new());
-        assert!(book.unreadable.is_none());
+        assert!(book.unreadable().is_none());
         assert_eq!(
             book.events[1].result, "Round 5",
             "the waiting round arrived"
@@ -2675,7 +2765,7 @@ mod tests {
         // edit waits): the warning follows it, then ends, so its file line never opens an old
         // path.
         book.add(Kind::Travel, None);
-        assert!(book.dirty);
+        assert!(book.unsaved());
         let renamed = dir.path().join("Timeline (old).md");
         fs::rename(&copy, &renamed).unwrap();
         book.last_check = None;
@@ -3175,19 +3265,22 @@ mod tests {
         book.event_mut(&day).unwrap().title = "Our edit".into();
         book.add(Kind::LongRest, None);
         book.save();
-        assert!(book.conflict && book.not_saved());
+        assert!(book.conflict());
         assert_eq!(fs::read_to_string(&path).unwrap(), outside);
+        // A later edit keeps the choice: saving still waits for it.
+        book.touch();
+        assert!(book.conflict(), "an edit ends the conflict");
         book.reload();
-        assert!(!book.conflict);
+        assert!(!book.conflict());
         assert_eq!(book.events.len(), 1);
         assert_eq!(book.events[0].title, "Outside edit");
         book.event_mut(&day).unwrap().title = "Our next edit".into();
         book.add(Kind::Day, None);
         fs::write(&path, outside.replace("Outside edit", "Their next edit")).unwrap();
         book.save();
-        assert!(book.conflict);
+        assert!(book.conflict());
         book.overwrite();
-        assert!(!book.conflict);
+        assert!(!book.conflict());
         let saved = self::parse(&fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(saved.len(), 2);
         assert_eq!(saved[0].title, "Our next edit");
@@ -3204,7 +3297,7 @@ mod tests {
         book.event_mut(&day).unwrap().title = "Our edit".into();
         let rest = book.add(Kind::LongRest, None);
         book.save();
-        assert!(book.conflict);
+        assert!(book.conflict());
         book.reload_keeping_undo();
         assert!(book.events.is_empty());
         assert_eq!(book.dropped(), Some(2));
@@ -3219,7 +3312,7 @@ mod tests {
         let path = dir.path().join(FILE);
         fs::write(&path, "written by hand").unwrap();
         let mut book = book(dir.path());
-        assert!(book.unreadable.is_some());
+        assert!(book.unreadable().is_some());
         book.record_run(&fact(RunState::Running), None, true);
         assert!(book.events.is_empty());
         book.add(Kind::Day, None);
@@ -3236,7 +3329,7 @@ mod tests {
         fs::write(dir.path().join(FILE), text).unwrap();
         let book = book(dir.path());
         assert!(book.events.is_empty());
-        assert!(book.unreadable.as_ref().unwrap().contains(unsupported));
+        assert!(book.unreadable().unwrap().contains(unsupported));
         assert_eq!(fs::read_to_string(dir.path().join(FILE)).unwrap(), text);
     }
 
@@ -3799,13 +3892,13 @@ mod tests {
         book.save();
         fs::rename(&path, dir.path().join("Moved.md")).unwrap();
         book.reload();
-        assert!(book.gone && book.unreadable.is_some());
+        assert!(book.gone());
         assert_eq!(book.events[0].id, rest);
         book.record_run(&fact(RunState::Running), None, true);
         assert_eq!(book.events.len(), 1);
         assert!(!path.exists());
         book.save_again();
-        assert!(!book.gone && book.unreadable.is_none());
+        assert!(book.unreadable().is_none());
         assert!(fs::read_to_string(&path).unwrap().contains(&rest));
         // What the run said while the file was gone is recorded, and is in the file.
         assert_eq!(book.events[1].result, "Round 3");
@@ -3816,7 +3909,7 @@ mod tests {
         let valid = fs::read(&path).unwrap();
         fs::remove_file(&path).unwrap();
         book.reload();
-        assert!(book.gone);
+        assert!(book.gone());
         let next = RunFact {
             round: 4,
             ..fact(RunState::Running)
@@ -3824,14 +3917,14 @@ mod tests {
         book.record_run(&next, None, true);
         book.last_check = None;
         book.poll(&StateContext::new());
-        assert!(book.gone, "nothing to find yet");
+        assert!(book.gone(), "nothing to find yet");
         fs::write(&path, valid).unwrap();
         // A file that went is looked for once each pause between looks, not on each frame.
         book.poll(&StateContext::new());
-        assert!(book.gone, "the next look is after the pause");
+        assert!(book.gone(), "the next look is after the pause");
         book.last_check = None;
         book.poll(&StateContext::new());
-        assert!(!book.gone && book.unreadable.is_none());
+        assert!(book.unreadable().is_none());
         assert_eq!(book.events[1].result, "Round 4");
     }
 

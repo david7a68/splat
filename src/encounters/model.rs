@@ -1296,7 +1296,7 @@ impl Encounters {
             && !draft.groups_read
             && let Err(e) = draft.read_groups(&active.path, snapshot)
         {
-            self.error = Some(e);
+            self.fail(e);
         }
         // A frame here follows an input (GPUI draws on a change), so the edit epoch moves.
         self.refresh_validation_error(false, true);
@@ -1312,10 +1312,10 @@ impl Encounters {
         // An ended run closes at Start; only one that goes on blocks it (`open_fight`).
         let open_fight = self.open_fight();
         let run_blocks = open_fight == super::OpenFight::Going;
-        let refusal = self
-            .shows_validation_error()
-            .then(|| self.error.clone())
-            .flatten();
+        let refused = match &self.error {
+            Some(super::EditorMessage::Refused(invalid)) => Some(invalid.clone()),
+            _ => None,
+        };
         let loading = self.reading.busy();
         let unfinished = self.unfinished_run();
         // The open run is this encounter's own: Start takes the DM to it, and nothing waits.
@@ -1329,10 +1329,7 @@ impl Encounters {
         let draft_origin = draft.origin;
         let (draft_id, name) = (draft.id, draft.name.clone());
         let groups = self.owned_groups_diagnosis();
-        let own = refusal
-            .is_some()
-            .then(|| self.validation_error.as_ref().map(Invalid::diagnosis))
-            .flatten();
+        let own = refused.as_ref().map(Invalid::diagnosis);
         let missing_origins = [
             groups.origin,
             own.as_ref()

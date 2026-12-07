@@ -2348,7 +2348,7 @@ impl Sessions {
         // Splat can bound it (`PlanProjection::movable`).
         let mut moves: Vec<Option<(super::Mover, String)>> = Vec::new();
         let movable = &projection.movable;
-        let events_move = book.unreadable.is_none();
+        let events_move = book.unreadable().is_none();
         // The session's events from the book's index by session (`Shape::of_session`), made
         // once per change of the book's shape: never a walk of every event per render.
         let shape = book.shape();
@@ -2512,7 +2512,7 @@ impl Sessions {
                 + projection.scene_count,
             rows,
             add_blocked: book
-                .unreadable
+                .unreadable()
                 .is_some()
                 .then_some("The timeline file must be repaired first."),
             fight_blocked: plan.blocked.map(str::to_owned),
@@ -3010,7 +3010,7 @@ impl Sessions {
         };
         match act {
             PlanAct::Add(kind) => {
-                if book.unreadable.is_some() {
+                if book.unreadable().is_some() {
                     return;
                 }
                 let id = if kind == crate::timeline::Kind::LongRest {
@@ -3731,7 +3731,7 @@ impl Sessions {
                 }
             }
             RecordingAct::AddMarker(index) => {
-                if book.unreadable.is_some() {
+                if book.unreadable().is_some() {
                     return;
                 }
                 if let Some(marker) = recording.markers.get(index) {

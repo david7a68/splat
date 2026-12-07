@@ -1182,7 +1182,7 @@ impl PlanProjection {
         // The rule of Continue fight, once per change: the fight played last, while it is of
         // this session.
         let last = book
-            .unreadable
+            .unreadable()
             .is_none()
             .then(|| timeline::last_play(book.events()))
             .flatten();

@@ -1277,7 +1277,7 @@ impl Splat {
                 word: "Session folder not found",
                 color: c.result.warning,
             });
-        } else if self.timeline.unreadable.is_some() {
+        } else if self.timeline.unreadable().is_some() {
             statuses.push(Status {
                 icon: icons::ERROR,
                 word: "Timeline not readable",
