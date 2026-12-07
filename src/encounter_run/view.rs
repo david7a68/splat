@@ -384,7 +384,43 @@ pub enum RowClick {
     Ctrl,
 }
 
+/// A press on the Exhaustion stepper (`Run::step_exhaustion`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExhaustionStep {
+    Raise,
+    Lower,
+}
+
 impl Run {
+    /// One press on a row's Exhaustion stepper, as one Undo step: Raise adds a level and
+    /// stops at the highest with the reason; Lower takes one off, and at level 1 takes
+    /// Exhaustion away. A row with no Exhaustion has no stepper, so nothing changes.
+    ///
+    /// ```compile_fail
+    /// // A page does not set a level itself, past the highest or not: it presses the stepper.
+    /// let _ = splat_encounters_ui::encounter_run::view::set_exhaustion(0, 7);
+    /// ```
+    pub fn step_exhaustion(&mut self, index: usize, step: ExhaustionStep) {
+        let Some((at, level)) = self.state.participants.get(index).and_then(|p| {
+            p.conditions
+                .iter()
+                .position(|c| c.name().starts_with("Exhaustion"))
+                .map(|at| (at, exhaustion_level(p.conditions[at].name())))
+        }) else {
+            return;
+        };
+        let command = match step {
+            ExhaustionStep::Raise if level >= EXHAUSTION_MAX => {
+                self.error = Some("Exhaustion stops at 6.".into());
+                return;
+            }
+            ExhaustionStep::Raise => set_exhaustion(index, level + 1),
+            ExhaustionStep::Lower if level <= 1 => Command::RemoveCondition(index, at),
+            ExhaustionStep::Lower => set_exhaustion(index, level - 1),
+        };
+        self.run_command(command);
+    }
+
     /// The last refused Undo as a message for the footer that shows the run's result.
     pub fn undo_refusal_message<A>(&self) -> Option<crate::design::outcome::FaultMessage<A>> {
         use crate::design::outcome::FaultMessage;
@@ -732,8 +768,13 @@ impl Run {
         };
         let mut messages = Messages::new();
         let disk = self.has_disk_conflict();
-        let rest = setup && self.rest_filled_saved_hp();
-        let used = setup && !rest && self.saved_hp_used();
+        let saved_hp = if setup {
+            self.saved_hp()
+        } else {
+            super::SavedHp::None
+        };
+        let rest = saved_hp == super::SavedHp::Offered;
+        let used = saved_hp == super::SavedHp::Used;
         // The result of the DM's own press, with its Undo: the newest step's kept result.
         if used && let Some(shown) = self.newest_step_result() {
             messages.kept(shown.outcome(frame, |_| {
@@ -1959,12 +2000,13 @@ pub fn exhaustion_level(condition: &str) -> u8 {
         .unwrap_or(1)
 }
 
-/// The highest exhaustion level. The run's stepper stops here and says why.
-pub const EXHAUSTION_MAX: i64 = 6;
+/// The highest exhaustion level. The stepper stops here and says why (`Run::step_exhaustion`).
+const EXHAUSTION_MAX: u8 = 6;
 
 /// One step of undo: the old level goes, and the new one comes.
-/// The one Exhaustion entry at another level. Its time stays.
-pub fn set_exhaustion(index: usize, level: u8) -> Command {
+/// The one Exhaustion entry at another level. Its time stays. Only this module builds it, so
+/// a page cannot step past the highest level: it asks `Run::step_exhaustion`.
+fn set_exhaustion(index: usize, level: u8) -> Command {
     Command::Condition(index, format!("Exhaustion ({level})"))
 }
 
@@ -2961,6 +3003,41 @@ mod tests {
         for (value, shown) in [(1, "+1"), (0, "+0"), (-1, "−1")] {
             assert_eq!(design::signed(value), shown);
         }
+    }
+
+    #[test]
+    fn the_exhaustion_stepper_moves_one_level_a_step_and_stops_at_six() {
+        let mut run = super::super::tests::run();
+        let level = |run: &Run| {
+            run.state.participants[0]
+                .conditions
+                .iter()
+                .find(|c| c.name().starts_with("Exhaustion"))
+                .map(|c| exhaustion_level(c.name()))
+        };
+        // A row with no Exhaustion has no stepper: a press changes nothing.
+        run.step_exhaustion(0, ExhaustionStep::Raise);
+        assert_eq!((level(&run), run.history.len()), (None, 0));
+        run.run_command(Command::Condition(0, "Exhaustion".into()));
+        for _ in 0..5 {
+            run.step_exhaustion(0, ExhaustionStep::Raise);
+        }
+        assert_eq!(level(&run), Some(6));
+        let at_six = run.history.len();
+        run.step_exhaustion(0, ExhaustionStep::Raise);
+        assert_eq!(level(&run), Some(6), "a press at 6 changes nothing");
+        assert_eq!(run.history.len(), at_six);
+        assert_eq!(run.error.as_deref(), Some("Exhaustion stops at 6."));
+        run.step_exhaustion(0, ExhaustionStep::Lower);
+        assert_eq!(level(&run), Some(5));
+        assert_eq!(run.history.len(), at_six + 1, "one step a press");
+        run.undo();
+        assert_eq!(level(&run), Some(6), "Undo takes back one level");
+        // Lower at level 1 takes Exhaustion away.
+        for _ in 0..6 {
+            run.step_exhaustion(0, ExhaustionStep::Lower);
+        }
+        assert_eq!(level(&run), None);
     }
 
     #[test]

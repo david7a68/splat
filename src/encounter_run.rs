@@ -843,6 +843,16 @@ const REST_STEP: &str = "full HP after long rest";
 const REST_LOG: &str = "Party HP is full after the long rest.";
 /// The Undo step that puts back the HP a Setup had before the rest.
 pub(crate) const SAVED_HP_STEP: &str = "use saved HP";
+/// Where a long rest's saved-HP offer stands on a saved Setup (`Run::saved_hp`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SavedHp {
+    /// No offer: no saved Setup, no hero, or a hero's HP changed after the rest.
+    None,
+    /// The rest's full HP stands, so `Use the saved HP` can put back the Setup's HP.
+    Offered,
+    /// `Use the saved HP` is the newest step: its result and Undo apply.
+    Used,
+}
 /// Why Continue fight is not offered: a fight or a rest has a later place in the order of play.
 /// R23 (Q-n, AJ3, SJ4): the result first, then its cause.
 pub const CONTINUE_LATER: &str =
@@ -1716,34 +1726,45 @@ impl Run {
     pub fn last_step(&self) -> Option<&str> {
         self.history.last().map(|step| step.label.as_str())
     }
-    /// True while the long rest's full HP still stands on a saved Setup: every hero it filled
-    /// is at full HP with no temporary HP, and `Use the saved HP` is not the newest step. The
-    /// fill is no Undo step, so this reads the state itself. Its owner is `carried`, which a
-    /// close ends; any change to those heroes' HP ends the offer, and Undo of it brings it back.
-    pub fn rest_filled_saved_hp(&self) -> bool {
-        self.carried.as_ref().is_some_and(|carried| {
-            carried.saved
-                && !carried.sheets.is_empty()
-                && carried.sheets.iter().all(|(index, _, _)| {
-                    self.state
-                        .participants
-                        .get(*index)
-                        .is_some_and(|p| p.hp() == p.max_hp && p.temporary_hp == 0)
-                })
-        }) && !self.saved_hp_used()
-    }
-    /// True while this rest's `Use the saved HP` is the newest step, so its result and Undo
-    /// still apply. An older rest's use, still the newest label after a second rest, is not.
-    pub fn saved_hp_used(&self) -> bool {
-        self.carried
-            .as_ref()
-            .is_some_and(|carried| carried.saved && carried.used_at == Some(self.history.len()))
-            && self.last_step() == Some(SAVED_HP_STEP)
+    /// Where the long rest's saved-HP offer stands on a saved Setup. One function decides it,
+    /// so the offer and its use cannot both hold. The fill is no Undo step, so this reads the
+    /// state itself. Its owner is `carried`, which a close ends.
+    ///
+    /// - `Used`: this rest's `Use the saved HP` is the newest step, so its result and Undo
+    ///   still apply. An older rest's use, still the newest label after a second rest, is not.
+    /// - `Offered`: every hero the rest filled is at full HP with no temporary HP. Any change to
+    ///   those heroes' HP ends the offer, and Undo of it brings it back.
+    ///
+    /// ```compile_fail
+    /// // Two flags that could both be true are gone: one value says which holds.
+    /// fn both(run: &splat_encounters_ui::encounter_run::Run) -> bool {
+    ///     run.rest_filled_saved_hp() && run.saved_hp_used()
+    /// }
+    /// ```
+    pub fn saved_hp(&self) -> SavedHp {
+        let Some(carried) = self.carried.as_ref().filter(|carried| carried.saved) else {
+            return SavedHp::None;
+        };
+        if carried.used_at == Some(self.history.len()) && self.last_step() == Some(SAVED_HP_STEP) {
+            return SavedHp::Used;
+        }
+        let full = !carried.sheets.is_empty()
+            && carried.sheets.iter().all(|(index, _, _)| {
+                self.state
+                    .participants
+                    .get(*index)
+                    .is_some_and(|p| p.hp() == p.max_hp && p.temporary_hp == 0)
+            });
+        if full {
+            SavedHp::Offered
+        } else {
+            SavedHp::None
+        }
     }
     /// Put back the HP the Setup had before the rest, as one named step that Undo takes back.
     /// The full HP stays in history, so the DM can return to it.
     pub fn use_saved_hp(&mut self) -> Result<(), String> {
-        if !self.rest_filled_saved_hp() {
+        if self.saved_hp() != SavedHp::Offered {
             return Err("The party’s HP changed after the long rest.".into());
         }
         let mut commands = Vec::new();
@@ -1775,7 +1796,7 @@ impl Run {
     /// The carried values that still differ from the sheets, as one step back to the sheets.
     pub fn back_to_sheets(&self) -> Option<(String, Command)> {
         let carried = self.carried.as_ref()?;
-        if carried.saved && !self.rest_filled_saved_hp() {
+        if carried.saved && self.saved_hp() != SavedHp::Offered {
             return None;
         }
         let mut commands = Vec::new();
@@ -7446,16 +7467,35 @@ mod tests {
 
         // #1138: a row owes concentration saves only while it concentrates, each DC from 10 to
         // 30 as the app writes them. A hand-edited queue outside that stops this file only.
-        for (concentration, saves, opens) in [
-            (true, serde_json::json!([20, 10]), true),
-            (false, serde_json::json!([20]), false),
-            (true, serde_json::json!([9]), false),
-            (true, serde_json::json!([4294967295u64]), false),
+        for (concentration, saves, spell, opens) in [
+            (true, serde_json::json!([20, 10]), None, true),
+            (true, serde_json::json!([15]), Some("Moonbeam"), true),
+            (false, serde_json::json!([20]), None, false),
+            (false, serde_json::json!([]), Some("Moonbeam"), false),
+            (true, serde_json::json!([9]), None, false),
+            (true, serde_json::json!([4294967295u64]), None, false),
         ] {
             let mut owed: serde_json::Value = serde_json::from_slice(&external).unwrap();
             owed["undo"] = serde_json::Value::Null;
-            owed["state"]["participants"][0]["concentration"] = concentration.into();
-            owed["state"]["participants"][0]["conc_saves"] = saves.clone();
+            let row = &mut owed["state"]["participants"][0];
+            row["concentration"] = concentration.into();
+            row["conc_saves"] = saves.clone();
+            row["conc_spell"] = spell.into();
+            // A row that does not concentrate holds no spell and owes no save, whatever its
+            // file says beside that (`Concentration`).
+            let read: Participant = serde_json::from_value(row.clone()).unwrap();
+            if !concentration {
+                assert_eq!((read.conc_spell(), read.conc_saves()), (None, &[][..]));
+            }
+            if opens {
+                // The row writes its three fields back in their place, as they were read.
+                let fields = format!(
+                    r#""concentration":true,"conc_saves":{saves},{}"successes":"#,
+                    spell.map_or(String::new(), |spell| format!(r#""conc_spell":"{spell}","#))
+                );
+                let text = serde_json::to_string(&read).unwrap();
+                assert!(text.contains(&fields), "{text}");
+            }
             fs::write(&path, serde_json::to_vec(&owed).unwrap()).unwrap();
             let read = Run::open(&path, campaign).map(|_| ());
             if opens {
@@ -10779,7 +10819,7 @@ mod tests {
         // FM1: Splat made the fill, so it is no Undo step. `Use the saved HP` is the way back.
         assert_eq!(resumed.history.len(), 0);
         assert_eq!(resumed.undo_label(), "Undo");
-        assert!(resumed.rest_filled_saved_hp());
+        assert_eq!(resumed.saved_hp(), SavedHp::Offered);
         assert_eq!(
             resumed.state.log.last().unwrap(),
             "Party HP is full after the long rest."
@@ -10806,8 +10846,9 @@ mod tests {
         // Astra 1: the newest Undo step is still the first rest's `Use the saved HP`, but this
         // rest has an offer of its own: it shows, it puts back this Setup's saved HP, and its
         // Undo gives back the full HP.
-        assert!(
-            reopened.rest_filled_saved_hp() && !reopened.saved_hp_used(),
+        assert_eq!(
+            reopened.saved_hp(),
+            SavedHp::Offered,
             "the second rest offers its saved HP"
         );
         reopened.use_saved_hp().unwrap();
@@ -10818,10 +10859,10 @@ mod tests {
             )
         };
         assert_eq!(first(&reopened), (Some(3), 2));
-        assert!(reopened.saved_hp_used() && !reopened.rest_filled_saved_hp());
+        assert_eq!(reopened.saved_hp(), SavedHp::Used);
         reopened.undo();
         assert_eq!(first(&reopened), (reopened.state.participants[0].max_hp, 0));
-        assert!(reopened.rest_filled_saved_hp() && !reopened.saved_hp_used());
+        assert_eq!(reopened.saved_hp(), SavedHp::Offered);
         begin(&mut reopened);
         reopened.state.participants[0].set_hp(Some(4));
         let mut combat = close_and_reopen(&mut reopened, campaign);
@@ -10885,7 +10926,7 @@ mod tests {
         let full = vec![(max, 0), (max, 0), other];
         run.rest_saved_setup(1);
         assert_eq!(hp(&run), full);
-        assert!(run.rest_filled_saved_hp() && !run.saved_hp_used());
+        assert_eq!(run.saved_hp(), SavedHp::Offered);
 
         let before = run.state.log.len();
         run.use_saved_hp().unwrap();
@@ -10911,7 +10952,7 @@ mod tests {
         assert_eq!(run.history.len(), 1);
         // FH4: one name for the step, in the header and in the message's Undo.
         assert_eq!(run.undo_label(), "Undo: use saved HP");
-        assert!(run.saved_hp_used() && !run.rest_filled_saved_hp());
+        assert_eq!(run.saved_hp(), SavedHp::Used);
         assert!(run.back_to_sheets().is_none());
         assert!(run.use_saved_hp().is_err(), "the press cannot repeat");
 
@@ -10957,21 +10998,20 @@ mod tests {
         assert_eq!(hp(&run), full, "Undo gives back the full HP");
         assert!(!run.state.log.iter().any(|line| line == SAVED_HP_USED));
         assert_eq!(run.undo_label(), "Undo", "the fill itself is no step");
-        assert!(
-            run.rest_filled_saved_hp() && !run.saved_hp_used(),
-            "and its offer is back"
-        );
+        assert_eq!(run.saved_hp(), SavedHp::Offered, "and its offer is back");
         // FM1: no Undo takes the fill away; Use the saved HP is the one way back.
         run.undo();
         assert_eq!(hp(&run), full, "Undo has no step of the fill to take back");
-        assert!(run.rest_filled_saved_hp() && !run.saved_hp_used());
+        assert_eq!(run.saved_hp(), SavedHp::Offered);
         // Any other change to a hero's HP ends the offer, as the newest change used to.
         run.apply(Command::Health(0, Some(1), max)).unwrap();
-        assert!(!run.rest_filled_saved_hp() && run.use_saved_hp().is_err());
+        assert_eq!(run.saved_hp(), SavedHp::None);
+        assert!(run.use_saved_hp().is_err());
         assert!(run.back_to_sheets().is_none());
         run.undo();
-        assert!(
-            run.rest_filled_saved_hp(),
+        assert_eq!(
+            run.saved_hp(),
+            SavedHp::Offered,
             "Undo of that change brings the offer back"
         );
 
@@ -10982,11 +11022,15 @@ mod tests {
         again
             .apply(Command::Initiative(0, Some(12)))
             .expect("a later step");
-        assert!(!again.saved_hp_used());
+        assert_ne!(
+            again.saved_hp(),
+            SavedHp::Used,
+            "the result lasts until the next step"
+        );
 
         // With no hero, the rest has nothing to put back and offers nothing.
         let mut monsters = run_with_rest_and_no_hero(folder.path());
-        assert!(!monsters.rest_filled_saved_hp());
+        assert_eq!(monsters.saved_hp(), SavedHp::None);
         assert!(monsters.use_saved_hp().is_err());
     }
     fn run_with_rest_and_no_hero(dir: &std::path::Path) -> Run {

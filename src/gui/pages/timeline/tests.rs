@@ -1441,7 +1441,7 @@ fn narrow_back_keeps_the_list_and_a_short_form_reaches_its_kind() {
 #[test]
 fn an_open_fights_result_links_back_to_its_run() {
     let mut shell = Shell::new("timeline-open-fight", Seed::Campaign);
-    crate::gui::pages::run::tests::open_saved(&mut shell, crate::fixtures::RUN);
+    crate::gui::pages::run::test_open::open_saved(&mut shell, crate::fixtures::RUN);
     shell.update(|root, _, cx| root.show_page(crate::Page::Timeline, cx));
     shell.settle();
     let event = shell.read(|root| {

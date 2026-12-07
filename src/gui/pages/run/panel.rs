@@ -1078,12 +1078,7 @@ fn conditions(
         .iter()
         .position(|c| c.name().starts_with("Exhaustion"))
     {
-        let level = i64::from(view::exhaustion_level(p.conditions[at].name()));
-        let down = if level <= 1 {
-            Command::RemoveCondition(index, at)
-        } else {
-            view::set_exhaustion(index, (level - 1) as u8)
-        };
+        let level = view::exhaustion_level(p.conditions[at].name());
         column = column.child(
             div()
                 .flex()
@@ -1097,17 +1092,15 @@ fn conditions(
                         icons::SUBTRACT,
                         "Lower exhaustion",
                     )
-                    .on_click(on_command(cx, down)),
+                    .on_click(on_run(cx, move |run| {
+                        run.step_exhaustion(index, view::ExhaustionStep::Lower);
+                    })),
                 )
                 .child(kit::text(Type::Strong, c.text, level.to_string()))
                 .child(
                     kit::IconButton::new("run-exhaustion-up", icons::ADD, "Raise exhaustion")
                         .on_click(on_run(cx, move |run| {
-                            if level >= view::EXHAUSTION_MAX {
-                                run.error = Some("Exhaustion stops at 6.".into());
-                            } else {
-                                run.run_command(view::set_exhaustion(index, (level + 1) as u8));
-                            }
+                            run.step_exhaustion(index, view::ExhaustionStep::Raise);
                         })),
                 ),
         );
