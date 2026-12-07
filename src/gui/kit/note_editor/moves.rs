@@ -2068,11 +2068,11 @@ impl NoteState {
                 }
                 let text = item.and_then(|item| item.text());
                 let reader = crate::gui::kit::markdown::KeyReader::of(cx);
-                let (from, managed) = (self.links.from, self.managed);
+                let (from, managed) = (self.links.from.clone(), self.managed);
                 let link = text.filter(|_| !plain).and_then(|text| {
                     self.dm(window, cx, |model, _, _| {
                         model.paste_link(&text, |words, proposal| {
-                            reader.accepts_link(words, proposal, from, managed)
+                            reader.accepts_link(words, proposal, from.as_ref(), managed)
                         })
                     })
                 });
@@ -2120,10 +2120,10 @@ impl NoteState {
         cx: &mut Context<Self>,
     ) -> bool {
         let reader = crate::gui::kit::markdown::KeyReader::of(cx);
-        let (from, managed) = (self.links.from, self.managed);
+        let (from, managed) = (self.links.from.clone(), self.managed);
         let edit = self.dm(window, cx, |model, _, _| {
             model.markdown_key(key, |words, proposal| {
-                reader.accepts(words, proposal, from, managed)
+                reader.accepts(words, proposal, from.as_ref(), managed)
             })
         });
         edit.map(|edit| self.note.edited(edit)).is_some()

@@ -79,7 +79,7 @@ pub type OnNamed = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 pub type Written = Rc<
     dyn Fn(
         &crate::markdown_view::LinkTarget,
-        Option<uuid::Uuid>,
+        Option<&crate::lookup::NoteFile>,
         &App,
     ) -> Option<crate::lookup::card::Destination>,
 >;
@@ -296,7 +296,7 @@ impl EntryView {
         mut self,
         resolve: impl Fn(
             &crate::markdown_view::LinkTarget,
-            Option<uuid::Uuid>,
+            Option<&crate::lookup::NoteFile>,
             &App,
         ) -> Option<crate::lookup::card::Destination>
         + 'static,
@@ -383,7 +383,8 @@ pub(super) struct Out<'w> {
     /// as the view is built (`Out::entry_id`).
     pub links: &'w dyn Links,
     pub ctx: Option<StateContext>,
-    pub document: Option<uuid::Uuid>,
+    /// The file of the entry shown: its links resolve from it.
+    pub document: Option<crate::lookup::NoteFile>,
     /// The entry's name: a roll pressed in its parts is kept under it (`rolls::set_entry` at the
     /// press, as the reader drawn last is not the one pressed).
     pub name: SharedString,
@@ -532,15 +533,20 @@ impl Out<'_> {
     pub fn heading(&mut self, title: impl Into<SharedString>) {
         let title = title.into();
         if let Some(landing) = &self.landing
-            && landing.wants(self.document, &title)
+            && landing.wants(self.document_id(), &title)
         {
             self.items.push(
-                kit::markdown::jump_here(landing.clone(), self.document, title.clone())
+                kit::markdown::jump_here(landing.clone(), self.document_id(), title.clone())
                     .into_any_element(),
             );
         }
         let first = self.items.is_empty();
         self.push(parts::section_heading(title, first));
+    }
+
+    /// The id of the entry shown.
+    fn document_id(&self) -> Option<uuid::Uuid> {
+        self.document.as_ref().map(crate::lookup::NoteFile::id)
     }
 
     /// The Reader's Markdown of this entry, of words made once with the entry's text.
@@ -550,7 +556,9 @@ impl Out<'_> {
 
     /// A Markdown document of this entry, in its reader.
     fn document_of(&self, markdown: kit::Markdown) -> AnyElement {
-        let mut markdown = markdown.document(self.document).entry(self.name.clone());
+        let mut markdown = markdown
+            .document(self.document.clone())
+            .entry(self.name.clone());
         if self.wide {
             markdown = markdown.wide_tables();
         }
@@ -570,7 +578,7 @@ impl Out<'_> {
     pub fn compact_markdown(&self, id: ElementId, text: &SharedString) -> AnyElement {
         let markdown = kit::Markdown::new(id, text.clone())
             .fields()
-            .document(self.document)
+            .document(self.document.clone())
             .entry(self.name.clone())
             .when_some(self.find.as_ref(), |markdown, find| markdown.find(find));
         self.notes_to_caller(markdown).into_any_element()
@@ -709,7 +717,7 @@ impl EntryView {
             keys,
             links,
             ctx,
-            document: entry.map(|entry| entry.id),
+            document: entry.map(crate::lookup::NoteFile::of),
             name: text.name.clone(),
             on_open: self.on_open.clone(),
             on_note: self.on_note.clone(),

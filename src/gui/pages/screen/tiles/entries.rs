@@ -601,7 +601,7 @@ enum Named {
 fn follow_named(
     root: &mut SplatRoot,
     tile: &TabKey,
-    from: uuid::Uuid,
+    from: &crate::lookup::NoteFile,
     named: Named,
     pin_it: bool,
     window: &mut Window,
@@ -625,7 +625,8 @@ fn follow_named(
                 | crate::world::Go::Missing(_)
                 | crate::world::Go::Timeline(_)
                 | crate::world::Go::Reload(_)
-                | crate::world::Go::Join(_) => None,
+                | crate::world::Go::Join(_)
+                | crate::world::Go::Own(_) => None,
             },
         };
         if let Some(at) = found
@@ -665,10 +666,13 @@ fn reader(
 ) -> AnyElement {
     let item = &index.items[at];
     let id = item.entry.id;
+    // The file shown: its links resolve from it.
+    let file = crate::lookup::NoteFile::of(&item.entry);
     // A note link by where it goes, as the reader of its words found it; a bold name by its
     // words. Ctrl with the press pins the entry here.
     let follow: crate::gui::pages::reader::entry::OnNote = {
         let followed = tile.clone();
+        let from = file.clone();
         Rc::new(tile::on(
             root,
             tile,
@@ -678,7 +682,7 @@ fn reader(
                 follow_named(
                     root,
                     &followed,
-                    id,
+                    &from,
                     Named::Note(to.clone()),
                     pin_it,
                     window,
@@ -690,6 +694,7 @@ fn reader(
     };
     let bold: crate::gui::pages::reader::entry::OnNamed = {
         let followed = tile.clone();
+        let from = file.clone();
         Rc::new(tile::on(
             root,
             tile,
@@ -699,7 +704,7 @@ fn reader(
                 follow_named(
                     root,
                     &followed,
-                    id,
+                    &from,
                     Named::Bold(words.to_owned()),
                     pin_it,
                     window,
@@ -710,6 +715,7 @@ fn reader(
         ))
     };
     let on_open = tile.clone();
+    let from = file;
     let open = tile::on(
         root,
         tile,
@@ -719,7 +725,7 @@ fn reader(
             follow_named(
                 root,
                 &on_open,
-                id,
+                &from,
                 Named::Entry(link.clone()),
                 pin_it,
                 window,

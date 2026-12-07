@@ -2454,8 +2454,9 @@ struct MovedLinks<'a> {
     new_stem: &'a str,
     /// A bare link stays bare: no other note answers to the new file name.
     bare: bool,
-    /// The note each linking file is, by its path (the moved one at its new path).
-    sources: HashMap<String, Uuid>,
+    /// The file each linking file's links resolve from, by its path (the moved one at its new
+    /// path, its links resolved from the file the index read).
+    sources: HashMap<String, crate::lookup::NoteFile>,
 }
 
 /// `path` without `.md`, and its last part.
@@ -2467,7 +2468,7 @@ fn path_and_stem(path: &str) -> (&str, &str) {
 impl MovedLinks<'_> {
     /// The new name part of a `[[link]]` in the file at `path`, when it names the moved file.
     fn link(&self, path: &str, name: &str) -> Option<String> {
-        let from = *self.sources.get(path)?;
+        let from = self.sources.get(path)?;
         let written = name.trim();
         let (bare, md) = match written.len().checked_sub(3) {
             Some(cut)
@@ -2496,7 +2497,7 @@ impl MovedLinks<'_> {
     /// Whether a relative Markdown link in the file at `path` leads to the moved file.
     fn markdown(&self, path: &str, destination: &str) -> bool {
         use crate::lookup::RelativeLink;
-        let Some(&from) = self.sources.get(path) else {
+        let Some(from) = self.sources.get(path) else {
             return false;
         };
         match self.index.relative_link(destination, Some(from)) {
@@ -2551,7 +2552,6 @@ impl FileRename {
         let seen = index.read_as_seen(from)?.ok_or_else(|| changed(from))?;
         let (old_path, old_stem) = path_and_stem(from);
         let (new_path, new_stem) = path_and_stem(to);
-        let id = index.items[at].entry.id;
         // A note whose words name the old file name, by link, path or escaped link, in any
         // case: the link words say which notes may, then a cheap test of what the index holds,
         // then a read of each one.
@@ -2566,7 +2566,10 @@ impl FileRename {
         candidates.sort_unstable();
         candidates.dedup();
         let mut seen_paths = std::collections::HashSet::new();
-        let mut sources = HashMap::from([(to.to_owned(), id)]);
+        let mut sources = HashMap::from([(
+            to.to_owned(),
+            crate::lookup::NoteFile::of(&index.items[at].entry),
+        )]);
         let mut linking = Vec::new();
         let mut kept = Vec::new();
         let links = MovedLinks {
@@ -2612,7 +2615,7 @@ impl FileRename {
                     ),
                 });
             }
-            sources.insert(path.to_owned(), item.entry.id);
+            sources.insert(path.to_owned(), crate::lookup::NoteFile::of(&item.entry));
             match index.read_as_seen(path) {
                 Ok(Some(text)) => linking.push(Linking {
                     root: campaign.path.clone(),
@@ -3008,6 +3011,10 @@ pub struct Join {
 /// What pressing something in a reader asks for.
 pub enum Go {
     Item(usize, Option<String>),
+    /// A link to its own note (`[[#Ford]]`), at the heading it names: the file the link is
+    /// written in, which the reader shows. The index may not hold that file, or may know its id
+    /// by another file (a sync copy), so the rule never looks it up by id.
+    Own(Option<String>),
     Many(Vec<usize>),
     Missing(String),
     Timeline(String),
@@ -3945,6 +3952,8 @@ impl Reader {
             Go::Timeline(id) => self.open_timeline = Some(id),
             Go::Reload(id) => return Some(Nav::Reload(id)),
             Go::Join(join) => self.join = Some(join),
+            // The reader turns its own file's link into its place first (`follow`).
+            Go::Own(_) => {}
         }
         None
     }

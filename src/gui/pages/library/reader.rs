@@ -449,7 +449,7 @@ fn entry(
         .fill()
         // A built-in entry's source reads and copies, but takes no typing.
         .read_only(!editable)
-        .follow_links(view.entry().map(|entry| entry.id))
+        .follow_links(view.entry().map(crate::lookup::NoteFile::of))
         .on_note_link(follow_note(index, cx))
         .on_change(cx.listener(move |root, words: &str, _, cx| {
             if editable {
@@ -622,7 +622,7 @@ fn library_destination(
     cx: &mut Context<SplatRoot>,
 ) -> impl Fn(
     &crate::markdown_view::LinkTarget,
-    Option<uuid::Uuid>,
+    Option<&crate::lookup::NoteFile>,
     &gpui::App,
 ) -> Option<crate::lookup::card::Destination>
 + 'static {
@@ -647,24 +647,24 @@ fn follow_note(
 ) -> impl Fn(&str, &mut Window, &mut gpui::App) + 'static {
     let link_index = index.clone();
     cx.listener(move |root, note: &str, _, cx| {
-        // A link to a heading of this note stays in the file on screen: a sync copy of it has
-        // its id, and the index may know the copy by it.
-        if let Some(heading) = crate::lookup::own_heading(note)
+        let to = link_index
+            .as_ref()
+            .map(|index| root.app.library.note_destination(note, index));
+        // A link to the file on screen (a heading of this note) jumps in it: the link resolver
+        // finds it in the file the link is in, not in a sync copy with its id.
+        if let Some(to @ crate::lookup::card::Destination::Object { id, heading, .. }) = &to
+            && root.app.library.in_open_file(to)
             && let Some(reading) = root.app.library.reading()
         {
-            let id = reading.id();
             let column = root.pages.library.reader_scroll.clone();
             root.pages
                 .library
                 .asked
-                .ask(reading, id, Some(heading), &column);
+                .ask(reading, *id, heading.clone(), &column);
             cx.notify();
             return;
         }
-        let target = match link_index
-            .as_ref()
-            .map(|index| root.app.library.note_destination(note, index))
-        {
+        let target = match to {
             Some(crate::lookup::card::Destination::Object { id, heading, .. }) => {
                 Some((id, heading))
             }

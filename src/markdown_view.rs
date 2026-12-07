@@ -70,8 +70,8 @@ impl LinkTarget {
     }
 }
 
-/// Give a pressed note link to whichever page takes it next. `from` is the note it is in.
-pub fn send_note_link(ctx: &StateContext, note: String, from: Option<uuid::Uuid>) {
+/// Give a pressed note link to whichever page takes it next. `from` is the file it is in.
+pub fn send_note_link(ctx: &StateContext, note: String, from: Option<crate::lookup::NoteFile>) {
     ctx.set(crate::requests::CLICKED_READER_DOCUMENT, from);
     ctx.set(CLICKED_NOTE, note);
 }

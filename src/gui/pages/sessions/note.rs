@@ -795,7 +795,7 @@ fn read(root: &mut SplatRoot, beside: bool, cx: &mut Context<SplatRoot>) -> AnyE
 /// (`ContentIndex::note_link`, as World and Lookup), a bold name by the link index's.
 fn session_destination(
     target: &crate::markdown_view::LinkTarget,
-    from: Option<uuid::Uuid>,
+    from: Option<&crate::lookup::NoteFile>,
     cx: &gpui::App,
 ) -> Option<crate::lookup::card::Destination> {
     let index = kit::markdown::link_index_of(cx)?;
@@ -859,6 +859,11 @@ fn parts(
                     let object = match &from {
                         EmbedFrom::Session(object) | EmbedFrom::Note(object) => *object,
                     };
+                    // The embedded note's file, as the index holds it for its id.
+                    let file = kit::markdown::link_index_of(cx).and_then(|index| {
+                        let at = index.position(object)?;
+                        Some(crate::lookup::NoteFile::of(&index.items[at].entry))
+                    });
                     kit::markdown::embedded(
                         {
                             let link_id = ElementId::Name(format!("{id}-from").into());
@@ -889,7 +894,7 @@ fn parts(
                             words,
                         )
                         // Its links resolve from the embedded note.
-                        .document(object)
+                        .document(file)
                         .full_width()
                         .jump_in(scroll)
                         .find(find)

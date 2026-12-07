@@ -35,7 +35,7 @@ pub fn row_subtitle(
         .zip(index)
         .filter(|_| note.owner != Owner::Builtin)
         .map_or(0, |(entry, index)| {
-            index.broken_link_count(&entry.body, entry.id)
+            index.broken_link_count(&entry.body, &crate::lookup::NoteFile::of(entry))
         });
     let faults = note
         .entry
@@ -2440,7 +2440,8 @@ impl Library {
 
     /// Where a note link in the open note goes, for its press (`follow_link`) and its card: the
     /// link index's destination, where an object whose id and path two loaded files have is
-    /// those files, which the link cannot choose between.
+    /// those files, which the link cannot choose between. The open note's own file is no such
+    /// choice: the link is in it (`in_open_file`).
     pub fn note_destination(
         &self,
         target: &str,
@@ -2449,9 +2450,10 @@ impl Library {
         use crate::lookup::card::Destination;
         let from = self
             .open_note()
-            .and_then(|note| note.entry.as_ref().map(|entry| entry.id));
-        let to = index.note_link(target, from);
+            .and_then(|note| note.entry.as_ref().map(crate::lookup::NoteFile::of));
+        let to = index.note_link(target, from.as_ref());
         let files = match (&to, self.loaded.as_ref()) {
+            _ if self.in_open_file(&to) => 0,
             (Destination::Object { id, path, .. }, Some(loaded)) => loaded.files_of(*id, path),
             _ => 0,
         };
@@ -2462,6 +2464,14 @@ impl Library {
             },
             to => to,
         }
+    }
+
+    /// Whether `to` is the open note's own file: a link to a heading of its own note
+    /// (`[[#Ford]]`), which the link resolver finds in the file the link is in.
+    pub fn in_open_file(&self, to: &crate::lookup::card::Destination) -> bool {
+        let open = self.open_note().and_then(|note| note.entry.as_ref());
+        matches!((to, open), (crate::lookup::card::Destination::Object { id, path, .. }, Some(entry))
+            if *id == entry.id && *path == entry.path)
     }
 
     /// The one way a link opens a Library entry (an entry link, a wiki link, a link's choice):

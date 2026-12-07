@@ -102,6 +102,7 @@ pub fn run(index: &ContentIndex) -> Checks {
             continue;
         }
         let dated = super::when(&item.entry).is_some();
+        let from = crate::lookup::NoteFile::of(&item.entry);
         for line in &item.lines {
             let found = |words: String| Found {
                 page,
@@ -123,7 +124,7 @@ pub fn run(index: &ContentIndex) -> Checks {
                     (2..=4).contains(&extension.len())
                         && extension.chars().all(|c| c.is_ascii_alphanumeric())
                 });
-                if !other_file && index.link_is_missing(target, item.entry.id) {
+                if !other_file && index.link_is_missing(target, &from) {
                     let want = wanted
                         .entry(name.to_lowercase())
                         .or_insert_with(|| (name.to_owned(), 0, BTreeSet::new()));

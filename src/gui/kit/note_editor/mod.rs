@@ -151,7 +151,7 @@ pub struct NoteEditor {
     on_edit: Option<OnEdit>,
     on_step: Option<OnStep>,
     on_move: Option<OnMove>,
-    document: Option<uuid::Uuid>,
+    document: Option<crate::lookup::NoteFile>,
     /// The note whose roll tables these are, when links do not resolve from it (`rolls_of`).
     rolls: Option<uuid::Uuid>,
     /// The column the note is in, when it does not `fill` its own (`scroll_in`).
@@ -290,10 +290,10 @@ impl NoteEditor {
         self
     }
 
-    /// The note these words are, so its links resolve from it.
-    pub fn document(mut self, id: impl Into<Option<uuid::Uuid>>) -> Self {
-        self.document = id.into();
-        self.links.from = self.document;
+    /// The file of the note these words are, so its links resolve from it.
+    pub fn document(mut self, file: impl Into<Option<crate::lookup::NoteFile>>) -> Self {
+        self.document = file.into();
+        self.links.from = self.document.clone();
         self
     }
 
@@ -481,7 +481,7 @@ impl RenderOnce for NoteEditor {
                 area,
                 &self.links,
                 (
-                    (self.document, self.rolls),
+                    (self.document.clone(), self.rolls),
                     self.entry.clone(),
                     self.managed,
                     self.heading_rules,
@@ -826,7 +826,7 @@ type DrawnFind<'a> = (
 
 /// The note the words are: the one its links resolve from, and the one whose roll tables they
 /// are when that is another (`NoteEditor::rolls_of`).
-type Documents = (Option<uuid::Uuid>, Option<uuid::Uuid>);
+type Documents = (Option<crate::lookup::NoteFile>, Option<uuid::Uuid>);
 
 /// The note drawn as one document over the window (`window`, `NoteModel::window`): the
 /// Reader in written spacing, the seat's text area in the hole where its blocks would be. The Reader parses the

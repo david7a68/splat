@@ -1304,6 +1304,11 @@ Read the row for your class level. A slot is spent when you cast a spell of that
 /// The note the typed-jump checks' documents are.
 const NOTE_ID: uuid::Uuid = uuid::Uuid::from_u128(0x982);
 
+/// The file of the note `NOTE_ID`, which the typed-jump checks' documents are.
+fn note_file() -> crate::lookup::NoteFile {
+    crate::lookup::NoteFile::new(NOTE_ID, "Note.md")
+}
+
 // The pane the typed-jump checks' documents are drawn in: its jump lands only in them.
 thread_local! {
     static PANE: std::cell::RefCell<kit::markdown::PaneJump<uuid::Uuid>> =
@@ -1360,7 +1365,7 @@ fn a_typed_jump_scrolls_to_its_heading() {
     );
     let scroll = show_scrolled(&mut shell, f32::from(READER_MEASURE), move |handle| {
         kit::markdown("long", long.clone())
-            .document(NOTE_ID)
+            .document(note_file())
             .lands(&pane_landing())
             .jump_in(handle)
             .into_any_element()
@@ -1458,7 +1463,7 @@ fn a_typed_jump_scrolls_to_its_heading() {
     let (from, words) = (start.clone(), source.clone());
     let scroll = show_scrolled(&mut shell, f32::from(READER_MEASURE), move |handle| {
         kit::markdown("camp", words.clone())
-            .document(NOTE_ID)
+            .document(note_file())
             .lands(&pane_landing())
             .written()
             .start(from.get())
@@ -2226,7 +2231,7 @@ fn a_jump_lands_on_the_heading_in_the_shown_source() {
     let start = source.find("On the trail").unwrap();
     let scroll = show_scrolled(&mut shell, f32::from(READER_MEASURE), move |handle| {
         kit::markdown("camp", source.clone())
-            .document(NOTE_ID)
+            .document(note_file())
             .lands(&pane_landing())
             .written()
             .start(start)
@@ -2340,7 +2345,7 @@ fn an_ended_request_costs_a_quiet_frame_nothing() {
         let body: gpui::SharedString = body.into();
         let scroll = show_scrolled(&mut shell, 420., move |handle| {
             kit::markdown("cost-check", body.clone())
-                .document(NOTE_ID)
+                .document(note_file())
                 .lands(&pane_landing())
                 .written()
                 .start(first)
@@ -2491,7 +2496,7 @@ fn an_image_above_a_landed_jump_moves_its_heading() {
         let read = current.clone();
         let scroll = show_scrolled(&mut shell, 420., move |handle| {
             kit::markdown("delayed-figure", read.borrow().clone())
-                .document(NOTE_ID)
+                .document(note_file())
                 .lands(&pane_landing())
                 .jump_in(handle)
                 .into_any_element()
@@ -2696,7 +2701,7 @@ fn a_request_lives_through_incomplete_frames() {
                     .track_scroll(&column)
                     .child(
                         kit::markdown("settling", body.clone())
-                            .document(NOTE_ID)
+                            .document(note_file())
                             .lands(&pane_landing())
                             .jump_in(&column)
                             .into_any_element(),

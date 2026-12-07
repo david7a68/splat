@@ -719,9 +719,10 @@ enum BodyState {
         /// The heading the editor is of: the tile's, or the one a composition holds.
         heading: String,
     },
-    /// A note with no draft, read: its words in the index, and the bytes under the heading.
+    /// A note with no draft, read: its file in the index, its words, and the bytes under the
+    /// heading.
     Read {
-        id: Uuid,
+        file: crate::lookup::NoteFile,
         name: String,
         text: SharedString,
         range: std::ops::Range<usize>,
@@ -875,7 +876,7 @@ fn read_state(
     match found {
         Resolved::Words(range) => BodyState::Read {
             text: read_text(root, key, id, index, at, cx),
-            id,
+            file: crate::lookup::NoteFile::of(&index.items[at].entry),
             name,
             range,
         },
@@ -1004,18 +1005,19 @@ pub(super) fn view(
             }
         }
         BodyState::Read {
-            id,
+            file,
             name,
             text,
             range,
         } => {
+            let id = file.id();
             let scroll = scroll_for(root, &room.key, NoteId::Read(id), &section.heading, cx);
             // In a tile the tile's title rule is the only rule across it, and a table runs to the
             // text width (docs/design-system.md, The tile).
             let text = kit::markdown::Markdown::new(element(&room.key, "text"), text)
                 .wide_tables()
                 .unruled_headings()
-                .document(id)
+                .document(file)
                 .start(range.start)
                 .end(range.end)
                 .jump_in(&scroll)
@@ -1073,6 +1075,15 @@ fn editing(
     let edits = room.key.clone();
     let presentation = super::super::tabs::presentation(root, &room.key).expect("selected editor");
     let steps = presentation.clone();
+    // A world note's draft is of the file the index holds for its id: its links resolve from it.
+    let note_file = match draft {
+        NoteDraft::World { id, .. } => root.app.lookup.index().and_then(|index| {
+            let at = index.position(id)?;
+            Some(crate::lookup::NoteFile::of(&index.items[at].entry))
+        }),
+        NoteDraft::Session(_) => None,
+    };
+    let from = note_file.clone();
     let mut editor = kit::NoteEditor::new(
         element(&room.key, "note"),
         snapshot,
@@ -1088,11 +1099,9 @@ fn editing(
         &room.key,
         cx,
         move |root: &mut SplatRoot, note: &str, _, cx| {
-            let from = match draft {
-                NoteDraft::World { id, .. } => Some(id),
-                NoteDraft::Session(_) => None,
-            };
-            root.app.lookup.open_note_link(note, from, &root.ctx);
+            root.app
+                .lookup
+                .open_note_link(note, from.as_ref(), &root.ctx);
             cx.notify();
         },
     ))
@@ -1136,17 +1145,16 @@ fn editing(
             .sessions
             .gv_note_of(session)
             .map(|note| note.path.as_path().into()),
-        NoteDraft::World { id, .. } => root.app.lookup.index().and_then(|index| {
-            let at = index.position(id)?;
-            Some(std::path::Path::new(&index.items[at].entry.path).into())
-        }),
+        NoteDraft::World { .. } => note_file
+            .as_ref()
+            .map(|file| std::path::Path::new(file.path()).into()),
     };
     if let Some(file) = file {
         editor = editor.file(file);
     }
-    if let (NoteDraft::World { id, .. }, Some(name)) = (draft, name) {
+    if let (NoteDraft::World { .. }, Some(name)) = (draft, name) {
         editor = editor
-            .document(id)
+            .document(note_file)
             .entry(name)
             .managed(crate::world::texts::managed_block);
     }

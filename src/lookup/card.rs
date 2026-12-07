@@ -100,9 +100,20 @@ impl ContentIndex {
     }
 
     /// A note link (`[[target]]`) in the note `from`, by the Obsidian rule (`resolve_link`).
-    pub fn note_link(&self, target: &str, from: Option<Uuid>) -> Destination {
+    pub fn note_link(&self, target: &str, from: Option<&super::NoteFile>) -> Destination {
         match self.resolve_link(target, from) {
             Go::Item(at, heading) => self.object_at(at, heading),
+            // The file the link is in, whether or not this index holds it.
+            Go::Own(heading) => match from {
+                Some(file) => Destination::Object {
+                    id: file.id(),
+                    path: file.path().to_owned(),
+                    heading,
+                },
+                None => Destination::Nothing {
+                    words: target.to_owned(),
+                },
+            },
             Go::Many(positions) => self.several(&positions, target),
             Go::Timeline(id) => Destination::Timeline(id),
             Go::Missing(_) | Go::Reload(_) | Go::Join(_) => Destination::Nothing {

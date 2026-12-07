@@ -1391,7 +1391,8 @@ fn world_text_is_written_where_it_is_read() {
     );
     shell.read(move |root| {
         let index = root.app.lookup.index().unwrap();
-        let crate::world::Go::Item(at, _) = index.resolve_link("Wren", Some(iselle)) else {
+        let from = crate::lookup::NoteFile::of(&index.items[index.position(iselle).unwrap()].entry);
+        let crate::world::Go::Item(at, _) = index.resolve_link("Wren", Some(&from)) else {
             panic!("the link reads back to no note");
         };
         assert_eq!(
@@ -2123,6 +2124,131 @@ fn world_note_duplicated_offers_each_repair() {
         "10: a second copy offers no text editor"
     );
     shell.capture("world-note-duplicated__06-world-copy-repair-undone__1200x800");
+}
+
+/// A sync tool leaves two files with one id. A link to a heading of the note it is in
+/// (`[[#Ford]]`) stays in the file on screen and goes to that heading, in each of the two files:
+/// in Lookup, which reads a campaign creature's two files under the one id the index finds in
+/// one of them, and in World, whose second copy of a note reads its words (issue 1052).
+#[test]
+fn a_heading_link_in_a_sync_copy_stays_in_its_file() {
+    // Tall enough to show a creature's link below its stat block.
+    let mut shell = world_over(
+        "world-copy-heading-link",
+        Seed::Campaign,
+        size(px(1200.0), px(1600.0)),
+    );
+    let folder = root(&mut shell);
+    let fill = "Down the bank.\n\n".repeat(70);
+    let body = |link: &str| format!("\n[[#Ford|{link}]]\n\n{fill}### Ford\n\nThe ford.\n\n{fill}");
+    // The link as the reader draws it, not a search result's line of the file's words.
+    let press = |shell: &mut Shell, link: &str| {
+        let seen = shell
+            .texts()
+            .into_iter()
+            .find(|(words, _)| words.contains(link) && !words.contains("[["))
+            .unwrap_or_else(|| panic!("{link} is drawn"))
+            .1;
+        shell.click_at(gpui::point(seen.left() + px(5.0), seen.center().y));
+        shell.settle();
+    };
+    // Lookup: a creature and its sync copy, which has another name.
+    let guard = crate::library::note_text("Ford Guard", "creature", None);
+    let copy = crate::content_workspace::patch_fields(
+        &guard,
+        &[("splat_name", Some("Ford Guard Copy".into()))],
+    )
+    .unwrap();
+    std::fs::create_dir_all(folder.join("Creatures")).unwrap();
+    std::fs::write(
+        folder.join("Creatures/Ford Guard.md"),
+        format!("{guard}{}", body("Guard ford")),
+    )
+    .unwrap();
+    std::fs::write(
+        folder.join("Creatures/Ford Guard (copy).md"),
+        format!("{copy}{}", body("Copy ford")),
+    )
+    .unwrap();
+    reload(&mut shell, None);
+    let id = note_id(&mut shell, "Ford Guard");
+    assert_eq!(
+        shell.read(move |root| root.app.lookup.index().unwrap().files_with_id(id).len()),
+        2,
+        "the two files hold one id"
+    );
+    for (name, link) in [
+        ("Ford Guard", "Guard ford"),
+        ("Ford Guard Copy", "Copy ford"),
+    ] {
+        look_up(&mut shell, name);
+        shell.update(move |root, _, _| {
+            root.pages
+                .lookup
+                .jump
+                .scroll(id)
+                .set_offset(gpui::point(px(0.0), px(0.0)))
+        });
+        shell.settle();
+        press(&mut shell, link);
+        let down = shell.update(move |root, _, _| root.pages.lookup.jump.scroll(id).offset().y);
+        assert_eq!(
+            (lookup_shows(&mut shell).as_deref(), down < px(-500.0)),
+            (Some(name), true),
+            "Lookup: the link in {name} goes to its own Ford heading: {down:?}"
+        );
+        shell.press("escape");
+        shell.update(|root, _, _| root.app.lookup.close());
+    }
+    // World: a note and its sync copy. The index gives each file of a World note its own id.
+    flat_entry(
+        &mut shell,
+        "Places/Ford.md",
+        "Ford",
+        "splat_type: place",
+        "",
+    );
+    let written = std::fs::read_to_string(folder.join("Places/Ford.md")).unwrap();
+    std::fs::write(
+        folder.join("Places/Ford.md"),
+        format!("{written}{}", body("Note ford")),
+    )
+    .unwrap();
+    std::fs::write(
+        folder.join("Places/Ford copy.md"),
+        format!("{written}{}", body("Copy ford")),
+    )
+    .unwrap();
+    reload(&mut shell, None);
+    for (file, link) in [("Ford.md", "Note ford"), ("Ford copy.md", "Copy ford")] {
+        shell.click(&format!(
+            "{file} · {} Same note in two files",
+            crate::gui::icons::WARN
+        ));
+        shell.settle();
+        let shown = shell
+            .read(|root| root.app.world_page.selected())
+            .expect("a note");
+        let path = move |shell: &mut Shell| {
+            shell.read(move |root| {
+                let index = root.app.lookup.index().unwrap();
+                index
+                    .position(shown)
+                    .map(|at| index.items[at].entry.path.clone())
+            })
+        };
+        assert_eq!(path(&mut shell), Some(format!("Places/{file}")));
+        press(&mut shell, link);
+        let down = shell.update(move |root, _, _| root.pages.world.jump.scroll(shown).offset().y);
+        assert_eq!(
+            (
+                shell.read(|root| root.app.world_page.selected()),
+                down < px(-500.0)
+            ),
+            (Some(shown), true),
+            "World: the link in {file} goes to its own Ford heading: {down:?}"
+        );
+    }
 }
 
 /// The main states at the smallest window.

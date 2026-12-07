@@ -461,7 +461,8 @@ pub(crate) struct Embed {
 pub(crate) enum Embedded {
     /// The note's words, or its heading's, under `From` and a link to the note.
     Note {
-        id: uuid::Uuid,
+        /// The embedded note's file: its words' links resolve from it.
+        file: crate::lookup::NoteFile,
         label: String,
         words: gpui::SharedString,
     },
@@ -618,8 +619,8 @@ pub(crate) struct Inputs<'a> {
     /// The link index: notes' links resolve in it, and bold words that name one entry link to
     /// Lookup.
     pub index: Option<&'a crate::lookup::ContentIndex>,
-    /// The document shown, for its links' resolution.
-    pub from: Option<uuid::Uuid>,
+    /// The file of the document shown, for its links' resolution.
+    pub from: Option<&'a crate::lookup::NoteFile>,
     /// Whether each block keeps its source range, and whether every source line keeps its line.
     pub source: Source,
     /// The local copy of an image a link names, which shows in place.
@@ -928,7 +929,7 @@ struct ReaderEvents<'a, 'i> {
     events: std::iter::Peekable<splat_content::markdown_events::OffsetEvents<'a>>,
     words: &'a str,
     index: Option<&'i crate::lookup::ContentIndex>,
-    from: Option<uuid::Uuid>,
+    from: Option<&'i crate::lookup::NoteFile>,
     art: &'i dyn Fn(&str) -> Option<PathBuf>,
     /// Events made for one of the parse's, to give before the parse's next.
     queued: std::collections::VecDeque<(Event<'a>, Range<usize>)>,
@@ -1327,7 +1328,7 @@ impl<'a, I: Iterator<Item = (Event<'a>, Range<usize>)>> Iterator for Uncommented
 fn relative_note(
     destination: &str,
     index: &crate::lookup::ContentIndex,
-    from: Option<uuid::Uuid>,
+    from: Option<&crate::lookup::NoteFile>,
 ) -> Option<String> {
     use crate::lookup::RelativeLink;
     Some(match index.relative_link(destination, from)? {
@@ -1526,9 +1527,9 @@ impl Blocks {
 fn embedded(words: &str, inputs: &Inputs<'_>) -> Option<Embedded> {
     let (chain, index) = inputs.embeds.zip(inputs.index)?;
     let (name, heading) = crate::lookup::embed::target(words)?;
-    match crate::lookup::embed::shown(index, name, heading, chain) {
-        crate::lookup::embed::Shown::Note { id, label, words } => Some(Embedded::Note {
-            id,
+    match crate::lookup::embed::shown(index, (name, heading), inputs.from, chain) {
+        crate::lookup::embed::Shown::Note { file, label, words } => Some(Embedded::Note {
+            file,
             label,
             words: words.into(),
         }),
@@ -3347,12 +3348,16 @@ mod tests {
         let id = |name: &str| crate::world::note_id(name);
         let (me, looped) = (id("Self.md"), id("Loop.md"));
         let embeds = |source: &str, chain: Option<&[uuid::Uuid]>| {
+            // The file of the note the embeds are in: the chain's last.
+            let from = chain
+                .and_then(|chain| index.position(*chain.last()?))
+                .map(|at| crate::lookup::NoteFile::of(&index.items[at].entry));
             let blocks = prepare(
                 source,
                 &Inputs {
                     mode: Mode::Reader,
                     index: Some(&index),
-                    from: chain.and_then(|chain| chain.last().copied()),
+                    from: from.as_ref(),
                     art: &|_| None,
                     managed: None,
                     sections: None,
