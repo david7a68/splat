@@ -1807,7 +1807,7 @@ impl Encounters {
                 if refused {
                     self.refuse_group_save();
                 } else {
-                    self.refused_or_failed(None, e);
+                    self.act_failed(e);
                 }
             }
         }
@@ -3824,13 +3824,13 @@ mod tests {
             group
         };
         draft.groups = vec![group("Rivals"), group(" RIVALS ")];
-        let error = draft.save(&campaign, &[]).unwrap_err();
+        let error = draft.save(&campaign, &[]).unwrap_err().into_text();
         assert!(error.contains("needs a name of its own"), "{error}");
         assert!(!dir.path().join(&draft.path).exists(), "nothing is written");
         // Nor can one take the name of the encounter saved with it.
         draft.name = "Ford".into();
         draft.groups = vec![group("ford")];
-        let error = draft.save(&campaign, &[]).unwrap_err();
+        let error = draft.save(&campaign, &[]).unwrap_err().into_text();
         assert!(error.contains("needs a name of its own"), "{error}");
         // Two that belong to the encounter can share one.
         let own = |name: &str| {
@@ -3852,7 +3852,7 @@ mod tests {
         let mut group = GroupDraft::for_encounter(draft.id);
         group.name = "Rivals".into();
         draft.groups.push(group);
-        let error = draft.save(&campaign, &[]).unwrap_err();
+        let error = draft.save(&campaign, &[]).unwrap_err().into_text();
         assert!(
             error.contains("Group Rivals: This group is empty"),
             "{error}"
@@ -3918,7 +3918,7 @@ mod tests {
 
         draft.name = "Renamed".into();
         draft.groups[0].name = "Changed".into();
-        let error = draft.save(&campaign, &[]).unwrap_err();
+        let error = draft.save(&campaign, &[]).unwrap_err().into_text();
         assert_eq!(
             error,
             super::super::disk::changed_on_disk("group", "Changed").to_string()
