@@ -1028,22 +1028,29 @@ fn token_sizes(tokens: &str) -> Vec<&str> {
         .collect()
 }
 
-/// A size the GPUI theme writes as a number (`theme-copies-token`). The tokens own every size:
-/// the theme reads them (`px(tokens::L)`, `px(self.token().size())`), so a changed token cannot
-/// leave a GPUI copy behind. A number in `px(..)` or as a match arm (a size table by role or by
-/// density) is a copy. Only a `pub const` that the tokens do not have (`MARK_WIDTH`) is a number
-/// in the theme; `px(0.0)` is no size.
+/// A size the GPUI theme writes as a number, or a token it reads by hand (`theme-copies-token`).
+/// The tokens own every size: the theme reads them, each under its own name (`token_sizes!`,
+/// `token_roles!`, `px(self.token().size())`), so a changed token cannot leave a GPUI copy behind.
+/// A number in `px(..)` or as a match arm (a size table by role or by density) is a copy. A token
+/// named by hand (`px(tokens::M)`, `tokens::Type::Small`) can be the wrong one (`L` reading `M`,
+/// `Body` reading `Small`): only the macros name one. Only a `pub const` that the tokens do not
+/// have (`MARK_WIDTH`) is a number in the theme; `px(0.0)` is no size.
 fn theme_copies_token(path: &str, line: &str, tokens: &[&str]) -> usize {
     if path != "src/gui/theme.rs" {
         return 0;
     }
     let code = line.split("//").next().unwrap_or("");
+    let by_hand = ["px(tokens::", "tokens::Type::", "tokens::Density::"]
+        .iter()
+        .flat_map(|read| code.match_indices(read).map(move |(at, _)| at + read.len()))
+        .filter(|&after| code[after..].starts_with(|c: char| c.is_ascii_uppercase()))
+        .count();
     let theme_only = code
         .strip_prefix("pub const ")
         .and_then(|rest| rest.split_once(':'))
         .is_some_and(|(name, _)| !tokens.contains(&name));
     if theme_only {
-        return 0;
+        return by_hand;
     }
     let sizes = code
         .match_indices("px(")
@@ -1056,7 +1063,7 @@ fn theme_copies_token(path: &str, line: &str, tokens: &[&str]) -> usize {
         .match_indices("=>")
         .filter(|(at, _)| followed_by_number(&code[at + 2..]))
         .count();
-    sizes + arms
+    sizes + arms + by_hand
 }
 
 /// The design system owns raw drawing values.
@@ -1786,7 +1793,7 @@ fn raw_colours_and_sizes_stay_inside_the_design_system() {
                     "Make a page list with `kit::Keys` (`list`, `fill` or `measured`) and its rows `Row::listed(keys.listed())`: the kit gives it the arrows, Enter, the row command keys and the row menu"
                 }
                 "theme-copies-token" => {
-                    "Read the size from `design::tokens` (`px(tokens::NAME)`, `px(self.token().size())`): a number in the theme is a second copy that a changed token leaves behind"
+                    "Read the size from `design::tokens` through `token_sizes!` or `token_roles!` (`px(self.token().size())`): a number in the theme is a second copy that a changed token leaves behind, and a token named by hand can be another one's"
                 }
                 "font-without-fallbacks" => {
                     "Make the font with `theme::font` or `Type::font`: it has the fallbacks, Source Serif 4 then Phosphor"
@@ -2105,9 +2112,26 @@ fn the_lint_finds_what_it_should() {
         ("pub const ICON_SLOT: Pixels = px(16.0 + 4.0);", 1),
         ("            Self::Glance => px(36.0),", 1),
         ("            Self::Display => 26.0,", 1),
-        ("pub const L: Pixels = px(tokens::L);", 0),
+        ("pub const L: Pixels = px(tokens::M);", 1),
+        ("pub const L: Pixels = px(tokens::L);", 1),
+        ("            Self::Body => tokens::Type::Small,", 1),
+        ("            Self::Scan => tokens::Density::Read,", 1),
+        (
+            "        $($(#[$doc])* pub const $name: Pixels = px(tokens::$name);)*",
+            0,
+        ),
+        (
+            "                match self { $(Self::$role => tokens::$token::$role,)* }",
+            0,
+        ),
+        ("    pub enum Type: tokens::Type {", 0),
+        (
+            "pub use tokens::{RUN_COMPACT, RUN_LARGE, RUN_REGULAR, RunScale};",
+            0,
+        ),
         ("        px(self.token().size())", 0),
         ("pub const MARK_WIDTH: Pixels = px(3.0);", 0),
+        ("pub const MARK_WIDTH: Pixels = px(tokens::M);", 1),
         ("style.width(SCROLL_BAR_WIDTH).inset(px(0.0));", 0),
     ] {
         assert_eq!(theme_copies_token(theme, line, &tokens), count, "{line}");

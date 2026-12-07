@@ -1,8 +1,9 @@
 //! Splat's tokens as GPUI values: colours, the type ramp, spacing, radii, widths and fonts.
 //!
 //! The colours come from `src/design/tokens.rs` (`design::Color`, turned into GPUI colours by
-//! [`color`]), and so do the sizes: each reads its token (`px(tokens::L)`, [`Type::token`],
-//! [`Density::token`]), and the design lint (`theme-copies-token`) finds a number copied here.
+//! [`color`]), and so do the sizes: each reads the token of its own name (`token_sizes!`, and
+//! `token_roles!` for [`Type::token`] and [`Density::token`]), and the design lint
+//! (`theme-copies-token`) finds a number copied here.
 //! `docs/design-system.md` explains every value. A test (`the_gpui_theme_is_the_design_tokens`)
 //! keeps the colours equal.
 //!
@@ -12,6 +13,36 @@
 use crate::design::tokens;
 use gpui::{App, FontStyle, FontWeight, Hsla, Pixels, Rgba, SharedString, Styled, TextAlign, px};
 use std::sync::LazyLock;
+
+/// A GPUI size per design token, under the token's own name: `px(tokens::NAME)` is written by
+/// the macro, so a size cannot read another token (`L` cannot hold `tokens::M`).
+macro_rules! token_sizes {
+    ($($(#[$doc:meta])* $name:ident),* $(,)?) => {
+        $($(#[$doc])* pub const $name: Pixels = px(tokens::$name);)*
+    };
+}
+
+/// A GPUI role enum that mirrors a token enum, role for role, with `ALL` and `token()`. Each role
+/// is named once and reads the token of its own name, so a role cannot map to another role's
+/// token (`Body` cannot read `tokens::Type::Small`), and a role the tokens lack does not build.
+macro_rules! token_roles {
+    (
+        $(#[$meta:meta])*
+        pub enum $name:ident: tokens::$token:ident { $($(#[$doc:meta])* $role:ident),* $(,)? }
+    ) => {
+        $(#[$meta])*
+        pub enum $name { $($(#[$doc])* $role,)* }
+
+        impl $name {
+            pub const ALL: [Self; [$(stringify!($role)),*].len()] = [$(Self::$role),*];
+
+            /// The design token of this role, the one of its own name: the owner of its sizes.
+            pub const fn token(self) -> tokens::$token {
+                match self { $(Self::$role => tokens::$token::$role,)* }
+            }
+        }
+    };
+}
 
 /// Whose turn it is and whose is next.
 #[derive(Clone, Copy, Debug)]
@@ -256,20 +287,21 @@ pub fn colors() -> &'static Colors {
 }
 
 // Spacing: a 4 px grid.
-pub const XS: Pixels = px(tokens::XS);
-pub const S: Pixels = px(tokens::S);
-pub const M: Pixels = px(tokens::M);
-pub const L: Pixels = px(tokens::L);
-pub const XL: Pixels = px(tokens::XL);
-pub const XXL: Pixels = px(tokens::XXL);
+token_sizes! {
+    XS,
+    S,
+    M,
+    L,
+    XL,
+    XXL,
+    /// An icon and its gap before a word: the body glyph, `XS`, and 2 px.
+    ICON_SLOT,
+    RADIUS_CONTROL,
+    RADIUS_LAYER,
+    HAIRLINE_WIDTH,
+    FOCUS_WIDTH,
+}
 
-/// An icon and its gap before a word: the body glyph, `XS`, and 2 px.
-pub const ICON_SLOT: Pixels = px(tokens::ICON_SLOT);
-
-pub const RADIUS_CONTROL: Pixels = px(tokens::RADIUS_CONTROL);
-pub const RADIUS_LAYER: Pixels = px(tokens::RADIUS_LAYER);
-pub const HAIRLINE_WIDTH: Pixels = px(tokens::HAIRLINE_WIDTH);
-pub const FOCUS_WIDTH: Pixels = px(tokens::FOCUS_WIDTH);
 /// The accent bar of a selected navigation item and of a message's tone.
 pub const MARK_WIDTH: Pixels = px(3.0);
 /// The underline of a chosen segment.
@@ -282,24 +314,27 @@ pub const LINE_GAP: Pixels = px(6.0);
 pub const RAIL_ITEM_GAP: Pixels = px(2.0);
 /// The width of a column's drag handle.
 pub const SPLITTER_WIDTH: Pixels = px(10.0);
-/// The minimum size of every target (WCAG 2.5.8).
-pub const MIN_TARGET: Pixels = px(tokens::MIN_TARGET);
 
-pub const RAIL_WIDTH: Pixels = px(tokens::RAIL_WIDTH);
-pub const RAIL_WIDE_WIDTH: Pixels = px(tokens::RAIL_WIDE_WIDTH);
-pub const RAIL_WIDE_FROM: Pixels = px(tokens::RAIL_WIDE_FROM);
-pub const RAIL_DRAG_MAX_WIDTH: Pixels = px(tokens::RAIL_DRAG_MAX_WIDTH);
-pub const PANEL_MIN_WIDTH: Pixels = px(tokens::PANEL_MIN_WIDTH);
-pub const PANEL_MAX_WIDTH: Pixels = px(tokens::PANEL_MAX_WIDTH);
-pub const PANEL_DRAG_MAX_WIDTH: Pixels = px(tokens::PANEL_DRAG_MAX_WIDTH);
-pub const RUN_LIST_KEEPS: Pixels = px(tokens::RUN_LIST_KEEPS);
-/// What a side panel leaves for the page beside it: the run's list and its margins.
-pub const PANEL_LEAVES_PAGE: Pixels = px(tokens::PANEL_LEAVES_PAGE);
-/// What the rail leaves for the page and a side panel.
-pub const RAIL_LEAVES_WINDOW: Pixels = px(tokens::RAIL_LEAVES_WINDOW);
-pub const READER_MEASURE: Pixels = px(tokens::READER_MEASURE);
-pub const FORM_WIDTH: Pixels = px(tokens::FORM_WIDTH);
-pub const LIST_MEASURE: Pixels = px(tokens::LIST_MEASURE);
+token_sizes! {
+    /// The minimum size of every target (WCAG 2.5.8).
+    MIN_TARGET,
+    RAIL_WIDTH,
+    RAIL_WIDE_WIDTH,
+    RAIL_WIDE_FROM,
+    RAIL_DRAG_MAX_WIDTH,
+    PANEL_MIN_WIDTH,
+    PANEL_MAX_WIDTH,
+    PANEL_DRAG_MAX_WIDTH,
+    RUN_LIST_KEEPS,
+    /// What a side panel leaves for the page beside it: the run's list and its margins.
+    PANEL_LEAVES_PAGE,
+    /// What the rail leaves for the page and a side panel.
+    RAIL_LEAVES_WINDOW,
+    READER_MEASURE,
+    FORM_WIDTH,
+    LIST_MEASURE,
+}
+
 /// A tooltip's widest line.
 pub const TOOLTIP_WIDTH: Pixels = px(320.0);
 /// A dialog's distance from the window's top and sides.
@@ -309,27 +344,20 @@ pub const DIALOG_INSET: Pixels = XXL;
 /// one-line text field, so a field and the button beside it share a top and a bottom.
 pub const CONTROL_HEIGHT: Pixels = Density::Scan.control();
 
-/// How dense a control is, by what it is for (`docs/design-system.md`, Space, shape and density).
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Density {
-    /// The run's `Next turn` and damage entry.
-    Glance,
-    /// Run setup, Encounters, Party, Lookup results, the rail.
-    Scan,
-    /// Library, Settings, Campaign, the run's footer.
-    Read,
+token_roles! {
+    /// How dense a control is, by what it is for (`docs/design-system.md`, Space, shape and density).
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    pub enum Density: tokens::Density {
+        /// The run's `Next turn` and damage entry.
+        Glance,
+        /// Run setup, Encounters, Party, Lookup results, the rail.
+        Scan,
+        /// Library, Settings, Campaign, the run's footer.
+        Read,
+    }
 }
 
 impl Density {
-    /// The design token of this level: the one owner of its sizes.
-    pub const fn token(self) -> tokens::Density {
-        match self {
-            Self::Glance => tokens::Density::Glance,
-            Self::Scan => tokens::Density::Scan,
-            Self::Read => tokens::Density::Read,
-        }
-    }
-
     /// A control's height.
     pub const fn control(self) -> Pixels {
         px(self.token().control())
@@ -383,79 +411,33 @@ pub mod family {
     pub const ICONS: &str = crate::gui::icons::FAMILY;
 }
 
-/// Each role in the type ramp (`docs/design-system.md`, Type). Do not add sizes outside it.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Type {
-    Display,
-    Title,
-    Section,
-    Heading,
-    Body,
-    Strong,
-    Name,
-    Small,
-    Label,
-    Numeral,
-    NumeralLarge,
-    Round,
-    Prose,
-    ProseCompact,
-    ProseStrong,
-    ProseItalic,
-    StatLabel,
-    Stat,
-    Mono,
+token_roles! {
+    /// Each role in the type ramp (`docs/design-system.md`, Type). Do not add sizes outside it.
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+    pub enum Type: tokens::Type {
+        Display,
+        Title,
+        Section,
+        Heading,
+        Body,
+        Strong,
+        Name,
+        Small,
+        Label,
+        Numeral,
+        NumeralLarge,
+        Round,
+        Prose,
+        ProseCompact,
+        ProseStrong,
+        ProseItalic,
+        StatLabel,
+        Stat,
+        Mono,
+    }
 }
 
 impl Type {
-    pub const ALL: [Self; 19] = [
-        Self::Display,
-        Self::Title,
-        Self::Section,
-        Self::Heading,
-        Self::Body,
-        Self::Strong,
-        Self::Name,
-        Self::Small,
-        Self::Label,
-        Self::Numeral,
-        Self::NumeralLarge,
-        Self::Round,
-        Self::Prose,
-        Self::ProseCompact,
-        Self::ProseStrong,
-        Self::ProseItalic,
-        Self::StatLabel,
-        Self::Stat,
-        Self::Mono,
-    ];
-
-    /// The design token of this role: the one owner of its size and line. The match is
-    /// exhaustive, so a new role does not build until it names its token.
-    pub const fn token(self) -> tokens::Type {
-        match self {
-            Self::Display => tokens::Type::Display,
-            Self::Title => tokens::Type::Title,
-            Self::Section => tokens::Type::Section,
-            Self::Heading => tokens::Type::Heading,
-            Self::Body => tokens::Type::Body,
-            Self::Strong => tokens::Type::Strong,
-            Self::Name => tokens::Type::Name,
-            Self::Small => tokens::Type::Small,
-            Self::Label => tokens::Type::Label,
-            Self::Numeral => tokens::Type::Numeral,
-            Self::NumeralLarge => tokens::Type::NumeralLarge,
-            Self::Round => tokens::Type::Round,
-            Self::Prose => tokens::Type::Prose,
-            Self::ProseCompact => tokens::Type::ProseCompact,
-            Self::ProseStrong => tokens::Type::ProseStrong,
-            Self::ProseItalic => tokens::Type::ProseItalic,
-            Self::StatLabel => tokens::Type::StatLabel,
-            Self::Stat => tokens::Type::Stat,
-            Self::Mono => tokens::Type::Mono,
-        }
-    }
-
     /// The size in pixels.
     pub const fn size(self) -> Pixels {
         px(self.token().size())
