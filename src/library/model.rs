@@ -2466,8 +2466,9 @@ impl Library {
         }
     }
 
-    /// Whether `to` is the open note's own file: a link to a heading of its own note
-    /// (`[[#Ford]]`), which the link resolver finds in the file the link is in.
+    /// Whether `to` is the open note's own file, by its id and path: where a link to a heading
+    /// of its own note (`[[#Ford]]`) goes, as the link resolver finds it in the file the link is
+    /// in.
     pub fn in_open_file(&self, to: &crate::lookup::card::Destination) -> bool {
         let open = self.open_note().and_then(|note| note.entry.as_ref());
         matches!((to, open), (crate::lookup::card::Destination::Object { id, path, .. }, Some(entry))

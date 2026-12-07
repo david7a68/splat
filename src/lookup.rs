@@ -2934,8 +2934,9 @@ impl ContentIndex {
                 )
             }));
         }
+        let from = NoteFile::of(entry);
         for target in world::links_in(&entry.body) {
-            match self.resolve_link(&target, Some(&NoteFile::of(entry))) {
+            match self.resolve_link(&target, Some(&from)) {
                 Go::Item(at, _) => found.push(at),
                 Go::Many(many) => found.extend(many),
                 _ => {}

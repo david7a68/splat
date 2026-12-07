@@ -595,13 +595,12 @@ enum Named {
     Bold(String),
 }
 
-/// A press on a link that names an entry, in the entry `from` of `tile`: with Ctrl (`pin_it`) it
+/// A press on a link that names an entry, in the entry of `tile`: with Ctrl (`pin_it`) it
 /// pins that entry here (one named by no single entry opens Lookup on it); else it opens in
 /// Lookup, as a press in any reader does.
 fn follow_named(
     root: &mut SplatRoot,
     tile: &TabKey,
-    from: &crate::lookup::NoteFile,
     named: Named,
     pin_it: bool,
     window: &mut Window,
@@ -619,7 +618,7 @@ fn follow_named(
                 crate::lookup::card::Destination::Object { id, path, .. } => index.place(*id, path),
                 _ => None,
             },
-            Named::Bold(words) => match index.resolve_link(words, Some(from)) {
+            Named::Bold(words) => match index.resolve_link(words, None) {
                 crate::world::Go::Item(at, _) => Some(at),
                 crate::world::Go::Many(_)
                 | crate::world::Go::Missing(_)
@@ -666,35 +665,23 @@ fn reader(
 ) -> AnyElement {
     let item = &index.items[at];
     let id = item.entry.id;
-    // The file shown: its links resolve from it.
-    let file = crate::lookup::NoteFile::of(&item.entry);
     // A note link by where it goes, as the reader of its words found it; a bold name by its
     // words. Ctrl with the press pins the entry here.
     let follow: crate::gui::pages::reader::entry::OnNote = {
         let followed = tile.clone();
-        let from = file.clone();
         Rc::new(tile::on(
             root,
             tile,
             cx,
             move |root: &mut SplatRoot, to: &crate::lookup::card::Destination, window, cx| {
                 let pin_it = window.modifiers().control;
-                follow_named(
-                    root,
-                    &followed,
-                    &from,
-                    Named::Note(to.clone()),
-                    pin_it,
-                    window,
-                    cx,
-                );
+                follow_named(root, &followed, Named::Note(to.clone()), pin_it, window, cx);
                 cx.notify();
             },
         ))
     };
     let bold: crate::gui::pages::reader::entry::OnNamed = {
         let followed = tile.clone();
-        let from = file.clone();
         Rc::new(tile::on(
             root,
             tile,
@@ -704,7 +691,6 @@ fn reader(
                 follow_named(
                     root,
                     &followed,
-                    &from,
                     Named::Bold(words.to_owned()),
                     pin_it,
                     window,
@@ -715,7 +701,6 @@ fn reader(
         ))
     };
     let on_open = tile.clone();
-    let from = file;
     let open = tile::on(
         root,
         tile,
@@ -725,7 +710,6 @@ fn reader(
             follow_named(
                 root,
                 &on_open,
-                &from,
                 Named::Entry(link.clone()),
                 pin_it,
                 window,
