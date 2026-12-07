@@ -3666,10 +3666,12 @@ moves the blocks below it.
   would change makes the key do nothing. The same key again gives back the words. Tab or Ctrl+]
   in a list item nests the items the selection is on under the item above them, with everything in
   them: the first one's marker lines up with the items already nested there, or goes one level
-  deeper: blanks to the words of the item above, or a tab where the list nests its items with tabs
-  (a list that nests none follows the note's nested items) and a tab reaches those words. Shift+Tab or Ctrl+[ moves them
+  deeper: blanks to the words of the item above, or a tab where a line of the items is indented with
+  one or the list nests its items with tabs (a list that nests none follows the note's nested
+  items) and a tab reaches those words. Shift+Tab or Ctrl+[ moves them
   one level out, to their parent item's indent; the items after them in their list are then
-  theirs (a numbered list of them starts at 1). A numbered item that starts a list counts from 1, one that joins a numbered list with the same
+  theirs (a numbered list of them starts at 1, unless they join a list the moved item ends
+  with). A numbered item that starts a list counts from 1, one that joins a numbered list with the same
   delimiter (going in, the last thing in the item above; going out, its parent's list) counts on,
   as the Reader counts. A number with more or fewer digits keeps the item's other lines under its
   words. It declares the moved items one level in or out; the list's numbers

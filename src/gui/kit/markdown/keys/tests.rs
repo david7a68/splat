@@ -443,6 +443,8 @@ fn tab_nests_a_list_item_and_shift_tab_moves_it_out() {
         // It joins the items already nested in the item above, at their indent.
         (Nest, "- ash\n  - oak\n- birch‸", Some("- ash\n  - oak\n  - birch‸")),
         (Nest, "- ash\n\t- oak\n- birch‸", Some("- ash\n\t- oak\n\t- birch‸")),
+        // A tab where a line of the item is indented with one.
+        (Nest, "- [ ] Vault\n- [ ] Gate‸\n\tFind the key", Some("- [ ] Vault\n\t- [ ] Gate‸\n\t\tFind the key")),
         // A tab where the note nests its lists with tabs.
         (Nest, "- a\n\t- b\n\nWords\n\n- ash\n- birch‸", Some("- a\n\t- b\n\nWords\n\n- ash\n\t- birch‸")),
         // A note that indents with blanks gets blanks, to the words of the item above.
@@ -508,6 +510,14 @@ fn tab_nests_a_list_item_and_shift_tab_moves_it_out() {
         // The items after it, now its own, start their numbered list at 1.
         (Unnest, "9. Vault\n   1. Gate‸\n   2. Key", Some("9. Vault\n10. Gate‸\n    1. Key")),
         (Unnest, "1. Vault\n   1. Gate‸\n   2. Key\n   3. Lock", Some("1. Vault\n2. Gate‸\n   1. Key\n   3. Lock")),
+        // They join the list it already holds as they are.
+        (Unnest, "1. Vault\n   1. Gate‸\n      1. Trap\n   2. Key", Some("1. Vault\n2. Gate‸\n   1. Trap\n   2. Key")),
+        // A restarted number with fewer digits keeps its item's words in place, and a comment
+        // in the lines the move changes stops it.
+        (Unnest, "1. Vault\n\n    9. Gate‸\n\n    10. Key\n        more", Some("1. Vault\n\n2. Gate‸\n\n    1. Key\n       more")),
+        (Unnest, "9. Vault\n   1. Gate‸\n   2. Key %% Secret\n      answer %%", None),
+        // A selection's end at a line start stays before that line's new indent.
+        (Unnest, "9. Vault\n   1. «Gate\n»   2. Key", Some("9. Vault\n10. «Gate\n»    1. Key")),
         // The items after it in its list are then its own.
         (Unnest, "- ash\n\t- birch‸\n\t- fir", Some("- ash\n- birch‸\n\t- fir")),
         (Unnest, "1. ash\n\t1. birch‸\n2. fir", Some("1. ash\n2. birch‸\n2. fir")),
