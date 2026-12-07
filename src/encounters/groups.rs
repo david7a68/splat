@@ -1762,12 +1762,12 @@ impl Encounters {
         };
         // G122: one refusal path for the button and the keyboard. The refusal keeps its place
         // and its tone: a fault the body says in its place is not said again in the footer.
-        if let Some(refusal) = self
+        if self
             .snapshot
             .as_ref()
-            .and_then(|snapshot| draft.check(snapshot, None).err())
+            .is_some_and(|snapshot| draft.check(snapshot, None).is_err())
         {
-            self.refuse_group_save(&refusal);
+            self.refuse_group_save();
             return;
         }
         let old_name = draft.baseline.as_ref().map(|_| draft.saved_name.clone());
@@ -1799,26 +1799,26 @@ impl Encounters {
                 }
             }
             Err(e) => {
-                match self
-                    .snapshot
-                    .as_ref()
-                    .and_then(|snapshot| draft.check(snapshot, None).err())
-                    .filter(|refusal| refusal.text() == e)
-                {
-                    Some(refusal) => self.refuse_group_save(&refusal),
-                    None => self.refused_or_failed(None, e),
+                let refused = self.snapshot.as_ref().is_some_and(|snapshot| {
+                    draft
+                        .check(snapshot, None)
+                        .is_err_and(|refusal| refusal.text() == e)
+                });
+                if refused {
+                    self.refuse_group_save();
+                } else {
+                    self.refused_or_failed(None, e);
                 }
             }
         }
     }
 
-    /// Save's check refused the group draft: the watch starts, and the footer says the fault
-    /// only when no other place does.
-    fn refuse_group_save(&mut self, refusal: &Refusal) {
-        self.refused(refusal.into());
-        if refusal.footer().is_none() {
-            self.error = None;
-        }
+    /// Save's check refused the group draft. The refusal is not stored: the footer says it from
+    /// the draft's current check (`group_lines`), so an edit that ends the fault ends the words,
+    /// and an Undo that brings the fault back brings them back (#1210). An older message goes.
+    fn refuse_group_save(&mut self) {
+        self.start_refused = None;
+        self.error = None;
     }
 
     /// Whether something else still has this group's old name. A link with that name may mean
@@ -2194,22 +2194,19 @@ impl Encounters {
         for line in self.separation_lines(frame, root) {
             messages.kept(line);
         }
-        // Save's reason: the last refusal, or the check's fault when the editor shows it at no
-        // other place (a member row or the reason beside Save already says theirs). R41: a
-        // refusal's words take the refusal's tone; a failed write is an error.
-        let live =
-            refusal.and_then(|refusal| refusal.footer().map(|words| (words, refusal.diagnosis())));
-        let reason = match (self.error.clone(), live) {
-            (Some(super::EditorMessage::Refused(invalid)), Some((words, found)))
-                if invalid.text == words =>
-            {
-                Some(super::EncounterFault::refusal(invalid.text, found))
+        // Save's reason: a failed write, else the draft's current check when the editor shows
+        // its fault at no other place (a member row or the reason beside Save already says
+        // theirs). A refusal is never read from a stored message, so it cannot outlive its fault
+        // (#1210). R41: a refusal's words take the refusal's tone; a failed write is an error.
+        let reason = match &self.error {
+            Some(super::EditorMessage::Failed(words)) => {
+                Some(super::EncounterFault::Failed(words.clone()))
             }
-            (Some(error), _) => Some(super::EncounterFault::Failed(error.into_text())),
-            (None, Some((words, found))) => {
-                Some(super::EncounterFault::refusal(words.to_owned(), found))
-            }
-            (None, None) => None,
+            _ => refusal.and_then(|refusal| {
+                refusal.footer().map(|words| {
+                    super::EncounterFault::refusal(words.to_owned(), refusal.diagnosis())
+                })
+            }),
         };
         if let Some(fault) = reason {
             messages.outcome(design::outcome::FaultMessage::new(&fault));
@@ -2486,18 +2483,27 @@ mod tests {
         let mut group = GroupDraft::new();
         group.add(id);
         group.name.clear();
-        let error = group.validate(&snapshot, None).unwrap_err();
         let mut encounters = Encounters {
-            validation_path: Some(group.path.clone()),
-            refusal_watch: true,
-            error: Some(crate::encounters::EditorMessage::Refused(error.into())),
             snapshot: Some(snapshot),
             group_draft: Some(group),
             ..Default::default()
         };
-        encounters.group_draft.as_mut().unwrap().name = "Scouts".into();
-        encounters.refresh_validation_error(true, true);
-        assert!(encounters.error.is_none());
+        let footer = |encounters: &mut Encounters| -> Vec<String> {
+            encounters
+                .group_footer(dir.path())
+                .into_iter()
+                .map(|line| line.words)
+                .collect()
+        };
+        let ctx = StateContext::new();
+        encounters.save_group_draft(&ctx, &active, &[]);
+        assert_eq!(footer(&mut encounters), ["Enter a group name."]);
+        // #1210: the footer reads the draft's current check, so a name ends the refusal.
+        encounters.edit_group(|group| group.name("Scouts"));
+        assert_eq!(footer(&mut encounters), Vec::<String>::new());
+        encounters.edit_group(|group| group.name(""));
+        assert_eq!(footer(&mut encounters), ["Enter a group name."]);
+        encounters.edit_group(|group| group.name("Scouts"));
         encounters
             .group_draft
             .as_mut()
@@ -2505,16 +2511,10 @@ mod tests {
             .setup
             .members
             .clear();
-        let reached = encounters.validation_reached;
-        encounters.refresh_validation_error(true, true);
-        // The recheck runs on the edit. The new fault's reason is beside Save (`Add a creature
-        // first.`), so the footer does not say it again (G122: one place for each refusal).
-        assert_eq!(
-            encounters.validation_reached,
-            reached + 1,
-            "the recheck ran"
-        );
-        assert!(encounters.error.is_none(), "{:?}", encounters.error);
+        encounters.group_draft.as_mut().unwrap().touch();
+        // The new fault's reason is beside Save (`Add a creature first.`), so the footer does
+        // not say it again (G122: one place for each refusal).
+        assert_eq!(footer(&mut encounters), Vec::<String>::new());
     }
 
     #[test]
@@ -3750,10 +3750,9 @@ mod tests {
         };
         encounters.save_group_draft(&ctx, &campaign, &[]);
         assert!(encounters.error.is_none(), "{:?}", encounters.error);
-        assert!(encounters.refusal_watch, "the refusal starts the watch");
-        encounters.group_draft.as_mut().unwrap().name = "Renamed again".into();
-        encounters.refresh_validation_error(true, true);
-        assert!(encounters.error.is_none(), "{:?}", encounters.error);
+        encounters.edit_group(|group| group.name("Renamed again"));
+        let footer = encounters.group_footer(&campaign.path);
+        assert!(footer.is_empty(), "{:?}", footer.len());
         reopened.setup.encounter = None;
         reopened.save(&campaign, &[]).unwrap();
     }

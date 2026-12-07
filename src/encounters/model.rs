@@ -1299,7 +1299,7 @@ impl Encounters {
             self.fail(e);
         }
         // A frame here follows an input (GPUI draws on a change), so the edit epoch moves.
-        self.refresh_validation_error(false, true);
+        self.refresh_validation_error(true);
         let no_names = BTreeMap::new();
         let names = self
             .snapshot

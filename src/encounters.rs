@@ -3816,9 +3816,9 @@ pub struct Encounters {
     /// because a click's change lands late in its frame.
     edit_epoch: u64,
     edited_last_frame: bool,
-    /// The snapshot revision, edit epoch and draft kind of the last check. An unchanged frame
-    /// with the same key does not check the draft again.
-    validated: Option<(Uuid, u64, bool)>,
+    /// The snapshot revision and edit epoch of the last check. An unchanged frame with the same
+    /// key does not check the draft again.
+    validated: Option<(Uuid, u64)>,
     /// How often frames reached that key's guard.
     #[cfg(any(test, feature = "test-support"))]
     validation_reached: usize,
@@ -4090,19 +4090,17 @@ impl Encounters {
     pub fn refocus_draft(&mut self) {
         self.focus_name = true;
     }
-    /// Check a refused draft again, only when it or the campaign may have changed. `edited` says
-    /// whether this frame had an editing input. A check that passes clears the stored refusal;
-    /// the watch stays, so an Undo that brings the fault back shows its reason again.
-    fn refresh_validation_error(&mut self, group: bool, edited: bool) {
+    /// Check a refused encounter draft again, only when it or the campaign may have changed.
+    /// `edited` says whether this frame had an editing input. A check that passes clears the
+    /// stored refusal; the watch stays, so an Undo that brings the fault back shows its reason
+    /// again. A group draft stores no refusal: its footer reads its current check
+    /// (`group_lines`).
+    fn refresh_validation_error(&mut self, edited: bool) {
         let edited_before = std::mem::replace(&mut self.edited_last_frame, edited);
         if edited || edited_before {
             self.edit_epoch += 1;
         }
-        let path = if group {
-            self.group_draft.as_ref().map(GroupDraft::path)
-        } else {
-            self.draft.as_ref().map(|draft| draft.path.as_str())
-        };
+        let path = self.draft.as_ref().map(|draft| draft.path.as_str());
         if path != self.validation_path.as_deref() {
             // The refusal was another draft's: its words stay, as a plain failure.
             if let Some(EditorMessage::Refused(invalid)) = &mut self.error {
@@ -4122,24 +4120,16 @@ impl Encounters {
         {
             self.validation_reached += 1;
         }
-        let key = (snapshot.revision, self.edit_epoch, group);
+        let key = (snapshot.revision, self.edit_epoch);
         if self.validated == Some(key) {
             return;
         }
         self.validated = Some(key);
-        let shown = if group {
-            // G122: a group's refusal keeps its place: the footer says it only when no other
-            // place does, as Save's own refusal (`refuse_group_save`).
-            self.group_draft
-                .as_ref()
-                .and_then(|draft| draft.check(snapshot, None).err())
-                .and_then(|refusal| refusal.footer().map(Invalid::from))
-        } else {
-            self.draft
-                .as_ref()
-                .and_then(|draft| draft.validate(snapshot).err())
-        };
-        self.error = shown.map(EditorMessage::Refused);
+        self.error = self
+            .draft
+            .as_ref()
+            .and_then(|draft| draft.validate(snapshot).err())
+            .map(EditorMessage::Refused);
     }
     /// Save or a start checks this draft now. A refusal starts the watch (`refused`). It stays
     /// through a later Save, so an Undo that brings the fault back says so again; another draft
@@ -8696,16 +8686,16 @@ mod tests {
             ..Default::default()
         };
         encounters.draft.as_mut().unwrap().setup.roster.pop();
-        encounters.refresh_validation_error(false, true);
+        encounters.refresh_validation_error(true);
         assert!(encounters.error_text().unwrap().starts_with(
             "Choose a replacement for the Cinder Wolf row before you save or start a fight."
         ));
         let missing = encounters.draft.as_ref().unwrap().setup.roster.clone();
         encounters.draft.as_mut().unwrap().setup.roster.clear();
-        encounters.refresh_validation_error(false, true);
+        encounters.refresh_validation_error(true);
         assert!(encounters.error.is_none());
         encounters.draft.as_mut().unwrap().setup.roster = missing;
-        encounters.refresh_validation_error(false, true);
+        encounters.refresh_validation_error(true);
         assert!(encounters.error_text().unwrap().starts_with(
             "Choose a replacement for the Cinder Wolf row before you save or start a fight."
         ));
@@ -10237,7 +10227,7 @@ mod tests {
         // The fault ends when the row goes: no message stays behind.
         let roster = encounters.draft.as_ref().unwrap().setup.roster.clone();
         encounters.draft.as_mut().unwrap().setup.roster.clear();
-        encounters.refresh_validation_error(false, true);
+        encounters.refresh_validation_error(true);
         assert!(encounters.error.is_none());
         let mut draft = encounters.draft.take().unwrap();
         draft.setup.roster = roster;
