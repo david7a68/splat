@@ -3518,6 +3518,44 @@ enum EncounterFault {
     StartRefused(design::results::Refusal),
 }
 
+/// The editor's message. A failed act carries only its words, so it is an error; a refusal
+/// carries its check, and so the tone of its kind of fault (R41).
+#[derive(Clone, Debug, PartialEq)]
+enum EditorMessage {
+    /// An act failed or was held (a write, a read, a held replacement): the words.
+    Failed(String),
+    /// The open draft's check refused it (Save, Start): the check.
+    Refused(Invalid),
+}
+
+impl EditorMessage {
+    fn text(&self) -> &str {
+        match self {
+            Self::Failed(words) => words,
+            Self::Refused(invalid) => &invalid.text,
+        }
+    }
+
+    fn into_text(self) -> String {
+        match self {
+            Self::Failed(words) => words,
+            Self::Refused(invalid) => invalid.text,
+        }
+    }
+
+    /// The footer's fault: a failed act is an error; a refusal takes its kind's tone, by the
+    /// one rule for every refusal in the footer (`EncounterFault::refusal`).
+    fn fault(self) -> EncounterFault {
+        match self {
+            Self::Failed(words) => EncounterFault::Failed(words),
+            Self::Refused(invalid) => {
+                let found = invalid.diagnosis();
+                EncounterFault::refusal(invalid.text, &found)
+            }
+        }
+    }
+}
+
 impl EncounterFault {
     /// Save's refusal `words` in the tone of its diagnosis `found` (R41): the one place that
     /// turns a refusal into a footer fault, so the footer and the save row's word agree.
@@ -3748,14 +3786,13 @@ pub struct Encounters {
     result_sort: ResultSort,
     /// The campaign whose run folder this page has seen hold runs, or fail to read (AB1).
     runs_known: Option<Uuid>,
-    error: Option<String>,
-    /// The last failed check of the open draft, with its tone. It sets the message's tone only
-    /// while `error` shows its words.
-    validation_error: Option<Invalid>,
+    /// The editor's message: a failed act, or the open draft's last refused check. One state,
+    /// so what the message is (and so its tone) is never read back from its words.
+    error: Option<EditorMessage>,
     /// The typed answer to the last refused Start fight (`Invalid::start_refusal`): the draft
     /// Start checked, the words of that check, and the answer. Owner: that draft's last Start.
     /// It shows only while the draft is the one Start checked (the same draft, unchanged: Start
-    /// runs only on a clean draft) and `error` still holds the check's words. So an edit hides it
+    /// runs only on a clean draft) and `error` is still the refusal with the check's words. So an edit hides it
     /// and an Undo back to that draft shows it again; a new check's record (a Save, another
     /// Start: `refused`) drops it, and a reload or another campaign (`error` cleared) ends it.
     start_refused: Option<(Uuid, String, design::results::Refusal)>,
@@ -4067,12 +4104,15 @@ impl Encounters {
             self.draft.as_ref().map(|draft| draft.path.as_str())
         };
         if path != self.validation_path.as_deref() {
-            self.validation_error = None;
+            // The refusal was another draft's: its words stay, as a plain failure.
+            if let Some(EditorMessage::Refused(invalid)) = &mut self.error {
+                self.error = Some(EditorMessage::Failed(std::mem::take(&mut invalid.text)));
+            }
             self.refusal_watch = false;
             self.validated = None;
             return;
         }
-        if !self.refusal_watch || (self.error.is_some() && !self.shows_validation_error()) {
+        if !self.refusal_watch || matches!(self.error, Some(EditorMessage::Failed(_))) {
             return;
         }
         let Some(snapshot) = &self.snapshot else {
@@ -4087,31 +4127,19 @@ impl Encounters {
             return;
         }
         self.validated = Some(key);
-        let (invalid, shown) = if group {
+        let shown = if group {
             // G122: a group's refusal keeps its place: the footer says it only when no other
             // place does, as Save's own refusal (`refuse_group_save`).
-            let refusal = self
-                .group_draft
+            self.group_draft
                 .as_ref()
-                .and_then(|draft| draft.check(snapshot, None).err());
-            let shown = refusal
-                .as_ref()
-                .and_then(groups::Refusal::footer)
-                .map(str::to_owned);
-            (
-                refusal.map(|refusal| Invalid::from(refusal.text().to_owned())),
-                shown,
-            )
+                .and_then(|draft| draft.check(snapshot, None).err())
+                .and_then(|refusal| refusal.footer().map(Invalid::from))
         } else {
-            let invalid = self
-                .draft
+            self.draft
                 .as_ref()
-                .and_then(|draft| draft.validate(snapshot).err());
-            let shown = invalid.as_ref().map(|invalid| invalid.text.clone());
-            (invalid, shown)
+                .and_then(|draft| draft.validate(snapshot).err())
         };
-        self.error = shown;
-        self.validation_error = invalid;
+        self.error = shown.map(EditorMessage::Refused);
     }
     /// Save or a start checks this draft now. A refusal starts the watch (`refused`). It stays
     /// through a later Save, so an Undo that brings the fault back says so again; another draft
@@ -4120,16 +4148,38 @@ impl Encounters {
         self.validation_path = Some(path);
         self.validated = None;
     }
-    /// Record what Save's check refused, if anything. A refusal starts the watch.
-    fn refused(&mut self, invalid: Option<Invalid>) {
-        self.refusal_watch |= invalid.is_some();
-        self.validation_error = invalid;
+    /// A failed act's words: the message says them as an error.
+    fn fail(&mut self, words: impl Into<String>) {
+        self.error = Some(EditorMessage::Failed(words.into()));
+    }
+    /// A failed act's words, if any (`fail`); none clears the message.
+    fn fail_with(&mut self, words: Option<String>) {
+        self.error = words.map(EditorMessage::Failed);
+    }
+    /// The message's words, of either kind.
+    pub(crate) fn error_text(&self) -> Option<&str> {
+        self.error.as_ref().map(EditorMessage::text)
+    }
+    /// Save's check refused the draft: the message is that refusal, and the watch starts.
+    fn refused(&mut self, invalid: Invalid) {
+        self.refusal_watch = true;
         self.start_refused = None;
+        self.error = Some(EditorMessage::Refused(invalid));
+    }
+    /// An act failed with `words`: the draft's refusal when its check (`invalid`) says the same
+    /// words, else a failure.
+    fn refused_or_failed(&mut self, invalid: Option<Invalid>, words: String) {
+        match invalid.filter(|invalid| invalid.text == words) {
+            Some(invalid) => self.refused(invalid),
+            None => {
+                self.start_refused = None;
+                self.fail(words);
+            }
+        }
     }
     /// A refused Start's record: the check's, then its typed answer when its cause has one.
-    fn start_refused(&mut self, invalid: Option<Invalid>) {
-        let answer = invalid.as_ref().and_then(|invalid| {
-            let draft = self.draft.as_ref()?;
+    fn start_refused(&mut self, invalid: Invalid) {
+        let answer = self.draft.as_ref().and_then(|draft| {
             Some((
                 draft.id,
                 invalid.text.clone(),
@@ -4161,23 +4211,6 @@ impl Encounters {
         let found = owned_groups_found(&draft.groups, snapshot, draft.id);
         self.owned_group_check = Some((key, found.clone()));
         found
-    }
-    /// Whether the shown message is the last failed check of the draft.
-    fn shows_validation_error(&self) -> bool {
-        self.validation_error
-            .as_ref()
-            .is_some_and(|invalid| self.error.as_deref() == Some(invalid.text.as_str()))
-    }
-    /// The shown message's tone comes from the kind of fault recorded with it. A message from any
-    /// other source is an error.
-    fn error_tone(&self) -> Tone {
-        if self.shows_validation_error() {
-            self.validation_error
-                .as_ref()
-                .map_or(Tone::Error, |invalid| invalid.tone)
-        } else {
-            Tone::Error
-        }
     }
     #[cfg(any(test, feature = "test-support"))]
     pub fn busy(&self) -> bool {
@@ -4658,7 +4691,7 @@ impl Encounters {
     /// The words of the last act that did not start or open a fight, taken: a DM screen tile
     /// that asked says them in its own footer, in place of this page.
     pub fn take_refusal(&mut self) -> Option<String> {
-        self.error.take()
+        self.error.take().map(EditorMessage::into_text)
     }
     /// Whether `row` is the open run's own fight: its file and its id, as the saved runs tell
     /// two fights apart (`runs::covers`). A sync can put another fight at the open run's
@@ -4692,9 +4725,9 @@ impl Encounters {
                     self.go_to_run = true;
                     self.error = None;
                 }
-                Err(error) => self.error = Some(error),
+                Err(error) => self.fail(error),
             },
-            Err(error) => self.error = Some(error),
+            Err(error) => self.fail(error),
         }
     }
     /// Go on with a fight that ended: open its run, and take the ending away as one step that
@@ -4706,7 +4739,7 @@ impl Encounters {
             .is_some_and(|run| run.path() == Some(path));
         if !open_here {
             if self.has_run() {
-                self.error = Some(BLOCKED_BY_RUN.to_owned());
+                self.fail(BLOCKED_BY_RUN.to_owned());
                 return;
             }
             match crate::encounter_run::Run::open(path, active.id) {
@@ -4715,7 +4748,7 @@ impl Encounters {
                     self.install_run(run);
                 }
                 Err(error) => {
-                    self.error = Some(error);
+                    self.fail(error);
                     return;
                 }
             }
@@ -4800,7 +4833,7 @@ impl Encounters {
     /// kept. The reason when refused.
     fn replacement_held(&mut self) -> Option<&'static str> {
         let reason = design::first_unsaved(self)?.reason();
-        self.error = Some(reason.to_owned());
+        self.fail(reason.to_owned());
         Some(reason)
     }
     /// Assemble a group where the plan is, with the session's note still beside it. Refused,
@@ -4848,7 +4881,7 @@ impl Encounters {
                 PlanOpen::Opened
             }
             Err(error) => {
-                self.error = Some(error);
+                self.fail(error);
                 PlanOpen::Failed
             }
         }
@@ -5082,7 +5115,7 @@ impl Encounters {
             Some(id) => match self.edit_from_plan(id, None, active) {
                 Ok(()) => true,
                 Err(reason) => {
-                    self.error = Some(reason);
+                    self.fail(reason);
                     false
                 }
             },
@@ -5115,7 +5148,7 @@ impl Encounters {
 
     pub fn run_path(&mut self, path: &str, active: &Campaign, modules: &[Module]) {
         if let Some(reason) = self.start_blocked() {
-            self.error = Some(reason.to_owned());
+            self.fail(reason.to_owned());
             return;
         }
         self.creature = None;
@@ -5125,7 +5158,7 @@ impl Encounters {
                 self.open_run(active, modules);
                 self.draft = None;
             }
-            Err(e) => self.error = Some(e),
+            Err(e) => self.fail(e),
         }
     }
     /// `Start fight` in a reader or in a scene's menu: what the editor's `Start fight` does for a
@@ -5142,7 +5175,7 @@ impl Encounters {
     ) {
         self.clear_notice();
         if let Some(reason) = self.plan_blocked() {
-            self.error = Some(reason.to_owned());
+            self.fail(reason.to_owned());
             return;
         }
         // The campaign as it is at the click: a party sheet or an encounter written a moment
@@ -5233,7 +5266,7 @@ impl Encounters {
             self.run_path(&path, active, modules);
         } else {
             if let Err(error) = draft.save(active, modules) {
-                self.error = Some(error);
+                self.fail(error);
                 return;
             }
             self.draft = Some(draft);
@@ -5487,8 +5520,7 @@ impl Encounters {
             .as_ref()
             .and_then(|snapshot| draft.validate(snapshot).err())
         {
-            self.error = Some(error.text.clone());
-            self.refused(Some(error));
+            self.refused(error);
             return;
         }
         let outcome = draft.save(active, modules);
@@ -5543,10 +5575,8 @@ impl Encounters {
                 let invalid = self
                     .snapshot
                     .as_ref()
-                    .and_then(|snapshot| draft.validate(snapshot).err())
-                    .filter(|validation| validation.text == e);
-                self.refused(invalid);
-                self.error = Some(e);
+                    .and_then(|snapshot| draft.validate(snapshot).err());
+                self.refused_or_failed(invalid, e);
             }
         }
     }
@@ -5556,7 +5586,7 @@ impl Encounters {
     /// form, no focus and no text: it says why.
     fn make_it_yours(&mut self, slot: usize, focus: forms::CreatureField, active: &Campaign) {
         if self.creature_dirty() {
-            self.error = Some(BLOCKED_BY_CREATURE.to_owned());
+            self.fail(BLOCKED_BY_CREATURE.to_owned());
             return;
         }
         let result = (|| -> Result<CreatureEditor, String> {
@@ -5625,7 +5655,7 @@ impl Encounters {
                 self.open_creature_form(editor);
                 self.error = None;
             }
-            Err(e) => self.error = Some(e),
+            Err(e) => self.fail(e),
         }
     }
 
@@ -5692,7 +5722,7 @@ impl Encounters {
                     snapshot.basis = Some(basis);
                 }
                 self.forget_ready_lines();
-                self.error = Some(e);
+                self.fail(e);
             }
         }
     }
@@ -5750,13 +5780,13 @@ impl Encounters {
             }
             Err(e) => {
                 self.forget_ready_lines();
-                self.error = Some(e);
+                self.fail(e);
             }
         }
     }
     /// The DM did what the message asked, so it goes.
     fn clear_creature_block(&mut self) {
-        if self.error.as_deref() == Some(BLOCKED_BY_CREATURE) {
+        if self.error_text() == Some(BLOCKED_BY_CREATURE) {
             self.error = None;
         }
     }
@@ -5778,7 +5808,7 @@ impl Encounters {
                     from: String::new(),
                 };
                 self.creature_saved(active, modules);
-                self.error = warning;
+                self.fail_with(warning);
                 // A creature made up beside the roster joins it at its first Save, with a
                 // result whose Undo takes it back.
                 if let Some(id) = made_up {
@@ -5804,7 +5834,7 @@ impl Encounters {
     /// in Add participants' place; its first Save writes it and adds it to the roster.
     pub fn new_creature(&mut self) {
         if self.creature_dirty() {
-            self.error = Some(BLOCKED_BY_CREATURE.to_owned());
+            self.fail(BLOCKED_BY_CREATURE.to_owned());
             return;
         }
         self.clear_notice();
@@ -5988,7 +6018,7 @@ impl Encounters {
                 self.go_to_run = true;
             }
             Err(error) => {
-                self.error = Some(format!(
+                self.fail(format!(
                     "The run open at last close did not reopen: {error}"
                 ));
             }
@@ -6019,7 +6049,7 @@ impl Encounters {
         self.run = None;
         self.read_runs_again(active);
         if fault.is_some() {
-            self.error = fault;
+            self.fail_with(fault);
         }
     }
     /// AB1: a folder that held this campaign's runs and is now gone is a read failure, not an
@@ -6096,15 +6126,14 @@ impl Encounters {
         if draft.baseline.is_some() {
             match Draft::open(&active.path, &draft.path) {
                 Ok(d) => self.draft = Some(d),
-                Err(e) => self.error = Some(e),
+                Err(e) => self.fail(e),
             }
         }
         // Its refusal was the discarded draft's: the words go with it. The watch stays for its
         // path, so the saved encounter (or the draft that Undo brings back) is checked again.
-        if self.shows_validation_error() {
+        if matches!(self.error, Some(EditorMessage::Refused(_))) {
             self.error = None;
         }
-        self.validation_error = None;
         self.validated = None;
         self.discarded = Some(draft);
         self.discarded_group = None;
@@ -6360,8 +6389,9 @@ impl Encounters {
         for line in self.removal_lines(frame) {
             messages.kept(line);
         }
-        if let Some(error) = &self.error {
-            let fault = design::outcome::FaultMessage::new(&EncounterFault::Failed(error.clone()));
+        if let Some(error) = self.error_text() {
+            let fault =
+                design::outcome::FaultMessage::new(&EncounterFault::Failed(error.to_owned()));
             messages.outcome(fault);
         }
         if let Some(folder) = self
@@ -6602,13 +6632,12 @@ impl Encounters {
         // the cause that the owned groups' next step answers.
         let (groups_reason, groups_cause) = groups_reason.unzip();
         if let Some(error) = self.error.clone()
-            && groups_cause.as_deref() != Some(error.as_str())
+            && groups_cause.as_deref() != Some(error.text())
         {
             // A deleted entry and an unreadable file are stated in the rows' tone too. A refused
             // Start says first that no fight started (SE3, AE4), while the check it answers holds.
             let start = self.start_refused.as_ref().filter(|(draft, answers, _)| {
-                *answers == error
-                    && self.shows_validation_error()
+                matches!(&error, EditorMessage::Refused(invalid) if invalid.text == *answers)
                     && self
                         .draft
                         .as_ref()
@@ -6616,10 +6645,8 @@ impl Encounters {
             });
             let fault = if let Some((_, _, refusal)) = start {
                 EncounterFault::StartRefused(refusal.clone())
-            } else if self.error_tone() == Tone::Warning {
-                EncounterFault::Invalid(error)
             } else {
-                EncounterFault::Failed(error)
+                error.fault()
             };
             messages.outcome(FaultMessage::new(&fault));
         }
@@ -6840,7 +6867,7 @@ impl Encounters {
                         true
                     }
                     Err(error) => {
-                        self.error = Some(error);
+                        self.fail(error);
                         false
                     }
                 }
@@ -6883,7 +6910,7 @@ impl Encounters {
                         true
                     }
                     Err(error) => {
-                        self.error = Some(format!("The run did not come back: {error}"));
+                        self.fail(format!("The run did not come back: {error}"));
                         false
                     }
                 }
@@ -6892,7 +6919,7 @@ impl Encounters {
             KeptResult::CreatureMade(id) => self.undo_made_creature(id, campaign),
             KeptResult::CreatureDiscarded => {
                 if self.creature_dirty() {
-                    self.error = Some(BLOCKED_BY_CREATURE.to_owned());
+                    self.fail(BLOCKED_BY_CREATURE.to_owned());
                     return false;
                 }
                 let Some(editor) = self.discarded_creature.take() else {
@@ -6913,7 +6940,7 @@ impl Encounters {
                     self.reload_snapshot(active, modules);
                 }
                 let Some(removed) = self.removed.get(&id) else {
-                    self.error = Some(format!(
+                    self.fail(format!(
                         "The {noun} did not come back: a note with its id or its path is in \
                          the campaign now."
                     ));
@@ -6929,8 +6956,7 @@ impl Encounters {
                         true
                     }
                     Err(error) => {
-                        self.error =
-                            Some(format!("The {} did not come back: {error}", removed.noun()));
+                        self.fail(format!("The {} did not come back: {error}", removed.noun()));
                         false
                     }
                 }
@@ -6969,7 +6995,7 @@ impl Encounters {
     /// History. It opens, and leaves a result whose Undo removes the new note.
     fn duplicate(&mut self, active: &Campaign, campaigns: &Campaigns, path: &str) {
         if self.draft_dirty() {
-            self.error = Some(BLOCKED_BY_DRAFT.to_owned());
+            self.fail(BLOCKED_BY_DRAFT.to_owned());
             return;
         }
         let made = (|| -> Result<(Duplicated, Option<String>), String> {
@@ -7042,10 +7068,10 @@ impl Encounters {
                 self.saved = true;
                 self.list_act(ListAction::Edit(path), active, campaigns);
                 if warning.is_some() {
-                    self.error = warning;
+                    self.fail_with(warning);
                 }
             }
-            Err(error) => self.error = Some(error),
+            Err(error) => self.fail(error),
         }
     }
 
@@ -7069,7 +7095,7 @@ impl Encounters {
             .as_ref()
             .is_some_and(|editor| editor.path == made.path);
         if open && self.creature_dirty() {
-            self.error = Some(format!(
+            self.fail(format!(
                 "{name} has changes that are not saved. Save or discard them first."
             ));
             return false;
@@ -7084,7 +7110,7 @@ impl Encounters {
             .as_ref()
             .is_some_and(|draft| named(&draft.saved_setup.roster))
         {
-            self.error = Some(format!(
+            self.fail(format!(
                 "{name} stays. The saved encounter uses it. Remove its row and save first."
             ));
             return false;
@@ -7092,7 +7118,7 @@ impl Encounters {
         let path = match note_path(&active.path, &made.path) {
             Ok(path) => path,
             Err(error) => {
-                self.error = Some(error);
+                self.fail(error);
                 return false;
             }
         };
@@ -7112,17 +7138,17 @@ impl Encounters {
                 }
                 self.reload_snapshot(active, modules);
                 self.saved = true;
-                self.error = outcome.words(&path);
+                self.fail_with(outcome.words(&path));
                 true
             }
             Written::Refused(Refusal::Changed | Refusal::Exists) => {
-                self.error = Some(format!(
+                self.fail(format!(
                     "{name} changed since it was made. Nothing was removed."
                 ));
                 false
             }
             outcome => {
-                self.error = Some(outcome.words(&path).unwrap_or_default());
+                self.fail(outcome.words(&path).unwrap_or_default());
                 false
             }
         }
@@ -7140,7 +7166,7 @@ impl Encounters {
             .as_ref()
             .is_some_and(|draft| draft.path == made.path);
         if open && self.draft_dirty() {
-            self.error = Some(format!(
+            self.fail(format!(
                 "{name} has changes that are not saved. Save or discard them first."
             ));
             return false;
@@ -7154,13 +7180,13 @@ impl Encounters {
                 .filter(|template| template.path == made.path)?;
             list::removal_blocked(&snapshot.templates, &self.runs_now(), template)
         }) {
-            self.error = Some(format!("{name} stays. {reason}"));
+            self.fail(format!("{name} stays. {reason}"));
             return false;
         }
         let path = match note_path(&active.path, &made.path) {
             Ok(path) => path,
             Err(error) => {
-                self.error = Some(error);
+                self.fail(error);
                 return false;
             }
         };
@@ -7175,17 +7201,17 @@ impl Encounters {
                 self.reload_snapshot(active, modules);
                 self.saved = true;
                 // The file is gone; when the system did not confirm it, the DM reads that.
-                self.error = outcome.words(&path);
+                self.fail_with(outcome.words(&path));
                 true
             }
             Written::Refused(Refusal::Changed | Refusal::Exists) => {
-                self.error = Some(format!(
+                self.fail(format!(
                     "{name} changed since it was made. Nothing was removed."
                 ));
                 false
             }
             outcome => {
-                self.error = Some(outcome.words(&path).unwrap_or_default());
+                self.fail(outcome.words(&path).unwrap_or_default());
                 false
             }
         }
@@ -7208,10 +7234,10 @@ impl Encounters {
                 self.reload_snapshot(active, campaigns.modules());
                 self.saved = true;
                 if unsynced.is_some() {
-                    self.error = unsynced;
+                    self.fail_with(unsynced);
                 }
             }
-            Err(error) => self.error = Some(error),
+            Err(error) => self.fail(error),
         }
     }
     pub fn list_act(&mut self, action: ListAction, active: &Campaign, campaigns: &Campaigns) {
@@ -7227,7 +7253,7 @@ impl Encounters {
                     self.error = None;
                     self.message = None;
                 }
-                Err(e) => self.error = Some(e),
+                Err(e) => self.fail(e),
             },
             ListAction::RemoveGroup(path) => {
                 self.remove_note(active, campaigns, &path, "encounter_group");
@@ -7256,7 +7282,7 @@ impl Encounters {
                     .and_then(|run| run.path())
                     .is_some_and(|open| open == path)
                 {
-                    self.error = Some("Close this run before deleting its save.".to_owned());
+                    self.fail("Close this run before deleting its save.".to_owned());
                     return;
                 }
                 let deleted = self
@@ -7271,7 +7297,7 @@ impl Encounters {
                         self.error = None;
                         self.read_runs_again(active);
                     }
-                    Some(Err(e)) => self.error = Some(e),
+                    Some(Err(e)) => self.fail(e),
                     None => {}
                 }
             }
@@ -7284,7 +7310,7 @@ impl Encounters {
                     self.error = None;
                     self.message = None;
                 }
-                Err(e) => self.error = Some(e),
+                Err(e) => self.fail(e),
             },
             ListAction::Run(path) => self.run_path(&path, active, campaigns.modules()),
         }
@@ -7300,8 +7326,7 @@ impl Encounters {
             .zip(self.draft.as_ref())
             .and_then(|(snapshot, draft)| draft.validate(snapshot).err())
         {
-            self.error = Some(error.text.clone());
-            self.start_refused(Some(error));
+            self.start_refused(error);
             return;
         }
         // The new fight is decided first, with every refusal; then an ended fight still open
@@ -7311,8 +7336,7 @@ impl Encounters {
                 if let Err(error) = self.close_ended_run(active) {
                     // The new fight's untouched setup goes: it would only be a line to remove.
                     let fault = run.remove_untouched_setup();
-                    self.error =
-                        Some(fault.map_or_else(|| error.clone(), |f| format!("{error} {f}")));
+                    self.fail(fault.map_or_else(|| error.clone(), |f| format!("{error} {f}")));
                     return;
                 }
                 self.install_run(run);
@@ -7326,8 +7350,10 @@ impl Encounters {
                     .zip(self.draft.as_ref())
                     .and_then(|(snapshot, draft)| draft.validate(snapshot).err())
                     .filter(|validation| validation.text == error);
-                self.start_refused(invalid);
-                self.error = Some(error);
+                match invalid {
+                    Some(invalid) => self.start_refused(invalid),
+                    None => self.refused_or_failed(None, error),
+                }
             }
         }
     }
@@ -7425,12 +7451,12 @@ impl Encounters {
         }
         // The commit's answer (a failed save) after the standing reasons, so it never moves
         // the choice the DM pressed. Only a rules commit sets it, and only it ends it.
-        for e in [&self.settings.rules_error, &self.error]
+        for e in [self.settings.rules_error.as_deref(), self.error_text()]
             .into_iter()
             .flatten()
         {
             messages.outcome(design::outcome::FaultMessage::new(&EncounterFault::Failed(
-                e.clone(),
+                e.to_owned(),
             )));
         }
         if self.draft_dirty() {
@@ -8665,14 +8691,13 @@ mod tests {
             snapshot: Some(snapshot),
             validation_path: Some(draft.path.clone()),
             draft: Some(draft),
-            error: Some(error.text.clone()),
-            validation_error: Some(error),
+            error: Some(EditorMessage::Refused(error)),
             refusal_watch: true,
             ..Default::default()
         };
         encounters.draft.as_mut().unwrap().setup.roster.pop();
         encounters.refresh_validation_error(false, true);
-        assert!(encounters.error.as_ref().unwrap().starts_with(
+        assert!(encounters.error_text().unwrap().starts_with(
             "Choose a replacement for the Cinder Wolf row before you save or start a fight."
         ));
         let missing = encounters.draft.as_ref().unwrap().setup.roster.clone();
@@ -8681,7 +8706,7 @@ mod tests {
         assert!(encounters.error.is_none());
         encounters.draft.as_mut().unwrap().setup.roster = missing;
         encounters.refresh_validation_error(false, true);
-        assert!(encounters.error.as_ref().unwrap().starts_with(
+        assert!(encounters.error_text().unwrap().starts_with(
             "Choose a replacement for the Cinder Wolf row before you save or start a fight."
         ));
 
@@ -8690,8 +8715,7 @@ mod tests {
         encounters.active = Some(active.clone());
         let shows = |encounters: &Encounters, words: &str| {
             encounters
-                .error
-                .as_deref()
+                .error_text()
                 .is_some_and(|error| error.starts_with(words))
         };
         let one = "Choose a replacement for the Cinder Wolf row before you save or start a fight.";
@@ -8718,10 +8742,7 @@ mod tests {
         // A check that passes clears the stored refusal.
         encounters.draft.as_mut().unwrap().setup.roster.clear();
         let _ = encounters.editor_frame(&active);
-        assert!(
-            encounters.error.is_none() && encounters.validation_error.is_none(),
-            "refusal-cleared-on-pass"
-        );
+        assert!(encounters.error.is_none(), "refusal-cleared-on-pass");
     }
 
     #[test]
@@ -9171,7 +9192,7 @@ mod tests {
         let before = fs::read_dir(dir.path().join("Encounters")).unwrap().count();
         encounters.start_fight_with(&with_bandit, &active, &[]);
         assert!(encounters.run.is_none());
-        assert_eq!(encounters.error.as_deref(), Some(BLOCKED_BY_DRAFT));
+        assert_eq!(encounters.error_text(), Some(BLOCKED_BY_DRAFT));
         assert_eq!(
             fs::read_dir(dir.path().join("Encounters")).unwrap().count(),
             before
@@ -9187,14 +9208,14 @@ mod tests {
             kept,
             "New fight keeps it"
         );
-        assert_eq!(encounters.error.as_deref(), Some(BLOCKED_BY_DRAFT));
+        assert_eq!(encounters.error_text(), Some(BLOCKED_BY_DRAFT));
         encounters.error = None;
         assert_eq!(
             encounters.new_group_in_plan(),
             PlanOpen::Refused(BLOCKED_BY_DRAFT)
         );
         assert!(encounters.group_draft.is_none(), "New group is refused");
-        assert_eq!(encounters.error.as_deref(), Some(BLOCKED_BY_DRAFT));
+        assert_eq!(encounters.error_text(), Some(BLOCKED_BY_DRAFT));
         encounters.error = None;
         assert_eq!(
             encounters.open_group_in_plan("Groups/Any.md", &active),
@@ -9205,7 +9226,7 @@ mod tests {
             "a group is not opened over it"
         );
         assert_eq!(encounters.draft.as_ref().map(|d| d.id), kept);
-        assert_eq!(encounters.error.as_deref(), Some(BLOCKED_BY_DRAFT));
+        assert_eq!(encounters.error_text(), Some(BLOCKED_BY_DRAFT));
         // A changed group holds them too, with the group's own reason.
         let mut encounters = fresh();
         encounters.group_draft = Some(GroupDraft::new());
@@ -9223,7 +9244,7 @@ mod tests {
             "no new fight over the changed group"
         );
         assert_eq!(
-            encounters.error.as_deref(),
+            encounters.error_text(),
             Some(design::Unsaved::Group.reason())
         );
         // With nothing unsaved, New fight opens its draft.
@@ -10153,7 +10174,7 @@ mod tests {
         );
         editor.open_run(&campaign, &[]);
         assert_eq!(
-            editor.error.as_deref(),
+            editor.error_text(),
             Some("Save the encounter before running it.")
         );
         assert_eq!(
@@ -10200,24 +10221,20 @@ mod tests {
         // The row says the same fault in the same tone, and so does the save row's word (R41).
         assert!(invalid.tone == missing_creature_tone(None));
         assert_eq!(invalid.diagnosis().tone(), Some(invalid.tone));
+        // The footer says it in that tone too, by the footer's one rule for refusals.
+        assert_eq!(
+            EditorMessage::Refused(invalid.clone()).fault(),
+            EncounterFault::Invalid(invalid.text.clone())
+        );
         let mut encounters = Encounters {
             snapshot: Some(deleted),
             validation_path: Some(draft.path.clone()),
             draft: Some(draft),
-            error: Some(invalid.text.clone()),
-            validation_error: Some(invalid.clone()),
+            error: Some(EditorMessage::Refused(invalid)),
             refusal_watch: true,
             ..Default::default()
         };
-        assert!(encounters.error_tone() == Tone::Warning);
-        // Another message with the same last sentence is not that fault, so it is an error.
-        encounters.error = Some(format!("The file did not save. {}", invalid.text));
-        assert!(encounters.error_tone() == Tone::Error);
-        encounters.validation_error = None;
-        assert!(encounters.error_tone() == Tone::Error);
         // The fault ends when the row goes: no message stays behind.
-        encounters.error = Some(invalid.text.clone());
-        encounters.validation_error = Some(invalid);
         let roster = encounters.draft.as_ref().unwrap().setup.roster.clone();
         encounters.draft.as_mut().unwrap().setup.roster.clear();
         encounters.refresh_validation_error(false, true);
@@ -10256,9 +10273,6 @@ mod tests {
         );
         encounters.snapshot = Some(snapshot);
         encounters.draft = Some(draft);
-        encounters.error = Some(invalid.text.clone());
-        encounters.validation_error = Some(invalid);
-        assert!(encounters.error_tone() == Tone::Error);
         // Round 23 AD2: two files that claim one identity are a warning, as Library shows them,
         // in the message and in the row. The fight stays blocked until the identity is clear.
         fs::write(&file, &original).unwrap();
@@ -10295,10 +10309,6 @@ mod tests {
             ),
             "#530: two files that claim the creature"
         );
-        encounters.snapshot = Some(snapshot);
-        encounters.error = Some(invalid.text.clone());
-        encounters.validation_error = Some(invalid);
-        assert!(encounters.error_tone() == Tone::Warning);
     }
 
     /// FD7 family: an encounter's faults name the roster row as the DM sees it, never its key or a
@@ -10517,8 +10527,7 @@ mod tests {
         assert!(editor.run.is_none());
         assert!(
             editor
-                .error
-                .as_ref()
+                .error_text()
                 .is_some_and(|error| error.contains("Wolf"))
         );
         assert_eq!(fs::read_to_string(dir.path().join(&path)).unwrap(), flagged);
@@ -10646,7 +10655,7 @@ mod tests {
         assert_eq!(editor.run().unwrap().live_info().unwrap().id, current);
         assert_eq!(fs::read(&path).unwrap(), bytes);
         editor.run_path(&template, &campaign, &[]);
-        assert_eq!(editor.error.as_deref(), Some(BLOCKED_BY_RUN));
+        assert_eq!(editor.error_text(), Some(BLOCKED_BY_RUN));
         assert_eq!(editor.run().unwrap().live_info().unwrap().id, current);
         assert!(
             editor.draft.is_some(),
@@ -10656,7 +10665,7 @@ mod tests {
         // Continue fight is refused while another run is open, and changes nothing.
         editor.error = None;
         editor.continue_saved_run(&path, &campaign);
-        assert_eq!(editor.error.as_deref(), Some(BLOCKED_BY_RUN));
+        assert_eq!(editor.error_text(), Some(BLOCKED_BY_RUN));
         assert_eq!(editor.run().unwrap().live_info().unwrap().id, current);
         assert_eq!(fs::read(&path).unwrap(), bytes);
         // With the slot free, it opens that run, and the app answers by the rule with the

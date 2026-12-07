@@ -1806,10 +1806,7 @@ impl Encounters {
                     .filter(|refusal| refusal.text() == e)
                 {
                     Some(refusal) => self.refuse_group_save(&refusal),
-                    None => {
-                        self.refused(None);
-                        self.error = Some(e);
-                    }
+                    None => self.refused_or_failed(None, e),
                 }
             }
         }
@@ -1818,8 +1815,10 @@ impl Encounters {
     /// Save's check refused the group draft: the watch starts, and the footer says the fault
     /// only when no other place does.
     fn refuse_group_save(&mut self, refusal: &Refusal) {
-        self.refused(Some(refusal.into()));
-        self.error = refusal.footer().map(str::to_owned);
+        self.refused(refusal.into());
+        if refusal.footer().is_none() {
+            self.error = None;
+        }
     }
 
     /// Whether something else still has this group's old name. A link with that name may mean
@@ -1852,7 +1851,7 @@ impl Encounters {
         if draft.baseline.is_some() {
             match GroupDraft::open(&active.path, &draft.path) {
                 Ok(reopened) => self.group_draft = Some(reopened),
-                Err(e) => self.error = Some(e),
+                Err(e) => self.fail(e),
             }
         }
         self.discarded_group = Some(draft);
@@ -2201,10 +2200,12 @@ impl Encounters {
         let live =
             refusal.and_then(|refusal| refusal.footer().map(|words| (words, refusal.diagnosis())));
         let reason = match (self.error.clone(), live) {
-            (Some(error), Some((words, found))) if error == words => {
-                Some(super::EncounterFault::refusal(error, found))
+            (Some(super::EditorMessage::Refused(invalid)), Some((words, found)))
+                if invalid.text == words =>
+            {
+                Some(super::EncounterFault::refusal(invalid.text, found))
             }
-            (Some(error), _) => Some(super::EncounterFault::Failed(error)),
+            (Some(error), _) => Some(super::EncounterFault::Failed(error.into_text())),
             (None, Some((words, found))) => {
                 Some(super::EncounterFault::refusal(words.to_owned(), found))
             }
@@ -2488,9 +2489,8 @@ mod tests {
         let error = group.validate(&snapshot, None).unwrap_err();
         let mut encounters = Encounters {
             validation_path: Some(group.path.clone()),
-            validation_error: Some(error.clone().into()),
             refusal_watch: true,
-            error: Some(error),
+            error: Some(crate::encounters::EditorMessage::Refused(error.into())),
             snapshot: Some(snapshot),
             group_draft: Some(group),
             ..Default::default()
@@ -2505,15 +2505,14 @@ mod tests {
             .setup
             .members
             .clear();
+        let reached = encounters.validation_reached;
         encounters.refresh_validation_error(true, true);
-        // The recheck finds the new fault. Its reason is beside Save (`Add a creature first.`),
-        // so the footer does not say it again (G122: one place for each refusal).
+        // The recheck runs on the edit. The new fault's reason is beside Save (`Add a creature
+        // first.`), so the footer does not say it again (G122: one place for each refusal).
         assert_eq!(
-            encounters
-                .validation_error
-                .as_ref()
-                .map(|invalid| invalid.text.as_str()),
-            Some("This group is empty. Add at least one creature.")
+            encounters.validation_reached,
+            reached + 1,
+            "the recheck ran"
         );
         assert!(encounters.error.is_none(), "{:?}", encounters.error);
     }
@@ -2961,7 +2960,7 @@ mod tests {
         encounters.new_group_in_plan();
         encounters.save_group_draft(&ctx, &campaign, &[]);
         assert!(encounters.group_open_in_plan());
-        assert!(encounters.error.as_deref().unwrap().contains("empty"));
+        assert!(encounters.error_text().unwrap().contains("empty"));
         assert_eq!(encounters.saved_for_plan, None);
     }
 
@@ -3751,13 +3750,7 @@ mod tests {
         };
         encounters.save_group_draft(&ctx, &campaign, &[]);
         assert!(encounters.error.is_none(), "{:?}", encounters.error);
-        assert_eq!(
-            encounters
-                .validation_error
-                .as_ref()
-                .map(|invalid| invalid.text.as_str()),
-            Some(GONE_ENCOUNTER)
-        );
+        assert!(encounters.refusal_watch, "the refusal starts the watch");
         encounters.group_draft.as_mut().unwrap().name = "Renamed again".into();
         encounters.refresh_validation_error(true, true);
         assert!(encounters.error.is_none(), "{:?}", encounters.error);

@@ -427,7 +427,7 @@ impl super::Encounters {
                     }
                     self.error = None;
                 }
-                Err(error) => self.error = Some(error),
+                Err(error) => self.fail(error),
             }
             return;
         }
