@@ -31,11 +31,14 @@ src/world/lines.rs fact-owner 1
 # Library's `undo_dependency` each write and, on a fault, write back, so each has two.
 # `members::ByHand::save` writes a party member made by hand: one guarded write, new or over the
 # bytes it read.
+# `markdown_events::offset_events` is the one offset parse of Markdown: it corrects the start of a
+# tab-indented list item that pulldown-cmark puts on the line before.
 crates/campaign/src/file_batch.rs ban-allow 9
 crates/campaign/src/file_batch/owned.rs ban-allow 2
 crates/campaign/src/file_batch/trash.rs ban-allow 3
 crates/campaign/src/file_batch/wav.rs ban-allow 1
 crates/character/src/character/cache.rs ban-allow 3
+crates/content/src/markdown_events.rs ban-allow 1
 src/campaign_content.rs ban-allow 5
 src/campaigns.rs ban-allow 2
 src/combat_sync.rs ban-allow 1

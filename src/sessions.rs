@@ -1814,7 +1814,9 @@ pub fn add_scene(body: &str, words: &str) -> Result<String, NotShown> {
 pub fn rename_links(body: &mut String, old: &str, new: &str) -> bool {
     let mut excluded = Vec::new();
     let mut block = None;
-    for (event, range) in pulldown_cmark::Parser::new(body).into_offset_iter() {
+    for (event, range) in
+        splat_content::markdown_events::offset_events(body, pulldown_cmark::Options::empty())
+    {
         match event {
             pulldown_cmark::Event::Start(pulldown_cmark::Tag::CodeBlock(_)) => {
                 block = Some(range.start)
@@ -2820,7 +2822,7 @@ fn reference(words: &str) -> Option<&str> {
 /// The one reading of a note's structure for the rewards record (F7): insertion, `In notes`,
 /// the XP choice and Undo all ask it.
 fn outline(text: &str) -> Outline<'_> {
-    use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+    use pulldown_cmark::{Event, Options, Tag, TagEnd};
     /// A list item being read: its range, where its words start, and its `XP` item.
     struct Open<'a> {
         range: std::ops::Range<usize>,
@@ -2834,7 +2836,7 @@ fn outline(text: &str) -> Outline<'_> {
     };
     let mut items: Vec<Open> = Vec::new();
     let options = Options::ENABLE_TABLES | Options::ENABLE_WIKILINKS;
-    for (event, range) in Parser::new_ext(text, options).into_offset_iter() {
+    for (event, range) in splat_content::markdown_events::offset_events(text, options) {
         match event {
             Event::Start(Tag::Item) => items.push(Open {
                 range,

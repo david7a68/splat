@@ -5,7 +5,7 @@ use crate::design::{
     self,
     reader::{self as reader_style},
 };
-use pulldown_cmark::{Event, Options, Parser, Tag};
+use pulldown_cmark::{Event, Options, Tag};
 use splat::content::{
     Entry, Reference,
     dice_text::{self, D20, RollLink},
@@ -102,7 +102,9 @@ pub fn vital_checks(
 
 fn vital_lines(body: &str) -> Vec<std::ops::Range<usize>> {
     let mut lines = Vec::new();
-    for (event, range) in Parser::new_ext(body, Options::ENABLE_TABLES).into_offset_iter() {
+    for (event, range) in
+        splat_content::markdown_events::offset_events(body, Options::ENABLE_TABLES)
+    {
         if matches!(event, Event::Start(Tag::Paragraph)) {
             let mut start = range.start;
             for line in body[range].split_inclusive('\n') {
@@ -226,7 +228,9 @@ pub fn authored_prose(body: &str) -> String {
     let mut depth = 0usize;
     let mut data = false;
     let mut output = String::new();
-    for (event, range) in Parser::new_ext(body, Options::ENABLE_TABLES).into_offset_iter() {
+    for (event, range) in
+        splat_content::markdown_events::offset_events(body, Options::ENABLE_TABLES)
+    {
         match event {
             Event::Html(text) if text.trim().starts_with("<!-- splat:") => data = true,
             Event::Start(tag) => {
@@ -236,7 +240,10 @@ pub fn authored_prose(body: &str) -> String {
                     } else if !matches!(tag, Tag::Paragraph)
                         || !block_anchor(body[range.clone()].trim())
                     {
-                        output.push_str(&body[range]);
+                        // From its line's start: the indentation before a list's marker is
+                        // its items' column, which its later items share.
+                        let line = body[..range.start].rfind('\n').map_or(0, |at| at + 1);
+                        output.push_str(&body[line..range.end]);
                         output.push_str("\n\n");
                     }
                 }
@@ -572,11 +579,14 @@ mod tests {
 
     #[test]
     fn custom_prose_around_structured_data_is_preserved() {
-        let body = "Before.\n\n<!-- splat:values path=splat_creature -->\n\n| Field | Value |\n| --- | --- |\n| size | medium |\n\n### Notes\n\nAfter.\n\n- Keep this list.\n";
+        let body = "Before.\n\n<!-- splat:values path=splat_creature -->\n\n| Field | Value |\n| --- | --- |\n| size | medium |\n\n### Notes\n\nAfter.\n\n  - Keep this list.\n  - And this.\n";
         let result = authored_prose(body);
         assert!(result.contains("Before."));
         assert!(result.contains("After."));
-        assert!(result.contains("- Keep this list."));
+        assert!(
+            result.contains("  - Keep this list.\n  - And this."),
+            "an indented list keeps its column: {result:?}"
+        );
         assert!(!result.contains("medium"));
     }
 

@@ -33,8 +33,7 @@ const OPTIONS: Options = Options::ENABLE_TABLES
 
 /// Where each link that can be followed is in a text, markup included, and where it goes.
 pub(crate) fn links(text: &str) -> Vec<(Range<usize>, LinkTarget)> {
-    Parser::new_ext(text, OPTIONS)
-        .into_offset_iter()
+    splat_content::markdown_events::offset_events(text, OPTIONS)
         .filter_map(|(event, range)| {
             let Event::Start(Tag::Link {
                 link_type,

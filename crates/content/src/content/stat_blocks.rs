@@ -5,7 +5,8 @@ use super::{
     Entry, Mapping, Value,
     layout::{self, Document, Flag, FlagKind, Table},
 };
-use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+use crate::markdown_events::offset_events;
+use pulldown_cmark::{Event, Options, Tag, TagEnd};
 
 const ABILITIES: &[(&str, &str)] = &[
     ("Str", "strength"),
@@ -177,7 +178,7 @@ pub(super) fn without_marked_stats(text: &str, kind: &str) -> String {
     let mut pending = None;
     let mut heading = None;
     let mut touched = std::collections::HashSet::new();
-    for (event, range) in Parser::new_ext(text, Options::ENABLE_TABLES).into_offset_iter() {
+    for (event, range) in offset_events(text, Options::ENABLE_TABLES) {
         match event {
             Event::Start(Tag::Heading { .. }) => {
                 heading = Some(text[range].trim().trim_start_matches('#').trim().to_owned());
@@ -206,8 +207,7 @@ pub(super) fn without_marked_stats(text: &str, kind: &str) -> String {
     for range in ranges.into_iter().rev() {
         out.replace_range(range, "");
     }
-    let headings: Vec<_> = Parser::new(&out)
-        .into_offset_iter()
+    let headings: Vec<_> = offset_events(&out, Options::empty())
         .filter_map(|(event, range)| {
             matches!(event, Event::Start(Tag::Heading { .. })).then_some(range)
         })
@@ -465,8 +465,7 @@ fn metadata<'a>(source: &'a str, kind: &str, key: &str) -> Vec<&'a str> {
         return Vec::new();
     };
     let range = section.range();
-    Parser::new(&source[range.clone()])
-        .into_offset_iter()
+    offset_events(&source[range.clone()], Options::empty())
         .filter_map(|(event, span)| {
             if matches!(event, Event::Start(Tag::Paragraph)) {
                 source[range.start + span.start..range.start + span.end]
@@ -1668,8 +1667,7 @@ pub fn data_roots(kind: &str) -> &'static [&'static str] {
 }
 
 pub fn insert_section(text: &str, body: &str) -> String {
-    let at = Parser::new(text)
-        .into_offset_iter()
+    let at = offset_events(text, Options::empty())
         .find_map(|(event, range)| {
             matches!(
                 event,
@@ -2014,8 +2012,7 @@ pub fn invalid_vital(entry: &Entry, key: &str) -> Option<String> {
 
 fn without_printed_record(body: &str) -> String {
     let mut out = body.to_owned();
-    let ranges: Vec<_> = Parser::new(body)
-        .into_offset_iter()
+    let ranges: Vec<_> = offset_events(body, Options::empty())
         .filter_map(|(event, range)| {
             (matches!(event, Event::Start(Tag::BlockQuote(_)))
                 && body[range.clone()].starts_with(PRINTED_BLOCK))
@@ -2057,7 +2054,7 @@ pub fn reading_body(entry: &Entry, body: &str) -> String {
     };
     let mut ranges = Vec::new();
     let section_range = stat_section.range();
-    for (event, range) in Parser::new(&body[section_range.clone()]).into_offset_iter() {
+    for (event, range) in offset_events(&body[section_range.clone()], Options::empty()) {
         if matches!(event, Event::Start(Tag::Paragraph)) {
             let range = section_range.start + range.start..section_range.start + range.end;
             let raw = body[range.clone()].trim();
@@ -2143,7 +2140,7 @@ pub fn reading_body(entry: &Entry, body: &str) -> String {
     for range in ranges.into_iter().rev() {
         out.replace_range(range, "");
     }
-    if let Some((_, range)) = Parser::new(&out).into_offset_iter().find(|(event, range)| {
+    if let Some((_, range)) = offset_events(&out, Options::empty()).find(|(event, range)| {
         matches!(
             event,
             Event::Start(Tag::Heading {

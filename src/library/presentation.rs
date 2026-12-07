@@ -171,18 +171,20 @@ pub fn list_subtitle(line: &str, source: Option<&str>) -> String {
 
 /// Offer a precise first-H1 repair, preserving every other byte.
 pub fn heading_fix(text: &str, entry: &Entry) -> Option<(String, String)> {
-    let range = Parser::new(&entry.body)
-        .into_offset_iter()
-        .find_map(|(event, range)| {
-            matches!(
-                event,
-                Event::Start(Tag::Heading {
-                    level: HeadingLevel::H1,
-                    ..
-                })
-            )
-            .then_some(range)
-        })?;
+    let range = splat_content::markdown_events::offset_events(
+        &entry.body,
+        pulldown_cmark::Options::empty(),
+    )
+    .find_map(|(event, range)| {
+        matches!(
+            event,
+            Event::Start(Tag::Heading {
+                level: HeadingLevel::H1,
+                ..
+            })
+        )
+        .then_some(range)
+    })?;
     let line = entry.body[range.clone()].lines().next()?;
     let old = line.strip_prefix("# ")?.trim();
     if old == entry.name {
@@ -665,32 +667,32 @@ fn joins_across_break(left: &str, right: &str, words: &std::collections::HashSet
 pub fn reading_sections<'a>(body: &'a str, name: &str) -> Vec<ReadingSection<'a>> {
     let body = body.trim_start();
     let body = body.strip_prefix(&format!("# {name}\n")).unwrap_or(body);
-    let headings: Vec<_> = Parser::new(body)
-        .into_offset_iter()
-        .filter_map(|(event, range)| {
-            if matches!(event, Event::Start(Tag::BlockQuote(_)))
-                && body[range.clone()].starts_with("> [!note]- Splat data")
-            {
-                return Some(("Splat data".into(), range));
-            }
-            if !matches!(
-                event,
-                Event::Start(Tag::Heading {
-                    level: HeadingLevel::H2,
-                    ..
-                })
-            ) {
-                return None;
-            }
-            let title = Parser::new(&body[range.clone()])
-                .filter_map(|event| match event {
-                    Event::Text(text) | Event::Code(text) => Some(text.into_string()),
-                    _ => None,
-                })
-                .collect::<String>();
-            Some((title, range))
-        })
-        .collect();
+    let headings: Vec<_> =
+        splat_content::markdown_events::offset_events(body, pulldown_cmark::Options::empty())
+            .filter_map(|(event, range)| {
+                if matches!(event, Event::Start(Tag::BlockQuote(_)))
+                    && body[range.clone()].starts_with("> [!note]- Splat data")
+                {
+                    return Some(("Splat data".into(), range));
+                }
+                if !matches!(
+                    event,
+                    Event::Start(Tag::Heading {
+                        level: HeadingLevel::H2,
+                        ..
+                    })
+                ) {
+                    return None;
+                }
+                let title = Parser::new(&body[range.clone()])
+                    .filter_map(|event| match event {
+                        Event::Text(text) | Event::Code(text) => Some(text.into_string()),
+                        _ => None,
+                    })
+                    .collect::<String>();
+                Some((title, range))
+            })
+            .collect();
     let mut sections = Vec::new();
     let intro = &body[..headings.first().map_or(body.len(), |h| h.1.start)];
     if !intro.trim().is_empty() {

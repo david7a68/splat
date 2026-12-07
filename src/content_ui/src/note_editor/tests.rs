@@ -321,6 +321,24 @@ fn each_leaf_block_and_blank_run_is_one_segment() {
         ],
         "empty items keep their marks, and structural items open as source"
     );
+    // An item indented by a tab is its own line's segment, as one indented by spaces is, and
+    // its mark starts at its marker.
+    let source = "- a\n\t- b\n\t- c\n- d";
+    assert_eq!(
+        texts(source),
+        [
+            ("- a", Item),
+            ("\t- b", Item),
+            ("\t- c", Item),
+            ("- d", Item)
+        ],
+        "tab-indented items"
+    );
+    let marks: Vec<_> = segments(source)
+        .iter()
+        .filter_map(|segment| segment.mark.clone().map(|mark| &source[mark]))
+        .collect();
+    assert_eq!(marks, ["- "; 4], "tab-indented items' marks");
     // A block the caller manages is one segment, whatever it holds: a Splat data call-out
     // (its lines, a list and a blank quote line inside) and a Splat comment.
     fn managed(block: &str) -> Option<String> {
