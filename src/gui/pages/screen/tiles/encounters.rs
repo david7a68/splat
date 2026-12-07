@@ -137,7 +137,8 @@ fn rows_of(
                 RowParts {
                     act: false,
                     link: linked(&item.row),
-                    aside: false,
+                    asides: 0,
+                    menu: false,
                 },
             )
         }))
@@ -404,7 +405,8 @@ fn row(
             content: div().into_any_element(),
             act: Rc::new(|_, _, _| {}),
             act_words: None,
-            aside: None,
+            asides: Vec::new(),
+            menu: None,
         };
     };
     let chosen = root.pages.screen.tab(key, cx).row_focus.held(window, cx) == Some(at);
@@ -512,7 +514,8 @@ fn row(
             cx.notify();
         }),
         act_words: None,
-        aside: None,
+        asides: Vec::new(),
+        menu: None,
     }
 }
 

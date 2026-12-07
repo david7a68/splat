@@ -164,11 +164,46 @@ fn id(words: impl std::fmt::Display) -> ElementId {
 /// Do a plan act through the page's state (the plan's controls, and the DM screen's encounter
 /// tile, whose acts are the plan's).
 pub(crate) fn act(root: &mut SplatRoot, act: PlanAct) {
+    // A rest added to the session being played is the party's rest: it asks in the plan's
+    // footer, and then goes on the Timeline and to D&D Beyond (`crate::rests`).
+    if let PlanAct::Add(kind) = &act
+        && let Some(rest) = crate::rests::Rest::of_kind(*kind)
+        && root.app.plan_rest_asks()
+    {
+        root.app
+            .ask_rest(rest, crate::rests::Who::Party, crate::rests::AskedIn::Plan);
+        return;
+    }
     let ctx = root.ctx.clone();
     let index = root.app.lookup.index();
     with_plan(root, |sessions, _, book, plan| {
         sessions.gv_plan_act(act, book, plan, index.as_deref(), &ctx);
     });
+}
+
+/// The rests' lines in the plan's footer: the ask pressed in the plan, and the party's rest's
+/// result, while the plan shows the session being played (`Rests::lines`). Their presses carry
+/// `SessionAct::Outside` back to the rests.
+fn rest_lines(root: &mut SplatRoot) -> Vec<crate::sessions::page::gpui_facade::FooterLine> {
+    if !root.app.plan_rest_asks() {
+        return Vec::new();
+    }
+    let frame = crate::design::outcome::PaneFrame::new();
+    let mut messages = crate::design::outcome::Messages::new();
+    let campaign = root.app.campaigns.active_campaign().map(|c| c.path);
+    let rests = root.app.rests.lines(
+        &frame,
+        campaign.as_deref(),
+        &crate::rests::AskedIn::Plan,
+        |press| crate::sessions::page::SessionAct::Outside(press.code()),
+    );
+    for line in rests.kept {
+        messages.kept(line);
+    }
+    if let Some(fault) = rests.fault {
+        messages.outcome(fault);
+    }
+    messages.into_plain()
 }
 
 /// A click handler that does `plan_act`.
@@ -265,15 +300,26 @@ pub(super) fn render(
         probes.now.details = vec![px(0.0); view.rows.len()];
         probes.now.folded = view.folded;
     }
-    let lines = with_plan(root, |sessions, settings, book, plan| {
-        sessions.gv_plan_footer(settings, book, plan, index.as_deref(), page_footer)
-    })
-    .unwrap_or_default();
+    let mut lines = rest_lines(root);
+    lines.extend(
+        with_plan(root, |sessions, settings, book, plan| {
+            sessions.gv_plan_footer(settings, book, plan, index.as_deref(), page_footer)
+        })
+        .unwrap_or_default(),
+    );
     let on_press: footer::OnPress = Rc::new(|root, press, _, _| {
+        if let crate::sessions::page::SessionAct::Outside(code) = press.id {
+            if let Some(pressed) = crate::rests::RestPress::from_code(code) {
+                let ctx = root.ctx.clone();
+                root.app.rest_press(pressed, press.ticket, &ctx);
+            }
+            return;
+        }
         with_plan(root, |sessions, _, book, plan| {
             sessions.gv_plan_press(press, book, plan);
         });
     });
+    let rest_blocked = root.app.plan_rest_blocker();
     let footer = footer::lines("plan-footer", &plan_scope(), lines, on_press, cx);
     let travel = travel_block(root, window, cx);
     let fight = fight_block(root, last.width, window, cx);
@@ -296,6 +342,7 @@ pub(super) fn render(
         view,
         (orders, focus),
         menus,
+        rest_blocked,
         Opened { travel, fight },
         Measures {
             probes: &probes,
@@ -379,6 +426,7 @@ fn body(
     view: PlanView,
     (orders, focus): (Vec<Option<RowOrder>>, Vec<Option<gpui::FocusHandle>>),
     menus: [AnyElement; 2],
+    rest_blocked: Option<String>,
     mut opened: Opened,
     measures: Measures<'_>,
     window: &mut Window,
@@ -386,7 +434,7 @@ fn body(
 ) -> AnyElement {
     let probes = measures.probes;
     let heading = plan_heading(&view, cx);
-    let strip = add_strip(&view, menus, cx);
+    let strip = add_strip(&view, menus, rest_blocked, cx);
     let primary_free = std::cell::Cell::new(view.primary_free);
     let mut rows: Vec<AnyElement> = Vec::new();
     let any = !view.rows.is_empty();
@@ -547,6 +595,7 @@ fn plan_heading(view: &PlanView, cx: &mut Context<SplatRoot>) -> AnyElement {
 fn add_strip(
     view: &PlanView,
     [fight, group]: [AnyElement; 2],
+    rest_blocked: Option<String>,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
@@ -556,11 +605,15 @@ fn add_strip(
         .name("Add a scene")
         .density(Density::Read)
         .on_click(on(cx, PlanAct::OpenScene));
+    // A rest for the session being played is the party's rest, off with its reason.
+    let rest_blocked: Option<SharedString> = blocked
+        .map(SharedString::new_static)
+        .or(rest_blocked.map(SharedString::from));
     let rest = kit::Button::quiet("plan-add-long-rest", Kind::LongRest.word())
         .icon(bridge_icon(Kind::LongRest))
         .name("Add Long rest")
         .density(Density::Read)
-        .blocked(blocked)
+        .blocked(rest_blocked.clone())
         .on_click(on(cx, PlanAct::Add(Kind::LongRest)));
     let mut more = kit::MenuButton::new(
         "plan-add-more",
@@ -570,6 +623,11 @@ fn add_strip(
             .density(Density::Read),
     );
     for kind in [Kind::Day, Kind::ShortRest, Kind::Travel, Kind::Event] {
+        let blocked = if kind == Kind::ShortRest {
+            rest_blocked.clone()
+        } else {
+            blocked.map(SharedString::new_static)
+        };
         more = more.item(
             kit::MenuItem::new(kind.word())
                 .icon(bridge_icon(kind))

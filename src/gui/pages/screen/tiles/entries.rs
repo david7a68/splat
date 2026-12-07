@@ -437,7 +437,8 @@ fn results(
                     cx.notify();
                 }),
                 act_words: None,
-                aside: None,
+                asides: Vec::new(),
+                menu: None,
             }
         },
         cx,

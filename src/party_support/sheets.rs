@@ -31,6 +31,12 @@ pub struct Party {
     pub wants_combat_sync: bool,
     /// The members the DM made on the Party page (`members::ByHand`).
     pub by_hand: crate::members::ByHand,
+    /// The fight (its run) that gave each member's value in tonight's values, as the app last
+    /// built them (`drop_rested`).
+    tonight_from: std::collections::BTreeMap<uuid::Uuid, uuid::Uuid>,
+    /// Members whose sheet took a long rest sent from the DM screen, with the fight whose value
+    /// the rest replaced (`long_rest_taken`).
+    rested: std::collections::BTreeMap<uuid::Uuid, uuid::Uuid>,
 }
 impl Party {
     /// A read of the party is running. The rail shows a spinner beside Connected.
@@ -99,31 +105,85 @@ impl Party {
         }
         if self.combat.updated {
             if let Some(record) = self.combat.record().cloned() {
-                // Each read gets here on the frame's thread. With the same sheet, only its age
-                // changes, and that is not worth a write to disk.
-                let same = self
-                    .reader
-                    .sheets
-                    .get(&id)
-                    .is_some_and(|old| old.source.content_hash == record.source.content_hash);
-                if !same {
-                    if let Some(scope) = self.reader.local_scope() {
-                        let saved = crate::hermetic::character_cache()
-                            .and_then(|cache| cache.save(scope, &record))
-                            .map(|_| ());
-                        self.reader.stored(Stored::Sheet(id.clone()), saved);
-                    }
-                    self.reader.save_campaign_copy(&id, &record);
-                }
-                self.reader
-                    .sheets
-                    .insert(id, crate::party_sync::StoredSheet::live(record));
-                self.reader.glances_changed();
+                self.take_read(id, record);
             }
             self.combat.updated = false;
         }
     }
 
+    /// A sheet read outside the reader (a sync's read, the read after a rest the DM sent):
+    /// the party's copy, the cache and the campaign's copy take it. It gets here on the frame's
+    /// thread. With the same sheet, only its age changes, and that is not worth a write to disk.
+    pub fn take_read(&mut self, id: String, record: EntitySnapshot) {
+        let same = self
+            .reader
+            .sheets
+            .get(&id)
+            .is_some_and(|old| old.source.content_hash == record.source.content_hash);
+        if !same {
+            if let Some(scope) = self.reader.local_scope() {
+                let saved = crate::hermetic::character_cache()
+                    .and_then(|cache| cache.save(scope, &record))
+                    .map(|_| ());
+                self.reader.stored(Stored::Sheet(id.clone()), saved);
+            }
+            self.reader.save_campaign_copy(&id, &record);
+        }
+        self.reader
+            .sheets
+            .insert(id, crate::party_sync::StoredSheet::live(record));
+        self.reader.glances_changed();
+    }
+
+    /// D&D Beyond took a long rest for one member, sent from the DM screen. Tonight's fights
+    /// no longer give that member's HP: the sheet does, until a later fight gives them a value.
+    /// The mark names the fight whose value the rest replaced; the app takes that value out of
+    /// tonight's values where it builds them (`drop_rested`), so the Party page, the DM screen
+    /// and the next fight's start read one answer. It lives for the session of the app.
+    pub fn long_rest_taken(&mut self, id: &str) {
+        let Some(record) = self.reader.sheets.get(id) else {
+            return;
+        };
+        let splat_id = record.definition.splat_id;
+        if let Some(run) = self.tonight_from.get(&splat_id) {
+            self.rested.insert(splat_id, *run);
+        }
+    }
+
+    /// Tonight's values, built from fights where `from` names the fight (its run) that gave
+    /// each member's value, without those a long rest on the sheet replaced
+    /// (`long_rest_taken`): a member's value goes while the fight that gave it is the one the
+    /// rest replaced.
+    pub fn drop_rested(
+        &mut self,
+        carry: &mut Carry,
+        from: std::collections::BTreeMap<uuid::Uuid, uuid::Uuid>,
+    ) {
+        carry.values.retain(|id, _| {
+            from.get(id)
+                .is_none_or(|run| self.rested.get(id) != Some(run))
+        });
+        self.tonight_from = from;
+    }
+
+    /// Why a sheet action for `id` cannot go now, from the Party page's sync of that sheet
+    /// while it is the selected one: a change on its way, a conflict, a read running.
+    pub fn sync_holds(&self, id: &str) -> Option<&'static str> {
+        if self.reader.selected.as_deref() != Some(id) || !self.combat.enabled {
+            return None;
+        }
+        if self.combat.state() == crate::combat_sync::SyncState::Conflict {
+            Some("Settle the conflicts first.")
+        } else if self.combat.busy() {
+            Some("Wait for the current sheet read.")
+        } else if self.combat.dirty() {
+            Some("Wait until your changes reach D&D Beyond.")
+        } else {
+            None
+        }
+    }
+
+    /// `Sync this sheet with D&D Beyond`, ticked or cleared by the DM (the sync panel): sync stays off here until they turn it on.
     /// `Sync this sheet with D&D Beyond`, ticked or cleared by the DM (the sync panel): the
     /// selected sheet's sync stays off until they turn it on; the other sheets keep theirs.
     pub fn set_combat_sync(&mut self, enabled: bool) {
@@ -1150,5 +1210,41 @@ mod tests {
             assert!(!text.contains("Reach") && !text.contains("Range"), "{text}");
             assert!(text.starts_with("Dagger · "), "{text}");
         }
+    }
+
+    /// A long rest one sheet took from the DM screen replaces that member's value from
+    /// tonight's fights, and only that member's: the fight that gave it is the one the rest
+    /// replaced. A later fight that gives the member a value counts again, whatever the value.
+    #[test]
+    fn a_rest_on_one_sheet_replaces_its_fight_value_until_a_later_fight() {
+        use std::collections::BTreeMap;
+        use uuid::Uuid;
+        let (mira, ash) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let (bridge, shrine) = (Uuid::from_u128(10), Uuid::from_u128(20));
+        let tonight = |values: BTreeMap<Uuid, (i64, i64)>| Carry {
+            rest_order: 0,
+            from: "Bridge".into(),
+            full: false,
+            values,
+            missing: Vec::new(),
+        };
+        let mut party = Party::default();
+        // Mira took a long rest on her sheet after the bridge fight.
+        party.rested.insert(mira, bridge);
+        let mut carry = tonight(BTreeMap::from([(mira, (5, 0)), (ash, (9, 0))]));
+        party.drop_rested(&mut carry, BTreeMap::from([(mira, bridge), (ash, bridge)]));
+        assert_eq!(
+            carry.values,
+            BTreeMap::from([(ash, (9, 0))]),
+            "the sheet gives Mira's HP"
+        );
+        // The shrine fight gives her a value, the same one by chance: it counts.
+        let mut carry = tonight(BTreeMap::from([(mira, (5, 0)), (ash, (9, 0))]));
+        party.drop_rested(&mut carry, BTreeMap::from([(mira, shrine), (ash, bridge)]));
+        assert_eq!(
+            carry.values.get(&mira),
+            Some(&(5, 0)),
+            "a later fight counts again"
+        );
     }
 }

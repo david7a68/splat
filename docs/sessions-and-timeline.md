@@ -15,6 +15,14 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
   start it, resume it, or continue the fight played last. Select a fight's name
   to read it in Lookup. While a fight is open, **Add to fight** adds a group to
   it and stays on the screen; **Undo** in the tile takes it out again.
+- On a **Party** tile, the cup and bed icons beside a player take a short rest
+  or a long rest for that player. **Party** and the same icons under the rows
+  take one for the whole party. Right-click a player, or press Shift+F10 on
+  them, for the same rests when a small tile has no room for the icons. A rest
+  asks first, because it goes to the sheets on D&D Beyond, which cannot undo
+  it. The party's rest also goes on tonight's Timeline; **Undo add Long rest** takes it
+  off the Timeline only. Rests need the connection to D&D Beyond and no open
+  run.
 - A **Quick actions** tile shows the house rules' quick actions you chose in its
   settings, as buttons. Select one, or press its number (1 to 9) while the tile
   has the keyboard, to make it as Trackers does. Its result and **Undo** show at
@@ -68,6 +76,13 @@ rest without that ruling, open it and choose **Mark not at full**. Starting
 HP set in an encounter takes precedence when sync is off. When sync is on,
 the first read can use the sheet's HP or raise a conflict if it differs from
 your full-HP ruling.
+
+On the session being played, **Long rest** and **Short rest** under **Add**
+are the party's rest, as on the DM screen: Splat asks first, then adds the
+event and sends the rest to every sheet on D&D Beyond. On any other session,
+or while Splat is not connected to D&D Beyond, they only add the event. A long rest for one player, from the DM screen, makes
+that player's sheet give their HP in place of tonight's fights until a later
+fight. Splat forgets this when it closes.
 
 ## Edit notes and templates
 

@@ -400,18 +400,27 @@ pub(crate) fn tiles_hidden(root: &mut SplatRoot, left: &Left) {
         }
     }
     root.pages.screen.tiles_hidden(left);
-    root.app.trackers.tiles_hidden(&|grid, tab| match left {
+    let gone = |grid: &str, tab: &str| match left {
         Left::All => true,
         Left::Removed { tabs, .. } => tabs
             .iter()
             .any(|key| key.grid().0 == grid && key.local_name() == tab),
+    };
+    root.app.trackers.tiles_hidden(&gone);
+    // A rest asked in a party tab that left asks no more (its owner, `Rests::end_asks`).
+    root.app.rests.end_asks(|asked_in| match asked_in {
+        crate::rests::AskedIn::Tile { grid, tile } => gone(grid, tile),
+        crate::rests::AskedIn::Plan => false,
     });
 }
 
 fn tab_hidden(root: &mut SplatRoot, key: &TabKey) {
-    root.app
-        .trackers
-        .tiles_hidden(&|grid, tab| grid == key.grid().0 && tab == key.local_name());
+    let gone = |grid: &str, tab: &str| grid == key.grid().0 && tab == key.local_name();
+    root.app.trackers.tiles_hidden(&gone);
+    root.app.rests.end_asks(|asked_in| match asked_in {
+        crate::rests::AskedIn::Tile { grid, tile } => gone(grid, tile),
+        crate::rests::AskedIn::Plan => false,
+    });
     root.app.screen.end_tab_refusal(key);
 }
 

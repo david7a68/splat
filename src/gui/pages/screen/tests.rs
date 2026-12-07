@@ -7189,7 +7189,12 @@ const ROWS_SCREEN: &str = r#"{
 fn rows_follow_their_items_in_a_tile() {
     use super::tile::RowParts;
     use super::tiles::test_rows::pressed;
-    let parts = |act: bool, link: bool, aside: bool| RowParts { act, link, aside };
+    let parts = |act: bool, link: bool, aside: bool| RowParts {
+        act,
+        link,
+        asides: u8::from(aside),
+        menu: false,
+    };
     let window = SIZES[0];
     let mut shell = at(&sized("screen-rows", window), window);
     playing(&mut shell);
@@ -7775,4 +7780,479 @@ fn section_tabs_keep_their_carets_and_the_original_composition() {
         Some(first_caret),
         "a second Section tab has its own caret"
     );
+}
+
+/// A DM signed in to D&D Beyond on the DM screen, with no run open, once every member's sheet is
+/// read.
+fn resting(name: &str, window: (f32, f32)) -> Shell {
+    let mut shell = at(name, window);
+    shell.update(|root, _, _| {
+        root.app
+            .settings
+            .simulate(crate::settings::Account::Connected);
+    });
+    for _ in 0..400 {
+        let read = shell.read(|root| {
+            let reader = &root.app.party.reader;
+            !reader.loading()
+                && !reader.members.is_empty()
+                && reader
+                    .members
+                    .iter()
+                    .all(|member| reader.sheets.contains_key(&member.id))
+        });
+        if read {
+            break;
+        }
+        shell.wait(std::time::Duration::from_millis(50));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    shell.click("DM screen");
+    // Tonight's session, made as the DM makes one: it is the one being played.
+    new_session(&mut shell);
+    assert_eq!(shell.read(|root| root.app.page), Page::Screen);
+    shell
+}
+
+/// A wide party tile (its rests beside each row) and a narrow one under it (no room for them).
+const REST_SCREEN: &str = r#"{ "version": 1, "grids": [ { "id": "table", "name": "Table", "tiles": [
+  { "id": "wide", "col": 0, "row": 0, "cols": 12, "rows": 4, "kind": "party" },
+  { "id": "narrow", "col": 0, "row": 4, "cols": 3, "rows": 5, "kind": "party" } ] } ] }"#;
+
+/// A built-in tile's one tab as its rows' element ids name it: `4:wide-view`.
+fn tab_of(tile: &str) -> String {
+    format!("{}:{tile}-view", tile.len())
+}
+
+/// The party's members' ids and names, in the party's order.
+fn members(shell: &mut Shell) -> Vec<(String, String)> {
+    shell.read(|root| {
+        root.app
+            .party
+            .reader
+            .members
+            .iter()
+            .map(|member| (member.id.clone(), member.name.clone()))
+            .collect()
+    })
+}
+
+/// The Timeline's rest events of the session being played, by kind.
+fn rest_events(shell: &mut Shell) -> Vec<crate::timeline::Kind> {
+    shell.update(|root, _, _| {
+        let played = root.app.sessions.gv_played();
+        root.app
+            .timeline
+            .events()
+            .iter()
+            .filter(|event| event.own_session().is_some() && event.own_session() == played)
+            .map(|event| event.kind)
+            .filter(|kind| {
+                matches!(
+                    kind,
+                    crate::timeline::Kind::LongRest | crate::timeline::Kind::ShortRest
+                )
+            })
+            .collect()
+    })
+}
+
+/// Every sheet's answer to the rest on its way: each takes it, but `failing`, which gets
+/// `why`. The next frame reads them.
+fn answer_rests(shell: &mut Shell, failing: Option<(&str, &str)>) {
+    let (failing, why) = failing.map_or((String::new(), String::new()), |(id, why)| {
+        (id.to_owned(), why.to_owned())
+    });
+    for (id, _) in members(shell) {
+        let taken = if id == failing {
+            Err(why.clone())
+        } else {
+            Ok(())
+        };
+        shell.update(move |root, _, _| root.app.simulate_rest_answer(&id, taken));
+    }
+    shell.wait(std::time::Duration::from_millis(50));
+    shell.settle();
+}
+
+/// The party tile's rests. A wide tile has `Short rest` and `Long rest` beside each row; a
+/// narrow one has none, and its rows' menus hold them. The foot's `Long rest` asks in that tile's
+/// footer only; `Take long rest` puts a long rest on tonight's Timeline and sends it to every
+/// sheet, and every rest control is off while D&D Beyond has not answered. The answers come into
+/// the result in both tiles: the sheets that took it, and a fault line for the one that did not,
+/// which its close icon ends. `Undo add` takes the event off and the result with it. Captures at
+/// each size: the ask, the result with its fault line.
+#[test]
+fn the_party_tile_rests_the_party() {
+    for window in SIZES {
+        let mut shell = resting(&sized("screen-rests", window), window);
+        write_screen(&mut shell, REST_SCREEN);
+        let party = members(&mut shell);
+        let (last, last_name) = party.last().cloned().expect("a party");
+        let wide = row_ids(&mut shell, "table", "wide");
+        assert!(
+            shell
+                .bounds(&format!(
+                    "id:screen-row-aside-table-{}-{}",
+                    tab_of("wide"),
+                    wide[0]
+                ))
+                .is_some(),
+            "a wide tile's row has its rests beside it"
+        );
+        let narrow = row_ids(&mut shell, "table", "narrow");
+        assert!(
+            shell
+                .bounds(&format!(
+                    "id:screen-row-aside-table-{}-{}",
+                    tab_of("narrow"),
+                    narrow[0]
+                ))
+                .is_none(),
+            "a narrow tile's row has no room for them"
+        );
+        shell.click("id:screen-table-wide-party-long");
+        let names = party
+            .iter()
+            .map(|(_, name)| name.as_str())
+            .collect::<Vec<_>>();
+        let ask = format!(
+            "Take a long rest for the party? It goes to {} sheets on D&D Beyond, which cannot undo it.",
+            party.len()
+        );
+        let words = painted(&mut shell);
+        assert_eq!(
+            words.matches("Take a long rest").count(),
+            1,
+            "the page footer shows the ask once: {words}"
+        );
+        assert!(words.contains(&ask), "{words}");
+        assert!(
+            rest_events(&mut shell).is_empty(),
+            "nothing is done before the ask's answer"
+        );
+        shell.capture(&sized("screen-rests__01-ask", window));
+        shell.click("Take long rest");
+        assert_eq!(
+            rest_events(&mut shell),
+            vec![crate::timeline::Kind::LongRest]
+        );
+        let sending = format!("Sending it to {} sheets on D&D Beyond.", party.len());
+        let words = painted(&mut shell);
+        assert!(
+            words.contains("Everyone starts the next fight at full.") && words.contains(&sending),
+            "{words}"
+        );
+        assert_eq!(
+            shell.update(|root, _, _| root.app.rest_blocker(&crate::rests::Who::Party)),
+            Some("Wait for D&D Beyond to answer the last rest.".to_owned()),
+            "no other rest goes while one waits"
+        );
+        let why = "This sign-in cannot edit this character on D&D Beyond.";
+        answer_rests(&mut shell, Some((&last, why)));
+        let took = format!("{} of {} sheets", names.len() - 1, names.len());
+        let words = painted(&mut shell);
+        assert!(
+            words.contains(&format!("D&D Beyond took the long rest for {took}."))
+                && words.contains("Undo takes it off the Timeline only.")
+                && words.contains(&format!(
+                    "{last_name}’s sheet did not take the long rest: {why}"
+                )),
+            "{words}"
+        );
+        shell.capture(&sized("screen-rests__02-result", window));
+        shell.click("Dismiss this message");
+        assert!(
+            !painted(&mut shell).contains("did not take"),
+            "the close icon ends the fault line"
+        );
+        assert!(
+            painted(&mut shell).contains("D&D Beyond took the long rest"),
+            "and keeps the result"
+        );
+        shell.click("Undo add Long rest");
+        assert!(
+            rest_events(&mut shell).is_empty(),
+            "Undo takes the event off"
+        );
+        assert!(
+            !painted(&mut shell).contains("D&D Beyond took"),
+            "and the result with it"
+        );
+        assert_eq!(
+            shell.update(|root, _, _| root.app.rest_blocker(&crate::rests::Who::Party)),
+            None
+        );
+    }
+}
+
+/// One player's rests. Tab reaches a row's rest icons after the row. Shift+F10 on a row opens
+/// its menu with the keyboard on `Short rest for <name>`; Escape closes it and gives the
+/// keyboard back to the row. A right-click opens it too, and the narrow tile, with no icons,
+/// keeps the rests there. A rest for one player asks in its tile, Cancel ends the ask and
+/// nothing goes; taken, it goes to that sheet only, adds nothing to the Timeline and has no
+/// Undo. Captures: the menu opened from the keyboard, at the narrowest size.
+#[test]
+fn a_party_tile_row_rests_one_player() {
+    let window = SIZES[0];
+    let mut shell = resting(&sized("screen-rest-one", window), window);
+    write_screen(&mut shell, REST_SCREEN);
+    let party = members(&mut shell);
+    let (first, name) = party[0].clone();
+    let wide = row_ids(&mut shell, "table", "wide");
+    // Tab from the row reaches its two rests.
+    shell.press("alt-1 down");
+    assert_eq!(
+        row_with_keyboard(&mut shell),
+        Some(0),
+        "Down reaches the first row"
+    );
+    shell.press("tab");
+    let focused_name = |shell: &mut Shell| {
+        shell.update(|root, window, _| {
+            root.pages.screen.loaded.as_ref().and_then(|loaded| {
+                loaded.tabs.iter().find_map(|(key, state)| {
+                    (key.tile().0 == "wide")
+                        .then(|| state.row_focus.handles_focused_aside(window))
+                        .flatten()
+                })
+            })
+        })
+    };
+    assert_eq!(
+        focused_name(&mut shell),
+        Some((0, 0)),
+        "Tab: the row's short rest"
+    );
+    shell.press("tab");
+    assert_eq!(focused_name(&mut shell), Some((0, 1)), "Tab: its long rest");
+    // Shift+F10 on the row: the menu, with the keyboard on its first choice.
+    shell.press("shift-tab shift-tab");
+    assert_eq!(row_with_keyboard(&mut shell), Some(0));
+    shell.press("shift-f10");
+    // Whether a menu is open, and whether it holds the keyboard.
+    let menu_focus = |shell: &mut Shell| {
+        shell.update(|_, window, cx| {
+            (
+                crate::gui::kit::menu::any_open(window, cx),
+                crate::gui::kit::menu::keyboard_inside(window, cx),
+            )
+        })
+    };
+    assert_eq!(
+        menu_focus(&mut shell),
+        (true, true),
+        "Shift+F10 opens the row's menu, which takes the keyboard"
+    );
+    shell.capture(&sized("screen-rest-one__01-menu", window));
+    let menu = gpui::ElementId::Name(
+        format!("screen-row-menu-table-{}-{}", tab_of("wide"), wide[0]).into(),
+    );
+    for choice in [
+        format!("Short rest for {name}"),
+        format!("Long rest for {name}"),
+        "Short rest for the party".to_owned(),
+        "Long rest for the party".to_owned(),
+    ] {
+        let item =
+            gpui::ElementId::NamedChild(std::sync::Arc::new(menu.clone()), choice.clone().into());
+        assert!(
+            shell
+                .bounds(&crate::gui::kit::button::element_name(&item))
+                .is_some(),
+            "the menu offers {choice}"
+        );
+    }
+    shell.press("escape");
+    assert_eq!(menu_focus(&mut shell), (false, false), "Escape closes it");
+    assert_eq!(
+        row_with_keyboard(&mut shell),
+        Some(0),
+        "and the row has the keyboard again"
+    );
+    // Enter on the first choice from the keyboard asks.
+    shell.press("shift-f10");
+    shell.press("enter");
+    let ask = format!(
+        "Take a short rest for {name}? It goes to {name}’s sheet on D&D Beyond, which cannot undo it."
+    );
+    assert!(
+        painted(&mut shell).contains(&ask),
+        "{}",
+        painted(&mut shell)
+    );
+    shell.click("Cancel");
+    assert!(
+        !painted(&mut shell).contains("Take a short rest"),
+        "Cancel ends the ask"
+    );
+    assert!(
+        !shell.read(|root| root.app.rests.waiting()),
+        "and nothing goes"
+    );
+    // The narrow tile: a right-click on its row, then the long rest.
+    let row = row_press(&mut shell, "table", "narrow", 0);
+    shell.right_click(&row);
+    shell.click(&format!("Long rest for {name}"));
+    assert!(painted(&mut shell).contains(&format!("Take a long rest for {name}?")));
+    shell.click("Take long rest");
+    assert!(
+        rest_events(&mut shell).is_empty(),
+        "one player's rest adds no event"
+    );
+    assert!(painted(&mut shell).contains(&format!("Sending it to {name}’s sheet on D&D Beyond.")));
+    shell.update({
+        let first = first.clone();
+        move |root, _, _| root.app.simulate_rest_answer(&first, Ok(()))
+    });
+    shell.wait(std::time::Duration::from_millis(50));
+    shell.settle();
+    let words = painted(&mut shell);
+    assert!(
+        words.contains(&format!("D&D Beyond took the long rest for {name}.")),
+        "{words}"
+    );
+    assert!(
+        !words.contains("Undo"),
+        "one player's rest has no Undo: {words}"
+    );
+}
+
+/// A party rest's result belongs to its add. After A (a party long rest, answered) and an
+/// unrelated B (a Day added to tonight's plan), A's line and its Undo go together, as the
+/// plan's own Add result does, and B's Day and A's rest both stay on the Timeline.
+#[test]
+fn a_rest_result_ends_with_a_later_timeline_change() {
+    let window = SIZES[1];
+    let mut shell = resting(&sized("screen-rest-later", window), window);
+    write_screen(&mut shell, REST_SCREEN);
+    shell.click("id:screen-table-wide-party-long");
+    shell.click("Take long rest");
+    answer_rests(&mut shell, None);
+    let words = painted(&mut shell);
+    assert!(
+        words.contains("D&D Beyond took the long rest for the party.")
+            && shell.bounds("Undo add Long rest").is_some(),
+        "{words}"
+    );
+    shell.update(|root, _, _| {
+        crate::gui::pages::sessions::plan_act(
+            root,
+            crate::sessions::page::gpui_facade::PlanAct::Add(crate::timeline::Kind::Day),
+        );
+    });
+    shell.settle();
+    let words = painted(&mut shell);
+    assert!(
+        !words.contains("D&D Beyond took") && !shell.bounds("Undo add Long rest").is_some(),
+        "A's line and its Undo go together: {words}"
+    );
+    let kinds = shell.update(|root, _, _| {
+        root.app
+            .timeline
+            .events()
+            .iter()
+            .map(|event| event.kind)
+            .collect::<Vec<_>>()
+    });
+    assert!(
+        kinds.contains(&crate::timeline::Kind::LongRest),
+        "A's rest stays"
+    );
+    assert!(kinds.contains(&crate::timeline::Kind::Day), "B's day stays");
+}
+
+/// Every rest control says why it is off, from one function: no connection to D&D Beyond, an
+/// open run. A press of an off control asks nothing.
+#[test]
+fn party_tile_rests_say_why_they_are_off() {
+    for window in SIZES {
+        let mut shell = resting(&sized("screen-rest-off", window), window);
+        write_screen(&mut shell, REST_SCREEN);
+        shell.update(|root, _, _| {
+            root.app
+                .settings
+                .simulate(crate::settings::Account::NotConnected);
+        });
+        shell.settle();
+        let connect =
+            Some("Connect to D&D Beyond in Settings to send rests to the sheets.".to_owned());
+        let first = members(&mut shell)[0].0.clone();
+        assert_eq!(
+            shell.update(|root, _, _| root.app.rest_blocker(&crate::rests::Who::Party)),
+            connect
+        );
+        assert_eq!(
+            shell.update(move |root, _, _| root.app.rest_blocker(&crate::rests::Who::One(first))),
+            connect
+        );
+        shell.click("id:screen-table-wide-party-long");
+        assert!(
+            !painted(&mut shell).contains("Take a long rest"),
+            "an off control asks nothing"
+        );
+        assert!(
+            !shell.update(|root, _, _| root.app.plan_rest_asks()),
+            "without a connection the plan's Add of a rest adds the event only"
+        );
+        shell.capture(&sized("screen-rest-off__01-not-connected", window));
+        shell.update(|root, _, _| {
+            root.app
+                .settings
+                .simulate(crate::settings::Account::Connected);
+        });
+        shell.settle();
+        playing(&mut shell);
+        assert_eq!(
+            shell.update(|root, _, _| root.app.rest_blocker(&crate::rests::Who::Party)),
+            Some("Close the run before a rest.".to_owned())
+        );
+    }
+}
+
+/// The session plan's `Add Long rest`, on the session being played, is the party's rest: it
+/// asks in the plan's footer, then goes on the Timeline and to D&D Beyond, and its result with
+/// `Undo add` is in the plan's footer too. Captures: the ask and the result on the Session page.
+#[test]
+fn the_plan_rest_for_the_played_session_is_the_partys() {
+    for window in SIZES {
+        let mut shell = resting(&sized("screen-rest-plan", window), window);
+        shell.click("Session");
+        shell.settle();
+        // A narrow page shows the plan and the note on tabs.
+        if shell.bounds("id:session-tabs-Plan").is_some() {
+            shell.click("id:session-tabs-Plan");
+        }
+        shell.click("Add Long rest");
+        let words = painted(&mut shell);
+        let count = members(&mut shell).len();
+        assert!(
+            words.contains(&format!(
+                "Take a long rest for the party? It goes to {count} sheets on D&D Beyond, which cannot undo it."
+            )),
+            "{words}"
+        );
+        assert!(
+            rest_events(&mut shell).is_empty(),
+            "nothing is added before the answer"
+        );
+        shell.capture(&sized("screen-rest-plan__01-ask", window));
+        shell.click("Take long rest");
+        assert_eq!(
+            rest_events(&mut shell),
+            vec![crate::timeline::Kind::LongRest]
+        );
+        answer_rests(&mut shell, None);
+        let words = painted(&mut shell);
+        assert!(
+            words.contains("D&D Beyond took the long rest for the party."),
+            "{words}"
+        );
+        shell.capture(&sized("screen-rest-plan__02-result", window));
+        shell.click("Undo add Long rest");
+        assert!(
+            rest_events(&mut shell).is_empty(),
+            "Undo takes it off the Timeline"
+        );
+    }
 }

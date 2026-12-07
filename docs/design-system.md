@@ -4726,7 +4726,7 @@ a change it did not see.
   reads its data through the page's per-change cache and builds only the rows in view.
 - **Rows.** A tile's list is the contract's rows (`tile::rows`), its only row helper. A kind declares its
   rows before they are drawn, as one `tile::RowList` made from each item's key (a player's id, a notice's
-  reference) and the row's parts (`tile::RowParts`: its act as words, a link, a second act); it keeps the
+  reference) and the row's parts (`tile::RowParts`: its act as words, a link, its acts beside it, a menu); it keeps the
   list while what it shows does not change. The list makes each row's identity (`tile::RowId`): equal keys
   get their place among their equals and their count, so no two rows share one, and when the count changes
   all of them are new. No kind writes a count into a key. The kind gives each row's content, name and act
@@ -4740,7 +4740,8 @@ a change it did not see.
     uncertain (one of two equal items went), Enter acts on nothing. When the kind gives no rows, the
     rows' state goes once.
   - **Controls in a row.** The contract makes the focus of every control in a row (its act's button, its
-    one link, `RowControls::link`, which takes the link's act, and its second act) and names each element
+    one link, `RowControls::link`, which takes the link's act, its acts beside it, and its menu's choices)
+    and names each element
     of the row by the row's identity, never its place, so a hover, a tooltip or a press in progress stays
     with its item. Each control owns its press from mouse down (`own_press`): the row does not start a
     press under it, a release over the control runs the control's act only, and a release anywhere else
@@ -4749,12 +4750,22 @@ a change it did not see.
     a focus handle for something in a row.
   - **Look.** Up and Down move the keyboard to the next or the previous row and bring it into view; Enter
     and a press run that row's act. A row may show its act as words, a quiet button inside its ring (a Due
-    notice's `Done`). A row may have one second act (`tile::Aside`): the contract draws it as a quiet
-    button outside the row's ring, so each ring holds one act, at the row's end, or under the row's words
-    at their edge in a tile narrower than 320 px; Tab reaches it, its press is its own, and it has a key
-    while the row has the keyboard. Every row of a tile has one height: in a narrow tile where any row has
-    a second act, every row keeps that act's line, so none draws over the next. A row's words start at the
-    tile's text edge: the row hangs its padding left of it. No tile keeps a chosen index of its own.
+    notice's `Done`). A row may have up to two acts beside it (`tile::Aside`, a Due notice's `Dismiss`, a
+    player's two rests): the contract draws each as a quiet button outside the row's ring, so each ring
+    holds one act, at the row's end, or under the row's words at their edge in a tile narrower than
+    320 px. An act with no room for its words is an icon whose name is its hover and its accessible name
+    (`Long rest for Brannoch Vale`). Tab reaches each after the row, its press is its own, and an act with
+    a key has it while the row has the keyboard. An act that cannot act now is drawn off with its reason.
+    Every row of a tile has one height: in a narrow tile where any row has an act beside it, every row
+    keeps that act's line, so none draws over the next. A row may have a menu (`tile::RowMenu`, drawn as a
+    `LayerMenu`): a right-click on the row, and Shift+F10 or the Menu key while the row has the keyboard,
+    open it under the row (`menu::open_popup`), and the kit's menu keys and focus rules hold. A row whose acts beside it go for want of room keeps them in its menu.
+    A row's words start at the tile's text edge: the row hangs its padding left of it. No tile keeps a
+    chosen index of its own.
+  - **Foot.** A kind may give a line of its own controls under its rows (`Body::foot`, the party tile's
+    rests for the whole party): one `Read` control high, its controls from the text edge. The contract
+    draws it only beside rows, and only while the tile keeps one row with it. A kind offers a foot's acts
+    another way too (a row's menu).
   - **Cost.** A frame where nothing changed does no work that grows with the rows.
 - **Kept state.** A tile kind keeps no act state: a result, an Undo, a refusal or a draft belongs to its
   data's owner (the DM screen's file, a note's draft, the run, the trackers), and the tile's footer takes
@@ -4939,6 +4950,33 @@ Each kind has a least span, below which a resize stops, and a default span for a
 - Up and Down move between players. Enter or a press opens the sheet on Party. Items that do not fit scroll.
 - The source status stands at the title line's end as muted `Small` words with no icon (so it does not read
   as a button), in its short form when the full one does not fit.
+- **Rests.** Each row has its player's short rest and long rest beside it as icons (`Short rest for
+  Brannoch Vale`), while the table at its fullest step fits beside them; else they go and the table
+  takes the room (a tile taller than it is wide has none). The row's menu always holds them, then, after
+  a rule, the party's (`Short rest for the party`). The foot holds the party's: `Party` in muted `Small`,
+  then the same two icons. Every rest control is off, with its reason, while `Splat::rest_blocker` gives
+  one: no connection to D&D Beyond, an open run, a rest still waiting for D&D Beyond, a sheet not read
+  yet or with changes on their way, and for the party's rest no session being played or a Timeline that
+  cannot be read.
+- **A rest asks first.** D&D Beyond has no Undo, so a press asks in the DM screen's footer, from that tab only (`Take a long
+  rest for the party? It goes to 5 sheets on D&D Beyond, which cannot undo it.`, then `Cancel` and `Take
+  long rest`, red, `L` after it); the ask ends when its tab leaves the screen. Taken, the party's rest
+  puts its event at the end of the session being played, as the plan's Add does (a long rest with the
+  full-HP ruling), and every sheet gets the rest once, outside any sync (`combat_sync::send_once`). One
+  player's rest goes to that sheet only and adds no event. The party is counted, never listed, so the
+  line fits a small tile.
+- **The plan's Add.** On the session being played, while Splat is connected to D&D Beyond and the party
+  has players, the plan's `Long rest` and `Short rest` are the party's rest: they ask in the plan's
+  footer and are off with the same reasons (`Splat::plan_rest_asks`). Without a connection, or on
+  another session, they add the event only, so a rest can be planned offline.
+- **Its result.** The rests own one result (`crate::rests::Rests`), in the DM screen's footer while a
+  party tab shows and, for the party's rest, in the plan of the session being played: `Long rest added to Session 4. Everyone starts
+  the next fight at full. Sending it to 5 sheets on D&D Beyond.`, then `D&D Beyond took the long rest for
+  the party. Undo takes it off the Timeline only.` with `Undo add Long rest`, which removes the event only. Its
+  Undo lasts while the Timeline holds what the add left (its event count and the event's label), the
+  plan's rule. One player's result has no Undo. The sheets that
+  did not take it are a fault line of their own with each one's reason, which its close icon ends. A
+  change of campaign waits for D&D Beyond's answer.
 
 ### Encounter tile
 
