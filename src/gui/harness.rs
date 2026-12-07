@@ -531,11 +531,14 @@ impl Shell {
 
     /// Change the root's state as an event does, with no settle: GPUI's test mode draws the
     /// window once as the change's effects end, when it made the window dirty. No frame the app
-    /// did not ask for follows (`asked_frames`).
+    /// did not ask for follows (`asked_frames`). The frames asked for before it are delivered
+    /// first, as the platform would have delivered them by then, so `asked_frames` after it
+    /// gives only the frames that this change and its own frames asked for.
     pub(crate) fn update_unsettled<R>(
         &mut self,
         update: impl FnOnce(&mut SplatRoot, &mut Window, &mut Context<SplatRoot>) -> R,
     ) -> R {
+        self.asked_frames();
         let root = self.root.clone();
         self.cx
             .update_window(self.window, |_, window, cx| {
@@ -546,8 +549,9 @@ impl Shell {
 
     /// The frames the app asked for, as the platform delivers them: what it scheduled for the
     /// next frame runs, and GPUI's test mode draws the window when that made it dirty; again,
-    /// while it asks (at most 8 times). Nothing here refreshes the window, so a change that
-    /// waits for a frame the app did not ask for stays undrawn. How many frames came.
+    /// while it asks (at most 8 times). Nothing here refreshes the window. `settle` draws its
+    /// frames without delivering these, so the requests that wait here can be older than the
+    /// last change; `update_unsettled` delivers them before its change. How many frames came.
     pub(crate) fn asked_frames(&mut self) -> usize {
         let mut frames = 0;
         for _ in 0..8 {

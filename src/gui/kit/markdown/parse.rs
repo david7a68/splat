@@ -1528,12 +1528,14 @@ impl Blocks {
 /// The cells of a table row past `head` (its header's count), which the parse leaves out (GFM
 /// drops them): `row` is the row's line, from byte `start`. The row is cut as the parse cuts it:
 /// one `|` may lead it, a cell ends at a `|` with no `\` right before it or at the line's end,
-/// and the space after the row's last `|` is no cell. Each range is a cell's words without the
-/// space around them, in the bytes `start` counts.
+/// and the space after the row's last `|` is no cell. Space is a space or a tab, as the parse
+/// reads it. Each range is a cell's words without the space around them, in the bytes `start`
+/// counts.
 fn excess_cells(row: &str, start: usize, head: usize) -> Vec<Range<usize>> {
+    const SPACE: [char; 2] = [' ', '\t'];
     let line = row.trim_end_matches(['\n', '\r']);
     let bytes = line.as_bytes();
-    let lead = line.len() - line.trim_start().len();
+    let lead = line.len() - line.trim_start_matches(SPACE).len();
     let mut from = lead + usize::from(bytes.get(lead) == Some(&b'|'));
     let bars = (from..bytes.len())
         .filter(|&at| bytes[at] == b'|' && bytes[at - 1] != b'\\')
@@ -1541,11 +1543,11 @@ fn excess_cells(row: &str, start: usize, head: usize) -> Vec<Range<usize>> {
     let mut cells = Vec::new();
     for bar in bars {
         let piece = &line[from..bar];
-        let words = piece.trim();
+        let words = piece.trim_matches(SPACE);
         if bar == bytes.len() && words.is_empty() {
             break;
         }
-        let space = piece.len() - piece.trim_start().len();
+        let space = piece.len() - piece.trim_start_matches(SPACE).len();
         cells.push(start + from + space..start + from + space + words.len());
         from = (bar + 1).min(bytes.len());
     }
@@ -1628,6 +1630,9 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
         }
     };
     let mut table: Option<Vec<Vec<String>>> = None;
+    // The open table's columns, as the parse counts them (its delimiter row's): a comment can
+    // leave a cell of its header out of `table`, never out of this count.
+    let mut head = 0;
     let mut row_starts = Vec::new();
     let mut cell_sources: Vec<Vec<Map>> = Vec::new();
     let mut figures: Vec<Figure> = Vec::new();
@@ -1941,9 +1946,10 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                     });
                 }
             }
-            Event::Start(Tag::Table(_)) => {
+            Event::Start(Tag::Table(ref alignments)) => {
                 paragraph(&mut blocks, &mut words, &mut target, size);
                 table = Some(Vec::new());
+                head = alignments.len();
             }
             Event::Start(Tag::TableHead | Tag::TableRow) => {
                 if let Some(rows) = &mut table {
@@ -1974,10 +1980,6 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
             // `|` inside a `[[link]]` cuts a cell (`note_editor::parse`), and the words after it
             // show in a column of their own, as written, with a comment's words left out.
             Event::End(TagEnd::TableRow) if table.is_some() => {
-                let head = table
-                    .as_ref()
-                    .and_then(|rows| rows.first())
-                    .map_or(0, Vec::len);
                 for cell in excess_cells(&parsed[range.clone()], range.start, head) {
                     let mut text = String::new();
                     let mut map = Map::default();
@@ -2066,7 +2068,6 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                     // a roll table reads it (`roll_table::tables_in`): a row's cells past them
                     // are drawn, not rolled.
                     let rolls = rolls.take().map(|marker| {
-                        let head = rows.first().map_or(0, Vec::len);
                         let named = rows
                             .iter()
                             .map(|row| row[..head.min(row.len())].to_vec())
@@ -3602,6 +3603,8 @@ mod tests {
         // A comment's words draw nothing in a cell past the head's either, also where the
         // comment takes a whole cell of the head's (its events are left out of the parse).
         let commented = "| A | B |\n|---|---|\n| 8 | 9 | %% ambush at dusk %% |\n| a |%%b%%|\n";
+        // A header cell that is only a comment still counts: the row's cells are its own.
+        let head_commented = "| A |%%B%%|\n|---|---|\n| 1 | 2 |\n";
         for (blocks, how) in [
             (indexed(commented), "read"),
             (tracked(commented, false).blocks, "tracked"),
@@ -3617,6 +3620,16 @@ mod tests {
                 "{how}: {rows:?}"
             );
         }
+        for (blocks, how) in [
+            (indexed(head_commented), "read"),
+            (tracked(head_commented, true).blocks, "written"),
+        ] {
+            assert_eq!(cells(&blocks)[0][1], ["1", "2"], "{how}");
+        }
+        // Space is a space or a tab, as the parse reads it: a no-break space before the row's
+        // first bar is a cell's words, so the row's cells past the head's are `2` and `3`.
+        let spaced = "| A | B |\n|---|---|\n\u{a0}| 1 | 2 | 3 |\n";
+        assert_eq!(cells(&indexed(spaced))[0][1][1..], ["1", "2", "3"]);
         // A table rolls from the cells its header names, as `roll_table::tables_in` reads it: a
         // row's cells past them are drawn, not rolled.
         let rolled =
