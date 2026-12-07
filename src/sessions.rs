@@ -2222,11 +2222,12 @@ impl Draft {
             let _ = self.body.loaded(|body| body.replace(words));
             self.edited();
             // The file changed since the words were dropped, and the draft followed it: the DM
-            // chooses between the two, as in any conflict.
+            // chooses between the two, as in any conflict. Its witness is the file the draft
+            // followed, not a read now, so a file mid-sync still gives the choice.
             let dropped_baseline = self.dropped_baseline.take();
             if self.file_text() != dropped_baseline.as_deref() && self.state == DraftState::Unsaved
             {
-                self.core.conflict_with_file();
+                self.core.conflict_with_followed();
             }
         }
     }
@@ -4865,6 +4866,20 @@ mod tests {
             followed.dropped,
             Some(Dropped::Discarded("My words\n".into()))
         );
+        // Review A item 1: at Undo the file's properties cannot be read (a sync mid-way); then
+        // the sync puts back the followed words and the DM selects another session (a flush,
+        // which saves). Undo still gives the choice: no save writes the discarded words over
+        // the outside ones.
+        let mut mid_sync = followed.clone();
+        let malformed = edited_text.replacen("---\n", "---\nweather: [\n", 1);
+        assert!(parse_note(&renamed, &malformed).is_none());
+        fs::write(&renamed, &malformed).unwrap();
+        mid_sync.undo_dropped();
+        assert!(mid_sync.state.is_conflict());
+        fs::write(&renamed, &edited_text).unwrap();
+        mid_sync.save();
+        assert_eq!(fs::read_to_string(&renamed).unwrap(), edited_text);
+        assert!(mid_sync.state.is_conflict());
         followed.undo_dropped();
         assert_eq!(followed.body.as_str(), "My words\n");
         assert!(followed.state.is_conflict());

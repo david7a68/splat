@@ -31,6 +31,15 @@ use crate::{
 use std::{collections::BTreeMap, path::Path, sync::Arc};
 use uuid::Uuid;
 
+/// What the plan's results were issued over: the session folder whose results they are, and
+/// the note's words and the timeline's events just after the act. The next edit of either ends
+/// that folder's results.
+pub(super) struct PlanWitness {
+    root: std::path::PathBuf,
+    body: String,
+    events: Vec<timeline::Event>,
+}
+
 /// The inputs of the plan's Add words besides its store: the book's revision (the event's rest
 /// ruling and the fights in its session) and the saved-run facts' (which of them keep their HP).
 pub(super) type AddedInputs = (design::memo::Revision, design::memo::Revision);
@@ -3438,7 +3447,8 @@ impl Sessions {
             if let Ok(undo) = draft.apply(note, Apply::WithTyping, |words| {
                 link.stands_in(words).then(|| unlink(words, &link))
             }) {
-                self.plan_notice_state = Some((undo.after().to_owned(), book.events().to_vec()));
+                let after = undo.after().to_owned();
+                self.witness_plan_results(after, book);
                 self.removed_fight = Some((session, position, name, undo));
             }
         }
@@ -3453,7 +3463,8 @@ impl Sessions {
                 .body
                 .act(|body| body.edit(|body| unlink_group(body, &name)));
             draft.edited();
-            self.plan_notice_state = Some((draft.body.as_str().to_owned(), book.events().to_vec()));
+            let after = draft.body.as_str().to_owned();
+            self.witness_plan_results(after, book);
             Self::mark_plan(
                 &mut self.plan_marks,
                 self.folder.as_deref(),
@@ -3483,12 +3494,7 @@ impl Sessions {
     pub(super) fn remove_plan_event(&mut self, id: &str, book: &mut Book) {
         book.remove(id);
         self.removed_event_in_plan = true;
-        self.plan_notice_state = Some((
-            self.draft
-                .as_ref()
-                .map_or_else(String::new, |draft| draft.body.as_str().to_owned()),
-            book.events().to_vec(),
-        ));
+        self.witness_plan_results_now(book);
         self.open_event = None;
     }
 
@@ -3500,12 +3506,7 @@ impl Sessions {
     ) {
         match crate::encounter_run::DeletedRun::delete(saved) {
             Ok(deleted) => {
-                self.plan_notice_state = Some((
-                    self.draft
-                        .as_ref()
-                        .map_or_else(String::new, |draft| draft.body.as_str().to_owned()),
-                    book.events().to_vec(),
-                ));
+                self.witness_plan_results_now(book);
                 self.record_deleted_run(book, deleted, saved.id);
             }
             Err(error) => self.rename_problem = Some(error),
@@ -3857,17 +3858,43 @@ impl Sessions {
             .map(|fault| scene_fault(draft, fault, (failed, true)));
     }
 
-    /// The plan's results end at the next edit of the note or the timeline events.
+    /// The plan's results were just issued, over the note's words `after` and the events now,
+    /// in the session folder open now: their next edit ends them (`end_plan_results_after_edits`).
+    fn witness_plan_results(&mut self, after: String, book: &Book) {
+        self.plan_notice_state = Some(PlanWitness {
+            root: self.folder.clone().unwrap_or_default(),
+            body: after,
+            events: book.events().to_vec(),
+        });
+    }
+
+    /// `witness_plan_results` over the open note's words as they are now.
+    pub(super) fn witness_plan_results_now(&mut self, book: &Book) {
+        let after = self
+            .draft
+            .as_ref()
+            .map_or_else(String::new, |draft| draft.body.as_str().to_owned());
+        self.witness_plan_results(after, book);
+    }
+
+    /// The plan's results end at the next edit of the note or the timeline events. They end as
+    /// the results of the folder that issued them (`PlanWitness::root`), whatever folder is
+    /// open now: after a change of the session folder they would else stay, and come back.
     pub(super) fn end_plan_results_after_edits(&mut self, book: &Book) {
-        if let Some((body, events)) = &self.plan_notice_state
+        if let Some(witness) = &self.plan_notice_state
             && (self
                 .draft
                 .as_ref()
-                .is_none_or(|draft| !draft.body.same_words(body))
-                || book.events() != *events)
+                .is_none_or(|draft| !draft.body.same_words(&witness.body))
+                || book.events() != witness.events)
         {
-            self.end_plan_mark(PlanKind::DeletedRun);
-            self.end_plan_mark(PlanKind::GroupRemoved);
+            for kind in [PlanKind::DeletedRun, PlanKind::GroupRemoved] {
+                let owner = kept::PlanOwner {
+                    root: witness.root.clone(),
+                    kind,
+                };
+                self.plan_marks.owner_changed(&owner);
+            }
             self.removed_fight = None;
             self.removed_event_in_plan = false;
             self.plan_notice_state = None;
@@ -4860,11 +4887,7 @@ mod tests {
             };
             let deleted = crate::encounter_run::DeletedRun::delete(&info).unwrap();
             sessions.record_deleted_run(book, deleted, id);
-            let body = sessions
-                .draft
-                .as_ref()
-                .map_or_else(String::new, |draft| draft.body.as_str().to_owned());
-            sessions.plan_notice_state = Some((body, book.events().to_vec()));
+            sessions.witness_plan_results_now(book);
         };
         let mut sessions = Sessions::default();
         // The deletion's footer line is the plan store's entry, and its Undo acts by the line's
@@ -4951,6 +4974,19 @@ mod tests {
         let b = ticket(&sessions);
         undo(&mut sessions, b);
         assert!(run_file.exists(), "B's line puts B's run back");
+        // Review A item 3: a deletion in folder A, then the session folder changes to B and
+        // another note opens there. The edit ends the deletion as folder A's result, so back in
+        // A no Undo delete comes back.
+        delete(&mut sessions, &book, Some(run));
+        let a = sessions.folder.clone();
+        sessions.folder = Some(folder.path().join("B"));
+        sessions.draft = None;
+        sessions.end_plan_results_after_edits(&book);
+        sessions.folder = a;
+        assert!(
+            sessions.plan_mark(PlanKind::DeletedRun).is_none(),
+            "A's deletion result ended with A's edit"
+        );
         // Review of PR 629 (P2): a campaign switch ends the old campaign's entries, whatever
         // folder the new campaign has.
         delete(&mut sessions, &book, Some(run));

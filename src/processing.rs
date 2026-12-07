@@ -2235,15 +2235,15 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         // 25 minutes is three parts of ten minutes.
         let recording = dir.path().join("long.wav");
-        let header = wav_bytes(&[]);
-        let mut file = fs::File::create(&recording).unwrap();
-        let data = 16_000_u64 * 2 * 60 * 25;
-        let mut head = header.clone();
-        head[40..44].copy_from_slice(&(data as u32).to_le_bytes());
-        head[4..8].copy_from_slice(&(data as u32 + 36).to_le_bytes());
-        file.write_all(&head).unwrap();
-        file.set_len(44 + data).unwrap();
-        drop(file);
+        let silent = |recording: &Path, data: u64| {
+            let mut file = fs::File::create(recording).unwrap();
+            let mut head = wav_bytes(&[]);
+            head[40..44].copy_from_slice(&(data as u32).to_le_bytes());
+            head[4..8].copy_from_slice(&(data as u32 + 36).to_le_bytes());
+            file.write_all(&head).unwrap();
+            file.set_len(44 + data).unwrap();
+        };
+        silent(&recording, 16_000_u64 * 2 * 60 * 25);
         Transcript {
             parts_done: 1,
             parts: 3,
@@ -2292,6 +2292,36 @@ mod tests {
         request.replace = Some(Replace::of(&request.recording));
         assert!(go(&request).is_ok());
         assert_eq!(seen.lock().unwrap().len(), 2);
+
+        // Review A item 2: ten minutes and one byte (a cut-off last sample) has always been two
+        // parts. A transcript saved at one of two, with the DM's correction in it, resumes: the
+        // part count holds, so nothing is transcribed again over the correction.
+        let cut_off = dir.path().join("cut off.wav");
+        silent(&cut_off, 16_000_u64 * 2 * 60 * 10 + 1);
+        Transcript {
+            parts_done: 1,
+            parts: 2,
+            body: "## 00:00:00\n\nCorrected by the DM.\n\n".into(),
+        }
+        .write(&transcript_path(&cut_off), "speech-model")
+        .unwrap();
+        let (url, seen) = serve(vec![
+            (200, json!({"text": "Second part."}).to_string()),
+            (200, anthropic_stream("Cleaned.", "end_turn")),
+            (200, anthropic_stream(REVIEWED, "end_turn")),
+        ]);
+        request.config.llm_url = url.clone();
+        request.config.speech_url = url;
+        request.recording = cut_off.clone();
+        request.replace = None;
+        assert!(go(&request).is_ok());
+        assert_eq!(seen.lock().unwrap().len(), 3);
+        let text = fs::read_to_string(transcript_path(&cut_off)).unwrap();
+        assert!(
+            text.contains("## 00:00:00\n\nCorrected by the DM."),
+            "{text}"
+        );
+        assert!(text.contains("Second part."), "{text}");
     }
 
     #[test]

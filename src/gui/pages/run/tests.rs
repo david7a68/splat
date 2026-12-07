@@ -2338,8 +2338,8 @@ fn run_effects_on_rows() {
         "a click away closes the field"
     );
     shell.click("Ember Cultist");
-    // Exhaustion moves one level a press. Its rule (one Undo step a press, a stop at 6 with the
-    // reason) is the run's: `Run::step_exhaustion` and its model test.
+    // Exhaustion moves one level a press, and a press at 6 says why it stops. Its Undo
+    // arithmetic (one step a press) is the run's: `Run::step_exhaustion` and its model test.
     shell.update(|root, _, cx| {
         root.app.encounters.run_mut().unwrap().panel = Panel::Conditions;
         cx.notify();
@@ -2360,6 +2360,14 @@ fn run_effects_on_rows() {
         shell.click("Raise exhaustion");
     }
     assert_eq!(level(&mut shell), Some(6));
+    shell.click("Raise exhaustion");
+    assert_eq!(level(&mut shell), Some(6), "a press at 6 changes nothing");
+    assert_eq!(
+        shell
+            .read(|root| root.app.encounters.run().unwrap().error.clone())
+            .as_deref(),
+        Some("Exhaustion stops at 6.")
+    );
     shell.click("Lower exhaustion");
     assert_eq!(level(&mut shell), Some(5));
 

@@ -591,7 +591,9 @@ impl Layout {
     /// A cut in a sentence loses words, so each cut goes to the quietest moment shortly
     /// before the limit. The same file always gives the same parts, so a transcript resumes.
     /// Parts are whole frames (`Part`): a trailing piece of a frame, which a cut-off recording
-    /// can end with, is no sound and is in no part.
+    /// can end with, is no sound and is in no part's audio. It still counts where a cut is due,
+    /// as it always has: a saved transcript's part count is of these parts, and a resume that
+    /// counted otherwise would transcribe again over the DM's corrections.
     pub fn parts(&self, path: &Path, seconds: u64, max_bytes: u64) -> Result<Vec<Part>, String> {
         let block = self.block().max(1);
         let limit = (self.byte_rate() * seconds).min(max_bytes.saturating_sub(WAV_HEADER as u64));
@@ -600,13 +602,16 @@ impl Layout {
         let mut file = fs::File::open(path).map_err(splat_content::file_fault::on_read(path))?;
         let mut parts = Vec::new();
         let mut start = 0;
-        while start < frames {
-            let remaining = frames - start;
-            let length = if remaining <= limit {
-                remaining
-            } else {
-                limit - self.quiet_offset(&mut file, path, start, limit)?
-            };
+        // Whether a cut is due is decided on the sound's bytes, the trailing piece too.
+        while start * block < self.data_length {
+            if self.data_length - start * block <= limit * block {
+                parts.push(Part {
+                    start,
+                    length: frames - start,
+                });
+                break;
+            }
+            let length = limit - self.quiet_offset(&mut file, path, start, limit)?;
             parts.push(Part { start, length });
             start += length;
         }

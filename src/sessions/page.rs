@@ -754,7 +754,7 @@ pub struct Sessions {
     removed_fight: Option<(Option<Uuid>, usize, String, NoteUndo)>,
     /// A journey's encounter checks in the plan.
     travel: plan::Travel,
-    plan_notice_state: Option<(String, Vec<timeline::Event>)>,
+    plan_notice_state: Option<plan::PlanWitness>,
     removed_event_in_plan: bool,
     /// What the removal's owner note looked like; a later edit of it ends the removal.
     removal_note: Option<RemovalNote>,
@@ -2232,10 +2232,12 @@ impl Sessions {
         self.template = None;
         self.reading = None;
         self.form = None;
-        self.end_notice();
+        // The page's notices and link updates are the old campaign's, of every session folder it
+        // had (review A item 3): the switch ends them all, not only the open folder's.
+        self.notices = design::Results::new();
         self.plan_notice_state = None;
         self.removed_event_in_plan = false;
-        self.link_updates.owner_changed(&self.page());
+        self.link_updates = design::Results::new();
         self.removed_fight = None;
         self.scenes = plan::Scenes::default();
         self.rewards = plan::Rewards::default();
@@ -2275,7 +2277,7 @@ impl Sessions {
         self.job_warned = false;
         // A folder move's result stays its campaign's (`folder_moves`): this campaign's scope
         // hides it, and coming back shows it again. The page's notice does not: the change
-        // ends it (`end_notice` above), and coming back does not bring it back.
+        // ends it (`notices` above), and coming back does not bring it back.
         self.select(self.current().or(self.notes.first().map(|note| note.id)));
     }
 
@@ -6238,7 +6240,7 @@ mod tests {
                 .collect()
         };
         let mut changes = prepare();
-        changes[1].0.conflict_with_file();
+        changes[1].0.conflict_with_followed();
         let mut sessions = Sessions::default();
         sessions.update_event_link_notes(changes, title(), &book);
         for (note, before) in notes.iter().zip(&original) {
@@ -6489,6 +6491,13 @@ mod tests {
             "stale Undo leaves B alone"
         );
         assert_eq!(sessions.link_writes(), Some(2));
+        // Review A item 3: the update is this folder's (A). The DM changes the session folder to
+        // B, then switches campaign: the switch ends every link update, so A shows none.
+        let a = sessions.folder.clone();
+        sessions.folder = Some(dir.path().join("B"));
+        sessions.open_campaign(None);
+        sessions.folder = a;
+        assert!(sessions.link_updates.get(&owner).is_none());
         // (g) Lane N0: B is the open note, and its file changes outside Splat after the update.
         // Undo puts A back; B's save finds the outside change and keeps it: a conflict, a
         // warning, never `EditedSince`.
