@@ -495,6 +495,7 @@ fn strong_and_emphasis_toggle_around_the_words() {
         // Issue 1217: a `%%` comment over many blocks beside the edit: the Reader reads it whole.
         (Strong, "%% a\n\nb %%\n\n- Vault\n- «Trap»", Some("%% a\n\nb %%\n\n- Vault\n- **«Trap»**")),
         (Strong, "Words %% a\n\n- x\n\nb %%\n\n- Vault\n- «Trap»", Some("Words %% a\n\n- x\n\nb %%\n\n- Vault\n- **«Trap»**")),
+        (Emphasis, "%% a\n\nb %%\n\n- Vault\n- «Trap»", Some("%% a\n\nb %%\n\n- Vault\n- *«Trap»*")),
         // Taking the marks away would leave a list marker: the key could not put them back.
         (Emphasis, "«*- a*»", None),
         (Emphasis, "*‸* - ", None),
@@ -608,6 +609,17 @@ fn note() -> impl Strategy<Value = String> {
             }
             text
         })
+}
+
+/// A note (`note`) with `%%` marks put in at a few places: comments that run over blocks, a
+/// comment's end in the block beside the edit, and one left open (issue 1217).
+fn commented() -> impl Strategy<Value = String> {
+    (note(), prop::collection::vec(any::<usize>(), 1..4)).prop_map(|(mut text, picks)| {
+        for pick in picks {
+            text.insert_str(boundary(&text, pick), "%%");
+        }
+        text
+    })
 }
 
 /// A character boundary of `text`, from a number.
@@ -910,6 +922,20 @@ proptest! {
         }
     }
 
+    /// Issue 1217 and the guard: on a note with `%%` marks (comments over blocks, one left
+    /// open), Ctrl+B and Ctrl+I give one answer in both tiers (`guarded`).
+    #[test]
+    fn a_mark_key_reads_comments_in_both_tiers(
+        source in commented(),
+        picks in (any::<usize>(), any::<usize>()),
+        aimed in any::<bool>(),
+        strong in any::<bool>(),
+    ) {
+        let key = if strong { MarkdownKey::Strong } else { MarkdownKey::Emphasis };
+        let (a, b) = (spot(&source, picks.0, aimed), spot(&source, picks.1, aimed));
+        guarded(key, &source, a.min(b)..a.max(b), false);
+    }
+
     /// A and the guard: for every caret, Enter is the native line break (`None`), or it changes
     /// only the caret's line, the Reader shows its result as it showed the words before but for
     /// the list or quote it declares (`reader_oracle`), and the parse's items change by one
@@ -1065,7 +1091,8 @@ fn the_reader_refuses_what_its_rule_does_not_declare() {
 /// after it, and the one on each side of them, and no other.
 #[test]
 fn a_key_on_a_long_note_prepares_the_blocks_that_hold_it() {
-    let day = "## Day\n\nThe party met **Fireball** at the [[Bridge|old bridge]].\n\n- one\n- [ ] a task\n\n> A quote\n\n| Roll | Effect |\n|---|---|\n| 1 | Miss |\n\n";
+    // A comment in each day's heading: one that runs over no block keeps the bytes small.
+    let day = "## Day %%x%%\n\nThe party met **Fireball** at the [[Bridge|old bridge]].\n\n- one\n- [ ] a task\n\n> A quote\n\n| Roll | Effect |\n|---|---|\n| 1 | Miss |\n\n";
     let note = day.repeat(400);
     let middle = note.len() / 2;
     let item = middle + note[middle..].find("- one").expect("an item") + "- one".len();
@@ -1080,7 +1107,7 @@ fn a_key_on_a_long_note_prepares_the_blocks_that_hold_it() {
         (
             MarkdownKey::Strong,
             party..party + 5,
-            "## Day\n\nThe party met **Fireball** at the [[Bridge|old bridge]].\n\n- one\n- [ ] a task\n",
+            "## Day %%x%%\n\nThe party met **Fireball** at the [[Bridge|old bridge]].\n\n- one\n- [ ] a task\n",
         ),
     ] {
         PREPARED.with(|prepared| prepared.set(0));
@@ -1097,6 +1124,23 @@ fn a_key_on_a_long_note_prepares_the_blocks_that_hold_it() {
             note.len()
         );
     }
+    // A stray `%%` pairs each block's mark with the next block's: one chain of comments over the
+    // whole note, which the bytes must hold. Finding them looks at each link once or a few
+    // times, not at every block and comment for each link.
+    let links = 2000;
+    let note = format!(
+        "%%\n\n{}%%\n\n- Vault\n- Trap",
+        "p %%c%% q\n\n".repeat(links)
+    );
+    let trap = note.find("Trap").expect("an item");
+    LOOKED.with(|looked| looked.set(0));
+    let proposal = guarded(MarkdownKey::Strong, &note, trap..trap + 4, false);
+    assert!(proposal.is_some(), "Strong acts after the chain");
+    let looked = LOOKED.with(std::cell::Cell::get);
+    assert!(
+        looked <= 200 * links,
+        "the guard looks at {looked} blocks and comments for {links} links"
+    );
 }
 
 /// Every byte selection of short words, each key, each direction: the selection after an edit
