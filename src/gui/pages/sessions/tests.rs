@@ -644,6 +644,20 @@ fn plan_scenes_and_their_fold() {
             "npc",
             &format!("  status: alive\n  in: {{id: {keep}}}\n"),
         );
+        // The Keep's Cellar is far down its note, so a link to it shows where it opens.
+        let keep_file = shell.read(|root| {
+            let campaign = root.app.campaigns.active_campaign().unwrap().path;
+            campaign.join("Locations/Ashfall Keep.md")
+        });
+        let mut keep_words = std::fs::read_to_string(&keep_file).expect("the Keep's file");
+        for at in 1..=60 {
+            keep_words.push_str(&format!("\nThe hall's stone, line {at}.\n"));
+        }
+        keep_words.push_str("\n## Cellar\n\nSteps go down into the dark.\n");
+        for at in 1..=60 {
+            keep_words.push_str(&format!("\nThe cellar's stone, line {at}.\n"));
+        }
+        std::fs::write(&keep_file, keep_words).expect("the Keep's longer note");
         reload(&mut shell, warden);
         wait_for_fights(&mut shell);
         shell.click("Session");
@@ -692,6 +706,75 @@ fn plan_scenes_and_their_fold() {
             &format!("session-plan-scenes__01-scenes-in-the-plan__{name}"),
         );
         if name == "1200x800" {
+            // A scene's link goes where its whole target says: a note at its heading, and a
+            // Timeline event by its id.
+            // An event of no session: the plan's rows stay as they are.
+            let event = shell.update(|root, _, cx| {
+                let id = root.app.timeline.add(crate::timeline::Kind::Day, None);
+                cx.notify();
+                id
+            });
+            let words = note_words(&mut shell);
+            set_note(
+                &mut shell,
+                &words.replace(
+                    "- [ ] [[Warden Ostrel]]\n- [x] The miller is the informer\n",
+                    &format!(
+                        "- [ ] Down the [[Ashfall Keep#Cellar|stairs]]\n- [ ] Recall [[Timeline#^{event}|the oath]]\n"
+                    ),
+                ),
+            );
+            // The plan's own links, by their ids, in the note's order: the stairs, then the oath.
+            // (The note drawn beside the plan links the same words.)
+            let mut links: Vec<(usize, String)> = crate::gui::kit::probe::names()
+                .into_iter()
+                .filter_map(|name| {
+                    let line = name
+                        .strip_prefix("id:plan-scene-link-")?
+                        .split('-')
+                        .next()?;
+                    Some((line.parse().ok()?, name))
+                })
+                .collect();
+            links.sort();
+            let links: Vec<String> = links.into_iter().map(|(_, name)| name).collect();
+            assert_eq!(links.len(), 2, "the two scene links are drawn: {links:?}");
+            shell.click(&links[0]);
+            shell.settle();
+            let shown = shell.read(|root| {
+                let crate::lookup::panel_view::Showing::Entry(at) = root.app.lookup.showing()
+                else {
+                    return None;
+                };
+                let index = root.app.lookup.index()?;
+                index.items.get(at).map(|item| item.entry.id)
+            });
+            assert_eq!(shown, Some(keep), "the scene's link opens Ashfall Keep");
+            // Lookup shows the note at its Cellar: the heading is in view, and no line above it.
+            let texts = shell.texts();
+            let cellar = texts.iter().any(|(words, _)| words == "Cellar");
+            let above = texts
+                .iter()
+                .filter(|(words, bounds)| {
+                    words.starts_with("The hall's stone") && bounds.size.height > px(0.0)
+                })
+                .count();
+            assert!(
+                cellar && above == 0,
+                "the scene's link opens Ashfall Keep at its Cellar: heading shown {cellar}, \
+                 {above} lines above it shown"
+            );
+            assert_ne!(
+                shell.read(|root| root.app.timeline_page.selected.clone()),
+                Some(event.clone()),
+                "the event is not shown before its link is pressed"
+            );
+            shell.click(&links[1]);
+            assert_eq!(
+                shell.read(|root| (root.app.page, root.app.timeline_page.selected.clone())),
+                (crate::Page::Timeline, Some(event)),
+                "the scene's event link shows that event on the Timeline"
+            );
             continue;
         }
         // By the fold step, the plan has a third scene.
@@ -5484,6 +5567,26 @@ fn travel_checks_in_the_plan() {
     shell.click("the site");
     assert!(!open(&mut shell), "Read: a web link does not go to Lookup");
     shell.click("id:session-read-toggle");
+    // The editor's press goes by the one link rule (`Destination::of_link`), as Read and the
+    // plan do: a Timeline event's link, in any case, shows that event on the Timeline.
+    let event = shell.update(|root, _, cx| {
+        let id = root.app.timeline.add(crate::timeline::Kind::Day, None);
+        cx.notify();
+        id
+    });
+    set_note(
+        &mut shell,
+        &format!("First line.\n\nRecall [[timeline#^{event}|the oath]].\n\nLast line."),
+    );
+    let note = note_handle(&mut shell);
+    shell.update(move |_, window, cx| note.set_caret(usize::MAX, window, cx));
+    shell.click("the oath");
+    assert_eq!(
+        shell.read(|root| (root.app.page, root.app.timeline_page.selected.clone())),
+        (crate::Page::Timeline, Some(event)),
+        "Write: a press on an event's link shows that event on the Timeline"
+    );
+    shell.click("Session");
     // S6: a reference link whose definition is in another block works drawn, by Ctrl+click in
     // its source, and by Ctrl+Enter with the caret in it; Ctrl+Enter elsewhere does nothing and
     // adds no line.

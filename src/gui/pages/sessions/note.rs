@@ -622,7 +622,8 @@ fn drawn_editor(
 /// other link keeps the Reader's own (a web link opens the browser).
 fn follow_link(cx: &mut Context<SplatRoot>) -> impl Fn(&str, &mut Window, &mut App) + 'static {
     cx.listener(|root, target: &str, _, cx| {
-        root.app.sessions.gv_open_link(target);
+        let index = root.app.lookup.index();
+        root.app.sessions.gv_open_link(index.as_deref(), target);
         cx.notify();
     })
 }

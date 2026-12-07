@@ -3166,7 +3166,11 @@ fn a_link_card_names_what_its_press_opens() {
             "Lookup reads the event: {showing:?}"
         );
         shell.update(|root, _, cx| {
-            assert!(root.app.lookup.open_name("Twin Ford"));
+            let to = crate::lookup::card::Destination::of_link(
+                root.app.lookup.index().as_deref(),
+                "Twin Ford",
+            );
+            assert!(root.app.lookup.open_destination(&to));
             cx.notify();
         });
         shell.settle();

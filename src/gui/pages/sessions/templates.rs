@@ -217,7 +217,8 @@ fn editor(
                         .markdown_source()
                         .fill()
                         .on_note_link(cx.listener(|root, target: &str, _, cx| {
-                            root.app.sessions.gv_open_link(target);
+                            let index = root.app.lookup.index();
+                            root.app.sessions.gv_open_link(index.as_deref(), target);
                             cx.notify();
                         }))
                         .on_change(cx.listener(|root, words: &str, _, cx| {

@@ -10,6 +10,7 @@
 //! for a planned fight's line, which keeps the party's size while the row has room for it.
 use super::{footer, with_plan};
 use crate::gui::{SplatRoot, icons, kit, theme};
+use crate::lookup::card::Destination;
 use crate::sessions::page::gpui_facade::{
     AddFile, EventRow, FightRow, GroupRow, ManyRow, PlanAct, PlanRow, PlanView, SceneRow,
     SecondLine,
@@ -980,17 +981,21 @@ fn scene_words(line: usize, words: &str, cx: &mut Context<SplatRoot>) -> AnyElem
             row = row.child(kit::text(Type::Body, c.text, word.to_owned()));
         }
         let inner = &rest[start + 2..start + end];
-        let (target, shown) = inner.split_once('|').unwrap_or((inner, inner));
-        let target = target.split('#').next().unwrap_or(target).to_owned();
-        // A scene's link opens as every note's links do: by the one link rule.
-        let to = kit::markdown::link_index_of(cx).map(|index| index.note_link(&target, None));
+        let inside = splat::content::links::Inside::of(inner);
+        let shown = inside.label.unwrap_or(inner);
+        // A scene's link goes where every note's links go, by the one link rule, with its whole
+        // target (its heading, a Timeline event's id): the card shows that place and the click
+        // opens it.
+        let index = kit::markdown::link_index_of(cx);
+        let opens = Destination::of_link(index.as_deref(), inside.target);
+        let to = index.is_some().then(|| opens.clone());
         let link = kit::Link::object(
             id(format!("plan-scene-link-{line}-{at}")),
             shown.to_owned(),
             to,
         )
         .wrap()
-        .on_click(on(cx, PlanAct::ReadEncounter(target)));
+        .on_click(on(cx, PlanAct::OpenLink(opens)));
         at += 1;
         rest = &rest[start + end + 2..];
         // Words that touch the link (`[[Varra]]:`) follow it with no gap, as the note has them.

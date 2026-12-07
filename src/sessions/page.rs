@@ -996,8 +996,6 @@ pub struct Sessions {
     pub wants_saved_run: Option<PathBuf>,
     /// An ended run to go on with (`Continue fight`), by its file.
     pub wants_continue: Option<PathBuf>,
-    /// A name in a note's link to read in Lookup.
-    pub wants_lookup: Option<String>,
     /// An entry to open in Lookup by its id: a planned fight's encounter.
     pub wants_lookup_id: Option<Uuid>,
     /// Where a note link in Read goes, as the reader of its words found it: opens in Lookup.
@@ -4348,15 +4346,6 @@ impl Sessions {
             || draft.body.as_str().to_owned(),
             |note| without_own_heading(&draft.body, note),
         )
-    }
-
-    /// A timeline reference opens its event. Any other note link opens in Lookup.
-    fn open_note_link(&mut self, target: String) {
-        if let Some(id) = target.strip_prefix("Timeline#^") {
-            self.wants_event = Some(id.to_owned());
-        } else {
-            self.wants_lookup = Some(target);
-        }
     }
 
     /// Show the note, ready for words.
