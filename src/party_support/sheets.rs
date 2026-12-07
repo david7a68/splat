@@ -150,6 +150,12 @@ impl Party {
         }
     }
 
+    /// The fight whose value a long rest on `member`'s sheet replaced, for a test.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn rested_after(&self, member: uuid::Uuid) -> Option<uuid::Uuid> {
+        self.rested.get(&member).copied()
+    }
+
     /// Tonight's values, built from fights where `from` names the fight (its run) that gave
     /// each member's value, without those a long rest on the sheet replaced
     /// (`long_rest_taken`): a member's value goes while the fight that gave it is the one the
@@ -183,7 +189,6 @@ impl Party {
         }
     }
 
-    /// `Sync this sheet with D&D Beyond`, ticked or cleared by the DM (the sync panel): sync stays off here until they turn it on.
     /// `Sync this sheet with D&D Beyond`, ticked or cleared by the DM (the sync panel): the
     /// selected sheet's sync stays off until they turn it on; the other sheets keep theirs.
     pub fn set_combat_sync(&mut self, enabled: bool) {

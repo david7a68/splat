@@ -253,9 +253,12 @@ impl Room {
     }
 }
 
-/// A line for the page footer, with its owner's press handler.
+/// A line for the page footer, with its owner's press handler: a kept result, by its order, or
+/// an owner's answer, by its words (`said`). Two tabs that offer one owner's acts give the same
+/// line, and the page shows it once.
 pub(super) struct PageLine {
     pub order: Option<crate::design::ResultOrder>,
+    pub said: Option<String>,
     pub element: AnyElement,
 }
 

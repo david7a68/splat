@@ -4959,9 +4959,10 @@ Each kind has a least span, below which a resize stops, and a default span for a
   takes the room (a tile taller than it is wide has none). The row's menu always holds them, then, after
   a rule, the party's (`Short rest for the party`). The foot holds the party's: `Party` in muted `Small`,
   then the same two icons. Every rest control is off, with its reason, while `Splat::rest_blocker` gives
-  one: no connection to D&D Beyond, an open run, a rest still waiting for D&D Beyond, a sheet not read
-  yet or with changes on their way, and for the party's rest no session being played or a Timeline that
-  cannot be read.
+  one: no connection to D&D Beyond, an open run, a rest still waiting for D&D Beyond, for one player their
+  sheet not read yet or with changes on its way, and for the party's rest no session being played or a
+  Timeline that cannot be read. In the party's rest such a sheet stops only itself: the others rest, and
+  the fault line names it with why.
 - **A rest asks first.** D&D Beyond has no Undo, so a press asks in the DM screen's footer, from that tab only (`Take a long
   rest for the party? It goes to 5 sheets on D&D Beyond, which cannot undo it.`, then `Cancel` and `Take
   long rest`, red, `L` after it); the ask ends when its tab leaves the screen. Taken, the party's rest
@@ -4976,9 +4977,11 @@ Each kind has a least span, below which a resize stops, and a default span for a
 - **Its result.** The rests own one result (`crate::rests::Rests`), in the DM screen's footer while a
   party tab shows and, for the party's rest, in the plan of the session being played: `Long rest added to Session 4. Everyone starts
   the next fight at full. Sending it to 5 sheets on D&D Beyond.`, then `D&D Beyond took the long rest for
-  the party. Undo takes it off the Timeline only.` with `Undo add Long rest`, which removes the event only. Its
-  Undo lasts while the Timeline holds what the add left (its event count and the event's label), the
-  plan's rule. One player's result has no Undo. The sheets that
+  the party. Undo takes it off the Timeline only.` with `Undo add Long rest`, which removes the event only. It
+  holds the Timeline's own add result (`Book::record_added`), as Trackers' `Add to Timeline` does, and its
+  Undo is the Timeline's (`Book::undo_added`): the Timeline's part and its Undo last while the event is
+  as the add left it, in the book and in the file, and a refused Undo opens the line with why. The Undo
+  is offered once every sheet has answered. One player's result has no Undo. The sheets that
   did not take it are a fault line of their own with each one's reason, which its close icon ends. A
   change of campaign waits for D&D Beyond's answer.
 

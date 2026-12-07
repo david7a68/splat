@@ -341,8 +341,10 @@ pub(super) fn render(
     let body = body(
         view,
         (orders, focus),
-        menus,
-        rest_blocked,
+        Strip {
+            menus,
+            rest_blocked,
+        },
         Opened { travel, fight },
         Measures {
             probes: &probes,
@@ -425,8 +427,7 @@ struct Measures<'a> {
 fn body(
     view: PlanView,
     (orders, focus): (Vec<Option<RowOrder>>, Vec<Option<gpui::FocusHandle>>),
-    menus: [AnyElement; 2],
-    rest_blocked: Option<String>,
+    strip: Strip,
     mut opened: Opened,
     measures: Measures<'_>,
     window: &mut Window,
@@ -434,7 +435,7 @@ fn body(
 ) -> AnyElement {
     let probes = measures.probes;
     let heading = plan_heading(&view, cx);
-    let strip = add_strip(&view, menus, rest_blocked, cx);
+    let strip = add_strip(&view, strip, cx);
     let primary_free = std::cell::Cell::new(view.primary_free);
     let mut rows: Vec<AnyElement> = Vec::new();
     let any = !view.rows.is_empty();
@@ -590,12 +591,21 @@ fn plan_heading(view: &PlanView, cx: &mut Context<SplatRoot>) -> AnyElement {
         .into_any_element()
 }
 
+/// What the Add strip takes besides the plan's view: the Fight and Group menus, and why a rest
+/// cannot go now while the Add of a rest is the party's (`Splat::plan_rest_blocker`).
+struct Strip {
+    menus: [AnyElement; 2],
+    rest_blocked: Option<String>,
+}
+
 /// `Add`: Fight and Group (menus of what the campaign has), Scene, Long rest, and the rarer
 /// kinds under `⋯`.
 fn add_strip(
     view: &PlanView,
-    [fight, group]: [AnyElement; 2],
-    rest_blocked: Option<String>,
+    Strip {
+        menus: [fight, group],
+        rest_blocked,
+    }: Strip,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();

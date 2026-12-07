@@ -7950,6 +7950,11 @@ fn the_party_tile_rests_the_party() {
         );
         let why = "This sign-in cannot edit this character on D&D Beyond.";
         answer_rests(&mut shell, Some((&last, why)));
+        assert_eq!(
+            painted(&mut shell).matches("did not take").count(),
+            1,
+            "two party tiles show the fault line once"
+        );
         let took = format!("{} of {} sheets", names.len() - 1, names.len());
         let words = painted(&mut shell);
         assert!(
@@ -8090,6 +8095,27 @@ fn a_party_tile_row_rests_one_player() {
         !shell.read(|root| root.app.rests.waiting()),
         "and nothing goes"
     );
+    // Tonight's fights gave this player a value (a fight's run); a long rest on their sheet
+    // replaces it.
+    let fight = uuid::Uuid::from_u128(0xf16);
+    let member = shell.update({
+        let first = first.clone();
+        move |root, _, _| {
+            let member = root.app.party.reader.sheets[&first].definition.splat_id;
+            let mut carry = splat_campaign::encounter_run::Carry {
+                rest_order: 0,
+                from: "Bridge Ambush".into(),
+                full: false,
+                values: std::collections::BTreeMap::from([(member, (5, 0))]),
+                missing: Vec::new(),
+            };
+            root.app.party.drop_rested(
+                &mut carry,
+                std::collections::BTreeMap::from([(member, fight)]),
+            );
+            member
+        }
+    });
     // The narrow tile: a right-click on its row, then the long rest.
     let row = row_press(&mut shell, "table", "narrow", 0);
     shell.right_click(&row);
@@ -8116,18 +8142,41 @@ fn a_party_tile_row_rests_one_player() {
         !words.contains("Undo"),
         "one player's rest has no Undo: {words}"
     );
+    assert_eq!(
+        shell.read(move |root| root.app.party.rested_after(member)),
+        Some(fight),
+        "the sheet now gives the player's HP in place of tonight's fight"
+    );
 }
 
-/// A party rest's result belongs to its add. After A (a party long rest, answered) and an
-/// unrelated B (a Day added to tonight's plan), A's line and its Undo go together, as the
-/// plan's own Add result does, and B's Day and A's rest both stay on the Timeline.
+/// A party rest's Undo is the Timeline's own Undo of its add. After A (a party long rest,
+/// answered) and an unrelated B (a Day added to tonight's plan), Undo of A takes A's event and
+/// A's line, and B's Day stays. A rest whose event the DM then edits (its notes) loses its Undo,
+/// and the event keeps the DM's words; the sheets' answers stay said.
 #[test]
-fn a_rest_result_ends_with_a_later_timeline_change() {
+fn a_rest_undo_is_the_timelines_undo_of_its_add() {
     let window = SIZES[1];
     let mut shell = resting(&sized("screen-rest-later", window), window);
     write_screen(&mut shell, REST_SCREEN);
-    shell.click("id:screen-table-wide-party-long");
-    shell.click("Take long rest");
+    let kinds = |shell: &mut Shell| {
+        shell.update(|root, _, _| {
+            root.app
+                .timeline
+                .events()
+                .iter()
+                .map(|event| event.kind)
+                .collect::<Vec<_>>()
+        })
+    };
+    let take = |shell: &mut Shell| {
+        shell.click("id:screen-table-wide-party-long");
+        shell.click("Take long rest");
+    };
+    take(&mut shell);
+    assert!(
+        shell.bounds("Undo add Long rest").is_none(),
+        "no Undo while the sheets have not answered"
+    );
     answer_rests(&mut shell, None);
     let words = painted(&mut shell);
     assert!(
@@ -8142,24 +8191,62 @@ fn a_rest_result_ends_with_a_later_timeline_change() {
         );
     });
     shell.settle();
-    let words = painted(&mut shell);
     assert!(
-        !words.contains("D&D Beyond took") && !shell.bounds("Undo add Long rest").is_some(),
-        "A's line and its Undo go together: {words}"
+        shell.bounds("Undo add Long rest").is_some(),
+        "an unrelated add leaves A's Undo"
     );
-    let kinds = shell.update(|root, _, _| {
+    shell.click("Undo add Long rest");
+    let now = kinds(&mut shell);
+    assert!(
+        !now.contains(&crate::timeline::Kind::LongRest),
+        "Undo of A takes A's event"
+    );
+    assert!(now.contains(&crate::timeline::Kind::Day), "B's day stays");
+    assert!(
+        !painted(&mut shell).contains("D&D Beyond took"),
+        "A's line goes with A's event"
+    );
+    // A second rest, then the DM writes in its event: its Undo goes, and the event stays.
+    take(&mut shell);
+    answer_rests(&mut shell, None);
+    let rest = shell.update(|root, _, _| {
         root.app
             .timeline
             .events()
             .iter()
-            .map(|event| event.kind)
-            .collect::<Vec<_>>()
+            .rfind(|event| event.kind == crate::timeline::Kind::LongRest)
+            .map(|event| event.id.clone())
+            .expect("the rest's event")
     });
+    let edited = rest.clone();
+    shell.update(move |root, _, _| {
+        root.app
+            .timeline
+            .edit_event(&edited, |event| event.notes = "We camp by the well.".into());
+    });
+    shell.settle();
+    let words = painted(&mut shell);
     assert!(
-        kinds.contains(&crate::timeline::Kind::LongRest),
-        "A's rest stays"
+        shell.bounds("Undo add Long rest").is_none(),
+        "an edit of the rest's event ends its Undo: {words}"
     );
-    assert!(kinds.contains(&crate::timeline::Kind::Day), "B's day stays");
+    assert!(
+        words.contains("D&D Beyond took the long rest for the party."),
+        "the sheets' answers stay said: {words}"
+    );
+    let notes = shell.update(move |root, _, _| {
+        root.app
+            .timeline
+            .events()
+            .iter()
+            .find(|event| event.id == rest)
+            .map(|event| event.notes.clone())
+    });
+    assert_eq!(
+        notes.as_deref(),
+        Some("We camp by the well."),
+        "the DM's words stay"
+    );
 }
 
 /// Every rest control says why it is off, from one function: no connection to D&D Beyond, an
@@ -8202,6 +8289,37 @@ fn party_tile_rests_say_why_they_are_off() {
                 .simulate(crate::settings::Account::Connected);
         });
         shell.settle();
+        // A sheet Splat has not read stops only that player: the party's rest and the plan's
+        // Add of a rest still go, and that sheet's line says why.
+        let (unread, name) = members(&mut shell)[1].clone();
+        let gone = unread.clone();
+        shell.update(move |root, _, _| {
+            root.app.party.reader.sheets.remove(&gone);
+        });
+        let one = unread.clone();
+        assert_eq!(
+            shell.update(move |root, _, _| root.app.rest_blocker(&crate::rests::Who::One(one))),
+            Some(format!("{name}’s sheet: Splat has not read it yet."))
+        );
+        assert_eq!(
+            shell.update(|root, _, _| root.app.rest_blocker(&crate::rests::Who::Party)),
+            None,
+            "one unread sheet does not stop the party's rest"
+        );
+        assert_eq!(
+            shell.update(|root, _, _| root.app.plan_rest_blocker()),
+            None
+        );
+        shell.click("id:screen-table-wide-party-long");
+        shell.click("Take long rest");
+        assert!(
+            painted(&mut shell).contains(&format!(
+                "{name}’s sheet did not take the long rest: Splat has not read it yet."
+            )),
+            "{}",
+            painted(&mut shell)
+        );
+        answer_rests(&mut shell, None);
         playing(&mut shell);
         assert_eq!(
             shell.update(|root, _, _| root.app.rest_blocker(&crate::rests::Who::Party)),

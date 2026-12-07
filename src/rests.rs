@@ -10,14 +10,19 @@
 //!   (`combat_sync::send_once`): read, send, read back. The read after it goes to the party's
 //!   copy of the sheet (`Party::take_read`).
 //! - **The result.** A party rest adds its Timeline event to the session being played (a long
-//!   rest with the full-HP ruling, as the plan's Add does), and its `Undo add` takes only that
-//!   event off: the sheets keep the rest, and the words say so. A rest for one player adds no
-//!   event and has no Undo. The result says what each sheet answered.
+//!   rest with the full-HP ruling, as the plan's Add does) and holds the Timeline's own add
+//!   result (`Book::record_added`): its `Undo add` is the Timeline's (`Book::undo_added`), which
+//!   takes only that event off, while it is as the add left it. It is offered once every sheet
+//!   has answered, so no answer comes after the result is gone. The sheets keep the rest, and
+//!   the words say so. A rest for one player adds no event and has no Undo. The result says
+//!   what each sheet answered, and a fault line names each sheet that did not take it.
 //!
 //! What stops a rest is one function, [`rest_blocker`](crate::Splat::rest_blocker): no
-//! connection to D&D Beyond, an open run, a rest still waiting for D&D Beyond, a sheet whose
-//! changes are on their way, and for a party rest no session being played or a Timeline that
-//! cannot be read. A control that offers a rest shows its words, and the press checks it again.
+//! connection to D&D Beyond, an open run, a rest still waiting for D&D Beyond, for one player
+//! their sheet not read or with changes on their way, and for a party rest no session being
+//! played or a Timeline that cannot be read. In a party rest, a sheet that cannot take it stops
+//! only itself: it is that sheet's line in the fault. A control that offers a rest shows the
+//! words, and the press checks them again.
 use crate::design::outcome::{
     Choice, Fault, FaultMessage, KeptLine, KeptOutcome, Lost, MessageChoice, Offer, PaneFrame,
     Said, Sentence, Severity, UndoStep, Verb,
@@ -167,30 +172,20 @@ struct Sheet {
     answer: Answer,
 }
 
-/// The Timeline event a party rest added, as the add left it.
+/// The Timeline event a party rest added, held by the Timeline's own add result
+/// (`Book::record_added`), as Trackers holds the event its `Add to Timeline` made: the Timeline
+/// decides when the add stands and what its Undo may remove (`Book::undo_added`, which checks
+/// the whole event and the file).
 struct Added {
-    id: String,
+    ticket: Ticket,
     /// The session it went to, in words (`Session 4`).
     to: Option<String>,
-    /// Its label (`Day 2 · Long rest`) and the count of events after the add: the result holds
-    /// while the Timeline still holds them, as the plan's Add result does.
-    label: String,
-    count: usize,
     /// A long rest with the full-HP ruling.
     restores: bool,
-}
-
-impl Added {
-    /// The Timeline still holds what the add left: as many events, and its event with its
-    /// label. The result shows while this holds (`Splat::follow_rests`), and its Undo acts only
-    /// while it holds, as the plan's Add result does.
-    fn holds(&self, events: &[crate::timeline::Event], days: &[u32]) -> bool {
-        events.len() == self.count
-            && events
-                .iter()
-                .zip(days)
-                .any(|(event, day)| event.id == self.id && event.label(*day) == self.label)
-    }
+    /// The Timeline's add still stands (no later act on the event, no change of it).
+    stands: bool,
+    /// Why the Timeline refused its last Undo, while that stands.
+    refused: Option<crate::design::results::Refusal>,
 }
 
 /// A rest taken: its Timeline event, when it was a party rest, and each sheet's answer.
@@ -206,8 +201,9 @@ impl Kept for Rested {
     type Owner = PartyOf;
     const ENDS: Ends = Ends {
         owner_changed: OwnerChanged::Ends,
-        // While its event is on the Timeline as the add left it (`Rests::follow`).
-        disk_changed: DiskChanged::Checked,
+        // The sheets' answers stay; the Timeline's part follows the Timeline's own add
+        // (`Added::stands`).
+        disk_changed: DiskChanged::Stays,
         press: Press::Undo,
     };
     fn owner(&self) -> PartyOf {
@@ -267,8 +263,8 @@ pub(crate) struct Rests {
     /// The hold on the newest result: D&D Beyond's answers and the fault line's close icon
     /// revise that result only, never a newer one.
     held: Option<crate::design::results::Hold>,
-    /// The Timeline's revision the result was last checked against.
-    timeline_seen: Option<crate::design::memo::Revision>,
+    /// The Timeline's acts as the result last read them (`Book::acts_revision`).
+    acts_seen: Option<crate::design::memo::Revision>,
 }
 
 /// A sheet action's answer in D&D Beyond's or the sync's words.
@@ -385,14 +381,21 @@ impl Rests {
 /// there is nothing else to say (one player's rest that failed).
 fn result_line(rested: &Rested) -> Option<KeptOutcome<RestPress>> {
     let mut words = Vec::new();
-    if let Some(added) = &rested.event {
+    let sending = rested.names(|answer| *answer == Answer::Sending);
+    // The Timeline's part shows while its add stands; its Undo, once every sheet has answered,
+    // so no answer comes after the result is gone.
+    let added = rested.event.as_ref().filter(|added| added.stands);
+    let undo = added.is_some() && sending.is_empty();
+    if let Some(added) = added {
+        if let Some(refused) = &added.refused {
+            words.push(refused.words().as_str().to_owned());
+        }
         words.push(crate::timeline::page::added_message(
             rested.rest.title(),
             added.to.as_deref(),
             added.restores.then(Vec::new),
         ));
     }
-    let sending = rested.names(|answer| *answer == Answer::Sending);
     let took = rested.names(|answer| *answer == Answer::Took);
     let failed = rested.names(|answer| matches!(answer, Answer::Failed(_)));
     if !sending.is_empty() {
@@ -416,7 +419,7 @@ fn result_line(rested: &Rested) -> Option<KeptOutcome<RestPress>> {
             "D&D Beyond took the {} for {whom}.",
             rested.rest.word()
         ));
-        if rested.event.is_some() {
+        if undo {
             words.push("Undo takes it off the Timeline only.".to_owned());
         }
     }
@@ -424,11 +427,11 @@ fn result_line(rested: &Rested) -> Option<KeptOutcome<RestPress>> {
         return None;
     }
     let said = Said::new(crate::timeline::page::as_sentence(&words.join(" ")));
-    Some(match rested.event {
-        Some(_) => said
-            .undo(UndoStep::of(Verb::Add, rested.rest.title()).pressed_as(RestPress::Undo))
-            .into(),
-        None => said.into(),
+    Some(if undo {
+        said.undo(UndoStep::of(Verb::Add, rested.rest.title()).pressed_as(RestPress::Undo))
+            .into()
+    } else {
+        said.into()
     })
 }
 
@@ -515,15 +518,24 @@ impl crate::Splat {
                 return Some("No session is being played.".to_owned());
             }
         }
-        for (id, name) in &resting {
-            if !self.party.reader.sheets.contains_key(id) {
-                return Some(format!("Splat has not read {name}’s sheet yet."));
-            }
-            if let Some(reason) = self.party.sync_holds(id) {
-                return Some(format!("{name}’s sheet: {reason}"));
-            }
+        // One player's sheet stops only that player's rest: in a party rest it is that sheet's
+        // own answer (`sheet_holds`).
+        if let (Who::One(_), [(id, name)]) = (who, resting.as_slice())
+            && let Some(reason) = self.sheet_holds(id)
+        {
+            return Some(format!("{name}’s sheet: {reason}"));
         }
         None
+    }
+
+    /// Why the rest cannot go to sheet `id` now: not read yet, or the Party page's sync of it
+    /// has a change on its way, a conflict or a read running.
+    fn sheet_holds(&self, id: &str) -> Option<&'static str> {
+        if !self.party.reader.sheets.contains_key(id) {
+            Some("Splat has not read it yet.")
+        } else {
+            self.party.sync_holds(id)
+        }
     }
 
     /// Whether the plan's Add of a rest is a rest the party takes (it asks, and goes to D&D
@@ -534,7 +546,7 @@ impl crate::Splat {
         let played = self.sessions.gv_played();
         played.is_some()
             && self.sessions.gv_selected() == played
-            && self.party.has_members()
+            && !self.party.reader.members.is_empty()
             && self.party.connected()
     }
 
@@ -603,17 +615,20 @@ impl crate::Splat {
                     });
                 }
             }
+            // The Timeline's own Undo of its add: the event goes only while it is as the add
+            // left it, in the book and in the file; else the Timeline keeps why, and the result
+            // opens with it (`follow_rests`).
             (RestPress::Undo, Some(ticket)) => {
-                let timeline = &mut self.timeline;
-                let _ = self.rests.done.undo_by(ticket, |rested| {
-                    let added = rested.event.as_ref().ok_or(())?;
-                    let days = crate::timeline::day_numbers(timeline.events());
-                    if !added.holds(timeline.events(), &days) {
-                        return Err(());
-                    }
-                    timeline.undo_add(&added.id);
-                    Ok(())
-                });
+                let gone = self
+                    .rests
+                    .done
+                    .get_by(&ticket)
+                    .and_then(|shown| shown.value().event.as_ref())
+                    .and_then(|added| self.timeline.undo_added(&added.ticket))
+                    .is_some();
+                if gone {
+                    let _ = self.rests.done.undo_by(ticket, |_| Ok::<(), ()>(()));
+                }
             }
             (RestPress::Cancel | RestPress::Take | RestPress::Undo, None) => {}
         }
@@ -636,13 +651,22 @@ impl crate::Splat {
         };
         let mut sheets = Vec::new();
         for (id, name) in self.resting(&ask.who) {
-            let Some(campaign) = self
+            let campaign = self
                 .party
                 .reader
                 .sheets
                 .get(&id)
-                .map(|record| record.source.campaign_id.clone())
-            else {
+                .map(|record| record.source.campaign_id.clone());
+            let (Some(campaign), None) = (campaign, self.sheet_holds(&id)) else {
+                // This sheet stops only itself: the others rest, and the fault line says why.
+                let why = self
+                    .sheet_holds(&id)
+                    .unwrap_or("Splat has not read it yet.");
+                sheets.push(Sheet {
+                    id,
+                    name,
+                    answer: Answer::Failed(format!("{why} The rest did not go to it.")),
+                });
                 continue;
             };
             let sending = splat_party::combat_sync::send_once(
@@ -679,17 +703,15 @@ impl crate::Splat {
             Rest::Long => book.add_long_rest(Some(played)),
             Rest::Short => book.add(rest.kind(), Some(played)),
         };
-        if let Some(event) = book.events_mut().iter_mut().find(|event| event.id == id) {
+        if let Some(event) = book.event_mut(&id) {
             event.title = event.kind.word().to_owned();
         }
-        let days = crate::timeline::day_numbers(book.events());
-        let at = book.events().iter().position(|event| event.id == id)?;
         Some(Added {
-            label: book.events()[at].label(days[at]),
-            count: book.events().len(),
+            ticket: book.record_added(&id)?,
             restores: rest == Rest::Long,
             to: self.sessions.added_to_name(Some(played)),
-            id,
+            stands: true,
+            refused: None,
         })
     }
 
@@ -739,17 +761,21 @@ impl crate::Splat {
                 self.carry_key = None;
             }
         }
-        let revision = self.timeline.revision();
-        if self.rests.timeline_seen != Some(revision) {
-            self.rests.timeline_seen = Some(revision);
-            let events = self.timeline.events();
-            let days = crate::timeline::day_numbers(events);
-            self.rests.done.disk_changed(|rested| {
-                rested
-                    .event
-                    .as_ref()
-                    .is_none_or(|added| added.holds(events, &days))
-            });
+        // The Timeline's part of the result follows the Timeline's own add, read again only
+        // when the events' acts changed.
+        let revision = self.timeline.acts_revision();
+        if self.rests.acts_seen != Some(revision) {
+            self.rests.acts_seen = Some(revision);
+            let timeline = &self.timeline;
+            if let Some(held) = &self.rests.held {
+                let _ = self.rests.done.revise_held(held, |rested| {
+                    if let Some(added) = &mut rested.event {
+                        let now = timeline.added_by(&added.ticket);
+                        added.stands = now.is_some();
+                        added.refused = now.flatten();
+                    }
+                });
+            }
         }
     }
 
