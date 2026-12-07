@@ -1479,16 +1479,54 @@ fn a_new_group_needs_a_creature() {
         shell.read(|root| root.app.encounters.group_members().map(|m| m.len())),
         Some(1)
     );
+    let footer = |shell: &mut Shell| -> Vec<String> {
+        shell.update(|root, _, _| {
+            let root_path = root.app.campaigns.active_campaign().unwrap().path;
+            root.app
+                .encounters
+                .group_footer(&root_path)
+                .into_iter()
+                .map(|line| line.words)
+                .collect()
+        })
+    };
+    let name = |shell: &mut Shell| {
+        shell.update(|root, _, _| {
+            root.app
+                .encounters
+                .group_frame(None)
+                .map(|view| view.name)
+                .unwrap_or_default()
+        })
+    };
+    // #1210: Save refuses a blank name, and the footer says why only while the name is blank.
+    shell.click("Group name");
+    shell.press("ctrl-a");
+    shell.press("backspace");
     shell.press("ctrl-s");
-    let lines: Vec<String> = shell.update(|root, _, _| {
-        let root_path = root.app.campaigns.active_campaign().unwrap().path;
-        root.app
-            .encounters
-            .group_footer(&root_path)
-            .into_iter()
-            .map(|line| line.words)
-            .collect()
-    });
+    assert_eq!(
+        footer(&mut shell),
+        ["Enter a group name."],
+        "blank name refused"
+    );
+    shell.type_text("Ash Pack");
+    assert_eq!(name(&mut shell), "Ash Pack");
+    assert_eq!(
+        footer(&mut shell),
+        Vec::<String>::new(),
+        "a name ends the refusal's words"
+    );
+    shell.press("ctrl-z");
+    assert_eq!(name(&mut shell), "", "Undo takes the typed name away");
+    assert_eq!(
+        footer(&mut shell),
+        ["Enter a group name."],
+        "Undo of the name brings the refusal's words back"
+    );
+    shell.press("ctrl-shift-z");
+    assert_eq!(name(&mut shell), "Ash Pack");
+    shell.press("ctrl-s");
+    let lines = footer(&mut shell);
     assert_eq!(
         shell.read(|root| root.app.encounters.group_open()),
         Some(false),
