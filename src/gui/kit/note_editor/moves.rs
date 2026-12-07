@@ -933,7 +933,8 @@ impl NoteState {
         // only its type does (a table opened after a paragraph: `Mono` wraps to more rows): it
         // would scroll inside, or end in empty rows. It wraps its words in the new type while
         // the frame that first draws it in that type is laid out, so the frame after it fits
-        // the rows again.
+        // the rows again. That frame is asked for as the next frame: a notify while the window
+        // draws asks for none.
         if self.area_type.refit {
             self.area_type.refit = false;
             self.note.input().update(cx, |input, cx| {
@@ -942,7 +943,7 @@ impl NoteState {
         }
         if hole.is_some() && self.area_type.drawn.replace(ty) != Some(ty) {
             self.area_type.refit = true;
-            cx.notify();
+            window.on_next_frame(|window, _| window.refresh());
         }
         Frame {
             input: self.note.input().clone(),

@@ -8312,7 +8312,8 @@ fn a_heading_seat_takes_the_heading_type() {
         );
     }
     // The text area fits the rows its words wrap to in the seat's type: a long table row opened
-    // from a paragraph (a narrower type) shows every row, with nothing to scroll.
+    // from a paragraph (a narrower type) shows every row, with nothing to scroll, after only the
+    // frames the editor asks for.
     let words = "Before the table.\n\n| Name | Race | Features |\n| --- | --- | --- |\n| \
         [[Advocate Halori]] | Tiefling | An old tiefling with many dull iron [[Horn Rings\\|horn \
         rings]], worn smooth. An official's sash and an old pistol, both plain. Soft-spoken, \
@@ -8320,9 +8321,10 @@ fn a_heading_seat_takes_the_heading_type() {
     pair.reset(&mut shell, Which::Note, words, 2..2, false);
     let end = words.len() - 1;
     let note = pair.note.clone();
-    shell.update(move |_, window, cx| note.set_caret(end, window, cx));
+    shell.update_unsettled(move |_, window, cx| note.set_caret(end, window, cx));
+    shell.asked_frames();
     let note = pair.note.clone();
-    let (area, last, offset, rows) = shell.update(move |_, _, cx| {
+    let (area, last, offset, rows) = shell.update_unsettled(move |_, _, cx| {
         let input = note.input(cx);
         let input = input.read(cx);
         let text = input.value().to_string();

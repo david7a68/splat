@@ -529,6 +529,42 @@ impl Shell {
         self.cx.read_entity(&self.root, |root, _| read(root))
     }
 
+    /// Change the root's state as an event does, with no settle: GPUI's test mode draws the
+    /// window once as the change's effects end, when it made the window dirty. No frame the app
+    /// did not ask for follows (`asked_frames`).
+    pub(crate) fn update_unsettled<R>(
+        &mut self,
+        update: impl FnOnce(&mut SplatRoot, &mut Window, &mut Context<SplatRoot>) -> R,
+    ) -> R {
+        let root = self.root.clone();
+        self.cx
+            .update_window(self.window, |_, window, cx| {
+                root.update(cx, |root, cx| update(root, window, cx))
+            })
+            .expect("the window")
+    }
+
+    /// The frames the app asked for, as the platform delivers them: what it scheduled for the
+    /// next frame runs, and GPUI's test mode draws the window when that made it dirty; again,
+    /// while it asks (at most 8 times). Nothing here refreshes the window, so a change that
+    /// waits for a frame the app did not ask for stays undrawn. How many frames came.
+    pub(crate) fn asked_frames(&mut self) -> usize {
+        let mut frames = 0;
+        for _ in 0..8 {
+            self.cx.run_until_parked();
+            let ran = self
+                .cx
+                .update_window(self.window, |_, window, cx| window.simulate_next_frame(cx))
+                .expect("the window");
+            if ran == 0 {
+                break;
+            }
+            frames += 1;
+        }
+        self.cx.run_until_parked();
+        frames
+    }
+
     /// Change the root's state (a test's setup), then settle.
     pub(crate) fn update<R>(
         &mut self,

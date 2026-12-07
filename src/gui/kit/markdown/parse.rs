@@ -1525,38 +1525,35 @@ impl Blocks {
     }
 }
 
-/// What a paragraph whose words are `words` embeds (`lookup::embed`): none when it is not only
-/// an embed of a note, or when the embed stays a link.
-/// The cells of a table row past its header's count, which the parse leaves out: `rest` is the
-/// row's words after its last parsed cell, and starts at byte `start`. A cell ends at a `|` with
-/// no `\` before it, as the parse cuts cells; the space after the row's last `|` is no cell. Each
-/// range is a cell's words without the space around them, in the bytes `start` counts.
-fn excess_cells(rest: &str, start: usize) -> Vec<Range<usize>> {
-    let bytes = rest.as_bytes();
-    let mut bars = (0..bytes.len())
-        .filter(|&at| bytes[at] == b'|' && (at == 0 || bytes[at - 1] != b'\\'))
+/// The cells of a table row past `head` (its header's count), which the parse leaves out (GFM
+/// drops them): `row` is the row's line, from byte `start`. The row is cut as the parse cuts it:
+/// one `|` may lead it, a cell ends at a `|` with no `\` right before it or at the line's end,
+/// and the space after the row's last `|` is no cell. Each range is a cell's words without the
+/// space around them, in the bytes `start` counts.
+fn excess_cells(row: &str, start: usize, head: usize) -> Vec<Range<usize>> {
+    let line = row.trim_end_matches(['\n', '\r']);
+    let bytes = line.as_bytes();
+    let lead = line.len() - line.trim_start().len();
+    let mut from = lead + usize::from(bytes.get(lead) == Some(&b'|'));
+    let bars = (from..bytes.len())
+        .filter(|&at| bytes[at] == b'|' && bytes[at - 1] != b'\\')
         .chain(std::iter::once(bytes.len()));
-    // The words before the first `|` are the last parsed cell's end (its space).
-    let Some(mut from) = bars
-        .next()
-        .filter(|&bar| bar < bytes.len())
-        .map(|bar| bar + 1)
-    else {
-        return Vec::new();
-    };
     let mut cells = Vec::new();
     for bar in bars {
-        let piece = &rest[from..bar];
+        let piece = &line[from..bar];
         let words = piece.trim();
-        if bar < bytes.len() || !words.is_empty() {
-            let lead = piece.len() - piece.trim_start().len();
-            cells.push(start + from + lead..start + from + lead + words.len());
+        if bar == bytes.len() && words.is_empty() {
+            break;
         }
+        let space = piece.len() - piece.trim_start().len();
+        cells.push(start + from + space..start + from + space + words.len());
         from = (bar + 1).min(bytes.len());
     }
-    cells
+    cells.split_off(head.min(cells.len()))
 }
 
+/// What a paragraph whose words are `words` embeds (`lookup::embed`): none when it is not only
+/// an embed of a note, or when the embed stays a link.
 fn embedded(words: &str, inputs: &Inputs<'_>) -> Option<Embedded> {
     let (chain, index) = inputs.embeds.zip(inputs.index)?;
     let (name, heading) = crate::lookup::embed::target(words)?;
@@ -1631,9 +1628,6 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
         }
     };
     let mut table: Option<Vec<Vec<String>>> = None;
-    // Where the table row's last parsed cell ends: the row's words after it are the cells the
-    // parse left out (`excess_cells`).
-    let mut cell_end = 0;
     let mut row_starts = Vec::new();
     let mut cell_sources: Vec<Vec<Map>> = Vec::new();
     let mut figures: Vec<Figure> = Vec::new();
@@ -1975,25 +1969,31 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                     }
                 }
             }
-            Event::End(TagEnd::TableCell) if table.is_some() => cell_end = range.end,
             // A row with more cells than its header keeps them: the parse drops them (as GFM
             // does), so the Reader takes them from the row's words, and no words are hidden. A
             // `|` inside a `[[link]]` cuts a cell (`note_editor::parse`), and the words after it
-            // show in a column of their own.
+            // show in a column of their own, as written, with a comment's words left out.
             Event::End(TagEnd::TableRow) if table.is_some() => {
-                let start = cell_end.clamp(range.start, range.end);
-                for cell in excess_cells(&parsed[start..range.end], start) {
-                    let raw = &parsed[cell.clone()];
-                    let text = raw.replace("\\|", "|");
-                    if let Some((maps, offsets)) =
-                        cell_sources.last_mut().zip(blocks.offsets.as_ref())
-                    {
-                        let mut map = Map::default();
-                        if text == raw {
-                            map.copy(offsets, cell.clone());
-                        } else {
-                            map.push(text.len(), offsets.range(cell.clone()), false);
+                let head = table
+                    .as_ref()
+                    .and_then(|rows| rows.first())
+                    .map_or(0, Vec::len);
+                for cell in excess_cells(&parsed[range.clone()], range.start, head) {
+                    let mut text = String::new();
+                    let mut map = Map::default();
+                    for piece in outside(cell, &comments) {
+                        let raw = &parsed[piece.clone()];
+                        let words = raw.replace("\\|", "|");
+                        if let Some(offsets) = blocks.offsets.as_ref() {
+                            if words == raw {
+                                map.copy(offsets, piece.clone());
+                            } else {
+                                map.push(words.len(), offsets.range(piece.clone()), false);
+                            }
                         }
+                        text.push_str(&words);
+                    }
+                    if let Some(maps) = cell_sources.last_mut() {
                         maps.push(map);
                     }
                     if let Some(row) = table.as_mut().and_then(|rows| rows.last_mut()) {
@@ -2062,7 +2062,17 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                     // its place certain and its roll state with it (`Controls::carry`).
                     let own = range.start..range.start + parsed[range.clone()].trim_end().len();
                     let control = rolls.is_some().then(|| blocks.control(own)).flatten();
-                    let rolls = rolls.take().map(|marker| Rolls::of(marker, &rows));
+                    // A table rolls from the cells its header names, as every other reader of
+                    // a roll table reads it (`roll_table::tables_in`): a row's cells past them
+                    // are drawn, not rolled.
+                    let rolls = rolls.take().map(|marker| {
+                        let head = rows.first().map_or(0, Vec::len);
+                        let named = rows
+                            .iter()
+                            .map(|row| row[..head.min(row.len())].to_vec())
+                            .collect::<Vec<_>>();
+                        Rolls::of(marker, &named)
+                    });
                     blocks.push_with_source(
                         Block::Table(Box::new(Table {
                             rows,
@@ -3589,6 +3599,38 @@ mod tests {
         };
         assert_eq!(table.columns.len(), 5, "a column for each cell");
         assert_eq!((table.cell(0, 4), table.cell(1, 4)), ("", "x | y"));
+        // A comment's words draw nothing in a cell past the head's either, also where the
+        // comment takes a whole cell of the head's (its events are left out of the parse).
+        let commented = "| A | B |\n|---|---|\n| 8 | 9 | %% ambush at dusk %% |\n| a |%%b%%|\n";
+        for (blocks, how) in [
+            (indexed(commented), "read"),
+            (tracked(commented, false).blocks, "tracked"),
+            (tracked(commented, true).blocks, "written"),
+        ] {
+            let rows = cells(&blocks)[0].clone();
+            assert_eq!(rows[1], ["8", "9", ""], "{how}");
+            assert_eq!(rows[2][0], "a", "{how}: {rows:?}");
+            assert!(
+                rows.iter()
+                    .flatten()
+                    .all(|cell| !cell.contains("ambush") && !cell.contains('b')),
+                "{how}: {rows:?}"
+            );
+        }
+        // A table rolls from the cells its header names, as `roll_table::tables_in` reads it: a
+        // row's cells past them are drawn, not rolled.
+        let rolled =
+            "| d4 | Result |\n|---|---|\n| 1-2 | Wolves [[Pack|pack]] howl |\n| 3-4 | Rain |\n";
+        let blocks = indexed(rolled);
+        let Some(Block::Table(table)) = blocks.first() else {
+            panic!("a table: {blocks:?}");
+        };
+        assert_eq!(table.cell(1, 2), "pack]] howl");
+        let rolls = table
+            .roll()
+            .expect("it rolls")
+            .expect("its rows cover its dice");
+        assert_eq!(rolls.rows[0].1.text, "Wolves [[Pack");
         // A link over a line break is no link: its source shows, as with no index.
         let split = "Cast [[Fireball|the\nblast]] now.";
         assert_eq!(
