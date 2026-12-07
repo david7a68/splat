@@ -433,6 +433,20 @@ struct Pair {
     changes: Rc<Cell<usize>>,
 }
 
+/// Where each display row of `text`, the words `input` holds, starts.
+fn row_starts(input: &gpui_component::input::TextareaState, text: &str) -> Vec<usize> {
+    let mut starts = Vec::new();
+    let mut last = None;
+    for at in (0..=text.len()).filter(|at| text.is_char_boundary(*at)) {
+        let top = input.range_to_bounds(&(at..at)).map(|caret| caret.top());
+        if top != last {
+            starts.push(at);
+            last = top;
+        }
+    }
+    starts
+}
+
 fn show(shell: &mut Shell, words: &str) -> Pair {
     let kept: Rc<RefCell<Option<(NoteHandle, EditorHandle)>>> = Rc::default();
     let draft = Rc::new(RefCell::new(TestDraft::default()));
@@ -660,24 +674,14 @@ impl Pair {
     /// keyboard and holds `words` as the open block (the note: one paragraph).
     fn rows(&self, shell: &mut Shell, which: Which, words: &str) -> Vec<usize> {
         self.reset(shell, which, words, 0..0, false);
-        let (note, plain, len) = (self.note.clone(), self.plain.clone(), words.len());
+        let (note, plain) = (self.note.clone(), self.plain.clone());
         let text = words.to_owned();
         shell.update(move |_, _, cx| {
             let input = match which {
                 Which::Note => note.input(cx),
                 Which::Plain => plain.input(),
             };
-            let input = input.read(cx);
-            let mut starts = Vec::new();
-            let mut last = None;
-            for at in (0..=len).filter(|at| text.is_char_boundary(*at)) {
-                let top = input.range_to_bounds(&(at..at)).map(|caret| caret.top());
-                if top != last {
-                    starts.push(at);
-                    last = top;
-                }
-            }
-            starts
+            row_starts(input.read(cx), &text)
         })
     }
 
@@ -8313,7 +8317,7 @@ fn a_heading_seat_takes_the_heading_type() {
     }
     // The text area fits the rows its words wrap to in the seat's type: a long table row opened
     // from a paragraph (a narrower type) shows every row, with nothing to scroll, after only the
-    // frames the editor asks for.
+    // frames the editor asks for (the read delivers them: `update_unsettled`).
     let words = "Before the table.\n\n| Name | Race | Features |\n| --- | --- | --- |\n| \
         [[Advocate Halori]] | Tiefling | An old tiefling with many dull iron [[Horn Rings\\|horn \
         rings]], worn smooth. An official's sash and an old pistol, both plain. Soft-spoken, \
@@ -8322,19 +8326,13 @@ fn a_heading_seat_takes_the_heading_type() {
     let end = words.len() - 1;
     let note = pair.note.clone();
     shell.update_unsettled(move |_, window, cx| note.set_caret(end, window, cx));
-    shell.asked_frames();
     let note = pair.note.clone();
     let (area, last, offset, rows) = shell.update_unsettled(move |_, _, cx| {
         let input = note.input(cx);
         let input = input.read(cx);
         let text = input.value().to_string();
         let last = input.range_to_bounds(&(text.len()..text.len()));
-        let rows = (0..=text.len())
-            .filter(|at| text.is_char_boundary(*at))
-            .filter_map(|at| input.range_to_bounds(&(at..at)))
-            .map(|caret| f32::from(caret.top()).round() as i32)
-            .collect::<std::collections::BTreeSet<_>>()
-            .len();
+        let rows = row_starts(input, &text).len();
         (input.input_bounds(), last, input.scroll_offset(), rows)
     });
     assert!(rows > 4, "the row wraps: {rows} rows");

@@ -1528,12 +1528,11 @@ a note's words (`note_editor::parse`, with `[[links]]` read as links), and the R
 it: the note model's segments, the headings and the Markdown keys read the same parse, so they cannot
 disagree with what is drawn. The Reader resolves each wiki link at its own link in that parse
 (`ContentIndex::wiki_link`), never by a rewrite of the words, so the index cannot change a block: a `|`
-inside a link in a table row is a table cell's bar, as Obsidian reads it (write `\|` there). A row with more
-cells than the table's head still shows them: its cells past the head's get columns of their own
-(`parse::excess_cells`; the parse drops them), so no words are hidden. Those cells show their words as
-written (a link cut by the bar is no link, marks stay), less a comment's words; Find and Replace reach
-them. A roll table rolls from the head's columns only, as every reader of a roll table reads it, and a
-`Field`/`Value` table or an inventory table shows only the columns it names. The read views
+inside a link in a table row is a table cell's bar, as Obsidian reads it (write `\|` there). A row's cells
+past the head's, which the parse drops, get columns of their own (`note_editor::excess_cells`), so no
+words are hidden: they show as written (a link cut by the bar is no link), without comments, and Find
+reaches them. A roll table rolls from the head's columns only; a `Field`/`Value` or inventory table shows
+only the columns it names. The read views
 (World, Lookup, a session's Read) get the words with links the index wrote when it loaded
 (`world::with_named_links`): it writes only the links that parse finds, and keeps a link whose `|` holds its
 line apart from a table's head, so every view draws the blocks and cells the note editor draws. A link that

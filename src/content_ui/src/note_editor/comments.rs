@@ -1,38 +1,39 @@
 //! Obsidian's comments: `%%` starts one and the next `%%` ends it, inside a line or over many
 //! lines and blocks. Read hides them; Write keeps them. The one function that finds them
 //! (`comments`).
-use super::parse;
+use super::{excess_cells, parse};
 use pulldown_cmark::{Event, Tag, TagEnd};
 use std::ops::Range;
 
 /// The bytes of each comment in `words`, from its opening `%%` to the end of its closing one, in
 /// order. A `%%` in code (a code span or a code block) is a word, not a mark. A table row's
-/// cells past its header's, which the parse drops and the Reader draws as written, are words
-/// too: a `%%` there is a mark. A comment with no closing `%%` runs to the end of the words, as
-/// Obsidian reads one. O(the words), once for each preparation of the words.
+/// cells past its table's columns (`excess_cells`), which the parse drops and the Reader draws,
+/// are words too. A comment with no closing `%%` runs to the end of the words, as Obsidian reads
+/// one. O(the words), once for each preparation of the words.
 pub fn comments(words: &str) -> Vec<Range<usize>> {
+    /// Each `%%` in `range` of `words`, onto `marks`.
+    fn marks_in(words: &str, range: Range<usize>, marks: &mut Vec<usize>) {
+        let mut at = range.start;
+        while let Some(found) = words[at..range.end].find("%%") {
+            marks.push(at + found);
+            at += found + 2;
+        }
+    }
     if !words.contains("%%") {
         return Vec::new();
     }
     let mut marks = Vec::new();
     let mut code = false;
-    let mut cell_end = None;
-    let find = |text: Range<usize>, marks: &mut Vec<usize>| {
-        let mut at = text.start;
-        while let Some(found) = words[at..text.end].find("%%") {
-            marks.push(at + found);
-            at += found + 2;
-        }
-    };
+    let mut head = 0;
     for (event, range) in parse(words) {
         match event {
             Event::Start(Tag::CodeBlock(_)) => code = true,
             Event::End(TagEnd::CodeBlock) => code = false,
-            Event::Text(_) if !code => find(range, &mut marks),
-            Event::End(TagEnd::TableCell) => cell_end = Some(range.end),
+            Event::Text(_) if !code => marks_in(words, range, &mut marks),
+            Event::Start(Tag::Table(alignments)) => head = alignments.len(),
             Event::End(TagEnd::TableRow) => {
-                if let Some(end) = cell_end.take() {
-                    find(end.clamp(range.start, range.end)..range.end, &mut marks);
+                for cell in excess_cells(&words[range.clone()], range.start, head) {
+                    marks_in(words, cell, &mut marks);
                 }
             }
             _ => {}

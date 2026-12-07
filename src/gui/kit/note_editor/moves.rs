@@ -318,14 +318,41 @@ thread_local! {
 }
 
 /// The text area's rows: at least one, and as many as its words wrap to (it never scrolls).
-const AREA_ROWS: (usize, usize) = (1, usize::MAX);
+const AREA_MIN_ROWS: usize = 1;
+const AREA_MAX_ROWS: usize = usize::MAX;
 
-/// The type the text area was last drawn in, and whether its rows wait to be fitted to it
-/// (`NoteState::frame`).
-#[derive(Default)]
-struct AreaType {
-    drawn: Option<Type>,
-    refit: bool,
+/// Whether the text area's rows fit the type it is drawn in (`NoteState::frame`). gpui-base
+/// 0.11.0's text area fits its rows (`auto_grow`) when its words or its width change, not when
+/// only its font does (a table opened after a paragraph: `Mono` wraps to more rows), so it would
+/// scroll inside, or end in empty rows. It wraps its words in a new type while the frame that
+/// first draws it in that type is laid out, so its rows are fitted in the frame after.
+#[derive(Clone, Copy, Default)]
+enum AreaFit {
+    /// Not drawn yet.
+    #[default]
+    Unknown,
+    /// Drawn in this type, and its rows fitted to it.
+    Fitted(Type),
+    /// Drawn once in this type: its rows are fitted in the next frame.
+    Waiting(Type),
+}
+
+impl AreaFit {
+    /// The one move, for a frame that draws the text area in type `drawn` (`None`: not drawn):
+    /// the state after it, and whether the rows are fitted now (to the type the frame before
+    /// laid it out in).
+    fn next(self, drawn: Option<Type>) -> (Self, bool) {
+        let (now, fit) = match self {
+            Self::Waiting(ty) => (Self::Fitted(ty), true),
+            other => (other, false),
+        };
+        let now = match (now, drawn) {
+            (Self::Fitted(was), Some(ty)) if was == ty => now,
+            (_, Some(ty)) => Self::Waiting(ty),
+            (now, None) => now,
+        };
+        (now, fit)
+    }
 }
 
 /// The time the text area's own drag takes for one step of `AutoScroll::compute_delta`; a frame
@@ -635,7 +662,7 @@ pub struct NoteState {
     folded: folds::Kept,
     /// The type the text area was last drawn in (`frame`): its rows are fitted again in the
     /// frame after one in another type.
-    area_type: AreaType,
+    area_fit: AreaFit,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -646,7 +673,8 @@ impl NoteState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let input = cx.new(|cx| TextareaState::new(window, cx).auto_grow(AREA_ROWS.0, AREA_ROWS.1));
+        let input =
+            cx.new(|cx| TextareaState::new(window, cx).auto_grow(AREA_MIN_ROWS, AREA_MAX_ROWS));
         let focus = cx.focus_handle().tab_stop(true);
         let subscriptions = vec![
             cx.subscribe_in(
@@ -714,7 +742,7 @@ impl NoteState {
             held_drop: None,
             links_state: links::Links::default(),
             folded: folds::Kept::default(),
-            area_type: AreaType::default(),
+            area_fit: AreaFit::default(),
             _subscriptions: subscriptions,
         }
     }
@@ -929,20 +957,16 @@ impl NoteState {
         let (start, end) = (note_window.start().get(), note_window.end().get());
         let selection = model.drawn_selection();
         let ty = self.seat_type();
-        // The text area fits its rows to its words when they change or its width does, not when
-        // only its type does (a table opened after a paragraph: `Mono` wraps to more rows): it
-        // would scroll inside, or end in empty rows. It wraps its words in the new type while
-        // the frame that first draws it in that type is laid out, so the frame after it fits
-        // the rows again. That frame is asked for as the next frame: a notify while the window
-        // draws asks for none.
-        if self.area_type.refit {
-            self.area_type.refit = false;
+        // The text area's rows follow its type (`AreaFit`). The frame that fits them is asked
+        // for as the next frame: a notify while the window draws asks for none.
+        let (fit, now) = self.area_fit.next(hole.is_some().then_some(ty));
+        self.area_fit = fit;
+        if now {
             self.note.input().update(cx, |input, cx| {
-                input.set_auto_grow(AREA_ROWS.0, AREA_ROWS.1, cx);
+                input.set_auto_grow(AREA_MIN_ROWS, AREA_MAX_ROWS, cx);
             });
         }
-        if hole.is_some() && self.area_type.drawn.replace(ty) != Some(ty) {
-            self.area_type.refit = true;
+        if matches!(fit, AreaFit::Waiting(_)) {
             window.on_next_frame(|window, _| window.refresh());
         }
         Frame {

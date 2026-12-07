@@ -66,6 +66,38 @@ pub fn parse(words: &str) -> splat_content::markdown_events::OffsetEvents<'_> {
     splat_content::markdown_events::offset_events(words, OPTIONS)
 }
 
+/// The cells of a table row past `head` (its table's column count), which the parse leaves out
+/// (GFM drops them) and the Reader draws: `row` is the row's line, from byte `start`. The row is
+/// cut as the parse cuts it: one `|` may lead it, a cell ends at a `|` with no `\` right before
+/// it or at the line's end, and the space after the row's last `|` is no cell. Space is a space
+/// or a tab, as the parse reads it. Each range is a cell's words without the space around them,
+/// in the bytes `start` counts. The one rule for those cells: the Reader draws them
+/// (`kit::markdown::parse`), and the comment finder reads their marks (`comments`).
+pub fn excess_cells(row: &str, start: usize, head: usize) -> Vec<Range<usize>> {
+    const SPACE: [char; 2] = [' ', '\t'];
+    let line = row.trim_end_matches(['\n', '\r']);
+    let bytes = line.as_bytes();
+    let lead = line.len() - line.trim_start_matches(SPACE).len();
+    let mut from = lead + usize::from(bytes.get(lead) == Some(&b'|'));
+    let bars = (from..bytes.len())
+        .filter(|&at| bytes[at] == b'|' && bytes[at - 1] != b'\\')
+        .chain(std::iter::once(bytes.len()));
+    let mut cells = Vec::new();
+    for (count, bar) in bars.enumerate() {
+        let piece = &line[from..bar];
+        let words = piece.trim_matches(SPACE);
+        if bar == bytes.len() && words.is_empty() {
+            break;
+        }
+        if count >= head {
+            let space = piece.len() - piece.trim_start_matches(SPACE).len();
+            cells.push(start + from + space..start + from + space + words.len());
+        }
+        from = bar + 1;
+    }
+    cells
+}
+
 /// Whether a link's destination is a web address the Reader follows (`https://` or `http://`,
 /// as written). The one rule, for the Reader's links and for a pasted link.
 pub fn web_link(destination: &str) -> bool {
