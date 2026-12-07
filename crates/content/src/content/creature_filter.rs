@@ -114,10 +114,15 @@ impl Facet {
     /// // A creature fact after a spell fact: the creature menu would hold the spell's facts.
     /// const _: () = assert!(Facet::grouped(&[Facet::Habitat, Facet::SpellLevel, Facet::Rarity, Facet::Type]));
     /// ```
-    /// The same facts, each kind together, build:
+    /// The same facts, each kind together, build, and each kind's menu (`Filtered::facets`)
+    /// holds that kind's facts only:
     /// ```
-    /// use splat_content::content::creature_filter::Facet;
+    /// use splat_content::content::creature_filter::{Facet, Filtered};
     /// const _: () = assert!(Facet::grouped(&[Facet::Habitat, Facet::Type, Facet::SpellLevel, Facet::Rarity]));
+    /// for kind in Filtered::ALL {
+    ///     let menu = kind.facets();
+    ///     assert!(!menu.is_empty() && menu.iter().all(|facet| facet.filtered() == kind));
+    /// }
     /// ```
     pub const fn grouped(all: &[Facet]) -> bool {
         // Where a kind's facts start, none of that kind came before.
@@ -1402,6 +1407,13 @@ mod tests {
             [("Cantrip".to_owned(), 1), ("3".to_owned(), 1)]
         );
 
+        // Each kind owns its facts: the slice the menu reads (`Filtered::facets`) holds that
+        // kind's facts and no other's (`Facet::grouped` checks the list, not the cut).
+        for filtered in Filtered::ALL {
+            let facets = filtered.facets();
+            assert!(!facets.is_empty());
+            assert!(facets.iter().all(|facet| facet.filtered() == filtered));
+        }
         let mut filter = Filter::default();
         filter.toggle(Facet::Type, "Beast");
         filter.challenge = (Some(1.0), None);

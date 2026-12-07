@@ -668,6 +668,9 @@ mod tests {
                 words.contains("2026-11-01 21-00.wav"),
                 "names-file: {words}"
             );
+            // `ShownPath` keeps the struct's field clean; this checks each finished message,
+            // which also holds the system's words and the recovery.
+            assert!(!words.contains("/home/dm"), "no-computer-path: {words}");
             assert!(!words.contains("os error"), "no-number: {words}");
         }
         assert_eq!(shown("Sessions/Timeline.md"), "Sessions/Timeline.md");
