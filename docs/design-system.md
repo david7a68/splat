@@ -792,6 +792,10 @@ save row writes to `impl plain::Sink<'f, A>`. A view with its own choice look (a
 `plain::ChoiceForm`. The kit draws the lines (`kit::messages::lines`), in the one order
 (`outcome::footer_order`).
 
+**Who and what first.** A message's words start with the thing it is about and what happened to it
+(`Sable Harrowgate’s sheet did not take the long rest: …`), so a line that a small footer cuts still says
+them. A group is counted (`5 sheets`); only the items that need the DM's act are named.
+
 **Typed messages.** A caller gives data, never a tone, a closure or an action:
 
 - `Done`: a finished change, success tone, words `<Verb past> <object>.` and its Undo
