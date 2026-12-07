@@ -3670,8 +3670,8 @@ moves the blocks below it.
   one or the list nests its items with tabs (a list that nests none follows the note's nested
   items) and a tab reaches those words. Shift+Tab or Ctrl+[ moves them
   one level out, to their parent item's indent; the items after them in their list are then
-  theirs (a numbered list of them starts at 1, unless they join a list the moved item ends
-  with). A numbered item that starts a list counts from 1, one that joins a numbered list with the same
+  theirs (a numbered list of them starts at 1, unless they join a list of their own marker
+  that the moved item ends with). A numbered item that starts a list counts from 1, one that joins a numbered list with the same
   delimiter (going in, the last thing in the item above; going out, its parent's list) counts on,
   as the Reader counts. A number with more or fewer digits keeps the item's other lines under its
   words. It declares the moved items one level in or out; the list's numbers

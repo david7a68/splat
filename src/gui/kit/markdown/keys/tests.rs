@@ -512,6 +512,7 @@ fn tab_nests_a_list_item_and_shift_tab_moves_it_out() {
         (Unnest, "1. Vault\n   1. Gate‸\n   2. Key\n   3. Lock", Some("1. Vault\n2. Gate‸\n   1. Key\n   3. Lock")),
         // They join the list it already holds as they are.
         (Unnest, "1. Vault\n   1. Gate‸\n      1. Trap\n   2. Key", Some("1. Vault\n2. Gate‸\n   1. Trap\n   2. Key")),
+        (Unnest, "9. Vault\n   1. Gate‸\n      - Trap\n   2. Key\n      See the map", Some("9. Vault\n10. Gate‸\n    - Trap\n    1. Key\n       See the map")),
         // A restarted number with fewer digits keeps its item's words in place, and a comment
         // in the lines the move changes stops it.
         (Unnest, "1. Vault\n\n    9. Gate‸\n\n    10. Key\n        more", Some("1. Vault\n\n2. Gate‸\n\n    1. Key\n       more")),

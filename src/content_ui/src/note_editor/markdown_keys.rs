@@ -968,7 +968,8 @@ fn nest(reading: &Reading, selection: &Range<usize>, out: bool) -> Option<(Rewri
     });
     // Going out, the items after the moved ones in their list become the last one's. Going
     // out alone with a wider or narrower number, they keep their place under its words. Where
-    // they start its first list (no list ends it), a numbered list of them starts at 1: one
+    // they start a list of their own (no list of their marker ends it), a numbered list of
+    // them starts at 1: one
     // that starts at another number could not start under its words.
     let after_it = out && first == last && wider != 0;
     let restart = out
@@ -978,11 +979,15 @@ fn nest(reading: &Reading, selection: &Range<usize>, out: bool) -> Option<(Rewri
                 .find(|&i| nodes[i].start > nodes[last].start)
         })
         .flatten()
-        .filter(|_| {
+        .filter(|&next| {
             !(0..nodes.len()).any(|i| {
                 nodes[i].parent == Some(last)
                     && matches!(nodes[i].kind, Kind::Tag(TagEnd::List(_)))
                     && nodes[i].end == nodes[last].end
+                    && reading
+                        .items_of(i)
+                        .next()
+                        .is_some_and(|item| reading.delimiter(item) == reading.delimiter(next))
             })
         })
         .and_then(|i| {
