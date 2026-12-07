@@ -33,19 +33,23 @@ pub(crate) use tiles::session_editor;
 #[cfg(test)]
 mod tests;
 
-/// Frame and strip state, keyed by the box on the grid.
-pub(crate) struct TileState {
+/// Frame and strip state, keyed by the box on the grid. The strip's state is kept view state:
+/// its field's type is bound to [`ViewState`], so a struct declared without `view_state!` (or a
+/// reviewed impl) does not fit there.
+pub(crate) struct TileState<Tabs: ViewState = tabs::State> {
     pub(crate) focus: FocusHandle,
-    tabs: tabs::State,
+    tabs: Tabs,
     presented: Option<tabs::Presentation>,
 }
 
-pub(crate) struct TabState {
+/// A tab's window state. What its kind keeps is bound to [`ViewState`] at the field, as the
+/// strip's state is in [`TileState`].
+pub(crate) struct TabState<Kind: ViewState = tiles::Kept> {
     pub(crate) focus: FocusHandle,
     pub(crate) body: ScrollHandle,
     pub(crate) rows: UniformListScrollHandle,
     pub(crate) row_focus: tile::RowFocus,
-    pub(crate) kind: tiles::Kept,
+    pub(crate) kind: Kind,
 }
 
 /// The window's state of one campaign's DM screen as it was read: each tile's state, by its

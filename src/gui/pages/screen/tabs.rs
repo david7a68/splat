@@ -16,9 +16,10 @@ const TAB_MOST: Pixels = px(160.0);
 
 crate::view_state! {
     /// The tab strip's view state: its scroll and measure, its stamped reveal, and the entry
-    /// picker.
+    /// picker. `pub(crate)` only so it can name the default of `TileState`'s bound field; the
+    /// module stays private to the page.
     #[derive(Default)]
-    pub(super) struct State {
+    pub(crate) struct State {
         scroll: ScrollHandle,
         width: Rc<Cell<Pixels>>,
         revealed: Option<(Tabs, TabId, i32)>,
