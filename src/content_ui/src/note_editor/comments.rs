@@ -11,42 +11,71 @@ use std::ops::Range;
 /// are words too. A comment with no closing `%%` runs to the end of the words, as Obsidian reads
 /// one. O(the words), once for each preparation of the words.
 pub fn comments(words: &str) -> Vec<Range<usize>> {
-    /// Each `%%` in `range` of `words`, onto `marks`.
-    fn marks_in(words: &str, range: Range<usize>, marks: &mut Vec<usize>) {
-        let mut at = range.start;
-        while let Some(found) = words[at..range.end].find("%%") {
-            marks.push(at + found);
-            at += found + 2;
-        }
-    }
-    if !words.contains("%%") {
+    let Some(mut marks) = Marks::of(words) else {
         return Vec::new();
-    }
-    let mut marks = Vec::new();
-    let mut code = false;
-    let mut head = 0;
+    };
     for (event, range) in parse(words) {
+        marks.read(&event, &range);
+    }
+    marks.comments()
+}
+
+/// The `%%` marks of one parse of `words`, read event by event: a reader that already walks the
+/// parse (`note_editor::parse`) finds the comments (`comments`) with no second one.
+pub struct Marks<'w> {
+    words: &'w str,
+    marks: Vec<usize>,
+    code: bool,
+    head: usize,
+}
+
+impl<'w> Marks<'w> {
+    /// `None` when `words` hold no `%%`: they have no comment.
+    pub fn of(words: &'w str) -> Option<Self> {
+        words.contains("%%").then_some(Self {
+            words,
+            marks: Vec::new(),
+            code: false,
+            head: 0,
+        })
+    }
+
+    /// The next event of the parse of the words, with its bytes.
+    pub fn read(&mut self, event: &Event, range: &Range<usize>) {
+        /// Each `%%` in `range` of `words`, onto `marks`.
+        fn marks_in(words: &str, range: Range<usize>, marks: &mut Vec<usize>) {
+            let mut at = range.start;
+            while let Some(found) = words[at..range.end].find("%%") {
+                marks.push(at + found);
+                at += found + 2;
+            }
+        }
         match event {
-            Event::Start(Tag::CodeBlock(_)) => code = true,
-            Event::End(TagEnd::CodeBlock) => code = false,
-            Event::Text(_) if !code => marks_in(words, range, &mut marks),
-            Event::Start(Tag::Table(alignments)) => head = alignments.len(),
+            Event::Start(Tag::CodeBlock(_)) => self.code = true,
+            Event::End(TagEnd::CodeBlock) => self.code = false,
+            Event::Text(_) if !self.code => marks_in(self.words, range.clone(), &mut self.marks),
+            Event::Start(Tag::Table(alignments)) => self.head = alignments.len(),
             Event::End(TagEnd::TableRow) => {
-                for cell in excess_cells(&words[range.clone()], range.start, head) {
-                    marks_in(words, cell, &mut marks);
+                for cell in excess_cells(&self.words[range.clone()], range.start, self.head) {
+                    marks_in(self.words, cell, &mut self.marks);
                 }
             }
             _ => {}
         }
     }
-    marks
-        .chunks(2)
-        .map(|pair| match pair {
-            [open, close] => *open..close + 2,
-            [open] => *open..words.len(),
-            _ => unreachable!("chunks of two"),
-        })
-        .collect()
+
+    /// The comments, once the parse has been read to its end.
+    pub fn comments(self) -> Vec<Range<usize>> {
+        let end = self.words.len();
+        self.marks
+            .chunks(2)
+            .map(|pair| match pair {
+                [open, close] => *open..close + 2,
+                [open] => *open..end,
+                _ => unreachable!("chunks of two"),
+            })
+            .collect()
+    }
 }
 
 /// The comments of one text (`comments`), to ask whether a place in it is inside one. Every

@@ -512,14 +512,19 @@ thread_local! {
     /// The bytes of words the guard gave the Reader to prepare, before and after the edit (a
     /// test reads it: a press on a long note prepares only the blocks that hold the edit).
     pub(crate) static PREPARED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The blocks and comments the guard looked at to find the bytes it prepares (a test reads
+    /// it: a press on a long note with comments looks at a few, not every one for each comment).
+    pub(crate) static LOOKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// The one parse of a note's words (`note_editor::parse`): its events, each with the top-level
-/// block it is in; the top-level blocks' bytes; and whether the note has reference definitions
-/// (a link in one block can then read a definition in another).
+/// block it is in; the top-level blocks' bytes; its comments (`note_editor::comments`: one can
+/// run over many blocks, and its `%%` marks pair over the whole note); and whether the note has
+/// reference definitions (a link in one block can then read a definition in another).
 struct Read<'a> {
     events: Vec<(Event<'a>, Range<usize>, usize)>,
     units: Vec<Range<usize>>,
+    comments: Vec<Range<usize>>,
     references: bool,
 }
 
@@ -527,9 +532,13 @@ impl<'a> Read<'a> {
     fn of(words: &'a str) -> Self {
         let mut parser = splat_content_ui::note_editor::parse(words);
         let (mut events, mut units, mut depth) = (Vec::new(), Vec::new(), 0_usize);
+        let mut marks = splat_content_ui::note_editor::comments::Marks::of(words);
         for (event, range) in parser.by_ref() {
             if depth == 0 {
                 units.push(range.clone());
+            }
+            if let Some(marks) = &mut marks {
+                marks.read(&event, &range);
             }
             match event {
                 Event::Start(_) => depth += 1,
@@ -542,6 +551,7 @@ impl<'a> Read<'a> {
         Self {
             events,
             units,
+            comments: marks.map_or_else(Vec::new, |marks| marks.comments()),
             references,
         }
     }
@@ -591,9 +601,10 @@ impl<'a> Read<'a> {
 /// The bytes of the words before the edit (`words`, with the edit at `cut`, `moved` the bytes it
 /// adds) that the Reader prepares: the top-level blocks that hold the edit, before or after it,
 /// and one more on each side (the Reader reads a block beside another: a roll table's marker
-/// before it, a bold caption before a table), from the start of the first one's line. `None`
-/// where a top-level block outside them is not the same, event for event (moved by the edit
-/// after it): the whole note is prepared.
+/// before it, a bold caption before a table), from the start of the first one's line. A comment
+/// is never cut: the bytes hold all of each comment they touch, before the edit and after it, so
+/// their `%%` marks pair as the whole note's do. `None` where a top-level block outside them is
+/// not the same, event for event (moved by the edit after it): the whole note is prepared.
 fn held(
     words: &str,
     old: &Read,
@@ -624,8 +635,37 @@ fn held(
         *end = (*end).max(unit.end);
         grown
     };
-    // The blocks that hold the edit or touch it; then each block that overlaps those, on
-    // either side, until none is left.
+    // Each block and each comment that overlaps the bytes, before the edit or after it, until
+    // none is left. Each list is in order and its ranges are apart, and `back` keeps their
+    // starts and their ends in order: the ranges of one list that overlap the bytes are one run,
+    // and two searches find its ends. A chain of comments over the whole note (a stray `%%`
+    // pairs each mark with the next block's) then costs O(log n) for each link, not O(n).
+    let lists = [
+        (&old.units, false),
+        (&old.comments, false),
+        (&new.units, true),
+        (&new.comments, true),
+    ];
+    let close = |start: &mut usize, end: &mut usize| loop {
+        let mut grown = false;
+        for (list, after) in lists {
+            let at = |unit: &Range<usize>| {
+                #[cfg(test)]
+                LOOKED.with(|looked| looked.set(looked.get() + 1));
+                if after { back(unit) } else { unit.clone() }
+            };
+            let first = list.partition_point(|unit| at(unit).end <= *start);
+            let last = list.partition_point(|unit| at(unit).start < *end);
+            if first < last {
+                grown |= grow(at(&list[first]), start, end);
+                grown |= grow(at(&list[last - 1]), start, end);
+            }
+        }
+        if !grown {
+            break;
+        }
+    };
+    // The blocks that hold the edit or touch it, and what overlaps those.
     for unit in &old.units {
         if unit.start <= cut.end && unit.end >= cut.start {
             grow(unit.clone(), &mut start, &mut end);
@@ -636,17 +676,7 @@ fn held(
             grow(back(unit), &mut start, &mut end);
         }
     }
-    loop {
-        let mut grown = false;
-        for unit in old.units.iter().cloned().chain(new.units.iter().map(back)) {
-            if unit.start < end && unit.end > start {
-                grown |= grow(unit, &mut start, &mut end);
-            }
-        }
-        if !grown {
-            break;
-        }
-    }
+    close(&mut start, &mut end);
     let around = old.split(start, end);
     if let Some(before) = around.start.checked_sub(1) {
         start = old.units[before].start;
@@ -654,6 +684,8 @@ fn held(
     if let Some(after) = old.units.get(around.end) {
         end = after.end;
     }
+    // A block beside them can hold part of a comment that runs on past it.
+    close(&mut start, &mut end);
     start = words[..start].rfind('\n').map_or(0, |n| n + 1);
     let end_after = (end as isize + moved) as usize;
     let (held_old, held_new) = (old.split(start, end), new.split(start, end_after));
