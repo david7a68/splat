@@ -510,15 +510,16 @@ impl<F: NoteFile> FileDraft<F> {
         }
     }
 
-    /// The DM chooses between the draft's words and the file as it is now, whatever bytes it
-    /// holds (words a drop took come back over a file the draft followed since): a conflict with
-    /// this note's bytes, read now. A file with no bytes of this note is `Missing`, as a save
-    /// finds it.
-    pub fn conflict_with_file(&mut self) {
-        match self.read_file() {
-            Read::Gone | Read::Other => self.gone(),
-            Read::Unreadable => self.state = DraftState::Failed(UNREADABLE.to_owned()),
-            Read::Own(disk) => self.state = DraftState::Conflict { disk },
+    /// The DM chooses between the draft's words and the file the draft followed (words a drop
+    /// took come back over a file the draft followed since): a conflict whose witness is the
+    /// last bytes of this note Splat followed, the baseline. No read happens here, so no state
+    /// of the file now (unreadable, gone, mid-sync) turns the choice into a state that a later
+    /// save retries; Overwrite checks the file still holds the witness (`write_over`). With no
+    /// bytes of this note followed (another note took the path) the note is `Missing`.
+    pub fn conflict_with_followed(&mut self) {
+        match self.baseline.clone() {
+            Some(disk) => self.state = DraftState::Conflict { disk },
+            None => self.gone(),
         }
     }
 

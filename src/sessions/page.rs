@@ -6238,7 +6238,7 @@ mod tests {
                 .collect()
         };
         let mut changes = prepare();
-        changes[1].0.conflict_with_file();
+        changes[1].0.conflict_with_followed();
         let mut sessions = Sessions::default();
         sessions.update_event_link_notes(changes, title(), &book);
         for (note, before) in notes.iter().zip(&original) {

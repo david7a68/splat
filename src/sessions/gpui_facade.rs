@@ -4151,10 +4151,10 @@ mod tests {
         let path = folder.path().join("Session 1 - Ash.md");
         std::fs::write(&path, "---\nsession_id: 1\n---\n# Ash\n").unwrap();
         const NAME: &str = "Session 1: Ash on the Road";
-        // A conflict holds the bytes it met: this draft's file, read as a conflict.
+        // A conflict holds the bytes it followed: this draft's file as it read it.
         let conflict = {
             let mut draft = super::super::Draft::without_id(&path).unwrap();
-            draft.conflict_with_file();
+            draft.conflict_with_followed();
             draft.state.clone()
         };
         let shows = |state: DraftState, discarded: bool, name: Option<&str>, words: &str| {
