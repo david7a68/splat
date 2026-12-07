@@ -7980,9 +7980,11 @@ fn the_party_tile_rests_the_party() {
             rest_events(&mut shell).is_empty(),
             "Undo takes the event off"
         );
+        let words = painted(&mut shell);
         assert!(
-            !painted(&mut shell).contains("D&D Beyond took"),
-            "and the result with it"
+            !words.contains("Long rest added to")
+                && words.contains("D&D Beyond took the long rest"),
+            "the event's words go, and what the sheets answered stays: {words}"
         );
         assert_eq!(
             shell.update(|root, _, _| root.app.rest_blocker(&crate::rests::Who::Party)),
@@ -8172,11 +8174,26 @@ fn a_rest_undo_is_the_timelines_undo_of_its_add() {
         shell.click("id:screen-table-wide-party-long");
         shell.click("Take long rest");
     };
+    // Undo while the sheets have not answered: it takes the event only, and the result still
+    // says what each sheet answers, a refusal too.
     take(&mut shell);
+    shell.click("Undo add Long rest");
     assert!(
-        shell.bounds("Undo add Long rest").is_none(),
-        "no Undo while the sheets have not answered"
+        !kinds(&mut shell).contains(&crate::timeline::Kind::LongRest),
+        "Undo takes the event"
     );
+    let (last, last_name) = members(&mut shell).last().cloned().expect("a party");
+    let why = "This sign-in cannot edit this character on D&D Beyond.";
+    answer_rests(&mut shell, Some((&last, why)));
+    let words = painted(&mut shell);
+    assert!(
+        words.contains(&format!(
+            "{last_name}’s sheet did not take the long rest: {why}"
+        )) && words.contains("D&D Beyond took the long rest for")
+            && !words.contains("Long rest added to"),
+        "the sheets' answers stay after the Undo: {words}"
+    );
+    take(&mut shell);
     answer_rests(&mut shell, None);
     let words = painted(&mut shell);
     assert!(
@@ -8203,8 +8220,8 @@ fn a_rest_undo_is_the_timelines_undo_of_its_add() {
     );
     assert!(now.contains(&crate::timeline::Kind::Day), "B's day stays");
     assert!(
-        !painted(&mut shell).contains("D&D Beyond took"),
-        "A's line goes with A's event"
+        !painted(&mut shell).contains("Long rest added to"),
+        "A's words about the event go with A's event"
     );
     // A second rest, then the DM writes in its event: its Undo goes, and the event stays.
     take(&mut shell);
@@ -8311,6 +8328,11 @@ fn party_tile_rests_say_why_they_are_off() {
             None
         );
         shell.click("id:screen-table-wide-party-long");
+        let count = members(&mut shell).len();
+        assert!(
+            painted(&mut shell).contains(&format!("It goes to {} sheets on D&D Beyond", count - 1)),
+            "the ask counts only the sheets that can take the rest"
+        );
         shell.click("Take long rest");
         assert!(
             painted(&mut shell).contains(&format!(
@@ -8329,8 +8351,9 @@ fn party_tile_rests_say_why_they_are_off() {
 }
 
 /// The session plan's `Add Long rest`, on the session being played, is the party's rest: it
-/// asks in the plan's footer, then goes on the Timeline and to D&D Beyond, and its result with
-/// `Undo add` is in the plan's footer too. Captures: the ask and the result on the Session page.
+/// asks in the plan's footer, then goes on the Timeline and to D&D Beyond. The plan shows the
+/// event once, on the Timeline's own Add line with its `Undo add`, and the rests' line says
+/// what the sheets answered. Captures: the ask and the result on the Session page.
 #[test]
 fn the_plan_rest_for_the_played_session_is_the_partys() {
     for window in SIZES {
@@ -8366,8 +8389,14 @@ fn the_plan_rest_for_the_played_session_is_the_partys() {
             words.contains("D&D Beyond took the long rest for the party."),
             "{words}"
         );
+        assert_eq!(
+            words.matches("Long rest added to").count(),
+            1,
+            "the plan shows the event once, on the Timeline's own Add line: {words}"
+        );
         shell.capture(&sized("screen-rest-plan__02-result", window));
-        shell.click("Undo add Long rest");
+        // The Timeline's own Add line holds the Undo in the plan.
+        shell.click("Undo add");
         assert!(
             rest_events(&mut shell).is_empty(),
             "Undo takes it off the Timeline"

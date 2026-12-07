@@ -12,9 +12,9 @@
 //! - **The result.** A party rest adds its Timeline event to the session being played (a long
 //!   rest with the full-HP ruling, as the plan's Add does) and holds the Timeline's own add
 //!   result (`Book::record_added`): its `Undo add` is the Timeline's (`Book::undo_added`), which
-//!   takes only that event off, while it is as the add left it. It is offered once every sheet
-//!   has answered, so no answer comes after the result is gone. The sheets keep the rest, and
-//!   the words say so. A rest for one player adds no event and has no Undo. The result says
+//!   takes only that event off, while it is as the add left it. The result stays with what the
+//!   sheets answered, and takes the answers still to come. The sheets keep the rest, and the
+//!   words say so. In the plan, the Timeline's own Add line shows the event and its Undo. A rest for one player adds no event and has no Undo. The result says
 //!   what each sheet answered, and a fault line names each sheet that did not take it.
 //!
 //! What stops a rest is one function, [`rest_blocker`](crate::Splat::rest_blocker): no
@@ -354,10 +354,14 @@ impl Rests {
         if let Some(shown) = self.done.get(&owner)
             && (matches!(asked_in, AskedIn::Tile { .. }) || shown.value().who == Who::Party)
         {
+            // In the plan, the Timeline's own Add line shows the event and its Undo; the rests'
+            // line says only what the sheets answered.
+            let with_event = matches!(asked_in, AskedIn::Tile { .. });
             lines.fault = fault_line(shown.value(), press(RestPress::Dismiss));
-            if result_line(shown.value()).is_some() {
-                let line =
-                    shown.outcome(frame, |rested| result_line(rested).expect("checked above"));
+            if result_line(shown.value(), with_event).is_some() {
+                let line = shown.outcome(frame, |rested| {
+                    result_line(rested, with_event).expect("checked above")
+                });
                 lines.kept.push(line.map(&press));
             }
         }
@@ -376,16 +380,19 @@ impl Rests {
     }
 }
 
-/// The result's line: what the rest did on the Timeline, and which sheets took it or are
-/// still waiting. A sheet that did not take it is the fault line's (`fault_line`). `None` when
-/// there is nothing else to say (one player's rest that failed).
-fn result_line(rested: &Rested) -> Option<KeptOutcome<RestPress>> {
+/// The result's line: what the rest did on the Timeline (`with_event`: not in the plan, whose
+/// own Add line shows it), and which sheets took it or are still waiting. A sheet that did not
+/// take it is the fault line's (`fault_line`). `None` when there is nothing else to say.
+fn result_line(rested: &Rested, with_event: bool) -> Option<KeptOutcome<RestPress>> {
     let mut words = Vec::new();
     let sending = rested.names(|answer| *answer == Answer::Sending);
-    // The Timeline's part shows while its add stands; its Undo, once every sheet has answered,
-    // so no answer comes after the result is gone.
-    let added = rested.event.as_ref().filter(|added| added.stands);
-    let undo = added.is_some() && sending.is_empty();
+    // The Timeline's part, with its Undo, shows while its add stands. Its Undo takes only the
+    // event: the result keeps what the sheets answered, and those still to come.
+    let added = rested
+        .event
+        .as_ref()
+        .filter(|added| added.stands && with_event);
+    let undo = added.is_some();
     if let Some(added) = added {
         if let Some(refused) = &added.refused {
             words.push(refused.words().as_str().to_owned());
@@ -511,6 +518,9 @@ impl crate::Splat {
             return Some("Wait for D&D Beyond to answer the last rest.".to_owned());
         }
         if *who == Who::Party {
+            if resting.iter().all(|(id, _)| self.sheet_holds(id).is_some()) {
+                return Some("No player’s sheet can take a rest now.".to_owned());
+            }
             if self.timeline.unreadable().is_some() {
                 return Some("The Timeline cannot be read, so the rest cannot go on it.".into());
             }
@@ -569,9 +579,12 @@ impl crate::Splat {
         let Some(owner) = self.party_of() else {
             return;
         };
+        // The sheets the rest will go to: in a party rest, a sheet that cannot take it now is not
+        // counted (it is named in the fault line when the rest is taken).
         let names = self
             .resting(&who)
             .into_iter()
+            .filter(|(id, _)| self.sheet_holds(id).is_none())
             .map(|(_, name)| name)
             .collect();
         self.rests.asks.record(Ask {
@@ -626,8 +639,12 @@ impl crate::Splat {
                     .and_then(|shown| shown.value().event.as_ref())
                     .and_then(|added| self.timeline.undo_added(&added.ticket))
                     .is_some();
+                // The event went: the result keeps what the sheets answered, and those to come.
                 if gone {
-                    let _ = self.rests.done.undo_by(ticket, |_| Ok::<(), ()>(()));
+                    let _ = self
+                        .rests
+                        .done
+                        .revise_by(&ticket, |rested| rested.event = None);
                 }
             }
             (RestPress::Cancel | RestPress::Take | RestPress::Undo, None) => {}
