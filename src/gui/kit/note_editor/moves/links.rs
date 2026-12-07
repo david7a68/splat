@@ -29,6 +29,7 @@ use gpui::{
     AnyElement, App, AppContext as _, Context, ElementId, Entity, InteractiveElement as _,
     IntoElement, ParentElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
+use gpui_component::FocusTrapElement as _;
 use splat_content_ui::note_editor::markdown_keys::MarkdownKey;
 use splat_content_ui::note_editor::{LinkContext, NoteByte, NoteModel, Stamped, Toward, slice};
 use splat_content_ui::npc_generator::Generated;
@@ -292,6 +293,9 @@ struct Open {
     focus_field: bool,
     /// The NPC card's `Undo reroll all`; the picker's close drops it.
     rerolled: splat_content_ui::npc_generator::RerollUndo,
+    /// The layer's own focus: Tab and Shift+Tab stay inside the layer (`layer`'s trap), and from
+    /// the note they go into it (`tab_in`). It goes with the picker.
+    focus: gpui::FocusHandle,
 }
 
 /// The note editor's link picker (`NoteState::links`).
@@ -433,6 +437,7 @@ impl NoteState {
             error: None,
             focus_field,
             rerolled: Default::default(),
+            focus: cx.focus_handle(),
         });
         self.links_check(cx);
         cx.notify();
@@ -1132,6 +1137,33 @@ pub(super) fn key(state: &Entity<NoteState>, key: Key, window: &mut Window, cx: 
     }
 }
 
+/// Tab (`forward`) or Shift+Tab in the note while the NPC card is open: the keyboard goes into
+/// the card, to its first control (the name field) or its last (`Discard`), and then stays inside
+/// the layer (`layer`'s trap) until it closes, so the card and the NPC it rolled stay. Any other
+/// picker lets the key go on: under `[[` and `/` the DM types in the note, and Tab leaves it. While
+/// an input method composes, the key is the composition's. True when it took the key.
+pub(super) fn tab_in(
+    state: &Entity<NoteState>,
+    forward: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let Some(layer) = state
+        .read(cx)
+        .links_state
+        .open
+        .as_ref()
+        .filter(|open| matches!(open.stage, Stage::Npc(Ok(_))))
+        .map(|open| open.focus.clone())
+    else {
+        return false;
+    };
+    if state.update(cx, |state, cx| state.note.composing(window, cx)) {
+        return false;
+    }
+    crate::gui::kit::menu::step_in(&layer, forward, window, cx)
+}
+
 /// Escape in the note while the picker is open: it closes, and the words stay as the DM typed
 /// them. While an input method composes, Escape is the composition's. True when it took the key.
 pub(super) fn escape(state: &Entity<NoteState>, window: &mut Window, cx: &mut App) -> bool {
@@ -1151,6 +1183,8 @@ struct Shown {
     npc: Option<Result<Generated, String>>,
     /// The NPC card offers `Undo reroll all`.
     can_undo_reroll: bool,
+    /// The layer's own focus (`Open::focus`).
+    focus: gpui::FocusHandle,
     /// The search field (Ctrl+K), and whether it takes the keyboard now.
     field: Option<bool>,
     loading: bool,
@@ -1268,6 +1302,7 @@ pub(super) fn layer(
                 _ => None,
             },
             can_undo_reroll: open.rerolled.can_undo(),
+            focus: open.focus.clone(),
             field: matches!(open.stage, Stage::Selection { .. }).then_some(open.focus_field),
             loading,
             empty: false,
@@ -1423,6 +1458,11 @@ pub(super) fn layer(
         .relative()
         // The note under the layer takes no press meant for it.
         .occlude()
+        // A press on no control of the layer leaves the keyboard where it was: the layer's own
+        // focus (its trap's) takes none.
+        .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
+            window.prevent_default();
+        })
         .w(WIDTH)
         .p(S)
         // Escape anywhere in the layer (its search field, its list, a button of the NPC card)
@@ -1438,7 +1478,11 @@ pub(super) fn layer(
         // what was typed stays as it is.
         .child(crate::gui::kit::menu::dismiss_outside(move |_, cx| {
             closes.update(cx, |state, cx| state.links_close(cx));
-        }));
+        }))
+        // Tab and Shift+Tab stay inside the layer while it is open, as in every layer
+        // (`menu::frame`): the keyboard never leaves the note from the NPC card, so the card stays
+        // until Save to World, Discard, Escape or a press outside.
+        .focus_trap(child("links-trap"), &shown.focus);
     let layer = crate::gui::kit::target(layer, "Link picker");
     // Its rows lie on the raised surface (`kit::surface`).
     let layer = crate::gui::kit::surface::raised(layer);

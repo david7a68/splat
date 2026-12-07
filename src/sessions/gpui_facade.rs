@@ -1815,9 +1815,11 @@ impl Sessions {
         self.wants_lookup_id = Some(id);
     }
 
-    /// A link pressed in the note: an event opens in the Timeline, a name in Lookup.
-    pub fn gv_open_link(&mut self, target: &str) {
-        self.open_note_link(target.to_owned());
+    /// A link pressed in the note's editor or a template, by its whole target: it goes where
+    /// the one link rule says (`Destination::of_link`, then `gv_open_destination`), as a link
+    /// in Read or the plan does.
+    pub fn gv_open_link(&mut self, index: Option<&crate::lookup::ContentIndex>, target: &str) {
+        self.gv_open_destination(&crate::lookup::card::Destination::of_link(index, target));
     }
 
     /// A note link pressed in Read, by where it goes (`Destination`), as the reader of its
@@ -2298,7 +2300,9 @@ pub enum PlanAct {
     SceneLog(usize),
     AddRewards(String, Uuid),
     BackToRun,
-    ReadEncounter(String),
+    /// A scene's link, by where its whole target goes (`ContentIndex::note_link`): the place
+    /// its card shows.
+    OpenLink(crate::lookup::card::Destination),
     /// A planned fight's encounter, by its id, in Lookup.
     ReadEntry(Uuid),
     OpenEventOnTimeline(String),
@@ -3119,7 +3123,7 @@ impl Sessions {
                 self.do_rewards_act((RewardsAct::Add(event, run), None), book, plan);
             }
             PlanAct::BackToRun => self.wants_back_to_run = true,
-            PlanAct::ReadEncounter(name) => self.wants_lookup = Some(name),
+            PlanAct::OpenLink(to) => self.gv_open_destination(&to),
             PlanAct::ReadEntry(id) => self.wants_lookup_id = Some(id),
             PlanAct::OpenEventOnTimeline(id) => self.wants_event = Some(id),
             // An edit of an event's words goes through the book's one edit path, which ends the

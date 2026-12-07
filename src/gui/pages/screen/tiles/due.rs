@@ -60,7 +60,8 @@ fn row_key(notice: &NoticeRef) -> String {
 const PARTS: RowParts = RowParts {
     act: true,
     link: true,
-    aside: true,
+    asides: 1,
+    menu: false,
 };
 
 /// The Due list, from the tile's kept work while the trackers did not change.
@@ -159,7 +160,8 @@ fn row(
             content: div().into_any_element(),
             act: Rc::new(|_, _, _| {}),
             act_words: None,
-            aside: None,
+            asides: Vec::new(),
+            menu: None,
         };
     };
     let parts = &due.parts;
@@ -208,17 +210,20 @@ fn row(
             cx.notify();
         }),
         act_words: Some(parts.finish.clone().into()),
-        aside: Some(Aside {
+        menu: None,
+        asides: vec![Aside {
             label: "Dismiss",
+            icon: None,
             name: format!("Dismiss: {}", parts.short),
-            key: "delete",
+            key: Some("delete"),
+            blocked: None,
             act: Rc::new(move |root, _, cx| {
                 root.app
                     .trackers
                     .press_dismiss(&dismissed, dismissed_in.clone());
                 cx.notify();
             }),
-        }),
+        }],
     }
 }
 

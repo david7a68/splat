@@ -777,10 +777,7 @@ pub fn file_act(book: &mut Book, act: FileAct, ticket: Option<design::results::T
                 book.undo_reload(ticket);
             }
         }
-        FileAct::SaveAgain => {
-            book.error = None;
-            book.save();
-        }
+        FileAct::SaveAgain => book.retry_save(),
     }
 }
 

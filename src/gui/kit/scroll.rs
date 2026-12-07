@@ -201,6 +201,37 @@ fn show(
     moved - offset
 }
 
+/// A scroll key on a vertical scroll that holds no Tab stop for it to move to (a popover of
+/// words, `kit::menu`): Down and Up move it by a line of body text, Page Down and Page Up by its
+/// view less that line, Home and End to its ends. True when `key` is one of them and the scroll's
+/// content is taller than its view, so the key is the scroll's, also at an end. False for another
+/// key, and for a scroll with nothing to scroll.
+pub(crate) fn key_step(handle: &ScrollHandle, key: &str, window: &mut Window) -> bool {
+    let most = handle.max_offset().y;
+    if most <= px(0.0) {
+        return false;
+    }
+    let line = crate::gui::theme::Type::Body.line();
+    let page = (handle.bounds().size.height - line).max(line);
+    // GPUI's offset is the content's move: 0 at the top, `-most` at the end.
+    let offset = handle.offset();
+    let y = match key {
+        "down" => offset.y - line,
+        "up" => offset.y + line,
+        "pagedown" => offset.y - page,
+        "pageup" => offset.y + page,
+        "home" => px(0.0),
+        "end" => -most,
+        _ => return false,
+    };
+    let y = y.min(px(0.0)).max(-most);
+    if y != offset.y {
+        handle.set_offset(gpui::point(offset.x, y));
+        window.refresh();
+    }
+    true
+}
+
 /// `scroll_column_with`, with the hairline at its foot while it can scroll further down
 /// (`foot_rule`): a scroll with nothing under it that draws its own line, such as a footer's.
 pub fn ruled_column(

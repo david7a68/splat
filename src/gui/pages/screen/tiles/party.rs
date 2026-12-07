@@ -8,16 +8,27 @@
 //! the sheet on Party. The source status stands at the title line's end, in its short form when
 //! the full one does not fit.
 //!
+//! **Rests.** Each row has its player's short rest and long rest beside it, as icons named
+//! `Short rest for Mira` (hover and accessible name), while the table at its fullest fits beside
+//! them; else they go, and the table takes the room. Its menu (a right-click, Shift+F10, the Menu
+//! key) always holds them, and the party's rests after a rule. The foot under the rows holds the
+//! party's: `Party` and the same two icons. Every rest asks first in this tile's footer and goes
+//! to D&D Beyond (`crate::rests`); each control is off with the reason `Splat::rest_blocker`
+//! gives.
+//!
 //! **Cost.** The glances, their measures and the fit are worked out once for each change of
 //! what they read (`Kept`): the party's members and sheets and tonight's fights (by revision),
 //! and the run's players, the connection, the minute and the room (`Inputs`, compared as a
 //! value: the run's players are the creatures of one fight). A frame with no change measures
 //! nothing, and only the rows in view are built.
-use super::super::tile::{self, Body, Room, RowContent, RowList, RowParts, View};
+use super::super::tile::{
+    self, Aside, Body, MenuChoice, Room, RowContent, RowList, RowMenu, RowParts, View,
+};
 use crate::design::memo::{Memo, Revised, Revision};
 use crate::gui::pages::party::bar;
 use crate::gui::theme::{Density, S, Type, XS};
 use crate::gui::{SplatRoot, kit, theme};
+use crate::rests::{AskedIn, Rest, Who};
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, Styled, Window, div, px,
 };
@@ -65,6 +76,8 @@ struct Projection {
     columns: Columns,
     /// Whether a row of the table leaves room for the conditions (`CONDITIONS_LEAST`).
     conditions_fit: bool,
+    /// Each row's rests stand beside it (`Short rest`, `Long rest`).
+    asides: bool,
 }
 
 /// The least room a row's conditions take: a short word. With less they are left out (they are
@@ -162,19 +175,114 @@ pub(super) fn view(
         Density::Scan.row() * 3.0
     };
     let list = projection.rows.clone();
+    let asked_in = asked_in(&room.key);
+    let foot = foot(root, room, &asked_in, cx);
     let body = tile::rows(
         root,
         room,
         list,
         height,
-        move |_, at, _, window, _| item(&projection, &name, wide, at, window),
+        move |root, at, _, window, _| item(root, &projection, &name, &asked_in, wide, at, window),
         window,
         cx,
     );
     View {
         actions,
         warning: None,
-        body,
+        body: body.foot(foot),
+    }
+}
+
+/// The tab as the rests name the view they were pressed in, as the trackers name it.
+fn asked_in(key: &crate::screen::TabKey) -> AskedIn {
+    AskedIn::Tile {
+        grid: key.grid().0.clone(),
+        tile: key.local_name(),
+    }
+}
+
+/// A press of a rest in this tile: it asks in this tile's footer (`Splat::ask_rest`).
+fn ask(rest: Rest, who: Who, asked_in: &AskedIn) -> tile::RowAct {
+    let asked_in = asked_in.clone();
+    std::rc::Rc::new(move |root, _, cx| {
+        root.app.ask_rest(rest, who.clone(), asked_in.clone());
+        cx.notify();
+    })
+}
+
+/// The foot: the party's `Short rest` and `Long rest`, off with the reason when the party
+/// cannot rest now.
+fn foot(
+    root: &mut SplatRoot,
+    room: &Room,
+    asked_in: &AskedIn,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    let blocked = root.app.rest_blocker(&Who::Party);
+    let buttons = Rest::BOTH.into_iter().map(|rest| {
+        let act = ask(rest, Who::Party, asked_in);
+        let name = format!("{} for the party", rest.title());
+        kit::Button::quiet(id(room, &format!("party-{}", rest_key(rest))), "")
+            .icon(rest.icon())
+            .name(name.clone())
+            .hint(name)
+            .density(Density::Read)
+            .blocked(blocked.clone())
+            .on_click(tile::on(root, &room.key, cx, move |root, _, window, cx| {
+                act(root, window, cx)
+            }))
+            .into_any_element()
+    });
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(XS)
+        .child(
+            div()
+                .mr(XS)
+                .child(kit::text(Type::Small, theme::colors().muted, "Party")),
+        )
+        .children(buttons)
+        .into_any_element()
+}
+
+/// A rest's part of an element id: `short`, `long`.
+fn rest_key(rest: Rest) -> &'static str {
+    match rest {
+        Rest::Short => "short",
+        Rest::Long => "long",
+    }
+}
+
+/// The rest lines of this tile's footer: the ask pressed here, and the rests' result
+/// (`Rests::lines`), each press mapped to the tile's.
+pub(super) fn footer<'f>(
+    root: &SplatRoot,
+    key: &crate::screen::TabKey,
+    frame: &'f crate::design::outcome::PaneFrame,
+    lines: &mut tile::TileMessages<'f>,
+) {
+    let campaign = root.app.campaigns.active_campaign().map(|c| c.path);
+    let rests = root.app.rests.lines(
+        frame,
+        campaign.as_deref(),
+        &asked_in(key),
+        tile::TileAct::Rest,
+    );
+    for line in rests.kept {
+        lines.kept(line);
+    }
+    if let Some(fault) = rests.fault {
+        lines.answer(fault);
+    }
+}
+
+/// A press of a rest line from this tab, back to the rests with its ticket.
+pub(super) fn press(root: &mut SplatRoot, press: crate::design::outcome::Press<tile::TileAct>) {
+    if let tile::TileAct::Rest(pressed) = press.id {
+        let ctx = root.ctx.clone();
+        root.app.rest_press(pressed, press.ticket, &ctx);
     }
 }
 
@@ -216,13 +324,20 @@ fn project(
             let source = party.glance_source(&glances);
             let measured: Vec<Measured> = glances.iter().map(|g| bar::measure(window, g)).collect();
             // A row's sides (`kit::Row`'s `S`) hold the measure's own `XS` at each end.
-            let room = inputs.room as f32 - S_F * 2.0 + XS_F * 2.0;
+            let whole = inputs.room as f32 - S_F * 2.0 + XS_F * 2.0;
             let most = measured
                 .iter()
                 .map(|item| item.stats.len())
                 .max()
                 .unwrap_or(0);
             let steps = party_bar::steps(most);
+            // The rests beside each row, while the table at its fullest fits beside them.
+            let beside = asides_width(window);
+            let asides = inputs.wide
+                && steps.first().is_some_and(|full| {
+                    Columns::of(&measured, *full).width(*full) <= whole - beside
+                });
+            let room = if asides { whole - beside } else { whole };
             let fits = |step: Step| {
                 if inputs.wide {
                     Columns::of(&measured, step).width(step) <= room
@@ -238,15 +353,21 @@ fn project(
                 .find(|step| fits(*step))
                 .or_else(|| steps.last().copied())
                 .expect("at least one step");
+            let parts = RowParts {
+                asides: if asides { Rest::BOTH.len() as u8 } else { 0 },
+                menu: true,
+                ..RowParts::default()
+            };
             let columns = Columns::of(&measured, step);
             let conditions_fit = room - columns.width(step) >= S_F + CONDITIONS_LEAST;
             Arc::new(Projection {
                 conditions_fit,
                 columns,
-                rows: RowList::new(glances.iter().map(|g| (g.id.clone(), RowParts::default()))),
+                rows: RowList::new(glances.iter().map(|g| (g.id.clone(), parts))),
                 glances,
                 source,
                 step,
+                asides,
             })
         })
         .clone()
@@ -259,11 +380,29 @@ thread_local! {
     pub(crate) static PARTY_WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// The room the rests take beside a row: each icon button and the gap before it.
+fn asides_width(window: &Window) -> f32 {
+    Rest::BOTH
+        .into_iter()
+        .map(|rest| {
+            f32::from(
+                kit::Button::quiet("measure", "")
+                    .icon(rest.icon())
+                    .density(Density::Read)
+                    .width(window),
+            ) + XS_F
+        })
+        .sum()
+}
+
 /// One player's row as the party tile gives it to the contract (`tile::rows`): the bar's parts
-/// in the table's columns (or wrapped), its name and hover, and its act: the sheet on Party.
+/// in the table's columns (or wrapped), its name and hover, its act (the sheet on Party), its
+/// rests beside it when they fit, and its menu.
 fn item(
+    root: &mut SplatRoot,
     projection: &Projection,
     tile: &str,
+    asked_in: &AskedIn,
     wide: bool,
     at: usize,
     window: &mut Window,
@@ -275,7 +414,11 @@ fn item(
             content: div().into_any_element(),
             act: std::rc::Rc::new(|_, _, _| {}),
             act_words: None,
-            aside: None,
+            asides: Vec::new(),
+            // The row declared a menu: an empty one keeps its place.
+            menu: Some(RowMenu {
+                choices: Vec::new(),
+            }),
         };
     };
     let parts = bar::parts(glance, projection.step, &projection.source.word, window);
@@ -296,6 +439,45 @@ fn item(
         wrapped(parts, conditions)
     };
     let member = glance.id.clone();
+    let one = Who::One(member.clone());
+    let for_one = root.app.rest_blocker(&one);
+    let for_party = root.app.rest_blocker(&Who::Party);
+    let first = glance.name.clone();
+    let asides = if projection.asides {
+        Rest::BOTH
+            .into_iter()
+            .map(|rest| Aside {
+                label: "",
+                icon: Some(rest.icon()),
+                name: format!("{} for {first}", rest.title()),
+                key: None,
+                blocked: for_one.clone(),
+                act: ask(rest, one.clone(), asked_in),
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let mut choices: Vec<MenuChoice> = Rest::BOTH
+        .into_iter()
+        .map(|rest| MenuChoice {
+            label: format!("{} for {first}", rest.title()),
+            blocked: for_one.clone(),
+            rule_before: false,
+            act: ask(rest, one.clone(), asked_in),
+        })
+        .collect();
+    choices.extend(
+        Rest::BOTH
+            .into_iter()
+            .enumerate()
+            .map(|(n, rest)| MenuChoice {
+                label: format!("{} for the party", rest.title()),
+                blocked: for_party.clone(),
+                rule_before: n == 0,
+                act: ask(rest, Who::Party, asked_in),
+            }),
+    );
     RowContent {
         name,
         hover: Some(hover),
@@ -305,7 +487,8 @@ fn item(
             root.show_page(crate::Page::Party, cx);
         }),
         act_words: None,
-        aside: None,
+        asides,
+        menu: Some(RowMenu { choices }),
     }
 }
 

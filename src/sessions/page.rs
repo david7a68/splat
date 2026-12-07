@@ -297,6 +297,9 @@ pub enum SessionAct {
     NewSession,
     /// A press in the plan's part of the footer: the plan acts on it.
     Plan(plan::FooterAct),
+    /// A press of a line another owner put in the plan's footer (the party's rests, by that
+    /// owner's code): the app gives it back to that owner, and the plan does nothing with it.
+    Outside(u8),
 }
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -993,8 +996,6 @@ pub struct Sessions {
     pub wants_saved_run: Option<PathBuf>,
     /// An ended run to go on with (`Continue fight`), by its file.
     pub wants_continue: Option<PathBuf>,
-    /// A name in a note's link to read in Lookup.
-    pub wants_lookup: Option<String>,
     /// An entry to open in Lookup by its id: a planned fight's encounter.
     pub wants_lookup_id: Option<Uuid>,
     /// Where a note link in Read goes, as the reader of its words found it: opens in Lookup.
@@ -2843,6 +2844,12 @@ impl Sessions {
         }
     }
 
+    /// The name of `session` as an Add result says it (`Session 2`): a rest the DM screen adds
+    /// names it with the plan's words.
+    pub fn added_to_name(&self, session: Option<Uuid>) -> Option<String> {
+        Self::session_name(&self.notes, session)
+    }
+
     /// The session an Add result names (`Session 2`), from the session's own note.
     fn session_name(notes: &[Note], session: Option<Uuid>) -> Option<String> {
         notes
@@ -4341,15 +4348,6 @@ impl Sessions {
         )
     }
 
-    /// A timeline reference opens its event. Any other note link opens in Lookup.
-    fn open_note_link(&mut self, target: String) {
-        if let Some(id) = target.strip_prefix("Timeline#^") {
-            self.wants_event = Some(id.to_owned());
-        } else {
-            self.wants_lookup = Some(target);
-        }
-    }
-
     /// Show the note, ready for words.
     fn write_in_note(&mut self) {
         self.tab = Tab::Note;
@@ -4914,7 +4912,8 @@ impl Sessions {
             SessionAct::PlayTonight => self.play_this_one(),
             SessionAct::NewSession => self.start_new_session(),
             // The template pane's own press (`draft_press`), and the plan's.
-            SessionAct::UndoDeleteTemplate | SessionAct::Plan(_) => {}
+            // Another owner's line: the app gives its press to that owner.
+            SessionAct::UndoDeleteTemplate | SessionAct::Plan(_) | SessionAct::Outside(_) => {}
         }
     }
 

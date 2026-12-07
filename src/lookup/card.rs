@@ -38,6 +38,18 @@ pub enum Destination {
 }
 
 impl Destination {
+    /// Where a note link (`[[target]]`) goes, by the one link rule (`ContentIndex::note_link`),
+    /// with its whole target (a heading, a Timeline event's id). With no index yet it names
+    /// nothing, and its words say so.
+    pub fn of_link(index: Option<&ContentIndex>, target: &str) -> Self {
+        index.map_or_else(
+            || Self::Nothing {
+                words: target.to_owned(),
+            },
+            |index| index.note_link(target, None),
+        )
+    }
+
     /// The one object, by its id.
     pub fn object(&self) -> Option<Uuid> {
         match self {

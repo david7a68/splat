@@ -80,12 +80,18 @@ pub(super) fn view(
                     .into_any_element(),
                 act: press(format!("act {key}")),
                 act_words: parts.act.then(|| "Go".into()),
-                aside: parts.aside.then(|| Aside {
-                    label: "Drop",
-                    name: format!("Drop: {key}"),
-                    key: "delete",
-                    act: press(format!("aside {key}")),
-                }),
+                asides: (parts.asides > 0)
+                    .then(|| Aside {
+                        label: "Drop",
+                        icon: None,
+                        name: format!("Drop: {key}"),
+                        key: Some("delete"),
+                        blocked: None,
+                        act: press(format!("aside {key}")),
+                    })
+                    .into_iter()
+                    .collect(),
+                menu: None,
             }
         },
         window,

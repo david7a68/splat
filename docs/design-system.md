@@ -164,7 +164,8 @@ bottom edge. `Keys` (an icon button, F1) sits at the end of the rail's first row
 page, so it adds no height; it opens the Keys panel, a raised layer from the rail's top edge into the page, with
 `Report a problem` first, then the shown page's key tables and the app's (`On every page`) after them. The button
 is the panel's one Tab stop and takes the keyboard as the panel opens, so it stands at the top: the panel opens at
-its top, with the page's keys in view, however long the list is. Escape, F1
+its top, with the page's keys in view, however long the list is. A list taller than the panel scrolls by key, as every
+popover does (see Popover in Widgets). Escape, F1
 or a press outside closes it. The account line has a slot of two `Small` lines below Settings; a one-line status leaves the second
 line empty, so an account status that wraps never moves Lookup, Trackers, Notes or Settings. Rail statuses (recording, processing, unsaved words,
 sync) fill one slot that grows upward above Lookup, so a status that comes, goes or wraps never moves these
@@ -280,7 +281,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Menu (`menu`) | `MenuButton::new(id, Button).match_width().item(MenuItem::new(label).icon(..).checked(bool).blocked(Option<reason>).destructive().key(words).detail(words).on_click(f))` | A row's `⋯`, `New ▾`. `MenuItem::detail(words)`: one muted `Small` line under its words that says what the choice is (a tile kind's `about`), inside the item's one target, read as part of its name; a blocked reason takes its place. Use `MenuButton::icon(id, IconButton)` for a square icon trigger. `match_width`: the menu is at least as wide as its button (`Add tile`). `items_when_open(f)`: items made from data (a note's headings in the Outline) are made only in a frame that draws the menu open. See [Menus, drop-downs and choices](#menus-drop-downs-and-choices) |
 | Status menu | `StatusMenu::new(id, Status).item(MenuItem)` | A status that opens a menu under it (`2 notes need fixing`) |
 | Drop-down | `Dropdown::new(id, name, options, Option<chosen>).placeholder(..).blocked(..).lock_when_blocked().width(px).density(..).small().focus(bool).command(MenuItem).on_select(\|&usize, window, cx\|)` | Choose one value from a list that stays small (kinds, sides, a campaign's settings); a list that grows with the campaign uses `Picker`. The design lint counts each `Dropdown` whose choices are not a fixed set (an array or a constant, or one through a method that keeps its size: `map`, `iter`, `collect`) against its file (`dropdown-from-data`): a new one is a reviewed raise with what its list grows with. Its value is `Body`; `small()` only for the rail's campaign switcher (two lines of a long name). `lock_when_blocked` shows a lock in place of the caret and keeps the words in the text colour while it cannot change (the campaign switcher). `focus(true)` for one frame gives it the keyboard |
-| Popover | `Popover::new(id, Button, content).on_status(..)` | Content in a raised layer under a button. As it opens, its first Tab stop takes the keyboard (unless its content takes it, a search field); Down and Up move between its Tab stops and wrap (not in a text field or a key list, which keep their own); Enter or Space acts on the control; Escape closes it and gives the keyboard back to its button. Each control in it is a Tab stop |
+| Popover | `Popover::new(id, Button, content).on_status(..)` | Content in a raised layer under a button. As it opens, its first Tab stop takes the keyboard (unless its content takes it, a search field); Down and Up move between its Tab stops and wrap (not in a text field or a key list, which keep their own); a popover taller than its room scrolls by key (not in a text field or a key list): Down and Up by a line when it holds no other Tab stop to move to, Page Down and Page Up by its view less a line, Home and End to its ends, and Tab brings the control with the keyboard back into view; Enter or Space acts on the control; Escape closes it and gives the keyboard back to its button. Each control in it is a Tab stop |
 | Picker (`picker`) | `Picker::new(id, name, source, cx).chosen(words, Option<key>).search_name(..).clear(words).create(verb).density(..).width(px).blocked(..).on_pick(\|root, Pick<key>, window, cx\|)`; the source is a `PickerSource<V>` (`revision`, `find(words)`, `count`, `rows(range)`, `position(key)`) | Choose one object from a list that can grow with the campaign (encounters, events, sessions, World notes, encounter groups): use it in place of a `Dropdown` for any such list. `kit::picker::open(id, window, cx)` opens it from a menu item (an encounter's group's `Move to another encounter…` opens the card's Belongs to); a layer a menu item opens gives the keyboard back to that menu's button and, while its own trigger is out of view, opens from that button. A trigger like a drop-down's opens a search over a key list. The picker asks its source for the matches once for each change of the words or of the source's revision, and for the rows in view only, so an open, a key and a redraw cost the rows on screen; the caller answers from an index where it has one. A row is its object's key: two of one name are two rows, told apart by their `detail` (`Detail::Path` shows the folder when the file is named as the row, else the path, cut at its start; `Detail::Words` for a state such as `Not saved yet`). A press picks only the key it drew, and only from the results it drew from; after a change it does nothing. The search has the keyboard as it opens, and the chosen row is active and in view; typing filters and makes the first match active; Up, Down, Page Up and Page Down from the search and the list, Home and End move the caret in the search and the active row in the list; Enter picks; while an input method composes, every key is the search's; Escape closes and gives the keyboard back to the trigger. `clear` is a first row for no choice; `create` adds `Create “words”` while words are typed. No match says `Nothing matches “words”.`; more matches than fit scroll. When the active object leaves the source, no row is active |
 | Raised surface | `menu::raised()` | The surface of every layer over the page: `raised`, the `rule` hairline, the layer's corners and the large shadow. A layer a part draws itself (the note editor's link picker) starts from it |
 | Entry filter (`creature_filter`) | `FilterBar::new(id, &Filter, \|\| choices, cx).entries("spells").on_change(\|&Filter, window, cx\|)`, `FilterBar::menu_id(&id)` | The Filter menu (a submenu for each fact, the challenge's Lowest and Highest rows), a chip for each chosen value, Clear filters. `choices` runs only while the menu is open and gives an `Arc` the caller keeps; `.facts(..)` limits the facts shown. The caller keeps the filter |
@@ -793,6 +794,10 @@ save row writes to `impl plain::Sink<'f, A>`. A view with its own choice look (a
 `plain::ChoiceForm`. The kit draws the lines (`kit::messages::lines`), in the one order
 (`outcome::footer_order`).
 
+**Who and what first.** A message's words start with the thing it is about and what happened to it
+(`Sable Harrowgate’s sheet did not take the long rest: …`), so a line that a small footer cuts still says
+them. A group is counted (`5 sheets`); only the items that need the DM's act are named.
+
 **Typed messages.** A caller gives data, never a tone, a closure or an action:
 
 - `Done`: a finished change, success tone, words `<Verb past> <object>.` and its Undo
@@ -1059,7 +1064,9 @@ The GPUI app does not yet meet these rules:
   (gpui-component's decorations set colour, weight, slant, fill and lines only): headings keep the prose size
   (bold), and code keeps the prose face (inline code on its fill). A `splat:` mark stays whole (faint) and
   does not fold to `⋯` off the caret's line: gpui-component's editor cannot hide text safely.
-- The session note (`NoteEditor`): a table opens whole, in `Mono`; the note's Read summary and expanded embeds are Read's only (Write draws the note as written).
+- The session note (`NoteEditor`): a table opens whole, in `Mono`, and the text area is as tall as the rows it
+  wraps to in that type, with no scroll bar. The note's Read summary and expanded embeds are Read's only
+  (Write draws the note as written).
   A long note (about 100 KB) costs well over a frame per key: every frame lays out every drawn block. On the
   session page, Tab does not stop at a drawn link; move the caret into it and press Ctrl+Enter. Up and Down
   follow rule V, so on a soft-wrapped row they can land one stop away from a plain text field's, which
@@ -1527,7 +1534,11 @@ a note's words (`note_editor::parse`, with `[[links]]` read as links), and the R
 it: the note model's segments, the headings and the Markdown keys read the same parse, so they cannot
 disagree with what is drawn. The Reader resolves each wiki link at its own link in that parse
 (`ContentIndex::wiki_link`), never by a rewrite of the words, so the index cannot change a block: a `|`
-inside a link in a table row is a table cell's bar, as Obsidian reads it (write `\|` there). The read views
+inside a link in a table row is a table cell's bar, as Obsidian reads it (write `\|` there). A row's cells
+past the head's, which the parse drops, get columns of their own (`note_editor::excess_cells`), so no
+words are hidden: they show as written (a link cut by the bar is no link), without comments, and Find
+reaches them. A roll table rolls from the head's columns only; a `Field`/`Value` or inventory table shows
+only the columns it names. The read views
 (World, Lookup, a session's Read) get the words with links the index wrote when it loaded
 (`world::with_named_links`): it writes only the links that parse finds, and keeps a link whose `|` holds its
 line apart from a table's head, so every view draws the blocks and cells the note editor draws. A link that
@@ -3682,8 +3693,8 @@ moves the blocks below it.
   hold code, an HTML block, or inline HTML or a comment over several lines, that hold a line
   without the first item's indent, or where a tab after the indent would stop at another column. In a list item Tab and Shift+Tab are the
   list's, also where the item cannot move, and Escape, then Tab or Shift+Tab, moves the keyboard on
-  (only the Tab right after the editor's own Escape); everywhere else, and while the link picker is open, they
-  move the keyboard on (`markdown_keys::in_list_item`). Ctrl+] and Ctrl+[ do nothing where no item
+  (only the Tab right after the editor's own Escape); while the NPC card is open they go into it
+  (`links::tab_in`); everywhere else they move the keyboard on (`markdown_keys::in_list_item`). Ctrl+] and Ctrl+[ do nothing where no item
   moves. The plain Markdown source field (`TextEditor::markdown_source`) does the same. Each key is one
   Undo step, and Undo gives back the words and the selection from before it. While the input
   method holds marked text, Enter acts as before, and Ctrl+B, Ctrl+I, Ctrl+] and Ctrl+[ do
@@ -4004,6 +4015,11 @@ Timeline work.
   words as they are. A pick is an exact edit (`Exact::Pick`): when the draft's words changed since the
   row was drawn, the draft refuses it and no word changes. While an input method composes, Escape and
   Ctrl+K are the composition's.
+- While the NPC card is open, Tab and Shift+Tab in the note go to its first and its last control
+  (`links::tab_in`). Inside the picker (the card, the Ctrl+K search field) Tab and Shift+Tab stay inside
+  it (its focus trap) until it closes: the card and the NPC it rolled stay until `Save to World`,
+  `Discard`, Escape or a press outside. A press on no control of the picker leaves the keyboard where it
+  was.
 - The written link is one step of its own: one Ctrl+Z takes it back, and leaves the marks and the
   words as typed.
 - `NoteHandle::insert_link(key)` is the one way to put a note's link in a note from elsewhere: at the
@@ -4742,7 +4758,7 @@ a change it did not see.
   reads its data through the page's per-change cache and builds only the rows in view.
 - **Rows.** A tile's list is the contract's rows (`tile::rows`), its only row helper. A kind declares its
   rows before they are drawn, as one `tile::RowList` made from each item's key (a player's id, a notice's
-  reference) and the row's parts (`tile::RowParts`: its act as words, a link, a second act); it keeps the
+  reference) and the row's parts (`tile::RowParts`: its act as words, a link, its acts beside it, a menu); it keeps the
   list while what it shows does not change. The list makes each row's identity (`tile::RowId`): equal keys
   get their place among their equals and their count, so no two rows share one, and when the count changes
   all of them are new. No kind writes a count into a key. The kind gives each row's content, name and act
@@ -4756,7 +4772,8 @@ a change it did not see.
     uncertain (one of two equal items went), Enter acts on nothing. When the kind gives no rows, the
     rows' state goes once.
   - **Controls in a row.** The contract makes the focus of every control in a row (its act's button, its
-    one link, `RowControls::link`, which takes the link's act, and its second act) and names each element
+    one link, `RowControls::link`, which takes the link's act, its acts beside it, and its menu's choices)
+    and names each element
     of the row by the row's identity, never its place, so a hover, a tooltip or a press in progress stays
     with its item. Each control owns its press from mouse down (`own_press`): the row does not start a
     press under it, a release over the control runs the control's act only, and a release anywhere else
@@ -4765,12 +4782,22 @@ a change it did not see.
     a focus handle for something in a row.
   - **Look.** Up and Down move the keyboard to the next or the previous row and bring it into view; Enter
     and a press run that row's act. A row may show its act as words, a quiet button inside its ring (a Due
-    notice's `Done`). A row may have one second act (`tile::Aside`): the contract draws it as a quiet
-    button outside the row's ring, so each ring holds one act, at the row's end, or under the row's words
-    at their edge in a tile narrower than 320 px; Tab reaches it, its press is its own, and it has a key
-    while the row has the keyboard. Every row of a tile has one height: in a narrow tile where any row has
-    a second act, every row keeps that act's line, so none draws over the next. A row's words start at the
-    tile's text edge: the row hangs its padding left of it. No tile keeps a chosen index of its own.
+    notice's `Done`). A row may have up to two acts beside it (`tile::Aside`, a Due notice's `Dismiss`, a
+    player's two rests): the contract draws each as a quiet button outside the row's ring, so each ring
+    holds one act, at the row's end, or under the row's words at their edge in a tile narrower than
+    320 px. An act with no room for its words is an icon whose name is its hover and its accessible name
+    (`Long rest for Brannoch Vale`). Tab reaches each after the row, its press is its own, and an act with
+    a key has it while the row has the keyboard. An act that cannot act now is drawn off with its reason.
+    Every row of a tile has one height: in a narrow tile where any row has an act beside it, every row
+    keeps that act's line, so none draws over the next. A row may have a menu (`tile::RowMenu`, drawn as a
+    `LayerMenu`): a right-click on the row, and Shift+F10 or the Menu key while the row has the keyboard,
+    open it under the row (`menu::open_popup`), and the kit's menu keys and focus rules hold. A row whose acts beside it go for want of room keeps them in its menu.
+    A row's words start at the tile's text edge: the row hangs its padding left of it. No tile keeps a
+    chosen index of its own.
+  - **Foot.** A kind may give a line of its own controls under its rows (`Body::foot`, the party tile's
+    rests for the whole party): one `Read` control high, its controls from the text edge. The contract
+    draws it only beside rows, and only while the tile keeps one row with it. A kind offers a foot's acts
+    another way too (a row's menu).
   - **Cost.** A frame where nothing changed does no work that grows with the rows.
 - **Kept state.** A tile kind keeps no act state: a result, an Undo, a refusal or a draft belongs to its
   data's owner (the DM screen's file, a note's draft, the run, the trackers), and the tile's footer takes
@@ -4955,6 +4982,39 @@ Each kind has a least span, below which a resize stops, and a default span for a
 - Up and Down move between players. Enter or a press opens the sheet on Party. Items that do not fit scroll.
 - The source status stands at the title line's end as muted `Small` words with no icon (so it does not read
   as a button), in its short form when the full one does not fit.
+- **Rests.** Each row has its player's short rest and long rest beside it as icons (`Short rest for
+  Brannoch Vale`), while the table at its fullest step fits beside them; else they go and the table
+  takes the room (a tile taller than it is wide has none). The row's menu always holds them, then, after
+  a rule, the party's (`Short rest for the party`). The foot holds the party's: `Party` in muted `Small`,
+  then the same two icons. Every rest control is off, with its reason, while `Splat::rest_blocker` gives
+  one: no connection to D&D Beyond, an open run, a rest still waiting for D&D Beyond, for one player their
+  sheet not read yet or with changes on its way, and for the party's rest no session being played or a
+  Timeline that cannot be read, or no sheet that can take it. In the party's rest a sheet that cannot
+  take it stops only itself: the ask counts only the sheets that can, the others rest, and the fault line
+  names it with why.
+- **A rest asks first.** D&D Beyond has no Undo, so a press asks in the DM screen's footer, from that tab only (`Take a long
+  rest for the party? It goes to 5 sheets on D&D Beyond, which cannot undo it.`, then `Cancel` and `Take
+  long rest`, red, `L` after it); the ask ends when its tab leaves the screen. Taken, the party's rest
+  puts its event at the end of the session being played, as the plan's Add does (a long rest with the
+  full-HP ruling), and every sheet gets the rest once, outside any sync (`combat_sync::send_once`). One
+  player's rest goes to that sheet only and adds no event. The party is counted, never listed, so the
+  line fits a small tile.
+- **The plan's Add.** On the session being played, while Splat is connected to D&D Beyond and the party
+  has players, the plan's `Long rest` and `Short rest` are the party's rest: they ask in the plan's
+  footer and are off with the same reasons (`Splat::plan_rest_asks`). Without a connection, or on
+  another session, they add the event only, so a rest can be planned offline.
+- **Its result.** The rests own one result (`crate::rests::Rests`), in the DM screen's footer while a
+  party tab shows and, for the party's rest, in the plan of the session being played: `Long rest added to Session 4. Everyone starts
+  the next fight at full. Sending it to 5 sheets on D&D Beyond.`, then `D&D Beyond took the long rest for
+  the party. Undo takes it off the Timeline only.` with `Undo add Long rest`, which removes the event only. It
+  holds the Timeline's own add result (`Book::record_added`), as Trackers' `Add to Timeline` does, and its
+  Undo is the Timeline's (`Book::undo_added`): the Timeline's part and its Undo last while the event is
+  as the add left it, in the book and in the file, and a refused Undo opens the line with why. Undo takes
+  the event only: the result keeps what the sheets answered, and the answers still to come. In the plan
+  the Timeline's own Add line shows the event with its `Undo add`, and the rests' line says only what the
+  sheets answered, so the plan shows the event once. One player's result has no Undo. The sheets that
+  did not take it are a fault line of their own with each one's reason, which its close icon ends. A
+  change of campaign waits for D&D Beyond's answer.
 
 ### Encounter tile
 

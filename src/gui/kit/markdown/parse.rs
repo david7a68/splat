@@ -7,7 +7,7 @@ use crate::gui::theme::{L, M, S, Type, XL, XS, colors};
 use crate::markdown_view::{FILE_LINK, LinkTarget};
 use gpui::{Hsla, Pixels};
 use pulldown_cmark::{CowStr, Event, HeadingLevel, Tag, TagEnd};
-use splat_content_ui::note_editor::callout;
+use splat_content_ui::note_editor::{callout, excess_cells};
 use std::borrow::Cow;
 use std::ops::Range;
 use std::path::PathBuf;
@@ -85,12 +85,8 @@ impl Words {
     ) {
         self.append(words, look, line);
         if let Some(source) = source {
-            let map = Rc::make_mut(self.source.get_or_insert_with(Rc::default));
-            if parsed.get(range.clone()) == Some(words) {
-                map.copy(source, range);
-            } else {
-                map.push(words.len(), source.range(range), false);
-            }
+            Rc::make_mut(self.source.get_or_insert_with(Rc::default))
+                .append_words(source, words, parsed, range);
         }
     }
 
@@ -1601,6 +1597,9 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
         }
     };
     let mut table: Option<Vec<Vec<String>>> = None;
+    // The open table's columns, as the parse counts them (its delimiter row's): a comment can
+    // leave a cell of its header out of `table`, never out of this count.
+    let mut head = 0;
     let mut row_starts = Vec::new();
     let mut cell_sources: Vec<Vec<Map>> = Vec::new();
     let mut figures: Vec<Figure> = Vec::new();
@@ -1914,9 +1913,10 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                     });
                 }
             }
-            Event::Start(Tag::Table(_)) => {
+            Event::Start(Tag::Table(ref alignments)) => {
                 paragraph(&mut blocks, &mut words, &mut target, size);
                 table = Some(Vec::new());
+                head = alignments.len();
             }
             Event::Start(Tag::TableHead | Tag::TableRow) => {
                 if let Some(rows) = &mut table {
@@ -1939,6 +1939,27 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                     row.push(String::new());
                     if let Some(row) = cell_sources.last_mut() {
                         row.push(Map::default());
+                    }
+                }
+            }
+            // A row's cells past its table's columns, which the parse drops: drawn as written,
+            // less comments (`note_editor::excess_cells`).
+            Event::End(TagEnd::TableRow) if table.is_some() => {
+                for cell in excess_cells(&parsed[range.clone()], range.start, head) {
+                    let mut text = String::new();
+                    let mut map = Map::default();
+                    for piece in outside(cell, &comments) {
+                        let words = parsed[piece.clone()].replace("\\|", "|");
+                        if let Some(offsets) = blocks.offsets.as_ref() {
+                            map.append_words(offsets, &words, parsed, piece);
+                        }
+                        text.push_str(&words);
+                    }
+                    if let Some(maps) = cell_sources.last_mut() {
+                        maps.push(map);
+                    }
+                    if let Some(row) = table.as_mut().and_then(|rows| rows.last_mut()) {
+                        row.push(text);
                     }
                 }
             }
@@ -1969,7 +1990,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                             .filter_map(|name| rows.first()?.iter().position(|cell| cell == name))
                             .collect()
                     } else {
-                        (0..rows.first().map_or(0, Vec::len)).collect()
+                        (0..rows.iter().map(Vec::len).max().unwrap_or(0)).collect()
                     };
                     // A table with no marker that reads safely as a die table rolls as it stands.
                     let implied = if rolls.is_none()
@@ -2002,7 +2023,17 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                     // its place certain and its roll state with it (`Controls::carry`).
                     let own = range.start..range.start + parsed[range.clone()].trim_end().len();
                     let control = rolls.is_some().then(|| blocks.control(own)).flatten();
-                    let rolls = rolls.take().map(|marker| Rolls::of(marker, &rows));
+                    // It rolls from its columns only, as `roll_table::tables_in` reads it.
+                    let rolls = rolls.take().map(|marker| {
+                        if rows.iter().all(|row| row.len() <= head) {
+                            return Rolls::of(marker, &rows);
+                        }
+                        let named = rows
+                            .iter()
+                            .map(|row| row[..head.min(row.len())].to_vec())
+                            .collect::<Vec<_>>();
+                        Rolls::of(marker, &named)
+                    });
                     blocks.push_with_source(
                         Block::Table(Box::new(Table {
                             rows,
@@ -2035,10 +2066,8 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                     {
                         if matches!(event, Event::Code(_)) {
                             source::code_span(map, text, parsed, range.clone(), offsets);
-                        } else if parsed.get(range.clone()) == Some(&**text) {
-                            map.copy(offsets, range.clone());
                         } else {
-                            map.push(text.len(), offsets.range(range.clone()), false);
+                            map.append_words(offsets, text, parsed, range.clone());
                         }
                     }
                     cell.push_str(text);
@@ -3480,7 +3509,8 @@ mod tests {
         // The read views (World, Lookup, a session's Read) draw the words with the links the
         // index wrote (`world::with_links`): the same blocks and cells as the note editor's
         // Reader. A row with a link's `|` unescaped has a cell more than the table's head, and
-        // that cell is not drawn; with the `|` escaped the link shows its words in its cell.
+        // that cell is drawn in a column of its own (no words are hidden); with the `|` escaped
+        // the link shows its words in its cell.
         let cells = |blocks: &[Block]| {
             blocks
                 .iter()
@@ -3506,8 +3536,65 @@ mod tests {
                 "the views agree on {source:?}"
             );
         }
-        assert_eq!(cells(&indexed(row))[0][1], ["[[Fireball", "Bridge]]"]);
+        assert_eq!(
+            cells(&indexed(row))[0][1],
+            ["[[Fireball", "Bridge]]", "2 gp"]
+        );
         assert_eq!(cells(&indexed(&row_escaped))[0][1], ["Bridge", "2 gp"]);
+        // Every cell past the head's is drawn: an empty one between bars, one with no bar after
+        // it, an escaped `|` as a `|`; the space after the row's last bar is no cell.
+        let wide = "| A | B |\n|---|---|\n| 1 | 2 | 3 | | x \\| y\n| 4 | 5 | 6 |\n| 7 |\n";
+        let blocks = indexed(wide);
+        assert_eq!(
+            cells(&blocks)[0][1..],
+            [
+                vec!["1", "2", "3", "", "x | y"],
+                vec!["4", "5", "6"],
+                vec!["7", ""]
+            ]
+        );
+        let Some(Block::Table(table)) = blocks.first() else {
+            panic!("a table: {blocks:?}");
+        };
+        assert_eq!(table.columns.len(), 5, "a column for each cell");
+        // A comment's words draw nothing in a cell past the head's either, also where the
+        // comment takes a whole cell of the head's (its events are left out of the parse).
+        let commented = "| A | B |\n|---|---|\n| 8 | 9 | %% ambush at dusk %% |\n| a |%%b%%|\n";
+        for (blocks, how) in [
+            (indexed(commented), "read"),
+            (tracked(commented, false).blocks, "tracked"),
+            (tracked(commented, true).blocks, "written"),
+        ] {
+            let rows = cells(&blocks)[0].clone();
+            assert_eq!(rows[1], ["8", "9", ""], "{how}");
+            assert_eq!(rows[2][0], "a", "{how}: {rows:?}");
+            assert!(!rows[2].concat().contains('b'), "{how}: {rows:?}");
+        }
+        // A header cell that is only a comment still counts: the row's cells are its own.
+        let head_commented = "| A |%%B%%|\n|---|---|\n| 1 | 2 |\n";
+        for (blocks, how) in [
+            (indexed(head_commented), "read"),
+            (tracked(head_commented, true).blocks, "written"),
+        ] {
+            assert_eq!(cells(&blocks)[0][1], ["1", "2"], "{how}");
+        }
+        // Space is a space or a tab, as the parse reads it: a no-break space before the row's
+        // first bar is a cell's words, so the row's cells past the head's are `2` and `3`.
+        let spaced = "| A | B |\n|---|---|\n\u{a0}| 1 | 2 | 3 |\n";
+        assert_eq!(cells(&indexed(spaced))[0][1][1..], ["1", "2", "3"]);
+        // A table rolls from its columns only, as `roll_table::tables_in` reads it.
+        let rolled =
+            "| d4 | Result |\n|---|---|\n| 1-2 | Wolves [[Pack|pack]] howl |\n| 3-4 | Rain |\n";
+        let blocks = indexed(rolled);
+        let Some(Block::Table(table)) = blocks.first() else {
+            panic!("a table: {blocks:?}");
+        };
+        assert_eq!(table.cell(1, 2), "pack]] howl");
+        let rolls = table
+            .roll()
+            .expect("it rolls")
+            .expect("its rows cover its dice");
+        assert_eq!(rolls.rows[0].1.text, "Wolves [[Pack");
         // A link over a line break is no link: its source shows, as with no index.
         let split = "Cast [[Fireball|the\nblast]] now.";
         assert_eq!(

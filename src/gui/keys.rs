@@ -446,7 +446,8 @@ pub(crate) fn layer(
 /// The Keys panel: `Report a problem`, then the shown page's keys and the app's. The button is
 /// the panel's one Tab stop, and the keyboard goes to it as the panel opens (`kit::menu`'s first
 /// stop), so it stands at the top: the panel opens at its top, with the page's own keys in view,
-/// however long the list is.
+/// however long the list is. A list taller than the panel scrolls by key (`kit::menu`'s popover
+/// keys: Down, Up, Page Down, Page Up, Home and End).
 fn panel(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let c = colors();
     kit::target(

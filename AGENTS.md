@@ -110,7 +110,8 @@ Apply the rules below to the code and checks your trace reaches.
 - **Captures are not a gate.** `devenv shell -- gui-test` writes the GPUI pages' captures to
   `artifacts/screenshots/gpui/`, and no test compares them. Look at every capture your change can affect, at
   each size it is taken. An app control or text over a splitter or scroll bar is an app fault; fix the
-  clearance. Look at a new or wider menu at the narrowest size yourself.
+  clearance. Look at a new or wider menu at the narrowest size yourself. A test of a changed page takes its
+  captures at each size its page's tests use, each under a name used once, so no capture overwrites another.
 - **A proof must be able to fail.** Break the code once and see each new check go red; say so in the PR. Do the
   same for an existing check when you edit its setup. A check that also passes on the old code proves nothing.
   Watch for a filtered assertion that passes on an empty match, an assertion that reads state before
@@ -128,7 +129,9 @@ Apply the rules below to the code and checks your trace reaches.
   on screen go back together with A's data.
 - **A rule fixed for one caller is not fixed.** Grep the shared helper and local copies of it, and fix every
   caller in the same change. Another screen that shows the same thing is also a caller: a list row and its
-  pane, a preview and the live view.
+  pane, a preview and the live view. A new kit part or check that replaces an old path does the same: grep the
+  old path, and list each caller in the PR as moved or as a named gap. Two checks of one condition (a
+  result's end and its Undo) call one function.
 - **A ban is a list, not a proof.** `clippy.toml` holds the paths that a design part replaces (kept results,
   checked words). A path that goes around a part and is not listed is found by review: add it in
   the same PR.

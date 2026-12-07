@@ -336,6 +336,44 @@ thread_local! {
     pub(crate) static FRAMES_ASKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// The text area's rows: at least one, and as many as its words wrap to (it never scrolls).
+const AREA_MIN_ROWS: usize = 1;
+const AREA_MAX_ROWS: usize = usize::MAX;
+
+/// Whether the text area's rows fit the type it is drawn in (`NoteState::frame`). gpui-base
+/// 0.11.0's text area fits its rows (`auto_grow`) when its words or its width change, not when
+/// only its font does (a table opened after a paragraph: `Mono` wraps to more rows), so it would
+/// scroll inside, or end in empty rows. It wraps its words in a new type while the frame that
+/// first draws it in that type is laid out, so its rows are fitted in the frame after.
+#[derive(Clone, Copy, Default)]
+enum AreaFit {
+    /// Not drawn yet.
+    #[default]
+    Unknown,
+    /// Drawn in this type, and its rows fitted to it.
+    Fitted(Type),
+    /// Drawn once in this type: its rows are fitted in the next frame.
+    Waiting(Type),
+}
+
+impl AreaFit {
+    /// The one move, for a frame that draws the text area in type `drawn` (`None`: not drawn):
+    /// the state after it, and whether the rows are fitted now (to the type the frame before
+    /// laid it out in).
+    fn next(self, drawn: Option<Type>) -> (Self, bool) {
+        let (now, fit) = match self {
+            Self::Waiting(ty) => (Self::Fitted(ty), true),
+            other => (other, false),
+        };
+        let now = match (now, drawn) {
+            (Self::Fitted(was), Some(ty)) if was == ty => now,
+            (_, Some(ty)) => Self::Waiting(ty),
+            (now, None) => now,
+        };
+        (now, fit)
+    }
+}
+
 /// The time the text area's own drag takes for one step of `AutoScroll::compute_delta`; a frame
 /// scrolls by that speed times the time since the frame before, at most `LONGEST_FRAME`.
 const SCROLL_STEP: std::time::Duration = std::time::Duration::from_millis(16);
@@ -646,6 +684,9 @@ pub struct NoteState {
     /// Whether the keystroke before the one being dispatched was Escape: then Tab moves the
     /// keyboard on, also from a list item (`Key::Tab`).
     after_escape: bool,
+    /// The type the text area was last drawn in (`frame`): its rows are fitted again in the
+    /// frame after one in another type.
+    area_fit: AreaFit,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -656,7 +697,8 @@ impl NoteState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let input = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, usize::MAX));
+        let input =
+            cx.new(|cx| TextareaState::new(window, cx).auto_grow(AREA_MIN_ROWS, AREA_MAX_ROWS));
         let focus = cx.focus_handle().tab_stop(true);
         let subscriptions = vec![
             cx.subscribe_in(
@@ -728,6 +770,7 @@ impl NoteState {
             folded: folds::Kept::default(),
             escape_armed: false,
             after_escape: false,
+            area_fit: AreaFit::default(),
             _subscriptions: subscriptions,
         }
     }
@@ -941,10 +984,23 @@ impl NoteState {
         let note_window = model.window();
         let (start, end) = (note_window.start().get(), note_window.end().get());
         let selection = model.drawn_selection();
+        let ty = self.seat_type();
+        // The text area's rows follow its type (`AreaFit`). The frame that fits them is asked
+        // for as the next frame: a notify while the window draws asks for none.
+        let (fit, now) = self.area_fit.next(hole.is_some().then_some(ty));
+        self.area_fit = fit;
+        if now {
+            self.note.input().update(cx, |input, cx| {
+                input.set_auto_grow(AREA_MIN_ROWS, AREA_MAX_ROWS, cx);
+            });
+        }
+        if matches!(fit, AreaFit::Waiting(_)) {
+            window.on_next_frame(|window, _| window.refresh());
+        }
         Frame {
             input: self.note.input().clone(),
             focused: self.owns_keys(window, cx),
-            ty: self.seat_type(),
+            ty,
             hole,
             selection,
             words: self.note.words(),
@@ -2036,7 +2092,7 @@ impl NoteState {
             Key::Markdown(key) => self.markdown_key(key, window, cx) || key != MarkdownKey::Enter,
             Key::Tab(back) => {
                 // Escape, then Tab: the keyboard moves on, also from a list item. While the link
-                // picker is open (an NPC card's controls), Tab is the picker's: it moves on.
+                // picker is open, Tab is the picker's (`links::tab_in` takes it first).
                 if self.after_escape || self.links_state.is_open() {
                     return false;
                 }
@@ -3029,6 +3085,17 @@ fn take<A: Action>(frame: Div, state: &Entity<NoteState>, key: Key) -> Div {
     })
 }
 
+/// Take Tab (`forward`) or Shift+Tab, action `A`, before the text area while the note's own
+/// input has the keyboard: into the NPC card while it is open (`links::tab_in`).
+fn tab_in<A: Action>(frame: Div, state: &Entity<NoteState>, forward: bool) -> Div {
+    let state = state.clone();
+    frame.capture_action(move |_: &A, window, cx| {
+        if state.read(cx).owns_keys(window, cx) && links::tab_in(&state, forward, window, cx) {
+            cx.stop_propagation();
+        }
+    })
+}
+
 /// Whether the link picker is open.
 /// The files held over the note land: each embedded as an image (`links::attach`).
 /// Files from another program held in the window (`NoteState::hold_drop`), as the last move
@@ -3161,10 +3228,14 @@ pub(super) fn keys(frame: Div, state: &Entity<NoteState>) -> Div {
     });
     let frame = take::<library::Paste>(frame, state, Key::Paste { plain: false });
     let frame = take::<PastePlain>(frame, state, Key::Paste { plain: true });
-    let frame = take::<library::Indent>(frame, state, Key::Markdown(MarkdownKey::Nest));
-    let frame = take::<library::Outdent>(frame, state, Key::Markdown(MarkdownKey::Unnest));
+    // Tab and Shift+Tab go into the NPC card while it is open (`links::tab_in`); else they
+    // are a list item's (`Key::Tab`); else on, out of the note.
+    let frame = tab_in::<library::IndentInline>(frame, state, true);
+    let frame = tab_in::<library::OutdentInline>(frame, state, false);
     let frame = take::<library::IndentInline>(frame, state, Key::Tab(false));
     let frame = take::<library::OutdentInline>(frame, state, Key::Tab(true));
+    let frame = take::<library::Indent>(frame, state, Key::Markdown(MarkdownKey::Nest));
+    let frame = take::<library::Outdent>(frame, state, Key::Markdown(MarkdownKey::Unnest));
     let frame = take::<library::Undo>(frame, state, Key::Step(true));
     let frame = take::<library::Redo>(frame, state, Key::Step(false));
     let frame = take::<library::SelectAll>(frame, state, Key::Whole(Whole::All));

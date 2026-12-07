@@ -529,20 +529,57 @@ impl Shell {
         self.cx.read_entity(&self.root, |root, _| read(root))
     }
 
+    /// Change the root's state as an event does, with no settle: GPUI's test mode draws the
+    /// window once as the change's effects end, when it made the window dirty. The frames asked
+    /// for before it are delivered first, as the platform would have by then, so `asked_frames`
+    /// after it gives only the frames that this change asked for.
+    pub(crate) fn update_unsettled<R>(
+        &mut self,
+        update: impl FnOnce(&mut SplatRoot, &mut Window, &mut Context<SplatRoot>) -> R,
+    ) -> R {
+        self.asked_frames();
+        self.update_root(update)
+    }
+
+    /// The frames the app asked for, as the platform delivers them: what it scheduled for the
+    /// next frame runs, and GPUI's test mode draws the window when that made it dirty; again,
+    /// while it asks (at most 8 times). Nothing here refreshes the window, and `settle` delivers
+    /// none of these.
+    pub(crate) fn asked_frames(&mut self) {
+        for _ in 0..8 {
+            self.cx.run_until_parked();
+            let ran = self
+                .cx
+                .update_window(self.window, |_, window, cx| window.simulate_next_frame(cx))
+                .expect("the window");
+            if ran == 0 {
+                break;
+            }
+        }
+        self.cx.run_until_parked();
+    }
+
     /// Change the root's state (a test's setup), then settle.
     pub(crate) fn update<R>(
         &mut self,
         update: impl FnOnce(&mut SplatRoot, &mut Window, &mut Context<SplatRoot>) -> R,
     ) -> R {
+        let result = self.update_root(update);
+        self.settle();
+        result
+    }
+
+    /// Change the root's state in the window, and nothing more.
+    fn update_root<R>(
+        &mut self,
+        update: impl FnOnce(&mut SplatRoot, &mut Window, &mut Context<SplatRoot>) -> R,
+    ) -> R {
         let root = self.root.clone();
-        let result = self
-            .cx
+        self.cx
             .update_window(self.window, |_, window, cx| {
                 root.update(cx, |root, cx| update(root, window, cx))
             })
-            .expect("the window");
-        self.settle();
-        result
+            .expect("the window")
     }
 
     /// Act in the window as an event does, with no entity held (a kit handle's own act, which
