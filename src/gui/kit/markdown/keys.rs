@@ -12,7 +12,8 @@
 //!   declares happens: a new item's mark (the next number, an empty task box), a quote's new
 //!   line, the item gone or one level out, the quote's end, the key's style on (or off) its
 //!   words, every one of them words the Reader shows (and the Lookup link of a bold name the
-//!   campaign knows), a pair's own stars.
+//!   campaign knows), a pair's own stars, the moved list items one level in or out (the list's
+//!   numbers may change with them).
 //!
 //! It runs once for each key press, never on a frame, in two tiers. The one parse of the words
 //! before and after the edit (cheap, O(the note)) says that every top-level block outside the
@@ -189,7 +190,10 @@ pub(crate) fn accepts_by(
     } = &proposal.edit;
     // Enter replaces the selection first: the words without it are the ones the rule declares
     // against, and the edit's bytes are the same bytes without the selection.
-    let enter = !matches!(proposal.declared, Declared::Style { .. } | Declared::Pair);
+    let enter = !matches!(
+        proposal.declared,
+        Declared::Style { .. } | Declared::Pair | Declared::Nest { .. }
+    );
     let (whole_base, cut) = if enter {
         let selection = selection.range();
         if selection.start < range.start || range.end < selection.end {
@@ -237,6 +241,10 @@ pub(crate) fn accepts_by(
             after: shift(after.start)..shift(after.end),
             strong: *strong,
             on: *on,
+        },
+        Declared::Nest { moved, out } => Declared::Nest {
+            moved: shift(moved.start)..shift(moved.end),
+            out: *out,
         },
         other => other.clone(),
     };
@@ -495,6 +503,32 @@ pub(crate) fn accepts_by(
                 item.depth = depth;
                 if let Some(lead) = &mut item.lead {
                     lead.number = parent.number.map(|number| number + 1);
+                }
+            }
+        }
+        Declared::Nest { moved, out } => {
+            // The items that start in the moved lines, and everything in them, are one level
+            // deeper (or out); the list's numbers may change, but not whether an item has one.
+            for (token, start) in &mut before {
+                if let Token::Para(para) = token
+                    && start.is_some_and(|start| moved.contains(&start))
+                {
+                    let Some(depth) = (if *out {
+                        para.depth.checked_sub(1)
+                    } else {
+                        Some(para.depth + 1)
+                    }) else {
+                        return false;
+                    };
+                    para.depth = depth;
+                }
+            }
+            for (token, _) in before.iter_mut().chain(now.iter_mut()) {
+                if let Token::Para(Para {
+                    lead: Some(lead), ..
+                }) = token
+                {
+                    lead.number = lead.number.map(|_| 0);
                 }
             }
         }

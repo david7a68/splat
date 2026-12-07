@@ -730,6 +730,8 @@ gpui::actions!(
 pub enum NoteKeyAct {
     Fold,
     Open,
+    Nest,
+    Unnest,
 }
 
 /// The key context of a note editor, its words and its text area.
@@ -747,9 +749,20 @@ pub const KEYS: &[super::KeyRow<NoteKeyAct>] = &[
         chords: &[super::Chord::CtrlShift("]")],
         words: "Open the folded section of the heading at the caret",
     },
+    super::KeyRow {
+        action: NoteKeyAct::Nest,
+        chords: &[super::Chord::Plain("tab"), super::Chord::Ctrl("]")],
+        words: "In a list item: nest it under the item above (Escape, then Tab, moves on)",
+    },
+    super::KeyRow {
+        action: NoteKeyAct::Unnest,
+        chords: &[super::Chord::Shift("tab"), super::Chord::Ctrl("[")],
+        words: "In a list item: move it one level out",
+    },
 ];
 
-/// GPUI's bindings of a note's own keys (`KEYS`), in its key context.
+/// GPUI's bindings of a note's own keys (`KEYS`), in its key context. Tab, Shift+Tab, Ctrl+]
+/// and Ctrl+[ are the text area's own indent actions, which the note takes (`moves::keys`).
 pub fn bindings(cx: &App) -> Vec<gpui::KeyBinding> {
     super::key_table::bindings(
         KEYS,
@@ -757,6 +770,7 @@ pub fn bindings(cx: &App) -> Vec<gpui::KeyBinding> {
             let action: Box<dyn Action> = match key {
                 NoteKeyAct::Fold => Box::new(FoldSection),
                 NoteKeyAct::Open => Box::new(OpenSection),
+                NoteKeyAct::Nest | NoteKeyAct::Unnest => return Vec::new(),
             };
             vec![(action, Some(NOTE_EDITOR))]
         },

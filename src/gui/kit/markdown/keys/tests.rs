@@ -426,6 +426,87 @@ fn enter_goes_on_with_a_list_a_task_list_and_a_quote() {
     assert!(faults.is_empty(), "{faults:#?}");
 }
 
+/// C: Tab (`Nest`) and Shift+Tab (`Unnest`) in a list item. `None`: the key does nothing.
+#[test]
+fn tab_nests_a_list_item_and_shift_tab_moves_it_out() {
+    use MarkdownKey::{Nest, Unnest};
+    #[rustfmt::skip]
+    let table: &[(MarkdownKey, &str, Option<&str>)] = &[
+        // In: under the item above, one tab deeper, as Obsidian writes nested lists.
+        (Nest, "- ash\n- bi‸rch", Some("- ash\n\t- bi‸rch")),
+        (Nest, "- ash\n- ‸birch", Some("- ash\n\t- ‸birch")),
+        (Nest, "- ash\n‸- birch", Some("- ash\n\t‸- birch")),
+        (Nest, "- [ ] ash\n- [x] birch‸", Some("- [ ] ash\n\t- [x] birch‸")),
+        (Nest, "- ash\n- birch‸\n- fir", Some("- ash\n\t- birch‸\n- fir")),
+        // What is in the item moves with it.
+        (Nest, "- ash\n- birch‸\n\t- fir\n\n\t  more fir", Some("- ash\n\t- birch‸\n\t\t- fir\n\n\t\t  more fir")),
+        // It joins the items already nested in the item above, at their indent.
+        (Nest, "- ash\n  - oak\n- birch‸", Some("- ash\n  - oak\n  - birch‸")),
+        (Nest, "- ash\n\t- oak\n- birch‸", Some("- ash\n\t- oak\n\t- birch‸")),
+        // A note that indents with blanks gets blanks, to the words of the item above.
+        (Nest, "- ash\n  - oak\n- birch\n- fir‸", Some("- ash\n  - oak\n- birch\n  - fir‸")),
+        (Nest, "1. ash\n   - oak\n2. birch\n3. fir‸", Some("1. ash\n   - oak\n2. birch\n   1. fir‸")),
+        // A tab too short for the words above: blanks.
+        (Nest, "100. ash\n101. birch‸", Some("100. ash\n     1. birch‸")),
+        // A numbered item starts its list at 1, or counts on in the list it joins; the items
+        // below it count again.
+        (Nest, "1. ash\n2. birch‸", Some("1. ash\n\t1. birch‸")),
+        (Nest, "1. ash\n2. birch‸\n3. fir", Some("1. ash\n\t1. birch‸\n3. fir")),
+        (Nest, "1. ash\n\t1. oak\n2. birch‸", Some("1. ash\n\t1. oak\n\t2. birch‸")),
+        (Nest, "1. ash\n2. ‸12birch", Some("1. ash\n\t1. ‸12birch")),
+        // A selection over several items moves them all.
+        (Nest, "- ash\n- b«irch\n- f»ir", Some("- ash\n\t- b«irch\n\t- f»ir")),
+        (Nest, "- ash\n- b«irch\n\t- oak\n- f»ir", Some("- ash\n\t- b«irch\n\t\t- oak\n\t- f»ir")),
+        // The first item has no item above it.
+        (Nest, "- ash‸", None),
+        (Nest, "- ash\n- birch\n\t- oak‸", None),
+        // Not a list item, in a quote, or on another item's line.
+        (Nest, "ash‸", None),
+        (Nest, "‸", None),
+        (Nest, "> - ash\n> - birch‸", None),
+        (Nest, "- ash\n- - birch‸", None),
+        (Nest, "```\n- ash\n- birch‸\n```", None),
+        // Out: to the indent of the parent item, after it.
+        (Unnest, "- ash\n\t- bi‸rch", Some("- ash\n- bi‸rch")),
+        (Unnest, "- ash\n  - birch‸", Some("- ash\n- birch‸")),
+        (Unnest, "- ash\n\t- birch‸\n\t\t- fir", Some("- ash\n- birch‸\n\t- fir")),
+        (Unnest, "- ash\n\t- oak\n\t- birch‸\n- fir", Some("- ash\n\t- oak\n- birch‸\n- fir")),
+        // The items after it in its list are then its own.
+        (Unnest, "- ash\n\t- birch‸\n\t- fir", Some("- ash\n- birch‸\n\t- fir")),
+        (Unnest, "1. ash\n\t1. birch‸\n2. fir", Some("1. ash\n2. birch‸\n2. fir")),
+        (Unnest, "- [ ] ash\n\t- [ ] birch‸", Some("- [ ] ash\n- [ ] birch‸")),
+        (Unnest, "- ash\n\t- «birch\n\t- f»ir", Some("- ash\n- «birch\n- f»ir")),
+        // A top-level item has no level out.
+        (Unnest, "- ash‸", None),
+        (Unnest, "- ash\n- birch‸", None),
+        (Unnest, "> - ash\n>   - birch‸", None),
+        (Unnest, "birch‸", None),
+        // Tab and Shift+Tab give back the item.
+        (Unnest, "- ash\n\t- bi‸rch\n- fir", Some("- ash\n- bi‸rch\n- fir")),
+    ];
+    let faults: Vec<String> = table
+        .iter()
+        .filter_map(|(key, before, after)| {
+            let got = press(*key, before);
+            (got.as_deref() != *after)
+                .then(|| format!("{key:?} on {before:?}: {got:?}, not {after:?}"))
+        })
+        .collect();
+    assert!(faults.is_empty(), "{faults:#?}");
+    // Where the caret is in a list item, Tab is the list's, also where the item cannot move.
+    use splat_content_ui::note_editor::markdown_keys::in_list_item;
+    for (words, at, inside) in [
+        ("- ash", 3, true),
+        ("- ash\n\t- birch", 10, true),
+        ("1. ash\n\n   more ash", 14, true),
+        ("ash", 1, false),
+        ("- ash\n\nbirch", 9, false),
+        ("", 0, false),
+    ] {
+        assert_eq!(in_list_item(words, at..at), inside, "{words:?} at {at}");
+    }
+}
+
 /// B: Ctrl+B (`Strong`) and Ctrl+I (`Emphasis`). `None`: the key does nothing.
 #[test]
 fn strong_and_emphasis_toggle_around_the_words() {

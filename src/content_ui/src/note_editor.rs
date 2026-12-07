@@ -1871,10 +1871,27 @@ impl NoteModel {
             selection.range(),
             selection.reversed(),
         )?;
+        // An edit of several lines (a list item nested with what is in it) leaves a managed
+        // block's bytes as they are, or is not made.
+        let edit = &proposal.edit.range;
+        if self.segments.iter().any(|segment| {
+            segment.kind == BlockKind::Managed
+                && segment.text.start < edit.end
+                && edit.start < segment.text.end
+        }) {
+            return None;
+        }
         if !reader(&self.source, &proposal) {
             return None;
         }
         Some(self.apply_replace(proposal.edit))
+    }
+
+    /// Whether the selection starts in a list item (`markdown_keys::in_list_item`): there Tab
+    /// is the list's key.
+    pub fn in_list_item(&self) -> bool {
+        self.selection()
+            .is_some_and(|selection| markdown_keys::in_list_item(&self.source, selection.range()))
     }
 
     /// A URL pasted over selected words (`markdown_keys::link_over`): the words become a link

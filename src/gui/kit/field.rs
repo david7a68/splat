@@ -874,7 +874,8 @@ impl RenderOnce for TextEditor {
         if let Some(links) = self.links.clone() {
             frame = follow_links_in(frame, &input, &state.read(cx).press, links, None);
         }
-        frame = tab_keys(frame, &self.id, self.indent, window, cx);
+        let nests = self.markdown.then(|| input.clone());
+        frame = tab_keys(frame, &self.id, self.indent, nests, window, cx);
         if self.markdown {
             frame = super::markdown_source::keys(frame, &input);
             frame = frame.relative().child(section_rules(
@@ -901,9 +902,17 @@ pub(super) fn past_slop(at: gpui::Point<gpui::Pixels>, now: gpui::Point<gpui::Pi
 
 /// Tab and Shift+Tab in a text editor move the keyboard to the next and the last control, so
 /// the keyboard is never caught in a field of several lines. With `indent`, they indent and
-/// outdent, and Escape, then Tab or Shift+Tab, moves the keyboard on. They are gpui-base's
-/// indent actions, taken here before the text area acts on them.
-fn tab_keys(frame: Div, id: &ElementId, indent: bool, window: &mut Window, cx: &mut App) -> Div {
+/// outdent; in Markdown source (`nests`, its text area), in a list item they nest the item or
+/// move it out (`markdown_source::tab`). Then Escape, then Tab or Shift+Tab, moves the keyboard
+/// on. They are gpui-base's indent actions, taken here before the text area acts on them.
+fn tab_keys(
+    frame: Div,
+    id: &ElementId,
+    indent: bool,
+    nests: Option<Entity<TextareaState>>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Div {
     // Escape opened the way out: the next Tab or Shift+Tab moves the keyboard on.
     let out = window
         .use_keyed_state(
@@ -916,9 +925,17 @@ fn tab_keys(frame: Div, id: &ElementId, indent: bool, window: &mut Window, cx: &
     let moves = {
         let out = out.clone();
         Rc::new(move |back: bool, window: &mut Window, cx: &mut App| {
-            if indent && !out.replace(false) {
-                // The text area indents.
-                return;
+            if !out.replace(false) {
+                if indent {
+                    // The text area indents.
+                    return;
+                }
+                if let Some(input) = &nests
+                    && super::markdown_source::tab(input, back, window, cx)
+                {
+                    cx.stop_propagation();
+                    return;
+                }
             }
             if back {
                 window.focus_prev(cx);

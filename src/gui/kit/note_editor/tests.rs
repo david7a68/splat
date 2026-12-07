@@ -6631,10 +6631,10 @@ fn random_walk(
                     run = None;
                 }
                 Walk::TabAway => {
-                    // The note's Tab leaves it; the plain editor's Tab indents, so its keyboard
-                    // leaves by a focus elsewhere.
+                    // The note's Escape, then Tab, leaves it (Tab alone nests a list item); the
+                    // plain editor's keyboard leaves by a focus elsewhere.
                     match which {
-                        Which::Note => shell.press("tab"),
+                        Which::Note => shell.press("escape tab"),
                         Which::Plain => {
                             shell.update(|root, window, cx| window.focus(&root.focus, cx));
                         }
@@ -7456,6 +7456,58 @@ fn undo_goes_back_across_blocks() {
             pair.state(&mut shell, which).0,
             pasted,
             "{which:?}: Ctrl+Shift+V pastes the URL as text"
+        );
+        // Tab nests a list item under the item above it and Shift+Tab moves it out, each one
+        // Undo step, the caret on its words; Ctrl+] and Ctrl+[ do the same. Where the item cannot
+        // move, Tab keeps the keyboard and changes nothing; Escape, then Tab, moves it on.
+        let has_keyboard = |shell: &mut Shell| {
+            let (note, plain) = (pair.note.clone(), pair.plain.clone());
+            shell.update(move |_, window, cx| match which {
+                Which::Note => note.focused(window, cx),
+                Which::Plain => plain.focused(window, cx),
+            })
+        };
+        let (flat, nested) = ("- ash\n- birch", "- ash\n\t- birch");
+        pair.reset(&mut shell, which, flat, at(9), false);
+        shell.press("tab");
+        assert_eq!(
+            pair.state(&mut shell, which),
+            (nested.to_owned(), at(10), false),
+            "{which:?}: Tab nests the item"
+        );
+        shell.press("tab");
+        assert_eq!(
+            (pair.state(&mut shell, which).0, has_keyboard(&mut shell)),
+            (nested.to_owned(), true),
+            "{which:?}: Tab on an item that cannot go deeper keeps the keyboard"
+        );
+        shell.press("shift-tab");
+        assert_eq!(
+            pair.state(&mut shell, which),
+            (flat.to_owned(), at(9), false),
+            "{which:?}: Shift+Tab moves it out"
+        );
+        shell.press("ctrl-z");
+        assert_eq!(
+            pair.state(&mut shell, which).0,
+            nested,
+            "{which:?}: one Ctrl+Z takes back the move out"
+        );
+        shell.press("ctrl-[");
+        assert_eq!(pair.state(&mut shell, which).0, flat, "{which:?}: Ctrl+[");
+        shell.press("ctrl-]");
+        assert_eq!(pair.state(&mut shell, which).0, nested, "{which:?}: Ctrl+]");
+        shell.press("escape tab");
+        assert_eq!(
+            (pair.state(&mut shell, which).0, has_keyboard(&mut shell)),
+            (nested.to_owned(), false),
+            "{which:?}: Escape, then Tab, moves the keyboard on"
+        );
+        pair.reset(&mut shell, which, "Birch", at(5), false);
+        shell.press("tab");
+        assert!(
+            !has_keyboard(&mut shell),
+            "{which:?}: Tab outside a list moves the keyboard on"
         );
         // The keys act where the Reader agrees (`markdown_keys` holds the full table): a tab
         // indented list goes on; Enter in a fence not closed yet, or where an empty item would
