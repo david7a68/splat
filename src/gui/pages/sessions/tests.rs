@@ -4988,6 +4988,15 @@ fn link_picker_in_the_note() {
             && keyboard_on(shell, name)
             && shell.bounds("Save to World").is_some()
     };
+    // A press on no control of the card (its padding) leaves the keyboard in the note.
+    let card = shell.bounds("Link picker").expect("the card's layer");
+    shell.click_at(card.origin + gpui::point(gpui::px(2.0), gpui::px(2.0)));
+    let kept = note.clone();
+    assert!(
+        shell.update(move |_, window, cx| kept.focused(window, cx))
+            && shell.bounds("Save to World").is_some(),
+        "a press on the card's padding leaves the keyboard in the note, and the card stays"
+    );
     shell.press("tab");
     assert!(
         in_card(&mut shell, "NPC name"),
@@ -5002,6 +5011,13 @@ fn link_picker_in_the_note() {
     assert!(
         in_card(&mut shell, "NPC name"),
         "Tab from the card's last control goes round to its first"
+    );
+    // A press on the name field gives it the keyboard too.
+    shell.press("shift-tab");
+    shell.click("NPC name");
+    assert!(
+        in_card(&mut shell, "NPC name"),
+        "a press on the card's name gives it the keyboard, and the card stays"
     );
     // The DM's own name, then one part rolled again: the name stays, and Enter saves it.
     shell.press("ctrl-a");

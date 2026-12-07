@@ -10972,6 +10972,11 @@ fn the_link_picker() {
         "| A | B |\n|---|---|\n| x | [[Creatures/Cinder Wolf\\|Cinder Wolf]] |",
         "a table's link writes its bar as \\|"
     );
+    // Tab under `[[` is the note's own: the picker does not take it, and the words stay as typed.
+    pair.reset(&mut shell, Which::Note, "", 0..0, false);
+    shell.type_text("[[Ash");
+    shell.press("tab");
+    assert_eq!(words(&pair), "[[Ash", "Tab under [[ keeps the typed words");
     // Create: no note has the words; Enter makes one and links it.
     pair.reset(&mut shell, Which::Note, "", 0..0, false);
     shell.type_text("[[Ash Tower");
@@ -10999,6 +11004,12 @@ fn the_link_picker() {
     pair.reset(&mut shell, Which::Note, "Met Ash Tower today", 4..13, false);
     shell.press("ctrl-k");
     assert_eq!(rows(&mut shell, &pair), Some(1), "only Create");
+    // Tab and Shift+Tab stay inside the picker (its focus trap): it stays open, and as many of
+    // each give the search field the keyboard back, so Enter still chooses.
+    shell.press("tab tab tab");
+    assert_eq!(rows(&mut shell, &pair), Some(1), "Tab keeps the picker");
+    shell.press("shift-tab shift-tab shift-tab");
+    assert_eq!(rows(&mut shell, &pair), Some(1), "Shift+Tab keeps it");
     shell.press("enter");
     assert_eq!(words(&pair), "Met [[Ash Tower]] today");
     shell.click("Undo add “Ash Tower”");
