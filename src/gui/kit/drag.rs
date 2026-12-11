@@ -15,7 +15,7 @@ use crate::gui::kit;
 use crate::gui::theme::{self, Density, Type, colors};
 use gpui::{
     App, AppContext as _, Context, InteractiveElement, IntoElement, ParentElement, SharedString,
-    Stateful, StatefulInteractiveElement, Styled, Window, div,
+    Stateful, StatefulInteractiveElement, Styled, Window,
 };
 
 /// What follows the pointer during a drag: the thing's icon and its name, on a raised chip.
@@ -37,10 +37,7 @@ impl Ghost {
 impl gpui::Render for Ghost {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let c = colors();
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
+        super::h_flex()
             .gap(theme::XS)
             .px(theme::S)
             .h(Density::Read.control())

@@ -33,43 +33,35 @@ pub(crate) enum Act {
     InTile,
 }
 
-const fn row(action: Act, chords: &'static [Chord], words: &'static str) -> KeyRow<Act> {
-    KeyRow {
-        action,
-        chords,
-        words,
-    }
-}
-
 /// The DM screen's keys in Play and in Arrange, in the order the page tries them.
 pub(crate) const KEYS: &[KeyRow<Act>] = &[
-    row(Act::Tile, &[Chord::AltDigit], "Go to tile N"),
-    row(Act::NextGrid, &[Chord::Ctrl("pagedown")], "Next grid"),
-    row(Act::PreviousGrid, &[Chord::Ctrl("pageup")], "Previous grid"),
-    row(Act::Grid, &[Chord::CtrlDigit], "Show grid N"),
+    KeyRow::new(Act::Tile, &[Chord::AltDigit], "Go to tile N"),
+    KeyRow::new(Act::NextGrid, &[Chord::Ctrl("pagedown")], "Next grid"),
+    KeyRow::new(Act::PreviousGrid, &[Chord::Ctrl("pageup")], "Previous grid"),
+    KeyRow::new(Act::Grid, &[Chord::CtrlDigit], "Show grid N"),
 ];
 
 /// The keys of the tile that holds the keyboard, in Play: the tile takes them itself, and the
 /// page passes on every key that no row of [`KEYS`] took.
 pub(crate) const TILE_KEYS: &[KeyRow<Act>] = &[
-    row(
+    KeyRow::new(
         Act::InTile,
         &[Chord::Plain("up"), Chord::Plain("down")],
         "Move between a tile\u{2019}s rows",
     ),
-    row(
+    KeyRow::new(
         Act::InTile,
         &[Chord::Plain("enter")],
         "Do the row\u{2019}s action",
     ),
-    row(
+    KeyRow::new(
         Act::InTile,
         &[Chord::Ctrl("tab"), Chord::CtrlShift("tab")],
         "Next tab; with Shift, the previous tab",
     ),
-    row(Act::InTile, &[Chord::Alt("n")], "Pin an entry as a tab"),
-    row(Act::InTile, &[Chord::OneToNine], "Press quick action N"),
-    row(
+    KeyRow::new(Act::InTile, &[Chord::Alt("n")], "Pin an entry as a tab"),
+    KeyRow::new(Act::InTile, &[Chord::OneToNine], "Press quick action N"),
+    KeyRow::new(
         Act::InTile,
         &[Chord::Plain("delete")],
         "Dismiss a Due notice",
@@ -78,15 +70,15 @@ pub(crate) const TILE_KEYS: &[KeyRow<Act>] = &[
 
 /// The keys of Arrange, for the tile that holds the keyboard (`arrange::key`).
 pub(crate) const ARRANGE_KEYS: &[KeyRow<Act>] = &[
-    row(Act::Arrange, &[Chord::Arrows], "Move the tile"),
-    row(
+    KeyRow::new(Act::Arrange, &[Chord::Arrows], "Move the tile"),
+    KeyRow::new(
         Act::Arrange,
         &[Chord::ShiftArrows],
         "Change the tile\u{2019}s size",
     ),
-    row(Act::Arrange, &[Chord::Plain("delete")], "Remove the tile"),
-    row(Act::Arrange, &[Chord::Plain("enter")], "Done"),
-    row(
+    KeyRow::new(Act::Arrange, &[Chord::Plain("delete")], "Remove the tile"),
+    KeyRow::new(Act::Arrange, &[Chord::Plain("enter")], "Done"),
+    KeyRow::new(
         Act::Arrange,
         &[Chord::Plain("escape")],
         "Drop the drag; with none, Done",

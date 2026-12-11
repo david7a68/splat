@@ -159,10 +159,8 @@ pub(super) fn render(
             .flex_none()
             .child(header::live(run, roster_width, scale, window, cx))
             .child(
-                div()
+                kit::v_flex()
                     .relative()
-                    .flex()
-                    .flex_col()
                     .flex_1()
                     .min_h_0()
                     // The rows' box with the notice and messages under it: what they take of it
@@ -183,10 +181,8 @@ pub(super) fn render(
                     )
                     .child(
                         // The rows' box: its height is the room the next frame fits them to.
-                        div()
+                        kit::v_flex()
                             .relative()
-                            .flex()
-                            .flex_col()
                             .flex_1()
                             .min_h_0()
                             .child(

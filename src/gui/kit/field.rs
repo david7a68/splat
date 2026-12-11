@@ -246,17 +246,12 @@ impl TextField {
         list_keys(&gpui::KeyDownEvent)
     );
 
-    /// A search field: the magnifier in muted at its left, then the words.
-    pub fn search(mut self) -> Self {
-        self.search = true;
-        self
-    }
-
-    /// The words `XS` in from the edge, not `S`: a narrow field (an amount, dice, an initiative
-    /// total) shows its whole placeholder and number.
-    pub fn tight(mut self) -> Self {
-        self.tight = true;
-        self
+    properties! {
+        /// A search field: the magnifier in muted at its left, then the words.
+        search,
+        /// The words `XS` in from the edge, not `S`: a narrow field (an amount, dice, an initiative
+        /// total) shows its whole placeholder and number.
+        tight,
     }
 
     /// A control inside the field's frame, after the words: an editable combo's chevron.
@@ -271,22 +266,13 @@ impl TextField {
         self
     }
 
-    /// The accessible name, when no `field` caption names it.
-    pub fn name(mut self, name: impl Into<SharedString>) -> Self {
-        self.name = Some(name.into());
-        self
-    }
-
-    /// Dots in place of the words (a password, a sign-in cookie).
-    pub fn masked(mut self) -> Self {
-        self.masked = true;
-        self
-    }
-
-    /// Shown, not editable.
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
-        self
+    properties! {
+        /// The accessible name, when no `field` caption names it.
+        name(text),
+        /// Dots in place of the words (a password, a sign-in cookie).
+        masked,
+        /// Shown, not editable.
+        disabled(bool),
     }
 
     /// A fixed width (default: its parent's).
@@ -780,27 +766,14 @@ impl TextEditor {
         self
     }
 
-    pub fn name(mut self, name: impl Into<SharedString>) -> Self {
-        self.name = Some(name.into());
-        self
-    }
-
-    /// Its height in rows when it does not fill its parent (default 4).
-    pub fn rows(mut self, rows: usize) -> Self {
-        self.rows = rows;
-        self
-    }
-
-    /// Source text in `Type::Mono` (a Markdown source, a template).
-    pub fn mono(mut self) -> Self {
-        self.mono = true;
-        self
-    }
-
-    /// As tall as its parent (a document editor).
-    pub fn fill(mut self) -> Self {
-        self.fill = true;
-        self
+    properties! {
+        name(text),
+        /// Its height in rows when it does not fill its parent (default 4).
+        rows(usize),
+        /// Source text in `Type::Mono` (a Markdown source, a template).
+        mono,
+        /// As tall as its parent (a document editor).
+        fill,
     }
 
     event_handler!(on_change(&str));

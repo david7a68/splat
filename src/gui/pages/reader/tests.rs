@@ -208,17 +208,14 @@ fn a_note_link_opens_its_note_in_lookup() {
         }
         shell.press("tab");
     }
-    assert!(shell.has_target(&ring), "Tab reaches the link");
+    shell.expect_bounds(&ring, "Tab reaches the link");
     shell.press("enter");
-    assert!(
-        shell.read_app(|app| app.lookup.open),
-        "Enter on the link routes it to Lookup"
-    );
+    assert!(shell.lookup_open(), "Enter on the link routes it to Lookup");
     shell.press("escape");
-    assert!(!shell.read_app(|app| app.lookup.open));
+    assert!(!shell.lookup_open());
     press_words(&mut shell, "The home country");
     assert!(
-        shell.read_app(|app| app.lookup.open),
+        shell.lookup_open(),
         "the frame logic routed the pressed note link to Lookup"
     );
     assert!(
@@ -250,7 +247,7 @@ fn a_note_link_opens_its_note_in_lookup() {
     shell.settle();
     shell.mouse(Up, link.center(), none);
     assert!(
-        shell.read_app(|app| app.lookup.open),
+        shell.lookup_open(),
         "a press held across a new index opens its note at the release"
     );
     shell.press("escape");
@@ -365,10 +362,7 @@ fn a_note_link_opens_its_note_in_lookup() {
     shell.update(|root, window, cx| window.focus(&root.focus, cx));
     for _ in 0..40 {
         shell.press("tab");
-        assert!(
-            !shell.has_target(&ring),
-            "a link with no scroll column takes no keyboard"
-        );
+        shell.expect_no_target(&ring, "a link with no scroll column takes no keyboard");
     }
     // A note link and a dice link with no space between them: a press 1 px inside either side of
     // their boundary acts on that one only.
@@ -428,7 +422,7 @@ fn a_note_link_opens_its_note_in_lookup() {
             let asks = crate::rolls::ASKS.get();
             shell.click_at(at);
             assert_eq!(
-                shell.read_app(|app| app.lookup.open),
+                shell.lookup_open(),
                 opens,
                 "{pair}: the note link at {at:?}"
             );
@@ -442,7 +436,7 @@ fn a_note_link_opens_its_note_in_lookup() {
     shell.press("escape");
     // A link that wraps: a press on the first glyph of its next line follows it too.
     shell.press("escape");
-    assert!(!shell.read_app(|app| app.lookup.open));
+    assert!(!shell.lookup_open());
     show_scrolled(&mut shell, 150.0, |_| {
         kit::markdown("narrow", "Go [[Verori|homeland]] or [[Verori|Verori]] now.")
             .compact()
@@ -461,7 +455,7 @@ fn a_note_link_opens_its_note_in_lookup() {
     );
     shell.click_at(gpui::point(words.left() + px(1.0), second.center().y));
     assert!(
-        shell.read_app(|app| app.lookup.open),
+        shell.lookup_open(),
         "the first glyph of a link's line is part of its target"
     );
     // A reader with no press handler and no written spacing.
@@ -476,7 +470,7 @@ fn a_note_link_opens_its_note_in_lookup() {
     });
     shell.click("The home country");
     assert!(
-        shell.read_app(|app| app.lookup.open),
+        shell.lookup_open(),
         "a plain reader's note link opens Lookup"
     );
 }
@@ -981,7 +975,7 @@ fn a_figure_opens_full_size() {
             .into_any_element()
     });
     let full = kit::markdown::FULL_SIZE;
-    assert!(!shell.has_target(full), "the figure shows in place");
+    shell.expect_no_target(full, "the figure shows in place");
     // R7: a point on the figure is its source line's (a drag onto it reaches it).
     let figure = shell.expect_bounds("The keep", "the figure");
     assert_eq!(
@@ -998,9 +992,9 @@ fn a_figure_opens_full_size() {
     shell.update(|_, _, cx| cx.notify());
     shell.settle();
     shell.mouse(Up, figure.center(), gpui::Modifiers::default());
-    assert!(
-        !shell.has_target(full),
-        "R1: a figure held across a change of the words does not open"
+    shell.expect_no_target(
+        full,
+        "R1: a figure held across a change of the words does not open",
     );
     *source.borrow_mut() = before;
     shell.update(|_, _, cx| cx.notify());
@@ -1018,20 +1012,20 @@ fn a_figure_opens_full_size() {
     let seen = |shell: &mut Shell| shell.has_text(|words| words.contains("to lift the gate"));
     assert!(!seen(&mut shell), "the viewer covers the note's words");
     shell.press("escape");
-    assert!(!shell.has_target(full), "Escape closes it");
+    shell.expect_no_target(full, "Escape closes it");
     assert!(seen(&mut shell), "the note's words are seen again");
     // The press gave the figure the keyboard: Enter opens it, Close closes it.
     shell.press("enter");
-    assert!(shell.has_target(full), "Enter opens it");
+    shell.expect_bounds(full, "Enter opens it");
     shell.click("Close");
-    assert!(!shell.has_target(full), "Close closes it");
+    shell.expect_no_target(full, "Close closes it");
     // The keyboard went back to the figure: Enter opens it again. While it is open, Tab and
     // Shift+Tab stay inside it, and no control or key under it acts: Enter presses Close.
     shell.press("enter");
-    assert!(shell.has_target(full), "the figure has the keyboard again");
+    shell.expect_bounds(full, "the figure has the keyboard again");
     // Close has the keyboard as it opens: Enter at once closes it.
     shell.press("enter");
-    assert!(!shell.has_target(full), "Close had the keyboard");
+    shell.expect_no_target(full, "Close had the keyboard");
     shell.press("enter");
     assert!(shell.has_target(full));
     for key in [
@@ -1047,16 +1041,16 @@ fn a_figure_opens_full_size() {
     }
     shell.press("ctrl-k");
     assert!(
-        !shell.read_app(|app| app.lookup.open),
+        !shell.lookup_open(),
         "Ctrl+K does not open Lookup under the viewer"
     );
     shell.press("ctrl-j");
     assert!(
-        !shell.read_app(|app| app.sessions.notes_open),
+        !shell.notes_open(),
         "Ctrl+J does not open the notes under the viewer"
     );
     shell.press("enter");
-    assert!(!shell.has_target(full), "Enter pressed Close");
+    shell.expect_no_target(full, "Enter pressed Close");
     assert!(
         shell
             .read(|root| crate::rolls::plain::preview_words(&root.ctx, "The keep", &[&dice]))
@@ -1064,17 +1058,11 @@ fn a_figure_opens_full_size() {
         "the dice link under the viewer did not roll"
     );
     shell.press("enter");
-    assert!(
-        shell.has_target(full),
-        "after Close the figure has the keyboard again"
-    );
+    shell.expect_bounds(full, "after Close the figure has the keyboard again");
     // Another layer gives the keyboard to something under the picture (the close prompt's Keep
     // editing gives it to a draft): the picture goes, so typing never reaches what it covers.
     shell.update(|root, window, cx| window.focus(&root.focus, cx));
-    assert!(
-        !shell.has_target(full),
-        "the picture closes when the keyboard goes under it"
-    );
+    shell.expect_no_target(full, "the picture closes when the keyboard goes under it");
     // Open again for the steps below.
     shell.click("The keep");
     assert!(shell.has_target(full));
@@ -1086,13 +1074,13 @@ fn a_figure_opens_full_size() {
         dice.markdown("+6")
     );
     shell.update(|_, _, cx| cx.notify());
-    assert!(!shell.has_target(full), "the gone figure's viewer closes");
+    shell.expect_no_target(full, "the gone figure's viewer closes");
     assert!(
         shell.shows_text("The keep burned down."),
         "the note's new words show"
     );
     shell.press("enter");
-    assert!(!shell.has_target(full), "Enter opens no picture");
+    shell.expect_no_target(full, "Enter opens no picture");
     // A reader with no press handler and no written spacing.
     show_scrolled(&mut shell, f32::from(READER_MEASURE), move |column| {
         kit::markdown("keep-plain", first.clone())
@@ -1101,10 +1089,7 @@ fn a_figure_opens_full_size() {
             .into_any_element()
     });
     shell.click("The keep");
-    assert!(
-        shell.has_target(full),
-        "a plain reader's figure opens full size"
-    );
+    shell.expect_bounds(full, "a plain reader's figure opens full size");
     a_figure_opens_after_escape();
 }
 
@@ -2008,20 +1993,17 @@ fn an_open_figure_keeps_its_row_far_from_the_view() {
     );
     shell.scroll_into_view("The keep");
     shell.click("The keep");
-    assert!(shell.has_target(full), "a press opens the figure");
+    shell.expect_bounds(full, "a press opens the figure");
     scroll.set_offset(gpui::point(px(0.0), px(0.0)));
     shell.settle();
-    assert!(
-        shell.has_target(full),
-        "the viewer stays open while the view is far from its figure"
+    shell.expect_bounds(
+        full,
+        "the viewer stays open while the view is far from its figure",
     );
     shell.press("escape");
-    assert!(!shell.has_target(full), "Escape closes it");
+    shell.expect_no_target(full, "Escape closes it");
     shell.press("enter");
-    assert!(
-        shell.has_target(full),
-        "the figure has the keyboard again, far from the view"
-    );
+    shell.expect_bounds(full, "the figure has the keyboard again, far from the view");
     a_far_figure_is_measured_before_the_first_visit();
     a_shared_figure_and_a_table_keep_their_heights();
 }
@@ -2630,10 +2612,7 @@ fn a_link_card_waits_shows_beside_its_link_and_hides() {
             .into_any_element()
     });
     // Lookup is open: Escape that hides a card leaves it open.
-    shell.update(|root, _, cx| {
-        root.app.lookup.open = true;
-        cx.notify();
-    });
+    shell.update_and_notify(|root| root.app.lookup.open = true);
     shell.settle();
     let link = shell.bounds("The home country").expect("the link");
     let away = gpui::point(px(900.0), px(1000.0));
@@ -2647,10 +2626,7 @@ fn a_link_card_waits_shows_beside_its_link_and_hides() {
         (builds, resolves),
         "no card is made and no link read before the wait ends"
     );
-    assert!(
-        shell.bounds("Link card").is_none(),
-        "no card before the wait"
-    );
+    shell.expect_no_target("Link card", "no card before the wait");
     shell.wait(std::time::Duration::from_millis(150));
     let card = shell.bounds("Link card").expect("the card after the wait");
     assert_eq!(
@@ -2674,16 +2650,13 @@ fn a_link_card_waits_shows_beside_its_link_and_hides() {
     );
     // Escape hides it, and Lookup stays open; it stays hidden while the pointer stays.
     shell.press("escape");
-    assert!(shell.bounds("Link card").is_none(), "Escape hides the card");
+    shell.expect_no_target("Link card", "Escape hides the card");
     assert!(
         shell.read(|root| root.app.lookup.open),
         "the card took the Escape, not Lookup"
     );
     shell.wait(WAIT * 2);
-    assert!(
-        shell.bounds("Link card").is_none(),
-        "a hidden card stays hidden"
-    );
+    shell.expect_no_target("Link card", "a hidden card stays hidden");
     // The pointer leaves: the card's link is let go; a rest that ends before the wait shows none.
     rest_pointer(&mut shell, away);
     assert_eq!(card_state(&mut shell), State::Idle, "the pointer left");
@@ -2691,10 +2664,7 @@ fn a_link_card_waits_shows_beside_its_link_and_hides() {
     shell.wait(WAIT / 2);
     rest_pointer(&mut shell, away);
     shell.wait(WAIT * 2);
-    assert!(
-        shell.bounds("Link card").is_none(),
-        "a short rest shows no card"
-    );
+    shell.expect_no_target("Link card", "a short rest shows no card");
     assert_eq!(card_builds().0, builds + 1, "a short rest makes no card");
     // A right press hides a card, even on its link (the pointer stays there).
     rest_pointer(&mut shell, link.center());
@@ -2705,10 +2675,7 @@ fn a_link_card_waits_shows_beside_its_link_and_hides() {
         gpui::MouseButton::Right,
         gpui::Modifiers::default(),
     );
-    assert!(
-        shell.bounds("Link card").is_none(),
-        "a right press hides the card"
-    );
+    shell.expect_no_target("Link card", "a right press hides the card");
     rest_pointer(&mut shell, away);
     // With the find bar's field on the keyboard, Escape hides the card first; the next closes
     // the bar.
@@ -2721,7 +2688,7 @@ fn a_link_card_waits_shows_beside_its_link_and_hides() {
         .expect("the link under the bar");
     rest_pointer(&mut shell, found.center());
     shell.wait(WAIT + std::time::Duration::from_millis(50));
-    assert!(shell.bounds("Link card").is_some(), "the card over a find");
+    shell.expect_bounds("Link card", "the card over a find");
     shell.press("escape");
     assert!(
         shell.bounds("Link card").is_none() && find.is_open(),
@@ -2735,10 +2702,7 @@ fn a_link_card_waits_shows_beside_its_link_and_hides() {
     shell.wait(WAIT + std::time::Duration::from_millis(50));
     assert!(shell.bounds("Link card").is_some());
     rest_pointer(&mut shell, away);
-    assert!(
-        shell.bounds("Link card").is_none(),
-        "the pointer left: no card"
-    );
+    shell.expect_no_target("Link card", "the pointer left: no card");
     // The keyboard: Tab to the link shows its card after the wait, with no pointer on it; Tab
     // on to the next link moves the card to it; Escape hides it.
     let ring = format!("{}The home country", kit::markdown::FOCUSED);
@@ -2748,7 +2712,7 @@ fn a_link_card_waits_shows_beside_its_link_and_hides() {
         }
         shell.press("tab");
     }
-    assert!(shell.bounds(&ring).is_some(), "Tab reaches the link");
+    shell.expect_bounds(&ring, "Tab reaches the link");
     shell.wait(WAIT + std::time::Duration::from_millis(50));
     let card = shell.bounds("Link card").expect("the keyboard's card");
     assert!(
@@ -2767,10 +2731,7 @@ fn a_link_card_waits_shows_beside_its_link_and_hides() {
     let card = shell.bounds("Link card").expect("the second link's card");
     assert!(card.top() >= far.bottom(), "the card is the second link's");
     shell.press("escape");
-    assert!(
-        shell.bounds("Link card").is_none(),
-        "Escape hides the keyboard's card"
-    );
+    shell.expect_no_target("Link card", "Escape hides the keyboard's card");
     // A press on the link follows it, and its card goes.
     rest_pointer(&mut shell, link.center());
     shell.wait(WAIT + std::time::Duration::from_millis(50));
@@ -2780,10 +2741,7 @@ fn a_link_card_waits_shows_beside_its_link_and_hides() {
         shell.read(|root| root.app.lookup.open),
         "the press followed the link"
     );
-    assert!(
-        shell.bounds("Link card").is_none(),
-        "a press hides the card"
-    );
+    shell.expect_no_target("Link card", "a press hides the card");
     shell.press("escape");
     rest_pointer(&mut shell, away);
     // A link that wraps, in a narrow reader: the card opens clear of every line of it, and
@@ -2842,7 +2800,7 @@ fn a_link_card_waits_shows_beside_its_link_and_hides() {
         1,
         "the press went through the card to the link"
     );
-    assert!(shell.bounds("Link card").is_none(), "and the card went");
+    shell.expect_no_target("Link card", "and the card went");
     rest_pointer(&mut shell, away);
     // At the window's bottom right corner the card opens above its link, inside the window.
     let preview: super::Preview = Rc::new(|_, _, _| {
@@ -2861,10 +2819,7 @@ fn a_link_card_waits_shows_beside_its_link_and_hides() {
             )
             .into_any_element()
     });
-    shell.update(|root, _, cx| {
-        root.pages.reader.preview = Some(preview);
-        cx.notify();
-    });
+    shell.update_and_notify(|root| root.pages.reader.preview = Some(preview));
     shell.settle();
     let corner = shell.bounds("Home").expect("the corner link");
     rest_pointer(&mut shell, corner.center());
@@ -2897,7 +2852,7 @@ fn a_link_card_names_what_its_press_opens() {
         gpui::size(px(1920.0), px(1080.0)),
     );
     with_index(&mut shell);
-    let campaign = shell.read(|root| root.app.campaigns.active_campaign().unwrap().path);
+    let campaign = shell.read_app(|app| app.campaigns.active_campaign().unwrap().path);
     let note = |path: &str, id: u128, fields: &str, body: &str| {
         let fields = format!("splat_id: {}\n{fields}", uuid::Uuid::from_u128(id));
         let text = splat::content::formats::fixture(path, &fields, body).unwrap();
@@ -2939,9 +2894,8 @@ fn a_link_card_names_what_its_press_opens() {
     );
     // A row's link to a name no note has (a plan's scene link) is a link all the same: its card
     // says it opens nothing.
-    let nowhere = shell.read(|root| {
-        root.app
-            .lookup
+    let nowhere = shell.read_app(|app| {
+        app.lookup
             .index()
             .map(|index| index.note_link("Nowhere Hall", None))
     });
@@ -2965,10 +2919,7 @@ fn a_link_card_names_what_its_press_opens() {
             State::Shown { card, .. } => (*card).clone(),
             other => panic!("{words:?}: no card: {other:?}"),
         };
-        assert!(
-            shell.bounds("Link card").is_some(),
-            "{words:?}: the card is drawn"
-        );
+        shell.expect_bounds("Link card", &format!("{words:?}: the card is drawn"));
         rest_pointer(shell, gpui::point(px(1800.0), px(1000.0)));
         card
     };
@@ -2999,23 +2950,19 @@ fn a_link_card_names_what_its_press_opens() {
     shell.click("Lookup");
     shell.settle();
     for path in ["Places/North/Twin Ford.md", "Places/South/Twin Ford.md"] {
-        shell.update(|root, _, cx| {
-            root.app.lookup.set_query("kestrel crossing");
-            cx.notify();
-        });
+        shell.update_and_notify(|root| root.app.lookup.set_query("kestrel crossing"));
         shell.settle();
-        let showing = shell.read(|root| root.app.lookup.showing());
+        let showing = shell.read_app(|app| app.lookup.showing());
         assert!(
             matches!(showing, crate::lookup::panel_view::Showing::Written(_)),
             "Lookup reads the event: {showing:?}"
         );
-        shell.update(|root, _, cx| {
+        shell.update_and_notify(|root| {
             let to = crate::lookup::card::Destination::of_link(
                 root.app.lookup.index().as_deref(),
                 "Twin Ford",
             );
             assert!(root.app.lookup.open_destination(&to));
-            cx.notify();
         });
         shell.settle();
         assert_eq!(

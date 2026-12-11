@@ -41,10 +41,8 @@ pub(super) fn render(
     };
     // The room a menu of this column keeps inside: the column, clear of the rows' scroll
     // bar lane and of the panel's splitter (`kit::layer`).
-    let main = div()
+    let main = kit::v_flex()
         .relative()
-        .flex()
-        .flex_col()
         .h_full()
         .w(width)
         .flex_none()
@@ -53,11 +51,9 @@ pub(super) fn render(
         .child(kit::rule())
         .children(roster_faults(run))
         .child(
-            div()
+            kit::v_flex()
                 .flex_1()
                 .min_h_0()
-                .flex()
-                .flex_col()
                 .child(
                     panel::group_drop_zone(kit::v_flex().flex_1().min_h_0(), "run-setup-drop", cx)
                         .child(kit::scroll_column("run-setup-rows", rows(run, cx))),
@@ -75,7 +71,7 @@ pub(super) fn render(
                 .child(save_status(run)),
         )
         .child(kit::layer::room_end());
-    let mut page = div().flex().flex_row().size_full().child(main);
+    let mut page = kit::flex_row().size_full().child(main);
     if !run.hide_panel {
         let panel = panel::render(root, run, side, arrivals, window, cx);
         page = page.child(div().w(theme::M).flex_none()).child(
@@ -522,10 +518,7 @@ fn row(
         run.setup_expanded = if expanded { None } else { Some(index) };
         run.return_focus = run.lookup_open;
     })));
-    let line = div()
-        .flex()
-        .flex_row()
-        .items_center()
+    let line = kit::h_flex()
         .w_full()
         .pt(theme::XS)
         .child(label)

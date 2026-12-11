@@ -78,26 +78,17 @@ impl Row {
         self
     }
 
-    /// Its height (default a `Scan` row). Use `Density::row()` or a run scale's row.
-    pub fn height(mut self, height: Pixels) -> Self {
-        self.height = height;
-        self
-    }
-
-    /// Its height is the least it takes: words that wrap make it taller (a path and a cause
-    /// that must stay whole).
-    pub fn grows(mut self) -> Self {
-        self.grows = true;
-        self
-    }
-
-    /// Its ring takes no room from its content: the ring's width is kept clear at its edge
-    /// whether or not it shows, so the content does not move when the keyboard comes (a DM screen
-    /// tile's rows, where Up and Down move the ring from row to row). Its content then starts
-    /// [`STEADY_INSET`] in from its edge.
-    pub fn steady(mut self) -> Self {
-        self.steady = true;
-        self
+    properties! {
+        /// Its height (default a `Scan` row). Use `Density::row()` or a run scale's row.
+        height(Pixels),
+        /// Its height is the least it takes: words that wrap make it taller (a path and a cause
+        /// that must stay whole).
+        grows,
+        /// Its ring takes no room from its content: the ring's width is kept clear at its edge
+        /// whether or not it shows, so the content does not move when the keyboard comes (a DM screen
+        /// tile's rows, where Up and Down move the ring from row to row). Its content then starts
+        /// [`STEADY_INSET`] in from its edge.
+        steady,
     }
 
     /// A row of a [`super::key_list`] list: the list holds the keyboard and its one Tab stop, so
@@ -108,17 +99,12 @@ impl Row {
         self
     }
 
-    pub fn selected(mut self, selected: bool) -> Self {
-        self.selected = selected;
-        self
-    }
-
-    /// Its object has unsaved work or a kept draft: the row ends with the quiet mark
-    /// ([`unsaved_mark`]). The caller asks the object's owner, the same answer its title and the
-    /// leave question read.
-    pub fn unsaved(mut self, unsaved: bool) -> Self {
-        self.unsaved = unsaved;
-        self
+    properties! {
+        selected(bool),
+        /// Its object has unsaved work or a kept draft: the row ends with the quiet mark
+        /// ([`unsaved_mark`]). The caller asks the object's owner, the same answer its title and the
+        /// leave question read.
+        unsaved(bool),
     }
 
     event_handler!(on_click(&gpui::ClickEvent));

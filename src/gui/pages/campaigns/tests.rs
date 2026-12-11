@@ -11,7 +11,7 @@ use crate::{CampaignTab, Page};
 fn campaign(name: &str) -> Shell {
     let mut shell = Shell::new(name, Seed::Campaign);
     shell.click("Campaign");
-    assert_eq!(shell.read_app(|app| app.page), Page::Campaign);
+    assert_eq!(shell.page(), Page::Campaign);
     shell
 }
 
@@ -121,7 +121,7 @@ fn link_and_folder() {
     );
     // Offline, the link's help leads to the account in Settings (iter1-C).
     shell.click("id:link-open-settings");
-    assert_eq!(shell.read_app(|app| app.page), Page::Settings);
+    assert_eq!(shell.page(), Page::Settings);
 }
 
 /// Packages: the list and the chosen package; a box changes the choices (Unsaved), and Discard
@@ -140,7 +140,7 @@ fn packages_choose_and_discard() {
     let first = shell.read_app(|app| app.campaign_content.package_rows(&app.campaigns)[0].id);
     shell.click(&format!("id:content-use-{first}"));
     shell.click("Add package…");
-    assert_eq!(shell.read_app(|app| app.page), Page::Library);
+    assert_eq!(shell.page(), Page::Library);
     assert!(
         shell.read_app(|app| app.library.forms().0),
         "Manage packages is open"
@@ -266,7 +266,7 @@ fn packages_choose_and_discard() {
         "more needed entries than the list shows: {count}"
     );
     let last_row = format!("{} · {}", last.name, last.detail);
-    assert!(!shell.has_target(&last_row), "the last row is out of view");
+    shell.expect_no_target(&last_row, "the last row is out of view");
     shell.click("Find a needed entry");
     shell.press("down tab end");
     let (list, shown) = (
@@ -290,11 +290,7 @@ fn packages_choose_and_discard() {
     );
     shell.press("escape");
     shell.click(&row("Ashen Marches · "));
-    assert!(
-        shell.has_target("Use Ash Wraith"),
-        "Ashen Marches lists its entries: {:?}",
-        crate::gui::kit::probe::names()
-    );
+    shell.expect_bounds("Use Ash Wraith", "Ashen Marches lists its entries");
     shell.capture("campaign-content__03-packages-partial-selection__1200x800");
     let rows = shell.read_app(|app| app.campaign_content.package_rows(&app.campaigns));
     let (builtin_row, marches) = (
@@ -336,17 +332,14 @@ fn packages_choose_and_discard() {
     // The packages column is a key list (`kit::Keys`): End goes to `Needed by your entries` and
     // Enter shows it; a package's menu (Shift+F10) uses it or stops, as its box does.
     shell.click(&row("Ashen Marches · "));
-    shell.press("end");
-    shell.press("enter");
+    shell.press("end enter");
     assert!(
         shell.read(|root| root.app.campaign_content.needed_shown()),
         "End and Enter show Needed by your entries"
     );
     shell.click(&row("Ashen Marches · "));
     let used = |shell: &mut Shell| {
-        shell.read(|root| {
-            root.app.campaign_content.package_rows(&root.app.campaigns)[marches].checked
-        })
+        shell.read_app(|app| app.campaign_content.package_rows(&app.campaigns)[marches].checked)
     };
     let before = used(&mut shell);
     shell.press("shift-f10");
@@ -404,10 +397,9 @@ fn packages_choose_and_discard() {
     std::fs::write(&manifest, flagged).unwrap();
     shell.click("Reload from disk");
     shell.wait_for_campaign_content();
-    assert!(
-        shell.has_target("Choose in Rules and runs"),
-        "the issue list opened with the flag: {:?}",
-        crate::gui::kit::probe::names()
+    shell.expect_bounds(
+        "Choose in Rules and runs",
+        "the issue list opened with the flag",
     );
     // Review finding 6: the DM closes the flagged list; a second flag (a new count) keeps it
     // closed while Campaign.md has flags.
@@ -558,22 +550,10 @@ fn rules_and_runs_discard_and_undo() {
     assert_eq!(stated(&mut shell), Some((4, 2)));
     shell.capture("campaign-rules__01b-stated-party__1200x800");
     let ties = |shell: &mut Shell| {
-        shell.read(|root| {
-            root.app
-                .encounters
-                .run_form()
-                .expect("the form")
-                .roster_ties
-        })
+        shell.read_app(|app| app.encounters.run_form().expect("the form").roster_ties)
     };
     let folder = |shell: &mut Shell| {
-        shell.read(|root| {
-            root.app
-                .encounters
-                .run_folder()
-                .expect("the folder")
-                .to_owned()
-        })
+        shell.read_app(|app| app.encounters.run_folder().expect("the folder").to_owned())
     };
     let saved_ties = ties(&mut shell);
     shell.click("Break initiative ties in roster order");
@@ -629,7 +609,7 @@ fn rules_and_runs_discard_and_undo() {
         asked && said
     };
     let held = |shell: &mut Shell, on: bool| {
-        shell.update(move |root, _, _| root.app.encounters.hold_reads = on);
+        shell.update_app(move |app| app.encounters.hold_reads = on);
     };
     held(&mut shell, true);
     shell.click("Save without moving");
@@ -1167,7 +1147,7 @@ fn packages_review_and_apply() {
         ]
     );
     assert_eq!((apply.as_str(), refusal), ("Apply 1 change", None));
-    assert!(shell.has_target(FINISH), "the Finish row has its box");
+    shell.expect_bounds(FINISH, "the Finish row has its box");
     assert!(
         !shell.has_target(WAITING)
             && shell.shows_text(&format!(
@@ -1433,9 +1413,7 @@ fn data_integrity() {
     })
     .unwrap_or_else(|| panic!("Shrine of Cinders' Edit"));
     shell.click(&edit);
-    shell.click("Encounter name");
-    shell.press("ctrl-a");
-    shell.type_text("Cinders at dawn");
+    shell.replace_in("Encounter name", "Cinders at dawn");
     let disk = source.replace("splat_schema: 2", "tags: [dawn]\nsplat_schema: 2");
     fs::write(&path, format!("{disk}\nDM's outside account.\n")).unwrap();
     shell.press("ctrl-s");
@@ -1612,12 +1590,9 @@ fn data_integrity() {
                 && root.app.campaign_tab() == CampaignTab::Link),
         "Choose folder opens Link and folder"
     );
-    assert!(
-        shell.bounds("Save run folder").is_some(),
-        "with the run folder"
-    );
+    shell.expect_bounds("Save run folder", "with the run folder");
     // The keyboard is in the run folder field: the DM types there at once.
-    let before = shell.read(|root| root.app.encounters.run_folder().map(str::to_owned));
+    let before = shell.read_app(|app| app.encounters.run_folder().map(str::to_owned));
     shell.type_text(" x");
     assert_eq!(
         shell.read(|root| root.app.encounters.run_folder().map(str::to_owned)),
@@ -1637,10 +1612,7 @@ fn data_integrity() {
         "Encounters no longer says the folder is gone: {:?}",
         all_texts(&mut shell)
     );
-    assert!(
-        shell.bounds("Resume").is_some(),
-        "the paused run's row and its Resume are back"
-    );
+    shell.expect_bounds("Resume", "the paused run's row and its Resume are back");
     assert_eq!(run_bytes(&run_folder), bytes_before);
     // 07: the session folder moved away: the page says so, with Choose folder, and no New
     // session.

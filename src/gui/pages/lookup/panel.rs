@@ -525,15 +525,11 @@ fn result_row(
             .object(row.to, row.active)
             .drags(drag)
             .child(
-                div()
-                    .flex()
-                    .flex_col()
+                kit::v_flex()
                     .min_w_0()
                     .flex_1()
                     .child(
-                        div()
-                            .flex()
-                            .flex_row()
+                        kit::flex_row()
                             .items_baseline()
                             .min_w_0()
                             .overflow_hidden()
@@ -603,9 +599,7 @@ fn recent(
                     press.act(root, at, window, cx);
                 }))
                 .child(
-                    div()
-                        .flex()
-                        .flex_row()
+                    kit::flex_row()
                         .items_baseline()
                         .gap(XS)
                         .min_w_0()

@@ -233,10 +233,7 @@ fn foot(
             }))
             .into_any_element()
     });
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
+    kit::h_flex()
         .gap(XS)
         .child(
             div()

@@ -1,8 +1,8 @@
 //! Splat's tokens as GPUI values: colours, the type ramp, spacing, radii, widths and fonts.
 //!
 //! The colours come from `src/design/tokens.rs` (`design::Color`, turned into GPUI colours by
-//! [`color`]), and so do the sizes: each reads the token of its own name (`token_sizes!`, and
-//! `token_roles!` for [`Type::token`] and [`Density::token`]), and the design lint
+//! [`color`]). The theme uses [`Type`] and [`RunScale`] directly. The macros `token_sizes!` and
+//! `token_roles!` read each size and density by its own name. The design lint
 //! (`theme-copies-token`) finds a number copied here.
 //! `docs/design-system.md` explains every value. A test (`the_gpui_theme_is_the_design_tokens`)
 //! keeps the colours equal.

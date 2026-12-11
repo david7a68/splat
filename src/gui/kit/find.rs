@@ -918,10 +918,7 @@ impl RenderOnce for FindBar {
                     .placeholder("Replace with")
                     .name("Replace with")
                     .on_change(move |now, window, _| words.set_with(now, window));
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
+                super::h_flex()
                     .gap(XS)
                     .w_full()
                     .pb(S)
@@ -937,10 +934,7 @@ impl RenderOnce for FindBar {
                             .on_click(move |_, window, cx| all.replace_all(window, cx)),
                     )
             });
-        let row = div()
-            .flex()
-            .flex_row()
-            .items_center()
+        let row = super::h_flex()
             .gap(XS)
             .w_full()
             .pb(S)

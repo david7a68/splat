@@ -942,12 +942,10 @@ pub(super) fn render(
         .children(inline);
     // The rule under the title line: a hairline, or the accent while the tile holds the
     // keyboard, in one slot of the accent's width.
-    let rule = div()
+    let rule = kit::v_flex()
         .h(theme::UNDERLINE_WIDTH)
         .w_full()
         .flex_none()
-        .flex()
-        .flex_col()
         .justify_end()
         .child(
             div()
@@ -998,9 +996,7 @@ pub(super) fn render(
             let room = height - Density::Read.row() - strip - theme::UNDERLINE_WIDTH - S;
             let foot_height = Density::Read.control() + S;
             let content = match foot.filter(|_| room >= slot + foot_height) {
-                Some(foot) => div()
-                    .flex()
-                    .flex_col()
+                Some(foot) => kit::v_flex()
                     .size_full()
                     .child(div().flex_1().min_h_0().child(rows))
                     .child(
@@ -1112,10 +1108,8 @@ fn body(body: Body) -> AnyElement {
             .into_any_element(),
         // The warning mark is the title line's status (`render`): the words start at the text
         // edge, as every other state's do.
-        Body::Missing { words, next } => div()
+        Body::Missing { words, next } => kit::v_flex()
             .min_w_0()
-            .flex()
-            .flex_col()
             .child(missing_words(words))
             .children(next.map(|next| kit::text(Type::Body, c.muted, next)))
             .into_any_element(),
@@ -1723,11 +1717,9 @@ fn row_element(
     let line = if under {
         // Under the words, at their edge: the row's padding, less the button's own.
         line.flex().flex_col().on_key_down(keys).child(row).child(
-            div()
+            kit::flex_row()
                 .flex_1()
                 .pl(kit::list::STEADY_INSET)
-                .flex()
-                .flex_row()
                 .items_start()
                 .gap(XS)
                 .children(buttons)
@@ -1753,9 +1745,7 @@ fn row_element(
 /// A row's line with its open menu's layer after it, which opens from there.
 fn with_menu(line: gpui::Div, layer: Option<AnyElement>) -> AnyElement {
     match layer {
-        Some(layer) => div()
-            .flex()
-            .flex_col()
+        Some(layer) => kit::v_flex()
             .w_full()
             .child(line)
             .child(layer)

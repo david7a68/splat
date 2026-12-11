@@ -27,7 +27,6 @@ use crate::gui::kit::wrapping_row;
 use crate::gui::theme::{Density, Type, colors};
 use gpui::{
     AnyElement, App, Context, ElementId, IntoElement, ParentElement, SharedString, Styled, Window,
-    div,
 };
 use std::rc::Rc;
 
@@ -455,10 +454,8 @@ fn message_in<A: Clone + 'static>(
         if !helped {
             return control;
         }
-        div()
+        super::v_flex()
             .w_full()
-            .flex()
-            .flex_col()
             .items_start()
             .gap(crate::gui::theme::XS)
             .child(control)

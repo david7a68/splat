@@ -16,11 +16,11 @@ use gpui::{Pixels, point, px, size};
 #[test]
 fn the_shell_at_its_sizes() {
     let mut shell = Shell::new("gpui-shell", Seed::Campaign);
-    assert_eq!(shell.read_app(|app| app.page), Page::Encounters);
+    assert_eq!(shell.page(), Page::Encounters);
     assert_eq!(shell.size(), size(px(1200.0), px(800.0)));
     super::pages::encounters::tests::ready(&mut shell);
     shell.capture("gpui-shell__01-encounters__1200x800");
-    let mut shell = Shell::with_size("gpui-shell", Seed::Campaign, size(px(960.0), px(640.0)));
+    let mut shell = Shell::sized("gpui-shell", Seed::Campaign, 960.0, 640.0);
     assert_eq!(shell.size(), size(px(960.0), px(640.0)));
     super::pages::encounters::tests::ready(&mut shell);
     shell.capture("gpui-shell__01-encounters__960x640");
@@ -35,9 +35,9 @@ fn each_page_says_what_it_is_for() {
     let shows = |shell: &mut Shell, words: &str| shell.has_text(|text| text.starts_with(words));
     let slug = |page: Page| page.name().to_lowercase().replace(' ', "-");
     for (w, h) in [(960.0, 1080.0), (1920.0, 1080.0)] {
-        let mut shell = Shell::with_size("gpui-empty", Seed::Empty, size(px(w), px(h)));
+        let mut shell = Shell::sized("gpui-empty", Seed::Empty, w, h);
         assert_eq!(
-            shell.read_app(|app| app.page),
+            shell.page(),
             Page::Encounters,
             "a first launch opens on the no-campaign state"
         );
@@ -50,32 +50,32 @@ fn each_page_says_what_it_is_for() {
             Page::Party,
             Page::Campaign,
         ] {
-            shell.update(|root, _, cx| root.show_page(page, cx));
+            shell.show_page(page);
             assert!(
                 shows(&mut shell, page.purpose()),
                 "{page:?} says what it is for"
             );
-            assert!(
-                shell.has_target("id:no-campaign-library"),
-                "{page:?} offers the Library"
+            shell.expect_bounds(
+                "id:no-campaign-library",
+                &format!("{page:?} offers the Library"),
             );
             shell.capture(&format!(
                 "gpui-empty__01-{}-no-campaign__{w}x{h}",
                 slug(page)
             ));
         }
-        shell.update(|root, _, cx| root.show_page(Page::Encounters, cx));
+        shell.show_page(Page::Encounters);
         shell.click("Open the Library");
-        assert_eq!(shell.read_app(|app| app.page), Page::Library);
-        shell.update(|root, _, cx| root.show_page(Page::Encounters, cx));
+        assert_eq!(shell.page(), Page::Library);
+        shell.show_page(Page::Encounters);
         shell.click("Add campaign");
-        assert_eq!(shell.read_app(|app| app.page), Page::Settings);
+        assert_eq!(shell.page(), Page::Settings);
         assert!(shell.read_app(|app| app.settings_tab == SettingsTab::Account));
         // Campaigns exist, but none is open (the DM closed it, or its folder went): each page
         // that needs one says what it is for and offers a choice of campaign; the Library says
         // what it is for and works on.
-        let mut shell = Shell::with_size("gpui-none-open", Seed::Campaign, size(px(w), px(h)));
-        shell.update(|root, _, _| root.app.campaigns.choose(None));
+        let mut shell = Shell::sized("gpui-none-open", Seed::Campaign, w, h);
+        shell.update_app(|app| app.campaigns.choose(None));
         shell.settle();
         assert!(
             shell
@@ -93,7 +93,7 @@ fn each_page_says_what_it_is_for() {
             Page::Campaign,
             Page::Library,
         ] {
-            shell.update(|root, _, cx| root.show_page(page, cx));
+            shell.show_page(page);
             assert!(
                 shows(&mut shell, page.purpose()),
                 "{page:?} says what it is for: {:?}",
@@ -104,10 +104,7 @@ fn each_page_says_what_it_is_for() {
             } else {
                 "id:no-campaign-action"
             };
-            assert!(
-                shell.has_target(choose),
-                "{page:?} offers a choice of campaign"
-            );
+            shell.expect_bounds(choose, &format!("{page:?} offers a choice of campaign"));
             shell.capture(&format!(
                 "gpui-none-open__01-{}-none-open__{w}x{h}",
                 slug(page)
@@ -115,19 +112,19 @@ fn each_page_says_what_it_is_for() {
         }
         // A campaign with no sessions, events or World notes: each page's empty state starts
         // with the same line, and its first step is a control.
-        let mut shell = Shell::with_size("gpui-empty-pages", Seed::Campaign, size(px(w), px(h)));
+        let mut shell = Shell::sized("gpui-empty-pages", Seed::Campaign, w, h);
         shell.wait_for_index();
         for (page, first) in [
             (Page::Sessions, "id:session-empty-new"),
             (Page::Timeline, "id:timeline-start"),
             (Page::World, "id:world-empty-new-0"),
         ] {
-            shell.update(|root, _, cx| root.show_page(page, cx));
+            shell.show_page(page);
             assert!(
                 shows(&mut shell, page.purpose()),
                 "{page:?} says what it is for"
             );
-            assert!(shell.has_target(first), "{page:?} offers {first}");
+            shell.expect_bounds(first, &format!("{page:?} offers {first}"));
             shell.capture(&format!("gpui-empty-pages__01-{}__{w}x{h}", slug(page)));
         }
     }
@@ -149,7 +146,7 @@ fn the_rail_switches_pages() {
         ("Encounters", Page::Encounters),
     ] {
         shell.click(word);
-        assert_eq!(shell.read_app(|app| app.page), page, "after {word}");
+        assert_eq!(shell.page(), page, "after {word}");
     }
     shell.click_through(&["Settings", "Touchpad"]);
     assert!(shell.read_app(|app| app.settings_tab == SettingsTab::Touchpad));
@@ -161,8 +158,7 @@ fn the_rail_switches_pages() {
     // From inside a tab's page (the speed, a choice with no scope of its own), Ctrl+Shift+Tab
     // chooses the tab before of the Settings tabs over it; the speed stays. A click leaves the
     // keyboard on the Touchpad tab: Tab takes it into the page.
-    shell.press("tab");
-    shell.press("ctrl-shift-tab");
+    shell.press("tab ctrl-shift-tab");
     assert!(
         shell.read(|root| root.app.settings_tab == SettingsTab::Recording),
         "Ctrl+Shift+Tab in the Touchpad page chose the tab before"
@@ -174,8 +170,7 @@ fn the_rail_switches_pages() {
     );
     // A step starts where Left and Right start: from the tab with the keyboard, chosen or not.
     shell.click("Account and campaigns");
-    shell.press("tab");
-    shell.press("ctrl-tab");
+    shell.press("tab ctrl-tab");
     assert!(
         shell.read(|root| root.app.settings_tab == SettingsTab::Touchpad),
         "Ctrl+Tab on Recording and processing (not chosen) steps to the tab after it"
@@ -260,11 +255,11 @@ fn the_rail_switches_pages() {
 fn the_global_keys_open_and_close_panels() {
     let mut shell = Shell::new("gpui-keys", Seed::Campaign);
     shell.press("ctrl-k");
-    assert!(shell.read_app(|app| app.lookup.open));
+    assert!(shell.lookup_open());
     shell.press("escape");
-    assert!(!shell.read_app(|app| app.lookup.open));
+    assert!(!shell.lookup_open());
     shell.press("ctrl-j");
-    assert!(shell.read_app(|app| app.sessions.notes_open));
+    assert!(shell.notes_open());
     // Lookup takes the notes' place, and they come back when it closes.
     shell.press("ctrl-k");
     assert!(shell.read_app(|app| app.lookup.open && !app.sessions.notes_open));
@@ -283,25 +278,18 @@ fn the_global_keys_open_and_close_panels() {
     shell.click("Encounters");
     shell.press("ctrl-j");
     assert!(shell.read(|root| root.app.sessions.notes_open));
-    shell.click("Note text");
-    shell.type_text("Ash");
+    shell.type_in("Note text", "Ash");
     // The note's link picker takes its own Escape: the picker closes and the panel stays.
     shell.type_text(" /");
-    assert!(shell.bounds("Link picker").is_some(), "the picker is open");
+    shell.expect_bounds("Link picker", "the picker is open");
     shell.press("escape");
-    assert!(
-        shell.bounds("Link picker").is_none(),
-        "Escape closed the picker"
-    );
-    assert!(
-        shell.read_app(|app| app.sessions.notes_open),
-        "and not the notes panel"
-    );
+    shell.expect_no_target("Link picker", "Escape closed the picker");
+    assert!(shell.notes_open(), "and not the notes panel");
     shell.press("ctrl-j");
-    assert!(!shell.read_app(|app| app.sessions.notes_open));
+    assert!(!shell.notes_open());
     shell.press("ctrl-k");
     assert!(
-        shell.read_app(|app| app.lookup.open),
+        shell.lookup_open(),
         "Ctrl+K works after the focused panel closed"
     );
     shell.press("escape");
@@ -319,12 +307,11 @@ fn the_global_keys_open_and_close_panels() {
     );
     shell.press("f1");
     assert!(!keys_open(&mut shell), "F1 closes it");
-    shell.press("f1");
-    shell.press("escape");
+    shell.press("f1 escape");
     assert!(!keys_open(&mut shell), "Escape closes it");
     // From a field with words: the panel takes the keyboard, so what is typed under it changes
     // nothing behind it, and its close gives the keyboard back to the field.
-    let query = |shell: &mut Shell| shell.read(|root| root.app.lookup.query().to_owned());
+    let query = |shell: &mut Shell| shell.lookup_query();
     shell.press("ctrl-k");
     shell.type_text("Ash");
     assert_eq!(
@@ -389,7 +376,7 @@ fn the_global_keys_open_and_close_panels() {
 #[test]
 fn the_keys_panel_scrolls_by_key() {
     for (w, h) in [(1200.0, 800.0), (960.0, 1080.0)] {
-        let mut shell = Shell::with_size("gpui-keys-scroll", Seed::Campaign, size(px(w), px(h)));
+        let mut shell = Shell::sized("gpui-keys-scroll", Seed::Campaign, w, h);
         shell.click("Library");
         shell.press("f1");
         let scroll = shell
@@ -471,13 +458,10 @@ fn escape_takes_the_menu_and_lookup_before_the_page() {
     assert!(!menu_open(&mut shell), "Escape closed the list");
     assert!(form_open(&mut shell), "and not the form");
     shell.press("ctrl-k");
-    assert!(shell.read_app(|app| app.lookup.open));
+    assert!(shell.lookup_open());
     shell.click("Session title");
     shell.press("escape");
-    assert!(
-        !shell.read_app(|app| app.lookup.open),
-        "Escape closed Lookup"
-    );
+    assert!(!shell.lookup_open(), "Escape closed Lookup");
     assert!(form_open(&mut shell), "and not the form");
     // The typed title is work a close would lose: the close button asks first, and so does
     // Ctrl+Q from the title field. Escape (Keep editing) keeps it.
@@ -511,7 +495,7 @@ fn escape_takes_the_menu_and_lookup_before_the_page() {
 /// inside the window, then `No campaign` and `Add campaign` after them.
 #[test]
 fn the_switcher_changes_the_campaign() {
-    let mut shell = Shell::with_size("gpui-switcher", Seed::Campaign, size(px(960.0), px(1080.0)));
+    let mut shell = Shell::sized("gpui-switcher", Seed::Campaign, 960.0, 1080.0);
     let before = shell.read_app(|app| app.campaigns.active_campaign().map(|c| c.name));
     assert_eq!(before.as_deref(), Some("The Emberfall Marches"));
     const LONG: &str = "The Lanterns Under the Ninefold Bridges of the Ashen Reach";
@@ -791,7 +775,7 @@ fn the_kit_parts_work() {
             acted,
             "{keys} in the menu from code"
         );
-        assert!(!shell.has_target("Skip the bite"), "{keys} closed it");
+        shell.expect_no_target("Skip the bite", &format!("{keys} closed it"));
     }
     shell.click("Row actions");
     shell.press("escape");
@@ -814,7 +798,7 @@ fn the_kit_parts_work() {
             acted,
             "{keys} in the menu"
         );
-        assert!(!shell.has_target("Rename"), "{keys} closed the menu");
+        shell.expect_no_target("Rename", &format!("{keys} closed the menu"));
     }
     // Escape gives the keyboard back to the button that opened the menu: Enter opens it again.
     shell.click("Packages");
@@ -916,7 +900,7 @@ fn the_kit_parts_work() {
     // The picker at the smallest window and at a whole 1080p one: matches, none (with Create),
     // and Clear.
     for (w, h) in [(960.0, 1080.0), (1920.0, 1080.0)] {
-        let mut shell = Shell::with_size("gpui-kit", Seed::Campaign, size(px(w), px(h)));
+        let mut shell = Shell::sized("gpui-kit", Seed::Campaign, w, h);
         shell.update_and_notify(|root| {
             root.gallery = Some(Gallery::default());
         });
@@ -946,14 +930,11 @@ fn the_picker_works(shell: &mut Shell) {
         shell.read(|root| root.gallery.as_ref().expect("the gallery").picked.clone())
     };
     let set = |shell: &mut Shell, change: fn(&mut Gallery)| {
-        shell.update(move |root, _, cx| {
-            change(root.gallery.as_mut().expect("the gallery"));
-            cx.notify();
-        });
+        shell.update_and_notify(move |root| change(root.gallery.as_mut().expect("the gallery")));
     };
     let search = "Find a fight";
     shell.click("id:g-picker");
-    assert!(shell.has_target(search), "the picker opened");
+    shell.expect_bounds(search, "the picker opened");
     // The search has the keyboard: the words land in it (one input, as an input method commits
     // them), and the first match is active.
     shell.insert_text("ambush");
@@ -969,27 +950,23 @@ fn the_picker_works(shell: &mut Shell) {
     shell.press("tab");
     let path = shell.capture("gpui-kit__04-picker-matches__1200x800");
     shell.expect_focus_ring(&path, "Fight choices");
-    shell.press("shift-tab");
-    shell.press("down enter");
+    shell.press("shift-tab down enter");
     assert_eq!(
         picked(shell),
         Some(Pick::Row(1)),
         "Down from the search, then Enter, picks the second Bridge Ambush by its id"
     );
-    assert!(!shell.has_target(search), "a pick closes the picker");
+    shell.expect_no_target(search, "a pick closes the picker");
     // Opened again, it starts afresh on the chosen row; an input method's Enter commits its
     // words in the field and picks nothing.
     shell.click("id:g-picker");
-    assert!(
-        shell.has_target(&format!("{south} (checked)")),
-        "the chosen fight shows its check"
+    shell.expect_bounds(
+        &format!("{south} (checked)"),
+        "the chosen fight shows its check",
     );
     shell.update(|_, window, cx| super::kit::field::compose_in_focused_field("fi", window, cx));
     shell.press("enter");
-    assert!(
-        shell.has_target(search),
-        "the composing Enter kept the picker open"
-    );
+    shell.expect_bounds(search, "the composing Enter kept the picker open");
     assert_eq!(picked(shell), Some(Pick::Row(1)), "and picked nothing");
     shell.press("escape");
     // With no match it says so, and Enter creates.
@@ -1009,9 +986,9 @@ fn the_picker_works(shell: &mut Shell) {
     // Escape closes it and gives the keyboard back to its trigger: Enter opens it again.
     shell.click("id:g-picker");
     shell.press("escape");
-    assert!(!shell.has_target(search), "Escape closed the picker");
+    shell.expect_no_target(search, "Escape closed the picker");
     shell.press("enter");
-    assert!(shell.has_target(search), "Enter on its trigger opened it");
+    shell.expect_bounds(search, "Enter on its trigger opened it");
     // A pick the act refuses keeps the picker open, with its words and the keyboard, and says
     // why; new words end the reason.
     let before = picked(shell);
@@ -1032,7 +1009,7 @@ fn the_picker_works(shell: &mut Shell) {
     // A press outside closes it and presses nothing.
     let pressed = gallery_pressed(shell);
     shell.click("Start fight");
-    assert!(!shell.has_target(search), "the press outside closed it");
+    shell.expect_no_target(search, "the press outside closed it");
     assert_eq!(
         gallery_pressed(shell),
         pressed,
@@ -1109,11 +1086,10 @@ fn the_picker_works(shell: &mut Shell) {
     let count = || (FIGHT_ROWS_ASKED.get(), FIGHT_FINDS.get());
     let mut costs = Vec::new();
     for fights in [5_000, 10_000] {
-        shell.update(move |root, _, cx| {
+        shell.update_and_notify(move |root| {
             let gallery = root.gallery.as_mut().expect("the gallery");
             gallery.fights = Some(fights);
             gallery.revision += 1;
-            cx.notify();
         });
         let mut steps = vec![count()];
         shell.click("id:g-picker");
@@ -1636,9 +1612,8 @@ fn ctrl_s_saves_only_the_page_shown() {
         }
         assert!(shell.read(done), "the page is read");
     };
-    let library_dirty = |shell: &mut Shell| shell.read_app(|app| app.library.dirty());
-    let encounter_dirty =
-        |shell: &mut Shell| shell.read_app(|app| app.encounters.encounter_dirty());
+    let library_dirty = |shell: &mut Shell| shell.library_dirty();
+    let encounter_dirty = |shell: &mut Shell| shell.encounter_dirty();
     // A Library draft: a local entry's Markdown, typed into.
     shell.click("Library");
     wait(&mut shell, |root| {
@@ -1668,17 +1643,16 @@ fn ctrl_s_saves_only_the_page_shown() {
     shell.click("Move down");
     assert!(encounter_dirty(&mut shell));
     // The campaign cannot change with a draft open: the switcher shows its lock.
-    assert!(
-        shell.has_target("Active campaign: The Emberfall Marches (locked)"),
-        "the switcher is locked: {:?}",
-        crate::gui::kit::probe::names()
+    shell.expect_bounds(
+        "Active campaign: The Emberfall Marches (locked)",
+        "the switcher is locked",
     );
     // It still opens, by a press and by a key, and says why at the top of its list; its
     // choices are blocked: a press on one changes nothing.
     let reason = "Save or discard your changes to change campaigns.";
     let says = |shell: &mut Shell| shell.texts().iter().any(|(text, _)| text == reason);
     assert!(!says(&mut shell), "no reason before it opens");
-    let active = |shell: &mut Shell| shell.read(|root| root.app.campaigns.active_id());
+    let active = |shell: &mut Shell| shell.read_app(|app| app.campaigns.active_id());
     let was = active(&mut shell);
     shell.click("Active campaign: The Emberfall Marches");
     assert!(says(&mut shell), "the reason heads the list");
@@ -1880,7 +1854,7 @@ fn a_menu_closes_when_its_trigger_goes() {
         "the menu closed with its trigger"
     );
     shell.press("ctrl-k");
-    assert!(shell.read_app(|app| app.lookup.open), "Ctrl+K works");
+    assert!(shell.lookup_open(), "Ctrl+K works");
     shell.press("escape");
     focus.set(true);
     shell.update(|_, _, cx| cx.notify());
@@ -2183,7 +2157,7 @@ fn dialogs() {
     shell.click("Copy name");
     // Ctrl+F in the dialog finds only in it: the keyboard stays in Copy name, and the Library's
     // search under the dialog keeps its words.
-    let query = shell.read_app(|app| app.library.search_text().to_owned());
+    let query = shell.library_search();
     shell.press("ctrl-f ctrl-a");
     shell.type_text("Watch Aboleth");
     wait_for(&mut shell, "the plan names the new file", |root| {
@@ -2193,7 +2167,7 @@ fn dialogs() {
             .is_some_and(|dialog| dialog.name() == "Watch Aboleth" && dialog.plan().is_some())
     });
     assert_eq!(
-        shell.read_app(|app| app.library.search_text().to_owned()),
+        shell.library_search(),
         query,
         "Ctrl+F in the dialog leaves the Library's search"
     );
@@ -2233,7 +2207,7 @@ fn dialogs() {
     ]);
     shell.press("ctrl-end");
     shell.type_text(" Draft ruling.");
-    assert!(shell.read_app(|app| app.library.dirty()));
+    assert!(shell.library_dirty());
     // The last input is the mouse's, as when the DM presses the window's close button.
     shell.click("Markdown editor");
     let close = |shell: &mut Shell| shell.update(|root, window, cx| root.should_close(window, cx));
@@ -2248,7 +2222,7 @@ fn dialogs() {
         !shell.read_app(|app| app.confirm_close),
         "Escape keeps editing"
     );
-    assert!(shell.read_app(|app| app.library.dirty()));
+    assert!(shell.library_dirty());
     shell.capture("dialogs__07-kept-editing__1200x800");
     // Keep editing has the keyboard when the prompt opens: Enter keeps editing too.
     assert!(!close(&mut shell));
@@ -2313,8 +2287,7 @@ fn dialogs() {
     );
     shell.press("ctrl-q");
     let under = focused(&mut shell);
-    shell.press("f6");
-    shell.press("shift-f6");
+    shell.press("f6 shift-f6");
     assert!(
         focused(&mut shell) == under && shell.read(|root| root.app.confirm_close),
         "F6 moves nothing under the close prompt"
@@ -2379,7 +2352,7 @@ fn discard_and_close_leaves_the_file() {
     ]);
     shell.press("ctrl-end");
     shell.type_text(" Draft ruling.");
-    assert!(shell.read_app(|app| app.library.dirty()));
+    assert!(shell.library_dirty());
     let file = file_holding(shell.home(), "Ash Exposure");
     let before = std::fs::read_to_string(&file).unwrap();
     let closes = shell.update(|root, window, cx| root.should_close(window, cx));
@@ -2484,7 +2457,7 @@ fn nav_state() {
         .read_app(|app| app.encounters.paused_run().map(|run| run.path.clone()))
         .expect("the fixture's paused run");
     shell.click(&format!("id:edit:{}", paused.display()));
-    assert!(shell.read_app(|app| app.encounters.editor_open()));
+    assert!(shell.encounter_editor_open());
     let head = shell.update_app(|app| {
         let active = app.campaigns.active_campaign().expect("a campaign");
         app.encounters
@@ -2506,7 +2479,7 @@ fn nav_state() {
     shell.capture("nav-state__04-settings__1200x800");
     shell.click("Library");
     assert_eq!(
-        shell.read_app(|app| app.library.search_text().to_owned()),
+        shell.library_search(),
         "dragon",
         "the Library keeps its search"
     );
@@ -2539,7 +2512,7 @@ fn nav_state() {
     );
     shell.click("Encounters");
     assert!(
-        shell.read_app(|app| app.encounters.editor_open()),
+        shell.encounter_editor_open(),
         "Encounters keeps its open editor"
     );
 }
@@ -2657,10 +2630,10 @@ fn a_quiet_frame_makes_only_the_rows_in_view() {
 /// scrolled to is where it was when they come back, and the chosen row is still chosen.
 #[test]
 fn a_list_keeps_its_place_after_a_visit() {
-    let mut shell = Shell::with_size("gpui-list-places", Seed::World, size(px(960.0), px(420.0)));
+    let mut shell = Shell::sized("gpui-list-places", Seed::World, 960.0, 420.0);
     // Sessions enough to scroll, written as a sync would, then the folder read again.
-    let sessions = shell.read(|root| {
-        let campaign = root.app.campaigns.active_campaign().expect("a campaign");
+    let sessions = shell.read_app(|app| {
+        let campaign = app.campaigns.active_campaign().expect("a campaign");
         crate::sessions::folder(&campaign).expect("the sessions folder")
     });
     std::fs::create_dir_all(&sessions).expect("the sessions folder");
@@ -2674,7 +2647,7 @@ fn a_list_keeps_its_place_after_a_visit() {
         )
         .expect("a session note");
     }
-    shell.update(|root, _, _| root.app.sessions.refresh());
+    shell.update_app(|app| app.sessions.refresh());
     // World notes enough to scroll.
     let folder = sessions
         .parent()
@@ -2688,8 +2661,8 @@ fn a_list_keeps_its_place_after_a_visit() {
         )
         .expect("a world note");
     }
-    shell.update(|root, _, _| root.app.lookup.refresh());
-    shell.update(|root, _, _| root.app.lookup.wait_for_load());
+    shell.update_app(|app| app.lookup.refresh());
+    shell.update_app(|app| app.lookup.wait_for_load());
     // Timeline events enough to scroll.
     let events: Vec<crate::timeline::Event> = (1..=30)
         .map(|number| {
@@ -2704,7 +2677,7 @@ fn a_list_keeps_its_place_after_a_visit() {
         crate::timeline::formats::render(&events, &Default::default()),
     )
     .expect("the timeline");
-    shell.update(|root, _, _| root.app.timeline.reload());
+    shell.update_app(|app| app.timeline.reload());
     shell.settle();
     // A row of each list in view, by its harness name.
     let first = |shell: &mut Shell, page: Page| -> String {
@@ -2751,14 +2724,14 @@ fn a_list_keeps_its_place_after_a_visit() {
         })
     };
     let chosen = |shell: &mut Shell| {
-        shell.read(|root| {
+        shell.read_app(|app| {
             (
-                root.app.sessions.selected(),
-                root.app.world_page.selected(),
-                root.app.library.selected(),
-                root.app.party.by_hand.selected,
-                root.app.party.reader.selected.clone(),
-                root.app.timeline_page.selected.clone(),
+                app.sessions.selected(),
+                app.world_page.selected(),
+                app.library.selected(),
+                app.party.by_hand.selected,
+                app.party.reader.selected.clone(),
+                app.timeline_page.selected.clone(),
             )
         })
     };
@@ -2804,8 +2777,8 @@ fn a_list_keeps_its_place_after_a_visit() {
                 "# Yonder Hill\n\nA hill past the road.\n",
             )
             .expect("a world note");
-            shell.update(|root, _, _| root.app.lookup.refresh());
-            shell.update(|root, _, _| root.app.lookup.wait_for_load());
+            shell.update_app(|app| app.lookup.refresh());
+            shell.update_app(|app| app.lookup.wait_for_load());
         }
         shell.click(word);
         shell.settle();
@@ -2819,15 +2792,9 @@ fn a_list_keeps_its_place_after_a_visit() {
     // The Timeline keeps a place for each set of filters: a search, then the list without it.
     let name = first(&mut shell, Page::Timeline);
     let place = shell.bounds(&name).expect("the Timeline row");
-    shell.update(|root, _, cx| {
-        root.app.timeline_page.search = "Road 1".into();
-        cx.notify();
-    });
+    shell.update_and_notify(|root| root.app.timeline_page.search = "Road 1".into());
     shell.settle();
-    shell.update(|root, _, cx| {
-        root.app.timeline_page.search.clear();
-        cx.notify();
-    });
+    shell.update_and_notify(|root| root.app.timeline_page.search.clear());
     shell.settle();
     assert_eq!(
         shell.bounds(&name),
@@ -2841,21 +2808,17 @@ fn a_list_keeps_its_place_after_a_visit() {
     shell.settle();
     let name = first(&mut shell, Page::Sessions);
     let place = shell.bounds(&name).expect("the session row");
-    let here = shell.read(|root| root.app.campaigns.active_id());
-    let other = shell.read(|root| {
-        root.app
-            .campaigns
+    let here = shell.read_app(|app| app.campaigns.active_id());
+    let other = shell.read_app(|app| {
+        app.campaigns
             .all()
             .iter()
             .map(|campaign| campaign.id)
-            .find(|&id| Some(id) != root.app.campaigns.active_id())
+            .find(|&id| Some(id) != app.campaigns.active_id())
             .expect("another campaign")
     });
     for campaign in [Some(other), here] {
-        shell.update(move |root, _, cx| {
-            root.app.campaigns.choose(campaign);
-            cx.notify();
-        });
+        shell.update_and_notify(move |root| root.app.campaigns.choose(campaign));
         shell.settle();
         if campaign == Some(other) {
             // Long titles wrap: the new rows are taller than the rest, so the rows' old bounds
@@ -2872,7 +2835,7 @@ fn a_list_keeps_its_place_after_a_visit() {
             }
         }
     }
-    shell.update(|root, _, _| root.app.sessions.refresh());
+    shell.update_app(|app| app.sessions.refresh());
     wait_for(&mut shell, "the sessions are read again", |root| {
         root.app.sessions.gv_notes().len() == 22
     });
@@ -2892,11 +2855,7 @@ fn a_list_keeps_its_place_after_a_visit() {
         "Session: a quiet frame made {per_frame} row keys"
     );
     // The Encounters ledger, over a campaign with groups.
-    let mut shell = Shell::with_size(
-        "gpui-list-places-groups",
-        Seed::Groups,
-        size(px(960.0), px(420.0)),
-    );
+    let mut shell = Shell::sized("gpui-list-places-groups", Seed::Groups, 960.0, 420.0);
     // Groups enough to scroll, read again from disk.
     let groups = shell
         .read(|root| {
@@ -2918,8 +2877,7 @@ fn a_list_keeps_its_place_after_a_visit() {
         )
         .expect("a group");
     }
-    shell.click("Encounters");
-    shell.click("Reload from disk");
+    shell.click_through(&["Encounters", "Reload from disk"]);
     wait_for(&mut shell, "the encounters are read", |root| {
         root.app.encounters.is_read()
     });
@@ -2935,8 +2893,7 @@ fn a_list_keeps_its_place_after_a_visit() {
     shell.settle();
     let place = shell.bounds("In progress 2").expect("the first heading");
     assert!(place.top() < top.top(), "Encounters: the list scrolled");
-    shell.click("Timeline");
-    shell.click("Encounters");
+    shell.click_through(&["Timeline", "Encounters"]);
     shell.settle();
     assert_eq!(
         shell.bounds("In progress 2"),

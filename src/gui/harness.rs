@@ -308,7 +308,15 @@ fn first_uuid(name: &str) -> u128 {
 impl Shell {
     /// The app at 1200×800 over `seed`'s fixture.
     pub(crate) fn new(name: &str, seed: Seed) -> Self {
-        Self::with_size(name, seed, size(px(1200.0), px(800.0)))
+        Self::sized(name, seed, 1200.0, 800.0)
+    }
+
+    pub(crate) fn sized(name: &str, seed: Seed, width: f32, height: f32) -> Self {
+        Self::with_size(name, seed, size(px(width), px(height)))
+    }
+
+    pub(crate) fn show_page(&mut self, page: crate::Page) {
+        self.update(|root, _, cx| root.show_page(page, cx));
     }
 
     /// The app at `window` size over `seed`'s fixture.
@@ -654,6 +662,63 @@ impl Shell {
         self.read(|root| read(&root.app))
     }
 
+    // Frequent observations. Each reads the current frame without dispatching events.
+    pub(crate) fn page(&mut self) -> crate::Page {
+        self.read_app(|app| app.page)
+    }
+
+    pub(crate) fn lookup_open(&mut self) -> bool {
+        self.read_app(|app| app.lookup.open)
+    }
+
+    pub(crate) fn notes_open(&mut self) -> bool {
+        self.read_app(|app| app.sessions.notes_open)
+    }
+
+    pub(crate) fn due_count(&mut self) -> usize {
+        self.read_app(|app| app.trackers.due())
+    }
+
+    pub(crate) fn library_dirty(&mut self) -> bool {
+        self.read_app(|app| app.library.dirty())
+    }
+
+    pub(crate) fn selected_world_note(&mut self) -> Option<uuid::Uuid> {
+        self.read_app(|app| app.world_page.selected())
+    }
+
+    pub(crate) fn library_source_open(&mut self) -> bool {
+        self.read_app(|app| app.library.source_open())
+    }
+
+    pub(crate) fn encounter_dirty(&mut self) -> bool {
+        self.read_app(|app| app.encounters.encounter_dirty())
+    }
+
+    pub(crate) fn encounter_editor_open(&mut self) -> bool {
+        self.read_app(|app| app.encounters.editor_open())
+    }
+
+    pub(crate) fn library_draft(&mut self) -> String {
+        self.read_app(|app| app.library.draft_text().to_owned())
+    }
+
+    pub(crate) fn trackers_open(&mut self) -> bool {
+        self.read_app(|app| app.lookup.on_trackers())
+    }
+
+    pub(crate) fn lookup_query(&mut self) -> String {
+        self.read_app(|app| app.lookup.query().to_owned())
+    }
+
+    pub(crate) fn library_search(&mut self) -> String {
+        self.read_app(|app| app.library.search_text().to_owned())
+    }
+
+    pub(crate) fn selected_session(&mut self) -> Option<uuid::Uuid> {
+        self.read_app(|app| app.sessions.gv_selected())
+    }
+
     /// The campaign the fixture has open.
     pub(crate) fn campaign(&mut self) -> crate::persistence::Campaign {
         self.read_app(|app| app.campaigns.active_campaign().expect("a campaign is open"))
@@ -795,13 +860,22 @@ impl Shell {
 
     #[track_caller]
     pub(crate) fn expect_no_target(&mut self, name: &str, reason: &str) {
-        assert!(!self.has_target(name), "{reason}: found target {name:?}");
+        assert!(
+            !self.has_target(name),
+            "{reason}: found target {name:?} among {:?}",
+            kit::probe::names()
+        );
     }
 
     #[track_caller]
     pub(crate) fn expect_bounds(&mut self, name: &str, reason: &str) -> Bounds<Pixels> {
-        self.bounds(name)
-            .unwrap_or_else(|| panic!("{reason}: no target named {name:?}"))
+        let Some(bounds) = self.bounds(name) else {
+            panic!(
+                "{reason}: no target named {name:?} among {:?}",
+                kit::probe::names()
+            );
+        };
+        bounds
     }
 
     /// The probe's records are of this shell's window: when another shell on this thread drew
@@ -831,6 +905,13 @@ impl Shell {
     /// Click a field, then type with the selection that the click leaves in it.
     pub(crate) fn type_in(&mut self, name: &str, words: &str) {
         self.click(name);
+        self.type_text(words);
+    }
+
+    /// Replace a field's contents through its normal keyboard path.
+    pub(crate) fn replace_in(&mut self, name: &str, words: &str) {
+        self.click(name);
+        self.press("ctrl-a");
         self.type_text(words);
     }
 

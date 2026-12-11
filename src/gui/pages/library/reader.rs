@@ -147,9 +147,7 @@ fn toolbar(
     if unsaved {
         line = line.child(kit::unsaved_mark("library-reader-unsaved"));
     }
-    div()
-        .flex()
-        .flex_col()
+    kit::v_flex()
         .child(line)
         .children(
             bar.reasons

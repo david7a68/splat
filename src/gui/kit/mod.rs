@@ -10,6 +10,45 @@
 //! root method. Parts that keep GPUI state of their own (a text field's input, an open menu) keep
 //! it with `window.use_keyed_state` under their id, so the caller holds only its own data.
 
+/// Simple builder methods always set their own field. A bare name enables a flag.
+/// `text` stores optional words, and `reason` accepts or clears a reason.
+/// Keep methods that change more than one field on the control itself.
+macro_rules! properties {
+    (@set [$(#[$doc:meta])*] $name:ident) => {
+        $(#[$doc])*
+        pub fn $name(mut self) -> Self {
+            self.$name = true;
+            self
+        }
+    };
+    (@set [$(#[$doc:meta])*] $name:ident(text)) => {
+        $(#[$doc])*
+        pub fn $name(mut self, words: impl Into<gpui::SharedString>) -> Self {
+            self.$name = Some(words.into());
+            self
+        }
+    };
+    (@set [$(#[$doc:meta])*] $name:ident(reason)) => {
+        $(#[$doc])*
+        pub fn $name(mut self, reason: Option<impl Into<gpui::SharedString>>) -> Self {
+            self.$name = reason.map(Into::into);
+            self
+        }
+    };
+    (@set [$(#[$doc:meta])*] $name:ident($ty:ty)) => {
+        $(#[$doc])*
+        pub fn $name(mut self, value: $ty) -> Self {
+            self.$name = value;
+            self
+        }
+    };
+    ($($(#[$doc:meta])* $name:ident $(($($arg:tt)+))?,)+) => {
+        $(
+            properties!(@set [$(#[$doc])*] $name $(($($arg)+))?);
+        )+
+    };
+}
+
 /// Register a kit callback that receives its event data, then the window and app.
 macro_rules! event_handler {
     ($(#[$doc:meta])* $name:ident($($arg:ty),*)) => {

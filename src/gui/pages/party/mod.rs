@@ -309,9 +309,7 @@ fn body(
         // No room for a pane beside the list: the list alone, and a row opens its form or its
         // sheet in the list's place.
         let list = list::list(root, room, window, cx);
-        return div()
-            .flex()
-            .flex_col()
+        return kit::v_flex()
             .size_full()
             .children(tonight)
             .child(div().flex_1().min_h_0().child(list))

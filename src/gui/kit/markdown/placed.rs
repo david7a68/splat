@@ -892,10 +892,8 @@ impl Element for PlacedRows {
                         .iter()
                         .filter_map(|row| self.draw.row(row, true, window, cx))
                         .collect::<Vec<_>>();
-                    let mut element = div()
+                    let mut element = crate::gui::kit::v_flex()
                         .w_full()
-                        .flex()
-                        .flex_col()
                         .child(super::quoted(hole.element, quotes))
                         .children(hidden)
                         .into_any_element();

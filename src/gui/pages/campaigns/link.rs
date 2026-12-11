@@ -174,12 +174,7 @@ fn run_folder(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
         },
         false,
     );
-    let mut block = div()
-        .flex()
-        .flex_col()
-        .gap(XS)
-        .max_w(FORM_WIDTH)
-        .child(heading);
+    let mut block = kit::v_flex().gap(XS).max_w(FORM_WIDTH).child(heading);
     let encounters = &mut root.app.encounters;
     let (Some(words), Some(row)) = (
         encounters.run_folder().map(str::to_owned),

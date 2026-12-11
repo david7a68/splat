@@ -1211,7 +1211,7 @@ fn a_note_at_rest_opens_on_focus_or_a_press() {
     pair.reset_note_at(&mut shell, &words, 0);
     long_presses_act(&mut shell, &pair.note, true);
     assert!(
-        shell.read_app(|app| app.lookup.open),
+        shell.lookup_open(),
         "R1: a note link held long opens Lookup"
     );
 }
@@ -1693,10 +1693,7 @@ fn long_drags(shell: &mut Shell) {
             hidden,
             "R4: a hidden editor does not scroll or select (keyboard kept: {keyboard})"
         );
-        shell.update(move |root, _, cx| {
-            root.pages.reader.preview = Some(view);
-            cx.notify();
-        });
+        shell.update_and_notify(move |root| root.pages.reader.preview = Some(view));
         for _ in 0..60 {
             shell.display_frame(frame(60.0));
         }
@@ -9302,10 +9299,7 @@ fn a_blur_ends_a_hold_at_rest(shell: &mut Shell) {
         view
     });
     shell.mouse(crate::gui::harness::MouseInput::Up, b, Default::default());
-    shell.update(move |root, _, cx| {
-        root.pages.reader.preview = Some(view);
-        cx.notify();
-    });
+    shell.update_and_notify(move |root| root.pages.reader.preview = Some(view));
     assert!(!state(shell).1, "focus left the note");
     assert!(
         !state(shell).0.0,
@@ -9325,10 +9319,7 @@ fn a_blur_ends_a_hold_at_rest(shell: &mut Shell) {
     });
     shell.press("ctrl-j");
     shell.mouse(crate::gui::harness::MouseInput::Up, b, Default::default());
-    shell.update(move |root, _, cx| {
-        root.pages.reader.preview = Some(view);
-        cx.notify();
-    });
+    shell.update_and_notify(move |root| root.pages.reader.preview = Some(view));
     shell.settle();
     assert!(!holding(shell), "a keystroke in the window ended the hold");
 }
@@ -9737,10 +9728,7 @@ fn a_hover_after_a_press_lost_while_hidden_opens_nothing() {
         view
     });
     shell.mouse(Up, at, Default::default());
-    shell.update(move |root, _, cx| {
-        root.pages.reader.preview = Some(view);
-        cx.notify();
-    });
+    shell.update_and_notify(move |root| root.pages.reader.preview = Some(view));
     shell.pointer_batch(vec![Batched::Input(pointer::hover(at))]);
     let state = shell.update(|_, window, cx| {
         (
@@ -10051,10 +10039,7 @@ fn a_hover_after_a_press_lost_to_another_field_keeps_its_keys() {
     });
     shell.mouse(Up, spot, Default::default());
     assert!(shell.update(|_, window, cx| pair.plain.focused(window, cx)));
-    shell.update(move |root, _, cx| {
-        root.pages.reader.preview = Some(original);
-        cx.notify();
-    });
+    shell.update_and_notify(move |root| root.pages.reader.preview = Some(original));
     assert!(shell.update(|_, window, cx| pair.plain.focused(window, cx)));
     // The mouse returned after release. No button is down.
     shell.update(move |_, window, cx| {
@@ -10352,8 +10337,7 @@ fn the_link_picker() {
         "Met [[Places/Bran|Bran]] today",
         "the note goes on"
     );
-    shell.press("ctrl-z");
-    shell.press("ctrl-z");
+    shell.press("ctrl-z ctrl-z");
     assert_eq!(
         words(&pair),
         "Met [[bra",
@@ -10422,10 +10406,7 @@ fn the_link_picker() {
     shell.click("Undo add “Ash Tower”");
     assert_eq!(words(&pair), "[[Ash Tower", "Undo put the typed words back");
     assert!(links.created.borrow().is_empty(), "Undo removed the note");
-    assert!(
-        shell.bounds("Undo add “Ash Tower”").is_none(),
-        "its line went with its Undo"
-    );
+    shell.expect_no_target("Undo add “Ash Tower”", "its line went with its Undo");
     // Ctrl+K over selected words, then Create: Undo gives the selected words back whole.
     pair.reset(&mut shell, Which::Note, "Met Ash Tower today", 4..13, false);
     shell.press("ctrl-k");
@@ -10447,8 +10428,7 @@ fn the_link_picker() {
     // The same link typed again before it: Undo takes back its own edit, never the other link.
     pair.reset(&mut shell, Which::Note, "", 0..0, false);
     shell.type_text("[[Ash Tower");
-    shell.press("enter");
-    shell.press("home");
+    shell.press("enter home");
     shell.insert_text("[[Ash Tower]] ");
     assert_eq!(words(&pair), "[[Ash Tower]] [[Ash Tower]]");
     shell.click("Undo add “Ash Tower”");
@@ -10489,10 +10469,7 @@ fn the_link_picker() {
         &mut shell,
         "“Brook Mill” changed or moved since Splat made it"
     ));
-    assert!(
-        shell.bounds("Undo add “Brook Mill”").is_none(),
-        "a refused Undo ends"
-    );
+    shell.expect_no_target("Undo add “Brook Mill”", "a refused Undo ends");
     // The words changed where the link was (an outside change): the Undo refuses, says why,
     // and the note stays.
     pair.reset(&mut shell, Which::Note, "", 0..0, false);
@@ -10668,10 +10645,7 @@ fn the_link_picker() {
     // smith`; the words shown keep every letter.
     pair.reset(&mut shell, Which::Note, "Paid a [b]|c today.", 5..12, false);
     shell.press("ctrl-k");
-    assert!(
-        shell.bounds("Find a note").is_some(),
-        "the picker's own search field"
-    );
+    shell.expect_bounds("Find a note", "the picker's own search field");
     shell.press("ctrl-a");
     shell.type_text("bran");
     assert_eq!(rows(&mut shell, &pair), Some(3), "two Brans and Create");
@@ -10685,8 +10659,7 @@ fn the_link_picker() {
         30..32,
         false,
     );
-    shell.press("ctrl-k");
-    shell.press("ctrl-a");
+    shell.press("ctrl-k ctrl-a");
     shell.type_text("bran");
     shell.press("enter");
     assert_eq!(words(&pair), "See [[NPCs/Bran|wolf]] now");

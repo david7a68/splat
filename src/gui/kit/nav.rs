@@ -51,22 +51,13 @@ impl NavItem {
         self
     }
 
-    /// The page shown.
-    pub fn selected(mut self, selected: bool) -> Self {
-        self.selected = selected;
-        self
-    }
-
-    /// Hover words.
-    pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
-        self.hint = Some(hint.into());
-        self
-    }
-
-    /// The accessible name, when it differs from `label · detail`.
-    pub fn name(mut self, name: impl Into<SharedString>) -> Self {
-        self.name = Some(name.into());
-        self
+    properties! {
+        /// The page shown.
+        selected(bool),
+        /// Hover words.
+        hint(text),
+        /// The accessible name, when it differs from `label · detail`.
+        name(text),
     }
 
     event_handler!(on_click(&gpui::ClickEvent));

@@ -1021,9 +1021,7 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
             move |event, window, cx| keys.key(event, false, window, cx),
         );
         Some(match refused {
-            Some(refused) => div()
-                .flex()
-                .flex_col()
+            Some(refused) => super::v_flex()
                 .child(refused)
                 .child(list)
                 .into_any_element(),

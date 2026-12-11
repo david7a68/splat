@@ -73,17 +73,12 @@ impl Message {
         self
     }
 
-    /// The actions always on lines under the words (choices that each have a help line under
-    /// them, ruling M8), never beside them.
-    pub fn actions_under(mut self) -> Self {
-        self.actions_under = true;
-        self
-    }
-
-    /// `Small` words (a row's own fault).
-    pub fn small(mut self) -> Self {
-        self.small = true;
-        self
+    properties! {
+        /// The actions always on lines under the words (choices that each have a help line under
+        /// them, ruling M8), never beside them.
+        actions_under,
+        /// `Small` words (a row's own fault).
+        small,
     }
 
     /// A line under the words, before the actions (a help line, the file a message is about).

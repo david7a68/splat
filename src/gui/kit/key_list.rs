@@ -348,16 +348,11 @@ impl<V: 'static> RowCommand<V> {
         }
     }
 
-    /// Why it cannot now: its key does nothing and its menu item shows the reason.
-    pub fn blocked(mut self, reason: Option<impl Into<SharedString>>) -> Self {
-        self.blocked = reason.map(Into::into);
-        self
-    }
-
-    /// Red words in the menu (Remove, Delete).
-    pub fn destructive(mut self) -> Self {
-        self.destructive = true;
-        self
+    properties! {
+        /// Why it cannot now: its key does nothing and its menu item shows the reason.
+        blocked(reason),
+        /// Red words in the menu (Remove, Delete).
+        destructive,
     }
 }
 

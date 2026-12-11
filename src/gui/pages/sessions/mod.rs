@@ -279,9 +279,7 @@ pub(crate) fn render(
         notes_view(root, width, window, cx)
     };
     let dialog = recordings::delete_dialog(root, cx).or_else(|| form::delete_dialog(root, cx));
-    div()
-        .flex()
-        .flex_col()
+    kit::v_flex()
         .size_full()
         .child(header)
         .child(div().flex_1().min_h_0().child(body))

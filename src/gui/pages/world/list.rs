@@ -309,16 +309,11 @@ pub(super) fn render(
         .filter(|&id| page.row_selected(id))
         .map(|id| id.to_string());
     let keys = keys(rows.len()).start_at(open);
-    div()
-        .flex()
-        .flex_col()
+    kit::v_flex()
         .size_full()
         .child(
             // Clear beside the field while it holds words, as in Library and Lookup.
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
+            kit::h_flex()
                 .gap(theme::S)
                 .pb(theme::XS)
                 .child(div().flex_1().min_w_0().child({
@@ -652,9 +647,7 @@ fn heading(
         title.to_owned()
     };
     let body = if folder {
-        div()
-            .flex()
-            .flex_row()
+        kit::flex_row()
             .gap(theme::XS)
             .items_center()
             .child(kit::icon(
@@ -725,9 +718,7 @@ fn note_row(
     let row = match second {
         None => row.height(theme::Density::Read.row()).child(title),
         Some(second) => row.height(px(40.0)).child(
-            div()
-                .flex()
-                .flex_col()
+            kit::v_flex()
                 .min_w_0()
                 .flex_1()
                 .child(title)

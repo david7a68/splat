@@ -250,16 +250,12 @@ pub(crate) fn render_account(
 /// About Splat, at the end of the account column: `Splat 0.1.0`, then `Keys` (the Keys panel,
 /// as F1 opens it) and `Report a problem` (`gui::keys`), with what the report does.
 fn about(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
-    div()
+    kit::v_flex()
         .pt(L)
-        .flex()
-        .flex_col()
         .gap(crate::gui::theme::XS)
         .child(kit::help(format!("Splat {}", crate::commands::VERSION)))
         .child(
-            div()
-                .flex()
-                .flex_row()
+            kit::flex_row()
                 .flex_wrap()
                 .items_center()
                 .gap(L)

@@ -1208,7 +1208,7 @@ pub(super) fn made_lines(
     }
     let scope = kit::UndoScope::new(id.clone());
     let child = |part: String| ElementId::NamedChild(std::sync::Arc::new(id.clone()), part.into());
-    let mut column = div().flex().flex_col().gap(XS).pt(XS);
+    let mut column = crate::gui::kit::v_flex().gap(XS).pt(XS);
     if let Some(refused) = &links.refused {
         let dismisses = state.clone();
         column = column.child(
@@ -1317,7 +1317,7 @@ pub(super) fn layer(
         });
     }
     let child = |part: &str| ElementId::NamedChild(std::sync::Arc::new(id.clone()), part.into());
-    let mut column = div().flex().flex_col().gap(XS);
+    let mut column = crate::gui::kit::v_flex().gap(XS);
     if let (Some(focus), Some(list)) = (shown.field, &shown.list) {
         column = column.child(list.field("Find a note", focus, cx));
     }
@@ -1374,9 +1374,7 @@ pub(super) fn layer(
                         },
                     ))
                     .child(
-                        div()
-                            .flex()
-                            .flex_row()
+                        crate::gui::kit::flex_row()
                             // Four buttons are wider than the card: they wrap.
                             .flex_wrap()
                             .gap(S)

@@ -325,11 +325,9 @@ impl RenderOnce for Sideways {
             .overflow_x_hidden()
             .child(before)
             .child(
-                div()
+                super::flex_row()
                     .id(self.id)
                     .w_full()
-                    .flex()
-                    .flex_row()
                     .overflow_x_scroll()
                     // A step with no sideways part is the page's: GPUI would else turn it sideways.
                     .restrict_scroll_to_axis()

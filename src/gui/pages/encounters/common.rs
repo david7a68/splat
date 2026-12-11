@@ -169,9 +169,7 @@ pub(super) fn detail_line(detail: &str, status: bool) -> Div {
         *part == crate::design::save_row::SaveWord::ChangedOnDisk.words()
             || *part == "Offered in no fight"
     });
-    let mut line = div()
-        .flex()
-        .flex_row()
+    let mut line = kit::flex_row()
         .items_baseline()
         .min_w_0()
         .overflow_hidden()

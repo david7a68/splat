@@ -10,7 +10,7 @@
 //! same place on every page; F1 opens and closes it, and Escape closes it.
 use crate::Page;
 use crate::gui::kit::key_table::{self, Bound, Section};
-use crate::gui::kit::{self, Chord, KeyRow};
+use crate::gui::kit::{self, Chord};
 use crate::gui::theme::{Density, S, Type, XS, colors};
 use crate::gui::{SplatRoot, pages, places};
 use gpui::{
@@ -40,127 +40,38 @@ actions!(
     ]
 );
 
-/// What a key of the app does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum AppKey {
-    Keys,
-    Lookup,
-    Notes,
-    Trackers,
-    Find,
-    Replace,
-    Save,
-    Back,
-    Forward,
-    NextPane,
-    PreviousPane,
-    NextTab,
-    PreviousTab,
-    Escape,
-    Undo,
-    Settings,
-    FullScreen,
-    Quit,
-}
-
-const fn row(action: AppKey, chords: &'static [Chord], words: &'static str) -> KeyRow<AppKey> {
-    KeyRow {
-        action,
-        chords,
-        words,
+kit::key_table::actions! {
+    pub(crate) AppKey, APP_KEYS {
+        Keys [Chord::Plain("f1")] => "Show or hide these keys",
+        Lookup [Chord::Ctrl("k")] =>
+            "Open Lookup, or move into it when it is open. In it, Ctrl+K closes it. \
+         In a note with words selected, it links them",
+        Notes [Chord::Ctrl("j")] => "Open or close this session\u{2019}s notes beside the page",
+        Trackers [Chord::Ctrl("t")] => "Open or close Trackers",
+        Find [Chord::Ctrl("f")] =>
+            "Find in the note or the reader, or go to the page\u{2019}s search",
+        Replace [Chord::Ctrl("h")] => "Find and replace in the note you are writing",
+        Save [Chord::Ctrl("s")] => "Save the draft you are working on",
+        Back [Chord::Alt("left")] =>
+            "Back: in Lookup while the keyboard is in it, else to the place before",
+        Forward [Chord::Alt("right")] =>
+            "Forward: in Lookup while the keyboard is in it, else to the place Back left",
+        NextPane [Chord::Plain("f6")] =>
+            "The keyboard to the next pane, panel or tile, where it was in it",
+        PreviousPane [Chord::Shift("f6")] => "The keyboard to the previous pane, panel or tile",
+        NextTab [Chord::Ctrl("tab")] =>
+            "The next tab: of the row of tabs where the keyboard is, or over the page it is in",
+        PreviousTab [Chord::CtrlShift("tab")] => "The tab before",
+        Escape [Chord::Plain("escape")] =>
+            "Close the open menu or dialog, then Notes, then Lookup; then the page\u{2019}s own step back",
+        Undo [Chord::Ctrl("z")] =>
+            "Press the newest Undo of the pane, panel, tile or form where the keyboard is",
+        Settings [Chord::Ctrl(",")] => "Open Settings",
+        FullScreen [Chord::Plain("f11")] => "Full screen, or back to a window",
+        Quit [Chord::Ctrl("q")] =>
+            "Quit. Work that is not saved asks first, as the window\u{2019}s close button does",
     }
 }
-
-/// The keys that work on every page, in the order the Keys panel lists them.
-pub(crate) const APP_KEYS: &[KeyRow<AppKey>] = &[
-    row(
-        AppKey::Keys,
-        &[Chord::Plain("f1")],
-        "Show or hide these keys",
-    ),
-    row(
-        AppKey::Lookup,
-        &[Chord::Ctrl("k")],
-        "Open Lookup, or move into it when it is open. In it, Ctrl+K closes it. \
-         In a note with words selected, it links them",
-    ),
-    row(
-        AppKey::Notes,
-        &[Chord::Ctrl("j")],
-        "Open or close this session\u{2019}s notes beside the page",
-    ),
-    row(
-        AppKey::Trackers,
-        &[Chord::Ctrl("t")],
-        "Open or close Trackers",
-    ),
-    row(
-        AppKey::Find,
-        &[Chord::Ctrl("f")],
-        "Find in the note or the reader, or go to the page\u{2019}s search",
-    ),
-    row(
-        AppKey::Replace,
-        &[Chord::Ctrl("h")],
-        "Find and replace in the note you are writing",
-    ),
-    row(
-        AppKey::Save,
-        &[Chord::Ctrl("s")],
-        "Save the draft you are working on",
-    ),
-    row(
-        AppKey::Back,
-        &[Chord::Alt("left")],
-        "Back: in Lookup while the keyboard is in it, else to the place before",
-    ),
-    row(
-        AppKey::Forward,
-        &[Chord::Alt("right")],
-        "Forward: in Lookup while the keyboard is in it, else to the place Back left",
-    ),
-    row(
-        AppKey::NextPane,
-        &[Chord::Plain("f6")],
-        "The keyboard to the next pane, panel or tile, where it was in it",
-    ),
-    row(
-        AppKey::PreviousPane,
-        &[Chord::Shift("f6")],
-        "The keyboard to the previous pane, panel or tile",
-    ),
-    row(
-        AppKey::NextTab,
-        &[Chord::Ctrl("tab")],
-        "The next tab: of the row of tabs where the keyboard is, or over the page it is in",
-    ),
-    row(
-        AppKey::PreviousTab,
-        &[Chord::CtrlShift("tab")],
-        "The tab before",
-    ),
-    row(
-        AppKey::Escape,
-        &[Chord::Plain("escape")],
-        "Close the open menu or dialog, then Notes, then Lookup; then the page\u{2019}s own step back",
-    ),
-    row(
-        AppKey::Undo,
-        &[Chord::Ctrl("z")],
-        "Press the newest Undo of the pane, panel, tile or form where the keyboard is",
-    ),
-    row(AppKey::Settings, &[Chord::Ctrl(",")], "Open Settings"),
-    row(
-        AppKey::FullScreen,
-        &[Chord::Plain("f11")],
-        "Full screen, or back to a window",
-    ),
-    row(
-        AppKey::Quit,
-        &[Chord::Ctrl("q")],
-        "Quit. Work that is not saved asks first, as the window\u{2019}s close button does",
-    ),
-];
 
 /// The keys whose order the app's rows say (`Section::orders`): a page's own row of one is its
 /// step in that order. Escape's is `SplatRoot::take_escape`; Ctrl+Z's is `kit::undo_key` (a page
@@ -451,9 +362,7 @@ pub(crate) fn layer(
 fn panel(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let c = colors();
     kit::target(
-        div()
-            .flex()
-            .flex_col()
+        kit::v_flex()
             .gap(S)
             .p(XS)
             .w(px(520.0))
@@ -483,7 +392,7 @@ pub(crate) fn report_section(
             root.reported = Some(id);
             cx.notify();
         }));
-    let mut section = div().flex().flex_col().gap(XS).child(button);
+    let mut section = kit::v_flex().gap(XS).child(button);
     if root.reported == Some(id) {
         section = section.child(
             kit::Message::new(

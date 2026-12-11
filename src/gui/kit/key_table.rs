@@ -192,6 +192,20 @@ impl Chord {
     }
 }
 
+/// For a table with one row per action, declare the two together in panel order.
+/// Tables with several rows for one action use `KeyRow::new` directly.
+macro_rules! actions {
+    ($vis:vis $action:ident, $table:ident { $($name:ident [$($key:expr),+] => $words:literal,)+ }) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        $vis enum $action { $($name),+ }
+
+        $vis const $table: &[$crate::gui::kit::KeyRow<$action>] = &[
+            $($crate::gui::kit::KeyRow::new($action::$name, &[$($key),+], $words)),+
+        ];
+    };
+}
+pub(crate) use actions;
+
 /// One row of a key table.
 #[derive(Clone, Copy, Debug)]
 pub struct KeyRow<A: 'static> {
@@ -406,20 +420,14 @@ pub fn clashes(sections: &[Section]) -> Vec<String> {
 /// words beside them, in two columns.
 pub fn panel(sections: &[Section]) -> gpui::Div {
     let c = colors();
-    div()
-        .flex()
-        .flex_col()
+    super::v_flex()
         .gap(XS)
         .children(sections.iter().map(|section| {
-            div()
-                .flex()
-                .flex_col()
+            super::v_flex()
                 .gap(px(2.0))
                 .child(super::text(Type::Small, c.muted, section.heading))
                 .children(section.lines().map(|(keys, words)| {
-                    div()
-                        .flex()
-                        .flex_row()
+                    super::flex_row()
                         .items_start()
                         .gap(XS)
                         .child(div().w(px(136.0)).flex_none().child(super::text(

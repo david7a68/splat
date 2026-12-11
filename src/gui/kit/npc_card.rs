@@ -52,10 +52,7 @@ pub(crate) fn npc_parts(
             "Name",
             None,
             None,
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
+            super::h_flex()
                 .gap(theme::S)
                 .child(
                     div().flex_1().min_w_0().max_w(theme::FORM_WIDTH).child(
@@ -73,10 +70,7 @@ pub(crate) fn npc_parts(
     ];
     for (at, part) in Part::ALL.into_iter().enumerate().skip(1) {
         rows.push(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
+            super::h_flex()
                 .gap(theme::S)
                 .child(div().flex_1().min_w_0().child(kit::text(
                     theme::Type::Body,

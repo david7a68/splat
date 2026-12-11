@@ -9,7 +9,7 @@ use gpui::{IntoElement, Styled, px};
 fn party(name: &str) -> Shell {
     let mut shell = Shell::new(name, Seed::Campaign);
     shell.click("Party");
-    assert_eq!(shell.read_app(|app| app.page), Page::Party);
+    assert_eq!(shell.page(), Page::Party);
     // The party's sheets are read in the background.
     shell.wait_until("the party's members and the first sheet", |root| {
         !root.app.party.reader.members.is_empty() && sheet_ready(root)
@@ -88,10 +88,7 @@ fn list_and_sheet() {
     // Tab until the box with the words shows.
     for (word, whole) in [("PER", "Passive Perception"), ("DC", "Spell save DC")] {
         let box_name = format!("party-compare-{word}-words");
-        assert!(
-            shell.bounds(&box_name).is_none(),
-            "{whole}: no box before focus"
-        );
+        shell.expect_no_target(&box_name, &format!("{whole}: no box before focus"));
         let mut presses = 0;
         while shell.bounds(&box_name).is_none() && presses < 80 {
             shell.press("tab");
@@ -111,7 +108,7 @@ fn list_and_sheet() {
             shell.capture("party__03-heading-focused__1200x800");
         }
     }
-    let first = shell.read(|root| root.app.party.reader.members[0].name.clone());
+    let first = shell.read_app(|app| app.party.reader.members[0].name.clone());
     let row = crate::gui::kit::probe::names()
         .into_iter()
         .find(|name| name.starts_with(&format!("{first} · ")))
@@ -174,7 +171,7 @@ fn not_linked_leads_to_link_page() {
     });
     shell.capture("party__11-campaign-not-linked__1200x800");
     shell.click("Connect D&D Beyond");
-    assert_eq!(shell.read_app(|app| app.page), Page::Settings);
+    assert_eq!(shell.page(), Page::Settings);
 }
 
 /// T7: a campaign with no D&D Beyond link has a party made by hand. `Add a character` opens a
@@ -446,8 +443,8 @@ fn delete_by_hand(shell: &mut Shell, ana: &std::path::Path) {
     shell.synced_change_of("Characters/Ana Brightwater.md", text.as_bytes(), |root| {
         root.app.party.by_hand.members()[0].portrait.is_some()
     });
-    let (found, glance) = shell.read(|root| {
-        let party = &root.app.party;
+    let (found, glance) = shell.read_app(|app| {
+        let party = &app.party;
         (
             party.by_hand.members()[0].portrait.clone(),
             party.glances(&Default::default())[0].portrait.clone(),
@@ -477,7 +474,7 @@ fn delete_by_hand(shell: &mut Shell, ana: &std::path::Path) {
     }
     // Review P1-1 of PR 1179: Ana stays selected while the new form is open. Her Delete and
     // its Undo leave the new form, its owner another (`FormOf::New`), with its typed values.
-    let ana_id = shell.read(|root| root.app.party.by_hand.members()[0].id);
+    let ana_id = shell.read_app(|app| app.party.by_hand.members()[0].id);
     assert_eq!(
         shell.read(|root| root.app.party.by_hand.selected),
         Some(ana_id)
@@ -533,9 +530,8 @@ fn delete_by_hand(shell: &mut Shell, ana: &std::path::Path) {
     shell.press("home delete");
     assert!(!bram.exists(), "Delete removes B's note");
     let names = |shell: &mut Shell| {
-        shell.read(|root| {
-            root.app
-                .party
+        shell.read_app(|app| {
+            app.party
                 .by_hand
                 .members()
                 .iter()
@@ -577,7 +573,7 @@ fn delete_by_hand(shell: &mut Shell, ana: &std::path::Path) {
     );
     #[allow(clippy::disallowed_methods, reason = "the DM keeps one copy")]
     std::fs::remove_file(&copy).unwrap();
-    shell.update(|root, _, _| root.app.check_files());
+    shell.update_app(|app| app.check_files());
     shell.settle();
     assert_eq!(names(shell), ["Ana Brightwater"]);
     // Then it comes after Delete: A is back in the party from the copy, and A's Undo, which
@@ -601,7 +597,7 @@ fn delete_by_hand(shell: &mut Shell, ana: &std::path::Path) {
     shell.capture("party__21-undo-waits-for-copy__1200x800");
     #[allow(clippy::disallowed_methods, reason = "the DM removes the copy")]
     std::fs::remove_file(&copy).unwrap();
-    shell.update(|root, _, _| root.app.check_files());
+    shell.update_app(|app| app.check_files());
     shell.settle();
     shell.click("Undo delete Ana Brightwater");
     assert_eq!(
@@ -1218,7 +1214,7 @@ fn crowded_fight(shell: &mut Shell) {
         root.show_page(Page::Run, cx);
     });
     shell.click("Session");
-    assert_eq!(shell.read_app(|app| app.page), Page::Sessions);
+    assert_eq!(shell.page(), Page::Sessions);
     // The party's sheets are read before a frame settles (`Shell::settle`), so the bar shows.
     assert!(
         shell.read(|root| root.pages.party.bar_hold.is_some()),

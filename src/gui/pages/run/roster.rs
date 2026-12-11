@@ -1524,13 +1524,11 @@ pub(super) fn row(
             )
             .into_any_element(),
     };
-    let first = div()
+    let first = kit::flex_row()
         .absolute()
         .left_0()
         .top(line_top)
         .w_full()
-        .flex()
-        .flex_row()
         .items_start()
         .child(div().w(px(6.0) + theme::XS).flex_none())
         .child(initiative)

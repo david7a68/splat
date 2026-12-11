@@ -77,12 +77,9 @@ pub(super) fn render(
     band.child(div().flex_1().min_w_0().child(name))
         .child(dots)
         .child(
-            div()
+            kit::h_flex()
                 .flex_1()
                 .min_w_0()
-                .flex()
-                .flex_row()
-                .items_center()
                 .justify_end()
                 .gap(S)
                 // A blocked `Arrange` says why without a hover, whole: the end takes its width, and

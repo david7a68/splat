@@ -44,17 +44,12 @@ impl Section {
         }
     }
 
-    /// The title cannot open or close now, with the reason on hover.
-    pub fn blocked(mut self, reason: Option<impl Into<SharedString>>) -> Self {
-        self.blocked = reason.map(Into::into);
-        self
-    }
-
-    /// A collapsing content issue count (`issue_count_title`): the warning icon and colour
-    /// before the title, so the count reads as a status on every page.
-    pub fn warning(mut self) -> Self {
-        self.warning = true;
-        self
+    properties! {
+        /// The title cannot open or close now, with the reason on hover.
+        blocked(reason),
+        /// A collapsing content issue count (`issue_count_title`): the warning icon and colour
+        /// before the title, so the count reads as a status on every page.
+        warning,
     }
 
     event_handler!(

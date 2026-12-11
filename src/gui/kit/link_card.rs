@@ -595,10 +595,8 @@ pub fn layer(drawn: &Drawn, over: Option<Bounds<Pixels>>) -> Option<AnyElement> 
 fn card_box(card: &Card, owner: &Owner, widest: Pixels, tallest: Pixels) -> gpui::Div {
     let c = colors();
     let painted = Rc::downgrade(owner);
-    let base = div()
+    let base = super::v_flex()
         .relative()
-        .flex()
-        .flex_col()
         .gap(XS / 2.0)
         .max_w(TOOLTIP_WIDTH.min(widest))
         .max_h(tallest)

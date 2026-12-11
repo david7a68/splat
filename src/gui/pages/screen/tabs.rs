@@ -471,11 +471,8 @@ pub(super) fn strip(
     };
     // The line starts `S` left, in the gutter, so the first tab's words stand at the tile's text
     // edge and its padding hangs outside it (as a quiet action that starts a line).
-    div()
+    kit::h_flex()
         .relative()
-        .flex()
-        .flex_row()
-        .items_center()
         .ml(-S)
         .h(Density::Read.row())
         .when(edges.0, |line| {

@@ -67,10 +67,7 @@ fn search(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let words = root.app.sessions.gv_list_search().to_owned();
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
+    kit::h_flex()
         .gap(S)
         .pb(XS)
         .child(
@@ -138,9 +135,7 @@ fn row(
     if let Some(file) = &row.file {
         spoken = format!("{spoken} · {file}");
     }
-    let mut detail = div()
-        .flex()
-        .flex_row()
+    let mut detail = kit::flex_row()
         .items_baseline()
         .gap_x(XS)
         .min_w_0()
@@ -169,9 +164,7 @@ fn row(
     }
     let name = format!("{} · {spoken}", row.title);
     let id = row.id;
-    let content = div()
-        .flex()
-        .flex_col()
+    let content = kit::v_flex()
         .flex_1()
         .min_w_0()
         .py(M / 2.0)
@@ -253,9 +246,7 @@ pub(super) fn render(
         );
         kit::target(div().flex_1().min_h_0().child(list), "id:session-list-keys").into_any_element()
     };
-    div()
-        .flex()
-        .flex_col()
+    kit::v_flex()
         .size_full()
         .child(search)
         .child(body)

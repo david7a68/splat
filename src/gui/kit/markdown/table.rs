@@ -301,10 +301,8 @@ pub(super) fn draw(
             flex_row()
                 .w_full()
                 .child(
-                    div()
+                    crate::gui::kit::v_flex()
                         .flex_none()
-                        .flex()
-                        .flex_col()
                         .pb(lane)
                         .border_r(HAIRLINE_WIDTH)
                         .border_color(c.hairline)

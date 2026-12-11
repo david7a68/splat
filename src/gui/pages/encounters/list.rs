@@ -528,9 +528,7 @@ fn ledger_body(
         cx,
     );
     // The search stays above the list, in view while the list scrolls.
-    div()
-        .flex()
-        .flex_col()
+    kit::v_flex()
         .size_full()
         .child(search_line(&words, &keys, cx))
         .child(div().flex_1().min_h_0().child(ledger_list))
@@ -991,9 +989,7 @@ fn block(
             .pl(L)
             .child(group_row(&ledger.groups[set].rows[at], columns, cx))
             .into_any_element(),
-        Slot::HistoryReason => div()
-            .flex()
-            .flex_col()
+        Slot::HistoryReason => kit::v_flex()
             .child(div().pb(XS).child(kit::label("History", 0)))
             .children(history.reason.clone().map(reason))
             .into_any_element(),
@@ -1020,11 +1016,7 @@ fn block(
             .into_any_element(),
         Slot::Past(session, at) => {
             let run = &history.sessions[session].1[at];
-            let mut block = div()
-                .flex()
-                .flex_col()
-                .pl(L)
-                .child(past_row(run, columns, cx));
+            let mut block = kit::v_flex().pl(L).child(past_row(run, columns, cx));
             if let Some(read) = &run.read {
                 block = block
                     .child(read_run(read, run, columns.read_names, cx))
@@ -1107,11 +1099,8 @@ fn section_heading(
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
     let c = colors();
-    let toggle = div()
+    let toggle = kit::h_flex()
         .id(id)
-        .flex()
-        .flex_row()
-        .items_center()
         .gap(XS)
         .min_h(crate::gui::theme::MIN_TARGET)
         .cursor_pointer()
@@ -1313,24 +1302,18 @@ fn ready_facts(row: &ReadyRow, line: impl IntoElement, cx: &mut Context<SplatRoo
     .cut()
     .name(format!("Open {}", row.name))
     .on_click(act(cx, ListAction::Edit(row.path.clone())));
-    div()
-        .flex()
-        .flex_col()
-        .min_w_0()
-        .child(name)
-        .child(line)
-        .children(
-            row.planned
-                .as_ref()
-                .map(|planned| kit::text(Type::Small, colors().muted, planned.clone()).truncate()),
-        )
+    kit::v_flex().min_w_0().child(name).child(line).children(
+        row.planned
+            .as_ref()
+            .map(|planned| kit::text(Type::Small, colors().muted, planned.clone()).truncate()),
+    )
 }
 
 /// The list's search: it keeps the rows whose names hold its words, in every list. `Clear`
 /// beside it while it has words; Escape in it clears them too. Up and Down from it move the
 /// ledger's active row, and Enter acts on it (`kit::Keys::field`).
 fn search_line(words: &str, keys: &kit::Keys<SplatRoot>, cx: &mut Context<SplatRoot>) -> Div {
-    let mut line = div().flex().flex_row().items_center().gap(S).pb(L).child(
+    let mut line = kit::h_flex().gap(S).pb(L).child(
         div().flex_1().child(
             keys.field(
                 kit::TextField::new("encounters-list-search", words.to_owned())
@@ -1410,10 +1393,8 @@ fn group_row(row: &GroupRow, columns: &Columns, cx: &mut Context<SplatRoot>) -> 
         // The list fits a fault's single repair beside its words, as a framed button
         // (`BodyMessage::row_repair`); it wraps under them only when the line has no room.
         block = block.child(
-            div()
+            kit::flex_row()
                 .mt(XS)
-                .flex()
-                .flex_row()
                 .flex_wrap()
                 .items_center()
                 .gap(S)

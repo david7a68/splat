@@ -731,17 +731,12 @@ impl MenuItem {
         }
     }
 
-    /// The key that does the same outside the menu (`Ctrl+S`), shown at the row's end in faint
-    /// `Small`, as a button's key is.
-    pub fn key(mut self, key: impl Into<SharedString>) -> Self {
-        self.key = Some(key.into());
-        self
-    }
-
-    /// A rule above this item: it starts a new group.
-    pub fn rule_before(mut self) -> Self {
-        self.rule_before = true;
-        self
+    properties! {
+        /// The key that does the same outside the menu (`Ctrl+S`), shown at the row's end in faint
+        /// `Small`, as a button's key is.
+        key(text),
+        /// A rule above this item: it starts a new group.
+        rule_before,
     }
 
     /// A heading in muted `Small` above this item: it starts a named group (a run row's
@@ -780,18 +775,13 @@ impl MenuItem {
         self.blocked.is_none() && !self.held
     }
 
-    /// Red words (Remove, Delete).
-    pub fn destructive(mut self) -> Self {
-        self.destructive = true;
-        self
-    }
-
-    /// Its words keep one line in any room: a long name is cut at its end, and is whole on
-    /// hover and in its accessible name (the DM's names in a narrow menu, such as the rail's
-    /// campaign switcher).
-    pub fn one_line(mut self) -> Self {
-        self.one_line = true;
-        self
+    properties! {
+        /// Red words (Remove, Delete).
+        destructive,
+        /// Its words keep one line in any room: a long name is cut at its end, and is whole on
+        /// hover and in its accessible name (the DM's names in a narrow menu, such as the rail's
+        /// campaign switcher).
+        one_line,
     }
 
     event_handler!(on_click(&gpui::ClickEvent));
@@ -877,11 +867,9 @@ impl MenuItem {
             // or cuts them at their end for a one-line item, whole on hover.
             .when(self.one_line, |row| row.tooltip(tip(self.label.clone())))
             .child(
-                div()
+                super::v_flex()
                     .flex_1()
                     .min_w_0()
-                    .flex()
-                    .flex_col()
                     .child(
                         div()
                             .ty(if self.small { Type::Small } else { Type::Body })
@@ -1234,18 +1222,13 @@ impl Dropdown {
         }
     }
 
-    /// Its words in `Small`, in the control and in its list (the rail's campaign switcher, two
-    /// lines of a long name); by default they are `Body`, as a text field's are.
-    pub fn small(mut self) -> Self {
-        self.small = true;
-        self
-    }
-
-    /// Each choice keeps one line, cut at its end and whole on hover (`MenuItem::one_line`): a
-    /// list of the DM's names in a narrow column.
-    pub fn one_line(mut self) -> Self {
-        self.one_line = true;
-        self
+    properties! {
+        /// Its words in `Small`, in the control and in its list (the rail's campaign switcher, two
+        /// lines of a long name); by default they are `Body`, as a text field's are.
+        small,
+        /// Each choice keeps one line, cut at its end and whole on hover (`MenuItem::one_line`): a
+        /// list of the DM's names in a narrow column.
+        one_line,
     }
 
     /// The choices from `index` on start a new group, under a rule (`Everything` apart from
@@ -1289,16 +1272,11 @@ impl Dropdown {
         self
     }
 
-    /// Take the keyboard in this frame (a form that opens on this choice). Give `true` for one
-    /// frame; the caller keeps the request.
-    pub fn focus(mut self, focus: bool) -> Self {
-        self.focus = focus;
-        self
-    }
-
-    pub fn density(mut self, density: Density) -> Self {
-        self.density = density;
-        self
+    properties! {
+        /// Take the keyboard in this frame (a form that opens on this choice). Give `true` for one
+        /// frame; the caller keeps the request.
+        focus(bool),
+        density(Density),
     }
 
     /// A command after the choices (`Add campaign…`).
@@ -1501,9 +1479,7 @@ impl RenderOnce for Dropdown {
                 item.held = true;
             }
         }
-        let list = div()
-            .flex()
-            .flex_col()
+        let list = super::v_flex()
             .children(self.blocked.clone().map(blocked_reason))
             .child(items(&self.id, choices, window, cx));
         open_from(column, &self.id, true, list, window, cx)

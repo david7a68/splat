@@ -221,9 +221,7 @@ pub(super) fn list(
         }),
         cx,
     );
-    div()
-        .flex()
-        .flex_col()
+    kit::v_flex()
         .size_full()
         .pr(crate::gui::theme::M)
         .child(header)

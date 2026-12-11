@@ -55,10 +55,7 @@ pub(super) fn form(
     // The press that opened the form asked for its reveal (`toggle_row`): in that one frame the
     // display name takes the keyboard, so the DM types at once.
     let opening = root.pages.encounters.reveal.as_ref() == Some(&of);
-    let heading = div()
-        .flex()
-        .flex_row()
-        .items_center()
+    let heading = kit::h_flex()
         .min_h(Density::Read.control())
         .child(div().flex_1().child(kit::label(form.title.clone(), 0)))
         .child(
@@ -202,32 +199,26 @@ fn text_row(
     cx: &mut Context<SplatRoot>,
 ) -> Div {
     let of = of.clone();
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(S)
-        .child(label(label_words))
-        .child(
-            div().w(px(320.0)).min_w(px(120.0)).child(
-                kit::TextField::new(
-                    ElementId::Name(format!("changes-{label_words}:{key}").into()),
-                    value,
-                )
-                .name(label_words)
-                .placeholder(hint)
-                .focus_selected(focus)
-                .on_escape(close_on_escape(cx))
-                .on_change(cx.listener(
-                    move |root: &mut SplatRoot, words: &str, _, cx| {
-                        root.app
-                            .encounters
-                            .edit_changes(&of, make(words.to_owned()));
-                        cx.notify();
-                    },
-                )),
+    kit::h_flex().gap(S).child(label(label_words)).child(
+        div().w(px(320.0)).min_w(px(120.0)).child(
+            kit::TextField::new(
+                ElementId::Name(format!("changes-{label_words}:{key}").into()),
+                value,
+            )
+            .name(label_words)
+            .placeholder(hint)
+            .focus_selected(focus)
+            .on_escape(close_on_escape(cx))
+            .on_change(
+                cx.listener(move |root: &mut SplatRoot, words: &str, _, cx| {
+                    root.app
+                        .encounters
+                        .edit_changes(&of, make(words.to_owned()));
+                    cx.notify();
+                }),
             ),
-        )
+        ),
+    )
 }
 
 /// One number: its label, how it changes, its value or amount, its preview, and its fault

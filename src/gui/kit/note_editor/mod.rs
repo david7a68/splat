@@ -224,24 +224,15 @@ impl NoteEditor {
         self
     }
 
-    /// The accessible name.
-    pub fn name(mut self, name: impl Into<SharedString>) -> Self {
-        self.name = Some(name.into());
-        self
-    }
-
-    /// Words typed while the keyboard is with the page (no control holds it) come to this note
-    /// (the Notes panel's). It shows the focus ring as if it had the keyboard, so the DM sees
-    /// where the words go.
-    pub fn typed_here(mut self, typed_here: bool) -> Self {
-        self.typed_here = typed_here;
-        self
-    }
-
-    /// As tall as its parent; the note scrolls inside it.
-    pub fn fill(mut self) -> Self {
-        self.fill = true;
-        self
+    properties! {
+        /// The accessible name.
+        name(text),
+        /// Words typed while the keyboard is with the page (no control holds it) come to this note
+        /// (the Notes panel's). It shows the focus ring as if it had the keyboard, so the DM sees
+        /// where the words go.
+        typed_here(bool),
+        /// As tall as its parent; the note scrolls inside it.
+        fill,
     }
 
     /// A followed note link (a press on a drawn one, Ctrl+click in the source) goes to the
@@ -523,10 +514,8 @@ impl RenderOnce for NoteEditor {
         } else {
             px(0.0)
         };
-        let column = div()
+        let column = crate::gui::kit::v_flex()
             .min_h(room)
-            .flex()
-            .flex_col()
             .child(column)
             .child(below);
         // In every paint of the editor: the pointer's moves and the release anywhere in the
@@ -694,9 +683,7 @@ impl RenderOnce for NoteEditor {
         // The notes the picker made, under the note, each with its Undo.
         match moves::made_lines(&state, &self.id, cx) {
             None => frame.into_any_element(),
-            Some(lines) => div()
-                .flex()
-                .flex_col()
+            Some(lines) => crate::gui::kit::v_flex()
                 .w_full()
                 .when(self.fill, |column| column.h_full())
                 .child(if self.fill {

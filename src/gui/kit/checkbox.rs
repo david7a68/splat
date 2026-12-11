@@ -35,23 +35,14 @@ impl Checkbox {
         }
     }
 
-    /// Disabled with a reason on hover.
-    pub fn blocked(mut self, reason: Option<impl Into<SharedString>>) -> Self {
-        self.blocked = reason.map(Into::into);
-        self
-    }
-
-    /// An accessible name that says more than its words (`Filter Habitat: Underdark` for a box
-    /// whose words are `Underdark (12)`); the harness finds it by this name too.
-    pub fn name(mut self, name: impl Into<SharedString>) -> Self {
-        self.name = Some(name.into());
-        self
-    }
-
-    /// Partly chosen (an indeterminate box): a dash in place of the check.
-    pub fn mixed(mut self, mixed: bool) -> Self {
-        self.mixed = mixed;
-        self
+    properties! {
+        /// Disabled with a reason on hover.
+        blocked(reason),
+        /// An accessible name that says more than its words (`Filter Habitat: Underdark` for a box
+        /// whose words are `Underdark (12)`); the harness finds it by this name too.
+        name(text),
+        /// Partly chosen (an indeterminate box): a dash in place of the check.
+        mixed(bool),
     }
 
     event_handler!(on_click(&gpui::ClickEvent));

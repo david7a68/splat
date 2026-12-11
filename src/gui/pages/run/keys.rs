@@ -10,161 +10,42 @@
 use crate::encounter_run::dock::Press;
 use crate::encounter_run::{Panel, Phase, Run};
 use crate::gui::SplatRoot;
-use crate::gui::kit::{self, Chord, Held, KeyRow};
+use crate::gui::kit::{self, Chord, Held};
 use gpui::{Context, KeyDownEvent, Window};
 
-/// What a key of the run does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum RunKey {
-    Next,
-    Damage,
-    Heal,
-    Undo,
-    Redo,
-    Select,
-    KeyboardRow,
-    Target,
-    Half,
-    RowMenu,
-    Escape,
-    FocusAmount,
-    TypeAmount,
-    Conditions,
-    Effect,
-    TempHp,
-    Concentration,
-    Cast,
-    Absent,
-    HitOffer,
-    Arm,
-    ArmedClick,
-    AddToFight,
-    RollNpcs,
+kit::key_table::actions! {
+    pub(super) RunKey, KEYS {
+        Next [Chord::Plain("n")] => "Next turn",
+        Damage [Chord::Plain("enter")] =>
+            "Damage the targets by the amount. +5 heals, \u{2212}7 damages, =20 sets HP. With an action armed and no amount, use it on the keyboard\u{2019}s row",
+        Heal [Chord::Shift("enter")] => "Heal the targets by the amount",
+        TempHp [Chord::Plain("t")] => "Replace temporary HP with the amount",
+        TypeAmount [Chord::Digit] => "Type the amount",
+        FocusAmount [Chord::Plain("a")] => "Focus the amount",
+        Undo [Chord::Plain("u"), Chord::Ctrl("z")] => "Undo",
+        Redo [Chord::CtrlShift("z")] => "Redo the step Undo took back",
+        Select [Chord::Plain("up"), Chord::Plain("down")] => "Select another row",
+        KeyboardRow [Chord::Ctrl("up"), Chord::Ctrl("down")] =>
+            "Move the keyboard\u{2019}s row and keep the targets",
+        Target [Chord::Plain("space"), Chord::Click(Held::Ctrl)] =>
+            "Add the row to the targets of one amount, or take it back. With an action armed, Ctrl+click rolls with disadvantage",
+        Half [Chord::Plain("h")] => "Half damage for the target, rounded down",
+        RowMenu [Chord::Shift("f10"), Chord::Plain("menu")] => "The row\u{2019}s menu",
+        Escape [Chord::Plain("escape")] =>
+            "Stop the armed action, or select the current turn again",
+        Conditions [Chord::Plain("c")] => "Conditions, with the keyboard there",
+        Concentration [Chord::Shift("c")] => "Mark or clear concentration",
+        Cast [Chord::Plain("s")] =>
+            "Cast a concentration spell that rolls nothing from the stat block; again for the next",
+        Absent [Chord::Shift("a")] => "Mark absent or present",
+        Effect [Chord::Plain("e")] => "Effect",
+        HitOffer [Chord::Plain("i")] => "If it hits: put the offered damage in the amount",
+        Arm [Chord::CtrlDigit] => "Arm an action; Enter or a click uses it on a row; Escape stops",
+        ArmedClick [Chord::Click(Held::Shift)] => "With an action armed, roll with advantage",
+        AddToFight [Chord::Ctrl("g")] => "Add to fight",
+        RollNpcs [Chord::Ctrl("r")] => "Before combat: roll NPC initiative",
+    }
 }
-
-/// The run's keys, in the order the Keys panel lists them.
-pub(super) const KEYS: &[KeyRow<RunKey>] = &[
-    KeyRow {
-        action: RunKey::Next,
-        chords: &[Chord::Plain("n")],
-        words: "Next turn",
-    },
-    KeyRow {
-        action: RunKey::Damage,
-        chords: &[Chord::Plain("enter")],
-        words: "Damage the targets by the amount. +5 heals, \u{2212}7 damages, =20 sets HP. With an action armed and no amount, use it on the keyboard\u{2019}s row",
-    },
-    KeyRow {
-        action: RunKey::Heal,
-        chords: &[Chord::Shift("enter")],
-        words: "Heal the targets by the amount",
-    },
-    KeyRow {
-        action: RunKey::TempHp,
-        chords: &[Chord::Plain("t")],
-        words: "Replace temporary HP with the amount",
-    },
-    KeyRow {
-        action: RunKey::TypeAmount,
-        chords: &[Chord::Digit],
-        words: "Type the amount",
-    },
-    KeyRow {
-        action: RunKey::FocusAmount,
-        chords: &[Chord::Plain("a")],
-        words: "Focus the amount",
-    },
-    KeyRow {
-        action: RunKey::Undo,
-        chords: &[Chord::Plain("u"), Chord::Ctrl("z")],
-        words: "Undo",
-    },
-    KeyRow {
-        action: RunKey::Redo,
-        chords: &[Chord::CtrlShift("z")],
-        words: "Redo the step Undo took back",
-    },
-    KeyRow {
-        action: RunKey::Select,
-        chords: &[Chord::Plain("up"), Chord::Plain("down")],
-        words: "Select another row",
-    },
-    KeyRow {
-        action: RunKey::KeyboardRow,
-        chords: &[Chord::Ctrl("up"), Chord::Ctrl("down")],
-        words: "Move the keyboard\u{2019}s row and keep the targets",
-    },
-    KeyRow {
-        action: RunKey::Target,
-        chords: &[Chord::Plain("space"), Chord::Click(Held::Ctrl)],
-        words: "Add the row to the targets of one amount, or take it back. With an action armed, Ctrl+click rolls with disadvantage",
-    },
-    KeyRow {
-        action: RunKey::Half,
-        chords: &[Chord::Plain("h")],
-        words: "Half damage for the target, rounded down",
-    },
-    KeyRow {
-        action: RunKey::RowMenu,
-        chords: &[Chord::Shift("f10"), Chord::Plain("menu")],
-        words: "The row\u{2019}s menu",
-    },
-    KeyRow {
-        action: RunKey::Escape,
-        chords: &[Chord::Plain("escape")],
-        words: "Stop the armed action, or select the current turn again",
-    },
-    KeyRow {
-        action: RunKey::Conditions,
-        chords: &[Chord::Plain("c")],
-        words: "Conditions, with the keyboard there",
-    },
-    KeyRow {
-        action: RunKey::Concentration,
-        chords: &[Chord::Shift("c")],
-        words: "Mark or clear concentration",
-    },
-    KeyRow {
-        action: RunKey::Cast,
-        chords: &[Chord::Plain("s")],
-        words: "Cast a concentration spell that rolls nothing from the stat block; again for the next",
-    },
-    KeyRow {
-        action: RunKey::Absent,
-        chords: &[Chord::Shift("a")],
-        words: "Mark absent or present",
-    },
-    KeyRow {
-        action: RunKey::Effect,
-        chords: &[Chord::Plain("e")],
-        words: "Effect",
-    },
-    KeyRow {
-        action: RunKey::HitOffer,
-        chords: &[Chord::Plain("i")],
-        words: "If it hits: put the offered damage in the amount",
-    },
-    KeyRow {
-        action: RunKey::Arm,
-        chords: &[Chord::CtrlDigit],
-        words: "Arm an action; Enter or a click uses it on a row; Escape stops",
-    },
-    KeyRow {
-        action: RunKey::ArmedClick,
-        chords: &[Chord::Click(Held::Shift)],
-        words: "With an action armed, roll with advantage",
-    },
-    KeyRow {
-        action: RunKey::AddToFight,
-        chords: &[Chord::Ctrl("g")],
-        words: "Add to fight",
-    },
-    KeyRow {
-        action: RunKey::RollNpcs,
-        chords: &[Chord::Ctrl("r")],
-        words: "Before combat: roll NPC initiative",
-    },
-];
 
 /// The run's keys as the Keys panel shows them (`gui::keys`), with the app's keys above them.
 pub(crate) fn sections() -> Vec<kit::key_table::Section> {

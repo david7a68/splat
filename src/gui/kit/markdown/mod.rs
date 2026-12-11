@@ -2103,10 +2103,8 @@ impl RenderOnce for Markdown {
         // A key while a control's press is held lets go of it (Escape, or any other): its release
         // does nothing. So does a new press, before a control under it holds it again.
         let (keyed, pressed) = (kept.clone(), kept.clone());
-        let mut document = div()
+        let mut document = crate::gui::kit::v_flex()
             .relative()
-            .flex()
-            .flex_col()
             .w_full()
             .capture_key_down(move |_, _, cx| {
                 if keyed.read(cx).held.is_some() {
@@ -2187,15 +2185,10 @@ impl RenderOnce for Markdown {
 /// An embedded note's look, in every reader (`lookup::embed`): its words (`words`) under a
 /// `Type::Small` muted `From` and, one `S` after it, the link to the note (`from`).
 pub fn embedded(from: impl IntoElement, words: impl IntoElement) -> AnyElement {
-    div()
-        .flex()
-        .flex_col()
+    crate::gui::kit::v_flex()
         .gap(XS)
         .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
+            crate::gui::kit::h_flex()
                 .gap(S)
                 .child(super::text(Type::Small, colors().muted, "From"))
                 .child(from),
@@ -3129,9 +3122,7 @@ impl Draw {
                 .child(div().absolute().right_0().top(lift).child(control))
                 .into_any_element();
         }
-        div()
-            .flex()
-            .flex_row()
+        crate::gui::kit::flex_row()
             .items_start()
             .child(control)
             .child(div().flex_1().min_w_0().child(words))
@@ -3903,9 +3894,7 @@ impl Draw {
                         )
                     }))
                     .children(result_acts.map(|(copy, log)| {
-                        div()
-                            .flex()
-                            .flex_row()
+                        crate::gui::kit::flex_row()
                             .flex_none()
                             .gap(S)
                             .child(copy)

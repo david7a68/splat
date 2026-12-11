@@ -43,10 +43,7 @@ pub(super) fn pane(view: &CreatureView, cx: &mut Context<SplatRoot>) -> AnyEleme
             cx,
         );
     }
-    let mut heading = div()
-        .flex()
-        .flex_row()
-        .items_center()
+    let mut heading = kit::h_flex()
         .min_h(Density::Read.control())
         .child(div().flex_1().child(kit::text(
             Type::Heading,
@@ -65,9 +62,7 @@ pub(super) fn pane(view: &CreatureView, cx: &mut Context<SplatRoot>) -> AnyEleme
                 .on_click(act(cx, CreatureAct::Close)),
         );
     }
-    let heading = div()
-        .flex()
-        .flex_col()
+    let heading = kit::v_flex()
         .child(heading)
         .children(
             view.new

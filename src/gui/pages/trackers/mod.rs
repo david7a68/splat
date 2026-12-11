@@ -699,10 +699,8 @@ fn due_row(trackers: &Trackers, row: &DueRow, cx: &mut Context<SplatRoot>) -> im
     }
     if let Some(results) = &parts.results {
         block = block.child(
-            div()
+            kit::v_flex()
                 .pl(L)
-                .flex()
-                .flex_col()
                 .children(results.lines().map(|line| kit::body_text(line.to_owned()))),
         );
     }

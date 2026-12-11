@@ -58,10 +58,7 @@ pub fn render(
         // The app's name, and at its end `Keys`: the Keys panel opens from here on every page
         // (`gui::keys`), in a row that has the room, so the rail keeps its height.
         .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
+            kit::h_flex()
                 .justify_between()
                 .gap(XS)
                 .child(kit::text(Type::Title, c.text, "Splat"))

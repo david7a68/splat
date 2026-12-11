@@ -124,10 +124,7 @@ pub(super) fn render(
         .child(kit::field("Date", Some("As YYYY-MM-DD.".into()), None, date).pb(S))
         .children(template.map(|template| kit::field("Template", None, None, template).pb(S)))
         .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
+            kit::h_flex()
                 .gap(S)
                 .child(create)
                 .child(cancel)

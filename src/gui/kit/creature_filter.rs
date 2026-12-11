@@ -107,16 +107,11 @@ impl FilterBar {
         }
     }
 
-    /// The facts the menu offers (`Filtered::facets`): the others in `choices` are not drawn.
-    pub fn facts(mut self, facts: &'static [Facet]) -> Self {
-        self.facts = facts;
-        self
-    }
-
-    /// What the bar finds, as the DM says it: `spells` names the button `Filter spells`.
-    pub fn entries(mut self, entries: &'static str) -> Self {
-        self.entries = entries;
-        self
+    properties! {
+        /// The facts the menu offers (`Filtered::facets`): the others in `choices` are not drawn.
+        facts(&'static [Facet]),
+        /// What the bar finds, as the DM says it: `spells` names the button `Filter spells`.
+        entries(&'static str),
     }
 
     /// The id of the Filter menu of the bar `id` (for `kit::menu::is_open`).

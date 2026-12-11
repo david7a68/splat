@@ -1122,10 +1122,8 @@ fn grid(
                 }))
                 .into_any_element()
         };
-        div()
+        kit::v_flex()
             .pt(S)
-            .flex()
-            .flex_col()
             .items_start()
             .gap(S)
             .child(kit::text(

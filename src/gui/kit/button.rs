@@ -175,22 +175,13 @@ impl Button {
         self
     }
 
-    /// The accessible name, when it says more than the words.
-    pub fn name(mut self, name: impl Into<SharedString>) -> Self {
-        self.name = Some(name.into());
-        self
-    }
-
-    /// Disabled with a reason, said on hover. `None` leaves it enabled.
-    pub fn blocked(mut self, reason: Option<impl Into<SharedString>>) -> Self {
-        self.blocked = reason.map(Into::into);
-        self
-    }
-
-    /// Words on hover that say more than the label.
-    pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
-        self.hint = Some(hint.into());
-        self
+    properties! {
+        /// The accessible name, when it says more than the words.
+        name(text),
+        /// Disabled with a reason, said on hover. `None` leaves it enabled.
+        blocked(reason),
+        /// Words on hover that say more than the label.
+        hint(text),
     }
 
     /// The control's height for its density (default `Scan`).
@@ -214,37 +205,20 @@ impl Button {
         self
     }
 
-    /// Shown as chosen (a toggle that is on): the selected fill and a field edge.
-    pub fn selected(mut self, selected: bool) -> Self {
-        self.selected = selected;
-        self
-    }
-
-    /// `Body` words instead of `Strong`.
-    pub fn plain(mut self) -> Self {
-        self.plain = true;
-        self
-    }
-
-    /// A quiet action that starts a line: its words at the text edge, its padding and icon in the
-    /// gutter.
-    pub fn line_start(mut self) -> Self {
-        self.line_start = true;
-        self
-    }
-
-    /// At most as wide as its flex parent gives it: words that do not fit are cut with `…`, and once a frame
-    /// cut them, the whole words are its hover (its accessible name always is). A reason it is
-    /// blocked, or a hint, stays the hover. `line` gives this to every action.
-    pub fn fit(mut self) -> Self {
-        self.fit = true;
-        self
-    }
-
-    /// As wide as its parent.
-    pub fn full_width(mut self) -> Self {
-        self.full_width = true;
-        self
+    properties! {
+        /// Shown as chosen (a toggle that is on): the selected fill and a field edge.
+        selected(bool),
+        /// `Body` words instead of `Strong`.
+        plain,
+        /// A quiet action that starts a line: its words at the text edge, its padding and icon in the
+        /// gutter.
+        line_start,
+        /// At most as wide as its flex parent gives it: words that do not fit are cut with `…`, and once a frame
+        /// cut them, the whole words are its hover (its accessible name always is). A reason it is
+        /// blocked, or a hint, stays the hover. `line` gives this to every action.
+        fit,
+        /// As wide as its parent.
+        full_width,
     }
 
     event_handler!(
@@ -592,17 +566,12 @@ impl IconButton {
         }
     }
 
-    /// Shown but not pressable (a stepper's − at its lowest value): drawn at the disabled
-    /// opacity, its press ignored. Its hover words stay.
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
-        self
-    }
-
-    /// Hover words that say more than the name (its key).
-    pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
-        self.hint = Some(hint.into());
-        self
+    properties! {
+        /// Shown but not pressable (a stepper's − at its lowest value): drawn at the disabled
+        /// opacity, its press ignored. Its hover words stay.
+        disabled(bool),
+        /// Hover words that say more than the name (its key).
+        hint(text),
     }
 
     /// A view toggle: shown on (selected fill) or off.

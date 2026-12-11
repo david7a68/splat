@@ -1174,12 +1174,7 @@ fn event_row(
         on(cx, PlanAct::ToggleEvent(event.clone())),
     );
     let second = {
-        let mut line = div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_baseline()
-            .gap_x(XS);
+        let mut line = kit::flex_row().flex_wrap().items_baseline().gap_x(XS);
         // The facts first (the day, the kind, the length, the place), a warning in its tone.
         match warning
             .as_deref()

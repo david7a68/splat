@@ -7,7 +7,7 @@
 )]
 use crate::fixtures::Seed;
 use crate::gui::harness::Shell;
-use gpui::{px, size};
+use gpui::px;
 use std::fs;
 
 const EXAMPLE: &str = include_str!("../../../../docs/design/world-examples/heralds-tournament.md");
@@ -162,12 +162,9 @@ fn no_note_in_play_routes_to_the_rules() {
     crate::gui::pages::encounters::tests::ready(&mut shell);
     // The rail's Trackers shows it, and hides it again, as Ctrl+T does.
     shell.click("id:nav-trackers");
-    assert!(
-        shell.read_app(|app| app.lookup.on_trackers()),
-        "the rail shows Trackers"
-    );
+    assert!(shell.trackers_open(), "the rail shows Trackers");
     shell.click("id:nav-trackers");
-    assert!(!shell.read_app(|app| app.lookup.on_trackers()));
+    assert!(!shell.trackers_open());
     // With Trackers in the panel and the keyboard outside it, Ctrl+K moves the keyboard into
     // the panel; from inside, Ctrl+K closes it, as with Lookup's own view.
     shell.press("ctrl-t ctrl-k");
@@ -177,7 +174,7 @@ fn no_note_in_play_routes_to_the_rules() {
     );
     shell.press("ctrl-k");
     assert!(
-        !shell.read_app(|app| app.lookup.open),
+        !shell.lookup_open(),
         "Ctrl+K inside Trackers closes the panel"
     );
     shell.press("ctrl-t");
@@ -191,17 +188,14 @@ fn no_note_in_play_routes_to_the_rules() {
     );
     shell.capture("trackers__00-no-house-rules__1200x800");
     shell.update(|root, _, cx| root.show_page(crate::Page::Campaign, cx));
-    shell.update(|root, _, _| root.app.set_campaign_tab(crate::CampaignTab::RunSettings));
+    shell.update_app(|app| app.set_campaign_tab(crate::CampaignTab::RunSettings));
     shell.settle();
     let make_in_rules = format!("id:run-make-rule-{}", campaign_id(&mut shell));
-    assert!(
-        shell.bounds(&make_in_rules).is_some(),
-        "Rules and runs offers the same step"
-    );
+    shell.expect_bounds(&make_in_rules, "Rules and runs offers the same step");
     // The press makes the note with its example tracker and puts it in play, and writes
     // nothing else: the initiative choice and its rule file keep their bytes. Rules and runs
     // shows the result with its Undo.
-    let root = shell.read(|root| root.app.campaigns.active_campaign().unwrap().path);
+    let root = shell.read_app(|app| app.campaigns.active_campaign().unwrap().path);
     let initiative = root.join("Rules/Encounter Initiative.md");
     let read = |path: &std::path::Path| fs::read(path).ok();
     let (initiative_before, manifest_before) = (read(&initiative), read(&root.join("Campaign.md")));
@@ -249,10 +243,7 @@ fn no_note_in_play_routes_to_the_rules() {
         shell.press("ctrl-t");
     }
     shell.settle();
-    assert!(
-        shell.bounds("Good deed").is_some(),
-        "Trackers shows the example tracker"
-    );
+    shell.expect_bounds("Good deed", "Trackers shows the example tracker");
     shell.capture("trackers__00b-made-a-house-rule__1200x800");
     // Its Undo takes back both writes, to the bytes: the note goes, and `Campaign.md` is as it
     // was.
@@ -276,10 +267,9 @@ fn no_note_in_play_routes_to_the_rules() {
     assert!(shell.read(|root| root.app.trackers.in_play()));
     // Switched off, the note is there to turn on: the next step is the route.
     shell.update(|root, _, cx| root.show_page(crate::Page::Campaign, cx));
-    shell.update(|root, _, _| root.app.set_campaign_tab(crate::CampaignTab::RunSettings));
+    shell.update_app(|app| app.set_campaign_tab(crate::CampaignTab::RunSettings));
     shell.settle();
-    shell.click("House rules");
-    shell.click("Save run settings");
+    shell.click_through(&["House rules", "Save run settings"]);
     shell.settle();
     assert!(!shell.read(|root| root.app.trackers.in_play()));
     shell.update(|root, _, cx| root.show_page(crate::Page::Sessions, cx));
@@ -287,13 +277,13 @@ fn no_note_in_play_routes_to_the_rules() {
         shell.press("ctrl-t");
     }
     shell.settle();
-    assert!(
-        shell.bounds(MAKE_HOUSE_RULE).is_none(),
-        "with a note to turn on, the empty state shows its route"
+    shell.expect_no_target(
+        MAKE_HOUSE_RULE,
+        "with a note to turn on, the empty state shows its route",
     );
     shell.click(RULES_ROUTE);
     shell.settle();
-    assert_eq!(shell.read_app(|app| app.page), crate::Page::Campaign);
+    assert_eq!(shell.page(), crate::Page::Campaign);
     assert!(shell.read_app(|app| app.campaign_tab() == crate::CampaignTab::RunSettings));
 }
 
@@ -336,7 +326,7 @@ fn quick_actions_notices_and_amounts() {
     );
     // The Due row came above the held action: back to the view's top to reach its Done.
     view_top(&mut shell);
-    assert_eq!(shell.read_app(|app| app.trackers.due()), 1);
+    assert_eq!(shell.due_count(), 1);
     shell.expect_bounds("Done: Bell", "the Bell is due");
     shell.capture("trackers__03-trackers-a-notice__1200x800");
     // A Due row's controls are named by its notice, not its place in the list.
@@ -352,7 +342,7 @@ fn quick_actions_notices_and_amounts() {
     );
     shell.click("Done: Bell");
     shell.settle();
-    assert_eq!(shell.read_app(|app| app.trackers.due()), 0);
+    assert_eq!(shell.due_count(), 0);
     // Back at the top, the blank room the hold added is gone.
     assert_eq!(
         shell.read(|root| root.pages.trackers.hold.room.get()),
@@ -376,10 +366,7 @@ fn quick_actions_notices_and_amounts() {
     shell.press("enter");
     shell.settle();
     assert_eq!(value(&mut shell, "race_clock", None), race + 40);
-    assert!(
-        shell.read_app(|app| app.trackers.due()) > 0,
-        "the amount raised a Due row"
-    );
+    assert!(shell.due_count() > 0, "the amount raised a Due row");
     let after = shell.expect_bounds("Fight minute", "the action");
     assert!(
         (after.top() - before.top()).abs() < px(1.0),
@@ -395,10 +382,7 @@ fn quick_actions_notices_and_amounts() {
         app.trackers
             .takes_escape(&crate::trackers::view::AskedIn::Trackers)
     }));
-    assert!(
-        shell.read_app(|app| app.lookup.on_trackers()),
-        "Lookup stays"
-    );
+    assert!(shell.trackers_open(), "Lookup stays");
     assert_eq!(
         value(&mut shell, "race_clock", None),
         race + 40,
@@ -408,7 +392,7 @@ fn quick_actions_notices_and_amounts() {
     shell.click("Undo: Fight minute");
     shell.settle();
     assert_eq!(value(&mut shell, "race_clock", None), race);
-    assert_eq!(shell.read_app(|app| app.trackers.due()), 0);
+    assert_eq!(shell.due_count(), 0);
 
     // The DM types a value (#1103): a press on the value opens its field with the value in it,
     // selected; Enter sets the number typed, and its Undo puts the old value back. Another
@@ -426,10 +410,7 @@ fn quick_actions_notices_and_amounts() {
         "Enter sets the typed value"
     );
     assert_eq!(value(&mut shell, "souls", None), souls);
-    assert!(
-        shell.bounds("Undo: Crowd Favor change").is_some(),
-        "the typed value has its Undo"
-    );
+    shell.expect_bounds("Undo: Crowd Favor change", "the typed value has its Undo");
     // B, an act on another tracker: the typed value keeps its own Undo, by its line.
     press_in_view(&mut shell, "Enter room");
     shell.settle();
@@ -471,10 +452,10 @@ fn quick_actions_notices_and_amounts() {
     press_in_view(&mut shell, "Take seal: Old Guard");
     press_in_view(&mut shell, "Take seal: Party");
     shell.settle();
-    assert_eq!(shell.read_app(|app| app.trackers.due()), 3);
+    assert_eq!(shell.due_count(), 3);
     // The DM presses Ctrl+T twice, and the view opens at its top with the three notices.
     shell.press("ctrl-t ctrl-t");
-    assert!(shell.read_app(|app| app.lookup.on_trackers()));
+    assert!(shell.trackers_open());
     assert_eq!(
         shell.read(|root| root.pages.trackers.scroll.offset().y),
         px(0.0),
@@ -485,13 +466,13 @@ fn quick_actions_notices_and_amounts() {
     // tonight's acts, newest first, and the second Undo takes the Party's seal out.
     press_in_view(&mut shell, "Lose seal: Party");
     shell.settle();
-    assert_eq!(shell.read_app(|app| app.trackers.due()), 2);
+    assert_eq!(shell.due_count(), 2);
     shell.click("Undo: Lose seal");
     shell.settle();
-    assert_eq!(shell.read_app(|app| app.trackers.due()), 3);
+    assert_eq!(shell.due_count(), 3);
     shell.click("Undo: Take seal");
     shell.settle();
-    assert_eq!(shell.read_app(|app| app.trackers.due()), 2);
+    assert_eq!(shell.due_count(), 2);
     assert_eq!(value(&mut shell, "seals", Some("Party")), 0);
 
     // The day marks: the month ends every 30 days from Day 2; Day 1, then 61 days on the road. Done
@@ -526,7 +507,7 @@ fn quick_actions_notices_and_amounts() {
         road
     });
     shell.settle();
-    assert_eq!(shell.read_app(|app| app.trackers.due()), 3);
+    assert_eq!(shell.due_count(), 3);
     press_in_view(&mut shell, "Done: End of month, Day 32");
     shell.settle();
     shell.update_and_notify(|root| {
@@ -534,7 +515,7 @@ fn quick_actions_notices_and_amounts() {
         root.app.timeline.save();
     });
     shell.settle();
-    assert_eq!(shell.read_app(|app| app.trackers.due()), 2);
+    assert_eq!(shell.due_count(), 2);
 
     // Last week's wrong press, from another session: the Keyring's seal.
     use crate::trackers::ledger::{self, Entry, Op};
@@ -551,7 +532,7 @@ fn quick_actions_notices_and_amounts() {
     ledger::commit(&ledger_path, |_| Ok(Op::Restore(vec![(None, wrong)]))).unwrap();
     shell.update_and_notify(|root| root.app.trackers.read_disk());
     shell.settle();
-    assert_eq!(shell.read_app(|app| app.trackers.due()), 3);
+    assert_eq!(shell.due_count(), 3);
     // The note's reader in Lookup has each tracker's folded history under the note, drawn by
     // the shared World reader.
     // As the DM looks it up: its name typed in Lookup's search, and the found note opened.
@@ -572,14 +553,14 @@ fn quick_actions_notices_and_amounts() {
         "this week's seal and last week's"
     );
     assert_eq!(
-        shell.read_app(|app| app.page),
+        shell.page(),
         crate::Page::Sessions,
         "the plan stays beside Lookup"
     );
     shell.click(&history);
     // The state: three notices due, and the Seals history holds the Old Guard's seal and last
     // week's wrong press on the Keyring.
-    assert_eq!(shell.read_app(|app| app.trackers.due()), 3);
+    assert_eq!(shell.due_count(), 3);
     let names = crate::gui::kit::probe::names();
     for words in ["Take seal: Keyring +1", "Take seal: Old Guard +1"] {
         assert!(
@@ -743,7 +724,7 @@ fn quick_actions_notices_and_amounts() {
 /// The panel at the smallest window, with the race in play.
 #[test]
 fn trackers_at_the_smallest_window() {
-    let mut shell = Shell::with_size("trackers-small", Seed::Campaign, size(px(960.0), px(640.0)));
+    let mut shell = Shell::sized("trackers-small", Seed::Campaign, 960.0, 640.0);
     race_in_play(&mut shell);
     the_race_session(&mut shell);
     shell.press("ctrl-t");
@@ -752,7 +733,7 @@ fn trackers_at_the_smallest_window() {
     shell.capture("trackers__02-trackers-beside-the-plan__960x640");
     shell.click("Cistern or Sands");
     shell.settle();
-    assert_eq!(shell.read_app(|app| app.trackers.due()), 1);
+    assert_eq!(shell.due_count(), 1);
     shell.capture("trackers__03-trackers-a-notice__960x640");
 }
 

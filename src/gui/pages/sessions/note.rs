@@ -770,11 +770,9 @@ fn read(root: &mut SplatRoot, beside: bool, cx: &mut Context<SplatRoot>) -> AnyE
         column,
     );
     // Ctrl+F with the keyboard on the page opens the bar (`kit::find::fallback`).
-    div()
+    kit::v_flex()
         .relative()
         .size_full()
-        .flex()
-        .flex_col()
         .on_action(find.on_find())
         .child(find.region())
         .child(kit::FindBar::new("session-read-find", &find).placeholder("Find in note"))

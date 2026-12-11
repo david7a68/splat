@@ -250,7 +250,7 @@ pub(crate) fn render(
             window.refresh();
         }
     });
-    let column = div().relative().flex().flex_col().size_full();
+    let column = kit::v_flex().relative().size_full();
     let column =
         if scrolls {
             column.child(kit::scroll::scroll_column_with(

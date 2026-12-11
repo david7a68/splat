@@ -1379,10 +1379,7 @@ fn tag_row(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> impl IntoEle
     let set_click = set.clone();
     let typing = key.clone();
     let escaping = key;
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
+    kit::h_flex()
         .gap(theme::XS)
         .child(
             div()
@@ -1877,11 +1874,9 @@ fn party_to_join(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
             cx.notify();
         };
         let mut line = kit::h_flex().gap(theme::XS).child(
-            div()
+            kit::v_flex()
                 .flex_1()
                 .min_w_0()
-                .flex()
-                .flex_col()
                 .child(kit::text::one_line(Type::Strong, c.text, name.clone()))
                 .child(kit::secondary_text(if join.absent.is_some() {
                     "Absent in this fight"

@@ -15,7 +15,7 @@ use gpui::{px, size};
 fn settings(name: &str, seed: Seed) -> Shell {
     let mut shell = Shell::new(name, seed);
     shell.click("Settings");
-    assert_eq!(shell.read_app(|app| app.page), Page::Settings);
+    assert_eq!(shell.page(), Page::Settings);
     shell
 }
 
@@ -78,7 +78,7 @@ fn account_states() {
     shell.capture("settings__14-cookie-help__1200x800");
     shell.click("How to get your sign-in cookie");
     assert!(!shell.read(|root| root.pages.settings.cookie_help_open));
-    let mut shell = Shell::with_size("settings", Seed::Campaign, size(px(960.0), px(640.0)));
+    let mut shell = Shell::sized("settings", Seed::Campaign, 960.0, 640.0);
     shell.click("Settings");
     shell.update_app(|app| app.settings.simulate(Account::NotConnected));
     shell.capture("settings__01-connect-form__960x640");
@@ -221,7 +221,7 @@ fn remove_asks_first() {
         .expect("the switcher");
     shell.click(&switcher);
     shell.click("Add campaign");
-    assert_eq!(shell.read_app(|app| app.page), Page::Settings);
+    assert_eq!(shell.page(), Page::Settings);
     assert!(
         shell.read(|root| root.pages.settings.add_open),
         "the add form opens"
@@ -254,9 +254,9 @@ fn remove_asks_first() {
         active(&mut shell).is_some_and(|id| id != first.id),
         "another opens"
     );
-    assert!(
-        shell.has_target(&format!("Undo remove {}", second.name)),
-        "B keeps its own Undo"
+    shell.expect_bounds(
+        &format!("Undo remove {}", second.name),
+        "B keeps its own Undo",
     );
     shell.capture("settings__15-campaign-removed__1200x800");
     // B's folder: an editor renames B in its Campaign.md after the removal.
@@ -288,7 +288,7 @@ fn remove_asks_first() {
         pressed.flatten().is_some()
     });
     assert!(!pressed, "no Undo of a page gone");
-    shell.update(|root, _, cx| root.show_page(Page::Settings, cx));
+    shell.show_page(Page::Settings);
     // Undo of A by Ctrl+Z, which presses the newest Undo of the campaigns pane (A's, the newer
     // of the two): its registration comes back at its place, open again; B stays removed. The
     // key is held down across a frame: it acts once.
@@ -302,10 +302,7 @@ fn remove_asks_first() {
     assert_eq!(order(&mut shell), before);
     assert_eq!(active(&mut shell), Some(first.id));
     assert!(!shell.has_target(&format!("Undo remove {}", first.name)));
-    assert!(
-        shell.has_target(&format!("Undo remove {}", second.name)),
-        "B's Undo stays"
-    );
+    shell.expect_bounds(&format!("Undo remove {}", second.name), "B's Undo stays");
     // Undo of B: only the registration comes back; the editor's words stay in its file.
     shell.click(&format!("Undo remove {}", second.name));
     assert!(shell.read_app(|app| app.campaigns.all().iter().any(|c| c.id == second.id)));
@@ -355,9 +352,9 @@ fn remove_asks_first() {
         "a removed campaign whose Campaign.md is gone stays removed"
     );
     assert!(!manifest.exists(), "Undo makes no Campaign.md");
-    assert!(
-        shell.has_target(&format!("Undo remove {}", second.name)),
-        "a refused Undo stays"
+    shell.expect_bounds(
+        &format!("Undo remove {}", second.name),
+        "a refused Undo stays",
     );
     // The window's title names the open campaign and the page.
     assert_eq!(
@@ -473,13 +470,11 @@ fn recording_tab() {
         canvases > 0 && moved > 0,
         "the walk reached a kit control out of view: {canvases} canvases, {moved} moved"
     );
-    shell.click("First pass: clean and mark");
-    shell.type_text(" Keep the bard’s rhymes.");
+    shell.type_in("First pass: clean and mark", " Keep the bard’s rhymes.");
     // The first editor's long text takes the wheel over it, as any text with room to scroll
     // does; beside the form, the wheel scrolls the tab.
     shell.scroll(beside, wheel(-2000.0), gpui::Modifiers::default());
-    shell.click("Second pass: check and summarize");
-    shell.type_text(" Short.");
+    shell.type_in("Second pass: check and summarize", " Short.");
     // The keyboard is never caught in an editor of several lines: Tab leaves it and types no
     // indent, and Shift+Tab comes back to it.
     let typed = prompt(&mut shell, Prompt::Review);
@@ -556,11 +551,7 @@ fn recording_tab() {
     assert!(shell.read_app(|app| app.settings_tab == SettingsTab::Recording));
     shell.expect_no_target("Table microphone", "the list is closed");
     shell.press("enter");
-    assert!(
-        shell.has_target("Table microphone"),
-        "the input drop-down has the keyboard: {:?}",
-        crate::gui::kit::probe::names()
-    );
+    shell.expect_bounds("Table microphone", "the input drop-down has the keyboard");
     // The drop-down shows the form's choice, also before Save; the input in use changes on
     // Save only.
     shell.click("Table microphone");
@@ -644,7 +635,7 @@ fn signed_in_remote_list_and_link() {
         .expect("a campaign linked elsewhere")
         .clone();
     shell.click("D&D Beyond campaign link");
-    assert!(shell.has_target(&name), "the blocked choice is listed");
+    shell.expect_bounds(&name, "the blocked choice is listed");
     shell.capture("campaign-link__03-link-blocked-choice__1200x800");
     shell.click(&name);
     assert_eq!(
@@ -729,20 +720,15 @@ fn signed_in_remote_list_and_link() {
     // Add… opened by a key with its row at the column's bottom edge, in a window short enough
     // that the list scrolls: the form comes into view in one move of the column, its reveal in
     // place of its name field's own ask.
-    let mut shell = Shell::with_size(
-        "signed-in-short",
-        Seed::Campaign,
-        size(px(960.0), px(480.0)),
-    );
+    let mut shell = Shell::sized("signed-in-short", Seed::Campaign, 960.0, 480.0);
     // Shorter than the smallest Splat is built for: the page opens as a link opens it.
-    shell.update(|root, _, cx| root.show_page(Page::Settings, cx));
+    shell.show_page(Page::Settings);
     remote_list(&mut shell);
     // The last campaign with Add…, its row at the column's bottom edge.
-    let last = shell.read(|root| {
-        root.app
-            .dndbeyond
+    let last = shell.read_app(|app| {
+        app.dndbeyond
             .remotes()
-            .filter(|remote| !root.app.campaigns.is_added(remote.id))
+            .filter(|remote| !app.campaigns.is_added(remote.id))
             .last()
             .map(|remote| remote.name.to_string())
             .expect("a campaign to add")
@@ -792,7 +778,7 @@ fn connect_from_the_add_form_comes_into_view() {
     let mut shell = Shell::with_size("settings", Seed::Campaign, size(px(960.0), height));
     // The window is shorter than the smallest Splat is built for (960 x 1080), so the rail's
     // lower targets do not fit in it: the page opens as a link opens it.
-    shell.update(|root, _, cx| root.show_page(Page::Settings, cx));
+    shell.show_page(Page::Settings);
     shell.settle();
     if !shell.has_target("connect your account") {
         shell.click("Add campaign");

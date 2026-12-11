@@ -979,11 +979,9 @@ pub fn title_with_art(title: &str, subtitle: &str, entry: Option<&Entry>, cx: &A
         .items_start()
         .gap(M)
         .child(
-            div()
+            kit::v_flex()
                 .flex_1()
                 .min_w(XXL)
-                .flex()
-                .flex_col()
                 .child(parts::title(title.to_owned()))
                 .child(parts::subtitle(subtitle)),
         )

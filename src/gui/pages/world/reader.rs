@@ -338,7 +338,7 @@ pub(crate) fn link_choices(
         return None;
     }
     let c = theme::colors();
-    let mut column = div().flex().flex_col();
+    let mut column = kit::v_flex();
     column = column.child(kit::text(
         theme::Type::Small,
         c.muted,
@@ -386,7 +386,7 @@ pub(crate) fn render_reader(
     let form_focused = jump.focused(&[Field::Status], window, cx);
     let text_focused = jump.focused(&[Field::Text], window, cx);
     let compact = host.reader(root).compact;
-    let mut column = div().flex().flex_col().w_full().pb(theme::L);
+    let mut column = kit::v_flex().w_full().pb(theme::L);
     // A link to several notes waits for the DM's choice, above the text.
     column = column.children(link_choices(root, host, index, cx));
     column = column.child(title_line(root, host, item, index, campaign, cx));
@@ -1156,10 +1156,7 @@ fn values(
             .wrap()
             .on_click(on_item(cx, host, id, go(index.items[at].entry.id)))
             .into_any_element(),
-            ValueShown::PlaceChoices(words) => div()
-                .flex()
-                .flex_row()
-                .items_center()
+            ValueShown::PlaceChoices(words) => kit::h_flex()
                 .gap(theme::XS)
                 .child(kit::icon(icons::WARN, theme::Type::Body, c.result.warning))
                 .child(

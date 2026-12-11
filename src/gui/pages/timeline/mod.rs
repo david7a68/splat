@@ -694,10 +694,7 @@ fn filters(root: &SplatRoot, page_width: Pixels, cx: &mut Context<SplatRoot>) ->
         }
         None => new_events.chosen("No session", None),
     };
-    let adds_to = div()
-        .flex()
-        .flex_row()
-        .items_center()
+    let adds_to = kit::h_flex()
         .gap(S)
         .child(kit::secondary_text("Adds to"))
         .child(new_events.on_pick(|root, pick, _, cx| {

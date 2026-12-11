@@ -258,10 +258,8 @@ fn row(aligned: &Aligned, at: usize, ty: Type, after: Pixels) -> gpui::AnyElemen
             .into_any_element(),
         }
     };
-    div()
+    super::flex_row()
         .w_full()
-        .flex()
-        .flex_row()
         .items_stretch()
         .gap(S)
         .child(cell(0))

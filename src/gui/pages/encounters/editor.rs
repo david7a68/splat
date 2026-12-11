@@ -844,9 +844,7 @@ fn roster_row(
         // a wrap never parts the mark from its words.
         let index = row.index;
         line = line.child(div().child(" · ")).child(
-            div()
-                .flex()
-                .flex_row()
+            kit::flex_row()
                 .items_baseline()
                 .whitespace_nowrap()
                 .child(small_icon(icons::WARN, c.result.warning).mr(XS))
@@ -1764,9 +1762,7 @@ fn result_row(
         .max_w_full()
         .min_w_0()
         .child(
-            div()
-                .flex()
-                .flex_row()
+            kit::flex_row()
                 .items_baseline()
                 .min_w_0()
                 .child(div().flex().min_w_0().child(name_link(row, cx)))
