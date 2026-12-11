@@ -5,7 +5,7 @@
 }: let
   # GUI test captures (`gui::harness`) use an Intel or AMD GPU when there is one, otherwise
   # Mesa's software Vulkan driver.
-  lavapipe = "${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.x86_64.json";
+  lavapipe = "${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.${pkgs.stdenv.hostPlatform.parsed.cpu.name}.json";
   withSoftwareVulkan = command: ''
     case ":$VK_DRIVER_FILES:" in
       *":${lavapipe}:"*) ;;
@@ -48,7 +48,7 @@ in {
         0x1002) driver=radeon ;;
         *) continue ;;
       esac
-      drivers="''${drivers:+$drivers:}${pkgs.mesa}/share/vulkan/icd.d/''${driver}_icd.x86_64.json"
+      drivers="''${drivers:+$drivers:}${pkgs.mesa}/share/vulkan/icd.d/''${driver}_icd.${pkgs.stdenv.hostPlatform.parsed.cpu.name}.json"
     done
     export VK_DRIVER_FILES="''${drivers:-${lavapipe}}"
   '';
