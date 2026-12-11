@@ -114,7 +114,6 @@ pub enum Act<'a> {
 struct Record<'a> {
     rules: &'a Rules,
     state: &'a State,
-    session: Option<Uuid>,
     new_id: fn() -> Uuid,
 }
 
@@ -132,16 +131,15 @@ impl Act<'_> {
         let record = Record {
             rules,
             state,
-            session,
             new_id,
         };
-        match self {
+        let entries = match self {
             Act::Press {
                 key,
                 instance,
                 action,
                 asked,
-            } => press_op(record, key, instance, action, asked),
+            } => press_entries(record, key, instance, action, asked)?,
             Act::Set {
                 key,
                 instance,
@@ -161,10 +159,9 @@ impl Act<'_> {
                 };
                 let entry =
                     change_entry(record, &mut HashMap::new(), key, instance, &change, None)?;
-                Ok(stamp(vec![entry], session, new_id))
+                vec![entry]
             }
             Act::Roll { drawn, table } => {
-                let notice = &drawn.id;
                 let open = open_as_drawn(state, drawn)?;
                 let mark = mark_of(rules, open).ok_or(Refused::Changed(Part::Mark))?;
                 let names = mark
@@ -180,23 +177,18 @@ impl Act<'_> {
                     Some(names.get(rolled).ok_or(Refused::EveryNameRolled)?.clone())
                 };
                 let (_, value, row) = roll_table(rules, table, new_id)?;
-                Ok(stamp(
-                    vec![Entry {
-                        notice: Some(notice.clone()),
-                        roll: Some(Roll::Table(TableRoll {
-                            table: table.to_owned(),
-                            name,
-                            value,
-                            row,
-                        })),
-                        ..Entry::default()
-                    }],
-                    session,
-                    new_id,
-                ))
+                vec![Entry {
+                    notice: Some(open.id.clone()),
+                    roll: Some(Roll::Table(TableRoll {
+                        table: table.to_owned(),
+                        name,
+                        value,
+                        row,
+                    })),
+                    ..Entry::default()
+                }]
             }
             Act::Done { drawn, ticked } => {
-                let notice = &drawn.id;
                 let open = open_as_drawn(state, drawn)?;
                 let mark = mark_of(rules, open).ok_or(Refused::Changed(Part::Mark))?;
                 if mark.changes.len() != ticked.len() {
@@ -204,35 +196,23 @@ impl Act<'_> {
                 }
                 // The label of the notice's end, as `label` names it.
                 let why = format!("{} done", open.name(rules));
-                let mut values = HashMap::new();
-                let mut entries = Vec::new();
-                for (change, _) in mark.changes.iter().zip(ticked).filter(|(_, on)| **on) {
-                    let target = change.tracker.as_deref().unwrap_or(&open.key);
-                    let instance = change.instance.as_deref().or(open.instance.as_deref());
-                    let mut entry =
-                        change_entry(record, &mut values, target, instance, change, None)?;
-                    entry.why = Some(why.clone());
-                    entries.push(entry);
-                }
+                let changes = mark
+                    .changes
+                    .iter()
+                    .zip(ticked)
+                    .filter_map(|(change, on)| on.then_some(change));
+                let mut entries =
+                    record.changes(changes, &open.key, open.instance.as_deref(), &why, None)?;
                 entries.push(Entry {
-                    notice: Some(notice.clone()),
+                    notice: Some(open.id.clone()),
                     done: true,
                     ..Entry::default()
                 });
-                Ok(stamp(entries, session, new_id))
+                entries
             }
             Act::Dismiss { drawn } => {
-                let notice = &drawn.id;
-                open_as_drawn(state, drawn)?;
-                Ok(stamp(
-                    vec![Entry {
-                        notice: Some(notice.clone()),
-                        dismissed: true,
-                        ..Entry::default()
-                    }],
-                    session,
-                    new_id,
-                ))
+                let open = open_as_drawn(state, drawn)?;
+                vec![dismissed(open.id.clone())]
             }
             Act::DismissAll { drawn } => {
                 let open = open_as_drawn(state, drawn)?;
@@ -242,17 +222,26 @@ impl Act<'_> {
                 if open.days != drawn.days {
                     return Err(Refused::Changed(Part::DayCount));
                 }
-                let ends = open.days.iter().map(|day| Entry {
-                    notice: Some(NoticeRef::Day {
-                        mark: mark.clone(),
-                        day: *day,
-                    }),
-                    dismissed: true,
-                    ..Entry::default()
-                });
-                Ok(stamp(ends.collect(), session, new_id))
+                open.days
+                    .iter()
+                    .map(|&day| {
+                        dismissed(NoticeRef::Day {
+                            mark: mark.clone(),
+                            day,
+                        })
+                    })
+                    .collect()
             }
-        }
+        };
+        Ok(stamp(entries, session, new_id))
+    }
+}
+
+fn dismissed(id: NoticeRef) -> Entry {
+    Entry {
+        notice: Some(id),
+        dismissed: true,
+        ..Entry::default()
     }
 }
 
@@ -335,7 +324,7 @@ fn change_entry(
         instance: place.1.clone(),
         ..Entry::default()
     };
-    let after = match (
+    match (
         change.set,
         change
             .add
@@ -347,27 +336,21 @@ fn change_entry(
         (Some(set), _) => {
             entry.set = Some(set);
             entry.was = Some(before);
-            set
         }
-        (None, Some(Add::Number(n))) => {
-            entry.add = Some(n);
-            before + n
-        }
+        (None, Some(Add::Number(n))) => entry.add = Some(n),
         (None, Some(Add::Dice(dice))) => {
             let (total, faces) =
                 roll_dice(&dice, new_id).ok_or_else(|| Refused::BadAmount(target.name.clone()))?;
             entry.add = Some(total);
             entry.roll = Some(Roll::Dice(faces_text(&dice, &faces)));
-            before + total
         }
         (None, Some(Add::Ask { minus })) => {
             let typed = asked.ok_or(Refused::NoNumber)?;
-            let n = if minus { -typed } else { typed };
-            entry.add = Some(n);
-            before + n
+            entry.add = Some(if minus { -typed } else { typed });
         }
         (None, None) => return Err(Refused::NoAmount(target.name.clone())),
-    };
+    }
+    let after = entry.value_after(before);
     if let Some(min) = target.min
         && after < min
         && after < before
@@ -392,21 +375,40 @@ fn stamp(mut entries: Vec<Entry>, session: Option<Uuid>, new_id: fn() -> Uuid) -
     Op::Append(entries)
 }
 
+impl Record<'_> {
+    /// A change uses the pressed line unless it names another one. Each change reads the
+    /// values left by the changes before it, without writing to the ledger.
+    fn changes<'a>(
+        self,
+        changes: impl IntoIterator<Item = &'a Change>,
+        key: &str,
+        instance: Option<&str>,
+        label: &str,
+        asked: Option<i64>,
+    ) -> Result<Vec<Entry>, Refused> {
+        let mut values = HashMap::new();
+        changes
+            .into_iter()
+            .map(|change| {
+                let target = change.tracker.as_deref().unwrap_or(key);
+                let line = change.instance.as_deref().or(instance);
+                let mut entry = change_entry(self, &mut values, target, line, change, asked)?;
+                entry.why = Some(label.to_owned());
+                Ok(entry)
+            })
+            .collect()
+    }
+}
+
 /// The entries of a quick action, pressed on one line.
-fn press_op(
+fn press_entries(
     context: Record<'_>,
     key: &str,
     instance: Option<&str>,
     action: QuickRef<'_>,
     asked: Option<i64>,
-) -> Result<Op, Refused> {
-    let Record {
-        rules,
-        session,
-        new_id,
-        ..
-    } = context;
-    let label = action.label;
+) -> Result<Vec<Entry>, Refused> {
+    let Record { rules, new_id, .. } = context;
     let def = rules
         .def(key)
         .ok_or_else(|| Refused::UnknownTracker(key.to_owned()))?;
@@ -414,30 +416,18 @@ fn press_op(
         return Err(Refused::Changed(Part::Name));
     }
     let quick = find_quick(def, action)?;
+    let one;
     let changes = if quick.changes.is_empty() {
-        vec![Change {
-            tracker: None,
-            instance: None,
-            add: quick.add.clone(),
-            set: quick.set,
-        }]
+        one = quick.one_change();
+        std::slice::from_ref(&one)
     } else {
-        quick.changes.clone()
+        &quick.changes
     };
-    let mut values = HashMap::new();
-    let mut entries = Vec::new();
-    for change in &changes {
-        let target = change.tracker.as_deref().unwrap_or(key);
-        // A change that names its line with `for:` goes there, else to the line pressed.
-        let line = change.instance.as_deref().or(instance);
-        let mut entry = change_entry(context, &mut values, target, line, change, asked)?;
-        entry.why = Some(label.to_owned());
-        entries.push(entry);
-    }
+    let mut entries = context.changes(changes, key, instance, action.label, asked)?;
     if let Some(table) = &quick.table {
         let (dice, _, row) = roll_table(rules, table, new_id)?;
         entries[0].roll = Some(Roll::Dice(dice));
         entries[0].row = Some(row);
     }
-    Ok(stamp(entries, session, new_id))
+    Ok(entries)
 }

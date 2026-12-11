@@ -26,3 +26,27 @@ fn workspace() -> &'static std::path::Path {
         .and_then(std::path::Path::parent)
         .expect("workspace root")
 }
+
+/// Read the Rust sources below each workspace folder for the source checks.
+#[cfg(test)]
+fn rust_sources(folders: &[&str], mut visit: impl FnMut(&str, &str)) {
+    fn walk(folder: &std::path::Path, visit: &mut impl FnMut(&str, &str)) {
+        for entry in std::fs::read_dir(folder).expect("read source folder") {
+            let path = entry.expect("source entry").path();
+            if path.is_dir() {
+                walk(&path, visit);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                let name = path
+                    .strip_prefix(workspace())
+                    .expect("workspace source")
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                let text = std::fs::read_to_string(&path).expect("read source file");
+                visit(&name, &text);
+            }
+        }
+    }
+    for folder in folders {
+        walk(&workspace().join(folder), &mut visit);
+    }
+}

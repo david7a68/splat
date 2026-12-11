@@ -23,7 +23,7 @@ thread_local! {
 
 /// How many results keys were dropped so far: a change means a result may be dead.
 pub(super) fn dead_keys() -> u64 {
-    DEAD_KEYS.with(std::cell::Cell::get)
+    DEAD_KEYS.get()
 }
 
 /// The value the key's `Arc` holds: its drop, when the last copy of the draft goes, raises

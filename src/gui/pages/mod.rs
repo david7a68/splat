@@ -1,11 +1,11 @@
 //! The page areas, one folder each. The shell (`gui::SplatRoot`) calls each area through the
 //! hooks below.
 //!
-//! Every area has:
+//! The hooks for an area are:
 //! - `State`: its GPUI-only state (scroll handles, focus handles, which row a menu is open on),
 //!   kept in `SplatRoot::pages`. The app's own state stays in `root.app` (`crate::Splat`).
-//! - `init(root, window, cx)`: once, when the root is built.
-//! - `poll(root, window, cx)`: once per frame, before anything draws (after the background polls,
+//! - `init(root, window, cx)` for work that runs once, when the root is built.
+//! - `poll(root, window, cx)` for work that runs once per frame, before anything draws (after the background polls,
 //!   before `Splat::route`).
 //! - its render hooks, each `fn(&mut SplatRoot, &mut Window, &mut Context<SplatRoot>) ->
 //!   AnyElement`: the page (`render`), and the bands and panels the shell places for it.
@@ -58,36 +58,24 @@ pub struct States {
 
 /// Each area's `init`, once, when the root is built.
 pub(crate) fn init(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
-    campaigns::init(root, window, cx);
-    encounters::init(root, window, cx);
-    library::init(root, window, cx);
     lookup::init(root, window, cx);
-    party::init(root, window, cx);
     reader::init(root, window, cx);
     run::init(root, window, cx);
-    screen::init(root, window, cx);
     sessions::init(root, window, cx);
-    settings::init(root, window, cx);
-    timeline::init(root, window, cx);
-    trackers::init(root, window, cx);
     world::init(root, window, cx);
 }
 
 /// Each area's `poll`, once per frame before anything draws.
 pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
-    campaigns::poll(root, window, cx);
     encounters::poll(root, window, cx);
     library::poll(root, window, cx);
     lookup::poll(root, window, cx);
     party::poll(root, window, cx);
-    reader::poll(root, window, cx);
     run::poll(root, window, cx);
     screen::poll(root, window, cx);
     sessions::poll(root, window, cx);
     settings::poll(root, window, cx);
     timeline::poll(root, window, cx);
-    trackers::poll(root, window, cx);
-    world::poll(root, window, cx);
 }
 
 /// Once per frame, after the frame logic has routed what each page and Lookup show and before

@@ -127,6 +127,10 @@ pub struct TableRoll {
 }
 
 impl Entry {
+    pub(super) fn value_after(&self, before: i64) -> i64 {
+        self.set.unwrap_or(before + self.add.unwrap_or(0))
+    }
+
     /// The entries of one act: those that share its `use`, or itself.
     pub fn same_press(&self, other: &Entry) -> bool {
         match (&self.press, &other.press) {
@@ -185,6 +189,19 @@ impl Ledger {
         Ok(format!("---\n{yaml}---\n{body}"))
     }
 
+    /// The place of an entry as read, or a refusal when its ID now holds different fields.
+    pub fn position_as_read(
+        &self,
+        entry: &Entry,
+        part: super::Part,
+    ) -> Result<Option<usize>, super::Refused> {
+        let at = self.changes.iter().position(|old| old.id == entry.id);
+        if at.is_some_and(|at| self.changes[at] != *entry) {
+            return Err(super::Refused::Changed(part));
+        }
+        Ok(at)
+    }
+
     /// The list after `op`, or why it cannot be applied to this list.
     pub fn apply(&self, op: &Op) -> Result<Self, super::Refused> {
         use super::{Part, Refused};
@@ -199,41 +216,25 @@ impl Ledger {
             }
             Op::Remove(entries) => {
                 for entry in entries {
-                    match next.changes.iter().position(|old| old.id == entry.id) {
-                        Some(at) if next.changes[at] == *entry => {
-                            next.changes.remove(at);
-                        }
-                        // Gone already: an earlier try or an edit took it out.
-                        None => {}
-                        Some(_) => {
-                            return Err(Refused::Changed(Part::Entry));
-                        }
+                    // Gone already: an earlier try or an edit took it out.
+                    if let Some(at) = next.position_as_read(entry, Part::Entry)? {
+                        next.changes.remove(at);
                     }
                 }
             }
             Op::Restore(placed) => {
                 for (after, entry) in placed {
-                    match next.changes.iter().find(|old| old.id == entry.id) {
-                        // Back already: an earlier try put it there.
-                        Some(old) if old == entry => continue,
-                        Some(_) => {
-                            return Err(Refused::Changed(Part::Entry));
-                        }
-                        None => {}
+                    // Back already: an earlier try put it there.
+                    if next.position_as_read(entry, Part::Entry)?.is_some() {
+                        continue;
                     }
+                    // The place is named by the whole entry before it, as it was read.
                     let at = match after {
                         None => 0,
                         Some(after) => {
-                            let at = next
-                                .changes
-                                .iter()
-                                .position(|old| old.id == after.id)
-                                .ok_or(Refused::Gone(Part::EntryBefore))?;
-                            // The place is named by the whole entry before it, as it was read.
-                            if next.changes[at] != *after {
-                                return Err(Refused::Changed(Part::EntryBefore));
-                            }
-                            at + 1
+                            next.position_as_read(after, Part::EntryBefore)?
+                                .ok_or(Refused::Gone(Part::EntryBefore))?
+                                + 1
                         }
                     };
                     next.changes.insert(at, entry.clone());

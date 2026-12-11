@@ -898,9 +898,7 @@ pub(super) fn render(
         }
     };
     let actions = (!view.actions.is_empty()).then(|| {
-        let actions = div()
-            .flex()
-            .flex_row()
+        let actions = kit::flex_row()
             .flex_none()
             .items_center()
             .gap(XS)
@@ -920,10 +918,7 @@ pub(super) fn render(
         px(0.0)
     };
     let (controls, inline, below) = if actions_below {
-        let below = div()
-            .flex()
-            .flex_row()
-            .items_center()
+        let below = kit::h_flex()
             .justify_end()
             .gap(S)
             .h(action_room)
@@ -935,10 +930,7 @@ pub(super) fn render(
     } else {
         (controls, actions, None)
     };
-    let title_line = div()
-        .flex()
-        .flex_row()
-        .items_center()
+    let title_line = kit::h_flex()
         .gap(S)
         .h(Density::Read.row())
         .flex_none()
@@ -950,12 +942,10 @@ pub(super) fn render(
         .children(inline);
     // The rule under the title line: a hairline, or the accent while the tile holds the
     // keyboard, in one slot of the accent's width.
-    let rule = div()
+    let rule = kit::v_flex()
         .h(theme::UNDERLINE_WIDTH)
         .w_full()
         .flex_none()
-        .flex()
-        .flex_col()
         .justify_end()
         .child(
             div()
@@ -967,9 +957,7 @@ pub(super) fn render(
                 })
                 .bg(if focused { c.accent } else { c.hairline }),
         );
-    let header = div()
-        .flex()
-        .flex_col()
+    let header = kit::v_flex()
         .child(title_line)
         .children(below)
         .child(rule)
@@ -1008,9 +996,7 @@ pub(super) fn render(
             let room = height - Density::Read.row() - strip - theme::UNDERLINE_WIDTH - S;
             let foot_height = Density::Read.control() + S;
             let content = match foot.filter(|_| room >= slot + foot_height) {
-                Some(foot) => div()
-                    .flex()
-                    .flex_col()
+                Some(foot) => kit::v_flex()
                     .size_full()
                     .child(div().flex_1().min_h_0().child(rows))
                     .child(
@@ -1114,9 +1100,7 @@ fn body(body: Body) -> AnyElement {
     match body {
         Body::Content(content) | Body::Fills(content) => content,
         Body::Rows(rows) => rows.rows,
-        Body::Empty { words, action } => div()
-            .flex()
-            .flex_col()
+        Body::Empty { words, action } => kit::v_flex()
             .items_start()
             .gap(S)
             .child(kit::text(Type::Body, c.muted, words))
@@ -1124,10 +1108,8 @@ fn body(body: Body) -> AnyElement {
             .into_any_element(),
         // The warning mark is the title line's status (`render`): the words start at the text
         // edge, as every other state's do.
-        Body::Missing { words, next } => div()
+        Body::Missing { words, next } => kit::v_flex()
             .min_w_0()
-            .flex()
-            .flex_col()
             .child(missing_words(words))
             .children(next.map(|next| kit::text(Type::Body, c.muted, next)))
             .into_any_element(),
@@ -1140,7 +1122,7 @@ fn body(body: Body) -> AnyElement {
 pub(super) fn missing_words(words: impl Into<SharedString>) -> AnyElement {
     div()
         .min_w_0()
-        .child(kit::text(Type::Body, colors().text, words.into()))
+        .child(kit::body_text(words.into()))
         .into_any_element()
 }
 
@@ -1433,18 +1415,11 @@ pub(super) fn rows(
     // rows' room is known only once they are laid out.
     let revealer = {
         let scroll = scroll.clone();
-        gpui::canvas(
-            move |bounds, _, _| {
-                if let Some(at) = reveal.at(&kept_room, bounds.size.height) {
-                    scroll.scroll_to_item(at, gpui::ScrollStrategy::Nearest);
-                }
-            },
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
+        kit::on_prepaint(move |bounds, _, _| {
+            if let Some(at) = reveal.at(&kept_room, bounds.size.height) {
+                scroll.scroll_to_item(at, gpui::ScrollStrategy::Nearest);
+            }
+        })
     };
     let name = key.element_name();
     // A narrow tile's second acts take a line under the words, in every row when any row has one.
@@ -1742,11 +1717,9 @@ fn row_element(
     let line = if under {
         // Under the words, at their edge: the row's padding, less the button's own.
         line.flex().flex_col().on_key_down(keys).child(row).child(
-            div()
+            kit::flex_row()
                 .flex_1()
                 .pl(kit::list::STEADY_INSET)
-                .flex()
-                .flex_row()
                 .items_start()
                 .gap(XS)
                 .children(buttons)
@@ -1772,9 +1745,7 @@ fn row_element(
 /// A row's line with its open menu's layer after it, which opens from there.
 fn with_menu(line: gpui::Div, layer: Option<AnyElement>) -> AnyElement {
     match layer {
-        Some(layer) => div()
-            .flex()
-            .flex_col()
+        Some(layer) => kit::v_flex()
             .w_full()
             .child(line)
             .child(layer)
@@ -1783,25 +1754,19 @@ fn with_menu(line: gpui::Div, layer: Option<AnyElement>) -> AnyElement {
     }
 }
 
-/// Up (`step` -1) or Down (1) in tile `key`'s rows: the keyboard goes to the row before or
-/// after the one that has it (from the tile itself, the first or the last), and that row comes
-/// into view. False when the tile has no rows.
+/// Up or Down in a tile's rows: focus the next row and bring it into view.
 pub(super) fn step_rows(
     root: &mut SplatRoot,
     key: &TabKey,
-    step: isize,
+    command: kit::ListCommand,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> bool {
     let state = root.pages.screen.tab(key, cx);
+    let active = state.row_focus.held(window, cx);
     let count = state.row_focus.handles.len();
-    if count == 0 {
+    let Some(kit::ListEffect::Select(next)) = command.effect(active.into(), count, 1) else {
         return false;
-    }
-    let next = match state.row_focus.held(window, cx) {
-        Some(at) => (at as isize + step).clamp(0, count as isize - 1) as usize,
-        None if step > 0 => 0,
-        None => count - 1,
     };
     state
         .rows
@@ -1867,16 +1832,12 @@ pub(super) fn result_lines_at(
         id,
         &scope(key),
         lines,
-        cx.listener(
-            move |root, pressed: &kit::messages::Pressed<TileAct>, _, cx| {
-                if root.app.page == crate::Page::Screen
-                    && let Some(press) = pressed.take()
-                {
-                    tiles::press(root, &target, &owner, press, cx);
-                    cx.notify();
-                }
-            },
-        ),
+        kit::messages::handler(cx, move |root, press, _, cx| {
+            if root.app.page == crate::Page::Screen {
+                tiles::press(root, &target, &owner, press, cx);
+                cx.notify();
+            }
+        }),
     )
 }
 
@@ -1948,7 +1909,7 @@ mod tests {
             let long = RowList::new((0..5_000).map(|n| (format!("r{n}"), ROW)));
             assert_eq!(rows.follow(&long, window, cx), Follow::Stays);
             window.focus(&rows.handles[4_999].row, cx);
-            let reads = || HELD_READS.with(std::cell::Cell::get);
+            let reads = || HELD_READS.get();
             let before = reads();
             assert_eq!(rows.held(window, cx), Some(4_999));
             assert_eq!(reads() - before, 5_000, "the focus moved: one look");
@@ -1965,7 +1926,7 @@ mod tests {
             );
             // No rows, with a row holding the keyboard: the state goes once.
             window.focus(&rows.handles[0].row, cx);
-            let before = CLEARED.with(|cleared| cleared.get());
+            let before = CLEARED.get();
             assert!(rows.clear(window, cx), "a row had the keyboard");
             assert!(rows.handles.is_empty() && rows.list.is_none());
             assert!(
@@ -1973,7 +1934,7 @@ mod tests {
                 "a second frame with no rows does nothing"
             );
             assert_eq!(
-                CLEARED.with(|cleared| cleared.get()) - before,
+                CLEARED.get() - before,
                 1,
                 "the rows' state goes once across two frames with no rows"
             );

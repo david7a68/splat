@@ -6,13 +6,12 @@
 //! ```ignore
 //! kit::Section::new("cookie-help", "How to get your sign-in cookie", state.cookie_help)
 //!     .on_toggle(cx.listener(|root, open: &bool, _, cx| { root.pages.settings.cookie_help = *open; cx.notify() }))
-//!     .child(kit::text(Type::Body, c.text, "1. Sign in…"))
+//!     .child(kit::body_text("1. Sign in…"))
 //! ```
 use super::{button::element_name, target};
 use crate::gui::icons;
-use crate::gui::theme::{
-    Density, FOCUS_WIDTH, ICON_SLOT, RADIUS_CONTROL, S, Type, TypeExt, XS, colors,
-};
+use crate::gui::kit::v_flex;
+use crate::gui::theme::{Density, ICON_SLOT, RADIUS_CONTROL, S, Type, TypeExt, XS, colors};
 use gpui::{
     AnyElement, App, ElementId, IntoElement, ParentElement, RenderOnce, SharedString, Styled,
     Window, div, prelude::*,
@@ -45,24 +44,18 @@ impl Section {
         }
     }
 
-    /// The title cannot open or close now, with the reason on hover.
-    pub fn blocked(mut self, reason: Option<impl Into<SharedString>>) -> Self {
-        self.blocked = reason.map(Into::into);
-        self
+    properties! {
+        /// The title cannot open or close now, with the reason on hover.
+        blocked(reason),
+        /// A collapsing content issue count (`issue_count_title`): the warning icon and colour
+        /// before the title, so the count reads as a status on every page.
+        warning,
     }
 
-    /// A collapsing content issue count (`issue_count_title`): the warning icon and colour
-    /// before the title, so the count reads as a status on every page.
-    pub fn warning(mut self) -> Self {
-        self.warning = true;
-        self
-    }
-
-    /// The DM opened (`true`) or closed it.
-    pub fn on_toggle(mut self, handler: impl Fn(&bool, &mut Window, &mut App) + 'static) -> Self {
-        self.on_toggle = Some(Rc::new(handler));
-        self
-    }
+    event_handler!(
+        /// The DM opened (`true`) or closed it.
+        on_toggle(&bool)
+    );
 }
 
 impl ParentElement for Section {
@@ -138,15 +131,8 @@ impl RenderOnce for Section {
         let header = target(header, self.title.clone());
         let header = target(header, element_name(&self.id));
         let _ = enabled;
-        div().flex().flex_col().child(header).when(open, |section| {
-            section.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(XS)
-                    .pl(ICON_SLOT)
-                    .children(self.body),
-            )
+        v_flex().child(header).when(open, |section| {
+            section.child(v_flex().gap(XS).pl(ICON_SLOT).children(self.body))
         })
     }
 }

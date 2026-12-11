@@ -176,23 +176,17 @@ pub(crate) fn render(
     } else {
         (Some(copy), None)
     };
-    let heading = div()
-        .flex()
-        .flex_row()
-        .items_center()
+    let heading = kit::h_flex()
         .gap(S)
         .min_h(Density::Read.control())
         .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
+            kit::h_flex()
                 .gap(XS)
                 .min_w_0()
                 .flex_1()
                 .child(kit::icon(kind_icon, Type::Small, c.muted))
                 .when(!kind_word.is_empty(), |line| {
-                    line.child(kit::text(Type::Small, c.muted, kind_word).flex_none())
+                    line.child(kit::secondary_text(kind_word).flex_none())
                 })
                 .child(kit::text::one_line(Type::Heading, c.text, title.clone()).min_w_0())
                 .when(unsaved, |line| {
@@ -202,21 +196,20 @@ pub(crate) fn render(
         .children(copy_inline)
         .child(div().flex_none().w(status_room).child(kit::status(&now)))
         .child(menu);
-    let mut header = div().flex().flex_col().gap(XS).pr(M).child(heading);
+    let mut header = kit::v_flex().gap(XS).pr(M).child(heading);
     if let Some(copy) = copy_below {
-        header = header.child(div().flex().flex_row().child(copy));
+        header = header.child(kit::flex_row().child(copy));
     }
     if let Some(reason) = saving_blocked(book) {
-        header = header.child(kit::text(Type::Small, c.muted, reason));
+        header = header.child(kit::secondary_text(reason));
     }
     let owner = id.to_owned();
     let title_field = kit::TextField::new(part(id, "title"), event.title.clone())
         .name("Title")
         .focus(focus_title)
-        .on_change(cx.listener(move |root, words: &str, _, cx| {
+        .on_change(kit::on_edit(cx, move |root, words: &str| {
             let words = words.to_owned();
             edit(root, &owner, |event| event.title = words);
-            cx.notify();
         }));
     header = header
         .child(kit::rule())
@@ -239,38 +232,25 @@ pub(crate) fn render(
         column_height > px(0.0) && column_height - header_height < Density::Read.control();
     let header = {
         let room = room.clone();
-        div().relative().child(header).child(
-            gpui::canvas(
-                move |bounds, window, _| {
-                    let (old, column) = room.get();
-                    if old != bounds.size.height {
-                        room.set((bounds.size.height, column));
-                        window.refresh();
-                    }
-                },
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full(),
-        )
+        div()
+            .relative()
+            .child(header)
+            .child(kit::on_prepaint(move |bounds, window, _| {
+                let (old, column) = room.get();
+                if old != bounds.size.height {
+                    room.set((bounds.size.height, column));
+                    window.refresh();
+                }
+            }))
     };
-    let column_probe = gpui::canvas(
-        move |bounds, window, _| {
-            let (header, old) = room.get();
-            if old != bounds.size.height {
-                room.set((header, bounds.size.height));
-                window.refresh();
-            }
-        },
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full();
-    let column = div().relative().flex().flex_col().size_full();
+    let column_probe = kit::on_prepaint(move |bounds, window, _| {
+        let (header, old) = room.get();
+        if old != bounds.size.height {
+            room.set((header, bounds.size.height));
+            window.refresh();
+        }
+    });
+    let column = kit::v_flex().relative().size_full();
     let column =
         if scrolls {
             column.child(kit::scroll::scroll_column_with(
@@ -304,11 +284,7 @@ fn form(
     let book = &root.app.timeline;
     let event = &book.events()[index];
     let starts = book.shape().starts()[index];
-    let mut form = div()
-        .flex()
-        .flex_col()
-        .w_full()
-        .max_w(crate::gui::theme::FORM_WIDTH);
+    let mut form = kit::v_flex().w_full().max_w(crate::gui::theme::FORM_WIDTH);
     // Kind.
     let day_start = starts
         .filter(|_| event.kind == Kind::Day)
@@ -324,11 +300,10 @@ fn form(
             Kind::ALL.iter().map(|kind| kind.word()),
             Kind::ALL.iter().position(|kind| *kind == event.kind),
         )
-        .on_select(cx.listener(move |root, at: &usize, _, cx| {
+        .on_select(kit::on_edit(cx, move |root, at: &usize| {
             if let Some(kind) = Kind::ALL.get(*at).copied() {
                 edit(root, &owner, |event| event.kind = kind);
             }
-            cx.notify();
         })),
     ));
     // How long, with the checks to follow it or not.
@@ -346,12 +321,11 @@ fn form(
                 .placeholder(hint)
                 .name("How long")
                 .focus(focus_length)
-                .on_change(cx.listener(move |root, words: &str, _, cx| {
+                .on_change(kit::on_edit(cx, move |root, words: &str| {
                     let book = &mut root.app.timeline;
                     if let Some(event) = book.events().iter().find(|e| e.id == owner).cloned() {
                         book.length.type_words(&event, words);
                     }
-                    cx.notify();
                 }))
                 .on_enter(crate::gui::pages::trackers::act(cx, move |root| {
                     crate::timeline::checks::commit_length(&mut root.app.timeline, &enter);
@@ -365,10 +339,9 @@ fn form(
                 .placeholder(hint)
                 .name("How long")
                 .focus(focus_length)
-                .on_change(cx.listener(move |root, words: &str, _, cx| {
+                .on_change(kit::on_edit(cx, move |root, words: &str| {
                     let words = words.to_owned();
                     edit(root, &owner, |event| event.duration = words);
-                    cx.notify();
                 }))
         };
         form = form.child(kit::field(
@@ -384,11 +357,7 @@ fn form(
         let restores = event.restores;
         let owner = id.to_owned();
         form = form.child(
-            div()
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .items_center()
+            kit::wrapping_row()
                 .gap(L)
                 .pb(S)
                 .child(kit::status(&status))
@@ -414,17 +383,14 @@ fn form(
     }
     // Starts and Ends; a length the clock cannot count takes Ends' place with its warning.
     if let Some(start) = starts.filter(|_| event.kind != Kind::Day) {
-        let mut line = div()
-            .flex()
-            .flex_row()
+        let mut line = kit::flex_row()
             .flex_wrap()
             .gap(S)
             .pb(M)
-            .child(kit::text(
-                Type::Small,
-                c.muted,
-                format!("Starts: {}", clock_words(start)),
-            ));
+            .child(kit::secondary_text(format!(
+                "Starts: {}",
+                clock_words(start)
+            )));
         line = match event.time_warning() {
             Some(warning) => line.child(
                 div()
@@ -432,14 +398,10 @@ fn form(
                     .child(kit::text(Type::Small, c.result.warning, warning))
                     .tooltip(kit::tooltip::tip(crate::timeline::TIME_REPAIR.into())),
             ),
-            None => line.child(kit::text(
-                Type::Small,
-                c.muted,
-                format!(
-                    "Ends: {}",
-                    clock_words(start.saturating_add(event.minutes()))
-                ),
-            )),
+            None => line.child(kit::secondary_text(format!(
+                "Ends: {}",
+                clock_words(start.saturating_add(event.minutes()))
+            ))),
         };
         form = form.child(line);
     }
@@ -458,15 +420,14 @@ fn form(
             None,
             kit::TextField::new(part(id, "place"), event.place.clone())
                 .name("Where")
-                .on_change(cx.listener(move |root, words: &str, _, cx| {
+                .on_change(kit::on_edit(cx, move |root, words: &str| {
                     let words = words.to_owned();
                     edit(root, &owner, |event| event.place = words);
-                    cx.notify();
                 })),
         )
         .pb(px(0.0)),
     );
-    let mut help = div().flex().flex_row().flex_wrap().gap(S).pb(L);
+    let mut help = kit::flex_row().flex_wrap().gap(S).pb(L);
     match root.app.timeline_page.place_help_of(&event.place) {
         PlaceHelp::None => {}
         PlaceHelp::Exact(place, name) => {
@@ -487,10 +448,9 @@ fn form(
                 let owner = id.to_owned();
                 help = help.child(
                     kit::Link::new(part(id, &format!("place-{at}")), name.clone()).on_click(
-                        cx.listener(move |root, _, _, cx| {
+                        kit::clicked(cx, move |root| {
                             let name = name.clone();
                             edit(root, &owner, |event| event.place = name);
-                            cx.notify();
                         }),
                     ),
                 );
@@ -535,10 +495,10 @@ fn form(
     );
     if let Some(session) = own.filter(|_| matches!(own_words, Some(Some(_)))) {
         form = form.child(
-            kit::Link::new(part(id, "open-session"), "Open this session").on_click(cx.listener(
-                move |root, _, _, cx| {
+            kit::Link::new(part(id, "open-session"), "Open this session").on_click(kit::clicked(
+                cx,
+                move |root| {
                     root.app.timeline_page.open_session = Some(session);
-                    cx.notify();
                 },
             )),
         );
@@ -550,11 +510,7 @@ fn form(
             "From the run",
             None,
             None,
-            kit::text(
-                Type::Body,
-                c.text,
-                crate::timeline::played_fight_summary(event, open),
-            ),
+            kit::body_text(crate::timeline::played_fight_summary(event, open)),
         ));
     }
     let owner = id.to_owned();
@@ -565,10 +521,9 @@ fn form(
         kit::TextEditor::new(part(id, "notes"), event.notes.clone())
             .name("Notes on this event")
             .rows(3)
-            .on_change(cx.listener(move |root, words: &str, _, cx| {
+            .on_change(kit::on_edit(cx, move |root, words: &str| {
                 let words = words.to_owned();
                 edit(root, &owner, |event| event.notes = words);
-                cx.notify();
             })),
     ));
     for (label, value) in &event.extra {
@@ -598,7 +553,7 @@ fn form(
         .filter(|session| session.mentions.iter().any(|m| m == id))
         .collect();
     if !mentions.is_empty() {
-        let mut links = div().flex().flex_col().items_start();
+        let mut links = kit::v_flex().items_start();
         for session in mentions {
             let target = session.id;
             links = links.child(
@@ -606,9 +561,8 @@ fn form(
                     part(id, &format!("mention-{target}")),
                     session.label.clone(),
                 )
-                .on_click(cx.listener(move |root, _, _, cx| {
+                .on_click(kit::clicked(cx, move |root| {
                     root.app.timeline_page.open_session = Some(target);
-                    cx.notify();
                 })),
             );
         }

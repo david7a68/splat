@@ -13,15 +13,15 @@
 //!   with `…` in the room its parent gives, and the whole words are its hover and its name.
 use super::focus::Ring;
 use super::{OnClick, target, tooltip::tip};
+use crate::gui::kit::wrapping_row;
 use crate::gui::theme::{
     CONTROL_HEIGHT, Density, FOCUS_WIDTH, HAIRLINE_WIDTH, ICON_SLOT, M, RADIUS_CONTROL, S, Type,
     TypeExt, XS, colors,
 };
 use gpui::{
-    App, ClickEvent, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, Pixels,
-    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
+    App, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
-use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Kind {
@@ -135,6 +135,23 @@ impl Button {
         Self::new(Kind::Secondary, id, label)
     }
 
+    /// The main action when this view gives it that role, otherwise a secondary action.
+    pub fn primary_when(
+        primary: bool,
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+    ) -> Self {
+        Self::new(
+            if primary {
+                Kind::Primary
+            } else {
+                Kind::Secondary
+            },
+            id,
+            label,
+        )
+    }
+
     /// A light action among words or in a row: no edge, `S` padding.
     pub fn quiet(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
         Self::new(Kind::Quiet, id, label)
@@ -158,22 +175,13 @@ impl Button {
         self
     }
 
-    /// The accessible name, when it says more than the words.
-    pub fn name(mut self, name: impl Into<SharedString>) -> Self {
-        self.name = Some(name.into());
-        self
-    }
-
-    /// Disabled with a reason, said on hover. `None` leaves it enabled.
-    pub fn blocked(mut self, reason: Option<impl Into<SharedString>>) -> Self {
-        self.blocked = reason.map(Into::into);
-        self
-    }
-
-    /// Words on hover that say more than the label.
-    pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
-        self.hint = Some(hint.into());
-        self
+    properties! {
+        /// The accessible name, when it says more than the words.
+        name(text),
+        /// Disabled with a reason, said on hover. `None` leaves it enabled.
+        blocked(reason),
+        /// Words on hover that say more than the label.
+        hint(text),
     }
 
     /// The control's height for its density (default `Scan`).
@@ -197,47 +205,26 @@ impl Button {
         self
     }
 
-    /// Shown as chosen (a toggle that is on): the selected fill and a field edge.
-    pub fn selected(mut self, selected: bool) -> Self {
-        self.selected = selected;
-        self
+    properties! {
+        /// Shown as chosen (a toggle that is on): the selected fill and a field edge.
+        selected(bool),
+        /// `Body` words instead of `Strong`.
+        plain,
+        /// A quiet action that starts a line: its words at the text edge, its padding and icon in the
+        /// gutter.
+        line_start,
+        /// At most as wide as its flex parent gives it: words that do not fit are cut with `…`, and once a frame
+        /// cut them, the whole words are its hover (its accessible name always is). A reason it is
+        /// blocked, or a hint, stays the hover. `line` gives this to every action.
+        fit,
+        /// As wide as its parent.
+        full_width,
     }
 
-    /// `Body` words instead of `Strong`.
-    pub fn plain(mut self) -> Self {
-        self.plain = true;
-        self
-    }
-
-    /// A quiet action that starts a line: its words at the text edge, its padding and icon in the
-    /// gutter.
-    pub fn line_start(mut self) -> Self {
-        self.line_start = true;
-        self
-    }
-
-    /// At most as wide as its flex parent gives it: words that do not fit are cut with `…`, and once a frame
-    /// cut them, the whole words are its hover (its accessible name always is). A reason it is
-    /// blocked, or a hint, stays the hover. `line` gives this to every action.
-    pub fn fit(mut self) -> Self {
-        self.fit = true;
-        self
-    }
-
-    /// As wide as its parent.
-    pub fn full_width(mut self) -> Self {
-        self.full_width = true;
-        self
-    }
-
-    /// What a press does.
-    pub fn on_click(
-        mut self,
-        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_click = Some(Rc::new(handler));
-        self
-    }
+    event_handler!(
+        /// What a press does.
+        on_click(&gpui::ClickEvent)
+    );
 
     /// Whether it is the view's one primary action (a dialog gives the keyboard to a safe one).
     pub(super) fn is_primary(&self) -> bool {
@@ -432,22 +419,13 @@ impl RenderOnce for Button {
                         .min_w_0()
                         .truncate()
                         .child(self.label.clone())
-                        .child(
-                            gpui::canvas(
-                                |_, _, _| {},
-                                move |bounds, _, window, cx| {
-                                    let now = bounds.size.width + px(0.5) < needs;
-                                    if *cut.read(cx) != now {
-                                        cut.update(cx, |cut, _| *cut = now);
-                                        window.refresh();
-                                    }
-                                },
-                            )
-                            .absolute()
-                            .top_0()
-                            .left_0()
-                            .size_full(),
-                        ),
+                        .child(super::on_paint(move |bounds, window, cx| {
+                            let now = bounds.size.width + px(0.5) < needs;
+                            if *cut.read(cx) != now {
+                                cut.update(cx, |cut, _| *cut = now);
+                                window.refresh();
+                            }
+                        })),
                 )
             }
             None => button.child(self.label.clone()),
@@ -530,27 +508,20 @@ pub fn line(actions: impl IntoIterator<Item = Button>) -> gpui::Div {
     // hang: at a line's start the action stands where `line_start` puts it, and after another
     // it stands `reach - hang` (at least `S`) after that one's frame.
     let reach = actions.iter().map(Button::hang).fold(px(0.0), Pixels::max) + S;
-    div()
-        .flex()
-        .flex_row()
-        .flex_wrap()
-        .items_center()
-        .gap_y(S)
-        .ml(-reach)
-        .children(
-            actions
-                .into_iter()
-                // An action shrinks only when it is alone on its line and still too wide.
-                // (A flex box, so the action shrinks with it; its own hang stays a margin.)
-                .map(|action| {
-                    div()
-                        .flex()
-                        .flex_shrink(1.0)
-                        .min_w_0()
-                        .ml(reach)
-                        .child(action)
-                }),
-        )
+    wrapping_row().gap_y(S).ml(-reach).children(
+        actions
+            .into_iter()
+            // An action shrinks only when it is alone on its line and still too wide.
+            // (A flex box, so the action shrinks with it; its own hang stays a margin.)
+            .map(|action| {
+                div()
+                    .flex()
+                    .flex_shrink(1.0)
+                    .min_w_0()
+                    .ml(reach)
+                    .child(action)
+            }),
+    )
 }
 
 /// A disabled control is drawn at this opacity.
@@ -595,17 +566,12 @@ impl IconButton {
         }
     }
 
-    /// Shown but not pressable (a stepper's − at its lowest value): drawn at the disabled
-    /// opacity, its press ignored. Its hover words stay.
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
-        self
-    }
-
-    /// Hover words that say more than the name (its key).
-    pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
-        self.hint = Some(hint.into());
-        self
+    properties! {
+        /// Shown but not pressable (a stepper's − at its lowest value): drawn at the disabled
+        /// opacity, its press ignored. Its hover words stay.
+        disabled(bool),
+        /// Hover words that say more than the name (its key).
+        hint(text),
     }
 
     /// A view toggle: shown on (selected fill) or off.
@@ -614,13 +580,7 @@ impl IconButton {
         self
     }
 
-    pub fn on_click(
-        mut self,
-        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_click = Some(Rc::new(handler));
-        self
-    }
+    event_handler!(on_click(&gpui::ClickEvent));
 }
 
 impl RenderOnce for IconButton {

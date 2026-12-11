@@ -42,12 +42,8 @@ pub(super) fn render(
         "world-footer",
         &super::detail_scope(),
         lines,
-        cx.listener(
-            |root: &mut SplatRoot, pressed: &kit::messages::Pressed<FooterAct>, _, cx| {
-                if let Some(press) = pressed.take() {
-                    self::pressed(root, press, cx);
-                }
-            },
-        ),
+        kit::messages::handler(cx, |root, press, _, cx| {
+            self::pressed(root, press, cx);
+        }),
     )
 }

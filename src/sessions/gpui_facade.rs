@@ -1,6 +1,5 @@
-//! What the GPUI Session page (`src/gui/pages/sessions/`) reads from the page's state and the
-//! acts it asks for. Toolkit-free. Each act calls the page's own methods, so a press makes one
-//! state change wherever it comes from. The GPUI view holds no copy of the page's logic; what it needs from a private field is read here.
+//! Toolkit-free views and actions for the GPUI Session page (`src/gui/pages/sessions/`).
+//! Actions shared with the rest of Sessions live in `page.rs`.
 use super::plan::Target;
 use super::{
     DraftState, Form, Note, Plan, ProcessingSettings, SessionAct, Sessions, Tab, Template, View,
@@ -287,14 +286,6 @@ impl Sessions {
             .is_some_and(super::Draft::needs_attention)
     }
 
-    pub fn gv_offers_list_toggle(&self, wide: bool) -> bool {
-        self.offers_list_toggle(wide)
-    }
-
-    pub fn gv_list_hides(&self) -> bool {
-        self.list_hides()
-    }
-
     /// The list stands beside the session (the last drawn page's width test), for `Ctrl+\`.
     pub fn gv_set_list_beside(&mut self, beside: bool) {
         self.list_beside = beside;
@@ -317,16 +308,6 @@ impl Sessions {
         self.templates_list_only = false;
         self.new_template = Some(String::new());
         self.template_error = None;
-    }
-
-    /// `Stop recording`, from the header or a record control.
-    pub fn gv_stop_recording(&mut self, ctx: &StateContext) {
-        self.finish_recording(ctx);
-    }
-
-    /// `New session` (the header, the empty state).
-    pub fn gv_open_form(&mut self) {
-        self.open_form();
     }
 
     /// The words of the page that replaces everything while the folder cannot be used.
@@ -629,20 +610,11 @@ impl Sessions {
         messages.into_plain()
     }
 
-    /// A press in the session page's footer (`session_press`).
-    pub fn gv_session_press(&mut self, press: FooterPress, book: &mut Book, plan: &Plan<'_>) {
-        self.session_press(press, book, plan);
-    }
-
     /// The footer of a pane whose body is the draft's editor (`draft_messages`).
     pub fn gv_draft_footer(&mut self, template: bool) -> Vec<FooterLine> {
         let frame = PaneFrame::new();
         let messages = self.draft_messages(&frame, template);
         messages.into_plain()
-    }
-
-    pub fn gv_draft_press(&mut self, press: FooterPress, template: bool) {
-        self.draft_press(press, template);
     }
 }
 
@@ -815,11 +787,6 @@ impl Sessions {
             play_this_one: dated.is_some() && self.selected == self.current(),
             start_primary: !self.run_open,
         }
-    }
-
-    /// The record line's `Play this one`.
-    pub fn gv_play_this_one(&mut self) {
-        self.play_this_one();
     }
 
     /// The record line's `Start recording`.
@@ -1310,7 +1277,7 @@ impl Sessions {
         match act {
             BannerAct::StalledRecord => record_again = self.live.as_ref().map(|live| live.session),
             BannerAct::StalledOpen => open = self.live.as_ref().map(|live| live.session),
-            BannerAct::StalledStop => self.finish_recording(ctx),
+            BannerAct::StalledStop => self.gv_stop_recording(ctx),
             BannerAct::AlertInput(_) => self.wants_recording_input = true,
             BannerAct::AlertRetry(index) => {
                 if let Some((session, path)) = self
@@ -1356,7 +1323,7 @@ impl Sessions {
             }
         }
         if let Some(session) = record_again {
-            self.finish_recording(ctx);
+            self.gv_stop_recording(ctx);
             if Some(session) != self.selected {
                 self.select(Some(session));
             }
@@ -1559,11 +1526,7 @@ impl Sessions {
         let Some(draft) = self.draft.as_mut() else {
             return false;
         };
-        let stepped = if back {
-            draft.body.undo()
-        } else {
-            draft.body.redo()
-        };
+        let stepped = draft.body.step(back);
         if stepped.is_none() {
             return false;
         }
@@ -1837,10 +1800,10 @@ impl Sessions {
     }
 
     /// A conflict's two texts: the draft and the file's bytes the save met (`disk_words`).
-    pub fn gv_conflict_texts(&mut self) -> Option<(String, String)> {
+    pub fn gv_conflict_texts(&self) -> Option<(std::sync::Arc<str>, std::sync::Arc<str>)> {
         let draft = self.draft.as_ref()?;
         let disk = draft.disk_words()?;
-        Some((draft.body.as_str().to_owned(), disk))
+        Some((draft.body.shared(), disk))
     }
 }
 
@@ -1897,10 +1860,6 @@ impl Sessions {
         let frame = PaneFrame::new();
         let messages = self.panel_messages(&frame);
         messages.into_plain()
-    }
-
-    pub fn gv_panel_press(&mut self, press: FooterPress) {
-        self.panel_press(press);
     }
 }
 
@@ -3693,7 +3652,7 @@ impl Sessions {
             RecordingAct::Delete => {
                 self.confirm_delete = Some(crate::sessions::RecordingShown::of(&recording.path));
             }
-            RecordingAct::Stop => self.finish_recording(ctx),
+            RecordingAct::Stop => self.gv_stop_recording(ctx),
             RecordingAct::RecordAgain => {
                 if let Some(session) = session {
                     let stalled = self.live.as_ref().is_some_and(|live| {
@@ -3705,7 +3664,7 @@ impl Sessions {
                             )
                     });
                     if stalled {
-                        self.finish_recording(ctx);
+                        self.gv_stop_recording(ctx);
                     }
                     if let Err(error) = self.start_recording(settings, session) {
                         self.say(crate::design::Tone::Error, error, None);
@@ -4003,11 +3962,6 @@ impl Sessions {
                 }),
             built_in: template.path.is_none().then(|| template.body.clone()),
         })
-    }
-
-    /// The template's state, as its title line says it (`draft_status`).
-    pub fn gv_template_status(state: &DraftState) -> crate::design::Status<'static> {
-        Self::draft_status(state)
     }
 
     /// The DM's edit of the template's words.

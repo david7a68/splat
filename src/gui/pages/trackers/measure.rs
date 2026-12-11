@@ -1,100 +1,64 @@
 //! Text widths in the theme's type, for columns that line up whatever their words are (the
 //! trackers' name and value columns) and for words cut at a whole word with `…`.
+use crate::gui::theme::TypeFace;
 use crate::gui::theme::{HAIRLINE_WIDTH, ICON_SLOT, M, Type};
 use gpui::{Pixels, SharedString, TextRun, Window, px};
 
-/// The width of `words` in `ty`, on one line.
-pub(crate) fn width(window: &Window, ty: Type, words: &str) -> Pixels {
+pub(crate) use crate::gui::kit::measure::exact_width as width;
+
+fn wrapped<T>(
+    window: &Window,
+    ty: Type,
+    words: &str,
+    room: Pixels,
+    read: impl FnOnce(&[gpui::WrappedLine]) -> T,
+) -> Option<T> {
     if words.is_empty() {
-        return px(0.0);
+        return None;
     }
-    let font = ty.font();
     let run = TextRun {
         len: words.len(),
-        font,
+        font: ty.font(),
         color: gpui::black(),
-        background_color: None,
-        underline: None,
-        strikethrough: None,
+        ..Default::default()
     };
-    window
+    let lines = window
         .text_system()
-        .shape_line(
+        .shape_text(
             SharedString::from(words.to_owned()),
-            ty.size(),
+            ty.size_px(),
             &[run],
+            Some(room),
             None,
         )
-        .width
+        .ok()?;
+    Some(read(&lines))
 }
 
-/// How many lines `words` take in `ty` at `room`, wrapped between words as the text element
-/// wraps them.
+/// The number of lines GPUI draws at this width.
 pub(crate) fn lines(window: &Window, ty: Type, words: &str, room: Pixels) -> usize {
-    if words.is_empty() {
-        return 1;
-    }
-    let run = TextRun {
-        len: words.len(),
-        font: ty.font(),
-        color: gpui::black(),
-        background_color: None,
-        underline: None,
-        strikethrough: None,
-    };
-    window
-        .text_system()
-        .shape_text(
-            SharedString::from(words.to_owned()),
-            ty.size(),
-            &[run],
-            Some(room),
-            None,
-        )
-        .map_or(1, |lines| {
-            lines
-                .iter()
-                .map(|line| line.wrap_boundaries().len() + 1)
-                .sum()
-        })
+    wrapped(window, ty, words, room, |lines| {
+        lines
+            .iter()
+            .map(|line| line.wrap_boundaries().len() + 1)
+            .sum()
+    })
+    .unwrap_or(1)
 }
 
-/// Where `words` in `ty` break at `room`, wrapped between words as the text element wraps
-/// them: each break's run and glyph. Two rooms that give the same breaks lay the words out alike.
+/// Each wrapped row's break, as a run and glyph index.
 pub(crate) fn breaks(window: &Window, ty: Type, words: &str, room: Pixels) -> Vec<(usize, usize)> {
-    if words.is_empty() {
-        return Vec::new();
-    }
-    let run = TextRun {
-        len: words.len(),
-        font: ty.font(),
-        color: gpui::black(),
-        background_color: None,
-        underline: None,
-        strikethrough: None,
-    };
-    window
-        .text_system()
-        .shape_text(
-            SharedString::from(words.to_owned()),
-            ty.size(),
-            &[run],
-            Some(room),
-            None,
-        )
-        .map_or_else(
-            |_| Vec::new(),
-            |lines| {
-                lines
+    wrapped(window, ty, words, room, |lines| {
+        lines
+            .iter()
+            .flat_map(|line| {
+                line.wrap_boundaries()
                     .iter()
-                    .flat_map(|line| {
-                        line.wrap_boundaries()
-                            .iter()
-                            .map(|at| (at.run_ix, at.glyph_ix))
-                    })
-                    .collect()
-            },
-        )
+                    .map(|at| (at.run_ix, at.glyph_ix))
+            })
+            .collect()
+    })
+    .unwrap_or_default()
 }
 
 /// The natural width of a secondary or quiet-at-`M` kit button with these words (and an icon).

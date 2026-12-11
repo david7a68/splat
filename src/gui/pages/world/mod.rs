@@ -41,9 +41,6 @@ pub(crate) fn init(_root: &mut SplatRoot, _window: &mut Window, cx: &mut Context
     cx.bind_keys([KeyBinding::new("escape", Escape, Some("World"))]);
 }
 
-/// Once per frame, before anything draws.
-pub(crate) fn poll(_root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context<SplatRoot>) {}
-
 /// The note the page shows in its reader, from the page's state (`pages::end_heading_asks`):
 /// none on another page, in a checks view, the repair editor, a form or the held NPC's card.
 pub(crate) fn reading(root: &SplatRoot) -> Option<uuid::Uuid> {
@@ -91,12 +88,9 @@ pub(crate) fn on_words(
     cx: &mut Context<SplatRoot>,
     f: impl Fn(&mut SplatRoot, &str) + 'static,
 ) -> Handler<str> {
-    Box::new(
-        cx.listener(move |root: &mut SplatRoot, words: &str, _, cx| {
-            f(root, words);
-            cx.notify();
-        }),
-    )
+    Box::new(kit::on_edit(cx, move |root, words: &str| {
+        f(root, words);
+    }))
 }
 
 /// A handler with no event (Enter or Escape in a field).
@@ -136,9 +130,7 @@ pub(crate) fn render(
     let Some(index) = index else {
         // The notes are still loading.
         return page
-            .child(kit::text(
-                theme::Type::Small,
-                theme::colors().muted,
+            .child(kit::secondary_text(
                 "Wait for the notes to load before creating a note.",
             ))
             .into_any_element();
@@ -228,22 +220,16 @@ fn header(
     let (count, fixing, unreadable) = index
         .map(crate::world::page::WorldPage::header_counts)
         .unwrap_or_default();
-    let mut line = div()
-        .flex()
-        .flex_row()
-        .flex_wrap()
-        .items_center()
+    let mut line = kit::wrapping_row()
         .gap(theme::S)
         .min_h(theme::Density::Scan.control())
         .child(
-            div()
-                .flex()
-                .flex_row()
+            kit::flex_row()
                 .items_baseline()
                 .gap(theme::S + theme::XS)
                 .child(kit::text(theme::Type::Title, c.text, "World").whitespace_nowrap())
                 .when_some(count, |title, count| {
-                    title.child(kit::text(theme::Type::Small, c.muted, count))
+                    title.child(kit::secondary_text(count))
                 }),
         )
         .child(new_menu("world-new", index.is_none(), cx));
@@ -278,9 +264,7 @@ fn header(
             })),
         );
     }
-    div()
-        .flex()
-        .flex_col()
+    kit::v_flex()
         .w_full()
         .flex_none()
         .child(line)
@@ -305,13 +289,12 @@ fn new_menu(id: &'static str, loading: bool, cx: &mut Context<SplatRoot>) -> Any
         ("Location…", "location"),
         ("Generate NPC", "generate"),
     ] {
-        menu = menu.item(kit::MenuItem::new(word).on_click(cx.listener(
-            move |root: &mut SplatRoot, _, _, cx| {
+        menu = menu.item(
+            kit::MenuItem::new(word).on_click(kit::clicked(cx, move |root| {
                 let index = root.app.lookup.index();
                 root.app.world_page.press_new(kind, index.as_deref());
-                cx.notify();
-            },
-        )));
+            })),
+        );
     }
     menu.into_any_element()
 }

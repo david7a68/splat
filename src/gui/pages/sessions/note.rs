@@ -15,7 +15,7 @@ use gpui::{
 };
 use splat_content_ui::note_editor::history::Snapshot;
 use std::collections::HashMap;
-use theme::{HAIRLINE_WIDTH, READER_MEASURE, S, Type, colors};
+use theme::{HAIRLINE_WIDTH, READER_MEASURE, S};
 use uuid::Uuid;
 
 /// The note editors' GPUI state, by session and view: the page's and the Notes panel's (a
@@ -621,10 +621,9 @@ fn drawn_editor(
 /// routing for Read and for the editor's drawn blocks and source, so they cannot differ. Every
 /// other link keeps the Reader's own (a web link opens the browser).
 fn follow_link(cx: &mut Context<SplatRoot>) -> impl Fn(&str, &mut Window, &mut App) + 'static {
-    cx.listener(|root, target: &str, _, cx| {
+    kit::on_edit(cx, |root, target: &str| {
         let index = root.app.lookup.index();
         root.app.sessions.gv_open_link(index.as_deref(), target);
-        cx.notify();
     })
 }
 
@@ -710,15 +709,13 @@ fn read_top(state: &State, view: &crate::sessions::page::gpui_facade::ReadView) 
 fn follow_destination(
     cx: &mut Context<SplatRoot>,
 ) -> impl Fn(&crate::lookup::card::Destination, &mut Window, &mut App) + 'static {
-    cx.listener(|root, to: &crate::lookup::card::Destination, _, cx| {
+    kit::on_edit(cx, |root, to: &crate::lookup::card::Destination| {
         root.app.sessions.gv_open_destination(to);
-        cx.notify();
     })
 }
 
 /// The note's Read view: its words as prose, `Nothing written yet.` with `Write` when empty.
 fn read(root: &mut SplatRoot, beside: bool, cx: &mut Context<SplatRoot>) -> AnyElement {
-    let c = colors();
     let index = root.app.lookup.index();
     let Some(view) = with_plan(root, |sessions, _, book, plan| {
         sessions.gv_read(index.as_deref(), plan, beside, book)
@@ -729,22 +726,16 @@ fn read(root: &mut SplatRoot, beside: bool, cx: &mut Context<SplatRoot>) -> AnyE
     let measure = frame_width(cx) - frame_edges();
     let session = root.app.sessions.gv_selected();
     let find = root.pages.sessions.note.find.of(session);
-    let mut column = div().flex().flex_col().gap(S).max_w(measure);
+    let mut column = kit::v_flex().gap(S).max_w(measure);
     if !view.written {
         column = column.child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
+            kit::h_flex()
                 .gap(S)
-                .child(kit::text(Type::Small, c.muted, "Nothing written yet."))
+                .child(kit::secondary_text("Nothing written yet."))
                 .child(
-                    kit::Link::new("note-read-write", "Write").on_click(cx.listener(
-                        |root, _, _, cx| {
-                            root.app.sessions.gv_write();
-                            cx.notify();
-                        },
-                    )),
+                    kit::Link::new("note-read-write", "Write").on_click(kit::clicked(cx, |root| {
+                        root.app.sessions.gv_write();
+                    })),
                 ),
         );
     } else {
@@ -763,7 +754,7 @@ fn read(root: &mut SplatRoot, beside: bool, cx: &mut Context<SplatRoot>) -> AnyE
         column = column.children(parts(view.before, "before", 0, &read, cx));
         if let Some(summary) = view.summary {
             column = column
-                .child(kit::text(Type::Small, c.muted, summary))
+                .child(kit::secondary_text(summary))
                 .children(parts(view.after, "after", after, &read, cx));
         }
     }
@@ -779,11 +770,9 @@ fn read(root: &mut SplatRoot, beside: bool, cx: &mut Context<SplatRoot>) -> AnyE
         column,
     );
     // Ctrl+F with the keyboard on the page opens the bar (`kit::find::fallback`).
-    div()
+    kit::v_flex()
         .relative()
         .size_full()
-        .flex()
-        .flex_col()
         .on_action(find.on_find())
         .child(find.region())
         .child(kit::FindBar::new("session-read-find", &find).placeholder("Find in note"))
@@ -855,17 +844,17 @@ fn parts(
                         }
                         .small()
                         .wrap()
-                        .on_click(cx.listener(move |root, _, _, cx| {
-                            match &from {
+                        .on_click(kit::clicked(
+                            cx,
+                            move |root| match &from {
                                 EmbedFrom::Session(session) => {
                                     root.app.sessions.gv_open_session(*session);
                                 }
                                 EmbedFrom::Note(note) => {
                                     root.app.sessions.gv_open_entry(*note);
                                 }
-                            }
-                            cx.notify();
-                        })),
+                            },
+                        )),
                         // The reader's state is the embedded note's: its key holds the note's
                         // id, so another note embedded at this place starts as written.
                         kit::markdown::Markdown::new(

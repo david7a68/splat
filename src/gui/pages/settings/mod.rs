@@ -86,9 +86,6 @@ pub(crate) fn save_key(root: &mut SplatRoot) {
     }
 }
 
-/// Once, when the root is built.
-pub(crate) fn init(_root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context<SplatRoot>) {}
-
 /// Once per frame, before anything draws.
 pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context<SplatRoot>) {
     // The account column is the one place that tells the account form whether a campaign form is
@@ -137,19 +134,6 @@ pub(crate) fn act(
     move |window, cx| listener(&(), window, cx)
 }
 
-/// A root handler for a footer's press (`kit::messages::lines`): the press, taken once.
-pub(crate) fn on_press<A: 'static>(
-    cx: &mut Context<SplatRoot>,
-    handler: impl Fn(&mut SplatRoot, crate::design::outcome::Press<A>, &mut Context<SplatRoot>)
-    + 'static,
-) -> impl Fn(&kit::messages::Pressed<A>, &mut Window, &mut gpui::App) + 'static {
-    cx.listener(move |root, pressed: &kit::messages::Pressed<A>, _, cx| {
-        if let Some(press) = pressed.take() {
-            handler(root, press, cx);
-        }
-    })
-}
-
 /// The lines as footer messages; a press goes to `Campaigns::footer_act`.
 pub(crate) fn footer(
     id: &'static str,
@@ -161,7 +145,7 @@ pub(crate) fn footer(
         id,
         scope,
         lines,
-        on_press(cx, |root, press, cx| {
+        kit::messages::handler(cx, |root, press, _, cx| {
             if press.id == CampaignAct::UndoLink {
                 if let Some(ticket) = press.ticket {
                     let crate::Splat {
@@ -212,9 +196,7 @@ pub(crate) fn render_account(
         for line in footer("settings-account-footer", &scope, account_lines, cx) {
             account_pane = account_pane.footer(line);
         }
-        div()
-            .flex()
-            .flex_row()
+        kit::flex_row()
             .size_full()
             .pt(L)
             .gap(XL)
@@ -231,7 +213,7 @@ pub(crate) fn render_account(
     } else {
         let lines = campaign_lines(root, true, true, None, blocked);
         let has_run = root.app.encounters.has_run();
-        let mut column = div().flex().flex_col().w_full();
+        let mut column = kit::v_flex().w_full();
         if has_run {
             column = column
                 .child(account::compact(root, true, window, cx))
@@ -268,16 +250,12 @@ pub(crate) fn render_account(
 /// About Splat, at the end of the account column: `Splat 0.1.0`, then `Keys` (the Keys panel,
 /// as F1 opens it) and `Report a problem` (`gui::keys`), with what the report does.
 fn about(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
-    div()
+    kit::v_flex()
         .pt(L)
-        .flex()
-        .flex_col()
         .gap(crate::gui::theme::XS)
         .child(kit::help(format!("Splat {}", crate::commands::VERSION)))
         .child(
-            div()
-                .flex()
-                .flex_row()
+            kit::flex_row()
                 .flex_wrap()
                 .items_center()
                 .gap(L)
@@ -321,9 +299,7 @@ pub(crate) fn render_add_campaign_form(
     let locked = root.app.campaigns.list_lock(root.app.blocked_switch());
     let form = campaign_list::add_form(root, true, locked, cx);
     let error = campaign_list::form_error_inline(root, cx);
-    div()
-        .flex()
-        .flex_col()
+    kit::v_flex()
         .w_full()
         .child(form)
         .children(error)

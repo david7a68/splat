@@ -7,6 +7,7 @@ use crate::{
 use serde_yaml_ng::Value;
 use splat::content::Entry;
 use splat::content::inspiration::{self, Inspiration};
+use splat_campaign::campaign::StorageFolder;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -397,22 +398,7 @@ impl Options {
 /// The folder a run folder setting names: inside the campaign folder, unless the path is
 /// absolute.
 pub fn run_directory(folder: &str, campaign: &Campaign) -> Result<PathBuf, String> {
-    let name = folder.trim();
-    if name.is_empty() {
-        return Err("Enter a run folder.".into());
-    }
-    let path = Path::new(name);
-    if path
-        .components()
-        .any(|c| matches!(c, std::path::Component::ParentDir))
-    {
-        return Err("Run folders cannot contain “..”.".into());
-    }
-    Ok(if path.is_absolute() {
-        path.into()
-    } else {
-        campaign.path.join(path)
-    })
+    campaign.storage_folder(folder, StorageFolder::Runs)
 }
 
 /// The run files in `from` that a change to `to` would hide, including unreadable saves.
@@ -816,8 +802,7 @@ mod tests {
     fn no_inspiration_rule_comes_first() {
         // Without a rule in the campaign's packages or notes, there is no inspiration.
         assert_eq!(Options::default().rules.inspiration(), None);
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
+        let (dir, campaign) = temp_campaign(campaign);
         let load = || {
             let catalogue = Catalogue::load(&[], Some(&campaign)).unwrap();
             Options::load(&campaign, &catalogue).unwrap().rules
@@ -928,8 +913,7 @@ mod tests {
 
     #[test]
     fn the_xp_budget_comes_from_the_rules_the_campaign_uses() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
+        let (dir, campaign) = temp_campaign(campaign);
         let budgets = || {
             let catalogue = Catalogue::load(&[], Some(&campaign)).unwrap();
             let document = CampaignDocument::load(&campaign).unwrap();
@@ -956,27 +940,16 @@ mod tests {
         assert_eq!(budgets(), Some(package));
     }
 
+    use splat_content_ui::test_support::{temp_campaign, with_document};
+
     fn campaign(root: &Path) -> Campaign {
-        let campaign = Campaign {
-            id: Uuid::new_v4(),
-            name: "Test".into(),
-            path: root.into(),
-            dndbeyond_campaign_id: None,
-            dndbeyond_campaign_name: None,
-        };
-        if campaign.path.is_dir() && !campaign.path.join("Campaign.md").exists() {
-            crate::content_workspace::CampaignDocument::new(&campaign)
-                .unwrap()
-                .save()
-                .unwrap();
-        }
-        campaign
+        let campaign = Campaign::local(Uuid::new_v4(), "Test", root);
+        with_document(campaign)
     }
 
     #[test]
     fn folder_move_keeps_every_run_and_does_not_replace_a_destination() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
+        let (_dir, campaign) = temp_campaign(campaign);
         let old = Options::default();
         let next = Options {
             folder: "Moved".into(),
@@ -1023,8 +996,7 @@ mod tests {
 
     #[test]
     fn a_settings_conflict_leaves_the_old_runs_and_removes_staged_copies() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
+        let (_dir, campaign) = temp_campaign(campaign);
         let old = Options::default();
         let next = Options {
             folder: "Moved".into(),
@@ -1044,13 +1016,7 @@ mod tests {
     #[test]
     fn settings_roundtrip_and_external_manifest_edits_are_preserved() {
         let dir = tempfile::tempdir().unwrap();
-        let campaign = Campaign {
-            id: Uuid::new_v4(),
-            name: "Sample".into(),
-            path: dir.path().into(),
-            dndbeyond_campaign_id: None,
-            dndbeyond_campaign_name: None,
-        };
+        let campaign = Campaign::local(Uuid::new_v4(), "Sample", dir.path());
         CampaignDocument::new(&campaign).unwrap().save().unwrap();
         let document = CampaignDocument::load(&campaign).unwrap();
         let options = Options {

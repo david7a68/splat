@@ -5,6 +5,8 @@
 //! and the rows. A rollable table keeps a slot for the dice mark before every row's range.
 use super::parse::Table;
 use crate::gui::icons;
+use crate::gui::kit::{flex_row, v_flex};
+use crate::gui::theme::TypeFace;
 use crate::gui::theme::{HAIRLINE_WIDTH, M, SCROLL_BAR_WIDTH, Type, TypeExt, XS, colors};
 use gpui::{
     AnyElement, Div, ElementId, IntoElement, ParentElement, Pixels, SharedString, Styled, TextRun,
@@ -48,8 +50,8 @@ fn line_width(text: &str, role: Type, window: &Window) -> Pixels {
         .text_system()
         .shape_line(
             SharedString::from(text.to_owned()),
-            role.size(),
-            &run(text, role, role.family()),
+            role.size_px(),
+            &run(text, role, role.family_name()),
             None,
         )
         .width
@@ -65,8 +67,8 @@ fn lines(text: &str, role: Type, width: Pixels, window: &Window) -> usize {
         .text_system()
         .shape_text(
             SharedString::from(text.to_owned()),
-            role.size(),
-            &run(text, role, role.family()),
+            role.size_px(),
+            &run(text, role, role.family_name()),
             Some(width.max(px(1.0))),
             None,
         )
@@ -129,7 +131,7 @@ pub(crate) fn lay_out(table: &Table, available: Pixels, window: &Window) -> Laid
             .text_system()
             .shape_line(
                 SharedString::new_static(icons::DICE),
-                Type::Stat.size(),
+                Type::Stat.size_px(),
                 &[TextRun {
                     len: icons::DICE.len(),
                     font,
@@ -173,7 +175,7 @@ pub(crate) fn lay_out(table: &Table, available: Pixels, window: &Window) -> Laid
                 })
                 .max()
                 .unwrap_or(1);
-            role.line() * tallest as f32 + XS * 2.0 + HAIRLINE_WIDTH
+            role.line_px() * tallest as f32 + XS * 2.0 + HAIRLINE_WIDTH
         })
         .collect();
     let width = widths.iter().copied().fold(px(0.0), |a, b| a + b) + gaps;
@@ -252,9 +254,7 @@ pub(super) fn draw(
             })
     };
     let row = |row: usize, positions: std::ops::Range<usize>| -> Div {
-        div()
-            .flex()
-            .flex_row()
+        flex_row()
             .gap(TABLE_GAP)
             .h(laid.heights[row])
             .py(XS)
@@ -284,52 +284,36 @@ pub(super) fn draw(
     let count = laid.widths.len();
     let rows = 0..table.rows.len();
     if !laid.scrolls {
-        return div()
-            .flex()
-            .flex_col()
+        return v_flex()
             .children(rows.map(|at| row(at, 0..count)))
             .into_any_element();
     }
     // The first column stays; the others scroll sideways under its rule. The scroll bar has its
     // own lane below the last row, so it never covers a cell's words.
     let lane = SCROLL_BAR_WIDTH + XS;
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .w_full()
         .child(super::super::target(
-            super::super::text(Type::Small, c.muted, MORE_COLUMNS),
+            super::super::secondary_text(MORE_COLUMNS),
             MORE_COLUMNS,
         ))
         .child(
-            div()
-                .flex()
-                .flex_row()
+            flex_row()
                 .w_full()
                 .child(
-                    div()
+                    crate::gui::kit::v_flex()
                         .flex_none()
-                        .flex()
-                        .flex_col()
                         .pb(lane)
                         .border_r(HAIRLINE_WIDTH)
                         .border_color(c.hairline)
                         .children(rows.clone().map(|at| row(at, 0..1))),
                 )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .pl(TABLE_GAP)
-                        .child(super::super::scroll::sideways(
-                            id,
-                            div()
-                                .flex()
-                                .flex_col()
-                                .pb(lane)
-                                .children(rows.map(|at| row(at, 1..count))),
-                        )),
-                ),
+                .child(div().flex_1().min_w_0().pl(TABLE_GAP).child(
+                    super::super::scroll::sideways(
+                        id,
+                        v_flex().pb(lane).children(rows.map(|at| row(at, 1..count))),
+                    ),
+                )),
         )
         .into_any_element()
 }

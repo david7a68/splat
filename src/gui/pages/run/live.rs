@@ -126,7 +126,7 @@ pub(super) fn render(
         .map(|&(top, bottom, _)| (top, bottom))
         .collect();
     #[cfg(test)]
-    ROWS_BUILT.with(|built| built.set(0));
+    ROWS_BUILT.set(0);
     let rows = kit::placed_rows(&places, &handle, list_height, |at| {
         #[cfg(test)]
         ROWS_BUILT.with(|built| built.set(built.get() + 1));
@@ -153,18 +153,14 @@ pub(super) fn render(
     let messages = footer::messages(run, false, cx);
     let compact = hide_panel.then(|| panel::compact_actions(run, cx));
     let main =
-        div()
-            .flex()
-            .flex_col()
+        kit::v_flex()
             .h_full()
             .w(roster_width)
             .flex_none()
             .child(header::live(run, roster_width, scale, window, cx))
             .child(
-                div()
+                kit::v_flex()
                     .relative()
-                    .flex()
-                    .flex_col()
                     .flex_1()
                     .min_h_0()
                     // The rows' box with the notice and messages under it: what they take of it
@@ -185,10 +181,8 @@ pub(super) fn render(
                     )
                     .child(
                         // The rows' box: its height is the room the next frame fits them to.
-                        div()
+                        kit::v_flex()
                             .relative()
-                            .flex()
-                            .flex_col()
                             .flex_1()
                             .min_h_0()
                             .child(
@@ -207,7 +201,7 @@ pub(super) fn render(
                             )
                             .child(
                                 panel::group_drop_zone(
-                                    div().flex().flex_col().flex_1().min_h_0(),
+                                    kit::v_flex().flex_1().min_h_0(),
                                     "run-roster-drop",
                                     cx,
                                 )
@@ -220,9 +214,7 @@ pub(super) fn render(
                     .children(notice)
                     .when(!messages.is_empty(), |body| {
                         body.child(
-                            div()
-                                .flex()
-                                .flex_col()
+                            kit::v_flex()
                                 .flex_none()
                                 .gap(theme::S)
                                 .pt(theme::S)
@@ -233,7 +225,7 @@ pub(super) fn render(
             .children(compact)
             .child(dock::render(run, roster_width, cx))
             .child(footer::live(run, cx));
-    let mut page = div().flex().flex_row().size_full().child(main);
+    let mut page = kit::flex_row().size_full().child(main);
     if !hide_panel {
         let panel = panel::render(root, run, side, arrivals, window, cx);
         page = page.child(div().w(theme::M).flex_none()).child(

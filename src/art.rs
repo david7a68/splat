@@ -47,13 +47,8 @@ impl Loader {
         if !modules.iter().map(|m| &m.path).eq(self.roots.iter()) {
             self.roots = modules.iter().map(|m| m.path.clone()).collect();
             let roots = self.roots.clone();
-            let (tx, rx) = mpsc::channel();
-            self.pending = Some(rx);
-            let waker = ctx.waker();
-            std::thread::spawn(move || {
-                let _ = tx.send(ArtIndex::load(roots.iter().map(PathBuf::as_path)));
-                waker.request_repaint();
-            });
+            self.pending =
+                Some(ctx.background(move || ArtIndex::load(roots.iter().map(PathBuf::as_path))));
         }
         if let Some(index) = self.pending.as_ref().and_then(|rx| rx.try_recv().ok()) {
             self.pending = None;

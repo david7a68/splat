@@ -3,14 +3,11 @@
 //! at least 24 px high.
 use super::{OnClick, button::element_name, target, tooltip::tip};
 use crate::gui::icons::phosphor;
-use crate::gui::theme::{
-    FOCUS_WIDTH, HAIRLINE_WIDTH, MIN_TARGET, RADIUS_CONTROL, S, Type, TypeExt, XS, colors,
-};
+use crate::gui::theme::{HAIRLINE_WIDTH, MIN_TARGET, RADIUS_CONTROL, S, Type, TypeExt, XS, colors};
 use gpui::{
-    App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
-    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
+    App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
+    StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
-use std::rc::Rc;
 
 /// `Checkbox::new("remember", "Remember my sign-in", checked).on_click(...)`; the handler flips
 /// the caller's value.
@@ -38,32 +35,17 @@ impl Checkbox {
         }
     }
 
-    /// Disabled with a reason on hover.
-    pub fn blocked(mut self, reason: Option<impl Into<SharedString>>) -> Self {
-        self.blocked = reason.map(Into::into);
-        self
+    properties! {
+        /// Disabled with a reason on hover.
+        blocked(reason),
+        /// An accessible name that says more than its words (`Filter Habitat: Underdark` for a box
+        /// whose words are `Underdark (12)`); the harness finds it by this name too.
+        name(text),
+        /// Partly chosen (an indeterminate box): a dash in place of the check.
+        mixed(bool),
     }
 
-    /// An accessible name that says more than its words (`Filter Habitat: Underdark` for a box
-    /// whose words are `Underdark (12)`); the harness finds it by this name too.
-    pub fn name(mut self, name: impl Into<SharedString>) -> Self {
-        self.name = Some(name.into());
-        self
-    }
-
-    /// Partly chosen (an indeterminate box): a dash in place of the check.
-    pub fn mixed(mut self, mixed: bool) -> Self {
-        self.mixed = mixed;
-        self
-    }
-
-    pub fn on_click(
-        mut self,
-        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_click = Some(Rc::new(handler));
-        self
-    }
+    event_handler!(on_click(&gpui::ClickEvent));
 }
 
 impl RenderOnce for Checkbox {
@@ -127,13 +109,7 @@ impl Switch {
         self
     }
 
-    pub fn on_click(
-        mut self,
-        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_click = Some(Rc::new(handler));
-        self
-    }
+    event_handler!(on_click(&gpui::ClickEvent));
 }
 
 impl RenderOnce for Switch {

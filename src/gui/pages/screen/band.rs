@@ -2,6 +2,7 @@
 //! shown grid's name in muted `Small`; at the centre one dot for each grid (none with one grid),
 //! the shown grid's in the text colour; hover or keyboard focus on a dot shows that grid's
 //! preview above it. `Arrange` comes at its right end with Arrange mode.
+use crate::gui::theme::TypeFace;
 use crate::gui::theme::{self, Density, L, S, Type, XS, colors};
 use crate::gui::{SplatRoot, kit};
 use crate::screen::ShownGrid;
@@ -24,10 +25,7 @@ pub(super) fn render(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
-    let band = div()
-        .flex()
-        .flex_row()
-        .items_center()
+    let band = kit::h_flex()
         .gap(S)
         .flex_none()
         .h(Density::Read.row())
@@ -41,7 +39,7 @@ pub(super) fn render(
             .child(right)
             .into_any_element();
     }
-    let mut dots = div().flex().flex_row().items_center().flex_none();
+    let mut dots = kit::h_flex().flex_none();
     if shown.grids.len() > 1 && theme::MIN_TARGET * (shown.grids.len() as f32) < grid_width / 3.0 {
         while root.pages.screen.dots.len() < shown.grids.len() {
             root.pages
@@ -67,9 +65,8 @@ pub(super) fn render(
             menu = menu.item(
                 kit::MenuItem::keyed(id.0.clone(), name.clone())
                     .checked(at == shown.at)
-                    .on_click(cx.listener(move |root, _, _, cx| {
+                    .on_click(kit::clicked(cx, move |root| {
                         super::show_grid(root, campaign, &id);
-                        cx.notify();
                     })),
             );
         }
@@ -80,12 +77,9 @@ pub(super) fn render(
     band.child(div().flex_1().min_w_0().child(name))
         .child(dots)
         .child(
-            div()
+            kit::h_flex()
                 .flex_1()
                 .min_w_0()
-                .flex()
-                .flex_row()
-                .items_center()
                 .justify_end()
                 .gap(S)
                 // A blocked `Arrange` says why without a hover, whole: the end takes its width, and
@@ -141,18 +135,16 @@ fn dot(
                 .rounded_full()
                 .bg(if at == shown.at { c.text } else { c.faint }),
         )
-        .on_hover(cx.listener(move |root, hovered: &bool, _, cx| {
+        .on_hover(kit::on_edit(cx, move |root, hovered: &bool| {
             let state = &mut root.pages.screen;
             if *hovered {
                 state.hovered_dot = Some(at);
             } else if state.hovered_dot == Some(at) {
                 state.hovered_dot = None;
             }
-            cx.notify();
         }))
-        .on_click(cx.listener(move |root, _, _, cx| {
+        .on_click(kit::clicked(cx, move |root| {
             super::show_grid(root, campaign, &grid_id);
-            cx.notify();
         }));
     let button = kit::focus::tab_stop(button, &focus, kit::focus::Ring::Edge, window, cx);
     // The 24 px target is the dot's whole box, its focus ring inside it.
@@ -193,7 +185,7 @@ fn dot(
 fn preview(grid: &Grid, grid_width: Pixels, row_height: f32) -> AnyElement {
     let c = colors();
     let scale = PREVIEW_WIDTH / f32::from(grid_width).max(PREVIEW_WIDTH);
-    let line = f32::from(Type::Small.line());
+    let line = f32::from(Type::Small.line_px());
     let (laid, height) = screen::lay(
         grid.reading_order()
             .into_iter()
@@ -224,9 +216,7 @@ fn preview(grid: &Grid, grid_width: Pixels, row_height: f32) -> AnyElement {
                 .child(kit::text::one_line(Type::Small, c.muted, title)),
         );
     }
-    let layer = div()
-        .flex()
-        .flex_col()
+    let layer = kit::v_flex()
         .gap(XS)
         .p(S)
         .bg(c.raised)

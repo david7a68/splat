@@ -1189,13 +1189,8 @@ fn pins_keep_their_order_and_the_tab_shown() {
         format!("{owl}\nOther numbers.\n"),
     )
     .unwrap();
-    let campaign = crate::persistence::Campaign {
-        id: uuid::Uuid::new_v4(),
-        name: "Test".into(),
-        path: campaign_folder.path().into(),
-        dndbeyond_campaign_id: None,
-        dndbeyond_campaign_name: None,
-    };
+    let campaign =
+        crate::persistence::Campaign::local(uuid::Uuid::new_v4(), "Test", campaign_folder.path());
     let module = crate::library::local_module(folder.path()).unwrap();
     let index = crate::lookup::ContentIndex::load(&[module], Some(&campaign)).unwrap();
     // By the file: the built-in content has an Owl too.

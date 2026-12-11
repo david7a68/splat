@@ -1,54 +1,6 @@
-use super::super::tests::{boundary, note};
+use super::samples::{cases, layouts, listy, note, spot, starry};
 use super::*;
 use proptest::prelude::*;
-
-/// Words from `pieces`: up to `len` of them, in any order.
-fn words_of(pieces: &'static [&'static str], len: usize) -> impl Strategy<Value = String> {
-    prop::collection::vec(0..pieces.len(), 0..len)
-        .prop_map(move |picks| picks.into_iter().map(|pick| pieces[pick]).collect())
-}
-
-fn starry() -> impl Strategy<Value = String> {
-    words_of(samples::STARRY, 16)
-}
-
-fn listy() -> impl Strategy<Value = String> {
-    words_of(samples::LISTY, 18)
-}
-
-/// A lead, a marker, words and what follows them (`samples`).
-fn layouts() -> impl Strategy<Value = String> {
-    (
-        prop::sample::select(samples::LEADS),
-        prop::sample::select(samples::MARKERS),
-        prop::sample::select(samples::WORDS),
-        prop::sample::select(samples::FOLLOWS),
-    )
-        .prop_map(|(lead, marker, words, follow)| format!("{lead}{marker}{words}{follow}"))
-}
-
-/// A selection end from a number: any character boundary, or (`aimed`) one at a byte where
-/// markup is (a link's brackets and target, a table's bars, a setext underline, a code span).
-fn spot(source: &str, pick: usize, aimed: bool) -> usize {
-    let marks: Vec<usize> = source
-        .char_indices()
-        .filter(|(_, c)| "[]()|-=`*!>\\&;#~\n".contains(*c))
-        .map(|(at, _)| at)
-        .collect();
-    if aimed && !marks.is_empty() {
-        marks[pick % marks.len()]
-    } else {
-        boundary(source, pick)
-    }
-}
-
-/// How many cases each property runs: `MARKDOWN_KEYS_CASES`, else 4,096.
-fn cases() -> u32 {
-    std::env::var("MARKDOWN_KEYS_CASES")
-        .ok()
-        .and_then(|cases| cases.parse().ok())
-        .unwrap_or(4096)
-}
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(cases()))]

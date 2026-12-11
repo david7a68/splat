@@ -192,6 +192,20 @@ impl Chord {
     }
 }
 
+/// For a table with one row per action, declare the two together in panel order.
+/// Tables with several rows for one action use `KeyRow::new` directly.
+macro_rules! actions {
+    ($vis:vis $action:ident, $table:ident { $($name:ident [$($key:expr),+] => $words:literal,)+ }) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        $vis enum $action { $($name),+ }
+
+        $vis const $table: &[$crate::gui::kit::KeyRow<$action>] = &[
+            $($crate::gui::kit::KeyRow::new($action::$name, &[$($key),+], $words)),+
+        ];
+    };
+}
+pub(crate) use actions;
+
 /// One row of a key table.
 #[derive(Clone, Copy, Debug)]
 pub struct KeyRow<A: 'static> {
@@ -201,6 +215,14 @@ pub struct KeyRow<A: 'static> {
 }
 
 impl<A> KeyRow<A> {
+    pub const fn new(action: A, chords: &'static [Chord], words: &'static str) -> Self {
+        Self {
+            action,
+            chords,
+            words,
+        }
+    }
+
     /// Its keys as the panel lists them: `U or Ctrl+Z`.
     pub fn keys(&self) -> String {
         self.chords
@@ -398,20 +420,14 @@ pub fn clashes(sections: &[Section]) -> Vec<String> {
 /// words beside them, in two columns.
 pub fn panel(sections: &[Section]) -> gpui::Div {
     let c = colors();
-    div()
-        .flex()
-        .flex_col()
+    super::v_flex()
         .gap(XS)
         .children(sections.iter().map(|section| {
-            div()
-                .flex()
-                .flex_col()
+            super::v_flex()
                 .gap(px(2.0))
                 .child(super::text(Type::Small, c.muted, section.heading))
                 .children(section.lines().map(|(keys, words)| {
-                    div()
-                        .flex()
-                        .flex_row()
+                    super::flex_row()
                         .items_start()
                         .gap(XS)
                         .child(div().w(px(136.0)).flex_none().child(super::text(
@@ -449,36 +465,16 @@ mod tests {
     }
 
     const ROWS: &[KeyRow<Act>] = &[
-        KeyRow {
-            action: Act::Next,
-            chords: &[Chord::Plain("n")],
-            words: "Next turn",
-        },
-        KeyRow {
-            action: Act::Undo,
-            chords: &[Chord::Plain("u"), Chord::Ctrl("z")],
-            words: "Undo",
-        },
-        KeyRow {
-            action: Act::Heal,
-            chords: &[Chord::Shift("enter")],
-            words: "Heal",
-        },
-        KeyRow {
-            action: Act::Arm,
-            chords: &[Chord::CtrlDigit],
-            words: "Arm",
-        },
-        KeyRow {
-            action: Act::Target,
-            chords: &[Chord::Click(Held::Ctrl)],
-            words: "Target",
-        },
-        KeyRow {
-            action: Act::Tab,
-            chords: &[Chord::CtrlShift("tab"), Chord::Alt("f6")],
-            words: "Tab",
-        },
+        KeyRow::new(Act::Next, &[Chord::Plain("n")], "Next turn"),
+        KeyRow::new(Act::Undo, &[Chord::Plain("u"), Chord::Ctrl("z")], "Undo"),
+        KeyRow::new(Act::Heal, &[Chord::Shift("enter")], "Heal"),
+        KeyRow::new(Act::Arm, &[Chord::CtrlDigit], "Arm"),
+        KeyRow::new(Act::Target, &[Chord::Click(Held::Ctrl)], "Target"),
+        KeyRow::new(
+            Act::Tab,
+            &[Chord::CtrlShift("tab"), Chord::Alt("f6")],
+            "Tab",
+        ),
     ];
 
     #[test]

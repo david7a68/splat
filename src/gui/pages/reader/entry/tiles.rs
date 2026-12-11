@@ -5,6 +5,7 @@
 //! action's status and what can follow it; outside a run, the last preview's result.
 use super::OnOpen;
 use crate::gui::kit;
+use crate::gui::theme::TypeFace;
 use crate::gui::theme::{
     HAIRLINE_WIDTH, RADIUS_CONTROL, READER_MEASURE, S, Type, TypeExt, XS, colors,
 };
@@ -43,7 +44,7 @@ pub fn tile_row(
         return div().into_any_element();
     }
     let c = colors();
-    let row = div().flex().flex_row().flex_wrap().gap(S).children(
+    let row = kit::flex_row().flex_wrap().gap(S).children(
         tiles
             .into_iter()
             .zip(
@@ -62,21 +63,14 @@ pub fn tile_row(
                 )
             }),
     );
-    let mut block = div()
-        .flex()
-        .flex_col()
-        .pt(XS)
-        .child(row)
-        .child(kit::gap(XS));
+    let mut block = kit::v_flex().pt(XS).child(row).child(kit::gap(XS));
     let refs: Vec<&Chip> = chips.iter().collect();
     if let Some(ctx) = ctx {
         if let Some(view) = plain::armed_under(ctx, &refs) {
             // What to do now, then what can follow, each on its own line.
             block = block
                 .child(
-                    div()
-                        .flex()
-                        .flex_row()
+                    kit::flex_row()
                         .items_start()
                         .gap(XS)
                         .child(kit::icon(crate::gui::icons::ARMED, Type::Body, c.accent))
@@ -112,7 +106,7 @@ pub fn tile_row(
             if let Some(parts) = plain::preview_parts(ctx, entry, &links) {
                 // Each total in Strong with its dice (and a run change) in hover, its name the
                 // Log's words; the natural words in Body.
-                let mut line = div().flex().flex_row().flex_wrap().items_center().gap(S);
+                let mut line = kit::wrapping_row().gap(S);
                 for (at, part) in parts.into_iter().enumerate() {
                     if at > 0 {
                         line = line.child(kit::text(Type::Body, c.muted, "·"));
@@ -188,12 +182,9 @@ fn tile(
         })
         .aria_label(view.label.clone())
         .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
+            kit::h_flex()
                 .gap(XS)
-                .h(Type::Strong.line())
+                .h(Type::Strong.line_px())
                 .child(kit::icon(
                     view.icon,
                     Type::Body,
@@ -218,11 +209,8 @@ fn tile(
                         .map(|keys| div().ty(Type::Small).text_color(c.faint).child(keys)),
                 ),
         )
-        .child(kit::text(Type::Small, c.muted, view.detail))
-        .children(
-            view.facts
-                .map(|facts| kit::text(Type::Small, c.muted, facts)),
-        )
+        .child(kit::secondary_text(view.detail))
+        .children(view.facts.map(kit::secondary_text))
         .with_tooltip(tip)
         .on_click(move |_, window, cx| match &press {
             Press::Roll { link, occurrence } => {

@@ -210,6 +210,13 @@ pub struct Unreadable {
 }
 
 impl Unreadable {
+    pub fn headline(&self) -> String {
+        match self.line {
+            Some(line) => format!("Splat cannot read line {line} of {FILE}."),
+            None => format!("Splat cannot read {FILE}."),
+        }
+    }
+
     /// The parser's words, as a sentence with no place in it (the line is kept apart).
     pub(super) fn of(error: &serde_json::Error) -> Self {
         let words = error.to_string();

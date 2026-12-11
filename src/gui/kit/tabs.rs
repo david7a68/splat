@@ -14,9 +14,7 @@
 //! heads nothing. A step starts where Left and Right start ([`start`]). Each window's rows are
 //! the ones its last frame drew ([`begin_frame`]).
 use super::{button::element_name, target};
-use crate::gui::theme::{
-    Density, FOCUS_WIDTH, RADIUS_CONTROL, S, Type, TypeExt, UNDERLINE_WIDTH, colors,
-};
+use crate::gui::theme::{Density, RADIUS_CONTROL, S, Type, TypeExt, UNDERLINE_WIDTH, colors};
 use gpui::{
     App, ElementId, FocusHandle, InteractiveElement, IntoElement, ParentElement, RenderOnce,
     SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,

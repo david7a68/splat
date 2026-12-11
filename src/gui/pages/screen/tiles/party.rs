@@ -233,10 +233,7 @@ fn foot(
             }))
             .into_any_element()
     });
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
+    kit::h_flex()
         .gap(XS)
         .child(
             div()
@@ -502,7 +499,7 @@ fn table_row(
     conditions: Option<AnyElement>,
 ) -> AnyElement {
     let cell = |width: f32| div().flex_none().w(px(width)).overflow_hidden();
-    let mut line = div().flex().flex_row().items_center().overflow_hidden();
+    let mut line = kit::h_flex().overflow_hidden();
     if step.portrait {
         line = line.child(cell(PORTRAIT + XS_F).children(parts.portrait));
     }
@@ -510,7 +507,7 @@ fn table_row(
         .child(cell(columns.name).children(parts.name))
         .child(cell(S_F))
         .child(cell(columns.hp).child(parts.hp));
-    let mut state = div().flex().flex_row().items_center();
+    let mut state = kit::h_flex();
     if let Some(temp) = parts.temp {
         state = state.child(div().ml(XS).child(temp));
     }
@@ -599,7 +596,7 @@ fn wrapped_width(item: &Measured, step: Step) -> f32 {
 
 /// An item in three lines; the conditions end its second line, in the room HP leaves.
 fn wrapped(parts: bar::Parts, conditions: Option<AnyElement>) -> AnyElement {
-    let line = || div().flex().flex_row().items_center();
+    let line = || kit::h_flex();
     let mut first = line();
     if let Some(portrait) = parts.portrait {
         first = first.child(div().mr(XS).child(portrait));
@@ -618,9 +615,7 @@ fn wrapped(parts: bar::Parts, conditions: Option<AnyElement>) -> AnyElement {
         second = second.child(div().ml(S).flex_1().min_w_0().child(conditions));
     }
     let third = line().gap(S).children(parts.stats);
-    div()
-        .flex()
-        .flex_col()
+    kit::v_flex()
         .py(XS)
         .gap(XS)
         .child(first)

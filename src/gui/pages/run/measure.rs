@@ -1,58 +1,19 @@
 //! Text widths in the theme's type, for the run's fitted words:
 //! the turn name's size, the panel's tabs, the Undo label's form, the roster's columns.
+pub(super) use crate::gui::kit::measure::exact_width as width;
+use crate::gui::kit::measure::shaped;
+use crate::gui::theme::TypeFace;
 use crate::gui::theme::{HAIRLINE_WIDTH, ICON_SLOT, M, Type};
-use gpui::{Pixels, SharedString, TextRun, Window, px};
+use gpui::{Pixels, Window, px};
 
 /// The width of `words` in `ty` at `size` (the role's own size when `None`), on one line.
 pub(super) fn width_at(window: &Window, ty: Type, size: Option<Pixels>, words: &str) -> Pixels {
-    if words.is_empty() {
-        return px(0.0);
-    }
-    let font = ty.font();
-    let run = TextRun {
-        len: words.len(),
-        font,
-        color: gpui::black(),
-        background_color: None,
-        underline: None,
-        strikethrough: None,
-    };
-    window
-        .text_system()
-        .shape_line(
-            SharedString::from(words.to_owned()),
-            size.unwrap_or(ty.size()),
-            &[run],
-            None,
-        )
-        .width
+    shaped(window, ty.font(), size.unwrap_or(ty.size_px()), words)
 }
 
 /// The width of an icon glyph (`gui::icons`) at `ty`'s size, in the icon font it is drawn in.
 pub(super) fn icon_width(window: &Window, ty: Type, glyph: &str) -> Pixels {
-    let font = Type::icons();
-    let run = TextRun {
-        len: glyph.len(),
-        font,
-        color: gpui::black(),
-        background_color: None,
-        underline: None,
-        strikethrough: None,
-    };
-    window
-        .text_system()
-        .shape_line(
-            SharedString::from(glyph.to_owned()),
-            ty.size(),
-            &[run],
-            None,
-        )
-        .width
-}
-
-/// The width of `words` in `ty`, on one line.
-pub(super) fn width(window: &Window, ty: Type, words: &str) -> Pixels {
-    width_at(window, ty, None, words)
+    shaped(window, Type::icons(), ty.size_px(), glyph)
 }
 
 /// The natural width of a secondary or quiet kit button at `M` with these words, an icon and a

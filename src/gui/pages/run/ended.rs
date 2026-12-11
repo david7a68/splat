@@ -31,7 +31,6 @@ pub(super) fn render(
     let Some(run) = root.app.encounters.run() else {
         return div().into_any_element();
     };
-    let c = colors();
     let outcome = match &run.state.phase {
         Phase::Ended { outcome } => outcome.clone(),
         _ => String::new(),
@@ -52,30 +51,19 @@ pub(super) fn render(
         window,
     );
     let scale = plan.scale;
-    let title = div()
-        .flex()
-        .flex_col()
+    let title = kit::v_flex()
         .flex_1()
         .min_w_0()
         .child(run_title(run, run.state_words(false)))
-        .child(kit::text(
-            Type::Small,
-            c.muted,
-            format!("Outcome: {outcome}"),
-        ))
+        .child(kit::secondary_text(format!("Outcome: {outcome}")))
         // The XP line `Add rewards` writes in the session note, from the same rewards.
-        .child(kit::text(Type::Small, c.muted, run.rewards().xp_words()));
+        .child(kit::secondary_text(run.rewards().xp_words()));
     let close_reason = run.close_reason();
-    let close = div()
-        .flex()
-        .flex_col()
+    let close = kit::v_flex()
         .items_end()
         .child(super::footer::close_button(run, "run-close", true, cx))
-        .children(close_reason.map(|reason| kit::text(Type::Small, c.muted, reason)));
-    let header = div()
-        .flex()
-        .flex_row()
-        .items_center()
+        .children(close_reason.map(kit::secondary_text));
+    let header = kit::h_flex()
         .gap(theme::M)
         .min_h(theme::L * 4.0)
         .flex_none()
@@ -93,7 +81,7 @@ pub(super) fn render(
         .map(|&(top, bottom, _)| (top, bottom))
         .collect();
     #[cfg(test)]
-    ROWS_BUILT.with(|built| built.set(0));
+    ROWS_BUILT.set(0);
     let rows = kit::placed_rows(&places, &handle, f32::from(height), |at| {
         #[cfg(test)]
         ROWS_BUILT.with(|built| built.set(built.get() + 1));
@@ -108,9 +96,7 @@ pub(super) fn render(
             cx,
         )
     });
-    let left = div()
-        .flex()
-        .flex_col()
+    let left = kit::v_flex()
         .w(rows_width)
         .flex_none()
         .h_full()
@@ -118,9 +104,7 @@ pub(super) fn render(
         .child(kit::scroll::scroll_column_with(
             "run-final-state",
             &handle,
-            div()
-                .flex()
-                .flex_col()
+            kit::v_flex()
                 .max_w(px(scale.max_width))
                 .child(kit::label("Final state", 0))
                 .child(kit::gap(theme::XS))
@@ -128,7 +112,7 @@ pub(super) fn render(
                 .child(kit::gap(theme::L))
                 .children(loot_section(run, cx)),
         ));
-    let mut body = div().flex().flex_row().flex_1().min_h_0().child(left);
+    let mut body = kit::flex_row().flex_1().min_h_0().child(left);
     if !run.hide_panel {
         let panel = ended_panel(run, side, cx).into_any_element();
         body = body.child(div().w(theme::M).flex_none()).child(
@@ -137,9 +121,7 @@ pub(super) fn render(
         );
     }
     let messages = super::footer::messages(run, false, cx);
-    div()
-        .flex()
-        .flex_col()
+    kit::v_flex()
         .size_full()
         .child(header)
         .child(kit::rule())
@@ -147,9 +129,7 @@ pub(super) fn render(
         .child(body)
         .when(!messages.is_empty(), |page| {
             page.child(
-                div()
-                    .flex()
-                    .flex_col()
+                kit::v_flex()
                     .flex_none()
                     .gap(theme::S)
                     .pt(theme::S)
@@ -161,7 +141,6 @@ pub(super) fn render(
 
 /// Undo of the ending (the way the fight goes on), or Continue fight, or why it cannot go on.
 fn undo_or_continue(run: &Run, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {
-    let c = colors();
     let mut parts = Vec::new();
     let continues = run.undo_continues() && run.undo_blocked().is_none();
     if !continues {
@@ -169,7 +148,7 @@ fn undo_or_continue(run: &Run, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {
             parts.push(
                 div()
                     .max_w(theme::L * 15.0)
-                    .child(kit::text(Type::Small, c.muted, reason))
+                    .child(kit::secondary_text(reason))
                     .into_any_element(),
             );
         } else {
@@ -207,9 +186,7 @@ fn ended_panel(run: &Run, width: gpui::Pixels, cx: &mut Context<SplatRoot>) -> i
     let c = colors();
     // A sync that has not settled comes first: its choices, and a way to stop it, must be here
     // or the run cannot close.
-    let mut column = div()
-        .flex()
-        .flex_col()
+    let mut column = kit::v_flex()
         .gap(theme::XS)
         .children(panel::sync_block(run, cx));
     if !run.setup_details.is_empty() {
@@ -219,9 +196,7 @@ fn ended_panel(run: &Run, width: gpui::Pixels, cx: &mut Context<SplatRoot>) -> i
     }
     column = column
         .child(kit::Section::new("run-ended-log", "Combat log", false).child(panel::log(run, cx)));
-    div()
-        .flex()
-        .flex_col()
+    kit::v_flex()
         .w(width)
         .flex_none()
         .h_full()
@@ -238,9 +213,7 @@ fn loot_line(mark: &'static str, line: &str, source: Option<String>) -> impl Int
         .map(str::to_owned)
         .unwrap_or_else(|| line.to_owned());
     let link = splat_encounters_ui::loot_editor::link_target(line).is_some();
-    div()
-        .flex()
-        .flex_row()
+    kit::flex_row()
         .flex_wrap()
         .items_baseline()
         .gap(theme::XS)
@@ -254,7 +227,7 @@ fn loot_line(mark: &'static str, line: &str, source: Option<String>) -> impl Int
             if link { c.accent } else { c.text },
             words,
         ))
-        .children(source.map(|source| kit::text(Type::Small, c.muted, source)))
+        .children(source.map(kit::secondary_text))
 }
 
 /// A holder's loot lines: plain lines, rolled lines with their roll, and a Roll for each line
@@ -262,7 +235,7 @@ fn loot_line(mark: &'static str, line: &str, source: Option<String>) -> impl Int
 fn loot_list(run: &Run, holder: &Holder, cx: &mut Context<SplatRoot>) -> impl IntoElement {
     let c = colors();
     let sources = run.content.as_ref().map(|index| index.loot_sources());
-    let mut column = div().flex().flex_col().gap(theme::XS);
+    let mut column = kit::v_flex().gap(theme::XS);
     for (at, line) in holder.lines.iter().enumerate() {
         let Loot::Roll { times, key } = Loot::parse(line) else {
             column = column.child(loot_line("•", line, None));
@@ -280,14 +253,10 @@ fn loot_list(run: &Run, holder: &Holder, cx: &mut Context<SplatRoot>) -> impl In
             }
             Some(found) => {
                 let dice = found.first().map_or("", |one| one.dice.as_str());
-                column = column.child(kit::text(
-                    Type::Small,
-                    c.muted,
-                    format!(
-                        "{plain} · {} on {dice}",
-                        crate::encounter_run::loot::found_values(found)
-                    ),
-                ));
+                column = column.child(kit::secondary_text(format!(
+                    "{plain} · {} on {dice}",
+                    crate::encounter_run::loot::found_values(found)
+                )));
                 for one in found {
                     column = column.child(loot_line(icons::DICE, &one.text, None));
                 }
@@ -301,16 +270,11 @@ fn loot_list(run: &Run, holder: &Holder, cx: &mut Context<SplatRoot>) -> impl In
                     .map(|table| table.dice.clone());
                 let pick = (holder.clone(), at);
                 column = column.child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
+                    kit::h_flex()
                         .gap(theme::XS)
                         .child(kit::icon(icons::DICE, Type::Body, c.muted))
-                        .child(kit::text(Type::Body, c.text, plain.clone()))
-                        .children(
-                            table.map(|dice| kit::text(Type::Small, c.muted, format!("· {dice}"))),
-                        )
+                        .child(kit::body_text(plain.clone()))
+                        .children(table.map(|dice| kit::secondary_text(format!("· {dice}"))))
                         .when(problem.is_some(), |line| {
                             line.child(kit::status(&kit::Status::new(
                                 icons::WARN,
@@ -335,7 +299,7 @@ fn loot_list(run: &Run, holder: &Holder, cx: &mut Context<SplatRoot>) -> impl In
                         ),
                 );
                 if let Some(problem) = problem {
-                    column = column.child(kit::text(Type::Small, c.muted, problem));
+                    column = column.child(kit::secondary_text(problem));
                 }
             }
         }
@@ -369,24 +333,19 @@ pub(super) fn card_loot(
             .map(|line| splat_encounters_ui::loot_editor::plain(line))
             .collect();
         return Some(
-            div()
-                .flex()
-                .flex_row()
+            kit::flex_row()
                 .gap(theme::XS)
                 .pb(theme::S)
                 .child(kit::icon(icons::LOOT, Type::Small, c.muted))
-                .child(kit::text(
-                    Type::Small,
-                    c.muted,
-                    format!("Loot · {}", summary.join(", ")),
-                ))
+                .child(kit::secondary_text(format!(
+                    "Loot · {}",
+                    summary.join(", ")
+                )))
                 .into_any_element(),
         );
     }
     Some(
-        div()
-            .flex()
-            .flex_col()
+        kit::v_flex()
             .gap(theme::XS)
             .pb(theme::S)
             .child(kit::label("Loot", 0))
@@ -414,18 +373,13 @@ fn loot_section(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
     let copied = run.loot_copied == Some(*run.revision);
     // The fight's rewards, as `Add rewards` writes them: one list for both.
     let markdown = run.loot_markdown(&run.reward_holders());
-    let mut heading = div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(theme::S)
-        .child(kit::label("Loot", 0));
+    let mut heading = kit::h_flex().gap(theme::S).child(kit::label("Loot", 0));
     if left > 0 {
-        heading = heading.child(kit::text(Type::Small, c.muted, format!("{left} to roll")));
+        heading = heading.child(kit::secondary_text(format!("{left} to roll")));
     }
     heading = heading.child(div().flex_1());
     if copied {
-        heading = heading.child(kit::text(Type::Small, c.muted, "Loot copied."));
+        heading = heading.child(kit::secondary_text("Loot copied."));
     }
     if left > 1 {
         heading = heading.child(
@@ -449,7 +403,7 @@ fn loot_section(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
                 }),
             ),
     );
-    let mut column = div().flex().flex_col().gap(theme::XS).child(heading);
+    let mut column = kit::v_flex().gap(theme::XS).child(heading);
     for holder in &open {
         column = column
             .child(kit::text(Type::Strong, c.text, holder.name.clone()))
@@ -462,7 +416,7 @@ fn loot_section(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
         } else {
             format!("{} more creatures carry loot", standing.len())
         };
-        let mut inner = div().flex().flex_col().gap(theme::XS);
+        let mut inner = kit::v_flex().gap(theme::XS);
         for holder in &standing {
             inner = inner
                 .child(kit::text(Type::Strong, c.text, holder.name.clone()))

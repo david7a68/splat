@@ -834,18 +834,10 @@ mod tests {
 
     #[test]
     fn typed_words_read_a_time_at_their_end_and_keep_anything_else_as_words() {
-        let effect = |name: &str, time| {
+        let timed = |name: &str, time, clock: Option<(Option<&str>, Edge)>| {
             Condition::Effect(Effect {
-                name: name.to_owned(),
-                clock: None,
-                time,
-                from: None,
-            })
-        };
-        let clocked = |name: &str, time, by: Option<&str>, at| {
-            Condition::Effect(Effect {
-                name: name.to_owned(),
-                clock: Some(Clock {
+                name: name.into(),
+                clock: clock.map(|(by, at)| Clock {
                     by: by.map(str::to_owned),
                     at,
                 }),
@@ -853,46 +845,37 @@ mod tests {
                 from: None,
             })
         };
-        let ten = Time::Rounds {
-            rounds: 10,
-            left: 10,
+        let rounds = |count| Time::Rounds {
+            rounds: count,
+            left: count,
         };
-        // A turn after the time says whose turn moves it; a name is the participant's key.
+        let uses = Time::Uses { uses: 3, left: 3 };
+        let recharge = |low| Time::Recharge {
+            recharge: [low, 6],
+            spent: false,
+        };
+        let caster = Some("key-mara");
         let find = |name: &str| (name == "Mara").then(|| "key-mara".to_owned());
         for (typed, read) in [
             (
                 "Bless 10 rounds, start of turn",
-                clocked("Bless", ten, None, Edge::Start),
+                timed("Bless", rounds(10), Some((None, Edge::Start))),
             ),
             (
                 "Hold Person 10 rounds, end of Mara’s turn",
-                clocked("Hold Person", ten, Some("key-mara"), Edge::End),
+                timed("Hold Person", rounds(10), Some((caster, Edge::End))),
             ),
             (
                 "Hold Person 10 rounds until the start of Mara's next turn",
-                clocked("Hold Person", ten, Some("key-mara"), Edge::Start),
+                timed("Hold Person", rounds(10), Some((caster, Edge::Start))),
             ),
             (
                 "Dodge until the start of its next turn",
-                clocked(
-                    "Dodge",
-                    Time::Rounds { rounds: 1, left: 1 },
-                    None,
-                    Edge::Start,
-                ),
+                timed("Dodge", rounds(1), Some((None, Edge::Start))),
             ),
             (
                 "Legendary actions 3 uses, start of turn",
-                clocked(
-                    "Legendary actions",
-                    Time::Uses { uses: 3, left: 3 },
-                    None,
-                    Edge::Start,
-                ),
-            ),
-            (
-                "Lair action at 20",
-                effect("Lair action", Time::AtCount { at_count: 20 }),
+                timed("Legendary actions", uses, Some((None, Edge::Start))),
             ),
         ] {
             assert_eq!(Condition::read_for(typed, find), Ok(read), "{typed}");
@@ -901,90 +884,58 @@ mod tests {
             Condition::read_for("Bless 10 rounds, end of Tobin’s turn", find),
             Err("No one in this fight is named Tobin.".to_owned())
         );
-        assert!(
-            Condition::read_for("Wis save on its turn, end of turn", find).is_err(),
-            "a turn moves only rounds, uses or a recharge"
-        );
-        // With no participant to name, the words stay a label.
-        assert_eq!(
-            Condition::read("Bless 10 rounds, end of Mara’s turn"),
-            Condition::Label("Bless 10 rounds, end of Mara’s turn".into())
-        );
+        assert!(Condition::read_for("Wis save on its turn, end of turn", find).is_err());
+
         for (typed, read) in [
             (
+                "Lair action at 20",
+                timed("Lair action", Time::AtCount { at_count: 20 }, None),
+            ),
+            (
                 "Wis save DC 15 (Hold Person) on its turn",
-                effect(
+                timed(
                     "Wis save DC 15 (Hold Person)",
                     Time::OnTurn { on_turn: true },
+                    None,
                 ),
             ),
             (
                 "frightened 10 rounds",
-                effect(
-                    "Frightened",
-                    Time::Rounds {
-                        rounds: 10,
-                        left: 10,
-                    },
-                ),
+                timed("Frightened", rounds(10), None),
             ),
-            (
-                "Bless 1 minute",
-                effect(
-                    "Bless",
-                    Time::Rounds {
-                        rounds: 10,
-                        left: 10,
-                    },
-                ),
-            ),
+            ("Bless 1 minute", timed("Bless", rounds(10), None)),
             (
                 "Fire Breath recharge 5–6",
-                effect(
-                    "Fire Breath",
-                    Time::Recharge {
-                        recharge: [5, 6],
-                        spent: false,
-                    },
-                ),
+                timed("Fire Breath", recharge(5), None),
             ),
             (
                 "Fire Breath recharge 5-6",
-                effect(
-                    "Fire Breath",
-                    Time::Recharge {
-                        recharge: [5, 6],
-                        spent: false,
-                    },
-                ),
+                timed("Fire Breath", recharge(5), None),
             ),
             (
                 "Fire Breath recharge 6",
-                effect(
-                    "Fire Breath",
-                    Time::Recharge {
-                        recharge: [6, 6],
-                        spent: false,
-                    },
-                ),
+                timed("Fire Breath", recharge(6), None),
             ),
             (
                 "Legendary actions 3 uses",
-                effect("Legendary actions", Time::Uses { uses: 3, left: 3 }),
+                timed("Legendary actions", uses, None),
             ),
-            (
-                "Mage Armor 8 hours",
-                Condition::Label("Mage Armor 8 hours".into()),
-            ),
-            ("10 rounds", Condition::Label("10 rounds".into())),
-            ("Bless 0 rounds", Condition::Label("Bless 0 rounds".into())),
-            (
-                "Breath recharge 7",
-                Condition::Label("Breath recharge 7".into()),
-            ),
-            ("Poisoned", Condition::Label("Poisoned".into())),
         ] {
             assert_eq!(Condition::read(typed), read, "{typed}");
+        }
+        for label in [
+            "Bless 10 rounds, end of Mara’s turn",
+            "Mage Armor 8 hours",
+            "10 rounds",
+            "Bless 0 rounds",
+            "Breath recharge 7",
+            "Poisoned",
+        ] {
+            assert_eq!(
+                Condition::read(label),
+                Condition::Label(label.into()),
+                "{label}"
+            );
         }
     }
 
@@ -1072,103 +1023,66 @@ mod tests {
         );
 
         let mut random = Random::seeded(7);
-        let Condition::Effect(mut legendary) = counters[0].clone() else {
-            panic!("an effect");
+        let mut step =
+            |effect: &mut Effect, action| effect.step("drake", "Drake", action, &mut random);
+        let effect_at = |index: usize| match &counters[index] {
+            Condition::Effect(effect) => effect.clone(),
+            condition => panic!("expected an effect at {index}: {condition:?}"),
         };
-        let spend = |effect: &mut Effect| {
-            effect
-                .step("drake", "Drake", Move::Spend, &mut Random::seeded(1))
-                .unwrap()
-        };
-        spend(&mut legendary);
-        spend(&mut legendary);
-        assert_eq!(
-            Condition::Effect(legendary.clone()),
-            "Legendary actions 1 of 3"
-        );
-        // At 0 a counter stays at 0: no use is left to spend, and a press gives none back.
-        spend(&mut legendary);
-        let mut at_zero = legendary.clone();
-        assert_eq!(
-            at_zero
-                .step("drake", "Drake", Move::Spend, &mut random)
-                .err(),
-            Some("No use of Legendary actions is left. Refill it to give the uses back.".into())
-        );
-        assert_eq!(
-            Condition::Effect(at_zero.clone()),
-            "Legendary actions 0 of 3"
-        );
-        let refilled = at_zero
-            .step("drake", "Drake", Move::Refill, &mut random)
-            .unwrap()
-            .unwrap();
-        assert_eq!(refilled.line, "Drake: Legendary actions back to 3.");
-        assert_eq!(
-            at_zero
-                .step("drake", "Drake", Move::Refill, &mut random)
-                .err(),
-            Some("Legendary actions is already full.".into())
-        );
         let turn = |edge, whose| Move::Turn { edge, whose };
-        // Another's turn, or the end of its own, gives nothing back; the start of its own
-        // turn gives every use back.
-        for (edge, whose) in [(Edge::Start, "mara"), (Edge::End, "drake")] {
-            assert!(
-                legendary
-                    .step("drake", "Drake", turn(edge, whose), &mut random)
-                    .unwrap()
-                    .is_none()
+        let start = turn(Edge::Start, "drake");
+        let mut legendary = effect_at(0);
+        for left in (0..3).rev() {
+            step(&mut legendary, Move::Spend).unwrap();
+            assert_eq!(
+                Condition::Effect(legendary.clone()).words(),
+                format!("Legendary actions {left} of 3")
             );
         }
-        let back = legendary
-            .step("drake", "Drake", turn(Edge::Start, "drake"), &mut random)
-            .unwrap()
-            .unwrap();
-        assert_eq!(back.line, "Drake: Legendary actions back to 3.");
-        // A count a day only goes down by itself.
-        let Condition::Effect(mut spit) = counters[2].clone() else {
-            panic!("an effect");
-        };
-        spend(&mut spit);
-        assert!(
-            spit.step("drake", "Drake", turn(Edge::Start, "drake"), &mut random)
-                .unwrap()
-                .is_none()
-        );
-        assert_eq!(Condition::Effect(spit), "Ember Spit 1 of 2");
-        let mut ready = counters[1].clone();
-        let Condition::Effect(breath) = &mut ready else {
-            panic!("an effect");
-        };
-        breath
-            .step("drake", "Drake", Move::Recharge, &mut random)
-            .unwrap();
-        let line = breath
-            .step("drake", "Drake", Move::Refill, &mut random)
-            .unwrap()
-            .map(|stepped| (stepped.line, stepped.roll.is_none()));
         assert_eq!(
-            line,
-            Some(("Drake: Fire Breath ready.".into(), true)),
-            "a refill makes a recharge ready without a roll"
+            step(&mut legendary, Move::Spend).err().as_deref(),
+            Some("No use of Legendary actions is left. Refill it to give the uses back.")
         );
-        // A spent recharge rolls at the start of its turn, and says the result.
-        let Condition::Effect(mut breath) = counters[1].clone() else {
-            panic!("an effect");
-        };
-        breath
-            .step("drake", "Drake", Move::Recharge, &mut random)
-            .unwrap();
-        let rolled = breath
-            .step("drake", "Drake", turn(Edge::Start, "drake"), &mut random)
-            .unwrap()
-            .unwrap();
-        assert!(
-            rolled.line.starts_with("Drake: Fire Breath: Rolled "),
-            "{}",
-            rolled.line
+        assert_eq!(
+            Condition::Effect(legendary.clone()),
+            "Legendary actions 0 of 3"
         );
+        let mut empty = legendary.clone();
+        for (effect, action) in [(&mut empty, Move::Refill), (&mut legendary, start)] {
+            if matches!(action, Move::Turn { .. }) {
+                for wrong_turn in [turn(Edge::Start, "mara"), turn(Edge::End, "drake")] {
+                    assert!(step(effect, wrong_turn).unwrap().is_none());
+                }
+            }
+            let back = step(effect, action).unwrap().unwrap();
+            assert_eq!(back.line, "Drake: Legendary actions back to 3.");
+            assert_eq!(
+                step(effect, Move::Refill).err().as_deref(),
+                Some("Legendary actions is already full.")
+            );
+        }
+
+        let mut spit = effect_at(2);
+        step(&mut spit, Move::Spend).unwrap();
+        assert!(step(&mut spit, start).unwrap().is_none());
+        assert_eq!(Condition::Effect(spit), "Ember Spit 1 of 2");
+
+        for (action, prefix, rolls) in [
+            (Move::Refill, "Drake: Fire Breath ready.", false),
+            (start, "Drake: Fire Breath: Rolled ", true),
+        ] {
+            let mut breath = effect_at(1);
+            step(&mut breath, Move::Recharge).unwrap();
+            let result = step(&mut breath, action).unwrap().unwrap();
+            let words = result.line.as_str();
+            if rolls {
+                assert!(words.starts_with(prefix), "{words}");
+                assert!(result.roll.is_some());
+            } else {
+                assert_eq!(words, prefix);
+                assert!(result.roll.is_none());
+            }
+        }
         // A count on the caster's clock goes down at the caster's turn, not the bearer's.
         let Condition::Effect(mut hold) =
             Condition::read_for("Hold Person 2 rounds, end of Mara’s turn", |_| {

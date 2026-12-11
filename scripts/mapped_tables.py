@@ -1,9 +1,11 @@
 """Plan readable columns from record shapes; no D&D-specific parser rules."""
+import copy
 import re
 import json
 import uuid
 from pathlib import PurePosixPath
 import yaml
+from markdown_table import render_table
 
 KEY = re.compile(r'[a-z][a-z0-9_-]*\Z')
 LABELS = {'id':'Variant', 'name':'Name', 'item':'Item', 'definition':'Item', 'spell':'Spell',
@@ -96,16 +98,8 @@ def plan(path,rows):
         if len(values)!=len(rows):column['optional']=True
         columns[label]=column
     key_label=next((label for label,c in columns.items() if c.get('path')==(identity or ref_identity)),'Key') if identity or ref_identity else 'Key'
-    import copy
-    has_details=False
-    for row in rows:
-        remainder=copy.deepcopy(row)
-        for column in columns.values():
-            if column.get('path')=='':
-                for field in ['min','max']:remove_path(remainder,field)
-            elif column.get('path'):remove_path(remainder,column['path'])
-        has_details |= bool(remainder)
-    if has_details:columns['Details']={'type':'section','optional':True}
+    if any(unmapped_fields(row, columns.values()) for row in rows):
+        columns['Details'] = {'type': 'section', 'optional': True}
     return {'path':path,'key':key_label,'order':keys,'columns':columns}
 
 
@@ -161,34 +155,43 @@ def section_anchor(path,key):
     return '^splat-'+hashlib.sha256(path.encode()).hexdigest()[:8]+'-'+key
 
 
+RANGE_FIELDS = ('min', 'max')
+
+
+def remove_column(row, path, range_fields=RANGE_FIELDS):
+    if path == '':
+        for field in range_fields:
+            remove_path(row, field)
+    elif path:
+        remove_path(row, path)
+
+
+def unmapped_fields(row, columns):
+    remainder = copy.deepcopy(row)
+    for column in columns:
+        remove_column(remainder, column.get('path'))
+    return remainder
+
+
 def render(mapping,rows,names,current,render_child,depth):
-    import copy
     result='<!-- splat:table\n'+yaml.dump(mapping,Dumper=yaml.CSafeDumper,sort_keys=False,allow_unicode=True)+'-->\n\n'
-    labels=list(mapping['columns'])
-    result+='| '+' | '.join(labels)+' |\n| '+' | '.join(['---']*len(labels))+' |\n'
-    remainders=[]
+    columns = mapping['columns']
+    rendered_rows, remainders = [], []
     for key,row in zip(mapping['order'],rows):
         cells=[]; remainder=copy.deepcopy(row)
-        for column in mapping['columns'].values():
+        for column in columns.values():
             if column['type']=='section':
-                remaining_row=copy.deepcopy(row)
-                for c in mapping['columns'].values():
-                    if c.get('path')=='':
-                        for field in ['min','max']:remove_path(remaining_row,field)
-                    elif c.get('path'):remove_path(remaining_row,c['path'])
                 anchor=section_anchor(mapping['path'],key)
-                cells.append(f'[Rules](#{anchor} "section:{key}")' if remaining_row else '')
+                cells.append(f'[Rules](#{anchor} "section:{key}")' if unmapped_fields(row, columns.values()) else '')
                 continue
             if 'path' not in column:cells.append(inline(key));continue
             value,present=(row,True) if column['path']=='' else get(row,column['path'])
             cells.append(format_cell(value,column,names,current) if present else '')
             if present:
-                if column['path']=='':
-                    for field in column.get('fields',['min','max']):remove_path(remainder,field)
-                else:remove_path(remainder,column['path'])
-        result+='| '+' | '.join(cells)+' |\n'
+                remove_column(remainder, column['path'], column.get('fields', RANGE_FIELDS))
+        rendered_rows.append(cells)
         remainders.append((key,remainder))
-    result+='\n'
+    result += render_table(list(columns), rendered_rows) + '\n'
     for key,remainder in remainders:
         if remainder:
             result+='#'*min(depth+1,6)+' '+key.replace('_',' ').capitalize()+'\n\n^'+section_anchor(mapping['path'],key)[1:]+'\n\n'

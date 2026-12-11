@@ -141,7 +141,7 @@ fn review_words(proposal: &splat::character::campaign_package::Proposal) -> Stri
         Move::Finish { waiting } if waiting.is_empty() => "finish its move".to_owned(),
         Move::Finish { waiting } => format!(
             "finish its move; {} must be saved again",
-            super::and_list(waiting.iter().map(String::as_str))
+            crate::design::and_list(waiting)
         ),
     };
     // The DM's word for the kind (the one table, `dm_words`), in the sentence's case:
@@ -242,11 +242,6 @@ impl CampaignContent {
         self.pending.is_some()
     }
 
-    /// The package list cannot show: the page's errors are its content.
-    pub fn errors_are_content(&self) -> bool {
-        self.body_missing()
-    }
-
     /// The page's errors as its content: each error's words, and for a missing Campaign.md the
     /// words and the action that writes it.
     pub fn content_errors(
@@ -263,11 +258,6 @@ impl CampaignContent {
             }
         });
         (error, self.reconcile.error.clone())
-    }
-
-    /// Write Campaign.md again (the missing manifest's repair).
-    pub fn write_campaign_now(&mut self, campaigns: &Campaigns, active: &Campaign) {
-        self.write_campaign(campaigns, active);
     }
 
     /// The campaign folder is missing: `Create campaign folder`.
@@ -304,7 +294,7 @@ impl CampaignContent {
         let write = press.id == ContentPress::WriteCampaign;
         self.press_result(ctx, campaigns, Some(press));
         if write {
-            self.write_campaign(campaigns, active);
+            self.write_campaign_now(campaigns, active);
         }
     }
 
@@ -365,11 +355,6 @@ impl CampaignContent {
     /// `Reload from disk`.
     pub fn reload_now(&mut self, ctx: &StateContext, campaigns: &Campaigns, active: &Campaign) {
         self.reload(ctx, campaigns, active.clone());
-    }
-
-    /// `Save selections` (or Ctrl+S).
-    pub fn save_now(&mut self) {
-        self.save_choices();
     }
 
     /// The issues above the package list.
@@ -491,11 +476,7 @@ impl CampaignContent {
                 let note = (count == 0 && required > 0)
                     .then(|| {
                         counts?;
-                        let selection = PackageSelection {
-                            name: Some(module.name.clone()),
-                            package: EntryRef::id(module.id),
-                            selection: Selection::All,
-                        };
+                        let selection = PackageSelection::all(Some(module.name.clone()), module.id);
                         let users = self.uses.of(&selection, catalogue);
                         super::users_words(&users, false).map(|words| words.as_str().to_owned())
                     })
@@ -765,11 +746,9 @@ impl CampaignContent {
             .position(|s| catalogue.resolve_ref(&s.package).ok() == Some(module))
         {
             Some(i) => document.selections[i].selection = Selection::All,
-            None => document.selections.push(PackageSelection {
-                name: Some(name),
-                package: EntryRef::id(module),
-                selection: Selection::All,
-            }),
+            None => document
+                .selections
+                .push(PackageSelection::all(Some(name), module)),
         }
     }
 
@@ -1039,7 +1018,7 @@ impl CampaignContent {
 
     /// The changes to review, while there are any or an Apply runs.
     pub fn review(&mut self) -> Option<Review> {
-        if self.reconcile.applying {
+        if self.applying() {
             return Some(Review::Applying);
         }
         if self.reconcile.proposals.is_empty() {

@@ -271,7 +271,6 @@ mod tests {
     fn no_story() -> Told<'static> {
         Told::new(Box::leak(Box::<Book>::default()).run_events(), &[])
     }
-    use std::path::PathBuf;
 
     fn template(name: &str) -> Template {
         Template {
@@ -295,16 +294,8 @@ mod tests {
         // Each run has its own file, named by its id, as `Run::configure_storage` names it.
         let id = Uuid::new_v4();
         SavedRunInfo {
-            path: PathBuf::from(format!("{name}/{id}.json")),
             id: Some(id),
-            source: None,
-            encounter: name.into(),
-            label: String::new(),
-            standing,
-            setup: false,
-            saved_at: None,
-            unsent: Vec::new(),
-            seen: None,
+            ..SavedRunInfo::fixture(format!("{name}/{id}.json"), name, standing)
         }
     }
     fn event(run: &SavedRunInfo, session: Option<Uuid>) -> Event {

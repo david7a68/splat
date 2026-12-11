@@ -23,6 +23,28 @@ use std::marker::PhantomData;
 #[path = "test_support/sheets.rs"]
 pub mod sheets;
 
+use crate::persistence::Campaign;
+
+/// Give an existing fixture folder its starting document. A missing folder stays missing.
+pub fn with_document(campaign: Campaign) -> Campaign {
+    if campaign.path.is_dir() && !campaign.path.join("Campaign.md").exists() {
+        crate::content_workspace::CampaignDocument::new(&campaign)
+            .unwrap()
+            .save()
+            .unwrap();
+    }
+    campaign
+}
+
+/// Keep the temporary folder alive for as long as the test uses the campaign.
+pub fn temp_campaign(
+    make: impl FnOnce(&std::path::Path) -> Campaign,
+) -> (tempfile::TempDir, Campaign) {
+    let dir = tempfile::tempdir().unwrap();
+    let campaign = make(dir.path());
+    (dir, campaign)
+}
+
 /// A seam's counts at one moment, or the change between two moments.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Counts {

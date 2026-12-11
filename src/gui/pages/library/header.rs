@@ -34,9 +34,8 @@ pub(super) fn render(
             kit::Button::secondary("library-new", "New entry")
                 .icon(icons::ADD)
                 .blocked(blocked)
-                .on_click(cx.listener(|root, _, _, cx| {
+                .on_click(kit::clicked(cx, |root| {
                     root.app.library.open_new_entry();
-                    cx.notify();
                 }))
                 .into_any_element(),
         );
@@ -50,18 +49,16 @@ pub(super) fn render(
     .item(
         kit::MenuItem::new("Reload from disk")
             .icon(icons::REFRESH)
-            .on_click(cx.listener(|root, _, _, cx| {
+            .on_click(kit::clicked(cx, |root| {
                 let ctx = root.ctx.clone();
                 root.app.library.reload(&ctx, &root.app.campaigns);
-                cx.notify();
             })),
     )
     .item(
         kit::MenuItem::new("Manage packages…")
             .icon(icons::SETTINGS)
-            .on_click(cx.listener(|root, _, _, cx| {
+            .on_click(kit::clicked(cx, |root| {
                 root.app.library.toggle_package_form();
-                cx.notify();
             })),
     );
     actions.push(packages.into_any_element());
@@ -75,7 +72,6 @@ pub(super) fn render(
         let entity = cx.entity();
         let index = index.clone();
         let menu = move |window: &mut gpui::Window, _: &mut gpui::App| {
-            let c = colors();
             let mut content = div()
                 .id("library-issues-list")
                 .flex()
@@ -87,20 +83,20 @@ pub(super) fn render(
             // The rows this render makes, for the count test.
             let mut drawn = 0;
             for line in issues.lines.iter().chain(&issues.stopped) {
-                content = content.child(kit::text(Type::Small, c.muted, line.clone()));
+                content = content.child(kit::secondary_text(line.clone()));
                 drawn += 1;
             }
             if !issues.links.is_empty()
                 && let Some(lock) = &issues.open_lock
             {
-                content = content.child(kit::text(Type::Small, c.muted, lock.clone()));
+                content = content.child(kit::secondary_text(lock.clone()));
             }
             for (row, (link, words)) in issues.links.iter().enumerate() {
                 let link = *link;
                 let index = index.clone();
                 drawn += 1;
                 content = if issues.open_lock.is_some() {
-                    content.child(kit::text(Type::Small, c.muted, words.clone()))
+                    content.child(kit::secondary_text(words.clone()))
                 } else {
                     content.child(
                         kit::link(
@@ -138,27 +134,19 @@ pub(super) fn render(
     }
     // The shared title line (M0327-M0329): the title and its count, then the actions after
     // them, as `TitleLine::page` places them.
-    let mut title = div()
-        .flex()
-        .flex_row()
+    let mut title = kit::flex_row()
         .items_baseline()
         .gap(S + XS)
         .flex_none()
         .child(kit::text(Type::Title, c.text, "Library").whitespace_nowrap());
     if let Some(context) = header.context {
-        title = title.child(kit::text(Type::Small, c.muted, context).whitespace_nowrap());
+        title = title.child(kit::secondary_text(context).whitespace_nowrap());
     }
-    let mut column = div()
-        .flex()
-        .flex_col()
+    let mut column = kit::v_flex()
         .w_full()
         .flex_none()
         .child(
-            div()
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .items_center()
+            kit::wrapping_row()
                 .min_h(Density::Scan.control())
                 .gap(S)
                 .child(title)
@@ -168,24 +156,14 @@ pub(super) fn render(
         .child(kit::gap(L));
     if let Some((words, action)) = header.no_campaign {
         column = column.child(
-            div()
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .items_center()
+            kit::wrapping_row()
                 .gap(S)
-                // What the Library is for first, as every page's no-campaign state says.
-                .child(kit::text(
-                    Type::Small,
-                    c.muted,
-                    crate::Page::Library.says(Some(&words)),
-                ))
+                .child(kit::secondary_text(crate::Page::Library.says(Some(&words))))
                 .child(
                     kit::Button::primary("library-no-campaign", action)
                         .density(Density::Read)
-                        .on_click(cx.listener(|root, _, _, cx| {
+                        .on_click(kit::clicked(cx, |root| {
                             root.app.library.ask_for_settings();
-                            cx.notify();
                         })),
                 ),
         );

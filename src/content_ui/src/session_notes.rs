@@ -2,6 +2,7 @@ use crate::content_workspace::CampaignDocument;
 use crate::persistence::Campaign;
 use serde_yaml_ng::Value;
 use splat::content::Entry;
+use splat_campaign::campaign::StorageFolder;
 pub use splat_campaign::note::split_note;
 use std::{
     fs,
@@ -32,22 +33,7 @@ pub fn folder_setting(campaign: &Campaign) -> Result<String, String> {
 }
 
 pub fn resolve(campaign: &Campaign, name: &str) -> Result<PathBuf, String> {
-    let name = name.trim();
-    if name.is_empty() {
-        return Err("Enter a session folder.".into());
-    }
-    let path = Path::new(name);
-    if path
-        .components()
-        .any(|c| matches!(c, std::path::Component::ParentDir))
-    {
-        return Err("Session folders cannot contain “..”.".into());
-    }
-    Ok(if path.is_absolute() {
-        path.into()
-    } else {
-        campaign.path.join(path)
-    })
+    campaign.storage_folder(name, StorageFolder::Sessions)
 }
 
 pub fn folder(campaign: &Campaign) -> Result<PathBuf, String> {
@@ -236,21 +222,9 @@ pub fn file_safe(text: &str) -> String {
 
 /// A note's `[[links]]` as the words a reader expects, not as markup.
 pub fn plain_links(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(start) = rest.find("[[") {
-        out.push_str(&rest[..start]);
-        rest = &rest[start + 2..];
-        let Some(end) = rest.find("]]") else {
-            out.push_str("[[");
-            break;
-        };
-        let inner = &rest[..end];
-        out.push_str(inner.rsplit('|').next().unwrap_or(inner).trim());
-        rest = &rest[end + 2..];
-    }
-    out.push_str(rest);
-    out
+    splat::content::uses::map_link_words(text, |inner| {
+        inner.rsplit('|').next().unwrap_or(inner).trim()
+    })
 }
 
 /// The note's words with one line replaced, or taken out with `None`. The line is the one at
@@ -370,21 +344,12 @@ pub fn each_linked_name(text: &str) -> Vec<String> {
 /// Each `[[link]]` of `text` with its bytes (`[[` through `]]`), in order, by the rule of
 /// `each_linked_name`: the one reading of a line's links.
 pub fn each_link(text: &str) -> Vec<(String, std::ops::Range<usize>)> {
-    let mut links = Vec::new();
-    let mut from = 0;
-    while let Some(start) = text[from..].find("[[").map(|at| from + at) {
-        let inner_start = start + 2;
-        let Some(end) = text[inner_start..].find("]]").map(|at| inner_start + at) else {
-            break;
-        };
-        let inner = &text[inner_start..end];
-        let name = inner.split('|').next().unwrap_or(inner).trim();
-        if !name.is_empty() && !name.starts_with("Timeline#") {
-            links.push((name.to_owned(), start..end + 2));
-        }
-        from = end + 2;
-    }
-    links
+    splat::content::uses::link_spans(text, "[[")
+        .filter_map(|(range, inner)| {
+            let name = inner.split('|').next().unwrap_or(inner).trim();
+            (!name.is_empty() && !name.starts_with("Timeline#")).then(|| (name.to_owned(), range))
+        })
+        .collect()
 }
 
 /// The names in a note's `[[links]]`, once each.

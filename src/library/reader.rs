@@ -189,33 +189,6 @@ pub fn item_summary_parts(entry: &Entry, printed: Option<&str>) -> Option<ItemSu
     })
 }
 
-pub fn remaining_item_detail(
-    _entry: &Entry,
-    key: &serde_yaml_ng::Value,
-    value: &serde_yaml_ng::Value,
-) -> serde_yaml_ng::Value {
-    let mut value = value.clone();
-    if key.as_str() == Some("equipment")
-        && let Some(equipment) = value.as_mapping_mut()
-    {
-        equipment.remove("attunement");
-    }
-    value
-}
-
-pub fn has_item_details(entry: &Entry) -> bool {
-    entry
-        .fields
-        .get("splat_item")
-        .and_then(|v| v.as_mapping())
-        .is_some_and(|item| {
-            item.iter().any(|(key, value)| {
-                let value = remaining_item_detail(entry, key, value);
-                !blank(&value) && (value.is_mapping() || value.is_sequence())
-            })
-        })
-}
-
 /// A value with nothing to read. Sheet copies often have these, and they must not show
 /// as a label with no text after it.
 pub fn blank(value: &serde_yaml_ng::Value) -> bool {

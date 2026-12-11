@@ -819,6 +819,15 @@ pub struct PackageSelection {
 }
 
 impl PackageSelection {
+    /// Select every entry in a package, keeping its last known name if supplied.
+    pub fn all(name: Option<String>, id: Uuid) -> Self {
+        Self {
+            name,
+            package: EntryRef::id(id),
+            selection: Selection::All,
+        }
+    }
+
     pub fn display_name(&self) -> &str {
         self.name
             .as_deref()
@@ -2183,16 +2192,7 @@ impl CampaignDocument {
             .map_err(splat_content::file_fault::on_read(root))?;
         campaign_manifest(&root, None)?
             .map(|entry| {
-                campaign_metadata(
-                    &entry,
-                    Campaign {
-                        id: entry.id,
-                        name: entry.name.clone(),
-                        path: root,
-                        dndbeyond_campaign_id: None,
-                        dndbeyond_campaign_name: None,
-                    },
-                )
+                campaign_metadata(&entry, Campaign::local(entry.id, entry.name.clone(), root))
             })
             .transpose()
     }
@@ -2286,11 +2286,10 @@ impl CampaignDocument {
                 (
                     "splat_packages",
                     Some(
-                        serde_yaml_ng::to_value(vec![PackageSelection {
-                            name: Some(builtin_manifest().name.clone()),
-                            package: EntryRef::id(builtin_manifest().id),
-                            selection: Selection::All,
-                        }])
+                        serde_yaml_ng::to_value(vec![PackageSelection::all(
+                            Some(builtin_manifest().name.clone()),
+                            builtin_manifest().id,
+                        )])
                         .map_err(|e| e.to_string())?,
                     ),
                 ),
@@ -3299,14 +3298,7 @@ mod tests {
             );
             assert!(
                 catalogue
-                    .closure(
-                        &[PackageSelection {
-                            name: None,
-                            package: EntryRef::id(module.id),
-                            selection: Selection::All
-                        }],
-                        Uuid::new_v4()
-                    )
+                    .closure(&[PackageSelection::all(None, module.id)], Uuid::new_v4())
                     .direct
                     .contains(&id)
             );
@@ -3420,27 +3412,16 @@ mod tests {
     fn entry(name: &str, kind: &str) -> Entry {
         Entry::parse(&format!("{name}.md"), &note_text(name, kind, None)).unwrap()
     }
-    fn campaign(path: PathBuf) -> Campaign {
-        let campaign = Campaign {
-            id: Uuid::new_v4(),
-            name: "Test campaign".into(),
-            path,
-            dndbeyond_campaign_id: None,
-            dndbeyond_campaign_name: None,
-        };
-        if campaign.path.is_dir() && !campaign.path.join("Campaign.md").exists() {
-            crate::content_workspace::CampaignDocument::new(&campaign)
-                .unwrap()
-                .save()
-                .unwrap();
-        }
-        campaign
+    use crate::test_support::{temp_campaign, with_document};
+
+    fn campaign(path: &std::path::Path) -> Campaign {
+        let campaign = Campaign::local(Uuid::new_v4(), "Test campaign", path);
+        with_document(campaign)
     }
 
     #[test]
     fn fmt_f1_readable_requirements_resolve_or_stay_flagged() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path().into());
+        let (dir, campaign) = temp_campaign(campaign);
         fs::create_dir(dir.path().join("Rules")).unwrap();
         let target = note_text("Beacon", "rule", None);
         let target_id = note_id(&target).unwrap();
@@ -3500,7 +3481,7 @@ mod tests {
         // entries it visits grow by a constant for each note, not by the count of notes.
         let visits = |notes: usize| {
             let dir = tempfile::tempdir().unwrap();
-            let campaign = super::tests::campaign(dir.path().into());
+            let campaign = super::tests::campaign(dir.path());
             fs::create_dir(dir.path().join("Rules")).unwrap();
             let beacon = note_text("Beacon", "rule", None);
             let beacon_id = note_id(&beacon).unwrap();
@@ -3709,22 +3690,11 @@ mod tests {
                 .direct
                 .contains(&later_id)
         );
-        let all = cat.closure(
-            &[PackageSelection {
-                name: None,
-                package: EntryRef::id(owner),
-                selection: Selection::All,
-            }],
-            Uuid::new_v4(),
-        );
+        let all = cat.closure(&[PackageSelection::all(None, owner)], Uuid::new_v4());
         assert!(all.direct.contains(&optional_id));
         assert!(all.direct.contains(&later_id));
         let unavailable = cat.closure(
-            &[PackageSelection {
-                name: None,
-                package: EntryRef::id(Uuid::new_v4()),
-                selection: Selection::All,
-            }],
+            &[PackageSelection::all(None, Uuid::new_v4())],
             Uuid::new_v4(),
         );
         assert_eq!(unavailable.errors.len(), 1);
@@ -3763,8 +3733,7 @@ mod tests {
     }
     #[test]
     fn invalid_campaign_note_can_be_repaired_without_losing_manifest() {
-        let temp = tempfile::tempdir().unwrap();
-        let campaign = campaign(temp.path().into());
+        let (temp, campaign) = temp_campaign(campaign);
         let mut doc = CampaignDocument::load(&campaign).unwrap();
         doc.save().unwrap();
         fs::write(temp.path().join("Broken.md"), "---\nsplat_id: [\n---\n").unwrap();
@@ -3779,9 +3748,9 @@ mod tests {
     #[test]
     fn manifest_mismatch_names_what_to_repair() {
         let temp = tempfile::tempdir().unwrap();
-        let registered = campaign(temp.path().into());
+        let registered = campaign(temp.path());
         CampaignDocument::load(&registered).unwrap().save().unwrap();
-        let stale = campaign(temp.path().into());
+        let stale = campaign(temp.path());
         let error = CampaignDocument::load(&stale).err().unwrap();
         for detail in [
             stale.name,
@@ -3797,7 +3766,7 @@ mod tests {
     fn invalid_notes_prevent_creation_of_a_second_manifest() {
         let temp = tempfile::tempdir().unwrap();
         fs::write(temp.path().join("Campaign.md"), "---\nsplat_id: [\n---\n").unwrap();
-        assert!(CampaignDocument::load(&campaign(temp.path().into())).is_err());
+        assert!(CampaignDocument::load(&campaign(temp.path())).is_err());
     }
     #[test]
     fn unrelated_parse_errors_do_not_block_independent_copy() {
@@ -3815,8 +3784,7 @@ mod tests {
     }
     #[test]
     fn campaign_selection_save_preserves_notes_and_rejects_external_edits() {
-        let temp = tempfile::tempdir().unwrap();
-        let campaign = campaign(temp.path().into());
+        let (temp, campaign) = temp_campaign(campaign);
         let mut doc = CampaignDocument::load(&campaign).unwrap();
         assert!(
             doc.baseline.is_some(),
@@ -4008,11 +3976,7 @@ mod tests {
         assert!(plan.text.contains("HP 11 (2d8 + 2)"));
         assert!(plan.text.contains(content::builtin::ATTRIBUTION));
         let all = cat.closure(
-            &[PackageSelection {
-                name: None,
-                package: EntryRef::id(builtin_manifest().id),
-                selection: Selection::All,
-            }],
+            &[PackageSelection::all(None, builtin_manifest().id)],
             Uuid::new_v4(),
         );
         assert!(all.errors.is_empty(), "{:?}", all.errors);
@@ -4135,14 +4099,7 @@ mod tests {
         let issues = || {
             Catalogue::load(&modules, None)
                 .unwrap()
-                .closure(
-                    &[PackageSelection {
-                        name: None,
-                        package: EntryRef::id(id),
-                        selection: Selection::All,
-                    }],
-                    Uuid::new_v4(),
-                )
+                .closure(&[PackageSelection::all(None, id)], Uuid::new_v4())
                 .errors
         };
         let lost = "Devil, Elf, Fiend and 1 more need an entry that cannot be found.";
@@ -4267,8 +4224,7 @@ mod tests {
     }
     #[test]
     fn new_work_extends_partial_selections_and_keeps_whole_packages() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path().into());
+        let (_dir, campaign) = temp_campaign(campaign);
         let package = Uuid::new_v4();
         let first = Uuid::new_v4();
         let second = Uuid::new_v4();
@@ -4437,11 +4393,7 @@ mod tests {
             "# Session 3\n\nThe party met a [[Cinder Wolf]].\n",
         );
         let files = content::read_folder(campaign).unwrap();
-        let whole = PackageSelection {
-            name: Some("Ashen Marches".into()),
-            package: EntryRef::id(package),
-            selection: Selection::All,
-        };
+        let whole = PackageSelection::all(Some("Ashen Marches".into()), package);
         let users = whole.campaign_users(&linked, Some(&files), None);
         assert_eq!(
             (names(&users), users.partial),

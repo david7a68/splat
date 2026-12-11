@@ -15,9 +15,8 @@
 use super::button::element_name;
 use super::{Button, Checkbox, Popover, target};
 use crate::gui::icons;
-use crate::gui::theme::{
-    Density, FOCUS_WIDTH, RADIUS_CONTROL, S, SCROLL_BAR_WIDTH, Type, TypeExt, XS, colors,
-};
+use crate::gui::kit::{flex_row, v_flex, wrapping_row};
+use crate::gui::theme::{Density, RADIUS_CONTROL, S, SCROLL_BAR_WIDTH, Type, TypeExt, XS, colors};
 use gpui::{
     AnyElement, App, ElementId, FocusHandle, IntoElement, ParentElement, RenderOnce, SharedString,
     Styled, Window, div, prelude::*, px,
@@ -108,16 +107,11 @@ impl FilterBar {
         }
     }
 
-    /// The facts the menu offers (`Filtered::facets`): the others in `choices` are not drawn.
-    pub fn facts(mut self, facts: &'static [Facet]) -> Self {
-        self.facts = facts;
-        self
-    }
-
-    /// What the bar finds, as the DM says it: `spells` names the button `Filter spells`.
-    pub fn entries(mut self, entries: &'static str) -> Self {
-        self.entries = entries;
-        self
+    properties! {
+        /// The facts the menu offers (`Filtered::facets`): the others in `choices` are not drawn.
+        facts(&'static [Facet]),
+        /// What the bar finds, as the DM says it: `spells` names the button `Filter spells`.
+        entries(&'static str),
     }
 
     /// The id of the Filter menu of the bar `id` (for `kit::menu::is_open`).
@@ -125,11 +119,10 @@ impl FilterBar {
         child(id, "menu")
     }
 
-    /// The DM changed the filter: the handler gets the whole new filter.
-    pub fn on_change(mut self, handler: impl Fn(&Filter, &mut Window, &mut App) + 'static) -> Self {
-        self.on_change = Some(Rc::new(handler));
-        self
-    }
+    event_handler!(
+        /// The DM changed the filter: the handler gets the whole new filter.
+        on_change(&Filter)
+    );
 }
 
 fn child(id: &ElementId, name: impl Into<SharedString>) -> ElementId {
@@ -214,13 +207,10 @@ impl RenderOnce for FilterBar {
             }
             None => div().into_any_element(),
         };
-        let mut bar = div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_center()
-            .gap(S)
-            .child(Popover::new(Self::menu_id(&self.id), trigger, menu));
+        let mut bar =
+            wrapping_row()
+                .gap(S)
+                .child(Popover::new(Self::menu_id(&self.id), trigger, menu));
         for (facet, value, label) in chips(filter) {
             let id = child(&self.id, format!("chip:{}:{value}", facet.label()));
             bar = bar.child(chip(id, &label).on_click(press(
@@ -267,16 +257,12 @@ fn menu(
     if !choices.keys().any(|facet| facts.contains(facet)) {
         return div()
             .p(S)
-            .child(super::text(
-                Type::Small,
-                c.muted,
-                format!("No {entries} to filter."),
-            ))
+            .child(super::secondary_text(format!("No {entries} to filter.")))
             .into_any_element();
     }
     // The open facts, in the order they opened.
     let opened = open_facts(id, cx);
-    let mut rows = div().flex().flex_col().w(MENU_WIDTH);
+    let mut rows = v_flex().w(MENU_WIDTH);
     for facet in Facet::ALL.into_iter().filter(|facet| facts.contains(facet)) {
         let Some(values) = choices.get(&facet) else {
             continue;
@@ -437,7 +423,7 @@ fn values_block(
     values: &[(String, usize)],
     on_change: &Option<OnChange>,
 ) -> gpui::Div {
-    let mut block = div().flex().flex_col();
+    let mut block = v_flex();
     for (value, count) in values {
         block = block.child(value_box(id, facet, filter, (value, *count), on_change));
     }
@@ -452,15 +438,14 @@ fn challenge(
     values: &[(String, usize)],
     on_change: &Option<OnChange>,
 ) -> gpui::Div {
-    let c = colors();
-    let mut block = div().flex().flex_col().gap(XS);
+    let mut block = v_flex().gap(XS);
     for (title, high) in [("Lowest", false), ("Highest", true)] {
         let bound = if high {
             filter.challenge.1
         } else {
             filter.challenge.0
         };
-        let mut row = div().flex().flex_row().flex_wrap().gap(XS);
+        let mut row = flex_row().flex_wrap().gap(XS);
         for (value, _) in values {
             let Some(number) = challenge_value(value) else {
                 continue;
@@ -475,9 +460,7 @@ fn challenge(
                     })),
             );
         }
-        block = block
-            .child(super::text(Type::Small, c.muted, title))
-            .child(row);
+        block = block.child(super::secondary_text(title)).child(row);
     }
     block
 }

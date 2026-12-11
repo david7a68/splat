@@ -6,7 +6,8 @@
 //! gives `.open(bool)` and `.on_toggle(f)`.
 use super::{button::element_name, target};
 use crate::gui::icons;
-use crate::gui::theme::{FOCUS_WIDTH, MIN_TARGET, RADIUS_CONTROL, S, Type, TypeExt, XS, colors};
+use crate::gui::kit::v_flex;
+use crate::gui::theme::{MIN_TARGET, RADIUS_CONTROL, S, Type, TypeExt, XS, colors};
 use gpui::{
     AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
     SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*,
@@ -47,11 +48,10 @@ impl QuietSection {
         self
     }
 
-    /// The DM opened (`true`) or closed it; with `open`, the caller keeps the state.
-    pub fn on_toggle(mut self, handler: impl Fn(&bool, &mut Window, &mut App) + 'static) -> Self {
-        self.on_toggle = Some(std::rc::Rc::new(handler));
-        self
-    }
+    event_handler!(
+        /// The DM opened (`true`) or closed it; with `open`, the caller keeps the state.
+        on_toggle(&bool)
+    );
 
     /// Content that `make` makes only while the section is open, after its children: a closed
     /// section of many rows costs its frame nothing for them.
@@ -118,27 +118,21 @@ impl RenderOnce for QuietSection {
                     icons::phosphor::CARET_RIGHT
                 }),
             ))
-            .child(super::text::text(Type::Small, c.muted, self.title.clone()));
+            .child(super::text::secondary_text(self.title.clone()));
         let keyboard = super::focus::own_handle(&self.id, window, cx).tab_stop(true);
         let header =
             super::focus::tab_stop(header, &keyboard, super::focus::Ring::Border, window, cx);
         let header = target(header, self.title.clone());
         let header = target(header, element_name(&self.id));
-        div()
-            .flex()
-            .flex_col()
-            .child(header)
-            .when(is_open, |section| {
-                let later = self.later.map(|make| make(window, cx)).unwrap_or_default();
-                section.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(S)
-                        .pl(S)
-                        .children(self.children)
-                        .children(later),
-                )
-            })
+        v_flex().child(header).when(is_open, |section| {
+            let later = self.later.map(|make| make(window, cx)).unwrap_or_default();
+            section.child(
+                v_flex()
+                    .gap(S)
+                    .pl(S)
+                    .children(self.children)
+                    .children(later),
+            )
+        })
     }
 }

@@ -40,6 +40,7 @@
 //! ```
 use super::memo::Revision;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 
 /// One document's identity: never shared by two drafts.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -100,6 +101,7 @@ pub fn count_copied(bytes: usize) {
 pub struct TextDraft {
     key: DraftKey,
     text: String,
+    shared: OnceLock<Arc<str>>,
 }
 
 impl TextDraft {
@@ -111,6 +113,7 @@ impl TextDraft {
                 revision: Revision::next(),
             },
             text: text.into(),
+            shared: OnceLock::new(),
         }
     }
 
@@ -156,6 +159,13 @@ impl TextDraft {
         &self.text
     }
 
+    /// The words of this revision, shared with readers and comparisons.
+    pub fn shared(&self) -> Arc<str> {
+        self.shared
+            .get_or_init(|| self.text.as_str().into())
+            .clone()
+    }
+
     /// The program's change of the words (a reload, a discard, an Undo of the program's): the
     /// same document, always a new revision. Gives the words it replaced.
     pub fn replace(&mut self, text: impl Into<String>) -> String {
@@ -192,6 +202,7 @@ impl TextDraft {
     }
 
     fn revise(&mut self) {
+        self.shared = OnceLock::new();
         self.key.revision = Revision::next();
     }
 }
@@ -246,12 +257,18 @@ mod tests {
     #[test]
     fn each_byte_change_is_a_new_revision_and_nothing_else_is() {
         let mut draft = TextDraft::new("Ash road");
+        let words = draft.shared();
         let start = draft.key();
         draft.push_str("");
         assert_eq!(draft.key(), start, "an empty addition keeps the key");
+        let owners = Arc::strong_count(&words);
+        let _same_revision = draft.shared();
+        assert_eq!(Arc::strong_count(&words), owners + 1);
         draft.push_str("s");
         let added = draft.key();
         assert_ne!(added, start);
+        assert_eq!(&*draft.shared(), "Ash roads");
+        assert_eq!(&*words, "Ash road");
         draft.edit(|text| text.truncate(3));
         assert_eq!(draft.as_str(), "Ash");
         assert_ne!(draft.key(), added, "an edit in place is new");

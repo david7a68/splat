@@ -20,6 +20,7 @@
 //! art or its width change: a quiet frame parses and measures nothing. The document places its
 //! rows itself (`rows::Row`: the blocks of one segment of the note): it knows each row's height,
 //! and builds only the rows near the visible part (`placed`).
+use crate::gui::theme::TypeFace;
 mod jump;
 mod keys;
 pub(crate) use keys::KeyReader;
@@ -48,6 +49,7 @@ mod viewer;
 pub(crate) use viewer::FULL_SIZE;
 
 use crate::gui::icons;
+use crate::gui::kit::{flex_row, v_flex, wrapping_row};
 use crate::gui::theme::{
     Density, FOCUS_WIDTH, HAIRLINE_WIDTH, L, LINE_GAP, M, MIN_TARGET, RADIUS_CONTROL,
     READER_MEASURE, S, Type, TypeExt, XL, XS, colors,
@@ -504,36 +506,31 @@ impl Markdown {
         self
     }
 
-    /// A press on a note, web or Lookup link, with its target: a note link's destination
-    /// (`splat-note:…`), a web link's URL, or a bold name's words. It replaces the reader's own
-    /// routing of those links; a dice link still asks for its roll.
-    pub fn on_link(mut self, handler: impl Fn(&str, &mut Window, &mut App) + 'static) -> Self {
-        self.on_link = Some(Rc::new(handler));
-        self
-    }
+    event_handler!(
+        /// A press on a note, web or Lookup link, with its target: a note link's destination
+        /// (`splat-note:…`), a web link's URL, or a bold name's words. It replaces the reader's own
+        /// routing of those links; a dice link still asks for its roll.
+        on_link(&str)
+    );
 
-    /// A press on a note link, with where it goes (`Destination`), as this reader found it from
-    /// the note its words are (`document`; for an embed's words, the embedded note): the host
-    /// opens that, and never resolves the link's words against a note of its own. Every other
-    /// link keeps the reader's own routing: a web link opens the browser, a bold name goes to
-    /// Lookup, a dice link asks for its roll. For a reader that follows its own note links
-    /// (World's, the Library's).
-    pub fn on_note(
-        mut self,
-        handler: impl Fn(&Destination, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_note = Some(Rc::new(handler));
-        self
-    }
+    event_handler!(
+        /// A press on a note link, with where it goes (`Destination`), as this reader found it
+        /// from the note its words are (`document`; for an embed's words, the embedded note):
+        /// the host opens that, and never resolves the link's words against a note of its own.
+        /// Every other link keeps the reader's own routing: a web link opens the browser, a bold
+        /// name goes to Lookup, a dice link asks for its roll. For a reader that follows its own
+        /// note links (World's, the Library's).
+        on_note(&Destination)
+    );
 
-    /// A press on a note link in Write's words, with the words between `[[` and `]]`: the
-    /// note editor's host reads them from the note being written, which is right only because
-    /// Write draws every embed as a link, so each link is the note's own. An embed's reader
-    /// never takes it (`Draw::embed`): there `on_note` decides, else the reader's own routing.
-    pub fn on_own_note(mut self, handler: impl Fn(&str, &mut Window, &mut App) + 'static) -> Self {
-        self.on_own_note = Some(Rc::new(handler));
-        self
-    }
+    event_handler!(
+        /// A press on a note link in Write's words, with the words between `[[` and `]]`: the
+        /// note editor's host reads them from the note being written, which is right only
+        /// because Write draws every embed as a link, so each link is the note's own. An
+        /// embed's reader never takes it (`Draw::embed`): there `on_note` decides, else the
+        /// reader's own routing.
+        on_own_note(&str)
+    );
 
     /// A press under a table that the host acts on (`roll_table::TableAct`): `Add to roll
     /// tables` under a table that rolls with no marker, and `Add to Log` beside a roll's result.
@@ -564,25 +561,20 @@ impl Markdown {
         self
     }
 
-    /// A press on a bold name, with its words. Like `on_note`, every other link keeps the
-    /// reader's own routing. For a reader that acts on a named entry itself (the DM screen's
-    /// entry tile pins it on Ctrl).
-    pub fn on_named(mut self, handler: impl Fn(&str, &mut Window, &mut App) + 'static) -> Self {
-        self.on_named = Some(Rc::new(handler));
-        self
-    }
+    event_handler!(
+        /// A press on a bold name, with its words. Like `on_note`, every other link keeps the
+        /// reader's own routing. For a reader that acts on a named entry itself (the DM screen's
+        /// entry tile pins it on Ctrl).
+        on_named(&str)
+    );
 
-    /// A left press on this document reports the byte of the source (the string given to
-    /// `Markdown::new`) nearest the pointer, on a character boundary; a press on one of its
-    /// controls (a link, a task box, a Roll button, the hole) reports `None`, and a press in a
-    /// field that keeps its own pointer (a typed roll) reports nothing.
-    pub fn on_press_source(
-        mut self,
-        handler: impl Fn(Option<usize>, &gpui::MouseDownEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_press_source = Some(Rc::new(handler));
-        self
-    }
+    event_handler!(
+        /// A left press on this document reports the byte of the source (the string given to
+        /// `Markdown::new`) nearest the pointer, on a character boundary; a press on one of its
+        /// controls (a link, a task box, a Roll button, the hole) reports `None`, and a press in a
+        /// field that keeps its own pointer (a typed roll) reports nothing.
+        on_press_source(Option<usize>, &gpui::MouseDownEvent)
+    );
 
     /// The rows whose source starts inside `range` are not drawn. `element` is drawn once in their
     /// place, as one row as wide as the document's column, at its left edge (inside a block
@@ -675,25 +667,17 @@ impl Markdown {
         self
     }
 
-    /// A press and release on a list item's task box (or Enter or Space on it) reports what it
-    /// does (`TaskAct`), and does nothing else. It is reported at the next draw, against the
-    /// words the document shows then: a box that is gone or changed reports nothing.
-    pub fn on_task_press(
-        mut self,
-        handler: impl Fn(TaskAct, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_task_press = Some(Rc::new(handler));
-        self
-    }
+    event_handler!(
+        /// A press and release on a list item's task box (or Enter or Space on it) reports what it
+        /// does (`TaskAct`), and does nothing else. It is reported at the next draw, against the
+        /// words the document shows then: a box that is gone or changed reports nothing.
+        on_task_press(TaskAct)
+    );
 
-    /// A press on any link, with where it goes. It replaces the reader's own routing.
-    pub fn on_target(
-        mut self,
-        handler: impl Fn(&LinkTarget, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_target = Some(Rc::new(handler));
-        self
-    }
+    event_handler!(
+        /// A press on any link, with where it goes. It replaces the reader's own routing.
+        on_target(&LinkTarget)
+    );
 
     /// The entry whose words these are: a dice link's preview roll is kept under its name, so
     /// the result shows under this entry whichever reader was drawn last (`rolls::set_entry`).
@@ -2119,10 +2103,8 @@ impl RenderOnce for Markdown {
         // A key while a control's press is held lets go of it (Escape, or any other): its release
         // does nothing. So does a new press, before a control under it holds it again.
         let (keyed, pressed) = (kept.clone(), kept.clone());
-        let mut document = div()
+        let mut document = crate::gui::kit::v_flex()
             .relative()
-            .flex()
-            .flex_col()
             .w_full()
             .capture_key_down(move |_, _, cx| {
                 if keyed.read(cx).held.is_some() {
@@ -2203,15 +2185,10 @@ impl RenderOnce for Markdown {
 /// An embedded note's look, in every reader (`lookup::embed`): its words (`words`) under a
 /// `Type::Small` muted `From` and, one `S` after it, the link to the note (`from`).
 pub fn embedded(from: impl IntoElement, words: impl IntoElement) -> AnyElement {
-    div()
-        .flex()
-        .flex_col()
+    crate::gui::kit::v_flex()
         .gap(XS)
         .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
+            crate::gui::kit::h_flex()
                 .gap(S)
                 .child(super::text(Type::Small, colors().muted, "From"))
                 .child(from),
@@ -2227,20 +2204,11 @@ pub(crate) fn written_starts(
     source: &str,
     managed: Option<splat_content_ui::note_editor::Managed>,
 ) -> (Vec<(usize, bool)>, Vec<usize>) {
-    let art = |_: &str| None;
     let prepared = parse::prepare(
         source,
         &parse::Inputs {
-            mode: Mode::Reader,
-            index: None,
-            from: None,
-            source: parse::Source::Written,
-            art: &art,
             managed,
-            sections: None,
-            folds: &parse::as_written,
-            fold_headings: false,
-            embeds: None,
+            ..parse::Inputs::reader(parse::Source::Written)
         },
     );
     let rows = prepared
@@ -2272,9 +2240,7 @@ enum Marked {
 /// rows one under the other join, so a quote drawn row by row has one bar.
 fn quoted(inner: AnyElement, quotes: usize) -> AnyElement {
     (0..quotes).fold(inner, |inner, _| {
-        div()
-            .flex()
-            .flex_col()
+        v_flex()
             .border_l(px(2.0))
             .border_color(colors().rule)
             .pl(L - px(2.0))
@@ -2560,7 +2526,7 @@ pub(crate) fn runs(words: &Words) -> Vec<TextRun> {
                 if look.icon {
                     icons::FAMILY
                 } else {
-                    look.role.family()
+                    look.role.family_name()
                 },
                 if look.icon {
                     FontWeight::NORMAL
@@ -2768,14 +2734,10 @@ impl Draw {
                 Block::Gap(gap) if !hidden => Some(super::gap(*gap).into_any_element()),
                 Block::Blank | Block::Hidden { .. } if !hidden => {
                     let height =
-                        Type::Prose.line() * source.map_or(1, |block| block.line_count) as f32;
+                        Type::Prose.line_px() * source.map_or(1, |block| block.line_count) as f32;
                     let comment = matches!(block, Block::Hidden { comment: true });
                     let body = div().w_full().h(height).when(comment, |body| {
-                        body.child(super::text(
-                            Type::Small,
-                            colors().muted,
-                            parse::COMMENT_MARK,
-                        ))
+                        body.child(super::secondary_text(parse::COMMENT_MARK))
                     });
                     Some(self.source_block(at, block, body.into_any_element()))
                 }
@@ -2785,14 +2747,13 @@ impl Draw {
                         block,
                         div()
                             .w_full()
-                            .h(Type::Prose.line())
+                            .h(Type::Prose.line_px())
                             .flex()
                             .items_center()
-                            .child(super::text(
-                                Type::Small,
-                                colors().muted,
-                                format!("{} {name}", parse::COMMENT_MARK),
-                            ))
+                            .child(super::secondary_text(format!(
+                                "{} {name}",
+                                parse::COMMENT_MARK
+                            )))
                             .into_any_element(),
                     ),
                 ),
@@ -2804,7 +2765,7 @@ impl Draw {
                             .flex()
                             .items_center()
                             .w_full()
-                            .h(Type::Prose.line())
+                            .h(Type::Prose.line_px())
                             .when_some(self.prose_measure, |rule, measure| rule.max_w(measure))
                             .child(super::rule())
                             .into_any_element(),
@@ -2838,9 +2799,7 @@ impl Draw {
                     let own_spacing = !self.written
                         && !matches!(self.mode, Mode::Row { .. })
                         && (self.mode != Mode::Dense || at + 1 != self.blocks.len());
-                    let body = div()
-                        .flex()
-                        .flex_col()
+                    let body = v_flex()
                         .when_some(self.prose_measure, |block, measure| block.max_w(measure))
                         .child(self.paragraph(at, paragraph, hidden, window, cx))
                         .when(own_spacing, |block| {
@@ -2900,7 +2859,7 @@ impl Draw {
                         (!hidden).then(|| self.table(at, table, &laid, window, cx))
                     }
                     // The first frame has no width yet: the next one lays the table out.
-                    None => (!hidden).then(|| div().h(Type::Stat.line()).into_any_element()),
+                    None => (!hidden).then(|| div().h(Type::Stat.line_px()).into_any_element()),
                 },
                 Block::Fields(rows) if !hidden => {
                     Some(self.source_block(at, block, fields(rows, self.table_width, self.spacing)))
@@ -2924,11 +2883,7 @@ impl Draw {
         let inner = match elements.len() {
             0 => return None,
             1 => elements.pop()?,
-            _ => div()
-                .flex()
-                .flex_col()
-                .children(elements)
-                .into_any_element(),
+            _ => v_flex().children(elements).into_any_element(),
         };
         Some(quoted(inner, *quotes))
     }
@@ -3167,9 +3122,7 @@ impl Draw {
                 .child(div().absolute().right_0().top(lift).child(control))
                 .into_any_element();
         }
-        div()
-            .flex()
-            .flex_row()
+        crate::gui::kit::flex_row()
             .items_start()
             .child(control)
             .child(div().flex_1().min_w_0().child(words))
@@ -3273,9 +3226,7 @@ impl Draw {
                     |mark, task| mark.relative().child(task),
                 )
         });
-        div()
-            .flex()
-            .flex_row()
+        flex_row()
             .child(
                 div()
                     .flex_none()
@@ -3587,9 +3538,7 @@ impl Draw {
             let row = rows::row_of(&self.rows, at).0;
             self.kept.read(cx).heights.borrow_mut().loading(row);
         }
-        div()
-            .flex()
-            .flex_col()
+        v_flex()
             .gap(XS)
             .pb(XS)
             .children(figures.iter().map(|figure| {
@@ -3697,7 +3646,7 @@ impl Draw {
                 crate::roll_table::matched_in(ctx, self.roll_reader(control), &rolls.marker.key)
             });
         let recorder = self.recorder(at);
-        let mut block = div().flex().flex_col().w_full().child(super::target(
+        let mut block = v_flex().w_full().child(super::target(
             div().child(table::draw(
                 self.part(Part::Table(at)),
                 table,
@@ -3857,16 +3806,10 @@ impl Draw {
             (copy, log)
         });
         // `S` under the table's last rule, so the buttons do not touch it.
-        div()
-            .flex()
-            .flex_col()
+        v_flex()
             .pt(S)
             .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .items_center()
+                wrapping_row()
                     .gap(S)
                     // The typed roll field keeps its own pointer (its own drag selects its
                     // words); the Roll button is a control of the document.
@@ -3951,9 +3894,7 @@ impl Draw {
                         )
                     }))
                     .children(result_acts.map(|(copy, log)| {
-                        div()
-                            .flex()
-                            .flex_row()
+                        crate::gui::kit::flex_row()
                             .flex_none()
                             .gap(S)
                             .child(copy)
@@ -4303,15 +4244,11 @@ fn fields(rows: &[Vec<String>], width: Option<Pixels>, spacing: Pixels) -> AnyEl
     let available = width.unwrap_or(READER_MEASURE);
     let label = (available * 0.25).clamp(px(100.0), px(145.0));
     let value = (available - label - L).max(px(70.0));
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap(spacing)
         .children(rows.iter().map(|row| {
             let [field, shown] = field_row(row);
-            div()
-                .flex()
-                .flex_row()
+            flex_row()
                 .gap(M)
                 .child(div().w(label).flex_none().child(super::text(
                     Type::StatLabel,

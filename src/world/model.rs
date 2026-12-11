@@ -216,25 +216,18 @@ pub enum Effect {
     Open(String),
 }
 
-/// The file line's words for a note at `path`: the folder, then the file.
-pub fn obsidian_link(path: &Path) -> String {
-    obsidian_url(path)
-}
+/// The link that opens a file in Obsidian.
+pub use crate::design::outcome::obsidian_url as obsidian_link;
 
-/// A missing link's words: the name and ` · Not found`.
+/// The name and warning icon of a missing link.
 pub fn missing_text(name: &str) -> String {
-    missing_name(name)
+    format!("{} {name}", design::icons::WARN)
 }
 
 impl Reader {
     /// The entry on show.
     pub fn showing(&self) -> Option<Uuid> {
         self.showing
-    }
-
-    /// A newly opened note starts with its own state (`prepare`).
-    pub fn open_item(&mut self, item: &Item) {
-        self.prepare(item);
     }
 
     /// The disk is read again only at a new load of the index: a change's result ends when its
@@ -1432,10 +1425,7 @@ impl Reader {
 /// The line a generated NPC's card copies (`Copy the marker`).
 pub const NAMES_MARKER: &str = crate::lookup::NAMES_MARKER;
 
-/// `Show file`'s link to the file at `path`.
-pub fn file_link(path: &Path) -> String {
-    format!("file://{}", encode_path(path))
-}
+pub use crate::design::outcome::file_link;
 
 /// The words of a duplicate note's fault (`DuplicateIdentity`).
 pub fn duplicate_words() -> String {

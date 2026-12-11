@@ -296,12 +296,7 @@ pub(crate) struct Played {
     session: Option<Uuid>,
 }
 
-impl crate::design::results::Owner for Played {
-    type Scope = std::path::Path;
-    fn scope(&self) -> &std::path::Path {
-        &self.root
-    }
-}
+crate::design::results::result_scope!(Played, root: std::path::Path);
 
 /// The newest act of the played session, kept for its footer order: its owner, and the ids of
 /// its entries, which tell one act from another. Its words are worked out with the ledger
@@ -310,14 +305,11 @@ pub(crate) struct NewestAct(Played, Vec<String>);
 
 impl crate::design::results::Kept for NewestAct {
     type Owner = Played;
-    const ENDS: crate::design::results::Ends = crate::design::results::Ends {
-        // No newest act left (all undone): it ends.
-        owner_changed: crate::design::results::OwnerChanged::Ends,
-        // A read of the ledger works the newest act out again (`settle_result`).
-        disk_changed: crate::design::results::DiskChanged::Stays,
-        // Undo takes the act out of the ledger; the next act, if any, is recorded then.
-        press: crate::design::results::Press::Undo,
-    };
+    // No newest act left (all undone): it ends.
+    // A read of the ledger works the newest act out again (`settle_result`).
+    // Undo takes the act out of the ledger; the next act, if any, is recorded then.
+    const ENDS: crate::design::results::Ends =
+        crate::design::results::Ends::UNDO_UNTIL_OWNER_CHANGE;
     fn owner(&self) -> Played {
         self.0.clone()
     }
@@ -726,7 +718,8 @@ impl Trackers {
         }
     }
 
-    fn path(&self) -> Option<PathBuf> {
+    /// `Trackers.md` of the campaign, while one is open.
+    pub fn ledger_path(&self) -> Option<PathBuf> {
         self.campaign
             .as_ref()
             .map(|campaign| ledger::path(&campaign.path))
@@ -734,7 +727,9 @@ impl Trackers {
 
     /// Take the file's text when it changed. A file that cannot be read shows nothing old.
     pub fn read_disk(&mut self) {
-        let Some(path) = self.path() else { return };
+        let Some(path) = self.ledger_path() else {
+            return;
+        };
         let bytes = match ledger::read_bytes(&path) {
             Ok(bytes) => bytes,
             Err(error) => {
@@ -943,16 +938,22 @@ impl Trackers {
                 )),
             },
         };
-        let session = match self.session_of(from, &failed) {
-            Ok(session) => session,
-            Err(reason) => {
-                self.reason = Some((from.from.clone(), reason));
-                return;
-            }
-        };
-        if let Err(Some(reason)) = self.commit(failed, |rules, ledger| {
+        self.commit_played(from, failed, |rules, ledger, session| {
             act.build(rules, ledger, &today, session, next_id)
-        }) {
+        });
+    }
+
+    fn commit_played(
+        &mut self,
+        from: &view::Asker,
+        failed: crate::design::results::FailedAct,
+        build: impl FnOnce(&Rules, &Ledger, Option<Uuid>) -> Result<Op, Refused>,
+    ) {
+        let result = match self.session_of(from, &failed) {
+            Ok(session) => self.commit(failed, |rules, ledger| build(rules, ledger, session)),
+            Err(reason) => Err(Some(reason)),
+        };
+        if let Err(Some(reason)) = result {
             self.reason = Some((from.from.clone(), reason));
         }
     }
@@ -1120,18 +1121,9 @@ impl Trackers {
         let failed = crate::design::results::FailedAct::NotUndone {
             act: named(&label(&self.rules, &self.ledger, expected)),
         };
-        let session = match self.session_of(from, &failed) {
-            Ok(session) => session,
-            Err(reason) => {
-                self.reason = Some((from.from.clone(), reason));
-                return;
-            }
-        };
-        if let Err(Some(reason)) = self.commit(failed, |rules, ledger| {
+        self.commit_played(from, failed, |rules, ledger, session| {
             undo_op(rules, &today, ledger, session, expected)
-        }) {
-            self.reason = Some((from.from.clone(), reason));
-        }
+        });
     }
 
     /// What a press in view `from` carries now, at the DM's event: the view, and the campaign

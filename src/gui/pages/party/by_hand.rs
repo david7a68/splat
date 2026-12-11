@@ -24,10 +24,7 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
         .map_or_else(|| "new".to_owned(), |(id, ..)| id.to_string());
     let problem = draft.form.problem();
     let state = state(&draft, problem.as_deref(), run_open);
-    let heading = div()
-        .flex()
-        .flex_row()
-        .items_center()
+    let heading = kit::h_flex()
         .gap(S)
         .min_h(Density::Read.control())
         .child(kit::text(
@@ -50,9 +47,8 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
     }
     .key("Ctrl+S")
     .blocked(state.save_blocked().map(str::to_owned))
-    .on_click(cx.listener(|root, _, _, cx| {
+    .on_click(kit::clicked(cx, |root| {
         root.app.party.by_hand.save();
-        cx.notify();
     }));
     let discard = cx.listener(|root: &mut SplatRoot, _, _, cx| {
         root.app.party.by_hand.discard();
@@ -62,19 +58,13 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
         root.app.party.by_hand.cancel();
         cx.notify();
     });
-    let mut row = div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(S)
-        .min_h(Density::Scan.control())
-        .child({
-            let status = state.status();
-            div().flex_none().whitespace_nowrap().child(kit::target(
-                kit::status(&kit::Status::of(&status)).relative(),
-                format!("Save row: {}", status.word),
-            ))
-        });
+    let mut row = kit::h_flex().gap(S).min_h(Density::Scan.control()).child({
+        let status = state.status();
+        div().flex_none().whitespace_nowrap().child(kit::target(
+            kit::status(&kit::Status::of(&status)).relative(),
+            format!("Save row: {}", status.word),
+        ))
+    });
     if state.discard_shown() {
         row = row.child(kit::Button::quiet("party-hand-discard", "Discard").on_click(discard));
     } else if state.cancel_shown() {
@@ -85,7 +75,7 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
     let reason = div().min_h(px(18.0)).children(
         state
             .row_reason()
-            .map(|reason| kit::text(Type::Small, c.muted, reason.to_owned())),
+            .map(|reason| kit::secondary_text(reason.to_owned())),
     );
     let row = row.child(div().flex_1()).child(save);
     let text = |field: Field, caption: &'static str, width: Option<gpui::Pixels>| {
@@ -96,71 +86,61 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
         .name(caption)
         // Two classes: the class and level show what the note holds and wait for it.
         .disabled(draft.locked.is_some() && matches!(field, Field::Level | Field::Class))
-        .on_change(
-            cx.listener(move |root: &mut SplatRoot, words: &str, _, cx| {
-                root.app.party.by_hand.edit(field, words);
-                cx.notify();
-            }),
-        );
+        .on_change(kit::on_edit(cx, move |root, words: &str| {
+            root.app.party.by_hand.edit(field, words);
+        }));
         if let Some(width) = width {
             input = input.width(width);
         }
         kit::field(caption, None, None, input)
     };
     let number = px(72.0);
-    let line = || div().flex().flex_row().flex_wrap().gap(M);
+    let line = || kit::flex_row().flex_wrap().gap(M);
     let guest = draft.form.guest;
-    let fields = div()
-        .flex()
-        .flex_col()
-        .child(text(Field::Name, "Name", None))
-        .child(
-            line()
-                .child(text(Field::Level, "Level", Some(number)))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(160.0))
-                        .child(text(Field::Class, "Class", None)),
-                ),
-        )
-        .children(draft.locked.clone().map(kit::help))
-        .child(
-            line()
-                .child(text(Field::ArmorClass, "Armor class", Some(number)))
-                .child(text(Field::MaxHp, "Hit points", Some(number)))
-                .child(text(Field::Initiative, "Initiative", Some(number))),
-        )
-        .child(
-            line()
-                .child(text(Field::Perception, "Passive Perception", Some(number)))
-                .child(text(Field::Insight, "Passive Insight", Some(number)))
-                .child(text(
-                    Field::Investigation,
-                    "Passive Investigation",
-                    Some(number),
-                )),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(XS)
-                .child(
-                    kit::Checkbox::new("party-hand-guest", "Guest", guest).on_click(cx.listener(
-                        move |root: &mut SplatRoot, _, _, cx| {
-                            root.app.party.by_hand.set_guest(!guest);
-                            cx.notify();
-                        },
+    let fields =
+        kit::v_flex()
+            .child(text(Field::Name, "Name", None))
+            .child(
+                line()
+                    .child(text(Field::Level, "Level", Some(number)))
+                    .child(div().flex_1().min_w(px(160.0)).child(text(
+                        Field::Class,
+                        "Class",
+                        None,
+                    ))),
+            )
+            .children(draft.locked.clone().map(kit::help))
+            .child(
+                line()
+                    .child(text(Field::ArmorClass, "Armor class", Some(number)))
+                    .child(text(Field::MaxHp, "Hit points", Some(number)))
+                    .child(text(Field::Initiative, "Initiative", Some(number))),
+            )
+            .child(
+                line()
+                    .child(text(Field::Perception, "Passive Perception", Some(number)))
+                    .child(text(Field::Insight, "Passive Insight", Some(number)))
+                    .child(text(
+                        Field::Investigation,
+                        "Passive Investigation",
+                        Some(number),
                     )),
-                )
-                .child(kit::help(
-                    "A guest plays today but is not a member of the campaign.",
-                )),
-        );
-    let mut column = div()
-        .flex()
-        .flex_col()
+            )
+            .child(
+                kit::v_flex()
+                    .gap(XS)
+                    .child(
+                        kit::Checkbox::new("party-hand-guest", "Guest", guest).on_click(
+                            kit::clicked(cx, move |root| {
+                                root.app.party.by_hand.set_guest(!guest);
+                            }),
+                        ),
+                    )
+                    .child(kit::help(
+                        "A guest plays today but is not a member of the campaign.",
+                    )),
+            );
+    let mut column = kit::v_flex()
         .gap(XS)
         .child(heading)
         .child(row)
@@ -174,17 +154,10 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
     }
     Some(
         column
-            .child(
-                div().flex_1().min_h_0().child(kit::scroll_column(
-                    ElementId::Name(format!("party-hand-scroll:{key}").into()),
-                    div()
-                        .flex()
-                        .flex_col()
-                        .pt(S)
-                        .max_w(theme::LIST_MEASURE)
-                        .child(fields),
-                )),
-            )
+            .child(div().flex_1().min_h_0().child(kit::scroll_column(
+                ElementId::Name(format!("party-hand-scroll:{key}").into()),
+                kit::v_flex().pt(S).max_w(theme::LIST_MEASURE).child(fields),
+            )))
             .size_full()
             .into_any_element(),
     )
@@ -224,7 +197,7 @@ fn discarded(
         "party-hand-messages",
         scope,
         messages.into_plain(),
-        crate::gui::pages::settings::on_press(cx, |root, press, cx| {
+        kit::messages::handler(cx, |root, press, _, cx| {
             if let (HandAct::UndoDiscard, Some(ticket)) = (press.id, press.ticket) {
                 root.app.party.by_hand.undo_discard(ticket);
                 cx.notify();

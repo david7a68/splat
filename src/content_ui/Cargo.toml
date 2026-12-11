@@ -20,6 +20,7 @@ uuid = { version = "1", features = ["v4", "serde"] }
 tempfile = "3"
 serde_yaml_ng = "0.10"
 pulldown-cmark = "0.13"
+indexmap = "2"
 aho-corasick = "1"
 memchr = "2"
 tungstenite = "0.29"
@@ -28,8 +29,10 @@ rfd = "0.15"
 libc = "0.2"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 
+proptest = { version = "1", default-features = false, features = ["std", "bit-set"], optional = true }
+
 [features]
-test-support = ["splat-campaign/test-support", "splat-content/test-support", "splat-design/test-support"]
+test-support = ["dep:proptest", "splat-campaign/test-support", "splat-content/test-support", "splat-design/test-support"]
 
 [dev-dependencies]
 # The crate's own tests read its test-support parts.
@@ -38,4 +41,3 @@ splat-campaign = { path = "../../crates/campaign", features = ["test-support"] }
 splat-content = { path = "../../crates/content", features = ["test-support"] }
 splat-design = { path = "../../src/design", features = ["test-support"] }
 splat-trackers = { path = "../../src/trackers", features = ["test-support"] }
-proptest = { version = "1", default-features = false, features = ["std", "bit-set"] }

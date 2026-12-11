@@ -36,7 +36,7 @@ use crate::gui::kit;
 use crate::gui::theme::{L, M, READER_MEASURE, Type, XXL, colors};
 use crate::library::spells::Resolved;
 use crate::library::view::{Links, Origin, RunValues};
-use crate::library::{class, presentation, reader};
+use crate::library::{class, presentation};
 use gpui::{
     AnyElement, App, ElementId, IntoElement, ObjectFit, ParentElement, RenderOnce, ScrollHandle,
     SharedString, Styled, StyledImage, Window, div, img, prelude::*,
@@ -284,10 +284,6 @@ impl EntryView {
         self
     }
 
-    /// A followed related, feature or spell link, with the entry it names: its id, read from
-    /// the links this view was drawn with. The host finds the entry by that id in its own
-    /// entries at the press, as a reload between the draw and the press moves every place
-    /// (and a gone entry opens nothing).
     /// Where the note links and bold names in the entry's words go, for a host that follows
     /// them by its own rule (the Library's): their cards show that value. The default is the
     /// link index's (`ContentIndex::note_link`, `bold_name`), where Lookup opens them. An entry
@@ -305,38 +301,32 @@ impl EntryView {
         self
     }
 
-    pub fn on_open(
-        mut self,
-        handler: impl Fn(&EntryLink, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_open = Some(Rc::new(handler));
-        self
-    }
+    crate::gui::kit::event_handler!(
+        /// A followed related, feature or spell link, with the entry it names: its id, read from
+        /// the links this view was drawn with. The host finds the entry by that id in its own
+        /// entries at the press, as a reload between the draw and the press moves every place
+        /// (and a gone entry opens nothing).
+        on_open(&EntryLink)
+    );
 
-    /// A pressed note link in the entry's words goes to `handler`, not to Lookup. Web links, bold names and dice keep
-    /// the reader's routing.
-    pub fn on_note(
-        mut self,
-        handler: impl Fn(&crate::lookup::card::Destination, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_note = Some(Rc::new(handler));
-        self
-    }
+    crate::gui::kit::event_handler!(
+        /// A pressed note link in the entry's words goes to `handler`, not to Lookup. Web links, bold names and dice keep
+        /// the reader's routing.
+        on_note(&crate::lookup::card::Destination)
+    );
 
-    /// A pressed note link in the entry's own words goes to `handler` with the link's words, for
-    /// a host that resolves them by its own rule from this entry (the Library's). The reader of
-    /// an embed in the words never takes it (`kit::markdown::Markdown::on_own_note`).
-    pub fn on_own_note(mut self, handler: impl Fn(&str, &mut Window, &mut App) + 'static) -> Self {
-        self.on_own_note = Some(Rc::new(handler));
-        self
-    }
+    crate::gui::kit::event_handler!(
+        /// A pressed note link in the entry's own words goes to `handler` with the link's words, for
+        /// a host that resolves them by its own rule from this entry (the Library's). The reader of
+        /// an embed in the words never takes it (`kit::markdown::Markdown::on_own_note`).
+        on_own_note(&str)
+    );
 
-    /// A pressed bold name in the entry's words goes to `handler` with its words, not to
-    /// Lookup. Web links, note links (see `on_note`) and dice keep the reader's routing.
-    pub fn on_named(mut self, handler: impl Fn(&str, &mut Window, &mut App) + 'static) -> Self {
-        self.on_named = Some(Rc::new(handler));
-        self
-    }
+    crate::gui::kit::event_handler!(
+        /// A pressed bold name in the entry's words goes to `handler` with its words, not to
+        /// Lookup. Web links, note links (see `on_note`) and dice keep the reader's routing.
+        on_named(&str)
+    );
 
     /// The scroll column the entry is in: a control that takes the keyboard by Tab comes into
     /// its view.
@@ -773,9 +763,7 @@ impl EntryView {
             reference(&mut out, &text);
         }
         // Rules text keeps its measure in a wide side panel too.
-        div()
-            .flex()
-            .flex_col()
+        kit::v_flex()
             .w_full()
             .when(!self.wide, |column| column.max_w(READER_MEASURE))
             .children(out.items)
@@ -849,11 +837,9 @@ fn reading_view(out: &mut Out<'_>, reading: &splat::content::Reading, links: &dy
             let link = out.link(format!("reading-{at}"), label.clone(), index);
             out.push(parts::item(link));
         } else {
-            out.push(parts::item(kit::text(
-                Type::Small,
-                colors().muted,
-                format!("{label} (unavailable)"),
-            )));
+            out.push(parts::item(kit::secondary_text(format!(
+                "{label} (unavailable)"
+            ))));
         }
     }
 }
@@ -874,7 +860,7 @@ fn reference(out: &mut Out<'_>, text: &EntryText) {
         out.push(section);
     }
     let c = colors();
-    let line = |words: String| parts::item(kit::text(Type::Body, c.text, words));
+    let line = |words: String| parts::item(kit::body_text(words));
     let mono = |words: String| parts::item(kit::text(Type::Mono, c.text, words));
     let mut applies: Vec<AnyElement> = Vec::new();
     if let Some(entry) = entry.filter(|entry| !["world", "package"].contains(&entry.kind.as_str()))
@@ -914,12 +900,11 @@ fn reference(out: &mut Out<'_>, text: &EntryText) {
             );
         }
     }
-    let item_details = entry.filter(|entry| reader::has_item_details(entry));
-    if let Some(entry) = item_details {
-        applies.extend(details::item_details(out, entry));
-    }
+    let item_details = entry.map_or_else(Vec::new, |entry| details::item_details(out, entry));
+    let has_item_details = !item_details.is_empty();
+    applies.extend(item_details);
     // A styled entry shows its data in its own layout; an item's data stays with its fields.
-    if !styled || item_details.is_some() {
+    if !styled || has_item_details {
         for (title, words) in &text.reference.technical {
             let id = out.next_id("technical");
             let markdown = out.compact_markdown(id, words);
@@ -990,17 +975,13 @@ pub fn title_with_art(title: &str, subtitle: &str, entry: Option<&Entry>, cx: &A
         subtitle.to_owned()
     };
     let art = entry.and_then(|entry| host(cx).and_then(|ctx| crate::art::entry_art(&ctx, entry)));
-    div()
-        .flex()
-        .flex_row()
+    kit::flex_row()
         .items_start()
         .gap(M)
         .child(
-            div()
+            kit::v_flex()
                 .flex_1()
                 .min_w(XXL)
-                .flex()
-                .flex_col()
                 .child(parts::title(title.to_owned()))
                 .child(parts::subtitle(subtitle)),
         )
@@ -1059,7 +1040,7 @@ fn frame_work(shell: &mut crate::gui::harness::Shell) -> Option<(Vec<usize>, usi
     let counts = || {
         (
             crate::library::view::entry_work_done(),
-            kit::markdown::WORDS_COMPARED.with(std::cell::Cell::get),
+            kit::markdown::WORDS_COMPARED.get(),
         )
     };
     let before = counts();

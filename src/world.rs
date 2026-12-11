@@ -37,7 +37,7 @@ use crate::{
         self,
         outcome::{
             Choice, Fault, FaultMessage, KeptOutcome, MessageChoice, Messages, Notice, Outcome,
-            PaneFrame, Said, Sentence, Severity, UndoStep, Verb,
+            PaneFrame, Said, Sentence, Severity, UndoStep, Verb, obsidian_url,
         },
         reader as style,
     },
@@ -233,7 +233,7 @@ pub fn image_words(found: &ImageFound, target: &str, name: impl Fn(&str) -> Stri
 
 /// Whether the scan reads the file or folder at `path`, and what it is: not a hidden name (a
 /// vault's `.obsidian` and `.trash` hold Markdown that is nobody's world), not a symbolic link.
-/// The one rule for which files hold the campaign's notes and images (`walk`, `scan_reaches`).
+/// The rule `splat::content::walk_files` keeps for `walk`, which `scan_reaches` reads.
 fn scanned(path: &Path) -> Option<fs::Metadata> {
     if hidden(path) {
         return None;
@@ -272,22 +272,8 @@ pub fn scan_reaches(root: &Path, folder: &Path) -> bool {
     true
 }
 
-fn walk(current: &Path, files: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(current) else {
-        return;
-    };
-    let mut paths: Vec<_> = entries.flatten().map(|entry| entry.path()).collect();
-    paths.sort();
-    for path in paths {
-        let Some(meta) = scanned(&path) else {
-            continue;
-        };
-        if meta.is_dir() {
-            walk(&path, files);
-        } else {
-            files.push(path);
-        }
-    }
+fn walk(root: &Path, files: &mut Vec<PathBuf>) {
+    let _ = splat::content::walk_files(root, &mut |file| files.extend(file));
 }
 
 /// What a note is for. The test is its role and not its folder, because a session folder can be
@@ -547,24 +533,19 @@ fn outside_code_at(body: &str, mut plain: impl FnMut(&str, usize, &mut String)) 
 
 /// Every `[[link]]` in a text, as (is an embed, target, words).
 pub fn each_link(text: &str) -> Vec<(std::ops::Range<usize>, bool, String, Option<String>)> {
-    let mut found = Vec::new();
-    let mut from = 0;
-    while let Some(start) = text[from..].find("[[").map(|at| at + from) {
-        let inner = start + 2;
-        let Some(end) = text[inner..].find("]]").map(|at| at + inner) else {
-            break;
-        };
-        let embed = text[..start].ends_with('!');
-        let inside = splat::content::links::Inside::of(&text[inner..end]);
-        let target = inside.target.trim();
-        let words = inside.label.map(|words| words.trim().to_owned());
-        if !target.is_empty() && !target.contains('\n') {
-            let at = if embed { start - 1 } else { start };
-            found.push((at..end + 2, embed, target.to_owned(), words));
-        }
-        from = end + 2;
-    }
-    found
+    splat::content::uses::link_spans(text, "[[")
+        .filter_map(|(range, inner)| {
+            let embed = text[..range.start].ends_with('!');
+            let inside = splat::content::links::Inside::of(inner);
+            let target = inside.target.trim();
+            if target.is_empty() || target.contains('\n') {
+                return None;
+            }
+            let start = range.start - usize::from(embed);
+            let words = inside.label.map(|words| words.trim().to_owned());
+            Some((start..range.end, embed, target.to_owned(), words))
+        })
+        .collect()
 }
 
 /// The first image the note `body` shows, as the reader parses it (`note_editor::parse`): an
@@ -1042,11 +1023,6 @@ fn merge_groups(
         }
     }
     groups
-}
-
-/// The name part of a missing link: the warning icon and the name, in `Body` as a set link is.
-fn missing_name(name: &str) -> String {
-    format!("{} {name}", design::icons::WARN)
 }
 
 /// The state part of a missing link, in `Small` after the name.
@@ -2150,43 +2126,17 @@ pub fn npc_group(npc: &Entry, stat_block: &Entry, side: &str) -> Arc<RunGroup> {
     frozen
         .fields
         .insert("splat_run_npc_name".into(), npc.name.clone().into());
+    let group = RunGroup::empty(npc.id, npc.path.clone(), npc.name.clone());
     Arc::new(RunGroup {
-        id: npc.id,
-        path: npc.path.clone(),
-        name: npc.name.clone(),
         side: side.to_owned(),
-        encounter: None,
-        encounter_name: None,
         members: vec![GroupMember {
             entry: Arc::new(frozen),
             count: 1,
             overrides,
         }],
-        notes: String::new(),
-        xp: 0,
-        xp_unknown: Vec::new(),
-        unavailable: 0,
-        unavailable_members: Vec::new(),
-        warnings: Vec::new(),
         problem,
+        ..group
     })
-}
-
-fn encode_path(path: &Path) -> String {
-    path.to_string_lossy()
-        .bytes()
-        .map(|byte| {
-            if byte.is_ascii_alphanumeric() || b"-._~/".contains(&byte) {
-                (byte as char).to_string()
-            } else {
-                format!("%{byte:02X}")
-            }
-        })
-        .collect()
-}
-
-fn obsidian_url(path: &Path) -> String {
-    format!("obsidian://open?path={}", encode_path(path))
 }
 
 pub fn make_npc_note(
@@ -3627,12 +3577,7 @@ fn recovery(kind: Recovery, campaign: Uuid, id: Uuid) -> Slot {
     Slot::Recovery(kind, campaign, id)
 }
 
-impl design::results::Owner for Slot {
-    type Scope = ();
-    fn scope(&self) -> &() {
-        &()
-    }
-}
+design::results::result_scope!(Slot, ());
 
 /// A kept result of the reader, with what its Undo needs. Each shows only on its own campaign's
 /// note (`NoteOwner`). End events: its own Undo; the next action on its note (`Slot::Note`); a
@@ -3659,13 +3604,9 @@ enum ReaderResult {
 
 impl design::results::Kept for ReaderResult {
     type Owner = Slot;
-    const ENDS: design::results::Ends = design::results::Ends {
-        owner_changed: design::results::OwnerChanged::Ends,
-        // A reload keeps every result; a file rename's linking file that holds other bytes
-        // leaves its Undo (`Reader::check_disk`).
-        disk_changed: design::results::DiskChanged::Checked,
-        press: design::results::Press::Undo,
-    };
+    // A reload keeps every result; a file rename's linking file that holds other bytes
+    // leaves its Undo (`Reader::check_disk`).
+    const ENDS: design::results::Ends = design::results::Ends::UNDO_WHILE_FILES_MATCH;
     fn owner(&self) -> Slot {
         match self {
             Self::Change(owner, _) | Self::Name(owner, _) | Self::FileRename(owner, _) => {
@@ -3693,12 +3634,7 @@ pub(crate) struct GoneOwner {
     id: u64,
 }
 
-impl design::results::Owner for GoneOwner {
-    type Scope = Uuid;
-    fn scope(&self) -> &Uuid {
-        &self.campaign
-    }
-}
+design::results::result_scope!(GoneOwner, campaign: Uuid);
 
 impl design::results::Kept for DismissedLog {
     type Owner = GoneOwner;
@@ -3961,7 +3897,7 @@ impl Reader {
     /// Draw any item: a plain note, a world entry, or an entry of another kind.
     /// A newly opened note starts with its own state: the last note's change, kept form,
     /// error and pickers end here. Both the footer and the body call it first.
-    fn prepare(&mut self, item: &Item) {
+    pub fn open_item(&mut self, item: &Item) {
         if self.showing != Some(item.entry.id) {
             self.kept = None;
             if let Some(previous) = self.showing
@@ -4395,7 +4331,7 @@ impl Reader {
     /// This reader's messages for the open note, for its pane's footer (round 26): every result
     /// with its Undo from the reader's stores, then the reasons, then the notices. Each keeps
     /// its owner and its end events: a change, a kept form and an error belong to the open note
-    /// and end when another note opens (`prepare`), a later change replaces them, and Undo ends
+    /// and end when another note opens (`open_item`), a later change replaces them, and Undo ends
     /// them; a rename, a name change and a separate note end at their Undo or the next of their
     /// kind. The page adds its own result. Take the press with `footer_act`.
     pub fn footer<'f>(
@@ -4406,7 +4342,7 @@ impl Reader {
         index: &ContentIndex,
         campaign: Option<&Campaign>,
     ) {
-        self.prepare(item);
+        self.open_item(item);
         let id = item.entry.id;
         let editing = campaign.is_some_and(|campaign| self.editing(id, campaign));
         self.gone_log_messages(frame, messages, campaign.map(|campaign| campaign.id));
@@ -4684,13 +4620,7 @@ mod tests {
         }
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let campaign = Campaign {
-            id: Uuid::new_v4(),
-            name: "Rename checks".into(),
-            path: root.into(),
-            dndbeyond_campaign_id: None,
-            dndbeyond_campaign_name: None,
-        };
+        let campaign = Campaign::local(Uuid::new_v4(), "Rename checks", root);
         std::fs::create_dir_all(root.join("Notes")).unwrap();
         let text = "---\nsplat_schema: 2\nsplat_id: 0b6f1f5e-3c55-4d0e-9a7e-2f1d5c3b8a10\nsplat_kind: world\nsplat_name: Rook\n---\n";
         let from = root.join("Notes/Broken.md");
@@ -5206,7 +5136,7 @@ mod tests {
         fs::copy(&gate_path, gate_path.with_file_name("Gate copy.md")).unwrap();
         let plain = create_entry(&campaign, "Hob", &WorldType::NPC).unwrap();
         let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
-        let scans = crate::lookup::FAULT_SCANS.with(std::cell::Cell::get);
+        let scans = crate::lookup::FAULT_SCANS.get();
         let faults = index.note_faults();
         // By path: two files that claim one identity have no one position by id.
         let at_path = |path: &std::path::Path| {
@@ -5248,10 +5178,7 @@ mod tests {
         // Asked again, as every frame asks: no second scan of the notes' bodies.
         let _ = index.note_faults();
         let _ = index.note_faults().listed().len();
-        assert_eq!(
-            crate::lookup::FAULT_SCANS.with(std::cell::Cell::get),
-            scans + 1
-        );
+        assert_eq!(crate::lookup::FAULT_SCANS.get(), scans + 1);
     }
 
     #[test]
@@ -5609,13 +5536,7 @@ mod tests {
     #[test]
     fn world_identity_repair_writes_only_its_file_and_undo_keeps_later_edits() {
         let dir = tempfile::tempdir().unwrap();
-        let campaign = Campaign {
-            id: Uuid::new_v4(),
-            name: "Test".into(),
-            path: dir.path().into(),
-            dndbeyond_campaign_id: None,
-            dndbeyond_campaign_name: None,
-        };
+        let campaign = Campaign::local(Uuid::new_v4(), "Test", dir.path());
         let before = splat::content::formats::patch_model(
             &crate::library::note_text("Rook", "world", None),
             &[(
@@ -5901,13 +5822,7 @@ mod tests {
     #[test]
     fn a_new_entry_parses_and_never_replaces_a_note() {
         let dir = tempfile::tempdir().unwrap();
-        let campaign = Campaign {
-            id: Uuid::new_v4(),
-            name: "Sample".into(),
-            path: dir.path().into(),
-            dndbeyond_campaign_id: None,
-            dndbeyond_campaign_name: None,
-        };
+        let campaign = Campaign::local(Uuid::new_v4(), "Sample", dir.path());
         let id = create_entry(&campaign, "Ashori: Deepcut", &WorldType::NPC).unwrap();
         let path = "NPCs/Ashori Deepcut.md";
         let text = fs::read_to_string(dir.path().join(path)).unwrap();
@@ -5940,13 +5855,7 @@ mod tests {
     #[test]
     fn a_generated_npc_saves_its_attributes_and_never_replaces_a_note() {
         let dir = tempfile::tempdir().unwrap();
-        let campaign = Campaign {
-            id: Uuid::new_v4(),
-            name: "Sample".into(),
-            path: dir.path().into(),
-            dndbeyond_campaign_id: None,
-            dndbeyond_campaign_name: None,
-        };
+        let campaign = Campaign::local(Uuid::new_v4(), "Sample", dir.path());
         let npc = crate::npc_generator::Generated {
             name: "Tally".into(),
             attributes: ["Ink".into(), "Bored".into(), "A clean writ".into()],
@@ -6007,13 +5916,7 @@ mod tests {
         }
     }
     fn sample_campaign(root: &Path) -> Campaign {
-        Campaign {
-            id: Uuid::new_v4(),
-            name: "Sample".into(),
-            path: root.into(),
-            dndbeyond_campaign_id: None,
-            dndbeyond_campaign_name: None,
-        }
+        Campaign::local(Uuid::new_v4(), "Sample", root)
     }
 
     #[test]
@@ -6789,7 +6692,7 @@ mod tests {
     #[test]
     fn every_world_write_saves_unsaved_text_words_first() {
         use texts::{Place, TextState};
-        let writes = || crate::note_draft::WRITES.with(std::cell::Cell::get);
+        let writes = || crate::note_draft::WRITES.get();
         for writer in ["status", "place", "log line", "form", "rename"] {
             let dir = tempfile::tempdir().unwrap();
             let campaign = sample_campaign(dir.path());
@@ -7006,7 +6909,7 @@ mod tests {
             Place::World,
             &format!("{words}Reed's words."),
         );
-        let writes = || crate::note_draft::WRITES.with(std::cell::Cell::get);
+        let writes = || crate::note_draft::WRITES.get();
         let before = writes();
         let (separate, new) = new_identity(&texts, &campaign, &item.entry.path).unwrap();
         assert_eq!(writes() - before, 2, "X5: the words, then the identity");
@@ -7745,17 +7648,17 @@ mod tests {
                 ..sample_campaign(other_dir.path())
             };
             let _ = create_entry(&other, "Hob", &WorldType::NPC).unwrap();
-            let reads_before = READER_FILE_READS.with(std::cell::Cell::get);
+            let reads_before = READER_FILE_READS.get();
             reader.check_disk(&load(&other), Some(&other));
             assert!(
-                READER_FILE_READS.with(std::cell::Cell::get) == reads_before && stands(&reader),
+                READER_FILE_READS.get() == reads_before && stands(&reader),
                 "another campaign's load reads none of this campaign's files, and the result stands"
             );
             // Back in this campaign, its own load checks its own owners again.
             frames(&mut reader, &index, 1);
             assert!(stands(&reader), "back home, the result stands");
         }
-        let reads = || READER_FILE_READS.with(std::cell::Cell::get);
+        let reads = || READER_FILE_READS.get();
         let before = reads();
         frames(&mut reader, &index, 5);
         assert!(
@@ -7917,11 +7820,11 @@ mod tests {
                     // opens or closes in one reader is the only thing that makes the other copy
                     // them.
                     if pass == 3 {
-                        shares = LOG_KEY_SHARES.with(std::cell::Cell::get);
+                        shares = LOG_KEY_SHARES.get();
                     }
                 }
                 assert_eq!(
-                    LOG_KEY_SHARES.with(std::cell::Cell::get),
+                    LOG_KEY_SHARES.get(),
                     shares,
                     "no copy of the Log keys on an unchanged pass"
                 );

@@ -13,6 +13,8 @@
 //! whose text the field edits: give each object's field its own id (`("note", note_id)`), never a
 //! place in the layout.
 use super::{button::element_name, target};
+use crate::gui::kit::v_flex;
+use crate::gui::theme::TypeFace;
 use crate::gui::theme::{
     CONTROL_HEIGHT, FOCUS_WIDTH, HAIRLINE_WIDTH, L, RADIUS_CONTROL, READER_MEASURE, S, Type,
     TypeExt, XS, colors,
@@ -198,6 +200,22 @@ pub struct TextField {
 type ListKeys = Rc<dyn Fn(&gpui::KeyDownEvent, &mut Window, &mut App)>;
 
 impl TextField {
+    /// A named search input, with its change handler bound to the view that owns its words.
+    pub fn search_for<V: 'static>(
+        id: impl Into<ElementId>,
+        words: impl Into<SharedString>,
+        name: impl Into<SharedString>,
+        placeholder: impl Into<SharedString>,
+        cx: &Context<V>,
+        change: impl Fn(&mut V, &str) + 'static,
+    ) -> Self {
+        Self::new(id, words)
+            .search()
+            .name(name)
+            .placeholder(placeholder)
+            .on_change(super::on_edit(cx, change))
+    }
+
     pub fn new(id: impl Into<ElementId>, value: impl Into<SharedString>) -> Self {
         Self {
             id: id.into(),
@@ -221,28 +239,19 @@ impl TextField {
         }
     }
 
-    /// The keys of the list this field searches (`kit::Keys`, `kit::Picker`), heard before the
-    /// field's own. While an input method composes, every key is the field's: Enter commits
-    /// the words and picks nothing. The handler stops only the keys it takes.
-    pub fn list_keys(
-        mut self,
-        handler: impl Fn(&gpui::KeyDownEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.list_keys = Some(Rc::new(handler));
-        self
-    }
+    event_handler!(
+        /// The keys of the list this field searches (`kit::Keys`, `kit::Picker`), heard before the
+        /// field's own. While an input method composes, every key is the field's: Enter commits
+        /// the words and picks nothing. The handler stops only the keys it takes.
+        list_keys(&gpui::KeyDownEvent)
+    );
 
-    /// A search field: the magnifier in muted at its left, then the words.
-    pub fn search(mut self) -> Self {
-        self.search = true;
-        self
-    }
-
-    /// The words `XS` in from the edge, not `S`: a narrow field (an amount, dice, an initiative
-    /// total) shows its whole placeholder and number.
-    pub fn tight(mut self) -> Self {
-        self.tight = true;
-        self
+    properties! {
+        /// A search field: the magnifier in muted at its left, then the words.
+        search,
+        /// The words `XS` in from the edge, not `S`: a narrow field (an amount, dice, an initiative
+        /// total) shows its whole placeholder and number.
+        tight,
     }
 
     /// A control inside the field's frame, after the words: an editable combo's chevron.
@@ -257,22 +266,13 @@ impl TextField {
         self
     }
 
-    /// The accessible name, when no `field` caption names it.
-    pub fn name(mut self, name: impl Into<SharedString>) -> Self {
-        self.name = Some(name.into());
-        self
-    }
-
-    /// Dots in place of the words (a password, a sign-in cookie).
-    pub fn masked(mut self) -> Self {
-        self.masked = true;
-        self
-    }
-
-    /// Shown, not editable.
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
-        self
+    properties! {
+        /// The accessible name, when no `field` caption names it.
+        name(text),
+        /// Dots in place of the words (a password, a sign-in cookie).
+        masked,
+        /// Shown, not editable.
+        disabled(bool),
     }
 
     /// A fixed width (default: its parent's).
@@ -281,37 +281,30 @@ impl TextField {
         self
     }
 
-    /// The DM's edit: the field's whole words after it. Fits `cx.listener(|root, words: &str, ..|)`.
-    pub fn on_change(mut self, handler: impl Fn(&str, &mut Window, &mut App) + 'static) -> Self {
-        self.on_change = Some(Rc::new(handler));
-        self
-    }
+    event_handler!(
+        /// The DM's edit: the field's whole words after it. Fits `cx.listener(|root, words: &str, ..|)`.
+        on_change(&str)
+    );
 
-    /// Enter in the field (a form's Create).
-    pub fn on_enter(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        self.on_enter = Some(Rc::new(handler));
-        self
-    }
+    event_handler!(
+        /// Enter in the field (a form's Create).
+        on_enter()
+    );
 
-    /// Escape in the field (an amount that ends unused, a picker's Cancel). The press stops here:
-    /// the window's Escape (close a panel) does not also run.
-    pub fn on_escape(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        self.on_escape = Some(Rc::new(handler));
-        self
-    }
+    event_handler!(
+        /// Escape in the field (an amount that ends unused, a picker's Cancel). The press stops here:
+        /// the window's Escape (close a panel) does not also run.
+        on_escape()
+    );
 
-    /// Focus left the field (a length that the event takes when the DM moves on).
-    /// Told on each frame it is drawn with the keyboard (a Reader keeps the row that holds it
-    /// drawn).
-    pub fn on_focused(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        self.on_focused = Some(Rc::new(handler));
-        self
-    }
+    event_handler!(
+        /// Focus left the field (a length that the event takes when the DM moves on).
+        /// Told on each frame it is drawn with the keyboard (a Reader keeps the row that holds it
+        /// drawn).
+        on_focused()
+    );
 
-    pub fn on_blur(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        self.on_blur = Some(Rc::new(handler));
-        self
-    }
+    event_handler!(on_blur());
 
     /// Take the keyboard in this frame, the caret after the words (a field that opens for
     /// typing). Give `true` for one frame; the caller keeps the request.
@@ -395,7 +388,7 @@ impl RenderOnce for TextField {
             .appearance(false)
             .aria_label(name.clone())
             .disabled(self.disabled)
-            .text_size(ty.size())
+            .text_size(ty.size_px())
             .px_0();
         if self.masked {
             element = element.mask_toggle();
@@ -773,33 +766,17 @@ impl TextEditor {
         self
     }
 
-    pub fn name(mut self, name: impl Into<SharedString>) -> Self {
-        self.name = Some(name.into());
-        self
+    properties! {
+        name(text),
+        /// Its height in rows when it does not fill its parent (default 4).
+        rows(usize),
+        /// Source text in `Type::Mono` (a Markdown source, a template).
+        mono,
+        /// As tall as its parent (a document editor).
+        fill,
     }
 
-    /// Its height in rows when it does not fill its parent (default 4).
-    pub fn rows(mut self, rows: usize) -> Self {
-        self.rows = rows;
-        self
-    }
-
-    /// Source text in `Type::Mono` (a Markdown source, a template).
-    pub fn mono(mut self) -> Self {
-        self.mono = true;
-        self
-    }
-
-    /// As tall as its parent (a document editor).
-    pub fn fill(mut self) -> Self {
-        self.fill = true;
-        self
-    }
-
-    pub fn on_change(mut self, handler: impl Fn(&str, &mut Window, &mut App) + 'static) -> Self {
-        self.on_change = Some(Rc::new(handler));
-        self
-    }
+    event_handler!(on_change(&str));
 }
 
 impl RenderOnce for TextEditor {
@@ -845,7 +822,7 @@ impl RenderOnce for TextEditor {
             .name
             .clone()
             .unwrap_or_else(|| self.placeholder.clone());
-        let mut frame = frame(focused, ty.line() * self.rows as f32)
+        let mut frame = frame(focused, ty.line_px() * self.rows as f32)
             .ty(ty)
             .text_color(colors().text)
             .items_start()
@@ -859,13 +836,13 @@ impl RenderOnce for TextEditor {
                     .aria_label(name.clone())
                     .h_full()
                     .when(!self.fill, |area| {
-                        area.min_h(ty.line() * self.rows as f32 - FOCUS_WIDTH * 2.0)
+                        area.min_h(ty.line_px() * self.rows as f32 - FOCUS_WIDTH * 2.0)
                     });
                 // gpui-component sets its own small size and line; the editor's type replaces
                 // them always.
                 area.font(ty.font())
-                    .text_size(ty.size())
-                    .line_height(ty.line())
+                    .text_size(ty.size_px())
+                    .line_height(ty.line_px())
             });
         frame = frame.child(caret_mark(area_caret(input.clone())));
         if self.fill {
@@ -1044,40 +1021,32 @@ pub(super) fn link_press(
 /// editor, the pointer leaving the window and a release outside the editor each drop the press, so
 /// a drag out and back opens nothing.
 fn press_watch(state: Entity<LinkPress>) -> impl IntoElement {
-    gpui::canvas(
-        |_, _, _| {},
-        move |bounds, _, window, _| {
-            let moves = state.clone();
-            window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, _, cx| {
-                let gone = phase.capture()
-                    && moves.read(cx).0.as_ref().is_some_and(|(at, _)| {
-                        !bounds.contains(&event.position) || past_slop(*at, event.position)
-                    });
-                if gone {
-                    moves.update(cx, LinkPress::drop);
-                }
-            });
-            // The pointer left the window: the input ends its own drag there, and a return to the
-            // press point must not pass for a click.
-            let exits = state.clone();
-            window.on_mouse_event(move |_: &gpui::MouseExitEvent, phase, _, cx| {
-                if phase.capture() && exits.read(cx).0.is_some() {
-                    exits.update(cx, LinkPress::drop);
-                }
-            });
-            let ups = state.clone();
-            window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, _, cx| {
-                if phase.capture() && !bounds.contains(&event.position) && ups.read(cx).0.is_some()
-                {
-                    ups.update(cx, LinkPress::drop);
-                }
-            });
-        },
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
+    super::on_paint(move |bounds, window, _| {
+        let moves = state.clone();
+        window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, _, cx| {
+            let gone = phase.capture()
+                && moves.read(cx).0.as_ref().is_some_and(|(at, _)| {
+                    !bounds.contains(&event.position) || past_slop(*at, event.position)
+                });
+            if gone {
+                moves.update(cx, LinkPress::drop);
+            }
+        });
+        // The pointer left the window: the input ends its own drag there, and a return to the
+        // press point must not pass for a click.
+        let exits = state.clone();
+        window.on_mouse_event(move |_: &gpui::MouseExitEvent, phase, _, cx| {
+            if phase.capture() && exits.read(cx).0.is_some() {
+                exits.update(cx, LinkPress::drop);
+            }
+        });
+        let ups = state.clone();
+        window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, _, cx| {
+            if phase.capture() && !bounds.contains(&event.position) && ups.read(cx).0.is_some() {
+                ups.update(cx, LinkPress::drop);
+            }
+        });
+    })
 }
 
 /// The whole text a field's words are part of, and where they start in it: a link resolves
@@ -1166,42 +1135,35 @@ pub(super) fn section_rules(
     below: gpui::Pixels,
 ) -> impl IntoElement {
     const RULE_GAP: gpui::Pixels = super::markdown::SECTION_RULE_GAP;
-    gpui::canvas(
-        |_, _, _| {},
-        move |bounds, _, window, cx| {
-            let bounds = gpui::Bounds::new(
-                bounds.origin,
-                gpui::size(bounds.size.width, bounds.size.height + below),
-            );
-            let input = input.read(cx);
-            let Some(text) = input.text_bounds() else {
-                return;
-            };
-            let color = colors().rule;
-            window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
-                for end in rules.iter() {
-                    let Some(line) = input.range_to_bounds(&(*end..*end)) else {
-                        continue;
-                    };
-                    let y = line.bottom() + RULE_GAP;
-                    if y < bounds.top() || y > bounds.bottom() {
-                        continue;
-                    }
-                    window.paint_quad(gpui::fill(
-                        gpui::Bounds::new(
-                            gpui::point(text.left(), y),
-                            gpui::size(text.size.width, HAIRLINE_WIDTH),
-                        ),
-                        color,
-                    ));
+    super::on_paint(move |bounds, window, cx| {
+        let bounds = gpui::Bounds::new(
+            bounds.origin,
+            gpui::size(bounds.size.width, bounds.size.height + below),
+        );
+        let input = input.read(cx);
+        let Some(text) = input.text_bounds() else {
+            return;
+        };
+        let color = colors().rule;
+        window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
+            for end in rules.iter() {
+                let Some(line) = input.range_to_bounds(&(*end..*end)) else {
+                    continue;
+                };
+                let y = line.bottom() + RULE_GAP;
+                if y < bounds.top() || y > bounds.bottom() {
+                    continue;
                 }
-            });
-        },
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
+                window.paint_quad(gpui::fill(
+                    gpui::Bounds::new(
+                        gpui::point(text.left(), y),
+                        gpui::size(text.size.width, HAIRLINE_WIDTH),
+                    ),
+                    color,
+                ));
+            }
+        });
+    })
 }
 
 /// Where the caret of a text area that has the keyboard was laid out this frame, and the room it
@@ -1244,30 +1206,23 @@ pub const CARET_WIDTH: gpui::Pixels = gpui::px(2.0);
 /// caret's width here. It shows while the text area has the keyboard and the window is active,
 /// as gpui-base's does, and only inside the text area's room.
 pub(super) fn caret_mark(caret: CaretAt) -> impl IntoElement {
-    gpui::canvas(
-        |_, _, _| {},
-        move |_, _, window, cx| {
-            if !window.is_window_active() {
-                return;
-            }
-            let Some((at, room)) = caret(window, cx) else {
-                return;
-            };
-            let scale = window.scale_factor();
-            let snap = |value: gpui::Pixels| gpui::px((f32::from(value) * scale).round() / scale);
-            let mark = gpui::Bounds::new(
-                gpui::point(snap(at.left()), at.top()),
-                gpui::size(CARET_WIDTH, at.size.height),
-            );
-            window.with_content_mask(Some(gpui::ContentMask { bounds: room }), |window| {
-                window.paint_quad(gpui::fill(mark, colors().focus));
-            });
-        },
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
+    super::on_paint(move |_, window, cx| {
+        if !window.is_window_active() {
+            return;
+        }
+        let Some((at, room)) = caret(window, cx) else {
+            return;
+        };
+        let scale = window.scale_factor();
+        let snap = |value: gpui::Pixels| gpui::px((f32::from(value) * scale).round() / scale);
+        let mark = gpui::Bounds::new(
+            gpui::point(snap(at.left()), at.top()),
+            gpui::size(CARET_WIDTH, at.size.height),
+        );
+        window.with_content_mask(Some(gpui::ContentMask { bounds: room }), |window| {
+            window.paint_quad(gpui::fill(mark, colors().focus));
+        });
+    })
 }
 
 #[cfg(test)]
@@ -1349,13 +1304,10 @@ pub fn field(
     error: Option<SharedString>,
     control: impl IntoElement,
 ) -> Div {
-    let c = colors();
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap(XS)
         .pb(L)
-        .child(super::text::text(Type::Small, c.muted, caption))
+        .child(super::text::secondary_text(caption))
         .child(control)
         .when_some(help, |block, words| block.child(self::help(words)))
         .when_some(error, |block, words| {
@@ -1365,7 +1317,7 @@ pub fn field(
 
 /// Help under a field or a section: `Small` muted words that wrap at `READER_MEASURE`.
 pub fn help(words: impl Into<SharedString>) -> Div {
-    super::text::text(Type::Small, colors().muted, words).max_w(READER_MEASURE)
+    super::text::secondary_text(words).max_w(READER_MEASURE)
 }
 
 #[cfg(test)]
@@ -1596,7 +1548,7 @@ mod tests {
     fn ctrl_click_on_a_link_in_the_editor_follows_it() {
         let mut shell = Shell::new("gpui-source-links", Seed::World);
         for _ in 0..300 {
-            if shell.read(|root| root.app.lookup.index().is_some()) {
+            if shell.read_app(|app| app.lookup.index().is_some()) {
                 break;
             }
             shell.wait(std::time::Duration::from_millis(100));
@@ -1621,7 +1573,7 @@ mod tests {
             point(bounds.left() + px(1.0), bounds.center().y)
         };
         let key = shell.update(|_, _, cx| Modifiers::secondary_key(cx));
-        let open = |shell: &mut Shell| shell.read(|root| root.app.lookup.open);
+        let open = |shell: &mut Shell| shell.read_app(|app| app.lookup.open);
         let home = place(&mut shell, "home");
         shell.click_at(home);
         assert!(!open(&mut shell), "a plain click only places the caret");
@@ -1660,7 +1612,7 @@ mod tests {
         assert!(!open(&mut shell), "the pointer went away and came back");
         // A drag out of the editor and straight back to the press point: the input's selection
         // collapses again, and still nothing opens.
-        let frame = shell.bounds("Source editor").expect("the editor");
+        let frame = shell.expect_bounds("Source editor", "the editor");
         shell.mouse(Down, home, key);
         shell.mouse(Move, point(home.x, frame.bottom() + px(60.0)), key);
         shell.mouse(Move, home, key);

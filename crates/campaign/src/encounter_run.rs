@@ -617,15 +617,14 @@ impl Participant {
 /// `A, B, C and 2 more`.
 pub fn some_names(names: &[&str]) -> String {
     const SHOWN: usize = 3;
-    match names {
-        [] => String::new(),
-        [one] => (*one).to_owned(),
-        _ if names.len() > SHOWN => format!(
+    if names.len() > SHOWN {
+        format!(
             "{} and {} more",
             names[..SHOWN].join(", "),
             names.len() - SHOWN
-        ),
-        [before @ .., last] => format!("{} and {last}", before.join(", ")),
+        )
+    } else {
+        crate::and_list(names)
     }
 }
 

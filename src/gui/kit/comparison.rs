@@ -8,14 +8,16 @@
 //! The alignment (`design::aligned`) is kept under the part's id and made
 //! again only when either text changes; the rows are a measured virtual list, so a long note
 //! costs a frame no more than a short one.
+use super::WithTooltip as _;
 use super::button::Button;
 use super::text::{label, text};
 use crate::design::{Aligned, aligned};
+use crate::gui::kit::{flex_row, v_flex, wrapping_row};
+use crate::gui::theme::TypeFace;
 use crate::gui::theme::{Density, HAIRLINE_WIDTH, S, SCROLL_BAR_WIDTH, Type, XS, colors};
 use gpui::{
     App, Bounds, ElementId, IntoElement, ListAlignment, ListOffset, ListState, ParentElement,
-    PathBuilder, Pixels, RenderOnce, SharedString, Styled, Window, canvas, div, point, prelude::*,
-    px,
+    PathBuilder, Pixels, RenderOnce, SharedString, Styled, Window, div, point, prelude::*, px,
 };
 use std::rc::Rc;
 
@@ -73,6 +75,7 @@ struct Kept {
     list: ListState,
     /// The change shown (a row), and whether the list still has to scroll to it.
     current: Option<usize>,
+    summary: SharedString,
     scroll: bool,
     /// The list's room in the last frame: a new room shows the change again.
     room: Option<gpui::Size<Pixels>>,
@@ -85,14 +88,22 @@ impl Kept {
         // to the top's third as the first does.
         let list =
             ListState::new(aligned.rows.len() + 1, ListAlignment::Top, px(200.0)).measure_all();
+        let current = aligned.groups.first().copied();
         Self {
             texts,
-            current: aligned.groups.first().copied(),
+            current,
+            summary: summary(&aligned, current).into(),
             aligned,
             list,
             scroll: true,
             room: None,
         }
+    }
+
+    fn show_change(&mut self, current: Option<usize>) {
+        self.current = current;
+        self.summary = summary(&self.aligned, current).into();
+        self.scroll = true;
     }
 }
 
@@ -111,31 +122,11 @@ fn next_change(groups: &[usize], current: Option<usize>) -> Option<usize> {
 /// The count, and the heading the change is under (the last `#` line of the draft's side at or
 /// above it), in one sentence.
 fn summary(aligned: &Aligned, current: Option<usize>) -> String {
-    let count = if aligned.groups.is_empty() {
-        "No lines differ".to_owned()
-    } else {
-        crate::design::count(aligned.changed, "line differs", "lines differ")
-    };
-    let line = current.unwrap_or(0);
-    let heading = aligned
-        .rows
-        .iter()
-        .take(line + 1)
-        .rev()
-        .filter_map(|row| row[0].as_deref())
-        .find(|words| words.trim_start().starts_with('#'));
-    match heading {
-        Some(heading) => format!(
-            "{count} · Under the heading “{}”",
-            heading.trim_start_matches('#').trim()
-        ),
-        None => count,
-    }
+    aligned.summary_at(current.unwrap_or(0))
 }
 
 impl RenderOnce for DraftComparison {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let c = colors();
         let texts = self.texts.clone();
         let state = window.use_keyed_state(self.id.clone(), cx, |_, _| Kept::of(texts));
         state.update(cx, |kept, _| {
@@ -143,14 +134,18 @@ impl RenderOnce for DraftComparison {
                 let current = kept.current;
                 *kept = Kept::of(self.texts.clone());
                 // The same change stays shown while it still is one.
-                if current.is_some_and(|line| kept.aligned.groups.contains(&line)) {
-                    kept.current = current;
+                if current.is_some_and(|line| kept.aligned.groups.binary_search(&line).is_ok()) {
+                    kept.show_change(current);
                 }
             }
         });
-        let (aligned, list, current) = {
+        let (aligned, list, summary) = {
             let kept = state.read(cx);
-            (kept.aligned.clone(), kept.list.clone(), kept.current)
+            (
+                kept.aligned.clone(),
+                kept.list.clone(),
+                kept.summary.clone(),
+            )
         };
         // Bring the change shown to the top's third: two rows of what comes before it stay.
         let room = list.viewport_bounds().size;
@@ -167,16 +162,14 @@ impl RenderOnce for DraftComparison {
                 });
             }
         });
-        let mut line = div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_center()
+        let mut line = wrapping_row()
             .gap(S)
             .min_h(Density::Read.control())
-            .child(text(Type::Small, c.muted, summary(&aligned, current)));
+            .child(super::target(
+                super::secondary_text(summary.clone()),
+                summary,
+            ));
         if aligned.groups.len() > 1 {
-            let groups = aligned.groups.clone();
             let kept = state.clone();
             line = line.child(
                 Button::quiet(
@@ -186,16 +179,13 @@ impl RenderOnce for DraftComparison {
                 .density(Density::Read)
                 .on_click(move |_, _, cx| {
                     kept.update(cx, |kept, cx| {
-                        kept.current = next_change(&groups, kept.current);
-                        kept.scroll = true;
+                        kept.show_change(next_change(&kept.aligned.groups, kept.current));
                         cx.notify();
                     });
                 }),
             );
         }
-        let headings = div()
-            .flex()
-            .flex_row()
+        let headings = flex_row()
             .gap(S)
             .pr(SCROLL_BAR_WIDTH)
             .child(
@@ -215,18 +205,16 @@ impl RenderOnce for DraftComparison {
         // The room after the rows: prose keeps three lines of the texts in view at the end;
         // source, one line.
         let after = if self.source {
-            ty.line()
+            ty.line_px()
         } else {
-            (room.height - ty.line() * 3.0).max(px(0.0))
+            (room.height - ty.line_px() * 3.0).max(px(0.0))
         };
         let body = super::virtual_list::measured_column(
             ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "rows".into()),
             &list,
             move |at, _, _| row(&rows, at, ty, after),
         );
-        div()
-            .flex()
-            .flex_col()
+        v_flex()
             .size_full()
             .gap(XS)
             .child(line)
@@ -243,57 +231,59 @@ fn row(aligned: &Aligned, at: usize, ty: Type, after: Pixels) -> gpui::AnyElemen
         return div().h(after).into_any_element();
     };
     let differs = sides[0] != sides[1];
-    let cell = |side: &Option<String>| {
+    let cell = |side: usize| {
         let cell = div()
             .flex_1()
             .min_w_0()
-            .min_h(ty.line())
+            .min_h(ty.line_px())
             .bg(if differs { c.selected } else { c.page })
             .when(differs, |cell| {
                 cell.border_l(HAIRLINE_WIDTH).border_color(c.accent)
             })
             .pl(XS + S)
             .pr(XS);
-        match side {
-            Some(words) => cell.child(text(ty, c.text, words.clone())),
-            None => super::target(cell.relative().child(hatch()), "No line"),
+        match &sides[side] {
+            Some(words) => cell
+                .child(text(ty, c.text, words.clone()))
+                .into_any_element(),
+            None => super::target(
+                cell.id(("comparison-no-line", (at * 2 + side) as u64))
+                    .relative()
+                    .role(gpui::Role::Label)
+                    .aria_label("No line")
+                    .with_tooltip("No line")
+                    .child(hatch()),
+                "No line",
+            )
+            .into_any_element(),
         }
     };
-    div()
+    super::flex_row()
         .w_full()
-        .flex()
-        .flex_row()
         .items_stretch()
         .gap(S)
-        .child(cell(&sides[0]))
-        .child(cell(&sides[1]))
+        .child(cell(0))
+        .child(cell(1))
         .into_any_element()
 }
 
 /// A missing line's hatch: rule-coloured diagonals `S` apart across the cell.
 fn hatch() -> impl IntoElement {
-    canvas(
-        |_, _, _| {},
-        |bounds: Bounds<Pixels>, _, window, _| {
-            let height = bounds.size.height;
-            let mut x = bounds.left() - height;
-            while x < bounds.right() {
-                let mut path = PathBuilder::stroke(HAIRLINE_WIDTH);
-                path.move_to(point(x, bounds.bottom()));
-                path.line_to(point(x + height, bounds.top()));
-                if let Ok(path) = path.build() {
-                    window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
-                        window.paint_path(path, colors().rule);
-                    });
-                }
-                x += S;
+    super::on_paint(|bounds: Bounds<Pixels>, window, _| {
+        let height = bounds.size.height;
+        let mut x = bounds.left() - height;
+        while x < bounds.right() {
+            let mut path = PathBuilder::stroke(HAIRLINE_WIDTH);
+            path.move_to(point(x, bounds.bottom()));
+            path.line_to(point(x + height, bounds.top()));
+            if let Ok(path) = path.build() {
+                window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
+                    window.paint_path(path, colors().rule);
+                });
             }
-        },
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
+            x += S;
+        }
+    })
 }
 
 #[cfg(test)]

@@ -1,8 +1,27 @@
-//! Explicit body data only. Ordinary Markdown and code examples are never data.
+//! Markdown parser profiles and the reader for explicitly marked body data.
 use super::{field, local_key};
 use pulldown_cmark::{CodeBlockKind, Event, Options, Tag, TagEnd};
 use serde_yaml_ng::{Mapping, Value};
 use std::collections::{BTreeMap, BTreeSet};
+
+const SOURCE_OPTIONS: Options = Options::ENABLE_TABLES
+    .union(Options::ENABLE_STRIKETHROUGH)
+    .union(Options::ENABLE_WIKILINKS);
+
+use crate::markdown_events::{OffsetEvents, offset_events as events};
+
+/// Source fields style and follow links without reading task boxes as markup.
+pub fn source_events(words: &str) -> OffsetEvents<'_> {
+    events(words, SOURCE_OPTIONS)
+}
+
+/// The Reader, note editor, headings and Markdown keys read the same events and byte ranges.
+/// No step rewrites the words before parsing. The Reader resolves wiki links at their events,
+/// so the index cannot change the blocks, tables, headings or code. A `|` in a wiki link in a
+/// table cuts the cell unless escaped as `\|`, as in Obsidian.
+pub fn note_events(words: &str) -> OffsetEvents<'_> {
+    events(words, SOURCE_OPTIONS.union(Options::ENABLE_TASKLISTS))
+}
 
 #[derive(Default)]
 struct Node {
@@ -161,16 +180,7 @@ fn add_table(
                 .as_str()
                 .ok_or("Ability must be a string")?
                 .to_lowercase();
-            if ![
-                "strength",
-                "dexterity",
-                "constitution",
-                "intelligence",
-                "wisdom",
-                "charisma",
-            ]
-            .contains(&key.as_str())
-            {
+            if !crate::combat::ABILITIES.contains(&key.as_str()) {
                 return Err("Unknown ability".into());
             }
             let score = yaml(&row[1])?;

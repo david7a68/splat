@@ -3,14 +3,14 @@
 //! (Library entries, sessions, events); put the row's facts and actions in its `child`ren. A row's
 //! actions go in one column `L` after its widest facts (`docs/design-system.md`, Action rows).
 use super::{OnClick, button::element_name, target};
+use crate::gui::kit::v_flex;
 use crate::gui::theme::{
     Density, FOCUS_WIDTH, MARK_WIDTH, RADIUS_CONTROL, S, Type, TypeExt, colors,
 };
 use gpui::{
-    AnyElement, App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
-    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*,
+    AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*,
 };
-use std::rc::Rc;
 
 /// The mark of a row in a key list: [`Row::listed`] takes one, and only a key list makes it
 /// (`Keys::listed`), with the arrows, Enter, the row keys and the row menu that come with it.
@@ -78,26 +78,17 @@ impl Row {
         self
     }
 
-    /// Its height (default a `Scan` row). Use `Density::row()` or a run scale's row.
-    pub fn height(mut self, height: Pixels) -> Self {
-        self.height = height;
-        self
-    }
-
-    /// Its height is the least it takes: words that wrap make it taller (a path and a cause
-    /// that must stay whole).
-    pub fn grows(mut self) -> Self {
-        self.grows = true;
-        self
-    }
-
-    /// Its ring takes no room from its content: the ring's width is kept clear at its edge
-    /// whether or not it shows, so the content does not move when the keyboard comes (a DM screen
-    /// tile's rows, where Up and Down move the ring from row to row). Its content then starts
-    /// [`STEADY_INSET`] in from its edge.
-    pub fn steady(mut self) -> Self {
-        self.steady = true;
-        self
+    properties! {
+        /// Its height (default a `Scan` row). Use `Density::row()` or a run scale's row.
+        height(Pixels),
+        /// Its height is the least it takes: words that wrap make it taller (a path and a cause
+        /// that must stay whole).
+        grows,
+        /// Its ring takes no room from its content: the ring's width is kept clear at its edge
+        /// whether or not it shows, so the content does not move when the keyboard comes (a DM screen
+        /// tile's rows, where Up and Down move the ring from row to row). Its content then starts
+        /// [`STEADY_INSET`] in from its edge.
+        steady,
     }
 
     /// A row of a [`super::key_list`] list: the list holds the keyboard and its one Tab stop, so
@@ -108,26 +99,15 @@ impl Row {
         self
     }
 
-    pub fn selected(mut self, selected: bool) -> Self {
-        self.selected = selected;
-        self
+    properties! {
+        selected(bool),
+        /// Its object has unsaved work or a kept draft: the row ends with the quiet mark
+        /// ([`unsaved_mark`]). The caller asks the object's owner, the same answer its title and the
+        /// leave question read.
+        unsaved(bool),
     }
 
-    /// Its object has unsaved work or a kept draft: the row ends with the quiet mark
-    /// ([`unsaved_mark`]). The caller asks the object's owner, the same answer its title and the
-    /// leave question read.
-    pub fn unsaved(mut self, unsaved: bool) -> Self {
-        self.unsaved = unsaved;
-        self
-    }
-
-    pub fn on_click(
-        mut self,
-        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_click = Some(Rc::new(handler));
-        self
-    }
+    event_handler!(on_click(&gpui::ClickEvent));
 }
 
 impl ParentElement for Row {
@@ -281,9 +261,7 @@ pub fn two_line_row(
         .height(Density::Glance.row())
         .selected(selected)
         .child(
-            div()
-                .flex()
-                .flex_col()
+            v_flex()
                 .min_w_0()
                 .flex_1()
                 .child(

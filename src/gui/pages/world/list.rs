@@ -309,16 +309,11 @@ pub(super) fn render(
         .filter(|&id| page.row_selected(id))
         .map(|id| id.to_string());
     let keys = keys(rows.len()).start_at(open);
-    div()
-        .flex()
-        .flex_col()
+    kit::v_flex()
         .size_full()
         .child(
             // Clear beside the field while it holds words, as in Library and Lookup.
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
+            kit::h_flex()
                 .gap(theme::S)
                 .pb(theme::XS)
                 .child(div().flex_1().min_w_0().child({
@@ -608,14 +603,9 @@ fn row(
             )
             .into_any_element()
         }
-        Flat::BrokenHeading(count) => kit::heading(
-            kit::Heading::Group {
-                title: "Cannot be read",
-                count: *count,
-            },
-            false,
-        )
-        .into_any_element(),
+        Flat::BrokenHeading(count) => {
+            kit::group_heading("Cannot be read", *count, false).into_any_element()
+        }
         Flat::Broken { path, cause, hover } => {
             let open = entity
                 .upgrade()
@@ -629,14 +619,9 @@ fn row(
                 (press(entity, keys, at), keys.listed()),
             )
         }
-        Flat::DraftHeading(count) => kit::heading(
-            kit::Heading::Group {
-                title: "Repair drafts",
-                count: *count,
-            },
-            false,
-        )
-        .into_any_element(),
+        Flat::DraftHeading(count) => {
+            kit::group_heading("Repair drafts", *count, false).into_any_element()
+        }
         Flat::Draft(path) => {
             kit::two_line_row(("world-draft", at), path.clone(), "Unsaved repair", false)
                 .listed(keys.listed())
@@ -662,9 +647,7 @@ fn heading(
         title.to_owned()
     };
     let body = if folder {
-        div()
-            .flex()
-            .flex_row()
+        kit::flex_row()
             .gap(theme::XS)
             .items_center()
             .child(kit::icon(
@@ -735,9 +718,7 @@ fn note_row(
     let row = match second {
         None => row.height(theme::Density::Read.row()).child(title),
         Some(second) => row.height(px(40.0)).child(
-            div()
-                .flex()
-                .flex_col()
+            kit::v_flex()
                 .min_w_0()
                 .flex_1()
                 .child(title)
@@ -759,10 +740,7 @@ fn marked_line(detail: &str, terms: &[String]) -> impl IntoElement {
         Some(rest) => (Some(icons::WARN), rest.trim_start().to_owned()),
         None => (None, detail.to_owned()),
     };
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
+    kit::h_flex()
         .gap(theme::XS)
         .min_w_0()
         .when_some(mark, |line, mark| {
@@ -796,9 +774,7 @@ fn broken_row(
                 .selected(open)
                 .on_click(press)
                 .child(
-                    div()
-                        .flex()
-                        .flex_col()
+                    kit::v_flex()
                         .min_w_0()
                         .flex_1()
                         .py(theme::XS)
@@ -812,17 +788,11 @@ fn broken_row(
                             path.to_owned(),
                         ))
                         .child(
-                            div()
-                                .flex()
-                                .flex_row()
+                            kit::flex_row()
                                 .items_start()
                                 .gap(theme::XS)
                                 .child(kit::icon(icons::ERROR, theme::Type::Small, c.result.error))
-                                .child(
-                                    kit::text(theme::Type::Small, c.muted, cause.to_owned())
-                                        .flex_1()
-                                        .min_w_0(),
-                                ),
+                                .child(kit::secondary_text(cause.to_owned()).flex_1().min_w_0()),
                         ),
                 ),
         )

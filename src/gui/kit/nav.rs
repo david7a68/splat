@@ -1,14 +1,12 @@
 //! The rail's items: `NavItem` (a page, with an optional second line) and `NavToggle` (a panel
 //! beside the page, with its key). Only the shell's rail uses these.
 use super::{OnClick, button::element_name, target, tooltip::tip};
-use crate::gui::theme::{
-    Density, FOCUS_WIDTH, MARK_WIDTH, RADIUS_CONTROL, S, Type, TypeExt, XS, colors,
-};
+use crate::gui::kit::v_flex;
+use crate::gui::theme::{Density, MARK_WIDTH, RADIUS_CONTROL, S, Type, TypeExt, XS, colors};
 use gpui::{
-    App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
-    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
+    App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
+    StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
-use std::rc::Rc;
 
 /// Where the icon's column starts, and where the words start (`S + 2` and 28).
 const ICON_LEFT: f32 = 10.0;
@@ -53,31 +51,16 @@ impl NavItem {
         self
     }
 
-    /// The page shown.
-    pub fn selected(mut self, selected: bool) -> Self {
-        self.selected = selected;
-        self
+    properties! {
+        /// The page shown.
+        selected(bool),
+        /// Hover words.
+        hint(text),
+        /// The accessible name, when it differs from `label · detail`.
+        name(text),
     }
 
-    /// Hover words.
-    pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
-        self.hint = Some(hint.into());
-        self
-    }
-
-    /// The accessible name, when it differs from `label · detail`.
-    pub fn name(mut self, name: impl Into<SharedString>) -> Self {
-        self.name = Some(name.into());
-        self
-    }
-
-    pub fn on_click(
-        mut self,
-        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_click = Some(Rc::new(handler));
-        self
-    }
+    event_handler!(on_click(&gpui::ClickEvent));
 }
 
 /// The run slot's detail as it fits a nav item `item_width` wide: the whole state when it fits;
@@ -110,9 +93,7 @@ impl RenderOnce for NavItem {
             Some(detail) => format!("{} · {detail}", self.label).into(),
             None => self.label.clone(),
         });
-        let words = div()
-            .flex()
-            .flex_col()
+        let words = v_flex()
             .min_w_0()
             .flex_1()
             .child(
@@ -222,13 +203,7 @@ impl NavToggle {
         self
     }
 
-    pub fn on_click(
-        mut self,
-        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_click = Some(Rc::new(handler));
-        self
-    }
+    event_handler!(on_click(&gpui::ClickEvent));
 }
 
 impl RenderOnce for NavToggle {

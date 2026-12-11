@@ -615,8 +615,12 @@ impl Versions {
     /// The note as a view follows it: `words` (the words these versions are of), the revision,
     /// the log and the load. The one maker of a `Snapshot`.
     pub fn snapshot(&self, words: &str) -> Snapshot {
+        self.snapshot_shared(words.into())
+    }
+
+    pub fn snapshot_shared(&self, words: Arc<str>) -> Snapshot {
         Snapshot {
-            words: words.into(),
+            words,
             revision: self.revision,
             log: self.log(),
             load: self.load,
@@ -971,46 +975,38 @@ impl Versions {
     /// Undo the last step: its exact bytes and the selection before it. `None` with none (or
     /// when the words no longer hold its bytes: then the history ends).
     pub fn undo(&mut self, words: &mut String) -> Option<Stepped> {
-        let step = self.history.done.pop()?;
-        if !holds(words, step.at, &step.new) {
-            self.history = History::default();
-            return None;
-        }
-        words.replace_range(step.at..step.at + step.new.len(), &step.old);
-        let change = Change {
-            at: step.at,
-            old: step.new.len(),
-            new: step.old.len(),
-        };
-        let selection = step.before.map(|selection| clip(words, selection));
-        let revision = self.log_change(vec![change], selection, true);
-        self.history.undone.push(Step {
-            open: Open::Closed,
-            ..step
-        });
-        Some(Stepped {
-            revision,
-            change,
-            selection,
-        })
+        self.step(words, true)
     }
 
     /// Redo the step Undo took back last: its bytes and the selection after it.
     pub fn redo(&mut self, words: &mut String) -> Option<Stepped> {
-        let step = self.history.undone.pop()?;
-        if !holds(words, step.at, &step.old) {
+        self.step(words, false)
+    }
+
+    /// Apply a history step in the requested direction. Editing resumes a new typing group.
+    pub fn step(&mut self, words: &mut String, back: bool) -> Option<Stepped> {
+        let History { done, undone } = &mut self.history;
+        let (from, to) = if back { (done, undone) } else { (undone, done) };
+        let mut step = from.pop()?;
+        let (current, restored, selection) = if back {
+            (&step.new, &step.old, step.before)
+        } else {
+            (&step.old, &step.new, step.after)
+        };
+        if !holds(words, step.at, current) {
             self.history = History::default();
             return None;
         }
-        words.replace_range(step.at..step.at + step.old.len(), &step.new);
         let change = Change {
             at: step.at,
-            old: step.old.len(),
-            new: step.new.len(),
+            old: current.len(),
+            new: restored.len(),
         };
-        let selection = step.after.map(|selection| clip(words, selection));
+        words.replace_range(step.at..step.at + current.len(), restored);
+        let selection = selection.map(|selection| clip(words, selection));
+        step.open = Open::Closed;
+        to.push(step);
         let revision = self.log_change(vec![change], selection, true);
-        self.history.done.push(step);
         Some(Stepped {
             revision,
             change,

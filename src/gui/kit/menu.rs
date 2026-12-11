@@ -31,15 +31,14 @@
 //! holds the trigger (`kit::layer`); a long one scrolls.
 use super::{OnClick, button::element_name, target, tooltip::tip};
 use crate::gui::icons;
+use crate::gui::kit::v_flex;
 use crate::gui::theme::{
-    Density, FOCUS_WIDTH, HAIRLINE_WIDTH, ICON_SLOT, RADIUS_CONTROL, RADIUS_LAYER, S, Type,
-    TypeExt, XS, colors,
+    Density, HAIRLINE_WIDTH, ICON_SLOT, RADIUS_CONTROL, RADIUS_LAYER, S, Type, TypeExt, XS, colors,
 };
 use gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, FocusHandle, InteractiveElement, IntoElement,
     KeyboardButton, KeyboardClickEvent, Keystroke, ParentElement, Pixels, Point, RenderOnce,
-    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, canvas, div,
-    prelude::*, px,
+    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
 use std::rc::Rc;
 
@@ -139,16 +138,9 @@ pub fn begin_frame(window: &mut Window, cx: &mut App) {
 /// layer over the page uses it, the kit's own and a page's (the note's `/` menu).
 pub fn dismiss_outside(dismiss: impl Fn(&mut Window, &mut App) + 'static) -> impl IntoElement {
     let dismiss: Dismiss = Rc::new(dismiss);
-    canvas(
-        move |bounds, window, cx| {
-            state(window, cx).outside.push((bounds, dismiss));
-        },
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
+    super::on_prepaint(move |bounds, window, cx| {
+        state(window, cx).outside.push((bounds, dismiss));
+    })
 }
 
 /// The root's press, before any control under it hears it (the capture phase, from the root):
@@ -673,9 +665,7 @@ impl LayerMenu {
 
 impl RenderOnce for LayerMenu {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let column = div()
-            .flex()
-            .flex_col()
+        let column = v_flex()
             .children(self.top)
             .child(items(&self.id, self.items, window, cx));
         layer_for(&self.id, column, window, cx).into_any_element()
@@ -741,17 +731,12 @@ impl MenuItem {
         }
     }
 
-    /// The key that does the same outside the menu (`Ctrl+S`), shown at the row's end in faint
-    /// `Small`, as a button's key is.
-    pub fn key(mut self, key: impl Into<SharedString>) -> Self {
-        self.key = Some(key.into());
-        self
-    }
-
-    /// A rule above this item: it starts a new group.
-    pub fn rule_before(mut self) -> Self {
-        self.rule_before = true;
-        self
+    properties! {
+        /// The key that does the same outside the menu (`Ctrl+S`), shown at the row's end in faint
+        /// `Small`, as a button's key is.
+        key(text),
+        /// A rule above this item: it starts a new group.
+        rule_before,
     }
 
     /// A heading in muted `Small` above this item: it starts a named group (a run row's
@@ -790,27 +775,16 @@ impl MenuItem {
         self.blocked.is_none() && !self.held
     }
 
-    /// Red words (Remove, Delete).
-    pub fn destructive(mut self) -> Self {
-        self.destructive = true;
-        self
+    properties! {
+        /// Red words (Remove, Delete).
+        destructive,
+        /// Its words keep one line in any room: a long name is cut at its end, and is whole on
+        /// hover and in its accessible name (the DM's names in a narrow menu, such as the rail's
+        /// campaign switcher).
+        one_line,
     }
 
-    /// Its words keep one line in any room: a long name is cut at its end, and is whole on
-    /// hover and in its accessible name (the DM's names in a narrow menu, such as the rail's
-    /// campaign switcher).
-    pub fn one_line(mut self) -> Self {
-        self.one_line = true;
-        self
-    }
-
-    pub fn on_click(
-        mut self,
-        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_click = Some(Rc::new(handler));
-        self
-    }
+    event_handler!(on_click(&gpui::ClickEvent));
 
     /// The item's element, and its row for the menu's keys while it is enabled. `take`: it takes
     /// the keyboard as the menu opens; `reveal`: the row with the keyboard is to come into view.
@@ -893,11 +867,9 @@ impl MenuItem {
             // or cuts them at their end for a one-line item, whole on hover.
             .when(self.one_line, |row| row.tooltip(tip(self.label.clone())))
             .child(
-                div()
+                super::v_flex()
                     .flex_1()
                     .min_w_0()
-                    .flex()
-                    .flex_col()
                     .child(
                         div()
                             .ty(if self.small { Type::Small } else { Type::Body })
@@ -905,7 +877,7 @@ impl MenuItem {
                             .child(self.label.clone()),
                     )
                     .when_some(note, |words, note| {
-                        words.child(super::text::text(Type::Small, c.muted, note))
+                        words.child(super::text::secondary_text(note))
                     }),
             )
             .when_some(self.key, |row, key| {
@@ -919,13 +891,7 @@ impl MenuItem {
                 )
             })
             .when(reveal, |row| {
-                row.relative().child(
-                    canvas(reveal_row, |_, _, _, _| {})
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .size_full(),
-                )
+                row.relative().child(super::on_prepaint(reveal_row))
             });
         // A choice closes the menu (by a key, the keyboard goes back to its opener), then acts:
         // by a press, or by Enter or Space from the menu's keys.
@@ -966,19 +932,12 @@ impl MenuItem {
             initial: initial(&self.label),
             act,
         });
-        let item = div()
-            .flex()
-            .flex_col()
+        let item = v_flex()
             .when(self.rule_before, |item| {
                 item.child(div().py(XS).child(super::rule()))
             })
             .when_some(self.heading_before, |item, words| {
-                item.child(
-                    div()
-                        .px(S)
-                        .py(XS)
-                        .child(super::text(Type::Small, c.muted, words)),
-                )
+                item.child(div().px(S).py(XS).child(super::secondary_text(words)))
             })
             // Its hover is its layer's (`kit::surface`), chosen as the layer draws it.
             .child(super::surface::hovered(
@@ -1062,7 +1021,7 @@ fn items(menu: &ElementId, items: Vec<MenuItem>, window: &mut Window, cx: &mut A
             }
         }
     }
-    div().flex().flex_col().children(elements)
+    v_flex().children(elements)
 }
 
 /// A button that opens a menu under it.
@@ -1163,7 +1122,7 @@ impl RenderOnce for MenuButton {
                 .text_color(colors().muted)
                 .child(words)
         });
-        let menu = div().flex().flex_col().child(trigger);
+        let menu = v_flex().child(trigger);
         if open {
             let mut shown = self.items;
             if let Some(make) = self.made {
@@ -1176,9 +1135,7 @@ impl RenderOnce for MenuButton {
                 menu,
                 &self.id,
                 self.match_width,
-                div()
-                    .flex()
-                    .flex_col()
+                v_flex()
                     .children(heading)
                     .child(items(&self.id, shown, window, cx)),
                 window,
@@ -1265,18 +1222,13 @@ impl Dropdown {
         }
     }
 
-    /// Its words in `Small`, in the control and in its list (the rail's campaign switcher, two
-    /// lines of a long name); by default they are `Body`, as a text field's are.
-    pub fn small(mut self) -> Self {
-        self.small = true;
-        self
-    }
-
-    /// Each choice keeps one line, cut at its end and whole on hover (`MenuItem::one_line`): a
-    /// list of the DM's names in a narrow column.
-    pub fn one_line(mut self) -> Self {
-        self.one_line = true;
-        self
+    properties! {
+        /// Its words in `Small`, in the control and in its list (the rail's campaign switcher, two
+        /// lines of a long name); by default they are `Body`, as a text field's are.
+        small,
+        /// Each choice keeps one line, cut at its end and whole on hover (`MenuItem::one_line`): a
+        /// list of the DM's names in a narrow column.
+        one_line,
     }
 
     /// The choices from `index` on start a new group, under a rule (`Everything` apart from
@@ -1320,16 +1272,11 @@ impl Dropdown {
         self
     }
 
-    /// Take the keyboard in this frame (a form that opens on this choice). Give `true` for one
-    /// frame; the caller keeps the request.
-    pub fn focus(mut self, focus: bool) -> Self {
-        self.focus = focus;
-        self
-    }
-
-    pub fn density(mut self, density: Density) -> Self {
-        self.density = density;
-        self
+    properties! {
+        /// Take the keyboard in this frame (a form that opens on this choice). Give `true` for one
+        /// frame; the caller keeps the request.
+        focus(bool),
+        density(Density),
     }
 
     /// A command after the choices (`Add campaign…`).
@@ -1338,11 +1285,10 @@ impl Dropdown {
         self
     }
 
-    /// The index the DM chose. Fits `cx.listener(|root, index: &usize, window, cx| …)`.
-    pub fn on_select(mut self, handler: impl Fn(&usize, &mut Window, &mut App) + 'static) -> Self {
-        self.on_select = Some(Rc::new(handler));
-        self
-    }
+    event_handler!(
+        /// The index the DM chose. Fits `cx.listener(|root, index: &usize, window, cx| …)`.
+        on_select(&usize)
+    );
 }
 
 /// The top of a blocked trigger's layer (`Dropdown::blocked`, `Picker::blocked`): why nothing
@@ -1469,9 +1415,7 @@ impl ChoiceFrame {
         } else {
             trigger
         };
-        div()
-            .flex()
-            .flex_col()
+        v_flex()
             .when_some(self.width, |column, width| column.w(width))
             .when(self.width.is_none(), |column| column.w_full())
             .child(trigger)
@@ -1535,9 +1479,7 @@ impl RenderOnce for Dropdown {
                 item.held = true;
             }
         }
-        let list = div()
-            .flex()
-            .flex_col()
+        let list = super::v_flex()
             .children(self.blocked.clone().map(blocked_reason))
             .child(items(&self.id, choices, window, cx));
         open_from(column, &self.id, true, list, window, cx)
@@ -1608,7 +1550,7 @@ impl RenderOnce for Popover {
             Trigger::Button(button) => button.on_click(toggle).into_any_element(),
             Trigger::Status(link) => link.on_click(toggle).into_any_element(),
         };
-        let popover = div().flex().flex_col().child(trigger);
+        let popover = v_flex().child(trigger);
         if open {
             let content = match self.content {
                 Content::Made(content) => content,
@@ -1655,7 +1597,7 @@ impl RenderOnce for StatusMenu {
             self.status,
         )
         .on_click(move |_, window, cx| toggle(&id, window, cx));
-        let menu = div().flex().flex_col().child(trigger);
+        let menu = v_flex().child(trigger);
         if open {
             open_from(
                 menu,

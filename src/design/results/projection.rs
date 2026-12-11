@@ -327,5 +327,5 @@ pub(super) fn count(_: impl FnOnce(&mut Work)) {}
 /// This thread's projection and timer work so far.
 #[cfg(any(test, feature = "test-support"))]
 pub fn work() -> Work {
-    WORK.with(std::cell::Cell::get)
+    WORK.get()
 }

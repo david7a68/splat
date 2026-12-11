@@ -7,7 +7,6 @@ use std::{
     collections::HashSet,
     io::Read,
     sync::mpsc::{self, Receiver},
-    thread,
     time::Duration,
 };
 
@@ -129,22 +128,14 @@ pub struct SavedLink {
     saved: Option<String>,
 }
 
-impl crate::design::results::Owner for LinkSaved {
-    type Scope = ();
-    fn scope(&self) -> &() {
-        &()
-    }
-}
+crate::design::results::result_scope!(LinkSaved, ());
 
 impl crate::design::results::Kept for SavedLink {
     type Owner = LinkSaved;
-    const ENDS: crate::design::results::Ends = crate::design::results::Ends {
-        // A refresh ends it (`owner_changed`); a new link is a new result.
-        owner_changed: crate::design::results::OwnerChanged::Ends,
-        disk_changed: crate::design::results::DiskChanged::Stays,
-        // Undo leaves the store only when it works.
-        press: crate::design::results::Press::Undo,
-    };
+    // A refresh ends it (`owner_changed`); a new link is a new result.
+    // Undo leaves the store only when it works.
+    const ENDS: crate::design::results::Ends =
+        crate::design::results::Ends::UNDO_UNTIL_OWNER_CHANGE;
     fn owner(&self) -> LinkSaved {
         LinkSaved(self.campaign)
     }
@@ -275,14 +266,8 @@ impl DndBeyond {
 
     /// A read of the list.
     fn fetch(&mut self, session: Session, ctx: &StateContext) {
-        let (tx, rx) = mpsc::channel();
-        self.pending = Some(rx);
         self.error = None;
-        let ctx = ctx.waker();
-        thread::spawn(move || {
-            let _ = tx.send(fetch(session));
-            ctx.request_repaint();
-        });
+        self.pending = Some(ctx.background(move || fetch(session)));
     }
 
     /// Round 26: the D&D Beyond list's error and, on Link and folder (`link`), the link's result,

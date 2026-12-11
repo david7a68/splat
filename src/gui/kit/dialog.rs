@@ -9,9 +9,8 @@
 //! such action the frame takes it. Tab and Shift+Tab stay inside it (gpui-component's focus trap,
 //! which the window root's Tab honours); Escape is the safe action (`on_escape`). Draw it as the
 //! last child of the page or the root while it is open; it covers the window wherever it is drawn.
-use crate::gui::theme::{
-    DIALOG_INSET, FORM_WIDTH, HAIRLINE_WIDTH, L, RADIUS_LAYER, S, Type, XS, colors,
-};
+use crate::gui::kit::{flex_row, h_flex};
+use crate::gui::theme::{DIALOG_INSET, FORM_WIDTH, L, S, Type, XS, colors};
 use gpui::{
     AnyElement, App, ElementId, FocusHandle, InteractiveElement, IntoElement, ParentElement,
     RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, anchored, deferred, div,
@@ -95,11 +94,10 @@ impl Dialog {
         self
     }
 
-    /// What Escape does: the safe action's handler.
-    pub fn on_escape(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        self.on_escape = Some(Rc::new(handler));
-        self
-    }
+    event_handler!(
+        /// What Escape does: the safe action's handler.
+        on_escape()
+    );
 }
 
 impl ParentElement for Dialog {
@@ -159,18 +157,13 @@ impl RenderOnce for Dialog {
                 .clone()
                 .unwrap_or_else(|| std::rc::Rc::new(|_: &mut Window, _: &mut App| {})),
         );
-        let line = div()
-            .flex()
-            .flex_row()
-            .items_center()
+        let line = h_flex()
             .pt(S)
             .when_some(self.destructive, |line, action| {
                 line.child(action).child(div().w(L).flex_none())
             })
             .child(
-                div()
-                    .flex()
-                    .flex_row()
+                flex_row()
                     .flex_1()
                     .justify_end()
                     .items_center()

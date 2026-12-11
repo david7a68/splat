@@ -191,11 +191,7 @@ pub fn name_list(names: &[String]) -> String {
     if names.len() > 3 {
         return format!("{} and {} more", shown.join(", "), names.len() - 3);
     }
-    match shown {
-        [] => String::new(),
-        [name] => name.clone(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-    }
+    splat_campaign::and_list(shown)
 }
 
 /// Whether `entry`'s requirements meet `needs`: true also when they cannot be read, since such
@@ -810,6 +806,19 @@ pub struct Note {
     pub owner: Owner,
 }
 impl Note {
+    /// A readable entry at its parsed path, with the source its owner supplied.
+    pub fn from_entry(entry: Entry, text: impl Into<SharedText>, owner: Owner) -> Self {
+        Self {
+            path: entry.path.clone(),
+            text: crate::design::memo::Revised::new(text.into()),
+            entry: Some(entry),
+            error: None,
+            fault: None,
+            manifest_gone: false,
+            owner,
+        }
+    }
+
     pub fn is_manifest(&self) -> bool {
         // A readable note is a manifest only by its kind; the file name and the kind line are
         // guesses for a note that cannot be read.
@@ -897,7 +906,7 @@ impl Note {
             return (section == Section::All || self.section() == section)
                 .then_some(Rank::typed(0));
         }
-        if query.names_facts() && !facets.is_some_and(|facets| query.matches_facts(facets)) {
+        if !query.accepts_facts(facets) {
             return None;
         }
         if words.is_empty() {
@@ -2675,12 +2684,7 @@ pub struct RegistrationOwner {
     pub campaign: Option<Uuid>,
 }
 
-impl design::results::Owner for RegistrationOwner {
-    type Scope = Option<Uuid>;
-    fn scope(&self) -> &Option<Uuid> {
-        &self.campaign
-    }
-}
+design::results::result_scope!(RegistrationOwner, campaign: Option<Uuid>);
 
 /// A copied package's registration and its kept result: everything its words say and its
 /// Undo needs, in its store entry. Undo takes the entry whole, so the words go with the data.
@@ -2707,13 +2711,9 @@ pub struct Registration {
 
 impl design::results::Kept for Registration {
     type Owner = RegistrationOwner;
-    const ENDS: design::results::Ends = design::results::Ends {
-        // A second registration of the same folder ends it (`register_copy`).
-        owner_changed: design::results::OwnerChanged::Ends,
-        // A reload ends it once its copy is no longer registered (`reconcile_registrations`).
-        disk_changed: design::results::DiskChanged::Checked,
-        press: design::results::Press::Undo,
-    };
+    // A second registration of the same folder ends it (`register_copy`).
+    // A reload ends it once its copy is no longer registered (`reconcile_registrations`).
+    const ENDS: design::results::Ends = design::results::Ends::UNDO_WHILE_FILES_MATCH;
     fn owner(&self) -> RegistrationOwner {
         RegistrationOwner {
             package: self.copy.module.id,
@@ -2992,13 +2992,9 @@ pub struct RostersUse {
 
 impl design::results::Kept for RostersUse {
     type Owner = RegistrationOwner;
-    const ENDS: design::results::Ends = design::results::Ends {
-        // Its registration's Undo ends it.
-        owner_changed: design::results::OwnerChanged::Ends,
-        // A reload ends it with its registration (`reconcile_registrations`).
-        disk_changed: design::results::DiskChanged::Checked,
-        press: design::results::Press::Undo,
-    };
+    // Its registration's Undo ends it.
+    // A reload ends it with its registration (`reconcile_registrations`).
+    const ENDS: design::results::Ends = design::results::Ends::UNDO_WHILE_FILES_MATCH;
     fn owner(&self) -> RegistrationOwner {
         self.owner
     }
@@ -3045,12 +3041,7 @@ pub struct LinkOwner {
     pub root: PathBuf,
 }
 
-impl design::results::Owner for LinkOwner {
-    type Scope = Path;
-    fn scope(&self) -> &Path {
-        &self.root
-    }
-}
+design::results::result_scope!(LinkOwner, root: Path);
 
 impl design::results::Kept for LinkOffer {
     type Owner = LinkOwner;
@@ -3096,11 +3087,7 @@ impl design::results::Kept for LinkResult {
     type Owner = LinkOwner;
     /// A saved edit of its entry ends it; a reload keeps it while its Undo owns a file;
     /// it leaves by its Undo only when the Undo works.
-    const ENDS: design::results::Ends = design::results::Ends {
-        owner_changed: design::results::OwnerChanged::Ends,
-        disk_changed: design::results::DiskChanged::Checked,
-        press: design::results::Press::Undo,
-    };
+    const ENDS: design::results::Ends = design::results::Ends::UNDO_WHILE_FILES_MATCH;
     fn owner(&self) -> LinkOwner {
         LinkOwner {
             id: self.owner,
@@ -3581,18 +3568,16 @@ pub fn load(module: Option<&Module>) -> Result<Loaded, String> {
             .canonicalize()
             .map_err(splat_content::file_fault::on_read(&module.path))?;
         let folder = content::read_folder(&path)?;
-        let (entries, mut errors) = (folder.entries.clone(), folder.errors.clone());
+        let mut errors = folder.errors.clone();
         let manifest_path = crate::content_workspace::manifest_path_in(&folder, module);
-        let has_manifest = entries.iter().any(|entry| entry.kind == "package");
+        let has_manifest = folder.entries.iter().any(|entry| entry.kind == "package");
         let missing_manifest = !has_manifest
             && !crate::content_workspace::manifest_file_exists(module, &manifest_path);
-        // The folder was just read; its texts are the ones these entries came from.
-        let text_of = |path: &str| loaded_text(&module.path, &folder, path);
         if !has_manifest
             && !missing_manifest
             && !errors.iter().any(|error| error.path == manifest_path)
         {
-            let message = text_of(&manifest_path)
+            let message = loaded_text(&module.path, &folder, &manifest_path)
                 .and_then(|text| Entry::parse(&manifest_path, &text))
                 .err();
             if let Some(message) = message {
@@ -3602,18 +3587,14 @@ pub fn load(module: Option<&Module>) -> Result<Loaded, String> {
                 });
             }
         }
-        for entry in entries {
-            let text = text_of(&entry.path)?;
-            let mismatched = entry.kind == "package" && entry.id != module.id;
-            notes.push(Note {
-                path: entry.path.clone(),
-                text: crate::design::memo::Revised::new(text),
-                entry: (!mismatched).then_some(entry),
-                error: mismatched.then(|| "Package details have another identity. Replace with the registered details, or restore the original id.".into()),
-                fault: None,
-                manifest_gone: false,
-                owner: Owner::Package(module.clone()),
-            });
+        for entry in &folder.entries {
+            let text = loaded_text(&module.path, &folder, &entry.path)?;
+            let mut note = Note::from_entry(entry.clone(), text, Owner::Package(module.clone()));
+            if entry.kind == "package" && entry.id != module.id {
+                note.entry = None;
+                note.error = Some("Package details have another identity. Replace with the registered details, or restore the original id.".into());
+            }
+            notes.push(note);
         }
         if missing_manifest {
             notes.push(Note {
@@ -3638,15 +3619,11 @@ pub fn load(module: Option<&Module>) -> Result<Loaded, String> {
         for entry in content::definitions::entries()?.iter().cloned() {
             let text =
                 content::definitions::source_file(&entry.path).ok_or("Missing built-in note")?;
-            notes.push(Note {
-                path: entry.path.clone(),
-                text: crate::design::memo::Revised::new(SharedText::embedded(text)),
-                entry: Some(entry),
-                error: None,
-                fault: None,
-                manifest_gone: false,
-                owner: Owner::Builtin,
-            });
+            notes.push(Note::from_entry(
+                entry,
+                SharedText::embedded(text),
+                Owner::Builtin,
+            ));
         }
     }
     notes.sort_by_cached_key(|n| natural_key(n.name()));
@@ -3690,23 +3667,15 @@ pub fn load_all(modules: &[Module], campaign: Option<&Campaign>) -> Result<Loade
         let read = crate::content_workspace::read_campaign_folder(&campaign.path);
         match read {
             Ok(folder) => {
-                let (entries, errors) = (folder.entries.clone(), folder.errors.clone());
-                let text_of = |path: &str| loaded_text(&campaign.path, &folder, path);
-                for entry in entries.into_iter().filter(|e| {
+                for entry in folder.entries.iter().filter(|e| {
                     e.kind != "campaign" && !splat::character::campaign_package::is_manifest(e)
                 }) {
-                    let text = text_of(&entry.path)?;
-                    all.notes.0.push(Note {
-                        path: entry.path.clone(),
-                        text: crate::design::memo::Revised::new(text),
-                        entry: Some(entry),
-                        error: None,
-                        fault: None,
-                        manifest_gone: false,
-                        owner: owner.clone(),
-                    });
+                    let text = loaded_text(&campaign.path, &folder, &entry.path)?;
+                    all.notes
+                        .0
+                        .push(Note::from_entry(entry.clone(), text, owner.clone()));
                 }
-                for error in errors {
+                for error in folder.errors.iter().cloned() {
                     all.notes
                         .0
                         .push(problem_note(&campaign.path, &folder, error, owner.clone())?);
@@ -3771,15 +3740,7 @@ pub fn catalogue_subtitles(
         notes: catalogue
             .entries
             .values()
-            .map(|e| Note {
-                path: e.entry.path.clone(),
-                text: crate::design::memo::Revised::default(),
-                entry: Some(e.entry.clone()),
-                error: None,
-                fault: None,
-                manifest_gone: false,
-                owner: Owner::Builtin,
-            })
+            .map(|e| Note::from_entry(e.entry.clone(), String::new(), Owner::Builtin))
             .collect::<Vec<_>>()
             .into(),
         ..Default::default()

@@ -2,9 +2,10 @@
 //! Its words and choices: the title and actions depend on whether only a
 //! recording or processing runs, only the run could not be saved, or only sync has not finished.
 use super::{SplatRoot, kit, theme};
+use crate::gui::kit::flex_row;
 use crate::{Page, SettingsTab};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div};
-use theme::{S, Type, colors};
+use theme::S;
 
 /// Draw the prompt, or end it when nothing is left to lose.
 pub fn prompt(
@@ -100,38 +101,38 @@ pub fn prompt(
         title.to_owned()
     };
     let loses = items.len() != background && (!only_sync || sync_loss);
-    let c = colors();
     let mut dialog = kit::Dialog::new("unsaved-on-close", title);
     if !only_sync || conflict.is_none() {
         for (item, ..) in &items {
-            dialog = dialog.child(kit::text(Type::Body, c.text, item.clone()));
+            dialog = dialog.child(kit::body_text(item.clone()));
         }
     }
     if !advice.is_empty() {
-        dialog = dialog.child(kit::text(Type::Small, c.muted, advice));
+        dialog = dialog.child(kit::secondary_text(advice));
     }
     // The recovery actions above the line (`close_recovery_actions`): Connect to sync before
     // Review conflict.
     let (review, connect) = (only_sync && conflict.is_some(), only_sync && signed_out);
     if review || connect {
-        let mut recovery = div().flex().flex_row().gap(S).pt(S);
+        let mut recovery = flex_row().gap(S).pt(S);
         if connect {
             recovery = recovery.child(
-                kit::Button::secondary("close-connect", "Connect to sync").on_click(cx.listener(
-                    |root, _, _, cx| {
+                kit::Button::secondary("close-connect", "Connect to sync").on_click(kit::clicked(
+                    cx,
+                    |root| {
                         root.app.page = Page::Settings;
                         root.app.settings_tab = SettingsTab::default();
                         root.app.settings.focus_sign_in();
                         root.app.confirm_close = false;
-                        cx.notify();
                     },
                 )),
             );
         }
         if review {
             recovery = recovery.child(
-                kit::Button::secondary("close-review", "Review conflict").on_click(cx.listener(
-                    |root, _, _, cx| {
+                kit::Button::secondary("close-review", "Review conflict").on_click(kit::clicked(
+                    cx,
+                    |root| {
                         if let Some(run) = root.app.encounters.run_mut() {
                             run.review_conflict();
                         }
@@ -139,7 +140,6 @@ pub fn prompt(
                         root.app.sessions.notes_open = false;
                         root.app.page = Page::Run;
                         root.app.confirm_close = false;
-                        cx.notify();
                     },
                 )),
             );

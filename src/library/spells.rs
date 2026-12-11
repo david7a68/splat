@@ -1060,15 +1060,11 @@ mod tests {
         )
         .unwrap();
         let loaded = super::super::Loaded {
-            notes: vec![super::super::Note {
-                entry: Some(Entry::parse("Vellora.md", &source).unwrap()),
-                path: "Vellora.md".into(),
-                text: crate::design::memo::Revised::new(source.clone().into()),
-                error: None,
-                fault: None,
-                manifest_gone: false,
-                owner: super::super::Owner::Builtin,
-            }]
+            notes: vec![super::super::Note::from_entry(
+                Entry::parse("Vellora.md", &source).unwrap(),
+                source.clone(),
+                super::super::Owner::Builtin,
+            )]
             .into(),
             ..Default::default()
         };

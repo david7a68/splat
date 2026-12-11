@@ -9,8 +9,9 @@
 //! let messages = page.list_messages(&frame, …);
 //! let scope = kit::UndoScope::new("timeline-list");
 //! let lines = kit::messages::lines("timeline-footer", &scope, messages.into_plain(),
-//!     cx.listener(|root, pressed: &kit::messages::Pressed<ListAct>, _, cx| {
-//!         if let Some(press) = pressed.take() { …; cx.notify() }
+//!     kit::messages::handler(cx, |root, press, _, cx| {
+//!         list_press(root, press);
+//!         cx.notify();
 //!     }));
 //! kit::Pane::new("timeline-list").scope(&scope).footer_all(lines)
 //! ```
@@ -18,39 +19,29 @@
 //! Each line's Undo is a `kit::Undo` in the given scope (`kit::undo_key`): Ctrl+Z presses it
 //! where the keyboard is in that scope's surface.
 use super::undo_key::{Undo, UndoScope};
-use super::{Button, IconButton, Link, Message, Tone};
+use super::{Button, IconButton, Link, Message};
 use crate::design::outcome::Press;
 use crate::design::outcome::plain::{ChoiceForm, PlainLine};
 use crate::gui::icons;
+use crate::gui::kit::wrapping_row;
 use crate::gui::theme::{Density, Type, colors};
 use gpui::{
-    AnyElement, App, ElementId, IntoElement, ParentElement, SharedString, Styled, Window, div,
+    AnyElement, App, Context, ElementId, IntoElement, ParentElement, SharedString, Styled, Window,
 };
-use std::cell::RefCell;
 use std::rc::Rc;
 
-/// The press a message's control made. `take` it once in the handler.
-pub struct Pressed<A>(RefCell<Option<Press<A>>>);
-
-impl<A> Pressed<A> {
-    /// The press, the first time it is asked for.
-    pub fn take(&self) -> Option<Press<A>> {
-        self.0.borrow_mut().take()
+/// Dispatch a press to the view while its window is open.
+pub fn handler<V: 'static, A>(
+    cx: &Context<V>,
+    handle: impl Fn(&mut V, Press<A>, &mut Window, &mut Context<V>) + 'static,
+) -> impl Fn(Press<A>, &mut Window, &mut App) + 'static {
+    let view = cx.weak_entity();
+    move |press, window, cx| {
+        let _ = view.update(cx, |view, cx| handle(view, press, window, cx));
     }
 }
 
-/// A handler of a message's press. Fits `cx.listener(|root, pressed: &Pressed<A>, window, cx| …)`.
-pub type OnPress<A> = Rc<dyn Fn(&Pressed<A>, &mut Window, &mut App)>;
-
-/// The kit's tone of a design tone.
-pub fn tone(tone: crate::design::Tone) -> Tone {
-    match tone {
-        crate::design::Tone::Info => Tone::Info,
-        crate::design::Tone::Success => Tone::Success,
-        crate::design::Tone::Warning => Tone::Warning,
-        crate::design::Tone::Error => Tone::Error,
-    }
-}
+pub type OnPress<A> = Rc<dyn Fn(Press<A>, &mut Window, &mut App)>;
 
 /// A footer shows at most this many kept results at once (issue #1118): the newest, each with
 /// its Undo. The older ones fold under one quiet section, `N older results`, closed until the DM
@@ -112,7 +103,7 @@ pub fn lines<A: Clone + 'static>(
     id: impl Into<ElementId>,
     scope: &UndoScope,
     lines: Vec<PlainLine<A>>,
-    on_press: impl Fn(&Pressed<A>, &mut Window, &mut App) + 'static,
+    on_press: impl Fn(Press<A>, &mut Window, &mut App) + 'static,
 ) -> Vec<AnyElement> {
     let id: ElementId = id.into();
     let on_press: OnPress<A> = Rc::new(on_press);
@@ -152,7 +143,7 @@ pub fn lines_in<A: Clone + 'static>(
     room: Room<'_>,
     window: &Window,
     cx: &App,
-    on_press: impl Fn(&Pressed<A>, &mut Window, &mut App) + 'static,
+    on_press: impl Fn(Press<A>, &mut Window, &mut App) + 'static,
 ) -> Vec<AnyElement> {
     let id: ElementId = id.into();
     let on_press: OnPress<A> = Rc::new(on_press);
@@ -369,7 +360,6 @@ fn message_in<A: Clone + 'static>(
 ) -> Message {
     #[cfg(test)]
     MADE.with(|made| made.set(made.get() + 1));
-    let c = colors();
     let child = |name: &str| {
         ElementId::NamedChild(
             std::sync::Arc::new(id.clone()),
@@ -377,18 +367,14 @@ fn message_in<A: Clone + 'static>(
         )
     };
     let line = Rc::new(line);
-    let mut message = Message::new(tone(line.tone), line.words.clone());
+    let mut message = Message::new(line.tone, line.words.clone());
     if small {
         message = message.small();
     }
     if let Some(file) = &line.file {
-        let mut row = div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_center()
+        let mut row = wrapping_row()
             .gap(crate::gui::theme::S)
-            .child(super::text::text(Type::Small, c.muted, file.shown.clone()));
+            .child(super::text::secondary_text(file.shown.clone()));
         if let Some(path) = file.path.clone() {
             if file.edit {
                 let url = crate::design::outcome::obsidian_url(&path);
@@ -437,7 +423,7 @@ fn message_in<A: Clone + 'static>(
         .and_then(|undo| undo.locked.as_deref())
         .filter(|reason| *reason == crate::content_workspace::UNDO_ENDED_REASON.as_str())
     {
-        message = message.after(super::text::text(Type::Small, c.muted, reason.to_owned()));
+        message = message.after(super::text::secondary_text(reason.to_owned()));
     }
     if let Some(undo) = &line.undo {
         // One press for the button and for Ctrl+Z (`kit::undo_key`), so the key does exactly
@@ -446,7 +432,7 @@ fn message_in<A: Clone + 'static>(
             let (line, on_press) = (line.clone(), on_press.clone());
             Rc::new(move |window, cx| {
                 if let Some(press) = line.press_undo() {
-                    on_press(&Pressed(RefCell::new(Some(press))), window, cx);
+                    on_press(press, window, cx);
                 }
             })
         };
@@ -468,10 +454,8 @@ fn message_in<A: Clone + 'static>(
         if !helped {
             return control;
         }
-        div()
+        super::v_flex()
             .w_full()
-            .flex()
-            .flex_col()
             .items_start()
             .gap(crate::gui::theme::XS)
             .child(control)
@@ -483,7 +467,7 @@ fn message_in<A: Clone + 'static>(
             let (line, on_press) = (line.clone(), on_press.clone());
             move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
                 if let Some(press) = line.press_choice(at) {
-                    on_press(&Pressed(RefCell::new(Some(press))), window, cx);
+                    on_press(press, window, cx);
                 }
             }
         };

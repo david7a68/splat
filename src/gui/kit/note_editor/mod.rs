@@ -47,6 +47,7 @@
 use super::field::{self, LinkPress, Links};
 use super::markdown::{Markdown, SourceProbe};
 use super::{button::element_name, target};
+use crate::gui::theme::TypeFace;
 use crate::gui::theme::{FOCUS_WIDTH, HAIRLINE_WIDTH, Type, TypeExt, XS, colors};
 use gpui::{
     Action, AnyElement, App, AppContext as _, Context, Div, ElementId, Entity,
@@ -223,24 +224,15 @@ impl NoteEditor {
         self
     }
 
-    /// The accessible name.
-    pub fn name(mut self, name: impl Into<SharedString>) -> Self {
-        self.name = Some(name.into());
-        self
-    }
-
-    /// Words typed while the keyboard is with the page (no control holds it) come to this note
-    /// (the Notes panel's). It shows the focus ring as if it had the keyboard, so the DM sees
-    /// where the words go.
-    pub fn typed_here(mut self, typed_here: bool) -> Self {
-        self.typed_here = typed_here;
-        self
-    }
-
-    /// As tall as its parent; the note scrolls inside it.
-    pub fn fill(mut self) -> Self {
-        self.fill = true;
-        self
+    properties! {
+        /// The accessible name.
+        name(text),
+        /// Words typed while the keyboard is with the page (no control holds it) come to this note
+        /// (the Notes panel's). It shows the focus ring as if it had the keyboard, so the DM sees
+        /// where the words go.
+        typed_here(bool),
+        /// As tall as its parent; the note scrolls inside it.
+        fill,
     }
 
     /// A followed note link (a press on a drawn one, Ctrl+click in the source) goes to the
@@ -281,14 +273,13 @@ impl NoteEditor {
         self
     }
 
-    /// The DM moved the caret: a key that moves it, or a press on the note (a drawn block, the
-    /// open block, below the note). Not typing, not a selection the draft's answer states, not a
-    /// program's caret. Told once per move, from the editor's one input path (`Note::dm`). The
-    /// same rule as `on_edit`.
-    pub fn on_move(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        self.on_move = Some(Rc::new(handler));
-        self
-    }
+    event_handler!(
+        /// The DM moved the caret: a key that moves it, or a press on the note (a drawn block, the
+        /// open block, below the note). Not typing, not a selection the draft's answer states, not a
+        /// program's caret. Told once per move, from the editor's one input path (`Note::dm`). The
+        /// same rule as `on_edit`.
+        on_move()
+    );
 
     /// The file of the note these words are, so its links resolve from it.
     pub fn document(mut self, file: impl Into<Option<crate::lookup::NoteFile>>) -> Self {
@@ -415,8 +406,8 @@ impl RenderOnce for NoteEditor {
                 .with_size(gpui_component::Size::XSmall)
                 .w_full()
                 .font(ty.font())
-                .text_size(ty.size())
-                .line_height(ty.line());
+                .text_size(ty.size_px())
+                .line_height(ty.line_px());
             let side = gpui_component::Size::XSmall.input_px();
             let area = div()
                 .relative()
@@ -471,7 +462,7 @@ impl RenderOnce for NoteEditor {
                         state.input(moves::Input::Press(moves::Press::End, event), window, cx);
                     });
                 })
-                .child(super::text(Type::Small, colors().muted, EMPTY_HINT))
+                .child(super::secondary_text(EMPTY_HINT))
                 .into_any_element()
         } else {
             document(
@@ -501,7 +492,11 @@ impl RenderOnce for NoteEditor {
         // The room below the last block: a press puts the caret at the note's end.
         let below = {
             let state = state.clone();
-            let room = if in_page { px(0.0) } else { Type::Prose.line() };
+            let room = if in_page {
+                px(0.0)
+            } else {
+                Type::Prose.line_px()
+            };
             div().flex_1().min_h(room).on_mouse_down(
                 gpui::MouseButton::Left,
                 move |event, window, cx| {
@@ -519,10 +514,8 @@ impl RenderOnce for NoteEditor {
         } else {
             px(0.0)
         };
-        let column = div()
+        let column = crate::gui::kit::v_flex()
             .min_h(room)
-            .flex()
-            .flex_col()
             .child(column)
             .child(below);
         // In every paint of the editor: the pointer's moves and the release anywhere in the
@@ -533,57 +526,48 @@ impl RenderOnce for NoteEditor {
         // It covers the document, so its bounds are where this paint put it (`moves::Place`).
         let watch = {
             let state = state.clone();
-            gpui::canvas(
-                |_, _, _| {},
-                move |bounds, _, window, cx| {
-                    state.update(cx, |state, cx| state.painted_frame(bounds, window, cx));
-                    let moves = state.clone();
-                    // A drag of something (files from another program, a row) is not the
-                    // note's own: its moves and its release go on to the place it drops on.
-                    window.on_mouse_event(
-                        move |event: &gpui::MouseMoveEvent, phase, window, cx| {
-                            if phase.capture() && !cx.has_active_drag() {
-                                let held = event.pressed_button == Some(gpui::MouseButton::Left);
-                                moves.update(cx, |state, cx| {
-                                    state.input(
-                                        moves::Input::PointerMoved(event.position, held),
-                                        window,
-                                        cx,
-                                    )
-                                });
-                            }
-                        },
-                    );
-                    let ups = state.clone();
-                    window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, window, cx| {
-                        // Files held in the window land on the note the release is inside,
-                        // wherever the last move was (a drop's release comes with no move).
-                        if phase.capture()
-                            && event.button == gpui::MouseButton::Left
-                            && cx.has_active_drag()
-                            && ups.read(cx).drops_at(event.position)
-                        {
-                            cx.stop_active_drag(window);
-                            moves::drop_held(&ups, window, cx);
-                            cx.stop_propagation();
-                            return;
-                        }
-                        if phase.capture()
-                            && event.button == gpui::MouseButton::Left
-                            && !cx.has_active_drag()
-                            && ups.update(cx, |state, cx| {
-                                state.input(moves::Input::PointerUp(event.position), window, cx)
-                            })
-                        {
-                            cx.stop_propagation();
-                        }
-                    });
-                },
-            )
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
+            crate::gui::kit::on_paint(move |bounds, window, cx| {
+                state.update(cx, |state, cx| state.painted_frame(bounds, window, cx));
+                let moves = state.clone();
+                // A drag of something (files from another program, a row) is not the note's
+                // own: its moves and its release go on to the place it drops on.
+                window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, window, cx| {
+                    if phase.capture() && !cx.has_active_drag() {
+                        let held = event.pressed_button == Some(gpui::MouseButton::Left);
+                        moves.update(cx, |state, cx| {
+                            state.input(
+                                moves::Input::PointerMoved(event.position, held),
+                                window,
+                                cx,
+                            )
+                        });
+                    }
+                });
+                let ups = state.clone();
+                window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, window, cx| {
+                    // Files held in the window land on the note the release is inside, wherever
+                    // the last move was (a drop's release comes with no move).
+                    if phase.capture()
+                        && event.button == gpui::MouseButton::Left
+                        && cx.has_active_drag()
+                        && ups.read(cx).drops_at(event.position)
+                    {
+                        cx.stop_active_drag(window);
+                        moves::drop_held(&ups, window, cx);
+                        cx.stop_propagation();
+                        return;
+                    }
+                    if phase.capture()
+                        && event.button == gpui::MouseButton::Left
+                        && !cx.has_active_drag()
+                        && ups.update(cx, |state, cx| {
+                            state.input(moves::Input::PointerUp(event.position), window, cx)
+                        })
+                    {
+                        cx.stop_propagation();
+                    }
+                });
+            })
         };
         // After the selection changed, the caret's line comes into view once it is laid out.
         let after = reveal.then(|| {
@@ -659,7 +643,7 @@ impl RenderOnce for NoteEditor {
             page_frame(marked && !self.marked_by_caller)
         } else {
             // The open block's text area stays clear of the focus edge drawn over the frame's.
-            field::frame(marked, Type::Prose.line())
+            field::frame(marked, Type::Prose.line_px())
                 .px(XS + FOCUS_WIDTH - HAIRLINE_WIDTH)
                 .py(FOCUS_WIDTH - HAIRLINE_WIDTH)
         }
@@ -699,9 +683,7 @@ impl RenderOnce for NoteEditor {
         // The notes the picker made, under the note, each with its Undo.
         match moves::made_lines(&state, &self.id, cx) {
             None => frame.into_any_element(),
-            Some(lines) => div()
-                .flex()
-                .flex_col()
+            Some(lines) => crate::gui::kit::v_flex()
                 .w_full()
                 .when(self.fill, |column| column.h_full())
                 .child(if self.fill {
@@ -801,7 +783,7 @@ fn page_frame(focused: bool) -> Div {
         .relative()
         .flex()
         .items_center()
-        .min_h(Type::Prose.line())
+        .min_h(Type::Prose.line_px())
         .when(focused, |frame| {
             frame.child(
                 div()

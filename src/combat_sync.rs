@@ -989,12 +989,7 @@ enum ActionNotice {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SyncPanel;
 
-impl crate::design::results::Owner for SyncPanel {
-    type Scope = ();
-    fn scope(&self) -> &() {
-        &()
-    }
-}
+crate::design::results::result_scope!(SyncPanel, ());
 
 impl crate::design::results::Kept for ActionNotice {
     type Owner = SyncPanel;
@@ -1104,9 +1099,6 @@ impl CombatSync {
     /// A sync in a state test builds cannot read from a live sheet. It only shows that.
     #[cfg(any(test, feature = "test-support"))]
     pub fn simulated_state(state: SyncState, character: u64, max_hp: i64, damage: i64) -> Self {
-        if state == SyncState::Conflict {
-            return Self::simulated_conflict(character, max_hp, damage);
-        }
         let mut sync = Self::default();
         sync.simulated = true;
         sync.enabled = state != SyncState::Off;
@@ -1116,12 +1108,23 @@ impl CombatSync {
         let read = simulated_sheet(character, max_hp, damage, state != SyncState::ReadOnly);
         *sync.desired.write() = read.groups.clone();
         sync.remote = Some(read);
-        if state == SyncState::Pending {
-            sync.desired.write().get_mut("hp").expect("HP group")["removedHitPoints"] =
-                (damage + 1).into();
-        }
-        if state == SyncState::Error {
-            sync.error = Some("Could not read this character from D&D Beyond.".into());
+        match state {
+            SyncState::Pending => {
+                sync.desired.write().get_mut("hp").expect("HP group")["removedHitPoints"] =
+                    (damage + 1).into();
+            }
+            SyncState::Conflict => {
+                sync.desired.write().get_mut("hp").expect("HP group")["removedHitPoints"] =
+                    (damage + 4).into();
+                let mut changed = sync.remote.clone().expect("matching sheet");
+                changed.groups.get_mut("hp").expect("HP group")["removedHitPoints"] =
+                    (damage + 9).into();
+                sync.accept_read(changed);
+            }
+            SyncState::Error => {
+                sync.error = Some("Could not read this character from D&D Beyond.".into());
+            }
+            _ => {}
         }
         sync
     }
@@ -1130,18 +1133,7 @@ impl CombatSync {
     /// Test builds cannot read a live sheet, so a visual test shows the panel this way.
     #[cfg(any(test, feature = "test-support"))]
     pub fn simulated_conflict(character: u64, max_hp: i64, damage: i64) -> Self {
-        let read = simulated_sheet(character, max_hp, damage, true);
-        let mut sync = Self::default();
-        sync.enabled = true;
-        sync.simulated = true;
-        sync.remote = Some(read.clone());
-        *sync.desired.write() = read.groups.clone();
-        sync.desired.write().get_mut("hp").expect("HP group")["removedHitPoints"] =
-            (damage + 4).into();
-        let mut changed = read;
-        changed.groups.get_mut("hp").expect("HP group")["removedHitPoints"] = (damage + 9).into();
-        sync.accept_read(changed);
-        sync
+        Self::simulated_state(SyncState::Conflict, character, max_hp, damage)
     }
 
     pub fn stop(&mut self) {
@@ -1461,41 +1453,31 @@ impl CombatSync {
             let session = session.unwrap();
             let gate = Arc::new(AtomicBool::new(true));
             self.gate = Some(gate.clone());
-            let (tx, rx) = mpsc::channel();
-            self.pending = Some(Pending {
-                receiver: rx,
-                sent: desired.clone(),
+            let sent = desired.clone();
+            let receiver = ctx.background(move || {
+                let lock = character_lock(&id)?;
+                let _guard = lock
+                    .lock()
+                    .map_err(|_| "Character sync lock unavailable.")?;
+                let client = Client::builder()
+                    .timeout(Duration::from_secs(20))
+                    .redirect(Policy::none())
+                    .build()
+                    .map_err(|_| "Could not create the sync client.")?;
+                let mut live = Live {
+                    session,
+                    client,
+                    id,
+                    campaign,
+                    active: gate,
+                };
+                match &action {
+                    Some(action) => act(&mut live, action),
+                    None => exchange(&mut live, baseline.as_ref(), &desired, &blocked, read_only)
+                        .map(|outcome| (outcome, None)),
+                }
             });
-            let ctx = ctx.waker();
-            std::thread::spawn(move || {
-                let result = (|| {
-                    let lock = character_lock(&id)?;
-                    let _guard = lock
-                        .lock()
-                        .map_err(|_| "Character sync lock unavailable.")?;
-                    let client = Client::builder()
-                        .timeout(Duration::from_secs(20))
-                        .redirect(Policy::none())
-                        .build()
-                        .map_err(|_| "Could not create the sync client.")?;
-                    let mut live = Live {
-                        session,
-                        client,
-                        id,
-                        campaign,
-                        active: gate,
-                    };
-                    match &action {
-                        Some(action) => act(&mut live, action),
-                        None => {
-                            exchange(&mut live, baseline.as_ref(), &desired, &blocked, read_only)
-                                .map(|outcome| (outcome, None))
-                        }
-                    }
-                })();
-                let _ = tx.send(result);
-                ctx.request_repaint();
-            });
+            self.pending = Some(Pending { receiver, sent });
         }
         ctx.request_repaint_after(Duration::from_millis(500));
     }

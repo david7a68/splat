@@ -77,6 +77,15 @@ fn registry() -> Result<&'static Registry, String> {
 fn load_registry(text: &str) -> Result<Registry, String> {
     super::bundled(text, "Unknown conversion registry")
 }
+fn pinned_conversion(
+    identity: &str,
+    source: &Value,
+) -> Result<Option<&'static Conversion>, String> {
+    Ok(registry()?
+        .sources
+        .get(identity)
+        .filter(|s| s.source_sha256 == fingerprint(source)))
+}
 fn builtin() -> Result<&'static BTreeMap<String, &'static Entry>, String> {
     static BUILTIN: OnceLock<Result<BTreeMap<String, &'static Entry>, String>> = OnceLock::new();
     BUILTIN
@@ -91,16 +100,18 @@ fn builtin() -> Result<&'static BTreeMap<String, &'static Entry>, String> {
 }
 /// Resolve only a source-pinned match to its canonical shared definition.
 pub(super) fn shared_reference(identity: &str, source: &Value) -> Result<Option<Uuid>, String> {
-    let Some(spec) = registry()?
-        .sources
-        .get(identity)
-        .filter(|s| s.source_sha256 == fingerprint(source))
-    else {
+    let Some(spec) = pinned_conversion(identity, source)? else {
         return Ok(None);
     };
     let Target::Builtin(key) = &spec.target else {
         return Ok(None);
     };
+    Ok(Some(converted_builtin(key)?.0.id))
+}
+
+fn converted_builtin(
+    key: &str,
+) -> Result<(&'static Entry, crate::content::definitions::Conversion), String> {
     let entry = builtin()?
         .get(key)
         .ok_or_else(|| format!("Missing converted rule {key}"))?;
@@ -108,7 +119,7 @@ pub(super) fn shared_reference(identity: &str, source: &Value) -> Result<Option<
     if !meta.conversion_gaps.is_empty() {
         return Err(format!("Builtin rule still has conversion gaps: {key}"));
     }
-    Ok(Some(entry.id))
+    Ok((entry, meta))
 }
 
 /// Public source link for a shared rule, usable both in Splat and other Markdown readers.
@@ -309,14 +320,7 @@ impl<'a> Rules<'a> {
         if let Some(id) = self.identities.get(key) {
             return Ok(*id);
         }
-        let original = builtin()?
-            .get(key)
-            .ok_or_else(|| format!("Missing converted rule {key}"))?;
-        let meta =
-            crate::content::definitions::conversion(original)?.ok_or("Missing builtin coverage")?;
-        if !meta.conversion_gaps.is_empty() {
-            return Err(format!("Builtin rule still has conversion gaps: {key}"));
-        }
+        let (original, meta) = converted_builtin(key)?;
         let id = original.id;
         self.identities.insert(key.into(), id);
         self.shared_engine_gaps.extend(meta.engine_gaps);
@@ -341,11 +345,7 @@ impl<'a> Rules<'a> {
         source: &Value,
         fields: &mut Value,
     ) -> Result<bool, String> {
-        let Some(spec) = registry()?
-            .sources
-            .get(identity)
-            .filter(|s| s.source_sha256 == fingerprint(source))
-        else {
+        let Some(spec) = pinned_conversion(identity, source)? else {
             return Ok(false);
         };
         let mut report = coverage(fields)?;
@@ -367,11 +367,7 @@ impl<'a> Rules<'a> {
         Ok(true)
     }
     fn add_source(&mut self, identity: &str, source: &Value) -> Result<Option<Uuid>, String> {
-        let Some(spec) = registry()?
-            .sources
-            .get(identity)
-            .filter(|s| s.source_sha256 == fingerprint(source))
-        else {
+        let Some(spec) = pinned_conversion(identity, source)? else {
             return Ok(None);
         };
         if let Some(id) = self.identities.get(identity) {
@@ -415,7 +411,7 @@ impl<'a> Rules<'a> {
         Ok(Some(id))
     }
 }
-fn feature_key(d: &Value) -> String {
+pub(super) fn feature_key(d: &Value) -> String {
     format!(
         "feature_{}",
         stable_id(&format!(
@@ -493,31 +489,25 @@ pub(super) fn complete(
     let mut report = coverage(&fields)?;
     let mut converted = BTreeSet::new();
     for feature in &record.character.features {
-        let d = feature.get("definition").unwrap_or(feature);
+        let d = feature_definition(feature);
         let key = feature_key(d);
         if let Some(id) = rules.add_source(&format!("feature:{}", source_id(&d["id"])), d)? {
             sheet.rules.insert(key.clone(), EntryRef { id });
             converted.insert(format!("splat_character/features/{key}"));
         }
     }
-    for (group, values) in record.source.raw["actions"]
-        .as_object()
-        .into_iter()
-        .flat_map(|o| o.iter())
-    {
-        for action in list(values) {
-            let key = named_key(&format!("action_{}", super::key(group)), action);
-            if let Some(id) =
-                rules.add_source(&format!("action:{}", source_id(&action["id"])), action)?
+    for (group, action) in source_actions(&record.source.raw) {
+        let key = named_key(&format!("action_{}", super::key(group)), action);
+        if let Some(id) =
+            rules.add_source(&format!("action:{}", source_id(&action["id"])), action)?
+        {
+            sheet.rules.insert(key.clone(), EntryRef { id });
+            converted.insert(format!("splat_character/features/{key}"));
+            // Correct 2024 Rage recovery: one on a Short Rest, all on a Long Rest.
+            if (action["id"].as_str() == Some("9414000") || action["id"] == 9414000)
+                && let Some(pool) = sheet.features.get(&key).and_then(|f| f.resource.as_ref())
             {
-                sheet.rules.insert(key.clone(), EntryRef { id });
-                converted.insert(format!("splat_character/features/{key}"));
-                // Correct 2024 Rage recovery: one on a Short Rest, all on a Long Rest.
-                if (action["id"].as_str() == Some("9414000") || action["id"] == 9414000)
-                    && let Some(pool) = sheet.features.get(&key).and_then(|f| f.resource.as_ref())
-                {
-                    fields["splat_resources"][pool]["recovery"] = json!([{"key":"short_rest","mechanic":"dnd2024:short_rest","restore":{"add":1}},{"key":"long_rest","mechanic":"dnd2024:long_rest","restore":"all"}]);
-                }
+                fields["splat_resources"][pool]["recovery"] = json!([{"key":"short_rest","mechanic":"dnd2024:short_rest","restore":{"add":1}},{"key":"long_rest","mechanic":"dnd2024:long_rest","restore":"all"}]);
             }
         }
     }
@@ -549,11 +539,7 @@ pub(super) fn complete(
                 kind: string(&m["type"]).into(),
                 stat: string(&m["subType"]).into(),
                 amount: m["value"].as_i64(),
-                ability: m["statId"]
-                    .as_u64()
-                    .and_then(|i| i.checked_sub(1))
-                    .and_then(|i| ABILITIES.get(i as usize))
-                    .map(|s| s.to_string()),
+                ability: ability(&m["statId"]),
                 restriction: string(&m["restriction"]).into(),
             });
         }
@@ -663,95 +649,100 @@ pub(super) fn complete(
     notes.push(creature);
     Ok(())
 }
-fn collect_choices(record: &EntitySnapshot, sheet: &mut Sheet, report: &mut Import) {
-    let definitions = list(&record.source.raw["choices"]["choiceDefinitions"]);
-    for (group, choices) in record.source.raw["choices"]
+fn source_choices(choices: &Value) -> impl Iterator<Item = (&String, &Value)> {
+    choices
         .as_object()
         .into_iter()
-        .flat_map(|o| o.iter())
-        .filter(|(k, _)| k.as_str() != "choiceDefinitions")
-    {
-        for c in list(choices) {
-            let selected_id = &c["optionValue"];
-            let definition_key = format!("{}-{}", c["componentTypeId"], c["type"]);
-            let defined_options = definitions
-                .iter()
-                .filter(|d| d["id"] == definition_key)
-                .flat_map(|d| list(&d["options"]));
-            let mut selected = if selected_id.is_null() {
-                None
-            } else {
-                list(&c["options"])
-                    .iter()
-                    .chain(defined_options)
-                    .find(|o| o["id"] == *selected_id)
-                    .and_then(|o| o["label"].as_str())
-                    .map(str::to_owned)
-            };
-            if selected.is_none() && !selected_id.is_null() {
-                selected = list(&record.source.raw["options"][group])
-                    .iter()
-                    .find(|o| {
-                        o["componentId"] == c["componentId"]
-                            && o["definition"]["id"] == *selected_id
-                    })
-                    .and_then(|o| o["definition"]["name"].as_str())
-                    .map(str::to_owned);
-            }
-            if selected.is_none() && c["type"] == 7 {
-                selected = list(&record.source.raw["classes"])
-                    .iter()
-                    .find(|class| {
-                        class["subclassDefinition"]["id"] == *selected_id && !selected_id.is_null()
-                    })
-                    .and_then(|class| class["subclassDefinition"]["name"].as_str())
-                    .map(str::to_owned);
-            }
-            let active = record
-                .character
-                .features
-                .iter()
-                .any(|f| f.get("definition").unwrap_or(f)["id"] == c["componentId"])
-                || group == "background";
-            let label = c["label"]
-                .as_str()
-                .filter(|s| !s.is_empty())
+        .flatten()
+        .filter(|(key, _)| key.as_str() != "choiceDefinitions")
+        .flat_map(|(group, rows)| list(rows).iter().map(move |row| (group, row)))
+}
+
+/// A choice can include its own options. The provider catalogue supplies options for its scope.
+fn choice_options<'a>(
+    choice: &'a Value,
+    definitions: &'a [Value],
+) -> impl Iterator<Item = &'a Value> {
+    let scope = format!("{}-{}", choice["componentTypeId"], choice["type"]);
+    list(&choice["options"]).iter().chain(
+        definitions
+            .iter()
+            .filter(move |definition| definition["id"] == scope)
+            .flat_map(|definition| list(&definition["options"])),
+    )
+}
+
+fn collect_choices(record: &EntitySnapshot, sheet: &mut Sheet, report: &mut Import) {
+    let choices = &record.source.raw["choices"];
+    let definitions = list(&choices["choiceDefinitions"]);
+    for (group, c) in source_choices(choices) {
+        let selected_id = &c["optionValue"];
+        let mut selected = if selected_id.is_null() {
+            None
+        } else {
+            choice_options(c, definitions)
+                .find(|o| o["id"] == *selected_id)
+                .and_then(|o| o["label"].as_str())
                 .map(str::to_owned)
-                .unwrap_or_else(|| {
-                    record
-                        .character
-                        .features
-                        .iter()
-                        .map(|f| f.get("definition").unwrap_or(f))
-                        .find(|f| f["id"] == c["componentId"])
-                        .map(|f| string(&f["name"]).into())
-                        .unwrap_or_else(|| "Future class choice".into())
-                });
-            if active
-                && selected.is_none()
-                && c["isOptional"] != true
-                && !campaign_options::is_system_choice(c)
-            {
-                report.required_inputs.push(Gap {
-                    path: format!(
-                        "choices/{group}/{}/{}",
-                        source_id(&c["componentId"]),
-                        source_id(&c["id"])
-                    ),
-                    reason: format!(
-                        "{label}: source choice is unset or its selected label is unavailable."
-                    ),
-                });
-            }
-            sheet.choices.push(Choice {
-                source_id: source_id(&c["id"]),
-                component_id: source_id(&c["componentId"]),
-                category: group.clone(),
-                label,
-                selected_option_id: (!selected_id.is_null()).then(|| source_id(selected_id)),
-                selected,
+        };
+        if selected.is_none() && !selected_id.is_null() {
+            selected = list(&record.source.raw["options"][group])
+                .iter()
+                .find(|o| {
+                    o["componentId"] == c["componentId"] && o["definition"]["id"] == *selected_id
+                })
+                .and_then(|o| o["definition"]["name"].as_str())
+                .map(str::to_owned);
+        }
+        if selected.is_none() && c["type"] == 7 {
+            selected = list(&record.source.raw["classes"])
+                .iter()
+                .find(|class| {
+                    class["subclassDefinition"]["id"] == *selected_id && !selected_id.is_null()
+                })
+                .and_then(|class| class["subclassDefinition"]["name"].as_str())
+                .map(str::to_owned);
+        }
+        let feature = record
+            .character
+            .features
+            .iter()
+            .map(feature_definition)
+            .find(|f| f["id"] == c["componentId"]);
+        let active = feature.is_some() || group == "background";
+        let label = c["label"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                feature
+                    .map(|f| string(&f["name"]).into())
+                    .unwrap_or_else(|| "Future class choice".into())
+            });
+        if active
+            && selected.is_none()
+            && c["isOptional"] != true
+            && !campaign_options::is_system_choice(c)
+        {
+            report.required_inputs.push(Gap {
+                path: format!(
+                    "choices/{group}/{}/{}",
+                    source_id(&c["componentId"]),
+                    source_id(&c["id"])
+                ),
+                reason: format!(
+                    "{label}: source choice is unset or its selected label is unavailable."
+                ),
             });
         }
+        sheet.choices.push(Choice {
+            source_id: source_id(&c["id"]),
+            component_id: source_id(&c["componentId"]),
+            category: group.clone(),
+            label,
+            selected_option_id: (!selected_id.is_null()).then(|| source_id(selected_id)),
+            selected,
+        });
     }
 }
 fn bind_spells(record: &EntitySnapshot, sheet: &mut Sheet, fields: &Value) {
@@ -855,7 +846,7 @@ fn bind_spells(record: &EntitySnapshot, sheet: &mut Sheet, fields: &Value) {
         });
     }
 }
-fn ability(value: &Value) -> Option<String> {
+pub(super) fn ability(value: &Value) -> Option<String> {
     value
         .as_u64()
         .and_then(|i| i.checked_sub(1))

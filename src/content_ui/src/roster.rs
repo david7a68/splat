@@ -95,6 +95,26 @@ impl From<&str> for MemberFault {
 }
 
 impl RunGroup {
+    /// An identified group before its members and encounter have been filled in.
+    pub fn empty(id: Uuid, path: String, name: String) -> Self {
+        Self {
+            id,
+            path,
+            name,
+            side: String::new(),
+            encounter: None,
+            encounter_name: None,
+            members: Vec::new(),
+            notes: String::new(),
+            xp: 0,
+            xp_unknown: Vec::new(),
+            unavailable: 0,
+            unavailable_members: Vec::new(),
+            warnings: Vec::new(),
+            problem: None,
+        }
+    }
+
     /// The group's own reasons it cannot join, such as `No members can join.`: the lines of
     /// `problem` after the ones its member faults wrote. Every view draws the member faults with
     /// their own tone, then these as warnings.

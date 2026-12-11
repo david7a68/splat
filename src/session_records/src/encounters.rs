@@ -19,6 +19,23 @@ pub struct PlanFight {
     pub revision: Option<splat_design::ownership::Revision>,
     pub difficulty: crate::difficulty::Difficulty,
 }
+
+impl PlanFight {
+    /// A plan row for an encounter whose roster and saved run are unknown.
+    pub fn unprepared(id: Uuid, name: String, path: String) -> Self {
+        Self {
+            id,
+            name,
+            path,
+            saved: None,
+            unsourced: None,
+            summary: Default::default(),
+            revision: None,
+            difficulty: Default::default(),
+        }
+    }
+}
+
 /// The plan's name fallback, resolved once for each change of the runs: a fight with no run by
 /// its id takes the unfinished run of a save that names no encounter, saved under its name,
 /// while no other fight has that name (issue #1041). The names are counted once and each run is
@@ -732,7 +749,7 @@ mod tests {
     }
 
     fn indexed() -> usize {
-        NAMES_INDEXED.with(std::cell::Cell::get)
+        NAMES_INDEXED.get()
     }
 
     /// A read indexes every name once; a save of one encounter indexes at most that one name,

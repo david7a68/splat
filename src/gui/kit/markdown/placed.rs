@@ -29,6 +29,7 @@
 use super::Draw;
 use super::rows::{Row, RowAt};
 use super::source::Presses;
+use crate::gui::theme::TypeFace;
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId,
     InspectorElementId, IntoElement, LayoutId, ParentElement, Pixels, Style, Styled, Window, div,
@@ -787,11 +788,11 @@ pub(super) fn space_width(
     let text = window.text_system().clone();
     let prose = {
         let font = crate::gui::theme::font(
-            Type::Prose.family(),
+            Type::Prose.family_name(),
             Type::Prose.weight(),
             gpui::FontStyle::Normal,
         );
-        (text.resolve_font(&font), Type::Prose.size())
+        (text.resolve_font(&font), Type::Prose.size_px())
     };
     move |font| {
         let (id, size) = font.unwrap_or(prose);
@@ -891,10 +892,8 @@ impl Element for PlacedRows {
                         .iter()
                         .filter_map(|row| self.draw.row(row, true, window, cx))
                         .collect::<Vec<_>>();
-                    let mut element = div()
+                    let mut element = crate::gui::kit::v_flex()
                         .w_full()
-                        .flex()
-                        .flex_col()
                         .child(super::quoted(hole.element, quotes))
                         .children(hidden)
                         .into_any_element();
@@ -1188,7 +1187,7 @@ impl PlacedRows {
             .as_ref()
             .and_then(|presses| presses.point_at_source(super::source::SourceByte(at)))
             .map_or_else(|| bounds.top() + layout.top(slot), |point| point.y);
-        let line = crate::gui::theme::Type::Prose.line();
+        let line = crate::gui::theme::Type::Prose.line_px();
         let view = column.bounds();
         if top >= view.top() + line && top + line * 2.0 <= view.bottom() {
             found.find.revealed();
@@ -1229,7 +1228,7 @@ impl PlacedRows {
                 );
             }
         });
-        let fresh = CHECK_EVERY_ROW.with(std::cell::Cell::get).then(|| {
+        let fresh = CHECK_EVERY_ROW.get().then(|| {
             let mut sum = layout.height(Slot::Hole);
             let covered = layout
                 .hole

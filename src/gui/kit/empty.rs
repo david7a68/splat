@@ -1,5 +1,6 @@
 //! The empty state of a pane or page (`design::empty_state`): its icon, a serif title with no full
 //! stop, what the place is for, and one next step, at the top of the pane with normal padding.
+use crate::gui::kit::v_flex;
 use crate::gui::theme::{READER_MEASURE, S, Type, XS, colors};
 use gpui::{Div, IntoElement, ParentElement, SharedString, Styled, div};
 
@@ -11,9 +12,7 @@ pub fn empty_state(
     action: Option<impl IntoElement>,
 ) -> Div {
     let c = colors();
-    let column = div()
-        .flex()
-        .flex_col()
+    let column = v_flex()
         .items_start()
         .max_w(READER_MEASURE)
         .gap(S)

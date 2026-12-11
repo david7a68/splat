@@ -9,6 +9,7 @@
 //! the rows' heights for the scenes' fold (`Sessions::note_fold_measure`), and the rows' width
 //! for a planned fight's line, which keeps the party's size while the row has room for it.
 use super::{footer, with_plan};
+use crate::gui::theme::TypeFace;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::lookup::card::Destination;
 use crate::sessions::page::gpui_facade::{
@@ -18,8 +19,8 @@ use crate::sessions::page::gpui_facade::{
 use crate::sessions::page::{PlanMove, RowId, RowOrder};
 use crate::timeline::Kind;
 use gpui::{
-    AnyElement, App, Context, Div, ElementId, IntoElement, ParentElement, Pixels, ScrollHandle,
-    SharedString, Styled, Window, canvas, div, prelude::*, px,
+    AnyElement, Context, Div, ElementId, IntoElement, ParentElement, Pixels, ScrollHandle,
+    SharedString, Styled, Window, div, prelude::*, px,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -98,14 +99,7 @@ fn probe(
     write: impl Fn(&mut Probe, gpui::Bounds<Pixels>) + 'static,
 ) -> impl IntoElement {
     let probes = probes.clone();
-    canvas(
-        move |bounds, _, _| write(&mut probes.borrow_mut().now, bounds),
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
+    kit::on_prepaint(move |bounds, _, _| write(&mut probes.borrow_mut().now, bounds))
 }
 
 /// A reveal of row `at`'s closed part, its title line and second line, not the open details under
@@ -118,30 +112,23 @@ fn reveal_head(
     align: kit::reveal::Align,
 ) -> impl IntoElement {
     let probes = probes.clone();
-    canvas(
-        move |bounds, window: &mut Window, cx: &mut App| {
-            let details = probes
-                .borrow()
-                .now
-                .details
-                .get(at)
-                .copied()
-                .unwrap_or_default();
-            let head = gpui::Bounds::new(
-                bounds.origin,
-                gpui::size(
-                    bounds.size.width,
-                    (bounds.size.height - details).max(px(0.0)),
-                ),
-            );
-            kit::reveal::ask(head, align, window, cx);
-        },
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
+    kit::on_prepaint(move |bounds, window, cx| {
+        let details = probes
+            .borrow()
+            .now
+            .details
+            .get(at)
+            .copied()
+            .unwrap_or_default();
+        let head = gpui::Bounds::new(
+            bounds.origin,
+            gpui::size(
+                bounds.size.width,
+                (bounds.size.height - details).max(px(0.0)),
+            ),
+        );
+        kit::reveal::ask(head, align, window, cx);
+    })
 }
 
 /// `element` with a probe that writes its bounds.
@@ -370,25 +357,17 @@ fn pane(
     footer: Vec<AnyElement>,
     probes: Option<&Rc<RefCell<Probes>>>,
 ) -> AnyElement {
-    let c = colors();
     // The pane's probe draws last: after every row wrote its measure, a frame that measured
     // other heights or another width than the last asks for one more (until the fold settles).
     let pane_probe = probes.map(|probes| {
         let probes = probes.clone();
-        canvas(
-            move |bounds, window, _| {
-                let mut probes = probes.borrow_mut();
-                probes.now.pane = Some(bounds.size.height);
-                if probes.now != probes.then {
-                    window.refresh();
-                }
-            },
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
+        kit::on_prepaint(move |bounds, window, _| {
+            let mut probes = probes.borrow_mut();
+            probes.now.pane = Some(bounds.size.height);
+            if probes.now != probes.then {
+                window.refresh();
+            }
+        })
     });
     plan_scope()
         .surface(div())
@@ -396,18 +375,7 @@ fn pane(
         .flex_col()
         .size_full()
         .child(div().flex_1().min_h_0().child(body))
-        .when(!footer.is_empty(), |pane| {
-            pane.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(S)
-                    .pt(S)
-                    .border_t(theme::HAIRLINE_WIDTH)
-                    .border_color(c.hairline)
-                    .children(footer),
-            )
-        })
+        .children(footer::section(footer))
         .children(pane_probe)
         .into_any_element()
 }
@@ -533,21 +501,19 @@ fn body(
         .scene_field
         .map(|words| scene_field(words, view.scene_focus, view.scene_link_error, cx));
     let header = probed(
-        div().flex().flex_col().child(heading).child(strip),
+        kit::v_flex().child(heading).child(strip),
         probes,
         |probe, bounds| probe.header = Some(bounds.size.height),
     );
     let rows = probed(
-        div().flex().flex_col().w_full().children(rows),
+        kit::v_flex().w_full().children(rows),
         probes,
         |probe, bounds| probe.width = Some(bounds.size.width),
     );
     kit::scroll::scroll_column_with(
         "session-plan",
         measures.scroll,
-        div()
-            .flex()
-            .flex_col()
+        kit::v_flex()
             .w_full()
             .pr(M)
             .child(header)
@@ -567,17 +533,11 @@ fn plan_heading(view: &PlanView, cx: &mut Context<SplatRoot>) -> AnyElement {
         return heading.into_any_element();
     };
     let words = crate::design::count(count, "scene", "scenes");
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
+    kit::h_flex()
         .gap(L)
         .child(heading)
         .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
+            kit::h_flex()
                 .gap(XS)
                 .child(kit::icon(
                     if folded { icons::NEXT } else { icons::DOWN },
@@ -609,7 +569,6 @@ fn add_strip(
     }: Strip,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let c = colors();
     let blocked = view.add_blocked;
     let scene = kit::Button::quiet("plan-add-scene", "Scene")
         .icon(icons::CHECK_SQUARE)
@@ -646,13 +605,9 @@ fn add_strip(
                 .on_click(on(cx, PlanAct::Add(kind))),
         );
     }
-    div()
-        .flex()
-        .flex_row()
-        .flex_wrap()
-        .items_center()
+    kit::wrapping_row()
         .py(XS)
-        .child(kit::text(Type::Small, c.muted, "Add").pr(XS))
+        .child(kit::secondary_text("Add").pr(XS))
         .child(fight)
         .child(group)
         .child(scene)
@@ -711,7 +666,6 @@ fn add_menu(
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let c = colors();
     let group = menu.group;
     let menu_id = id(menu.id);
     // The search takes the keyboard once, as the menu opens.
@@ -790,7 +744,7 @@ fn add_menu(
     } else {
         PlanAct::NewFight
     };
-    let mut content = div().flex().flex_col().min_w(MENU_WIDTH).child(
+    let mut content = kit::v_flex().min_w(MENU_WIDTH).child(
         kit::Button::quiet(id(format!("{}-new", menu.id)), menu.new)
             .icon(icons::ADD)
             .density(Density::Read)
@@ -802,8 +756,7 @@ fn add_menu(
             })),
     );
     if let Some(note) = blocked {
-        content =
-            content.child(kit::text(Type::Small, c.muted, note.clone()).pl(S + theme::ICON_SLOT));
+        content = content.child(kit::secondary_text(note.clone()).pl(S + theme::ICON_SLOT));
     }
     // A search once the menu lists more than a page of names; the list, rows in view only.
     if view.menus.choices(group).len() > crate::sessions::page::FIGHT_SEARCH_FROM {
@@ -906,17 +859,13 @@ fn row_frame(
     let c = colors();
     // The title's line holds the lead, the title and the actions; the second line and the
     // open row's details run under the title to the row's right edge.
-    div()
-        .flex()
-        .flex_col()
+    kit::v_flex()
         .w_full()
         .py(S)
         .border_b(theme::HAIRLINE_WIDTH)
         .border_color(c.hairline)
         .child(
-            div()
-                .flex()
-                .flex_row()
+            kit::flex_row()
                 .items_start()
                 .gap(S)
                 .child(
@@ -929,15 +878,7 @@ fn row_frame(
                         .children(lead),
                 )
                 .child(div().flex_1().min_w_0().child(title))
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(S)
-                        .flex_none()
-                        .children(actions),
-                ),
+                .child(kit::h_flex().gap(S).flex_none().children(actions)),
         )
         .children(second.map(|second| div().pl(theme::ICON_SLOT + S).child(second)))
         .children(details.map(|(details, (probes, at))| {
@@ -969,8 +910,7 @@ fn title_link(
 
 /// A scene's words: its links underlined (each opens its entry in Lookup), the rest plain.
 fn scene_words(line: usize, words: &str, cx: &mut Context<SplatRoot>) -> AnyElement {
-    let c = colors();
-    let mut row = div().flex().flex_row().flex_wrap().items_center().gap_x(XS);
+    let mut row = kit::wrapping_row().gap_x(XS);
     let mut rest = words;
     let mut at = 0;
     while let Some(start) = rest.find("[[") {
@@ -978,7 +918,7 @@ fn scene_words(line: usize, words: &str, cx: &mut Context<SplatRoot>) -> AnyElem
             break;
         };
         for word in rest[..start].split_whitespace() {
-            row = row.child(kit::text(Type::Body, c.text, word.to_owned()));
+            row = row.child(kit::body_text(word.to_owned()));
         }
         let inner = &rest[start + 2..start + end];
         let inside = splat::content::links::Inside::of(inner);
@@ -1005,12 +945,9 @@ fn scene_words(line: usize, words: &str, cx: &mut Context<SplatRoot>) -> AnyElem
             .min(rest.find("[[").unwrap_or(rest.len()));
         if touching > 0 {
             row = row.child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
+                kit::h_flex()
                     .child(link)
-                    .child(kit::text(Type::Body, c.text, rest[..touching].to_owned())),
+                    .child(kit::body_text(rest[..touching].to_owned())),
             );
             rest = &rest[touching..];
         } else {
@@ -1018,13 +955,13 @@ fn scene_words(line: usize, words: &str, cx: &mut Context<SplatRoot>) -> AnyElem
         }
     }
     for word in rest.split_whitespace() {
-        row = row.child(kit::text(Type::Body, c.text, word.to_owned()));
+        row = row.child(kit::body_text(word.to_owned()));
     }
     row.into_any_element()
 }
 
 fn small(words: impl Into<SharedString>) -> AnyElement {
-    kit::text(Type::Small, colors().muted, words).into_any_element()
+    kit::secondary_text(words).into_any_element()
 }
 
 fn in_notes() -> AnyElement {
@@ -1192,11 +1129,7 @@ fn primary_or_secondary(
     words_id: String,
     words: &'static str,
 ) -> kit::Button {
-    if free.replace(false) {
-        kit::Button::primary(id(words_id), words)
-    } else {
-        kit::Button::secondary(id(words_id), words)
-    }
+    kit::Button::primary_when(free.replace(false), id(words_id), words)
 }
 
 fn event_row(
@@ -1241,12 +1174,7 @@ fn event_row(
         on(cx, PlanAct::ToggleEvent(event.clone())),
     );
     let second = {
-        let mut line = div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_baseline()
-            .gap_x(XS);
+        let mut line = kit::flex_row().flex_wrap().items_baseline().gap_x(XS);
         // The facts first (the day, the kind, the length, the place), a warning in its tone.
         match warning
             .as_deref()
@@ -1395,12 +1323,11 @@ fn travel_block(
     )
     .name("How long")
     .focus(view.focus_length)
-    .on_change(cx.listener(move |root, words: &str, _, cx| {
+    .on_change(kit::on_edit(cx, move |root, words: &str| {
         let book = &mut root.app.timeline;
         if let Some(event) = book.events().iter().find(|e| e.id == typed).cloned() {
             book.length.type_words(&event, words);
         }
-        cx.notify();
     }))
     .on_enter(crate::gui::pages::trackers::act(cx, move |root| {
         crate::timeline::checks::commit_length(&mut root.app.timeline, &commit);
@@ -1418,9 +1345,7 @@ fn travel_block(
         window,
         cx,
     );
-    let element = div()
-        .flex()
-        .flex_col()
+    let element = kit::v_flex()
         .pt(XS)
         .child(kit::field(
             "How long",
@@ -1443,14 +1368,11 @@ fn event_details(
     _window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let c = colors();
-    let mut column = div().flex().flex_col().gap(XS);
+    let mut column = kit::v_flex().gap(XS);
     if details.fight.is_some() {
         // How the fight ended (`fight_block`), or, while it runs, where its HP will show.
         column = if details.running {
-            column.child(kit::text(
-                Type::Small,
-                c.muted,
+            column.child(kit::secondary_text(
                 "This fight is running. Its final HP shows here when it ends.",
             ))
         } else {
@@ -1460,9 +1382,8 @@ fn event_details(
             let event = event.to_owned();
             kit::TextField::new(id(format!("plan-event-place-{event}")), details.place)
                 .name("Where")
-                .on_change(cx.listener(move |root, words: &str, _, cx| {
+                .on_change(kit::on_edit(cx, move |root, words: &str| {
                     act(root, PlanAct::EventPlace(event.clone(), words.to_owned()));
-                    cx.notify();
                 }))
         };
         column = column.child(kit::field("Where", None, None, place));
@@ -1472,9 +1393,8 @@ fn event_details(
             let event = event.to_owned();
             kit::TextField::new(id(format!("plan-event-title-{event}")), details.title)
                 .name("Title")
-                .on_change(cx.listener(move |root, words: &str, _, cx| {
+                .on_change(kit::on_edit(cx, move |root, words: &str| {
                     act(root, PlanAct::EventTitle(event.clone(), words.to_owned()));
-                    cx.notify();
                 }))
         };
         let notes = {
@@ -1482,9 +1402,8 @@ fn event_details(
             kit::TextEditor::new(id(format!("plan-event-notes-{event}")), details.notes)
                 .name("Notes on this event")
                 .rows(2)
-                .on_change(cx.listener(move |root, words: &str, _, cx| {
+                .on_change(kit::on_edit(cx, move |root, words: &str| {
                     act(root, PlanAct::EventNotes(event.clone(), words.to_owned()));
-                    cx.notify();
                 }))
         };
         column = column
@@ -1493,10 +1412,7 @@ fn event_details(
         if let Some(restores) = details.rest {
             let status = crate::timeline::page::long_rest_status(restores);
             column = column.child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
+                kit::h_flex()
                     .gap(L)
                     .child(kit::status(&kit::Status::of(&status)))
                     .child(
@@ -1545,12 +1461,9 @@ fn fight_block(
                 id(format!("plan-fight-fault-{event}")),
                 &plan_scope(),
                 vec![line],
-                |_: &kit::messages::Pressed<()>, _: &mut Window, _: &mut gpui::App| {},
+                |_, _, _| {},
             );
-            return Some((
-                event,
-                div().flex().flex_col().children(lines).into_any_element(),
-            ));
+            return Some((event, kit::v_flex().children(lines).into_any_element()));
         }
         FightBlockView::Ended { cells, path, log } => (cells, path, log),
     };
@@ -1580,34 +1493,29 @@ fn fight_block(
         .fold(px(0.0), Pixels::max);
     let across = if widest * 3.0 + S * 2.0 <= room { 3 } else { 2 };
     let cell_width = (room - S * (across - 1) as f32) / across as f32;
-    let grid = div()
-        .flex()
-        .flex_row()
-        .flex_wrap()
-        .gap_x(S)
-        .gap_y(XS)
-        .children(cells.iter().enumerate().map(|(at, cell)| {
-            let (first, hp, temp) = words(cell);
-            let state = crate::design::hp_state(cell.hp, cell.max);
-            let cell_div = div()
-                .id(id(format!("plan-fight-cell-{event}-{at}")))
-                .w(cell_width)
-                .min_h(Type::Small.line())
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .child(kit::text(Type::Small, c.muted, first))
-                .child(kit::text(Type::Small, kit::hp::hp_color(state), hp))
-                .children(temp.map(|temp| kit::text(Type::Small, c.hp.temp, temp)))
-                .tooltip(kit::tooltip::tip(cell.detail.clone().into()));
-            kit::target(cell_div, cell.detail.clone())
-        }));
-    let dot = || kit::text(Type::Small, c.muted, "·");
-    let mut links = div()
-        .flex()
-        .flex_row()
-        .flex_wrap()
-        .items_center()
+    let grid =
+        kit::flex_row()
+            .flex_wrap()
+            .gap_x(S)
+            .gap_y(XS)
+            .children(cells.iter().enumerate().map(|(at, cell)| {
+                let (first, hp, temp) = words(cell);
+                let state = crate::design::hp_state(cell.hp, cell.max);
+                let cell_div = div()
+                    .id(id(format!("plan-fight-cell-{event}-{at}")))
+                    .w(cell_width)
+                    .min_h(Type::Small.line_px())
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .child(kit::secondary_text(first))
+                    .child(kit::text(Type::Small, kit::hp::hp_color(state), hp))
+                    .children(temp.map(|temp| kit::text(Type::Small, c.hp.temp, temp)))
+                    .tooltip(kit::tooltip::tip(cell.detail.clone().into()));
+                kit::target(cell_div, cell.detail.clone())
+            }));
+    let dot = || kit::secondary_text("·");
+    let mut links = kit::wrapping_row()
         .gap_x(XS)
         .child(
             kit::Link::new(id(format!("plan-fight-log-{event}")), "Log")
@@ -1623,10 +1531,11 @@ fn fight_block(
         kit::Link::new(id(format!("plan-fight-timeline-{event}")), "Timeline")
             .on_click(on(cx, PlanAct::OpenEventOnTimeline(event.clone()))),
     );
-    let mut block = div().flex().flex_col().gap(XS).child(grid).child(links);
+    let mut block = kit::v_flex().gap(XS).child(grid).child(links);
     if let Some(log) = log {
         // A capped block, not a scroll column of its own: the plan is the scroll column.
-        let fits = crate::sessions::page::gpui_facade::log_room(f32::from(Type::Small.line()), 0.0);
+        let fits =
+            crate::sessions::page::gpui_facade::log_room(f32::from(Type::Small.line_px()), 0.0);
         let mut rows: Vec<(String, String)> = log
             .iter()
             .take(fits)
@@ -1643,7 +1552,7 @@ fn fight_block(
         for (at, (shown, whole)) in rows.into_iter().enumerate() {
             let line = div()
                 .id(id(format!("plan-fight-log-{event}-{at}")))
-                .child(kit::text(Type::Small, c.muted, shown.clone()).whitespace_nowrap());
+                .child(kit::secondary_text(shown.clone()).whitespace_nowrap());
             block = block.child(if shown == whole {
                 line.into_any_element()
             } else {
@@ -1652,7 +1561,7 @@ fn fight_block(
             });
         }
         if let Some(notice) = notice {
-            block = block.child(kit::text(Type::Small, c.muted, notice));
+            block = block.child(kit::secondary_text(notice));
         }
     }
     Some((event, block.into_any_element()))
@@ -1830,7 +1739,7 @@ fn group_row(row: GroupRow, blocked: &Option<String>, cx: &mut Context<SplatRoot
         name.clone(),
         on(cx, PlanAct::ReadGroup(path.clone())),
     );
-    let mut second = div().flex().flex_col().gap(XS).child(small(second_words));
+    let mut second = kit::v_flex().gap(XS).child(small(second_words));
     for words in warnings.into_iter().chain(problems) {
         second = second.child(kit::Message::new(kit::Tone::Warning, words).small());
     }
@@ -1891,10 +1800,8 @@ fn many_row(
 ) -> AnyElement {
     let c = colors();
     let lead = kit::icon(icons::WARN, Type::Body, c.result.warning).into_any_element();
-    let title = kit::text(Type::Body, c.text, row.name.clone()).into_any_element();
-    let mut second = div()
-        .flex()
-        .flex_col()
+    let title = kit::body_text(row.name.clone()).into_any_element();
+    let mut second = kit::v_flex()
         .gap(XS)
         .child(kit::Message::new(kit::Tone::Warning, row.words()).small());
     for path in &row.paths {
@@ -2060,9 +1967,8 @@ fn scene_field(
         .focus(focus)
         .name("Plan a scene: words, a person or a place")
         .placeholder("Plan a scene")
-        .on_change(cx.listener(|root, words: &str, _, cx| {
+        .on_change(kit::on_edit(cx, |root, words: &str| {
             act(root, PlanAct::SceneWords(words.to_owned()));
-            cx.notify();
         }))
         .on_enter(move |_, cx| {
             let _ = entity.update(cx, |root, cx| {
@@ -2070,18 +1976,14 @@ fn scene_field(
                 cx.notify();
             });
         });
-    div()
-        .flex()
-        .flex_col()
+    kit::v_flex()
         .gap(XS)
         .pt(S)
         .child(field)
         .child(link)
         .children(link_error.map(|error| kit::Message::new(kit::Tone::Error, error).small()))
         .child(
-            div()
-                .flex()
-                .flex_row()
+            kit::flex_row()
                 .gap(S)
                 .child(
                     kit::Button::secondary("plan-scene-add", "Add")
