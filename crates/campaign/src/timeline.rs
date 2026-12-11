@@ -425,8 +425,12 @@ pub fn clock(events: &[Event]) -> Vec<Option<u64>> {
 fn walk(events: &[Event]) -> (Vec<Option<u64>>, Option<u64>) {
     let mut now = None;
     let mut starts: Vec<Option<u64>> = Vec::with_capacity(events.len());
+    let mut journeys = std::collections::HashMap::new();
     for event in events {
-        if let Some(start) = inside_journey(&events[..starts.len()], &starts, event) {
+        if event.kind == Kind::Travel {
+            journeys.entry(event.id.as_str()).or_insert(starts.len());
+        }
+        if let Some(start) = inside_journey(events, &starts, &journeys, event) {
             starts.push(start);
             // The clock after a journey with fights in it is the later of the journey's end
             // and each fight's end, so a long fight never ends after `Now`.
@@ -459,16 +463,19 @@ pub fn check_fits(at: u64, every: u64, length: Option<u64>) -> bool {
 /// A fight inside a journey starts at its check: while it is a fight that names a journey
 /// before it in the list, and that journey still covers the check. Any other event, or a fight
 /// whose journey no longer holds it, is an ordinary event in the sequence.
-fn inside_journey(before: &[Event], starts: &[Option<u64>], event: &Event) -> Option<Option<u64>> {
+fn inside_journey(
+    events: &[Event],
+    starts: &[Option<u64>],
+    journeys: &std::collections::HashMap<&str, usize>,
+    event: &Event,
+) -> Option<Option<u64>> {
     let within = event
         .within
         .as_ref()
         .filter(|_| event.kind == Kind::Encounter)?;
-    let at = before
-        .iter()
-        .position(|journey| journey.id == within.journey && journey.kind == Kind::Travel)?;
+    let at = *journeys.get(within.journey.as_str())?;
     let offset = within.at.checked_mul(HOUR)?;
-    covers(&before[at], within.at).then(|| starts[at].map(|start| start.saturating_add(offset)))
+    covers(&events[at], within.at).then(|| starts[at].map(|start| start.saturating_add(offset)))
 }
 
 /// Round 27 FE10: each fight played at a journey's check, by its ID, with its day on the road in
@@ -690,16 +697,28 @@ pub fn parse_markers(text: &str) -> Vec<Marker> {
 
 /// A marked transcript for the Reader: a comment would not show, so each becomes a line.
 pub fn markers_for_reading(text: &str) -> String {
+    markers_for_reading_at(text, None).0
+}
+
+/// Track a comment by its position among parsed markers. Equal comments can
+/// introduce different sentences, so the rendered words cannot identify it.
+pub fn markers_for_reading_at(text: &str, wanted: Option<usize>) -> (String, Option<usize>) {
+    let mut offset = None;
+    let mut index = 0;
     let mut out = String::with_capacity(text.len());
     let mut copied = 0;
     each_marker(text, |start, end, marker| {
         out.push_str(&text[copied..start]);
+        if wanted == Some(index) {
+            offset = Some(out.len());
+        }
+        index += 1;
         // A blank line follows, so that the words stay apart from the marker's line.
         out.push_str(&format!("{}\n", marker.reading_words()));
         copied = end;
     });
     out.push_str(&text[copied..]);
-    out
+    (out, offset)
 }
 
 pub fn parse(text: &str) -> Result<Vec<Event>, String> {

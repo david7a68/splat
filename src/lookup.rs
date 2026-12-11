@@ -9,7 +9,7 @@ use crate::{
     content_workspace::Catalogue,
     design::{self, icons},
     history::{Step, Trail},
-    library::{presentation, view},
+    library::{BuiltinName, presentation, view},
     persistence::{Campaign, Module},
     world::{self, Go, Nav, Reader, Role, lines::Line},
 };
@@ -284,7 +284,7 @@ pub struct Item {
     /// Written for this campaign, not from a package.
     private: bool,
     pub section: presentation::Section,
-    builtin: bool,
+    builtin: Option<BuiltinName>,
     from_sheet: bool,
     source: Source,
     /// Duplicate World results keep their paths so the DM can choose between equal names.
@@ -589,6 +589,8 @@ pub struct EntryFile {
 #[derive(Default)]
 pub struct ContentIndex {
     pub campaign: Option<Campaign>,
+    /// The Timeline belongs to the session folder, outside the searchable notes.
+    pub(crate) timeline_folder: Option<PathBuf>,
     /// The packages it was loaded with, so an action can read the files again (`checked`).
     modules: Vec<Module>,
     pub items: Vec<Arc<Item>>,
@@ -810,7 +812,7 @@ impl Item {
     }
 
     pub fn is_builtin(&self) -> bool {
-        self.builtin
+        self.builtin.is_some()
     }
 
     /// What a plain note is for. Nothing, for an entry or a heading.
@@ -835,8 +837,8 @@ impl Item {
     pub fn result_detail_marked(&self, fault: Option<&str>) -> String {
         let source = if self.private {
             Some("Campaign")
-        } else if self.builtin {
-            None
+        } else if let Some(name) = self.builtin {
+            name.source()
         } else {
             Some(self.owner.as_str())
         };
@@ -975,6 +977,7 @@ fn link_texts(item: &Item, add: &mut dyn FnMut(&str)) {
     }
     if item.is_campaign_file() {
         add(&item.entry.body.to_lowercase());
+        crate::link_rename::escaped_paths(&item.entry.body, add);
         for (key, value) in item.entry.fields.iter() {
             values(key, add);
             values(value, add);
@@ -1054,7 +1057,7 @@ fn identity(
         ),
         (
             item.private,
-            item.builtin,
+            item.is_builtin(),
             item.from_sheet,
             item.duplicate_identity,
             item.in_world(),
@@ -1121,7 +1124,7 @@ fn entry_item(entry: Entry, from: ItemSource) -> Item {
         },
         private: from.private,
         section: presentation::Section::for_entry(&entry),
-        builtin: from.builtin,
+        builtin: from.builtin.then_some(BuiltinName::Alone),
         from_sheet,
         source: Source::Entry,
         // Another name finds a world entry as its words do.
@@ -1176,7 +1179,7 @@ fn note_items(
         owner: owner.to_owned(),
         private: true,
         section: presentation::Section::World,
-        builtin: false,
+        builtin: None,
         from_sheet: false,
         source,
         duplicate_identity: false,
@@ -1333,7 +1336,17 @@ impl ContentIndex {
     /// properties: a superset of those that hold it, found in the link words (`link_words`),
     /// sorted, each once.
     pub(crate) fn linking_candidates(&self, needle: &str) -> Vec<usize> {
-        self.link_words.holding_phrase(needle)
+        self.link_words
+            .holding_phrase(needle)
+            .into_iter()
+            .filter(|&at| {
+                let mut found = false;
+                link_texts(&self.items[at], &mut |words| {
+                    found |= words.contains(needle)
+                });
+                found
+            })
+            .collect()
     }
 
     /// What a relative Markdown link to a note names (`Gate.md`, `Places/Gate%20House.md#Door`,
@@ -1410,9 +1423,10 @@ impl ContentIndex {
             }
         };
         let builtin = catalogue.modules.first().map(|module| module.id);
-        let sessions_folder = campaign.map(|campaign| {
-            crate::session_notes::folder(campaign)
-                .unwrap_or_else(|_| campaign.path.join(crate::session_notes::DEFAULT_FOLDER))
+        let timeline_folder =
+            campaign.and_then(|campaign| crate::session_notes::folder(campaign).ok());
+        let sessions_folder = timeline_folder.clone().or_else(|| {
+            campaign.map(|campaign| campaign.path.join(crate::session_notes::DEFAULT_FOLDER))
         });
         let scan = campaign
             .zip(sessions_folder.as_deref())
@@ -1508,8 +1522,18 @@ impl ContentIndex {
             images = scan.images;
         }
         items.sort_by(|a, b| a.lower.cmp(&b.lower).then(a.entry.id.cmp(&b.entry.id)));
+        // A name change reloads the index. Find shared names here, once per load.
+        for group in items.chunk_by_mut(|a, b| a.lower == b.lower) {
+            let shared = group
+                .iter()
+                .any(|item| !item.is_builtin() && item.searched());
+            for builtin in group.iter_mut().filter_map(|item| item.builtin.as_mut()) {
+                *builtin = BuiltinName::of(shared);
+            }
+        }
         let mut index = Self {
             campaign: campaign.cloned(),
+            timeline_folder,
             modules: modules.to_vec(),
             usable,
             package_owners: catalogue
@@ -1786,6 +1810,7 @@ impl ContentIndex {
     fn copy_for_change(&self) -> Self {
         let Self {
             campaign,
+            timeline_folder,
             modules,
             items,
             usable,
@@ -1835,6 +1860,7 @@ impl ContentIndex {
         } = self;
         Self {
             campaign: campaign.clone(),
+            timeline_folder: timeline_folder.clone(),
             modules: modules.clone(),
             items: items.clone(),
             usable: usable.clone(),
@@ -3238,7 +3264,7 @@ impl ContentIndex {
         let item = &self.items[at];
         if item.private || item.is_note() {
             Folder::Campaign
-        } else if item.builtin {
+        } else if item.is_builtin() {
             Folder::Builtin
         } else {
             self.package_owners
@@ -5145,6 +5171,20 @@ mod tests {
             !guard.result_detail().contains("note"),
             "FD6-neighbour: creature result wording stays unchanged"
         );
+        let builtin = |name: &str| {
+            index
+                .items
+                .iter()
+                .find(|item| item.is_builtin() && item.entry.name == name)
+                .expect("a built-in entry")
+                .result_detail()
+        };
+        assert!(
+            builtin("Guard").ends_with(" · SRD")
+                && guard.result_detail().ends_with(" · Campaign")
+                && !builtin("Fireball").contains("SRD"),
+            "only a built-in name shared with another source needs the SRD mark"
+        );
         assert_eq!(index.duplicate_world.len(), 2);
         for item in index.items.iter().filter(|item| item.entry.name == "Rook") {
             assert_eq!(
@@ -5253,6 +5293,7 @@ mod tests {
         // as one that belongs to one index alone.
         let ContentIndex {
             campaign,
+            timeline_folder,
             modules,
             items,
             usable,
@@ -5364,6 +5405,7 @@ mod tests {
                     .collect::<Vec<_>>(),
             ),
             ("campaign", one(format!("{:?} {:?}", campaign, modules))),
+            ("timeline_folder", one(format!("{timeline_folder:?}"))),
             (
                 "usable",
                 one(format!(
@@ -6910,7 +6952,7 @@ mod tests {
             owner: String::new(),
             private: true,
             section: presentation::Section::World,
-            builtin: false,
+            builtin: None,
             from_sheet: false,
             source: Source::Note(Role::World),
             duplicate_identity: false,

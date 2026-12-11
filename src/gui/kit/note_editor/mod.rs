@@ -380,6 +380,7 @@ impl RenderOnce for NoteEditor {
             input,
             focused,
             ty,
+            line,
             hole: seat,
             selection,
             words,
@@ -407,13 +408,14 @@ impl RenderOnce for NoteEditor {
                 .w_full()
                 .font(ty.font())
                 .text_size(ty.size_px())
-                .line_height(ty.line_px());
+                .line_height(line);
             let side = gpui_component::Size::XSmall.input_px();
             let area = div()
                 .relative()
                 .ml(-side)
                 .mr(-(side + LIBRARY_WRAP_MARGIN))
                 .ty(ty)
+                .line_height(line)
                 .text_color(colors().text)
                 .child(textarea)
                 .when(self.heading_rules, |area| {

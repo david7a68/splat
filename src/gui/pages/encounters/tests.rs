@@ -197,7 +197,10 @@ fn encounter_list() {
         "Search encounters, groups and runs by name",
     ]);
     tested();
+    let work = || super::list::LEDGER_WORK.with(|work| work.take());
+    work();
     shell.type_text("9");
+    let visited = work().visited;
     let names = tested();
     assert!(
         (1..=150).contains(&names),
@@ -237,7 +240,6 @@ fn encounter_list() {
     // block and makes no session link, at 600 rows and at 1,200 (after the renames below).
     let quiet = |shell: &mut Shell| {
         shell.settle();
-        let work = || super::list::LEDGER_WORK.with(|work| work.take());
         work();
         shell.frame_cost(1);
         work()
@@ -250,9 +252,10 @@ fn encounter_list() {
     let rename = |shell: &mut Shell, from: &str, to: &str| {
         shell.settle();
         indexed();
+        work();
         shell.update_app(|app| app.encounters.simulate_encounter_rename(from, to));
         shell.settle();
-        indexed()
+        (indexed(), work().measured)
     };
     let small_cost = rename(&mut shell, "Shrine of Cinders", "Shrine of Embers");
     shell.update_app(|app| {
@@ -260,9 +263,14 @@ fn encounter_list() {
     });
     let large_cost = rename(&mut shell, "Shrine of Embers", "Shrine of Cinders");
     assert_eq!(
-        (small_cost, large_cost),
+        (small_cost.0, large_cost.0),
         (2, 2),
         "a rename indexes its one name, whatever the count of rows"
+    );
+    assert_eq!(
+        (visited, small_cost.1, large_cost.1),
+        (11, 1, 1),
+        "the search visits only its eleven matches, and a rename measures one row at either size"
     );
     let large_frame = quiet(&mut shell);
     assert!(

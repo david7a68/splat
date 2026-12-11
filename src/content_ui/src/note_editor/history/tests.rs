@@ -238,6 +238,27 @@ fn a_view_behind_catches_up_by_changes() {
         suffix.words, "The tall fir.",
         "the surviving selection was replaced"
     );
+    // A sync changes both sides of the selection on one line. The composition still
+    // replaces exactly its word, even when the prefix changes byte length.
+    let mut middle = Doc::new("A kite X");
+    let base = middle.at;
+    let selection = Selection::of(2..6, false);
+    middle.reset("Élan kite Y");
+    middle.versions.edit(
+        &mut middle.words,
+        base,
+        Edit::Replace {
+            range: selection.range(),
+            text: "楓".into(),
+            before: selection,
+            after: Selection::of(5..5, false),
+            joining: Joining::AfterMove,
+        },
+    );
+    assert_eq!(
+        middle.words, "Élan 楓 Y",
+        "the word between two changes on one line stayed selected"
+    );
     // Issue 988: a letter typed over a selection is the input's replacement, never a reading
     // of the words before and after (here they share the letter, so a reading would say the
     // letters before it were deleted). A sync that changed the selected bytes keeps its words,

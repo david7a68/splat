@@ -18,6 +18,7 @@ use serde_yaml_ng::{Mapping, Value};
 use splat::content::{
     Entry,
     encounter_group::{EncounterGroup, MAX_COUNT},
+    links::same_name,
     overrides::{Base, Change, MAX_NAME, Overrides, Resolved, same_condition},
 };
 use std::{fs, sync::Arc};
@@ -817,9 +818,7 @@ impl GroupDraft {
         // A copy of this group (a second file with its id) is not another group.
         if linkable
             && snapshot.plan_groups.iter().any(|group| {
-                group.path != self.path
-                    && group.id != self.id
-                    && group.name.eq_ignore_ascii_case(name)
+                group.path != self.path && group.id != self.id && same_name(&group.name, name)
             })
         {
             return refuse(format!(
@@ -830,7 +829,7 @@ impl GroupDraft {
             && snapshot
                 .templates
                 .iter()
-                .any(|template| template.name.eq_ignore_ascii_case(name))
+                .any(|template| same_name(&template.name, name))
         {
             return refuse(format!(
                 "An encounter is named {name}. Choose another name."
@@ -1125,10 +1124,6 @@ impl GroupList {
         self.rows
             .iter()
             .inspect(|_| splat_session_records::walks::walked(1))
-    }
-
-    pub fn len(&self) -> usize {
-        self.rows.len()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -1771,11 +1766,11 @@ impl Encounters {
             snapshot
                 .templates
                 .iter()
-                .any(|template| template.name.eq_ignore_ascii_case(old))
+                .any(|template| same_name(&template.name, old))
                 || snapshot
                     .plan_groups
                     .iter()
-                    .any(|group| group.path != path && group.name.eq_ignore_ascii_case(old))
+                    .any(|group| group.path != path && same_name(&group.name, old))
         })
     }
 
@@ -3661,6 +3656,15 @@ mod tests {
         draft.groups = vec![group("ford")];
         let error = draft.save(&campaign, &[]).unwrap_err().into_text();
         assert!(error.contains("needs a name of its own"), "{error}");
+        draft.name = "Élan".into();
+        draft.groups = vec![group("élan")];
+        assert!(
+            draft
+                .save(&campaign, &[])
+                .is_err_and(|error| error.into_text().contains("needs a name of its own")),
+            "a link to Élan would name both the fight and the group"
+        );
+        draft.name = "Ford".into();
         // Two that belong to the encounter can share one.
         let own = |name: &str| {
             let mut group = GroupDraft::for_encounter(draft.id);

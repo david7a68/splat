@@ -56,11 +56,16 @@ fn link_and_folder() {
     shell.capture("campaign-link__02-edit-details__1200x800");
     let saved = shell.read_app(|app| app.sessions.folder_text().to_owned());
     shell.type_in("id:session_folder", " more");
+    assert!(
+        shell.read(|root| root.app.blocked_switch().is_some()),
+        "the session folder alone holds the campaign open"
+    );
     assert_eq!(
         shell.read_app(|app| app.sessions.folder_text().to_owned()),
         format!("{saved} more")
     );
     shell.click("Discard");
+    assert!(shell.read(|root| root.app.blocked_switch().is_none()));
     assert_eq!(
         shell.read_app(|app| app.sessions.folder_text().to_owned()),
         saved
@@ -587,6 +592,36 @@ fn rules_and_runs_discard_and_undo() {
         !saved_ties,
         "the folder's Discard and Undo leave the rules draft as it is"
     );
+    // Both drafts still block a campaign switch. On this campaign the other settings
+    // can change, and the run folder's next save must keep those changes.
+    assert!(shell.read(|root| root.app.blocked_switch().is_some()));
+    shell.click("id:session_folder");
+    shell.press("end");
+    shell.type_text(" more");
+    assert!(
+        shell.read(|root| root.app.sessions.folder_unsaved()),
+        "a run folder draft leaves the session folder open for editing"
+    );
+    shell.capture("campaign-rules__03b-both-folders__1200x800");
+    shell.press("ctrl-s");
+    assert!(!shell.read(|root| root.app.sessions.folder_unsaved()));
+    shell.click("D&D Beyond campaign link");
+    shell.click("Not linked");
+    let active = |shell: &mut Shell| {
+        shell.read(|root| root.app.campaigns.active_campaign().expect("a campaign"))
+    };
+    assert_eq!(active(&mut shell).dndbeyond_campaign_id, None);
+    shell.click("id:link-edit-details");
+    assert_eq!(shell.read(|root| root.app.campaigns.editing()), Some(id));
+    shell.click(&format!("id:campaign_name-{id}"));
+    shell.press("ctrl-a");
+    shell.type_text("New name");
+    shell.press("ctrl-s");
+    assert_eq!(active(&mut shell).name, "New name");
+    shell.click("Undo link campaign");
+    assert!(active(&mut shell).dndbeyond_campaign_id.is_some());
+    assert_eq!(active(&mut shell).name, "New name");
+    assert_eq!(folder(&mut shell), format!("{saved} 2"));
     // Ctrl+S here is the run folder's while it alone holds a change. The campaign's paused run
     // stays in the old folder, so Save waits for the warning's choices (ruling M4) and the key
     // writes nothing.
@@ -631,6 +666,12 @@ fn rules_and_runs_discard_and_undo() {
         "the choice saved the run folder"
     );
     assert_eq!(folder(&mut shell), format!("{saved} 2"));
+    let campaign = active(&mut shell);
+    assert_eq!(
+        crate::sessions::folder_setting(&campaign).unwrap(),
+        shell.read(|root| root.app.sessions.folder_text().to_owned()),
+        "saving the run folder kept the session folder"
+    );
     assert_eq!(
         ties(&mut shell),
         !saved_ties,

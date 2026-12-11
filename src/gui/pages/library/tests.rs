@@ -16,12 +16,8 @@ fn library(shell: &mut Shell) {
     loaded(shell);
 }
 
-/// Wait for a load (the first, or a reload after an act) to finish. It runs on a thread; its
-/// result arrives at a later frame.
+/// The first load or a reload after an act must land by the time the page has settled.
 pub(crate) fn loaded(shell: &mut Shell) {
-    shell.poll_until(200, |shell| {
-        shell.read_app(|app| app.library.loaded() && !app.library.loading())
-    });
     shell.settle();
     assert!(
         shell.read_app(|app| app.library.loaded() && !app.library.loading()),

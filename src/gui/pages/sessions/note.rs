@@ -23,6 +23,10 @@ use uuid::Uuid;
 #[derive(Default)]
 pub(crate) struct State {
     pub(super) editors: HashMap<(Option<Uuid>, NoteView), kit::NoteHandle>,
+    /// The folder this set of editors was checked against. A missing note keeps
+    /// its editors until the DM leaves it.
+    checked_notes: Option<crate::design::memo::Revision>,
+    held_missing: Option<Uuid>,
     /// Words typed while no control has the keyboard (`keys`): the root's interceptor.
     typed_keys: Option<gpui::Subscription>,
     /// The plan column's place in the focus tree: a plan control has the keyboard inside it.
@@ -474,12 +478,24 @@ fn drawn_editor(
         let fault = kit::Message::new(kit::Tone::Error, "This note could not be opened.");
         return (fault.into_any_element(), None);
     };
-    // Forget the editors of notes that are gone from the folder.
-    let notes: Vec<Uuid> = root.app.sessions.gv_notes().iter().map(|n| n.id).collect();
+    // Use the list's id index only when the folder changes. Page and panel
+    // share this check even when they draw the same note together.
     let state = &mut root.pages.sessions.note;
-    state
-        .editors
-        .retain(|(id, _), _| id.is_none_or(|id| notes.contains(&id)) || *id == session);
+    let sessions = &mut root.app.sessions;
+    let revision = sessions.gv_notes_revision();
+    if state.checked_notes != Some(revision) {
+        state.editors.retain(|(id, _), _| {
+            *id == session || id.is_none_or(|id| sessions.gv_note_of(id).is_some())
+        });
+        state.checked_notes = Some(revision);
+    } else if let Some(previous) = state.held_missing
+        && Some(previous) != session
+    {
+        for view in [NoteView::Page, NoteView::Panel] {
+            state.editors.remove(&(Some(previous), view));
+        }
+    }
+    state.held_missing = session.filter(|id| sessions.gv_note_of(*id).is_none());
     let handle = state
         .editors
         .entry((session, view.clone()))

@@ -8,6 +8,7 @@ pub mod encounter_run;
 pub mod encounters;
 pub mod rewards;
 pub mod saved_runs;
+pub mod stamp;
 
 #[path = "../../difficulty.rs"]
 pub mod difficulty;

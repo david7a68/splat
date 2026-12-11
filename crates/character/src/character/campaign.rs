@@ -363,11 +363,9 @@ impl EntitySnapshot {
             {
                 continue;
             }
-            let previous = Some(write.previous.as_str());
-            if !put(
+            if !answer(
                 &write.path,
-                previous,
-                &write.text,
+                write.publish(saving)?,
                 "Could not update a package note.",
             )? {
                 return Ok(false);

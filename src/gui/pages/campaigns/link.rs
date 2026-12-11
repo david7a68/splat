@@ -18,8 +18,7 @@ pub(super) fn render(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
-    let blocked = root.app.blocked_switch();
-    let lock = crate::campaigns::Campaigns::link_lock(blocked);
+    let lock = crate::campaigns::Campaigns::link_lock(root.app.blocked_campaign_edit());
     let Some(campaign) = root.app.campaigns.active_campaign() else {
         return kit::text(
             Type::Body,
@@ -28,7 +27,14 @@ pub(super) fn render(
         )
         .into_any_element();
     };
-    let lines = settings::campaign_lines(root, false, false, Some(campaign.id), blocked);
+    // The footer can register a copy and switch to it. Keep the switch lock there.
+    let lines = settings::campaign_lines(
+        root,
+        false,
+        false,
+        Some(campaign.id),
+        root.app.blocked_switch(),
+    );
     let mut column = kit::v_flex().w_full().max_w(LIST_MEASURE).pb(L);
     column = column.children(campaign_list::blocked_reason(lock));
     column = column.child(session_folder(root, lock, cx));
@@ -45,7 +51,7 @@ pub(super) fn render(
                 .child(kit::group_heading("Folder", 0, false))
                 .child(
                     Button::quiet("link-edit-details", "Edit details")
-                        .blocked(blocked)
+                        .blocked(lock)
                         .on_click(kit::clicked(cx, move |root| {
                             root.app.campaigns.start_edit(&edited, true);
                         })),
@@ -71,7 +77,7 @@ pub(super) fn render(
     column = column.child(details);
     if root.app.campaigns.editing().is_some() {
         column = column.child(kit::gap(S));
-        column = column.child(campaign_list::details_form(root, true, lock, cx));
+        column = column.child(campaign_list::details_form(root, cx));
     }
     let mut pane = Pane::new("campaign-link")
         .flush()
@@ -156,8 +162,7 @@ fn session_folder(
 
 /// The run folder's block (issue #1130): its field and help, its save row, and its own messages
 /// under it (the discard's Undo, the runs a change leaves with their two choices, the commit's
-/// answer). Its locks are the run settings' own (`settings_wait`), not the page's: the page's
-/// lock names every open draft, this one too.
+/// answer). Its locks are the run settings' own (`settings_wait`).
 fn run_folder(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let c = colors();
     let Some(active) = root.app.campaigns.active_campaign() else {

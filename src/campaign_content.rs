@@ -2237,19 +2237,14 @@ impl CampaignContent {
     /// is in the save. Only changed choices with no repair standing are saved, as Save's own
     /// lock says; else the key does nothing.
     pub fn save_now(&mut self) {
-        let repairs = self
-            .snapshot
-            .as_ref()
-            .is_some_and(|snapshot| snapshot.catalogue.unknown_note.is_some());
+        if !self.save_bar().is_some_and(|bar| bar.state().can_save()) {
+            return;
+        }
         let Some(snapshot) = self.snapshot.as_mut() else {
             return;
         };
         let catalogue = &snapshot.catalogue;
         let document = &mut snapshot.document;
-        let dirty = document.selections != self.saved_selections || document.baseline.is_none();
-        if !dirty || repairs {
-            return;
-        }
         for selection in &mut document.selections {
             if let Some(module) = catalogue
                 .resolve_ref(&selection.package)

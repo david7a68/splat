@@ -3,7 +3,9 @@
 //! (`reading_view`); and the dialog that deletes a recording (`delete_dialog`).
 use crate::design::outcome::plain::ChoiceForm as Kind;
 use crate::gui::{SplatRoot, icons, kit, theme};
-use crate::sessions::page::gpui_facade::{ReadingView, RecordingAct, RecordingRow};
+use crate::sessions::page::gpui_facade::{
+    MarkerAction, MarkerLine, ReadingView, RecordingAct, RecordingRow,
+};
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, SharedString, Styled, Window, div,
     prelude::*,
@@ -129,7 +131,6 @@ fn row(row: RecordingRow, cx: &mut Context<SplatRoot>) -> AnyElement {
             kit::Button::quiet(id(format!("recording-cancel-{key}")), "Cancel")
                 .name("Cancel processing")
                 .density(Density::Read)
-                .line_start()
                 .on_click(on(cx, path.clone(), RecordingAct::Cancel))
                 .into_any_element()
         });
@@ -250,7 +251,11 @@ fn row(row: RecordingRow, cx: &mut Context<SplatRoot>) -> AnyElement {
                 facts = facts.child(
                     kit::Link::new(id(format!("marker-at-{key}-{index}")), at)
                         .hint("Read the transcript here")
-                        .on_click(on(cx, path.clone(), RecordingAct::ReadMarker(index))),
+                        .on_click(on(
+                            cx,
+                            path.clone(),
+                            RecordingAct::ReadMarker(marker.suggestion.clone()),
+                        )),
                 );
             }
             facts = facts.child(kit::secondary_text(marker.facts.clone()));
@@ -264,7 +269,11 @@ fn row(row: RecordingRow, cx: &mut Context<SplatRoot>) -> AnyElement {
                 None => kit::Button::secondary(id(format!("marker-add-{key}-{index}")), "Add")
                     .name(format!("Add to timeline: {} ({index})", marker.title))
                     .density(Density::Read)
-                    .on_click(on(cx, path.clone(), RecordingAct::AddMarker(index)))
+                    .on_click(on(
+                        cx,
+                        path.clone(),
+                        RecordingAct::AddMarker(marker.suggestion),
+                    ))
                     .into_any_element(),
             };
             column = column.child(
@@ -309,10 +318,12 @@ fn row(row: RecordingRow, cx: &mut Context<SplatRoot>) -> AnyElement {
 /// A recording's text, one part at a time (`reading_view`).
 fn reading(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let c = colors();
-    let Some(view) = root.app.sessions.gv_reading_view() else {
+    let Some(view) = root.app.sessions.gv_reading_view(&root.app.timeline) else {
         return div().into_any_element();
     };
     let ReadingView {
+        opened,
+        marker,
         name,
         views,
         made,
@@ -323,6 +334,9 @@ fn reading(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
         times,
         body,
     } = view;
+    if opened {
+        root.pages.sessions.reading = gpui::ScrollHandle::new();
+    }
     let back = kit::Button::quiet("reading-back", "Back to recordings")
         .icon(icons::HISTORY_BACK)
         .on_click(kit::clicked(cx, |root| {
@@ -383,7 +397,6 @@ fn reading(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
                     .icon(icons::UP)
                     .name("Earlier part")
                     .density(Density::Read)
-                    .line_start()
                     .blocked((part == 0).then_some("This is the first part."))
                     .on_click(kit::clicked(cx, move |root| {
                         root.app.sessions.gv_read_part(part.saturating_sub(1));
@@ -416,13 +429,90 @@ fn reading(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
         .children(short)
         .children(draft)
         .children(parts)
-        .child(div().flex_1().min_h_0().child(kit::scroll_column(
-            "reading-body",
-            div().max_w(READER_MEASURE).child(kit::markdown(
-                id(format!("reading-text-{made}-{part}")),
-                body,
-            )),
-        )))
+        .child(
+            kit::target(div().flex_1().min_h_0(), "Recording text").child(
+                kit::scroll::scroll_column_with(
+                    "reading-body",
+                    &root.pages.sessions.reading,
+                    reading_text(
+                        made,
+                        part,
+                        body,
+                        marker,
+                        opened,
+                        root.app.timeline.unreadable().is_some(),
+                        cx,
+                    ),
+                ),
+            ),
+        )
+        .into_any_element()
+}
+
+/// The selected comment's own line, with its action immediately after its words.
+fn reading_text(
+    made: u8,
+    part: usize,
+    body: std::sync::Arc<str>,
+    marker: Option<MarkerLine>,
+    opened: bool,
+    blocked: bool,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    let text = |words: std::sync::Arc<str>, suffix: &str| {
+        kit::markdown(id(format!("reading-text-{made}-{part}{suffix}")), words)
+    };
+    let column = div().max_w(READER_MEASURE);
+    let Some(MarkerLine {
+        words,
+        after,
+        path,
+        action,
+    }) = marker
+    else {
+        return column.child(text(body, "")).into_any_element();
+    };
+    let c = colors();
+    let action = match action {
+        MarkerAction::Changed => {
+            kit::text(Type::Small, c.result.warning, "The recording changed.").into_any_element()
+        }
+        MarkerAction::Added(event) => kit::status_link(
+            "reading-marker-on-timeline",
+            kit::Status::new(icons::OK, "On the timeline", c.result.success),
+        )
+        .on_click(on(cx, path, RecordingAct::OpenEvent(event)))
+        .into_any_element(),
+        MarkerAction::Add(suggestion) => kit::Button::secondary("reading-marker-add", "Add")
+            .name("Add this event to the timeline")
+            .density(Density::Read)
+            .blocked(blocked.then_some("The timeline file must be repaired first."))
+            .on_click(on(cx, path, RecordingAct::AddMarker(suggestion)))
+            .into_any_element(),
+    };
+    let line = div()
+        .relative()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .gap(S)
+        .child(kit::text(Type::ProseStrong, c.text, words))
+        .child(action)
+        .when(opened, |line| {
+            line.child(kit::reveal::reveal(kit::reveal::Align::Top))
+        });
+    column
+        .flex()
+        .flex_col()
+        .gap(theme::LINE_GAP)
+        .when(!body.is_empty(), |column| {
+            column.child(text(body, "-before"))
+        })
+        .child(kit::target(line, "Marker line"))
+        .when(!after.is_empty(), |column| {
+            column.child(text(after, "-after"))
+        })
         .into_any_element()
 }
 

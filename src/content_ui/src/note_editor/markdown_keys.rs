@@ -855,7 +855,7 @@ pub fn in_list_item(words: &str, selection: Range<usize>) -> bool {
 /// or a tab is too short); everything in the items moves with them. Or they go one level out, to
 /// their parent item's indent; the items after them in their list are then theirs. A numbered
 /// item that starts a list counts from 1, one that joins a numbered list counts on from it.
-/// Not in a quote, not on a line with another item's marker before its own, not over code,
+/// Not in a quote, not on a line with another item's marker before its own, not changing code,
 /// HTML or a comment of several lines, not where a line of the items lacks the first item's
 /// indent, and not out of a parent that holds more after the list (that would become the moved
 /// item's). The edit holds only the bytes it changes; it
@@ -1019,22 +1019,13 @@ fn nest(reading: &Reading, selection: &Range<usize>, out: bool) -> Option<(Rewri
         }
         gains
     };
-    // Only words whose indent is no part of them move: no code, HTML block, or inline HTML or
-    // comment over several lines is in the lines the move changes.
-    let meets = |range: &Range<usize>| range.start < through && moved.start < range.end;
-    let blocks = nodes
-        .iter()
-        .filter(|node| matches!(node.kind, Kind::Tag(TagEnd::CodeBlock | TagEnd::HtmlBlock)))
-        .map(|node| node.start..node.end);
-    let inline = nodes
-        .iter()
-        .filter(|node| node.kind == Kind::Html)
-        .map(|node| node.start..node.end)
-        .chain(super::comments::comments(words))
-        .filter(|range| words[range.clone()].contains('\n'));
-    if blocks.chain(inline).any(|range| meets(&range)) {
-        return None;
-    }
+    // A wider first number can push the words past a tab stop. A restarted number only
+    // shrinks, so the lines under it need no extra room for that number.
+    let words_at = number.as_ref().map_or(0, |(n, digits)| {
+        let gap = &words[digits.end + 1..];
+        let len = gap.bytes().take_while(|&b| blank(b)).count();
+        column(&format!("{new}{n}.{}", or_space(&gap[..len])))
+    });
     // The edits, in order: each line of the items takes the new indent in place of the old
     // one, with the blanks it gains; the first item's number; the restarted item's. A line of
     // the items without the old indent (a lazy line, a child indented another way) would leave
@@ -1047,23 +1038,37 @@ fn nest(reading: &Reading, selection: &Range<usize>, out: bool) -> Option<(Rewri
         let held = at > moved.end;
         let gains = gains(at);
         if !words[at..end].trim().is_empty() && (!held || gains != 0) {
-            if !words[at..end].starts_with(old) {
-                return None;
-            }
-            let (mut from, mut to) = (
-                at + old.len(),
-                if held { old.to_owned() } else { new.clone() },
-            );
-            if gains > 0 {
-                to.push_str(&" ".repeat(gains as usize));
+            // A following line stays in place. Its tabs can span the first item's indent
+            // even when that indent is written with spaces.
+            let prefix = if words[at..end].starts_with(old) {
+                old
+            } else if held && words[at..end].starts_with('\t') {
+                ""
             } else {
+                return None;
+            };
+            let (mut from, mut to) = (
+                at + prefix.len(),
+                if held { prefix.to_owned() } else { new.clone() },
+            );
+            let rest = &words[from..end];
+            let tabs_reach = gains != 0 && rest.starts_with('\t') && {
+                let len = rest.bytes().take_while(|&b| blank(b)).count();
+                column(&format!("{to}{}", &rest[..len])) >= words_at
+            };
+            if gains > 0 && !tabs_reach {
+                to.push_str(&" ".repeat(gains as usize));
+            } else if gains < 0 {
                 from += words[from..end]
                     .bytes()
                     .take(gains.unsigned_abs())
                     .take_while(|&b| b == b' ')
                     .count();
             }
-            if column(&words[at..from]) % 4 != column(&to) % 4 && words[from..end].contains('\t') {
+            if !tabs_reach
+                && column(&words[at..from]) % 4 != column(&to) % 4
+                && words[from..end].contains('\t')
+            {
                 return None;
             }
             if words[at..from] != to {
@@ -1075,12 +1080,43 @@ fn nest(reading: &Reading, selection: &Range<usize>, out: bool) -> Option<(Rewri
         {
             edits.push((digits.clone(), number.to_string()));
         }
-        if let Some((i, digits)) = &restart
-            && at == line_start(words, nodes[*i].start)
+        if let Some((_, digits)) = &restart
+            && (at..end).contains(&digits.start)
         {
             edits.push((digits.clone(), "1".to_owned()));
         }
         at = end + 1;
+    }
+    // Check only the changed indents and numbers. A following item's number can restart
+    // before a comment without changing any byte of it. The edits are in source order,
+    // so each protected range needs just one binary search, even where ranges overlap.
+    let blocks = nodes
+        .iter()
+        .filter(|node| matches!(node.kind, Kind::Tag(TagEnd::CodeBlock | TagEnd::HtmlBlock)))
+        // A block owns its first line's indent too, but not an item marker before it.
+        .map(|node| {
+            let start = line_start(words, node.start);
+            if words[start..node.start].bytes().all(blank) {
+                start..node.end
+            } else {
+                node.start..node.end
+            }
+        });
+    let inline = nodes
+        .iter()
+        .filter(|node| node.kind == Kind::Html)
+        .map(|node| node.start..node.end)
+        .chain(super::comments::comments(words))
+        .filter(|range| words[range.clone()].contains('\n'));
+    for range in blocks.chain(inline) {
+        let first =
+            edits.partition_point(|(edit, _)| edit.start < range.start && edit.end <= range.start);
+        if edits
+            .get(first)
+            .is_some_and(|(edit, _)| edit.start < range.end)
+        {
+            return None;
+        }
     }
     // The edit holds the changed bytes only, so a selection elsewhere in the list stays.
     let range = edits.first()?.0.start..edits.last()?.0.end;

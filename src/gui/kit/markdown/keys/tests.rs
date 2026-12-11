@@ -507,6 +507,9 @@ fn tab_nests_a_list_item_and_shift_tab_moves_it_out() {
         // Another delimiter starts a list of its own, at 1.
         (Unnest, "1. Vault\n2. Gate\n   1) Key‸", Some("1. Vault\n2. Gate\n1) Key‸")),
         (Unnest, "9. Vault\n   1. Gate‸\n      - Key", Some("9. Vault\n10. Gate‸\n    - Key")),
+        // A tab still reaches the words after the number grows or shrinks.
+        (Unnest, "9. Vault\n\t1. Gate‸\n\t\t- Key", Some("9. Vault\n10. Gate‸\n\t- Key")),
+        (Unnest, "1. Vault\n\n    9. Gate‸\n        - Trap\n    10. Key\n\t\t- [ ] Check lock", Some("1. Vault\n\n2. Gate‸\n    - Trap\n    1. Key\n\t\t- [ ] Check lock")),
         // The items after it, now its own, start their numbered list at 1.
         (Unnest, "9. Vault\n   1. Gate‸\n   2. Key", Some("9. Vault\n10. Gate‸\n    1. Key")),
         (Unnest, "1. Vault\n   1. Gate‸\n   2. Key\n   3. Lock", Some("1. Vault\n2. Gate‸\n   1. Key\n   3. Lock")),
@@ -517,6 +520,8 @@ fn tab_nests_a_list_item_and_shift_tab_moves_it_out() {
         // in the lines the move changes stops it.
         (Unnest, "1. Vault\n\n    9. Gate‸\n\n    10. Key\n        more", Some("1. Vault\n\n2. Gate‸\n\n    1. Key\n       more")),
         (Unnest, "9. Vault\n   1. Gate‸\n   2. Key %% Secret\n      answer %%", None),
+        // With no change to the indent, the number alone can change before the comment.
+        (Unnest, "1. Vault\n   1. Gate‸\n   2. Key %% Secret\n      answer %%", Some("1. Vault\n2. Gate‸\n   1. Key %% Secret\n      answer %%")),
         // A selection's end at a line start stays before that line's new indent.
         (Unnest, "9. Vault\n   1. «Gate\n»   2. Key", Some("9. Vault\n10. «Gate\n»    1. Key")),
         // The items after it in its list are then its own.

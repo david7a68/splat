@@ -2332,7 +2332,10 @@ impl Owned<'_, '_, FileRename> {
                 rename.from
             ));
         }
-        let left = rename.links.wrote(&rename.to).unwrap_or(&rename.text);
+        let left = rename
+            .links
+            .wrote(&campaign.path, &rename.to)
+            .unwrap_or(&rename.text);
         if file_fault::read_note(&campaign.path, &rename.to)
             .ok()
             .as_deref()
@@ -2416,9 +2419,9 @@ fn path_and_stem(path: &str) -> (&str, &str) {
 }
 
 impl MovedLinks<'_> {
-    /// The new name part of a `[[link]]` in the file at `path`, when it names the moved file.
-    fn link(&self, path: &str, name: &str) -> Option<String> {
-        let from = self.sources.get(path)?;
+    /// A named wiki link resolves independently of its source. A heading of the same
+    /// note has an empty name and stays in that note.
+    fn link(&self, name: &str) -> Option<String> {
         let written = name.trim();
         let (bare, md) = match written.len().checked_sub(3) {
             Some(cut)
@@ -2432,8 +2435,7 @@ impl MovedLinks<'_> {
         if bare.is_empty() || !(by_path || bare.eq_ignore_ascii_case(self.old_stem)) {
             return None;
         }
-        if !matches!(self.index.resolve_link(written, Some(from)), Go::Item(at, _) if at == self.at)
-        {
+        if !matches!(self.index.resolve_link(written, None), Go::Item(at, _) if at == self.at) {
             return None;
         }
         let new = if by_path || !self.bare {
@@ -2442,6 +2444,35 @@ impl MovedLinks<'_> {
             self.new_stem
         };
         Some(format!("{new}{md}"))
+    }
+
+    /// Only the configured Timeline owns the checks. It is not a searchable note.
+    /// Keep its session links and machine data out of the general note writer.
+    fn timeline(&self, campaign: &Campaign, edits: &mut crate::link_rename::PlannedEdits) {
+        let Some(folder) = &self.index.timeline_folder else {
+            return;
+        };
+        let file = folder.join(timeline::FILE);
+        if matches!(file.try_exists(), Ok(false)) {
+            return;
+        }
+        let (root, path) = match file.strip_prefix(&campaign.path) {
+            Ok(relative) => (
+                campaign.path.as_path(),
+                relative.to_string_lossy().into_owned(),
+            ),
+            Err(_) => (folder.as_path(), timeline::FILE.to_owned()),
+        };
+        let edit = file_fault::read_note(root, &path).and_then(|before| {
+            if !before.contains("[[") {
+                return Ok(None);
+            }
+            let after = timeline::formats::map_check_words(&before, |words| {
+                rename_links_with(words, |name| self.link(name)).0
+            })?;
+            Ok(after.map(|after| (before, after)))
+        });
+        edits.include(root, path, edit);
     }
 
     /// Whether a relative Markdown link in the file at `path` leads to the moved file.
@@ -2505,16 +2536,7 @@ impl FileRename {
         // A note whose words name the old file name, by link, path or escaped link, in any
         // case: the link words say which notes may, then a cheap test of what the index holds,
         // then a read of each one.
-        let needles = [
-            old_stem.to_lowercase(),
-            old_stem.to_lowercase().replace(' ', "%20"),
-        ];
-        let mut candidates: Vec<usize> = needles
-            .iter()
-            .flat_map(|needle| index.linking_candidates(needle))
-            .collect();
-        candidates.sort_unstable();
-        candidates.dedup();
+        let candidates = index.linking_candidates(&old_stem.to_lowercase());
         let mut seen_paths = std::collections::HashSet::new();
         let mut sources = HashMap::from([(
             to.to_owned(),
@@ -2540,23 +2562,11 @@ impl FileRename {
             }
             #[cfg(any(test, feature = "test-support"))]
             LINKING_READ.with(|count| count.set(count.get() + 1));
-            let words = item.entry.body.to_lowercase();
-            let in_properties = links
-                .names_in_properties(&serde_yaml_ng::Value::Mapping((*item.entry.fields).clone()));
-            let in_fields = || {
-                serde_yaml_ng::to_string(&*item.entry.fields).is_ok_and(|yaml| {
-                    needles
-                        .iter()
-                        .any(|needle| yaml.to_lowercase().contains(needle))
-                })
-            };
-            if !(needles.iter().any(|needle| words.contains(needle))
-                || in_properties
-                || in_fields())
-                || !seen_paths.insert(path)
-            {
+            if !seen_paths.insert(path) {
                 continue;
             }
+            let in_properties = links
+                .names_in_properties(&serde_yaml_ng::Value::Mapping((*item.entry.fields).clone()));
             if in_properties && index.items[at].is_note() {
                 kept.push(Kept {
                     path: path.to_owned(),
@@ -2591,13 +2601,14 @@ impl FileRename {
             path: to.to_owned(),
             text: seen.clone(),
         });
-        let link = |path: &str, name: &str| links.link(path, name);
+        let link = |_: &str, name: &str| links.link(name);
         let markdown = |path: &str, destination: &str| links.markdown(path, destination);
         let renames = Renames {
             link: &link,
             markdown: Some((&markdown, new_stem)),
         };
-        let edits = LinkEdits::plan(linking, kept, renames);
+        let mut edits = LinkEdits::plan(linking, kept, renames);
+        links.timeline(campaign, &mut edits);
         Ok(RenamePlan {
             from: from.to_owned(),
             to: to.to_owned(),
@@ -2653,8 +2664,8 @@ impl FileRename {
     }
 
     /// Whether `text`, read at the new path, is still what the rename left there.
-    pub(crate) fn holds(&self, text: &str) -> bool {
-        self.links.wrote(&self.to).unwrap_or(&self.text) == text
+    pub(crate) fn holds(&self, root: &Path, text: &str) -> bool {
+        self.links.wrote(root, &self.to).unwrap_or(&self.text) == text
     }
 
     /// The files were read again: each linking file that holds other bytes leaves its Undo.
@@ -6155,6 +6166,44 @@ mod tests {
             prior,
             "overwrite-exact-bytes"
         );
+    }
+
+    #[test]
+    fn a_file_rename_follows_escaped_destinations_and_timeline_checks() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let campaign = sample_campaign(root);
+        crate::content_workspace::CampaignDocument::save_metadata(&campaign, None).unwrap();
+        let from = "Notes/Gate(East).md";
+        let to = "Notes/East Gate.md";
+        let map =
+            "[map](Notes/Gate%28East%29.md#Wall) [key](Notes%2FG%61te%28East%29%2Emd%23Lock)\n";
+        let book = "Sessions/Timeline.md";
+        let before = "---\ntimeline_version: 2\n---\n- Travel: **Road** ^road\n  - Session: [[Gate(East)]]\n  - Check at 24h: \"16 · [[Gate(East)#Wall|the door]]\"\n";
+        note(root, from, "# East Gate\n");
+        note(root, "Map.md", map);
+        note(root, book, before);
+        let texts = texts::Texts::new();
+        let rename = FileRename::apply(
+            &texts,
+            &campaign,
+            (from, to),
+            "# East Gate\n",
+            Arc::new(ContentIndex::load(&[], Some(&campaign)).unwrap()),
+        )
+        .unwrap();
+        let read = |path: &str| fs::read_to_string(root.join(path)).unwrap();
+        assert_eq!(
+            (read("Map.md"), read(book)),
+            (
+                "[map](Notes/East%20Gate.md#Wall) [key](Notes%2FEast%20Gate%2Emd%23Lock)\n"
+                    .to_owned(),
+                before.replace("[[Gate(East)#", "[[East Gate#"),
+            ),
+            "the decoded destinations and the check follow the file, the session stays"
+        );
+        rename.undo(&texts, &campaign).unwrap();
+        assert_eq!((read("Map.md"), read(book)), (map.into(), before.into()));
     }
 
     /// `Rename the file` decides on the files as they are when it is pressed, not on the last

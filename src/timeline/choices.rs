@@ -1,9 +1,9 @@
 //! What the Timeline's pickers offer: the sessions (Session of this event, Show one session,
 //! Session for new events) and the events (Place after). Each is a [`ChoiceList`], made once
 //! for each change of what it lists (`TimelinePage::follow_choices`), never at a frame or a
-//! key; an edit of one event's form changes only that event's entry (`set_words`). A search
+//! key. A word edit changes only that event's entry (`set_words`). A search
 //! reads the list's name index, and a picker asks for the rows in view only.
-use super::{Book, Event, Kind, day_numbers};
+use super::{Book, Event, Kind};
 pub use splat_content::matching::choices::{ChoiceDetail, ChoiceList, ChoiceRow, Found};
 #[cfg(any(test, feature = "test-support"))]
 pub use splat_content::matching::choices::{ROWS_GIVEN, SEARCHES};
@@ -30,17 +30,14 @@ pub fn sessions<'a>(notes: impl IntoIterator<Item = (Uuid, &'a Path, String)>) -
     }))
 }
 
-/// The events, for Place after: each event's label (`event_label`), in story order, and each
-/// one's day. One pass over the events, with the sessions looked up by id.
-pub fn events(book: &Book, sessions: &ChoiceList<Uuid>) -> (ChoiceList<String>, Vec<u32>) {
-    let days = day_numbers(book.events());
-    let list = ChoiceList::new(
+/// The events for Place after, in story order. Each day comes from the book's clock.
+pub fn events(book: &Book, sessions: &ChoiceList<Uuid>) -> ChoiceList<String> {
+    ChoiceList::new(
         book.events()
             .iter()
-            .zip(&days)
+            .zip(book.shape().days())
             .map(|(event, &day)| (event.id.clone(), event_label(event, day, sessions), None)),
-    );
-    (list, days)
+    )
 }
 
 /// Event `event`'s words in Place after: its label, its day and its session's short label.

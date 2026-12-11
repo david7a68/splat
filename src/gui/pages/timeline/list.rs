@@ -91,19 +91,17 @@ pub(crate) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
         root,
         cx.processor(move |root, range: std::ops::Range<usize>, _window, cx| {
             let view = root.app.timeline_page.view(&root.app.timeline);
-            let sessions = root.app.sessions.links();
             range
                 .filter_map(|row| {
                     let index = *view.rows.get(row)?;
                     let event = root.app.timeline.events().get(index)?;
                     let session = event
                         .own_session()
-                        .and_then(|id| sessions.iter().find(|session| session.id == id))
-                        .map(|session| short_session(&session.label));
+                        .and_then(|id| super::pickers::session_words(root, id));
                     let words = root.app.timeline_page.row_words(
                         event,
                         view.days[index],
-                        session,
+                        session.as_deref().map(short_session),
                         view.flagged.get(&event.id).copied(),
                         root.app.timeline_page.road(&event.id),
                     );

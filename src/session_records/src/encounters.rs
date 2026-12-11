@@ -1,4 +1,5 @@
 use crate::encounter_run::SavedRunInfo;
+use splat_content::content::links::fold;
 use uuid::Uuid;
 
 /// One encounter, as a session's plan offers it.
@@ -121,7 +122,7 @@ pub enum PlanTarget {
 /// and no `.md` (`Encounters/Bridge Ambush.md#Notes` → `encounters/bridge ambush`).
 fn bare_path(target: &str) -> String {
     let target = target.split('#').next().unwrap_or(target).trim();
-    target.strip_suffix(".md").unwrap_or(target).to_lowercase()
+    fold(target.strip_suffix(".md").unwrap_or(target))
 }
 
 /// One kind's items by lower-case name, by path and by id: no kind can name one copy of an id
@@ -138,7 +139,7 @@ impl Named {
     fn new<'a>(items: impl Iterator<Item = (&'a str, &'a str, Uuid)>) -> Self {
         let mut named = Self::default();
         for (at, (name, path, id)) in items.enumerate() {
-            named.names.entry(name.to_lowercase()).or_default().push(at);
+            named.names.entry(fold(name)).or_default().push(at);
             named.paths.entry(bare_path(path)).or_default().push(at);
             named.ids.entry(id).or_default().push(at);
             named.id_of.push(id);
@@ -154,7 +155,7 @@ impl Named {
         let target = target.split('#').next().unwrap_or(target).trim();
         let mut found: Vec<usize> = self
             .names
-            .get(&target.to_lowercase())
+            .get(&fold(target))
             .into_iter()
             .chain(self.paths.get(&bare_path(target)))
             .flatten()
@@ -222,7 +223,7 @@ impl PlanNames {
 }
 
 /// Which sessions plan each fight, kept for each session note: a note's fight lines
-/// (`PlanForm::may_plan`), by the names they link in ASCII lower case. The session folder puts a
+/// (`PlanForm::may_plan`), by the folded names they link. The session folder puts a
 /// note's lines when its file changed and takes them out when the note goes (`put`, `keep_only`),
 /// so one edited note costs its own lines. A fight's words (`words_of`) resolve its name as the
 /// plan does (`PlanNames`): an ambiguous name, or one that names another fight or a group, gives

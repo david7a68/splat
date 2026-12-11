@@ -285,6 +285,25 @@ enum Page {
     Settings,
 }
 
+/// Owner of one line of the close prompt. A page alone cannot distinguish a
+/// Library draft from a Lookup draft beside the Library, or a scene from a note.
+#[derive(Clone, Copy)]
+enum CloseWork {
+    Library,
+    Settings(SettingsForm),
+    Session(sessions::page::CloseWork),
+    WorldNpc,
+    LookupNpc,
+    Lookup(uuid::Uuid),
+    World(uuid::Uuid),
+    Page(Page),
+    Run,
+    Sync,
+    Background,
+}
+
+type ReaderOwner = fn(uuid::Uuid) -> CloseWork;
+
 /// The tab of a page that holds a draft (`draft_page`).
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum DraftTab {
@@ -298,7 +317,7 @@ pub(crate) enum DraftTab {
 /// form cannot be in one of them and missing from another, and each goes back to its own tab.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SettingsForm {
-    /// Campaign → Packages: the package selections (its own save row, with Reload from disk).
+    /// Campaign → Packages: the package selections, with Reload from disk.
     Packages,
     /// Campaign → Rules and runs.
     RunSettings,
@@ -735,6 +754,18 @@ impl Splat {
     }
 
     fn blocked_switch(&self) -> Option<&'static str> {
+        self.campaign_lock(
+            self.encounters.dirty() || self.sessions.holds_campaign() || self.timeline.unsaved(),
+        )
+    }
+
+    /// The run folder and rules drafts belong to this campaign. A switch would lose them,
+    /// but an edit in the same folder leaves them in place over the new manifest.
+    fn blocked_campaign_edit(&self) -> Option<&'static str> {
+        self.campaign_lock(self.encounters.draft_dirty())
+    }
+
+    fn campaign_lock(&self, drafts_block: bool) -> Option<&'static str> {
         if self.encounters.has_run() {
             Some("Close the run to change campaigns.")
         } else if self.sessions.recording() {
@@ -753,7 +784,7 @@ impl Splat {
             || self.lookup.generated_name().is_some()
             || self.any_unsaved_edits()
             || self.campaign_content.dirty()
-            || self.encounters.dirty()
+            || drafts_block
             || self.library.campaign_draft()
             || self.party.by_hand.dirty()
         {
@@ -770,7 +801,7 @@ impl Splat {
 
     /// Everything closing the app would lose, by name, with the page (and tab) where it can be
     /// kept.
-    fn unsaved_items(&self) -> Vec<(String, Page, Option<DraftTab>)> {
+    fn unsaved_items(&self) -> Vec<(String, CloseWork)> {
         let campaign = self
             .campaigns
             .active_campaign()
@@ -779,33 +810,38 @@ impl Splat {
         if let Some((name, owner)) = self.library.draft_place() {
             items.push((
                 format!("\u{201c}{name}\u{201d} in {owner} has unsaved changes."),
-                Page::Library,
+                CloseWork::Library,
             ));
+        }
+        for form in SettingsForm::ALL {
+            if form.unsaved(self) {
+                items.push((form.close_line(&campaign), CloseWork::Settings(form)));
+            }
         }
         if self.world_page.dirty() {
             items.push((
                 "A World note repair has unsaved changes.".into(),
-                Page::World,
+                CloseWork::Page(Page::World),
             ));
         }
         if let Some(name) = self.world_page.held_npc() {
             items.push((
                 format!("The generated NPC \u{201c}{name}\u{201d} is not saved."),
-                Page::World,
+                CloseWork::WorldNpc,
             ));
         }
         // An NPC that Lookup rolled and holds; Lookup opens beside any page.
         if let Some(name) = self.lookup.generated_name() {
             items.push((
                 format!("The generated NPC \u{201c}{name}\u{201d} is not saved."),
-                self.page,
+                CloseWork::LookupNpc,
             ));
         }
-        for (reader, page) in self.world_readers() {
-            for (_, name) in reader.unsaved_edits() {
+        for (reader, owner) in self.world_readers() {
+            for (id, name) in reader.unsaved_edits() {
                 items.push((
                     format!("Edits to \u{201c}{name}\u{201d} are not saved."),
-                    page,
+                    owner(id),
                 ));
             }
         }
@@ -816,81 +852,100 @@ impl Splat {
                     "{} \u{201c}{name}\u{201d} has unsaved changes.",
                     self.encounters.draft_kind()
                 ),
-                Page::Encounters,
+                CloseWork::Page(Page::Encounters),
             ));
         }
         if self.encounters.creature_dirty() {
             items.push((
                 format!("A creature in \u{201c}{name}\u{201d} has unsaved changes."),
-                Page::Encounters,
+                CloseWork::Page(Page::Encounters),
             ));
         }
         let names = self.encounters.pending_sync_names();
-        if !names.is_empty() {
+        if self.encounters.pending_sync() {
             items.push((
                 format!(
                     "D&D Beyond has not confirmed changes to {}. The saved run keeps HP, death saves and conditions, and asks you to choose when you next sync.{}",
-                    names.join(", "),
+                    if names.is_empty() { "the party".to_owned() } else { names.join(", ") },
                     // A close keeps Undo (it is saved with the run), so only these are lost.
                     if self.encounters.run().is_some_and(|run| !run.unsent_only_here_names().is_empty()) { " Unsent spell slots and limited uses are lost." } else { "" }
                 ),
-                Page::Run,
+                CloseWork::Sync,
             ));
         }
         if self.party.by_hand.dirty() {
             items.push((
                 "A character on the Party page has unsaved changes.".to_owned(),
-                Page::Party,
+                CloseWork::Page(Page::Party),
             ));
         }
         if self.party.unconfirmed() {
             items.push((
                 "D&D Beyond has not confirmed a change made on the Party page.".to_owned(),
-                Page::Party,
+                CloseWork::Page(Page::Party),
             ));
         }
         if let Some(name) = self.encounters.run_not_saved() {
             items.push((
                 format!("Run \u{201c}{name}\u{201d} could not be saved."),
-                Page::Run,
+                CloseWork::Run,
             ));
         }
-        for item in self.sessions.not_saved() {
-            items.push((item, Page::Sessions));
-        }
-        if let Some(item) = self.sessions.form_not_saved() {
-            items.push((item, Page::Sessions));
+        for (line, work) in self.sessions.close_items() {
+            items.push((line, CloseWork::Session(work)));
         }
         if self.timeline.not_saved() {
-            items.push(("The timeline is not saved.".to_owned(), Page::Timeline));
+            items.push((
+                "The timeline is not saved.".to_owned(),
+                CloseWork::Page(Page::Timeline),
+            ));
         }
-        if self.sessions.recording_label().is_some() {
+        if self.sessions.recording() {
             items.push((
                 "Closing stops the recording. What is recorded so far is kept.".to_owned(),
-                Page::Sessions,
+                CloseWork::Background,
             ));
         }
-        if self.sessions.processing_label().is_some() {
+        if self.sessions.processing() {
             items.push((
                 "Closing stops processing. What is done is kept. Continue processing goes on from there.".to_owned(),
-                Page::Sessions,
+                CloseWork::Background,
             ));
         }
-        // The settings forms, from their one registration, after a Library draft.
-        let forms = SettingsForm::ALL
-            .into_iter()
-            .filter(|form| form.unsaved(self))
-            .map(|form| {
-                let (page, tab) = form.place();
-                (form.close_line(&campaign), page, Some(tab))
-            });
-        let mut all: Vec<_> = items
-            .into_iter()
-            .map(|(item, page)| (item, page, None))
-            .collect();
-        let at = usize::from(self.library.draft_place().is_some());
-        all.splice(at..at, forms);
-        all
+        items
+    }
+
+    fn can_save_on_close(&self, items: &[(String, CloseWork)]) -> bool {
+        !items.is_empty()
+            && items.iter().all(|(_, work)| match work {
+                CloseWork::Library => self.library.can_save_and_close(),
+                CloseWork::Session(item) => self.sessions.can_save_on_close(*item),
+                _ => false,
+            })
+    }
+
+    /// Check again at the press. A failed write leaves the window open and the
+    /// prompt reads the remaining work on its next draw.
+    fn save_for_close(&mut self) -> bool {
+        let items = self.unsaved_items();
+        if !self.can_save_on_close(&items) {
+            return false;
+        }
+        if items
+            .iter()
+            .any(|(_, work)| matches!(work, CloseWork::Library))
+            && !self.library.save_for_close()
+        {
+            return false;
+        }
+        if items
+            .iter()
+            .any(|(_, work)| matches!(work, CloseWork::Session(_)))
+            && !self.sessions.save_for_close()
+        {
+            return false;
+        }
+        self.unsaved_items().is_empty()
     }
 
     /// Go to `page`, on `tab` when it has one: where a draft is kept.
@@ -903,12 +958,11 @@ impl Splat {
         }
     }
 
-    /// The readers that edit World notes, with the page each shows on: the World page's, and
-    /// Lookup's beside any page.
-    fn world_readers(&self) -> [(&crate::world::Reader, Page); 2] {
+    /// The two readers of World notes, with the way back to each one's edit.
+    fn world_readers(&self) -> [(&crate::world::Reader, ReaderOwner); 2] {
         [
-            (&self.world_page.reader, Page::World),
-            (&self.lookup.reader, self.page),
+            (&self.world_page.reader, CloseWork::World),
+            (&self.lookup.reader, CloseWork::Lookup),
         ]
     }
 

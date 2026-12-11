@@ -103,23 +103,12 @@ const HERO: &str = "Brannoch Vale";
 /// (its row): the Library's read waited for on its result.
 fn library_entry(shell: &mut Shell, name: &str) {
     shell.show_page(Page::Library);
-    library_read(shell);
+    crate::gui::pages::library::tests::loaded(shell);
     shell.click_through(&["id:library-scope", "Ashen Marches"]);
     shell.click_starting(&format!("{name} · "));
     assert_eq!(
         shell.read_app(|app| app.library.open_name().map(str::to_owned)),
         Some(name.to_owned())
-    );
-}
-
-/// Wait while the Library reads its entries (on a thread of its own) for its result.
-fn library_read(shell: &mut Shell) {
-    shell.poll_until(200, |shell| {
-        shell.read_app(|app| app.library.loaded() && !app.library.loading())
-    });
-    assert!(
-        shell.read_app(|app| app.library.loaded() && !app.library.loading()),
-        "the Library is read"
     );
 }
 
@@ -468,7 +457,7 @@ fn run_sync_states() {
         app.encounters.simulate_sync_conflict("Brannoch Vale");
     });
     shell.show_page(Page::Library);
-    library_read(&mut shell);
+    crate::gui::pages::library::tests::loaded(&mut shell);
     // The strip's link (`kit::status_link`) names its words as its target; it stands in view,
     // before Back to run (the strip reads from its right edge).
     let back = shell.expect_bounds("Back to run", "Back to run");

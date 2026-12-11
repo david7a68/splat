@@ -483,6 +483,11 @@ impl<F: NoteFile> FileDraft<F> {
         self.state == DraftState::Unsaved
     }
 
+    /// Save can try these words now. A conflict or a missing file needs the DM's choice.
+    pub fn can_save(&self) -> bool {
+        matches!(self.state, DraftState::Unsaved | DraftState::Failed(_))
+    }
+
     /// Save the words when the file still holds the baseline; else `Conflict` or `Missing`, and
     /// nothing is written. Only unsaved words or a failed save are tried.
     pub fn save(&mut self) {
@@ -491,7 +496,7 @@ impl<F: NoteFile> FileDraft<F> {
 
     /// `save`, by a recorded act (`Writer::Act`, `Writer::Record`) or any other writer.
     pub fn save_as(&mut self, writer: Writer<F::Record>) {
-        if !matches!(self.state, DraftState::Unsaved | DraftState::Failed(_)) {
+        if !self.can_save() {
             return;
         }
         if self.meet_file() {

@@ -25,6 +25,7 @@
 //! Each of the DM's edits the model hands over waits here ([`Note::take_edits`]) for the draft,
 //! which owns the words: `NoteState::flush` sends it, in order, before anything else reads them.
 use super::NoteState;
+use crate::gui::theme::Type;
 use gpui::{AppContext as _, Context, Entity, EntityInputHandler as _, SharedString, Window};
 use gpui_component::input::{InputEdit, InputEditsEvent, Rope, TextareaState};
 use splat_content_ui::note_editor::history::Edit;
@@ -74,7 +75,8 @@ enum Typing {
     Taken(SharedString),
     /// The input method holds marked text. The bytes of the seat's words it replaces, read when
     /// it began, in the words of the stamp: nothing of it is taken until it ends, and then the
-    /// edit is those bytes with the words it ended with (a sync meanwhile waits, `follow`).
+    /// edit is those bytes with the words it ended with. Clearing the mark without words
+    /// cancels that replacement (a sync meanwhile waits, `follow`).
     Composing(Stamped<Range<usize>>),
     /// A move of the DM's ended the composition (`Note::end_composition`); the take that follows
     /// makes it the DM's edit, and the input's report of it comes later (`Taken`).
@@ -109,6 +111,8 @@ pub(super) struct Note {
     seated: Option<(Seat, Revision)>,
     /// The text the decorations and section rules were made from.
     styled: SharedString,
+    /// The face the text area wraps this prose in, from the same styles as its decorations.
+    pub(super) prose: Type,
     /// Where each section heading of the seat's text ends.
     rules: Rc<Vec<usize>>,
     /// The whole note, for the Reader: made again only when the words change.
@@ -140,6 +144,7 @@ impl Note {
             placeholder_shown: false,
             seated: None,
             styled: SharedString::default(),
+            prose: Type::Prose,
             rules: Rc::default(),
             words: SharedString::default(),
             reveal: false,
@@ -426,11 +431,11 @@ impl Note {
             // The bytes it began over, with the words it left there; when a move ended it, its
             // report comes later and is this edit.
             (Typing::Composing(began), TypingStep::Take) => {
-                self.take_composed(&began, cx);
+                self.take_composed(&began, window, cx);
                 (Typing::Plain, true)
             }
             (Typing::Ended(began), TypingStep::Take) => {
-                let next = match self.take_composed(&began, cx) {
+                let next = match self.take_composed(&began, window, cx) {
                     Some(words) => Typing::Taken(words),
                     None => Typing::Plain,
                 };
@@ -477,10 +482,11 @@ impl Note {
 
     /// A composition that ended: the model takes the text area's words as the DM's edit of the
     /// bytes it began over (`began`). The words it took, when they changed (the input reports
-    /// that change after); `None` when the composition left the words as they were.
+    /// that change after); `None` when the composition was cancelled or left the words as they were.
     fn take_composed(
         &mut self,
         began: &Stamped<Range<usize>>,
+        window: &mut Window,
         cx: &mut Context<NoteState>,
     ) -> Option<SharedString> {
         let (text, selection) = self.view_of(cx);
@@ -493,6 +499,17 @@ impl Note {
         } else {
             self.model.read(began).cloned()
         };
+        // The input method cleared the marked letters. Its view now lacks the selection
+        // they covered. Restore it before any further take can read that as a deletion.
+        if let Some(range) = &replaced
+            && let Some(view) = self.model.view()
+            && let Some(prefix) = view.text.get(..range.start)
+            && let Some(suffix) = view.text.get(range.end..)
+            && text.strip_prefix(prefix) == Some(suffix)
+        {
+            self.sync(window, cx);
+            return None;
+        }
         self.take_text(&text, selection, replaced, cx);
         (!same).then_some(text)
     }
@@ -597,6 +614,7 @@ impl Note {
         });
         let style = crate::gui::kit::markdown_source::style_after(lead, &text);
         self.styled = text;
+        self.prose = style.prose;
         self.rules = Rc::new(style.rules);
         self.input
             .update(cx, |input, cx| input.set_decorations(style.decorations, cx));

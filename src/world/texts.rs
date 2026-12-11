@@ -935,10 +935,7 @@ impl Texts {
         if text.draft.state.is_conflict() {
             return Err(CHOOSE_FIRST.to_owned());
         }
-        if !matches!(
-            text.draft.state,
-            DraftState::Unsaved | DraftState::Failed(_)
-        ) {
+        if !text.draft.can_save() {
             return Ok(());
         }
         if text.save() {

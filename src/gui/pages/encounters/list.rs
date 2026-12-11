@@ -9,9 +9,10 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, Window, div, px,
 };
 use splat_encounters_ui::encounters::model::{
-    Body, GroupRow, History, Ledger, LedgerFound, PastRow, ReadRun, ReadyRow, RunRow,
+    Body, GroupRow, Ledger, LedgerFound, LedgerRow, PastRow, ReadRun, ReadyRow, RunRow,
 };
 use splat_encounters_ui::encounters::{Encounters, ListAction, Story};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -174,21 +175,50 @@ struct Columns {
     read_names: Pixels,
 }
 
-/// The width of a kit button with these words (`kit::Button`'s own padding, icon and edge).
-fn button_width(
-    window: &mut Window,
-    words: &str,
-    icon: bool,
-    quiet: bool,
-    primary: bool,
-) -> Pixels {
-    let ty = if primary { Type::Heading } else { Type::Strong };
-    let padding = if quiet { S } else { M };
-    let edge = if quiet { px(0.0) } else { px(2.0) };
-    kit::measure::width(window, ty, words)
-        + padding * 2.0
-        + if icon { ICON_SLOT } else { px(0.0) }
-        + edge
+/// The words in the last ledger, by type. Each build marks the ones it still draws.
+/// A change of scale or rem size starts with an empty table.
+#[derive(Default)]
+struct Widths {
+    words: HashMap<Type, HashMap<String, (Pixels, bool)>>,
+}
+
+struct Measure<'a> {
+    window: &'a Window,
+    widths: &'a mut Widths,
+    measured: bool,
+}
+
+impl Measure<'_> {
+    fn width(&mut self, ty: Type, words: &str) -> Pixels {
+        let table = self.widths.words.entry(ty).or_default();
+        if let Some((width, used)) = table.get_mut(words) {
+            *used = true;
+            return *width;
+        }
+        let width = kit::measure::width(self.window, ty, words);
+        table.insert(words.to_owned(), (width, true));
+        self.measured = true;
+        width
+    }
+
+    fn end_row(&mut self) {
+        if std::mem::take(&mut self.measured) {
+            work(|work| work.measured += 1);
+        }
+    }
+
+    fn facts(&mut self, name: &str, detail: &str, icons: usize) -> Pixels {
+        self.width(Type::Strong, name)
+            .max(self.width(Type::Small, detail) + (L * icons as f32))
+    }
+
+    /// A kit button with these words (`kit::Button`'s own padding, icon and edge).
+    fn button(&mut self, words: &str, icon: bool, quiet: bool, primary: bool) -> Pixels {
+        let ty = if primary { Type::Heading } else { Type::Strong };
+        let padding = if quiet { S } else { M };
+        let edge = if quiet { px(0.0) } else { px(2.0) };
+        self.width(ty, words) + padding * 2.0 + if icon { ICON_SLOT } else { px(0.0) } + edge
+    }
 }
 
 fn menu_width() -> Pixels {
@@ -207,10 +237,11 @@ fn spaced(widths: impl IntoIterator<Item = Pixels>) -> Pixels {
 
 /// The facts and actions columns of the ledger (`list::ledger`): the widest facts of every list
 /// (Groups and History one indent further in), and each list's widest actions.
-fn columns(window: &mut Window, ledger: &Ledger) -> Columns {
-    let facts = |window: &mut Window, name: &str, detail: &str, icons: usize| {
-        kit::measure::width(window, Type::Strong, name)
-            .max(kit::measure::width(window, Type::Small, detail) + (L * icons as f32))
+fn columns(window: &Window, ledger: &Ledger, widths: &mut Widths) -> Columns {
+    let mut measure = Measure {
+        window,
+        widths,
+        measured: false,
     };
     let mut widest = px(0.0);
     let mut in_progress = px(0.0);
@@ -220,16 +251,17 @@ fn columns(window: &mut Window, ledger: &Ledger) -> Columns {
                 row.detail
                     .contains(crate::design::save_row::SaveWord::ChangedOnDisk.words()),
             );
-        widest = widest.max(facts(window, &row.name, &row.detail, icons));
+        widest = widest.max(measure.facts(&row.name, &row.detail, icons));
         let last = match &row.open {
-            Some(word) => kit::measure::width(window, Type::Small, word) + L,
-            None => button_width(window, "Resume", true, false, true),
+            Some(word) => measure.width(Type::Small, word) + L,
+            None => measure.button("Resume", true, false, true),
         };
         in_progress = in_progress.max(spaced([
             last,
-            button_width(window, "Edit", false, true, false),
+            measure.button("Edit", false, true, false),
             menu_width(),
         ]));
+        measure.end_row();
     }
     let mut ready = px(0.0);
     for row in &ledger.ready {
@@ -239,54 +271,40 @@ fn columns(window: &mut Window, ledger: &Ledger) -> Columns {
         } else {
             format!("{} · {form}", row.detail)
         };
-        widest = widest.max(facts(window, &row.name, &line, 0));
+        widest = widest.max(measure.facts(&row.name, &line, 0));
         if let Some(planned) = &row.planned {
-            widest = widest.max(kit::measure::width(window, Type::Small, planned));
+            widest = widest.max(measure.width(Type::Small, planned));
         }
         let mut parts = vec![
-            button_width(window, "Start fight", true, false, true),
-            button_width(window, "Edit", false, true, false),
+            measure.button("Start fight", true, false, true),
+            measure.button("Edit", false, true, false),
             menu_width(),
         ];
         if let Some(short) = row.short_reason {
-            parts.insert(0, kit::measure::width(window, Type::Small, short) + L);
+            parts.insert(0, measure.width(Type::Small, short) + L);
             if row.go_to_run {
-                parts.insert(0, kit::measure::width(window, Type::Small, "Go to the run"));
+                parts.insert(0, measure.width(Type::Small, "Go to the run"));
             }
         }
         ready = ready.max(spaced(parts));
+        measure.end_row();
     }
     let mut groups = px(0.0);
     for row in ledger.groups.iter().flat_map(|set| &set.rows) {
-        widest = widest.max(L + facts(window, &row.name, &row.detail, 0));
-        groups = spaced([
-            button_width(window, "Edit", false, true, false),
-            menu_width(),
-        ]);
+        widest = widest.max(L + measure.facts(&row.name, &row.detail, 0));
+        groups = spaced([measure.button("Edit", false, true, false), menu_width()]);
+        measure.end_row();
     }
-    work(|work| {
-        work.measured += ledger.in_progress.len()
-            + ledger.ready.len()
-            + ledger
-                .groups
-                .iter()
-                .map(|set| set.rows.len())
-                .sum::<usize>()
-            + ledger
-                .history
-                .sessions
-                .iter()
-                .map(|(_, runs)| runs.len())
-                .sum::<usize>()
-    });
     let mut history = px(0.0);
     for row in ledger.history.sessions.iter().flat_map(|(_, runs)| runs) {
-        widest = widest.max(L + facts(window, &row.name, &row.detail, 0));
+        widest = widest.max(L + measure.facts(&row.name, &row.detail, 0));
         history = spaced([
-            button_width(window, "Close", false, true, false)
-                .max(button_width(window, "Open", false, true, false)),
+            measure
+                .button("Close", false, true, false)
+                .max(measure.button("Open", false, true, false)),
             menu_width(),
         ]);
+        measure.end_row();
     }
     let facts = widest.ceil() + px(2.0);
     let read_names = ledger
@@ -296,10 +314,17 @@ fn columns(window: &mut Window, ledger: &Ledger) -> Columns {
         .flat_map(|(_, runs)| runs)
         .filter_map(|run| run.read.as_ref())
         .flat_map(|read| &read.rows)
-        .map(|row| kit::measure::width(window, Type::Strong, &row.name))
+        .map(|row| {
+            let width = measure.width(Type::Strong, &row.name);
+            measure.end_row();
+            width
+        })
         .fold(px(0.0), Pixels::max)
         .ceil()
         .min((facts - L * 2.0).max(px(80.0)));
+    for table in widths.words.values_mut() {
+        table.retain(|_, (_, used)| std::mem::take(used));
+    }
     Columns {
         // A pixel of slack per side, so rounding never cuts a last letter.
         facts,
@@ -328,6 +353,7 @@ pub(crate) struct LedgerColumn {
     /// heading, a reason or an unread file is no object (`row_id`).
     index: Rc<kit::RowIndex>,
     columns: Rc<Columns>,
+    widths: Widths,
     list: gpui::ListState,
 }
 
@@ -410,12 +436,14 @@ impl LedgerColumn {
 }
 
 /// What the ledger's column cost, for a test: the blocks made (`made`), the rows measured
-/// (`measured`), the block lists made (`listed`) and the session links made (`links`).
+/// (`measured`), the rows visited while filtering (`visited`), the block lists made (`listed`)
+/// and the session links made (`links`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct LedgerWork {
     pub made: usize,
     pub measured: usize,
+    pub visited: usize,
     pub listed: usize,
     pub links: usize,
 }
@@ -460,9 +488,18 @@ fn ledger_body(
     let same = same_body
         && kept.is_some_and(|kept| kept.found.revision() == found.revision() && kept.open == open);
     if !same || kept.is_some_and(|kept| kept.scale != scale) {
+        let mut widths = root
+            .pages
+            .encounters
+            .ledger
+            .as_mut()
+            .filter(|kept| kept.scale == scale)
+            .map(|kept| std::mem::take(&mut kept.widths))
+            .unwrap_or_default();
+        let kept = root.pages.encounters.ledger.as_ref();
         let columns = match kept {
             Some(kept) if same_body && kept.scale == scale => kept.columns.clone(),
-            _ => Rc::new(columns(window, ledger)),
+            _ => Rc::new(columns(window, ledger, &mut widths)),
         };
         let (blocks, index): (Rc<[Slot]>, _) = match kept {
             Some(kept) if same => (kept.blocks.clone(), kept.index.clone()),
@@ -490,6 +527,7 @@ fn ledger_body(
             scale,
             blocks,
             index,
+            widths,
             columns,
             list,
         });
@@ -783,7 +821,7 @@ impl Slot {
             Self::Session { at, .. } => Block::Session(&history.sessions[at].0),
             Self::Past(session, at) => Block::Past(&history.sessions[session].1[at].path),
             Self::Unreadables(_) => Block::Named("history-unreadable"),
-            Self::Unreadable(at) => Block::PastUnreadFile(&history.unreadable[at].path),
+            Self::Unreadable(at) => Block::PastUnreadFile(&ledger.unread[at].path),
         }
     }
 }
@@ -799,25 +837,29 @@ fn slots(
     if !ledger.issues.is_empty() {
         slots.push(Slot::Issues);
     }
-    let runs: Vec<usize> = (0..ledger.in_progress.len())
-        .filter(|&at| found.keeps_run(&ledger.in_progress[at].path))
-        .collect();
+    let mut runs = Vec::new();
+    let mut unread = Vec::new();
+    let mut ready = Vec::new();
+    let mut groups = Vec::new();
+    let mut past = Vec::new();
+    for &row in found {
+        work(|work| work.visited += 1);
+        match row {
+            LedgerRow::Run(at) => runs.push(Slot::Run(at)),
+            LedgerRow::Unread(at) => unread.push(at),
+            LedgerRow::Ready(at) => ready.push(Slot::ReadyRow(at)),
+            LedgerRow::Group(set, at) => groups.push((set, at)),
+            LedgerRow::Past(session, at) => past.push((session, at)),
+        }
+    }
     slots.push(Slot::InProgress(runs.len()));
     if ledger.in_progress_reason.is_some() {
         slots.push(Slot::InProgressReason);
     }
-    slots.extend(runs.into_iter().map(Slot::Run));
-    // Beside the rows and outside their count: a file of the run folder that does not read,
-    // whose fight may be unfinished (#1165).
-    slots.extend(
-        (0..ledger.unread.len())
-            .filter(|&at| found.keeps_run(&ledger.unread[at].path))
-            .map(Slot::UnreadFile),
-    );
+    slots.extend(runs);
+    // An unread file may hold an unfinished fight, so it appears here and in History.
+    slots.extend(unread.iter().copied().map(Slot::UnreadFile));
     slots.push(Slot::InProgressEnd);
-    let ready: Vec<usize> = (0..ledger.ready.len())
-        .filter(|&at| found.keeps_encounter(&ledger.ready[at].path))
-        .collect();
     slots.push(Slot::Ready(ready.len()));
     if ledger.ready_blocked.is_some() {
         slots.push(Slot::ReadyBlocked);
@@ -827,97 +869,48 @@ fn slots(
     } else if ready.is_empty() {
         slots.push(Slot::ReadyNone("No encounter name holds these words."));
     }
-    slots.extend(ready.into_iter().map(Slot::ReadyRow));
+    slots.extend(ready);
     slots.push(Slot::ReadyEnd);
     if ledger.groups.is_empty() {
         slots.push(Slot::NoGroups);
     } else {
-        let sets: Vec<Vec<usize>> = ledger
-            .groups
-            .iter()
-            .map(|set| {
-                (0..set.rows.len())
-                    .filter(|&at| found.keeps_group(&set.rows[at].path))
-                    .collect()
-            })
-            .collect();
-        slots.push(Slot::Groups(if found.searching() {
-            sets.iter().map(Vec::len).sum()
-        } else {
-            ledger.group_count
-        }));
+        slots.push(Slot::Groups(groups.len()));
         if groups_open {
-            let mut first = true;
-            for (at, rows) in sets.into_iter().enumerate() {
-                if rows.is_empty() {
-                    continue;
-                }
+            for (i, rows) in groups.chunk_by(|a, b| a.0 == b.0).enumerate() {
                 slots.push(Slot::Set {
-                    at,
+                    at: rows[0].0,
                     count: rows.len(),
-                    first: std::mem::take(&mut first),
+                    first: i == 0,
                 });
-                slots.extend(rows.into_iter().map(|row| Slot::Group(at, row)));
+                slots.extend(rows.iter().map(|&(set, row)| Slot::Group(set, row)));
             }
         }
     }
     slots.push(Slot::GroupsEnd);
-    history_slots(&ledger.history, found, history_open, &mut slots);
-    slots
-}
-
-/// History's blocks: its heading, then each session's heading and runs while it is open (a run
-/// read in place opens it), then the files it cannot read.
-fn history_slots(history: &History, found: &LedgerFound, open: bool, slots: &mut Vec<Slot>) {
-    if history.reason.is_some() {
+    if ledger.history.reason.is_some() {
         slots.push(Slot::HistoryReason);
-        return;
+        return slots;
     }
-    let forced = history
-        .sessions
-        .iter()
-        .flat_map(|(_, runs)| runs)
-        .any(|run| run.read.is_some());
-    let open = open || forced;
-    let kept: Vec<Vec<usize>> = history
-        .sessions
-        .iter()
-        .map(|(_, runs)| {
-            (0..runs.len())
-                .filter(|&at| found.keeps_run(&runs[at].path))
-                .collect()
-        })
-        .collect();
-    let count = if found.searching() {
-        kept.iter().map(Vec::len).sum()
-    } else {
-        history.count
-    };
-    slots.push(Slot::History { count, open });
-    if !open {
-        return;
-    }
-    // Each session's heading and each run (with its read rows when open) is a block of its own,
-    // so the window keeps the run at the top by its file.
-    let mut first = true;
-    for (at, runs) in kept.into_iter().enumerate() {
-        if runs.is_empty() {
-            continue;
+    let open = history_open || ledger.history.reading;
+    slots.push(Slot::History {
+        count: past.len(),
+        open,
+    });
+    if open {
+        for (i, rows) in past.chunk_by(|a, b| a.0 == b.0).enumerate() {
+            slots.push(Slot::Session {
+                at: rows[0].0,
+                count: rows.len(),
+                first: i == 0,
+            });
+            slots.extend(rows.iter().map(|&(session, run)| Slot::Past(session, run)));
         }
-        slots.push(Slot::Session {
-            at,
-            count: runs.len(),
-            first: std::mem::take(&mut first),
-        });
-        slots.extend(runs.into_iter().map(|run| Slot::Past(at, run)));
+        if !unread.is_empty() {
+            slots.push(Slot::Unreadables(unread.len()));
+            slots.extend(unread.into_iter().map(Slot::Unreadable));
+        }
     }
-    let unread: Vec<usize> = (0..history.unreadable.len())
-        .filter(|&at| found.keeps_run(&history.unreadable[at].path))
-        .collect();
-    if !unread.is_empty() {
-        slots.push(Slot::Unreadables(unread.len()));
-        slots.extend(unread.into_iter().map(Slot::Unreadable));
-    }
+    slots
 }
 
 /// The block `slot` of the ledger, made when it comes into view.
@@ -1036,9 +1029,7 @@ fn block(
             .into_any_element(),
         Slot::Unreadable(at) => div()
             .pl(L)
-            .child(reason(SharedString::from(
-                history.unreadable[at].words.clone(),
-            )))
+            .child(reason(SharedString::from(ledger.unread[at].words.clone())))
             .into_any_element(),
     }
 }

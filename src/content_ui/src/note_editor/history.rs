@@ -14,6 +14,7 @@ use std::collections::VecDeque;
 use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use unicode_segmentation::UnicodeSegmentation as _;
 
 /// How many changes the log keeps: a view further behind takes the words whole.
 const LOG: usize = 64;
@@ -82,40 +83,60 @@ impl Change {
 /// ones before it leave: the one reading of words that come whole (the app's own write, an act,
 /// words from the file). It is read line by line (a line diff): a line both words hold whole is
 /// the same line, so a view's selection and a DM's late edit in it keep to it, whatever changed
-/// above and below it. Each run of added, removed or changed lines is one change, cut to the
-/// bytes that differ inside it. Empty when the words are the same.
+/// above and below it. Within changed lines we match words too, so an edit of a word between
+/// two changes on its line stays on that word. Empty when the words are the same.
 pub fn changes_between(old: &str, new: &str) -> Vec<Change> {
     if old == new {
         return Vec::new();
     }
-    // Each line with its line ending, and where each starts.
-    fn lines(words: &str) -> (Vec<&str>, Vec<usize>) {
-        let lines: Vec<&str> = words.split_inclusive('\n').collect();
-        let mut starts = Vec::with_capacity(lines.len() + 1);
+    // The lines or words, including separators, and where each starts.
+    fn parts<'a>(iter: impl Iterator<Item = &'a str>) -> (Vec<&'a str>, Vec<usize>) {
+        let parts: Vec<_> = iter.collect();
+        let mut starts = Vec::with_capacity(parts.len() + 1);
         let mut at = 0;
-        for line in &lines {
+        for part in &parts {
             starts.push(at);
-            at += line.len();
+            at += part.len();
         }
         starts.push(at);
-        (lines, starts)
+        (parts, starts)
     }
-    let ((old_lines, old_starts), (new_lines, new_starts)) = (lines(old), lines(new));
+    let (old_lines, old_starts) = parts(old.split_inclusive('\n'));
+    let (new_lines, new_starts) = parts(new.split_inclusive('\n'));
     let mut changes = Vec::new();
-    // How much longer the words are after the changes made so far.
-    let mut moved = 0isize;
-    for (old_lines, new_lines) in line_hunks(&old_lines, &new_lines).ranges() {
-        let was = old_starts[old_lines.start]..old_starts[old_lines.end];
-        let now = new_starts[new_lines.start]..new_starts[new_lines.end];
-        let (prefix, suffix) = common(&old[was.clone()], &new[now.clone()], usize::MAX);
-        let change = Change {
-            at: (was.start as isize + moved) as usize + prefix,
+    let mut push = |at: usize, was: &str, now: &str| {
+        let (prefix, suffix) = common(was, now, usize::MAX);
+        changes.push(Change {
+            // All earlier changes have landed, so this change starts at its new byte.
+            at: at + prefix,
             old: was.len() - prefix - suffix,
             new: now.len() - prefix - suffix,
-        };
-        if change.old != 0 || change.new != 0 {
-            moved += change.new as isize - change.old as isize;
-            changes.push(change);
+        });
+    };
+    let lines = line_hunks(&old_lines, &new_lines);
+    // All word comparisons share one budget. A large rewrite that already reached the
+    // limit on lines gets no second pass.
+    let mut steps = if matches!(lines, LineHunks::OverLimit { .. }) {
+        LINE_STEPS
+    } else {
+        0
+    };
+    for (a, b) in lines.ranges() {
+        let at = new_starts[b.start];
+        let was = &old[old_starts[a.start]..old_starts[a.end]];
+        let now = &new[at..new_starts[b.end]];
+        if was.is_empty() || now.is_empty() || steps >= LINE_STEPS {
+            push(at, was, now);
+            continue;
+        }
+        let (left, left_at) = parts(was.split_word_bounds());
+        let (right, right_at) = parts(now.split_word_bounds());
+        for (a, b) in compare(&left, &right, &mut steps).ranges() {
+            push(
+                at + right_at[b.start],
+                &was[left_at[a.start]..left_at[a.end]],
+                &now[right_at[b.start]..right_at[b.end]],
+            );
         }
     }
     changes
@@ -151,6 +172,11 @@ impl LineHunks {
 /// The runs of lines `old` and `new` differ in: the shortest edit (Myers' comparison, after the
 /// lines both start and end with), within `LINE_STEPS` steps; past them, one run.
 pub(crate) fn line_hunks(old: &[&str], new: &[&str]) -> LineHunks {
+    compare(old, new, &mut 0)
+}
+
+/// The same comparison for lines and for the words of a changed run of lines.
+fn compare(old: &[&str], new: &[&str], steps: &mut usize) -> LineHunks {
     let head = old.iter().zip(new).take_while(|(a, b)| a == b).count();
     let tail = old[head..]
         .iter()
@@ -176,7 +202,6 @@ pub(crate) fn line_hunks(old: &[&str], new: &[&str]) -> LineHunks {
     let mut furthest = vec![0isize; 2 * reach + 3];
     let at = |k: isize| (k + reach as isize + 1) as usize;
     let mut trace: Vec<Vec<isize>> = Vec::new();
-    let mut steps = 0usize;
     let mut end = None;
     'edits: for d in 0..=reach as isize {
         for k in (-d..=d).step_by(2) {
@@ -186,14 +211,14 @@ pub(crate) fn line_hunks(old: &[&str], new: &[&str]) -> LineHunks {
                 furthest[at(k - 1)] + 1
             };
             let mut y = x - k;
-            steps += 1;
+            *steps += 1;
             while x < n && y < m && a[x as usize] == b[y as usize] {
                 x += 1;
                 y += 1;
-                steps += 1;
+                *steps += 1;
             }
             furthest[at(k)] = x;
-            if steps > LINE_STEPS {
+            if *steps > LINE_STEPS {
                 return LineHunks::OverLimit {
                     old: head..old.len() - tail,
                     new: head..new.len() - tail,
@@ -245,7 +270,7 @@ pub(crate) fn line_hunks(old: &[&str], new: &[&str]) -> LineHunks {
 }
 
 /// One write in the log: from revision `from` to `to`, the changes it made (one for an edit or
-/// a step; one for each run of lines a write of whole words changed, `changes_between`), and
+/// a step; one for each changed span in a write of whole words, `changes_between`), and
 /// the selection it leaves when it states one (Undo's, an own write's caret). A view at `from`
 /// moves its selection through the changes, or takes the stated one. A step's selection
 /// (Ctrl+Z, Ctrl+Y) is the asking view's only (`path`): another view of the note keeps its own

@@ -101,7 +101,7 @@ impl Words {
         source: Option<&Map>,
     ) {
         if let Some(source) = source
-            && let Some(range) = borrowed_range(text, parsed)
+            && let Some(range) = splat_content::markdown_events::borrowed_range(text, parsed)
         {
             self.append_event(text, look, line, parsed, range, Some(source));
         } else {
@@ -2560,15 +2560,6 @@ fn fill_source_lines(
     }
     fill(lines.len(), &mut covered, &mut filled);
     filled
-}
-
-fn borrowed_range(text: &CowStr<'_>, parsed: &str) -> Option<Range<usize>> {
-    let CowStr::Borrowed(words) = text else {
-        return None;
-    };
-    let start = words.as_ptr().addr().checked_sub(parsed.as_ptr().addr())?;
-    let end = start + words.len();
-    (end <= parsed.len()).then_some(start..end)
 }
 
 fn section_rule(level: HeadingLevel, dense: bool) -> bool {

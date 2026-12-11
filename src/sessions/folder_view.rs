@@ -32,6 +32,12 @@ impl Sessions {
     /// (`crate::SettingsForm::SessionFolder`).
     pub fn folder_unsaved(&self) -> bool {
         self.campaign.as_ref().is_some_and(|campaign| {
+            if self.folder_text == self.saved_folder_text {
+                return false;
+            }
+            if self.folder.is_none() {
+                return true;
+            }
             super::super::resolve(campaign, &self.folder_text)
                 .ok()
                 .as_deref()
@@ -83,8 +89,13 @@ impl Sessions {
         };
         if let Ok(saved) = super::super::folder_setting(&campaign) {
             self.folder_text = saved;
+            self.saved_folder_text.clone_from(&self.folder_text);
+        } else {
+            self.folder_text.clone_from(&self.saved_folder_text);
         }
-        self.folder_error = None;
+        if self.folder.is_some() {
+            self.folder_error = None;
+        }
     }
 
     /// `Save folder`, or one of the warning's two choices.

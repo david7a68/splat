@@ -72,10 +72,13 @@ mod tests {
     /// - `sessions::page`: the stop (`stop_recorder`), `Sessions::settle_words`, and the page's
     ///   disk look and folder scan (`Sessions::poll`), so a test that holds the clock decides
     ///   when they come due.
+    /// - `timeline`: the edit that starts a save timer and the poll that saves and checks
+    ///   for file changes.
     const READS: &[(&str, usize)] = &[
         ("src/design/results.rs", 4),
         ("src/recording.rs", 5),
         ("src/sessions/page.rs", 4),
+        ("src/timeline.rs", 2),
     ];
 
     #[test]

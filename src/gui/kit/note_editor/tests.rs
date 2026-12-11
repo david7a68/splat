@@ -451,6 +451,10 @@ fn row_starts(input: &gpui_component::input::TextareaState, text: &str) -> Vec<u
 }
 
 fn show(shell: &mut Shell, words: &str) -> Pair {
+    show_with_plain_type(shell, words, Type::Prose)
+}
+
+fn show_with_plain_type(shell: &mut Shell, words: &str, ty: Type) -> Pair {
     let kept: Rc<RefCell<Option<(NoteHandle, EditorHandle)>>> = Rc::default();
     let draft = Rc::new(RefCell::new(TestDraft::default()));
     {
@@ -542,6 +546,7 @@ fn show(shell: &mut Shell, words: &str) -> Pair {
                             .handle(&plain)
                             .name("Plain editor")
                             .markdown_source()
+                            .text_type(ty)
                             .fill()
                             .on_change(move |now: &str, _, _| {
                                 *typed_plain.borrow_mut() = now.to_owned();
@@ -7850,7 +7855,7 @@ fn the_keyboard_stays_through_a_crossing() {
     );
 }
 
-/// K11: the seat's type: a heading's own, `Mono` for a table, else `Prose`.
+/// K11: a heading's own type, a table in Mono and code in Mono on the prose lines.
 #[test]
 fn a_heading_seat_takes_the_heading_type() {
     let mut shell = Shell::new("gpui-note-editor-type", Seed::Campaign);
@@ -7871,6 +7876,20 @@ fn a_heading_seat_takes_the_heading_type() {
             "{words}: the seat's type is {ty:?}"
         );
     }
+    // The code block keeps the written Reader's line height while its letters are monospaced.
+    let code = NOTE.find("let toll").unwrap();
+    pair.reset(&mut shell, Which::Note, NOTE, code..code, false);
+    let note = pair.note.clone();
+    shell.update(move |_, _, cx| {
+        let at = |offset: usize| note.bounds_at(code + offset, cx).unwrap();
+        assert_eq!(at(0).size.height, Type::Prose.line_px());
+        let narrow = at(1).left() - at(0).left();
+        let wide = at(6).left() - at(5).left();
+        assert!(
+            narrow > px(0.0) && (narrow - wide).abs() < px(0.1),
+            "an open code block gives l and o the same width: {narrow:?}, {wide:?}"
+        );
+    });
     // The text area fits the rows its words wrap to in the seat's type: a long table row opened
     // from a paragraph (a narrower type) shows every row, with nothing to scroll, after only the
     // frames the editor asks for (the read delivers them: `update_unsettled`).
@@ -8160,6 +8179,19 @@ fn opening_a_block_moves_nothing_else() {
             (open, drawn) => differ.push(format!(
                 "at {width} px, the open item's words start at {open:?}, drawn at {drawn:?}"
             )),
+        }
+    }
+    // The Reader draws an item in a quote in the italic face. Its widths differ from the
+    // upright face, even when the space for the words stays the same.
+    let words = format!("Before.\n\n> - {item}\n\nAfter.\n");
+    let start = words.find(item).expect("the quoted item");
+    let pair = show(&mut shell, &words);
+    for width in sweep_widths() {
+        NOTE_WIDTH.with(|kept| kept.set(width));
+        shell.update(|_, _, cx| cx.notify());
+        let item_words = start..start + item.len();
+        if let Err(error) = wrap_breaks(&mut shell, &pair.note, &words, item_words, "An item") {
+            differ.push(format!("at {width} px, the quoted item: {error}"));
         }
     }
     NOTE_WIDTH.with(|kept| kept.set(520.0));
@@ -9597,6 +9629,14 @@ fn each_gesture_on_each_kind_of_letter_agrees_with_the_plain_editor() {
         ),
     ];
     for (name, words, bytes) in cases {
+        // A fixed distance from a caret must cross the same letters in both editors.
+        // The blank lines are in a fenced code block, whose spaces are monospaced.
+        let pair = if words.starts_with("```") {
+            show_with_plain_type(&mut shell, &words, Type::Mono)
+        } else {
+            show(&mut shell, &words)
+        };
+        pair.match_plain_wrap(&mut shell);
         for a in bytes {
             assert!(words.is_char_boundary(a), "{name} at {a}");
             for kind in 0..9 {

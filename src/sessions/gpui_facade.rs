@@ -247,6 +247,11 @@ impl Sessions {
         &self.notes
     }
 
+    /// The revision used by the session id index (`note_places`).
+    pub fn gv_notes_revision(&self) -> crate::design::memo::Revision {
+        self.notes.revision()
+    }
+
     pub fn gv_templates(&self) -> &[Template] {
         &self.templates
     }
@@ -384,10 +389,10 @@ impl Sessions {
 
     /// `Details`: the same fields for this session.
     pub fn gv_edit_details(&mut self) {
-        if let Some(note) = self.gv_selected_note().cloned() {
+        if let Some(note) = self.gv_selected_note() {
             self.form = Some(
                 Form {
-                    editing: Some(note.id),
+                    editing: Some(note.clone()),
                     number: note.number.to_string(),
                     title: note.title.clone(),
                     date: note.date.clone(),
@@ -3168,6 +3173,7 @@ pub struct RecordingChoice {
 }
 
 pub struct MarkerRow {
+    pub suggestion: std::sync::Arc<super::Suggestion>,
     pub index: usize,
     pub icon: &'static str,
     pub title: String,
@@ -3194,13 +3200,15 @@ pub enum RecordingAct {
     AgainNotNow,
     AgainReplace,
     Cancel,
-    AddMarker(usize),
-    ReadMarker(usize),
+    AddMarker(std::sync::Arc<super::Suggestion>),
+    ReadMarker(std::sync::Arc<super::Suggestion>),
     OpenEvent(String),
 }
 
 /// The text of a recording being read (`reading_view`).
 pub struct ReadingView {
+    pub opened: bool,
+    pub marker: Option<MarkerLine>,
     pub name: String,
     /// The texts it has, and the one shown.
     pub views: Vec<(u8, &'static str)>,
@@ -3211,7 +3219,20 @@ pub struct ReadingView {
     pub draft_note: bool,
     pub part: usize,
     pub times: Vec<String>,
-    pub body: String,
+    pub body: std::sync::Arc<str>,
+}
+
+pub struct MarkerLine {
+    pub words: std::sync::Arc<str>,
+    pub after: std::sync::Arc<str>,
+    pub path: PathBuf,
+    pub action: MarkerAction,
+}
+
+pub enum MarkerAction {
+    Changed,
+    Added(String),
+    Add(std::sync::Arc<super::Suggestion>),
 }
 
 fn made_of(index: u8) -> super::Made {
@@ -3277,7 +3298,7 @@ impl Sessions {
         }
         let c = crate::design::colors();
         let banner_primary = self.banner_has_primary(settings, self.run_open);
-        let recordings = self.recordings.clone();
+        let recordings = &self.recordings;
         let recovery = self.recording_recovery_row();
         let destination_at = recordings.iter().position(|recording| {
             !recording.summary
@@ -3291,7 +3312,8 @@ impl Sessions {
         });
         let primary_at = recovery.or(destination_at);
         let record_again_at = self.record_again_row();
-        let days = crate::timeline::day_numbers(book.events());
+        let shape = book.shape();
+        let days = shape.days();
         recordings
             .iter()
             .enumerate()
@@ -3566,23 +3588,11 @@ impl Sessions {
                 let markers = recording
                     .markers
                     .iter()
-                    .enumerate()
-                    .map(|(index, marker)| {
-                        let title = if marker.title.is_empty() {
-                            marker.kind.word().to_owned()
-                        } else {
-                            marker.title.clone()
-                        };
-                        let key = marker.key(&recording.name);
-                        let added = book.event_of_marker(&key).map(|event| event.id.clone());
-                        let mut facts = vec![marker.kind.word()];
-                        for fact in [&marker.duration, &marker.place] {
-                            if !fact.is_empty() {
-                                facts.push(fact);
-                            }
-                        }
+                    .map(|suggestion| {
+                        let marker = &suggestion.marker;
+                        let added = book.event_of_marker(&suggestion.key).map(|event| event.id.clone());
                         let placement = added.as_ref().map_or_else(String::new, |id| {
-                            let at = book.events().iter().position(|event| event.id == *id);
+                            let at = book.position(id);
                             let before = at.and_then(|at| at.checked_sub(1));
                             before.map_or_else(
                                 || "First on the timeline".to_owned(),
@@ -3592,12 +3602,12 @@ impl Sessions {
                             )
                         });
                         MarkerRow {
-                            index,
+                            index: suggestion.index,
+                            suggestion: suggestion.clone(),
                             icon: crate::timeline::kind_icon(marker.kind),
-                            title,
-                            at: (!marker.at.is_empty() && recording.marked)
-                                .then(|| marker.at.clone()),
-                            facts: facts.join(" · "),
+                            title: suggestion.title.clone(),
+                            at: (!marker.at.is_empty()).then(|| marker.at.clone()),
+                            facts: suggestion.facts.clone(),
                             placement,
                             added,
                         }
@@ -3695,32 +3705,37 @@ impl Sessions {
                     job.cancel();
                 }
             }
-            RecordingAct::AddMarker(index) => {
-                if book.unreadable().is_some() {
+            RecordingAct::AddMarker(ref suggestion) | RecordingAct::ReadMarker(ref suggestion) => {
+                let Some(text) = suggestion.current_text(&recording) else {
+                    self.refresh_recordings();
+                    if self.reading.is_none() {
+                        self.say(
+                            crate::design::Tone::Warning,
+                            "The recording changed. Read its events again.".to_owned(),
+                            None,
+                        );
+                    }
                     return;
-                }
-                if let Some(marker) = recording.markers.get(index) {
-                    let key = marker.key(&recording.name);
-                    let id = book.add_marker(marker, &key, session);
+                };
+                if matches!(act, RecordingAct::ReadMarker(_)) {
+                    self.open_reading(
+                        &recording,
+                        suggestion.made,
+                        Some((suggestion.clone(), text)),
+                    );
+                } else if book.unreadable().is_none()
+                    && book.event_of_marker(&suggestion.key).is_none()
+                {
+                    let id = book.add_marker(&suggestion.marker, &suggestion.key, session);
                     book.save();
-                    let title = if marker.title.is_empty() {
-                        marker.kind.word()
-                    } else {
-                        marker.title.as_str()
-                    };
                     self.markers.record(super::kept::MarkerAdd {
                         owner: super::kept::OfSession {
                             root: self.folder.clone().unwrap_or_default(),
                             session,
                         },
                         id,
-                        title: title.to_owned(),
+                        title: suggestion.title.clone(),
                     });
-                }
-            }
-            RecordingAct::ReadMarker(index) => {
-                if let Some(marker) = recording.markers.get(index) {
-                    self.open_reading(&recording, super::Made::Marked, Some(&marker.at.clone()));
                 }
             }
             RecordingAct::OpenEvent(id) => self.wants_event = Some(id),
@@ -3728,12 +3743,8 @@ impl Sessions {
     }
 
     /// The recording text being read (`reading_view`).
-    pub fn gv_reading_view(&mut self) -> Option<ReadingView> {
-        let in_notes = self
-            .draft
-            .as_ref()
-            .map_or(String::new(), |draft| draft.body.as_str().to_owned());
-        let recordings = self.recordings.clone();
+    pub fn gv_reading_view(&mut self, book: &Book) -> Option<ReadingView> {
+        let recordings = &self.recordings;
         let reading = self.reading.as_mut()?;
         let path = reading.recording.clone();
         let views = [
@@ -3753,18 +3764,42 @@ impl Sessions {
         })
         .map(|made| (made_index(made), made.word()))
         .collect();
-        if reading
+        let opened = reading
             .shown
             .as_ref()
-            .is_none_or(|shown| shown.part != reading.part)
-        {
+            .is_none_or(|shown| shown.part != reading.part);
+        if opened {
             reading.shown = Some(super::ShownPart::of(reading));
         }
+        let shown = reading.shown.as_ref()?;
+        let marker = shown.line.as_ref().map(|line| {
+            let suggestion = &line.suggestion;
+            let listed = recordings
+                .iter()
+                .any(|recording| recording.path == path && suggestion.listed(recording));
+            let action = if !listed {
+                MarkerAction::Changed
+            } else if let Some(event) = book.event_of_marker(&suggestion.key) {
+                MarkerAction::Added(event.id.clone())
+            } else {
+                MarkerAction::Add(suggestion.clone())
+            };
+            MarkerLine {
+                words: line.words.clone(),
+                after: line.after.clone(),
+                path: path.clone(),
+                action,
+            }
+        });
         let add_to_notes = (reading.made == super::Made::Summary).then(|| {
             let summary = crate::sessions::nested_in_note(reading.parts[0].1.trim());
-            in_notes.contains(summary.trim())
+            self.draft
+                .as_ref()
+                .is_some_and(|draft| draft.body.as_str().contains(summary.trim()))
         });
         Some(ReadingView {
+            opened,
+            marker,
             name: reading.name.clone(),
             views,
             made: made_index(reading.made),
@@ -3776,11 +3811,7 @@ impl Sessions {
             ),
             part: reading.part,
             times: reading.parts.iter().map(|(time, _)| time.clone()).collect(),
-            body: reading
-                .shown
-                .as_ref()
-                .map(|shown| shown.body.clone())
-                .unwrap_or_default(),
+            body: shown.body.clone(),
         })
     }
 

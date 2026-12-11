@@ -316,6 +316,11 @@ fn a_party_made_by_hand() {
             "Ana's row has the mark"
         );
         shell.capture(&format!("party__15-changed-on-disk__{w}x{h}"));
+        assert!(
+            !shell.update(|root, window, cx| root.should_close(window, cx)),
+            "closing would lose the character form"
+        );
+        shell.click("Keep editing");
 
         // Discard reads the folder again. Then a note whose level is mistyped lands (a sync, found
         // at the app's check of its files): it is named, and Ana stays.

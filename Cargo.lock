@@ -6752,6 +6752,7 @@ dependencies = [
  "splat-trackers",
  "tempfile",
  "tungstenite",
+ "unicode-segmentation",
  "uuid",
  "zeroize",
 ]

@@ -816,14 +816,16 @@ fn save_row(
     .key("Ctrl+S")
     .blocked(state.save_blocked().map(str::to_owned))
     .on_click(save);
-    let mut line = kit::h_flex()
+    let mut line = kit::wrapping_row()
         .gap(theme::S)
         .min_h(theme::Density::Scan.control())
         .child({
             let status = state.status();
             // Named for the harness by its word (`Save row: Invalid`).
             kit::target(
-                kit::status(&kit::Status::of(&status)).relative(),
+                kit::status(&kit::Status::of(&status))
+                    .relative()
+                    .flex_none(),
                 format!("Save row: {}", status.word),
             )
         });

@@ -37,7 +37,7 @@ use crate::{
     persistence::Campaign,
 };
 use serde_yaml_ng::Value;
-use splat::content::Entry;
+use splat::content::{Entry, links};
 use splat_content_ui::note_editor::normalise_line_endings;
 // A note's headings are read next to its words (`note_draft::headings`), which keep them per
 // revision (`NoteBody::headings`).
@@ -743,6 +743,16 @@ fn write_new_io(path: &Path, text: &str) -> std::io::Result<()> {
 /// Change a note's title or date, and leave any other property the DM added.
 pub fn update_details(note: &Note, title: &str, date: &str, number: u32) -> Result<Note, String> {
     let text = fs::read_to_string(&note.path).map_err(|error| not_read(&error))?;
+    // A body edit can stay. A replacement session or changed details must be seen before
+    // they can be edited. The guarded write below also checks for changes after this read.
+    if !parse_note(&note.path, &text).is_some_and(|current| {
+        current.id == note.id
+            && current.number == note.number
+            && current.title == note.title
+            && current.date == note.date
+    }) {
+        return Err(NOTE_CHANGED.to_owned());
+    }
     let patched = patch_fields(
         &text,
         &[
@@ -976,7 +986,7 @@ pub struct Recording {
     /// A retained processing failure, cancellation, or recorder stop.
     pub status: Option<String>,
     /// The events an LLM marked. The DM chooses which go on the timeline.
-    pub markers: Vec<crate::timeline::Marker>,
+    pub(crate) markers: Vec<std::sync::Arc<page::Suggestion>>,
 }
 
 impl Recording {
@@ -1034,14 +1044,7 @@ pub fn list_recordings(folder: &Path, session: Uuid) -> Vec<Recording> {
             review: crate::processing::review_path(&path).exists(),
             warning: fs::read_to_string(crate::processing::warning_path(&path)).ok(),
             status: fs::read_to_string(path.with_extension("state.txt")).ok(),
-            markers: [
-                crate::processing::marked_path(&path),
-                crate::processing::summary_path(&path),
-            ]
-            .iter()
-            .filter_map(|made| fs::read_to_string(made).ok())
-            .flat_map(|text| crate::timeline::parse_markers(&text))
-            .collect(),
+            markers: page::Suggestion::list(&path),
             path,
         })
         .collect();
@@ -1795,7 +1798,7 @@ pub fn linked_names_in(body: &str, headings: &Headings) -> Vec<String> {
         .blocks(body, 0..body.len())
         .filter(|block| !matches!(block.kind, Kind::Code { .. }))
         .flat_map(|block| each_linked_name(&body[block.lines]))
-        .filter(|name| seen.insert(name.clone()))
+        .filter(|name| seen.insert(links::fold(name)))
         .collect()
 }
 
@@ -1849,7 +1852,7 @@ pub fn rename_links(body: &mut String, old: &str, new: &str) -> bool {
         let event = splat::content::links::LinkText::of(name).event().is_some();
         if !excluded.iter().any(|range| range.contains(&offset))
             && !event
-            && target.trim().eq_ignore_ascii_case(old)
+            && links::same_name(target.trim(), old)
             && (tail.starts_with('|') || tail.starts_with("]]"))
         {
             renamed.push_str(new);
@@ -2057,7 +2060,7 @@ impl Draft {
 
     /// `save`, by a recorded act (`Writer::Act`) or any other writer.
     fn save_as(&mut self, writer: Writer) {
-        if !matches!(self.state, DraftState::Unsaved | DraftState::Failed(_)) {
+        if !self.core.can_save() {
             return;
         }
         self.core.save_as(writer);
@@ -4274,6 +4277,19 @@ mod tests {
             "Not saved. No permission to save. Give your user account permission to change the file and its folder."
         );
         assert_eq!(fs::read_to_string(&path).unwrap(), before);
+        let changed = [
+            before.replace("2026-02-02", "2026-03-03"),
+            before.replace(&id.to_string(), &Uuid::from_u128(6).to_string()),
+        ];
+        for outside in changed {
+            fs::write(&path, &outside).unwrap();
+            assert_eq!(
+                update_details(&note, "Other", "2026-02-03", 4).unwrap_err(),
+                NOTE_CHANGED,
+                "an outside edit of details or another session at the path"
+            );
+            assert_eq!(fs::read_to_string(&path).unwrap(), outside);
+        }
     }
 
     #[test]

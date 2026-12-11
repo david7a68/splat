@@ -156,7 +156,7 @@ pub(super) fn list(
                 .child(actions),
         );
         if editing == Some(campaign_id) {
-            column = column.child(details_form(root, true, unwritable, cx));
+            column = column.child(details_form(root, cx));
         }
         column = column.child(kit::rule());
     }
@@ -384,9 +384,27 @@ pub(crate) fn save_details_key(root: &mut SplatRoot) -> bool {
     true
 }
 
+/// Editing this campaign in place keeps its drafts. An add, another campaign or a
+/// new location can change the folder those drafts belong to.
+fn form_lock(root: &SplatRoot) -> Option<&'static str> {
+    let campaigns = &root.app.campaigns;
+    if root.app.page == crate::Page::Campaign
+        && campaigns.active_campaign().is_some_and(|active| {
+            campaigns.editing() == Some(active.id)
+                && active.path == std::path::Path::new(campaigns.form_words().1.trim())
+        })
+    {
+        campaigns.list_lock(crate::campaigns::Campaigns::link_lock(
+            root.app.blocked_campaign_edit(),
+        ))
+    } else {
+        list_lock(root)
+    }
+}
+
 /// Add campaign or Save details: a new campaign's form closes.
 fn commit(root: &mut SplatRoot) {
-    if root.app.campaigns.form_reason_words().is_some() || list_lock(root).is_some() {
+    if root.app.campaigns.form_reason_words().is_some() || form_lock(root).is_some() {
         return;
     }
     if root.app.campaigns.commit_form() {
@@ -397,12 +415,8 @@ fn commit(root: &mut SplatRoot) {
 /// The details form of the campaign being edited: its name, its folder with Browse…, the
 /// folder's help, then a save row (its state and Discard or Cancel; Save details at the right).
 /// While a campaign change is blocked (`locked`), Save details waits with that reason.
-pub(crate) fn details_form(
-    root: &mut SplatRoot,
-    primary: bool,
-    locked: Option<&'static str>,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+pub(crate) fn details_form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
+    let locked = form_lock(root);
     let focus = root.app.campaigns.take_focus_name();
     let campaigns = &root.app.campaigns;
     let editing = campaigns.editing().unwrap_or_default();
@@ -429,11 +443,7 @@ pub(crate) fn details_form(
         } else {
             crate::design::save_row::Changed::Yes
         },
-        if primary {
-            crate::design::save_row::Primary::Draft
-        } else {
-            crate::design::save_row::Primary::Elsewhere
-        },
+        crate::design::save_row::Primary::Draft,
     )
     .cancels(None);
     if let Some(why) = locked.or(reason) {

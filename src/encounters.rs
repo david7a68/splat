@@ -1213,9 +1213,9 @@ impl Draft {
             group.check_delete(campaign)?;
         }
         // Each was checked against what is saved, and these are saved together.
-        let mut names = BTreeSet::from([self.name.trim().to_ascii_lowercase()]);
+        let mut names = BTreeSet::from([content::links::fold(self.name.trim())]);
         for name in self.groups.iter().filter_map(GroupDraft::linkable_name) {
-            if !names.insert(name.to_ascii_lowercase()) {
+            if !names.insert(content::links::fold(name)) {
                 return Err(format!(
                     "Group {name}: a group for any encounter needs a name of its own. Choose another name."
                 )
@@ -7470,7 +7470,9 @@ impl Encounters {
             // M4: the warning's two choices are the folder's commit while it leaves
             // runs; none while a run or the open encounter locks the folder (the save row
             // says why).
-            let mut warning = design::outcome::FaultMessage::new(&EncounterFault::RunsLeft(words));
+            let mut warning = design::outcome::FaultMessage::new(&EncounterFault::RunsLeft(
+                format!("{words} You cannot undo a move."),
+            ));
             if !run_open && !draft_open {
                 for (words, press) in [
                     ("Move runs and save", FooterPress::MoveRuns),
@@ -7633,7 +7635,7 @@ fn commit_options(
     match commit {
         OptionsCommit::Rules => {
             let options = written(drafts.rules.over(&saved.rules));
-            let result = options.save(active, text).map(|()| None);
+            let result = options.save(active, text);
             (options, result)
         }
         OptionsCommit::MoveRuns => (
@@ -7647,7 +7649,7 @@ fn commit_options(
                 if from.as_ref().ok() != Some(&to) {
                     runs_left(&from?, &to)?;
                 }
-                save_folder(folder, active, text).map(|()| None)
+                save_folder(folder, active, text)
             })();
             (written(saved.rules.clone()), result)
         }
@@ -7747,9 +7749,6 @@ fn roster_detail(detail: &str) -> String {
     );
     result.join(" · ")
 }
-
-#[cfg(any(test, feature = "test-support"))]
-pub use splat_content_ui::content_actions::{blocked_draft_switch_reason, draft_switch_reason};
 
 #[cfg(test)]
 mod tests {
@@ -8811,6 +8810,32 @@ mod tests {
         );
         encounters.refresh_now(&active, &[]);
         assert_eq!(encounters.run_folder(), Some("Typed later"));
+
+        // Both drafts take a committed write as saved, even if the system could not
+        // confirm it. A later edit of the same draft clears its warning.
+        encounters.set_roster_ties(saved_rules.initiative.roster_ties);
+        crate::file_batch::fail_folder_sync(true);
+        encounters.save_run_settings(&active);
+        crate::file_batch::fail_folder_sync(false);
+        let rules = (
+            encounters.settings_unsaved(),
+            encounters.settings.rules_error.is_some(),
+        );
+        encounters.refresh_now(&active, &[]);
+        crate::file_batch::fail_folder_sync(true);
+        encounters.save_run_folder(&active);
+        crate::file_batch::fail_folder_sync(false);
+        let folder = (
+            encounters.folder_unsaved(),
+            encounters.settings.folder_error.is_some(),
+        );
+        assert_eq!(
+            (rules, folder),
+            ((false, true), (false, true)),
+            "a save with a sync warning ends its draft and shows the warning"
+        );
+        encounters.refresh_now(&active, &[]);
+        encounters.set_run_folder("Typed again");
 
         // A failed rules commit keeps its answer through a folder commit.
         encounters.set_grouping(2);

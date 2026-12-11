@@ -50,8 +50,10 @@ pub struct State {
     /// The note editor's last words as the editor sent them, by session, so a change the
     /// program made (a load, an act) replaces the editor's words and the DM's typing never does.
     pub(super) note: note::State,
-    /// The New template form just opened: its name field takes the keyboard once.
-    pub(super) focus_template_name: bool,
+    /// One opening of a recording's text has its own scroll place.
+    reading: gpui::ScrollHandle,
+    /// Focus the template editor or name field once (New template or Keep editing).
+    pub(in crate::gui) focus_template: bool,
     /// The plan's scroll and what its last frame measured.
     pub(super) plan: plan::State,
     /// The plan's Add menus (Fight, Group) were open last frame: a search takes the keyboard
@@ -332,7 +334,7 @@ fn header(
                 .icon(icons::ADD)
                 .on_click(kit::clicked(cx, |root| {
                     root.app.sessions.gv_new_template();
-                    root.pages.sessions.focus_template_name = true;
+                    root.pages.sessions.focus_template = true;
                 }))
                 .into_any_element(),
         );

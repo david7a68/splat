@@ -248,7 +248,7 @@ impl ArrivalOffer {
         let in_plan = |group: &Arc<RunGroup>| {
             planned
                 .iter()
-                .any(|name| name.eq_ignore_ascii_case(&group.name))
+                .any(|name| splat::content::links::same_name(name, &group.name))
         };
         self.planned = offered
             .any

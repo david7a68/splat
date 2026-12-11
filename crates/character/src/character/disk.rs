@@ -543,8 +543,11 @@ mod tests {
             .next()
             .unwrap_or(source);
         for (call, allowed) in [
-            ("read_directory(", 2),
-            ("read_folder(", 1),
+            ("read_directory(", 1),
+            ("read_directory(campaign)", 1),
+            ("read_folder(", 2),
+            ("read_folder(campaign)", 1),
+            ("read_folder(root)", 1),
             ("required_references(", 1),
         ] {
             assert_eq!(

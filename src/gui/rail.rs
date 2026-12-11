@@ -172,7 +172,13 @@ fn switcher(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Div {
         let Some(id) = ids.get(*index).copied() else {
             return;
         };
-        if id != root.app.campaigns.active_id() {
+        if id != root.app.campaigns.active_id()
+            && root
+                .app
+                .campaigns
+                .switcher_lock(root.app.blocked_switch())
+                .is_none()
+        {
             root.app.campaigns.choose(id);
         }
         cx.notify();

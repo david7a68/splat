@@ -198,15 +198,79 @@ enum Capture {
         child: Child,
         errors: fs::File,
     },
-    /// `stop` took the child away.
+    /// The recorder needed more than the half second we can wait on the UI thread.
+    Finishing {
+        worker: std::thread::JoinHandle<()>,
+        restart: Option<Restart>,
+    },
+    /// The WAV has left the recorder.
     Done,
     #[cfg(any(test, feature = "test-support"))]
     Simulated,
 }
 
+/// Keep the .wav suffix for the host tools and the recording list. After a crash the
+/// recording is still on that list. Only this private file ever reaches a recorder or
+/// the header repair. Its final name is a request, never a reservation.
+struct RecordingFile {
+    private: tempfile::TempPath,
+    destination: PathBuf,
+}
+
+impl RecordingFile {
+    fn new(destination: PathBuf) -> Result<Self, String> {
+        let parent = destination.parent().unwrap_or_else(|| Path::new("."));
+        fs::create_dir_all(parent).map_err(splat_content::file_fault::on_make_folder(parent))?;
+        let private = tempfile::Builder::new()
+            .prefix(".splat-recording-")
+            .suffix(".wav")
+            .tempfile_in(parent)
+            .map_err(splat_content::file_fault::on_write(&destination))?
+            .into_temp_path();
+        Ok(Self {
+            private,
+            destination,
+        })
+    }
+
+    /// The child has closed its file. If a sync took the name, try the next numbered
+    /// name. On any other failure the private WAV itself stays in the recording list.
+    fn publish(&self) -> PathBuf {
+        let _ = repair_header(&self.private);
+        let mut path = self.destination.clone();
+        let stem = path
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        for number in 2.. {
+            match splat_campaign::file_batch::move_new(&self.private, &path) {
+                Ok(()) => return path,
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                    path.set_file_name(format!("{stem} ({number}).wav"));
+                }
+                Err(_) => return self.private.to_path_buf(),
+            }
+        }
+        unreachable!("a free recording name")
+    }
+}
+
+/// The input chosen when Record again was pressed. Only a retiring recorder can
+/// have a restart, and it returns it once, with its finished file.
+pub(crate) struct Restart {
+    pub tool: Tool,
+    pub input: Option<String>,
+}
+
+pub(crate) struct Finished {
+    pub path: PathBuf,
+    pub restart: Option<Restart>,
+}
+
 pub struct Recorder {
     capture: Capture,
-    path: PathBuf,
+    file: RecordingFile,
     health: Health,
     size: u64,
     grew: Instant,
@@ -246,23 +310,20 @@ enum StartFault {
 }
 
 impl Recorder {
-    /// Start at `path`, which must not exist yet.
+    /// Start a private capture beside the proposed path.
     pub fn start(tool: Tool, input: Option<&str>, path: PathBuf) -> Result<Self, String> {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)
-                .map_err(splat_content::file_fault::on_make_folder(parent))?;
-        }
+        let file = RecordingFile::new(path)?;
         #[cfg(any(test, feature = "test-support"))]
         if tool == Tool::Simulated {
             splat_campaign::file_batch::outside::write(
-                &path,
+                &file.private,
                 wav_bytes(&vec![1000_i16; SAMPLE_RATE as usize]),
             )
-            .map_err(splat_content::file_fault::on_write(&path))?;
-            return Ok(Self::with(Capture::Simulated, path));
+            .map_err(splat_content::file_fault::on_write(&file.destination))?;
+            return Ok(Self::with(Capture::Simulated, file));
         }
-        let command = tool.command(input, &path);
-        Self::spawn(command, path).map_err(|fault| match fault {
+        let command = tool.command(input, &file.private);
+        Self::spawn(command, file).map_err(|fault| match fault {
             StartFault::Log(error) => {
                 splat_content::file_fault::FileFault::write("the recorder’s temporary log", &error)
                     .message()
@@ -274,7 +335,7 @@ impl Recorder {
         })
     }
 
-    fn spawn(mut command: Command, path: PathBuf) -> Result<Self, StartFault> {
+    fn spawn(mut command: Command, file: RecordingFile) -> Result<Self, StartFault> {
         command.env_remove("LD_LIBRARY_PATH");
         stop_with_parent(&mut command);
         let errors = tempfile::tempfile().map_err(StartFault::Log)?;
@@ -285,14 +346,17 @@ impl Recorder {
             .stderr(log)
             .spawn()
             .map_err(StartFault::Program)?;
-        Ok(Self::with(Capture::Child { child, errors }, path))
+        Ok(Self::with(Capture::Child { child, errors }, file))
     }
 
-    fn with(capture: Capture, path: PathBuf) -> Self {
+    fn with(capture: Capture, mut file: RecordingFile) -> Self {
+        // A failed start leaves no file. Once capture starts, a failed publication must
+        // never delete audio or a file that appeared at the old name after the move.
+        file.private.disable_cleanup(true);
         let now = Instant::now();
         Self {
             capture,
-            path,
+            file,
             health: Health::Starting,
             size: 0,
             grew: now,
@@ -304,7 +368,11 @@ impl Recorder {
     }
 
     pub fn path(&self) -> &Path {
-        &self.path
+        &self.file.private
+    }
+
+    pub(crate) fn destination(&self) -> &Path {
+        &self.file.destination
     }
 
     /// How much audio is in the file. It stops when the audio stops being saved, so that
@@ -374,11 +442,11 @@ impl Recorder {
                 return;
             }
         }
-        let size = fs::metadata(&self.path).map_or(0, |metadata| metadata.len());
+        let size = fs::metadata(self.path()).map_or(0, |metadata| metadata.len());
         if size > self.size {
             self.size = size;
             self.grew = now;
-            let peak = last_second_peak(&self.path, size);
+            let peak = last_second_peak(self.path(), size);
             if peak.is_some_and(|peak| peak >= SILENCE_PEAK) {
                 self.heard = now;
                 self.heard_at = crate::frame_clock::now();
@@ -394,60 +462,110 @@ impl Recorder {
         }
     }
 
-    /// Finish the file. What was captured stays, whatever the recorder did at the end.
+    pub(crate) fn finishing(&self) -> bool {
+        matches!(self.capture, Capture::Finishing { .. })
+    }
+
+    pub(crate) fn restart_after_stop(&mut self, next: Option<Restart>) {
+        if let Capture::Finishing { restart, .. } = &mut self.capture {
+            *restart = next;
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn delay_stop(&mut self) -> mpsc::Sender<()> {
+        assert!(matches!(self.capture, Capture::Simulated));
+        let (tx, rx) = mpsc::channel();
+        self.capture = Capture::Finishing {
+            worker: std::thread::spawn(move || {
+                let _ = rx.recv_timeout(STOP_WAIT);
+            }),
+            restart: None,
+        };
+        tx
+    }
+
+    /// Ask for a stop. A slow child keeps its live row until the worker has reaped it.
+    /// Nothing can process, remove or repair a file the child is still writing.
+    pub(crate) fn try_stop(&mut self) -> Option<Finished> {
+        self.finish(false)
+    }
+
+    /// A caller leaving the app waits for the child and publishes before returning.
     pub fn stop(mut self) -> PathBuf {
-        let path = self.path.clone();
-        let capture = std::mem::replace(&mut self.capture, Capture::Done);
-        if let Capture::Child { mut child, .. } = capture {
-            if matches!(child.try_wait(), Ok(None)) {
-                // SAFETY: `kill` takes a PID and a signal. The child has not been reaped.
-                unsafe {
-                    libc::kill(child.id() as i32, libc::SIGINT);
+        self.finish(true).expect("a live recording").path
+    }
+
+    fn finish(&mut self, wait: bool) -> Option<Finished> {
+        let mut restart = None;
+        match std::mem::replace(&mut self.capture, Capture::Done) {
+            Capture::Child { mut child, .. } => {
+                interrupt(&mut child);
+                if wait {
+                    reap(child);
+                } else if !exited(&mut child, STOP_ON_UI_FOR) {
+                    self.capture = Capture::Finishing {
+                        worker: std::thread::spawn(move || reap(child)),
+                        restart: None,
+                    };
+                    return None;
                 }
             }
-            let waiting = Instant::now();
-            while matches!(child.try_wait(), Ok(None)) && waiting.elapsed() < STOP_ON_UI_FOR {
-                std::thread::sleep(Duration::from_millis(20));
+            Capture::Finishing {
+                worker,
+                restart: next,
+            } => {
+                if !wait && !worker.is_finished() {
+                    self.capture = Capture::Finishing {
+                        worker,
+                        restart: next,
+                    };
+                    return None;
+                }
+                let _ = worker.join();
+                restart = next;
             }
-            if matches!(child.try_wait(), Ok(None)) {
-                // A stalled recorder can ignore the signal, and the table must not wait.
-                let late = path.clone();
-                std::thread::spawn(move || {
-                    let waiting = Instant::now();
-                    while matches!(child.try_wait(), Ok(None)) && waiting.elapsed() < STOP_WAIT {
-                        std::thread::sleep(Duration::from_millis(50));
-                    }
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    let _ = repair_header(&late);
-                });
-                return path;
-            }
-            let _ = child.wait();
+            Capture::Done => return None,
+            #[cfg(any(test, feature = "test-support"))]
+            Capture::Simulated => {}
         }
-        // A recorder that died early leaves lengths of zero in its header.
-        let _ = repair_header(&path);
-        path
+        Some(Finished {
+            path: self.file.publish(),
+            restart,
+        })
     }
 }
 
 impl Drop for Recorder {
     fn drop(&mut self) {
-        if let Capture::Child { child, .. } = &mut self.capture
-            && matches!(child.try_wait(), Ok(None))
-        {
-            // SAFETY: as in `stop`. This is only the path where `stop` did not run.
-            unsafe {
-                libc::kill(child.id() as i32, libc::SIGINT);
-            }
-            let waiting = Instant::now();
-            while matches!(child.try_wait(), Ok(None)) && waiting.elapsed() < STOP_WAIT {
-                std::thread::sleep(Duration::from_millis(50));
-            }
-            let _ = child.kill();
-            let _ = child.wait();
-            let _ = repair_header(&self.path);
+        self.finish(true);
+    }
+}
+
+fn interrupt(child: &mut Child) {
+    if matches!(child.try_wait(), Ok(None)) {
+        // SAFETY: `kill` takes a PID and a signal. The child has not been reaped.
+        unsafe {
+            libc::kill(child.id() as i32, libc::SIGINT);
         }
+    }
+}
+
+fn exited(child: &mut Child, limit: Duration) -> bool {
+    let waiting = Instant::now();
+    while matches!(child.try_wait(), Ok(None)) {
+        if waiting.elapsed() >= limit {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    child.wait().is_ok()
+}
+
+fn reap(mut child: Child) {
+    if !exited(&mut child, STOP_WAIT) {
+        let _ = child.kill();
+        let _ = child.wait();
     }
 }
 
@@ -994,11 +1112,13 @@ mod tests {
         let path = dir.path().join("out.wav");
         let header = wav_bytes(&[7; 4]);
         fs::write(dir.path().join("final.wav"), &header).unwrap();
+        let file = RecordingFile::new(path.clone()).unwrap();
         let body = format!(
-            "cd '{}'\ntrap 'cp final.wav out.wav; exit 0' INT\ntouch out.wav\nwhile :; do sleep 0.05; done",
-            dir.path().display()
+            "cd '{}'\ntrap 'cp final.wav \"{}\"; exit 0' INT\nwhile :; do sleep 0.05; done",
+            dir.path().display(),
+            file.private.display()
         );
-        let recorder = Recorder::spawn(script(dir.path(), &body), path.clone()).unwrap();
+        let recorder = Recorder::spawn(script(dir.path(), &body), file).unwrap();
         std::thread::sleep(Duration::from_millis(200));
         assert_eq!(recorder.stop(), path);
         assert_eq!(fs::read(&path).unwrap(), header);
@@ -1010,7 +1130,7 @@ mod tests {
         let path = dir.path().join("out.wav");
         let mut recorder = Recorder::spawn(
             script(dir.path(), "echo 'no such device' >&2\nexit 3"),
-            path,
+            RecordingFile::new(path).unwrap(),
         )
         .unwrap();
         let waiting = Instant::now();
@@ -1059,8 +1179,9 @@ mod tests {
     #[test]
     fn a_file_that_stops_growing_is_stalled() {
         let dir = tempfile::tempdir().unwrap();
-        let path = write(dir.path(), "out.wav", &wav_bytes(&[3; 100]));
-        let mut recorder = Recorder::spawn(script(dir.path(), "exec sleep 30"), path).unwrap();
+        let file = RecordingFile::new(dir.path().join("out.wav")).unwrap();
+        fs::write(&file.private, wav_bytes(&[3; 100])).unwrap();
+        let mut recorder = Recorder::spawn(script(dir.path(), "exec sleep 30"), file).unwrap();
         recorder.checked = Instant::now() - CHECK_EVERY;
         recorder.poll();
         // A quiet moment is normal at a table, and says nothing yet.
@@ -1084,8 +1205,11 @@ mod tests {
             "trap 'touch \"{}\"; exit 0' INT\nwhile :; do sleep 0.05; done",
             marker.display()
         );
-        let recorder =
-            Recorder::spawn(script(dir.path(), &body), dir.path().join("out.wav")).unwrap();
+        let recorder = Recorder::spawn(
+            script(dir.path(), &body),
+            RecordingFile::new(dir.path().join("out.wav")).unwrap(),
+        )
+        .unwrap();
         std::thread::sleep(Duration::from_millis(200));
         drop(recorder);
         assert!(marker.exists());
@@ -1132,5 +1256,23 @@ mod tests {
         assert_eq!(recorder.stop(), path);
         assert_eq!(Layout::read(&path).unwrap().seconds(), 1);
         assert_eq!(probe().recv().unwrap().tool, Some(Tool::Simulated));
+
+        // A sync can take the chosen name while the microphone is open. Its WAV has a
+        // broken header of its own, which the recorder must leave exactly as it arrived.
+        let next = path.with_file_name("next.wav");
+        let recorder = Recorder::start(Tool::Simulated, None, next.clone()).unwrap();
+        let private = recorder.path().to_owned();
+        let mut outside = wav_bytes(&[2; 100]);
+        outside[40..44].fill(0);
+        fs::write(&next, &outside).unwrap();
+        drop(recorder);
+        assert!(
+            private != next && fs::read(&next).unwrap() == outside && !private.exists(),
+            "the recorder repairs and publishes only its private WAV"
+        );
+        assert_eq!(
+            fs::read(path.with_file_name("next (2).wav")).unwrap(),
+            fs::read(path).unwrap()
+        );
     }
 }

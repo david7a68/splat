@@ -8,6 +8,7 @@ use super::{
 use crate::campaigns::Campaigns;
 use crate::content_workspace::{EntryRef, PackageSelection, Selection};
 use crate::design::outcome::plain::PlainLine;
+use crate::design::save_row::{DraftOrigin, DraftState, Primary};
 use crate::persistence::Campaign;
 use crate::state_context::StateContext;
 use splat::character::campaign_package::Move;
@@ -26,17 +27,28 @@ pub enum Ready {
 /// The save row above the package list.
 pub struct SaveBar {
     /// The choices differ from Campaign.md.
-    pub changed: bool,
-    /// Save selections can save (changed, or never saved).
-    pub dirty: bool,
+    pub(super) changed: bool,
+    origin: DraftOrigin,
     /// The repair that blocks Save, in words.
-    pub repair: Option<String>,
+    pub(super) repair: Option<String>,
     /// A repair's draft blocks Reload from disk.
     pub reload_blocked: bool,
-    /// The reason beside the changes (`Discard` is the one way to switch while a repair stands).
-    pub switch_reason: Option<&'static str>,
-    /// Save selections is the primary action; an open run owns `Next turn` instead.
-    pub primary: bool,
+    primary: Primary,
+}
+
+impl SaveBar {
+    /// The same decision for the row, Ctrl+S and the write.
+    pub fn state(&self) -> DraftState<'_> {
+        let mut state =
+            DraftState::new(self.origin, self.changed.into(), self.primary).locks_campaign();
+        if self.origin == DraftOrigin::New {
+            state = state.repairs("Save creates Campaign.md.");
+        }
+        if let Some(reason) = &self.repair {
+            state = state.waits(reason);
+        }
+        state
+    }
 }
 
 /// An invalid note in repair (`repair_section`): its message, and its editor while open.
@@ -325,17 +337,18 @@ impl CampaignContent {
             .map(crate::content_workspace::save_lock_words);
         Some(SaveBar {
             changed,
-            dirty: changed || document.baseline.is_none(),
-            switch_reason: changed.then(|| {
-                if repair.is_some() {
-                    crate::content_actions::blocked_draft_switch_reason()
-                } else {
-                    crate::content_actions::draft_switch_reason()
-                }
-            }),
+            origin: if document.baseline.is_none() {
+                DraftOrigin::New
+            } else {
+                DraftOrigin::Saved
+            },
             repair,
             reload_blocked: self.repairs.iter().any(super::Repair::dirty),
-            primary: !self.run_open,
+            primary: if self.run_open {
+                Primary::Elsewhere
+            } else {
+                Primary::Draft
+            },
         })
     }
 

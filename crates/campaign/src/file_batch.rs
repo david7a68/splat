@@ -127,16 +127,17 @@ impl BytesPrint {
 
 /// What Splat saw of a large file (a recording) without reading its bytes: the file's identity
 /// on the file system (its device and inode: a rename keeps them, and a file that a sync puts at
-/// the path is a new inode), its length and its time of change (an editor that writes the file in
-/// place changes them). Taking one costs one `stat`, whatever the file's size, so a frame can take
-/// it; the remove checks it with one more `stat` of the very file it moved aside. Two different
-/// files with one identity are not a path one DM, an editor and a sync tool can take.
+/// the path is a new inode), its length and its times. One `stat`, whatever the file's size.
+/// Unix's change time catches an in-place write even when a sync puts the modification time back.
+/// The move itself changes that time, so only the check before the move can use it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Identity {
     len: u64,
     modified: Option<std::time::SystemTime>,
     /// Device and inode; elsewhere than on Unix, length and time only.
     node: Option<(u64, u64)>,
+    #[cfg(unix)]
+    changed: (i64, i64),
 }
 
 impl Identity {
@@ -144,16 +145,17 @@ impl Identity {
     pub fn of(path: &Path) -> io::Result<Self> {
         let meta = fs::symlink_metadata(path)?;
         #[cfg(unix)]
-        let node = {
-            use std::os::unix::fs::MetadataExt;
-            Some((meta.dev(), meta.ino()))
-        };
+        use std::os::unix::fs::MetadataExt;
+        #[cfg(unix)]
+        let node = Some((meta.dev(), meta.ino()));
         #[cfg(not(unix))]
         let node = None;
         Ok(Self {
             len: meta.len(),
             modified: meta.modified().ok(),
             node,
+            #[cfg(unix)]
+            changed: (meta.ctime(), meta.ctime_nsec()),
         })
     }
 }
@@ -176,6 +178,27 @@ enum Found {
 }
 
 impl Seen<'_> {
+    /// The file Splat moved aside has a new change time. Its inode, length and modification
+    /// time must still match. Every check at the original name compares all the fields.
+    #[cfg(target_os = "linux")]
+    fn displaced(self, at: &Path) -> io::Result<Found> {
+        if let Self::Identity(seen) = self {
+            let moved = Identity::of(at)?;
+            return Ok(
+                if (Identity {
+                    changed: seen.changed,
+                    ..moved
+                }) == *seen
+                {
+                    Found::Holds(None)
+                } else {
+                    Found::Other
+                },
+            );
+        }
+        self.found(at)
+    }
+
     /// Whether the file at `at` holds what Splat saw. A large file's identity is checked with one
     /// `stat`; the others read the file.
     fn found(self, at: &Path) -> io::Result<Found> {
@@ -1114,7 +1137,7 @@ mod swap {
         pub(super) fn settle(self, expected: Seen<'_>) -> Committed {
             #[cfg(test)]
             super::tests::at(super::tests::Moment::Displaced, self.path);
-            let refusal = match expected.found(&self.aside) {
+            let refusal = match expected.displaced(&self.aside) {
                 Ok(Found::Holds(held)) => {
                     // The write is done. The displaced file goes only now, after the compare
                     // said it holds what Splat read; a spare copy left by a failed removal holds
@@ -1401,6 +1424,23 @@ mod tests {
             assert_eq!(bin == trash::Bin::for_good(&folder), !trash);
             assert!(names(&folder).is_empty(), "the probe leaves no file");
             fs::write(&audio, "the recording").unwrap();
+            // A sync can write in place and restore the old modification time.
+            let seen = Identity::of(&audio).unwrap();
+            let modified = fs::metadata(&audio).unwrap().modified().unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            fs::write(&audio, "new recording").unwrap();
+            fs::File::open(&audio)
+                .unwrap()
+                .set_modified(modified)
+                .unwrap();
+            assert!(
+                matches!(
+                    discard_identified(&audio, &seen, &bin),
+                    Written::Refused(Refusal::Changed)
+                ),
+                "a same-length rewrite with the old modification time stays"
+            );
+            assert_eq!(fs::read_to_string(&audio).unwrap(), "new recording");
             let seen = Identity::of(&audio).unwrap();
             let refusal = refused(with_hook(
                 |moment, path| {
