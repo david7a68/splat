@@ -802,8 +802,7 @@ mod tests {
     fn no_inspiration_rule_comes_first() {
         // Without a rule in the campaign's packages or notes, there is no inspiration.
         assert_eq!(Options::default().rules.inspiration(), None);
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
+        let (dir, campaign) = temp_campaign(campaign);
         let load = || {
             let catalogue = Catalogue::load(&[], Some(&campaign)).unwrap();
             Options::load(&campaign, &catalogue).unwrap().rules
@@ -914,8 +913,7 @@ mod tests {
 
     #[test]
     fn the_xp_budget_comes_from_the_rules_the_campaign_uses() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
+        let (dir, campaign) = temp_campaign(campaign);
         let budgets = || {
             let catalogue = Catalogue::load(&[], Some(&campaign)).unwrap();
             let document = CampaignDocument::load(&campaign).unwrap();
@@ -942,21 +940,16 @@ mod tests {
         assert_eq!(budgets(), Some(package));
     }
 
+    use splat_content_ui::test_support::{temp_campaign, with_document};
+
     fn campaign(root: &Path) -> Campaign {
         let campaign = Campaign::local(Uuid::new_v4(), "Test", root);
-        if campaign.path.is_dir() && !campaign.path.join("Campaign.md").exists() {
-            crate::content_workspace::CampaignDocument::new(&campaign)
-                .unwrap()
-                .save()
-                .unwrap();
-        }
-        campaign
+        with_document(campaign)
     }
 
     #[test]
     fn folder_move_keeps_every_run_and_does_not_replace_a_destination() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
+        let (_dir, campaign) = temp_campaign(campaign);
         let old = Options::default();
         let next = Options {
             folder: "Moved".into(),
@@ -1003,8 +996,7 @@ mod tests {
 
     #[test]
     fn a_settings_conflict_leaves_the_old_runs_and_removes_staged_copies() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
+        let (_dir, campaign) = temp_campaign(campaign);
         let old = Options::default();
         let next = Options {
             folder: "Moved".into(),

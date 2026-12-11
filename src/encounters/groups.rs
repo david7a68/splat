@@ -2202,16 +2202,18 @@ mod tests {
     use super::super::Draft;
     use super::*;
 
+    use splat_content_ui::test_support::{temp_campaign, with_document};
+
     fn campaign(root: &std::path::Path) -> Campaign {
         let campaign = Campaign::local(Uuid::new_v4(), "Arena", root);
-        if campaign.path.is_dir() && !campaign.path.join("Campaign.md").exists() {
-            crate::content_workspace::CampaignDocument::new(&campaign)
-                .unwrap()
-                .save()
-                .unwrap();
-        }
-        campaign
+        with_document(campaign)
     }
+    fn with_scout() -> (tempfile::TempDir, Campaign, Uuid) {
+        let (dir, campaign) = temp_campaign(campaign);
+        let scout = creature(dir.path(), "Scout");
+        (dir, campaign, scout)
+    }
+
     fn creature(root: &std::path::Path, name: &str) -> Uuid {
         let id = Uuid::new_v4();
         splat_content_ui::test_support::write_note_fixture(
@@ -2230,8 +2232,7 @@ mod tests {
     #[test]
     fn undo_discard_brings_back_the_encounter_draft_results() {
         use super::super::{DraftResult, DraftUndo, EditorOwner};
-        let dir = tempfile::tempdir().unwrap();
-        let active = campaign(dir.path());
+        let (dir, active) = temp_campaign(campaign);
         let wolf = creature(dir.path(), "Wolf");
         let mut saved = Draft::new();
         saved.add(wolf, false);
@@ -2290,8 +2291,7 @@ mod tests {
     /// member is still removed and its result comes back with its Undo.
     #[test]
     fn undo_discard_brings_back_the_group_member_result() {
-        let dir = tempfile::tempdir().unwrap();
-        let active = campaign(dir.path());
+        let (dir, active) = temp_campaign(campaign);
         let (goblin, wolf) = (creature(dir.path(), "Goblin"), creature(dir.path(), "Wolf"));
         let mut saved = GroupDraft::new();
         saved.name = "Pack".into();
@@ -2413,8 +2413,7 @@ mod tests {
 
     #[test]
     fn a_group_edit_rechecks_the_last_validation_failure() {
-        let dir = tempfile::tempdir().unwrap();
-        let active = campaign(dir.path());
+        let (dir, active) = temp_campaign(campaign);
         let id = creature(dir.path(), "Scout");
         let snapshot = Snapshot::load(&active, &[]).unwrap();
         let mut group = GroupDraft::new();
@@ -2456,8 +2455,7 @@ mod tests {
 
     #[test]
     fn removing_a_saved_group_can_restore_it_without_overwriting_a_new_note() {
-        let dir = tempfile::tempdir().unwrap();
-        let active = campaign(dir.path());
+        let (dir, active) = temp_campaign(campaign);
         let id = creature(dir.path(), "Scout");
         let mut group = GroupDraft::new();
         group.add(id);
@@ -2510,9 +2508,7 @@ mod tests {
     /// The draft closes on save, so that the plan shows again with its new link.
     #[test]
     fn a_group_saved_from_the_plan_goes_back_to_it_and_a_rename_follows() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
-        let scout = creature(dir.path(), "Scout");
+        let (_dir, campaign, scout) = with_scout();
         let ctx = StateContext::new();
         let mut encounters = Encounters::default();
         encounters.new_group_in_plan();
@@ -2544,9 +2540,7 @@ mod tests {
 
     #[test]
     fn a_different_group_clears_search_but_the_same_group_keeps_it() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
-        let scout = creature(dir.path(), "Scout");
+        let (_dir, campaign, scout) = with_scout();
         let ctx = StateContext::new();
         let mut encounters = Encounters::default();
         let mut paths = Vec::new();
@@ -2580,9 +2574,7 @@ mod tests {
 
     #[test]
     fn a_group_taken_up_on_the_encounters_page_links_nothing_but_a_rename_still_follows() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
-        let scout = creature(dir.path(), "Scout");
+        let (_dir, campaign, scout) = with_scout();
         let ctx = StateContext::new();
         let mut encounters = Encounters {
             group_draft: Some(GroupDraft::new()),
@@ -2604,9 +2596,7 @@ mod tests {
 
     #[test]
     fn a_rename_leaves_links_that_may_mean_something_else_with_the_old_name() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
-        let scout = creature(dir.path(), "Scout");
+        let (dir, campaign, scout) = with_scout();
         let mut draft = GroupDraft::new();
         draft.name = "Patrol".into();
         draft.add(scout);
@@ -2627,9 +2617,7 @@ mod tests {
 
     #[test]
     fn one_name_means_one_thing_to_a_plan() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
-        let scout = creature(dir.path(), "Scout");
+        let (dir, campaign, scout) = with_scout();
         let mut first = GroupDraft::new();
         first.name = "Patrol".into();
         first.add(scout);
@@ -2651,9 +2639,7 @@ mod tests {
 
     #[test]
     fn groups_of_different_encounters_can_share_a_name_and_a_plan_offers_neither() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
-        let scout = creature(dir.path(), "Scout");
+        let (dir, campaign, scout) = with_scout();
         let (bridge, shrine) = (
             encounter(dir.path(), "Bridge"),
             encounter(dir.path(), "Shrine"),
@@ -2778,9 +2764,7 @@ mod tests {
 
     #[test]
     fn a_group_saved_for_an_encounter_from_the_plan_is_not_linked_there() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
-        let scout = creature(dir.path(), "Scout");
+        let (dir, campaign, scout) = with_scout();
         let owner = encounter(dir.path(), "Bridge");
         let ctx = StateContext::new();
         let mut encounters = Encounters::default();
@@ -2861,8 +2845,7 @@ mod tests {
 
     #[test]
     fn a_group_that_cannot_save_stays_open_in_the_plan() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
+        let (_dir, campaign) = temp_campaign(campaign);
         let ctx = StateContext::new();
         let mut encounters = Encounters::default();
         encounters.new_group_in_plan();
@@ -2882,8 +2865,7 @@ mod tests {
 
     #[test]
     fn a_run_is_offered_every_creature_but_a_linked_one() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
+        let (dir, campaign) = temp_campaign(campaign);
         creature(dir.path(), "Scout");
         let id = Uuid::new_v4();
         splat_content_ui::test_support::write_note_fixture(
@@ -2908,9 +2890,7 @@ mod tests {
 
     #[test]
     fn an_unread_changes_row_cannot_join_but_other_members_stay_usable() {
-        let dir = tempfile::tempdir().unwrap();
-        let active = campaign(dir.path());
-        let scout = creature(dir.path(), "Scout");
+        let (dir, active, scout) = with_scout();
         let source = format!(
             "---\nsplat_schema: 2\nsplat_id: {}\nsplat_kind: encounter_group\nsplat_name: Broken row\nsplat_side: enemies\n---\n\n## Members\n\n| Count | Creature | Name | Changes | Note |\n| --- | --- | --- | --- | --- |\n| 7 | [[Scout]] | Lookout | HP lots | Keep this row |\n| 2 | [[Scout]] | | | |\n| 1 | [[Lost scout]] | Picket | | |\n",
             Uuid::new_v4()
@@ -3020,9 +3000,7 @@ mod tests {
 
     #[test]
     fn a_group_saves_reopens_and_keeps_its_notes_and_order() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
-        let scout = creature(dir.path(), "Scout");
+        let (dir, campaign, scout) = with_scout();
         let guard = creature(dir.path(), "Guard");
         let mut draft = GroupDraft::new();
         draft.name = "Rival team".into();
@@ -3052,9 +3030,7 @@ mod tests {
 
     #[test]
     fn an_edit_keeps_what_the_editor_does_not_change() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
-        let scout = creature(dir.path(), "Scout");
+        let (dir, campaign, scout) = with_scout();
         let mut draft = GroupDraft::new();
         draft.notes.replace("First words.");
         draft.add(scout);
@@ -3083,8 +3059,7 @@ mod tests {
 
     #[test]
     fn an_empty_group_or_a_missing_creature_cannot_be_saved() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
+        let (dir, campaign) = temp_campaign(campaign);
         let mut draft = GroupDraft::new();
         let error = draft.save(&campaign, &[]).unwrap_err().into_text();
         assert!(error.contains("empty"), "{error}");
@@ -3228,9 +3203,7 @@ mod tests {
 
     #[test]
     fn a_bad_override_names_its_member_and_saves_nothing() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
-        let scout = creature(dir.path(), "Scout");
+        let (dir, campaign, scout) = with_scout();
         let mut draft = GroupDraft::new();
         draft.add(scout);
         draft.setup.members[0].overrides.insert(
@@ -3250,9 +3223,7 @@ mod tests {
 
     #[test]
     fn iter_1_b_available_members_join_a_partly_unavailable_group() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
-        let scout = creature(dir.path(), "Scout");
+        let (dir, campaign, scout) = with_scout();
         let source = format!(
             "---\nsplat_schema: 2\nsplat_id: {}\nsplat_kind: encounter_group\nsplat_name: Patrol\nsplat_side: enemies\n---\n\n## Members\n\n| Count | Creature | Name | Changes | Note |\n| --- | --- | --- | --- | --- |\n| 1 | [[Scout]] | | | |\n| 1 | [[Missing]] | Lookout | | |\n| 1 | [[Scout]] | Weak scout | HP -100 | |\n",
             Uuid::new_v4()
@@ -3320,8 +3291,7 @@ mod tests {
 
     #[test]
     fn a_group_read_from_disk_says_why_it_cannot_be_added() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
+        let (dir, campaign) = temp_campaign(campaign);
         let id = Uuid::new_v4();
         splat_content_ui::test_support::write_note_fixture(
             dir.path(),
@@ -3357,8 +3327,7 @@ mod tests {
                 "Goblin Boss",
             ),
         ] {
-            let dir = tempfile::tempdir().unwrap();
-            let campaign = campaign(dir.path());
+            let (dir, campaign) = temp_campaign(campaign);
             splat_content_ui::test_support::write_note_fixture(dir.path(), "Stray.md", None, &splat::content::formats::fixture("Fixture.md", &format!("splat_id: {}\nsplat_kind: encounter_group\nsplat_name: Stray\nsplat_encounter_group:\n  side: enemies\n  members:\n  - creature: {{key: 'missing:goblin_boss'{extra}}}\n    count: 2\n", Uuid::new_v4()), "").expect("schema-2 fixture")).unwrap();
             let snapshot = Snapshot::load(&campaign, &[]).unwrap();
             let group = &snapshot.groups[0];
@@ -3373,8 +3342,7 @@ mod tests {
             assert_eq!(group.unavailable_members, vec![(0, 2, name.to_owned())]);
             assert_eq!(group.creature_count(), 2);
         }
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
+        let (dir, campaign) = temp_campaign(campaign);
         let id = Uuid::new_v4();
         splat_content_ui::test_support::write_note_fixture(dir.path(), "Stray.md", None, &splat::content::formats::fixture("Fixture.md", &format!("splat_id: {}\nsplat_kind: encounter_group\nsplat_name: Stray\nsplat_encounter_group:\n  side: enemies\n  members:\n  - creature: {{id: {id}}}\n    overrides: {{name: Captain Varra}}\n", Uuid::new_v4()), "").expect("schema-2 fixture")).unwrap();
         let snapshot = Snapshot::load(&campaign, &[]).unwrap();
@@ -3412,9 +3380,7 @@ mod tests {
 
     #[test]
     fn a_group_can_belong_to_an_encounter_and_go_back_to_any() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
-        let scout = creature(dir.path(), "Scout");
+        let (dir, campaign, scout) = with_scout();
         let arena = encounter(dir.path(), "Arena");
         let mut draft = GroupDraft::for_encounter(arena);
         draft.add(scout);
@@ -3572,9 +3538,7 @@ mod tests {
 
     #[test]
     fn a_group_whose_encounter_is_gone_stays_usable_and_says_so() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
-        let scout = creature(dir.path(), "Scout");
+        let (dir, campaign, scout) = with_scout();
         let arena = encounter(dir.path(), "Arena");
         let mut draft = GroupDraft::for_encounter(arena);
         draft.add(scout);
@@ -3630,9 +3594,7 @@ mod tests {
 
     #[test]
     fn a_link_in_the_note_stays_when_the_owner_does_not_change() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
-        let scout = creature(dir.path(), "Scout");
+        let (dir, campaign, scout) = with_scout();
         let arena = encounter(dir.path(), "Arena");
         splat_content_ui::test_support::write_note_fixture(
             dir.path(),
@@ -3661,9 +3623,7 @@ mod tests {
 
     #[test]
     fn a_group_built_in_a_new_encounter_saves_with_it() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
-        let scout = creature(dir.path(), "Scout");
+        let (dir, campaign, scout) = with_scout();
         let mut draft = encounter_with_a_group(scout);
         assert!(draft.dirty());
         draft.save(&campaign, &[]).unwrap();
@@ -3684,9 +3644,7 @@ mod tests {
 
     #[test]
     fn groups_saved_together_cannot_both_take_one_name_for_any_encounter() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
-        let scout = creature(dir.path(), "Scout");
+        let (dir, campaign, scout) = with_scout();
         let mut draft = Draft::new();
         let group = |name: &str| {
             let mut group = GroupDraft::new();
@@ -3717,8 +3675,7 @@ mod tests {
 
     #[test]
     fn a_group_that_cannot_be_saved_stops_the_whole_save_and_names_itself() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
+        let (dir, campaign) = temp_campaign(campaign);
         let mut draft = Draft::new();
         let mut group = GroupDraft::for_encounter(draft.id);
         group.name = "Rivals".into();
@@ -3735,9 +3692,7 @@ mod tests {
 
     #[test]
     fn a_change_to_a_group_alone_leaves_the_encounter_note_as_it_is() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
-        let scout = creature(dir.path(), "Scout");
+        let (dir, campaign, scout) = with_scout();
         let mut draft = encounter_with_a_group(scout);
         draft.save(&campaign, &[]).unwrap();
         let note = dir.path().join(&draft.path);
@@ -3759,9 +3714,7 @@ mod tests {
 
     #[test]
     fn a_group_given_to_another_owner_leaves_the_encounter_when_it_saves() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
-        let scout = creature(dir.path(), "Scout");
+        let (dir, campaign, scout) = with_scout();
         let mut draft = encounter_with_a_group(scout);
         draft.save(&campaign, &[]).unwrap();
         let path = draft.groups[0].path().to_owned();
@@ -3777,9 +3730,7 @@ mod tests {
 
     #[test]
     fn a_group_changed_on_disk_blocks_the_whole_save_and_keeps_the_draft() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
-        let scout = creature(dir.path(), "Scout");
+        let (dir, campaign, scout) = with_scout();
         let mut draft = encounter_with_a_group(scout);
         draft.save(&campaign, &[]).unwrap();
         let saved_name = draft.name.clone();
@@ -3863,9 +3814,7 @@ mod tests {
     /// group's one result and nothing else.
     #[test]
     fn a_group_read_again_from_disk_ends_its_old_member_result() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
-        let scout = creature(dir.path(), "Scout");
+        let (dir, campaign, scout) = with_scout();
         let mut draft = encounter_with_a_group(scout);
         draft.save(&campaign, &[]).unwrap();
         let mut other = GroupDraft::for_encounter(draft.id);
@@ -3945,9 +3894,7 @@ mod tests {
 
     #[test]
     fn integrity_d8_a_copied_group_keeps_both_files_and_offers_comparison() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
-        let scout = creature(dir.path(), "Scout");
+        let (dir, campaign, scout) = with_scout();
         let mut group = GroupDraft::new();
         group.name = "Scouts".into();
         group.add(scout);
@@ -4036,8 +3983,7 @@ mod tests {
 
     #[test]
     fn a_creature_no_run_could_add_is_refused_when_the_group_is_saved() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
+        let (dir, campaign) = temp_campaign(campaign);
         let id = Uuid::new_v4();
         splat_content_ui::test_support::write_note_fixture(
             dir.path(),

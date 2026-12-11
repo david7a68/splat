@@ -7763,8 +7763,7 @@ mod tests {
     /// that read's result cannot land later and put back the campaign as it was before.
     #[test]
     fn a_read_made_now_ends_the_older_read_in_flight() {
-        let dir = tempfile::tempdir().unwrap();
-        let active = campaign(dir.path());
+        let (dir, active) = temp_campaign(campaign);
         let older = Snapshot::load(&active, &[]);
         creature(dir.path(), "Mist Rider", false);
         let (reading, tx) = reading::Reading::by_hand(&active, &[]);
@@ -7881,8 +7880,7 @@ mod tests {
     fn an_older_read_never_lands_after_a_newer_state() {
         use crate::encounter_run::{Command, Standing};
         // 1. A saved draft's name does not go back.
-        let dir = tempfile::tempdir().unwrap();
-        let active = campaign(dir.path());
+        let (dir, active) = temp_campaign(campaign);
         let mut draft = Draft::new();
         draft.name = "Ambush".into();
         draft.add(stat_creature(dir.path(), "Wolf", 20), false);
@@ -7905,8 +7903,7 @@ mod tests {
         assert_eq!(held.page.plan_names().0, ["Ambush at Dawn"]);
 
         // 2. A fight ended and closed before the first read lands is not offered to Resume.
-        let dir = tempfile::tempdir().unwrap();
-        let active = campaign(dir.path());
+        let (_dir, active) = temp_campaign(campaign);
         let (path, id) = paused_run(&active, "Wolf den");
         let mut held = Page::on(&active);
         held.page.snapshot = None;
@@ -7930,8 +7927,7 @@ mod tests {
         );
 
         // 2b. The same after Save as a new run, when a sync ended the original on disk.
-        let dir = tempfile::tempdir().unwrap();
-        let active = campaign(dir.path());
+        let (_dir, active) = temp_campaign(campaign);
         let (path, id) = paused_run(&active, "Wolf den");
         let unfinished = fs::read(&path).unwrap();
         let ended = {
@@ -7962,8 +7958,7 @@ mod tests {
 
         // 2c (R2). The open run's own save is no news to a read, also when the worker lists the
         // runs after it (a listed run holds nothing): the read lands while the fight goes on.
-        let dir = tempfile::tempdir().unwrap();
-        let active = campaign(dir.path());
+        let (_dir, active) = temp_campaign(campaign);
         let (path, _) = paused_run(&active, "Wolf den");
         let mut held = Page::on(&active);
         held.page.restore_run(&path, &active, &[]);
@@ -7999,8 +7994,7 @@ mod tests {
 
         // 2d (R1). A write the list does not read drops no read: a session note saved in the
         // campaign folder while a read is in flight.
-        let dir = tempfile::tempdir().unwrap();
-        let active = campaign(dir.path());
+        let (dir, active) = temp_campaign(campaign);
         let mut held = Page::on(&active);
         held.hold_a_read();
         let session = crate::library::note_text("Session 1", "session", None);
@@ -8064,8 +8058,7 @@ mod tests {
         held.settle();
 
         // 3. Undo of a deleted paused fight puts it back on disk; an older read keeps it listed.
-        let dir = tempfile::tempdir().unwrap();
-        let active = campaign(dir.path());
+        let (_dir, active) = temp_campaign(campaign);
         let (path, id) = paused_run(&active, "Wolf den");
         let mut held = Page::on(&active);
         held.page
@@ -8161,8 +8154,7 @@ mod tests {
         assert!(party, "the replacement read knows the linked party");
 
         // 6. A sheet saved on another thread while a read is in flight is in the next roster.
-        let dir = tempfile::tempdir().unwrap();
-        let active = campaign(dir.path());
+        let (dir, active) = temp_campaign(campaign);
         let mut held = Page::on(&active);
         held.hold_a_read();
         let sheet = {
@@ -8212,8 +8204,7 @@ mod tests {
         );
 
         // 7. A file that held another fight holds the open run after Replace: one fight there.
-        let dir = tempfile::tempdir().unwrap();
-        let active = campaign(dir.path());
+        let (_dir, active) = temp_campaign(campaign);
         let (path, id) = paused_run(&active, "Wolf den");
         let (other_path, other) = paused_run(&active, "Second wave");
         let mut held = Page::on(&active);
@@ -8262,8 +8253,7 @@ mod tests {
     /// it; with no words it keeps the list's first five.
     #[test]
     fn the_replacement_picker_ranks_before_it_takes_five() {
-        let dir = tempfile::tempdir().unwrap();
-        let active = campaign(dir.path());
+        let (dir, active) = temp_campaign(campaign);
         for name in [
             "Ancient Fenstalker",
             "Bog Fenstalker",
@@ -8331,8 +8321,7 @@ mod tests {
 
     #[test]
     fn iter_2_b_npc_with_deleted_stat_block_stays_in_search_and_cannot_be_added() {
-        let dir = tempfile::tempdir().unwrap();
-        let active = campaign(dir.path());
+        let (dir, active) = temp_campaign(campaign);
         let text = splat::content::formats::fixture("Fixture.md", &format!("splat_id: {}\nsplat_kind: world\nsplat_name: Watchkeeper\nsplat_world:\n  type: npc\n  creature: {{id: {}, link: '[[Watchkeeper Guard]]'}}\n", Uuid::new_v4(), Uuid::new_v4()), "").unwrap();
         fs::create_dir_all(dir.path().join("NPCs")).unwrap();
         fs::write(dir.path().join("NPCs/Watchkeeper.md"), text).unwrap();
@@ -8552,8 +8541,7 @@ mod tests {
 
     #[test]
     fn edited_roster_rechecks_a_failed_start_and_undo_restores_its_reason() {
-        let dir = tempfile::tempdir().unwrap();
-        let active = campaign(dir.path());
+        let (dir, active) = temp_campaign(campaign);
         let id = creature(dir.path(), "Cinder Wolf", false);
         let goblin = creature(dir.path(), "Goblin", false);
         let guard = creature(dir.path(), "Guard", false);
@@ -8648,8 +8636,7 @@ mod tests {
 
     #[test]
     fn a_refresh_keeps_the_name_of_a_deleted_creature() {
-        let dir = tempfile::tempdir().unwrap();
-        let active = campaign(dir.path());
+        let (dir, active) = temp_campaign(campaign);
         let id = creature(dir.path(), "Cinder Wolf", false);
         let old = Snapshot::load(&active, &[]).unwrap();
         fs::remove_file(dir.path().join("Cinder Wolf.md")).unwrap();
@@ -8669,8 +8656,7 @@ mod tests {
 
     #[test]
     fn bulk_replacement_keeps_names_and_starting_values() {
-        let dir = tempfile::tempdir().unwrap();
-        let active = campaign(dir.path());
+        let (dir, active) = temp_campaign(campaign);
         let wolf = creature(dir.path(), "Cinder Wolf", false);
         let guard = creature(dir.path(), "Guard", false);
         let snapshot = Snapshot::load(&active, &[]).unwrap();
@@ -8744,8 +8730,7 @@ mod tests {
     /// the file's.
     #[test]
     fn a_refresh_keeps_settings_only_while_they_are_being_edited() {
-        let dir = tempfile::tempdir().unwrap();
-        let active = campaign(dir.path());
+        let (_dir, active) = temp_campaign(campaign);
         let file = || Snapshot::load(&active, &[]).unwrap().saved_options;
         let baseline = || CampaignDocument::load(&active).unwrap().text;
         let mut encounters = Encounters {
@@ -8889,6 +8874,8 @@ mod tests {
         encounters.draft = None;
         assert!(encounters.group_undo_ready(), "back at the list");
     }
+    use splat_content_ui::test_support::{temp_campaign, with_document};
+
     fn campaign(root: &std::path::Path) -> Campaign {
         let campaign = Campaign {
             id: Uuid::new_v4(),
@@ -8897,13 +8884,7 @@ mod tests {
             dndbeyond_campaign_id: Some("123".into()),
             dndbeyond_campaign_name: None,
         };
-        if campaign.path.is_dir() && !campaign.path.join("Campaign.md").exists() {
-            crate::content_workspace::CampaignDocument::new(&campaign)
-                .unwrap()
-                .save()
-                .unwrap();
-        }
-        campaign
+        with_document(campaign)
     }
     fn creature(root: &std::path::Path, name: &str, party: bool) -> Uuid {
         let text = crate::library::note_text(name, "creature", None)
@@ -8933,8 +8914,7 @@ mod tests {
     #[test]
     fn start_fight_with_saves_one_encounter_and_starts_it_again() {
         use crate::world::StartFight;
-        let dir = tempfile::tempdir().unwrap();
-        let active = campaign(dir.path());
+        let (dir, active) = temp_campaign(campaign);
         let party = creature(dir.path(), "Kestrel Dunmoor", true);
         let bandit = creature(dir.path(), "Bandit", false);
         let fixture = |name: &str, creature: &str| {
@@ -9160,8 +9140,7 @@ mod tests {
 
     #[test]
     fn a_named_npc_uses_its_stat_block_and_existing_name_override() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
+        let (dir, campaign) = temp_campaign(campaign);
         let stat = creature(dir.path(), "Guard", false);
         let ana = creature(dir.path(), "Ana", true);
         let text = splat::content::formats::fixture("Fixture.md", &format!("splat_id: {}\nsplat_kind: world\nsplat_name: Rook Ambry\nsplat_world:\n  type: npc\n  creature: {{id: {stat}}}\n", Uuid::new_v4()), "").expect("schema-2 fixture");
@@ -9291,8 +9270,7 @@ mod tests {
 
     #[test]
     fn iter2_d_duplicate_npc_keeps_its_name_classification() {
-        let dir = tempfile::tempdir().unwrap();
-        let active = campaign(dir.path());
+        let (dir, active) = temp_campaign(campaign);
         let stat = creature(dir.path(), "Guard", false);
         let text = splat::content::formats::fixture("Fixture.md", &format!("splat_id: {}\nsplat_kind: world\nsplat_name: Rook Ambry\nsplat_world:\n  type: npc\n  creature: {{id: {stat}}}\n", Uuid::new_v4()), "").unwrap();
         splat_content_ui::test_support::write_note_fixture(dir.path(), "Rook.md", None, &text)
@@ -9326,8 +9304,7 @@ mod tests {
 
     #[test]
     fn empty_search_puts_campaign_creatures_before_equal_book_names() {
-        let dir = tempfile::tempdir().unwrap();
-        let active = campaign(dir.path());
+        let (dir, active) = temp_campaign(campaign);
         let own = creature(dir.path(), "Aboleth", false);
         let snapshot = Snapshot::load(&active, &[]).unwrap();
         let matches: Vec<_> = snapshot
@@ -9341,8 +9318,7 @@ mod tests {
 
     #[test]
     fn save_reopen_party_and_duplicate_monsters_preserves_order_identity_and_state() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
+        let (dir, campaign) = temp_campaign(campaign);
         let pc = creature(dir.path(), "Hero", true);
         let monster = creature(dir.path(), "Monster", false);
         let mut d = Draft::new();
@@ -9692,8 +9668,7 @@ mod tests {
     }
     #[test]
     fn editing_preserves_notes_unknown_fields_and_detects_external_changes() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
+        let (dir, campaign) = temp_campaign(campaign);
         let mut d = Draft::new();
         d.source.push_str("## DM notes\nKeep this text.\n");
         d.setup
@@ -9722,8 +9697,7 @@ mod tests {
     }
     #[test]
     fn the_loot_field_owns_a_plain_loot_list_and_leaves_any_other_alone() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
+        let (dir, campaign) = temp_campaign(campaign);
         let mut d = Draft::new();
         d.body = "Read this.".into();
         d.loot = vec!["30 gp".into(), "Roll 2× gems".into()];
@@ -9805,8 +9779,7 @@ mod tests {
 
     #[test]
     fn invalid_roster_and_missing_creature_cannot_overwrite_saved_encounter() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
+        let (dir, campaign) = temp_campaign(campaign);
         let id = creature(dir.path(), "Monster", false);
         let mut d = Draft::new();
         d.add(id, false);
@@ -9828,8 +9801,7 @@ mod tests {
 
     #[test]
     fn integrity_d8_a_moved_encounter_keeps_the_draft_and_identity() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
+        let (dir, campaign) = temp_campaign(campaign);
         let id = creature(dir.path(), "Monster", false);
         let mut draft = Draft::new();
         draft.add(id, false);
@@ -9850,8 +9822,7 @@ mod tests {
 
     #[test]
     fn integrity_d8_a_changed_encounter_compares_and_keeps_unknown_fields() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
+        let (dir, campaign) = temp_campaign(campaign);
         let mut draft = Draft::new();
         draft.add(creature(dir.path(), "Monster", false), false);
         draft.save(&campaign, &[]).unwrap();
@@ -9961,8 +9932,7 @@ mod tests {
     }
     #[test]
     fn unselected_library_creatures_are_not_offered() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
+        let (dir, campaign) = temp_campaign(campaign);
         let mut document = CampaignDocument::load(&campaign).unwrap();
         document.selections.clear();
         document.save().unwrap();
@@ -9973,8 +9943,7 @@ mod tests {
     }
     #[test]
     fn creatures_show_campaign_ownership_and_omit_the_main_source() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
+        let (dir, campaign) = temp_campaign(campaign);
         let hero = creature(dir.path(), "Hero", true);
         let local = creature(dir.path(), "Local", false);
         let snapshot = Snapshot::load(&campaign, &[]).unwrap();
@@ -10001,8 +9970,7 @@ mod tests {
     }
     #[test]
     fn dm_run_requires_saved_current_template_and_protects_its_memory_state() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
+        let (dir, campaign) = temp_campaign(campaign);
         let id = creature(dir.path(), "Hero", true);
         let mut draft = Draft::new();
         draft.add(id, true);
@@ -10107,8 +10075,7 @@ mod tests {
     /// The missing-creature message takes its tone from the kind of fault, where `validate` finds it.
     #[test]
     fn a_missing_creature_message_takes_its_tone_from_the_fault_kind() {
-        let dir = tempfile::tempdir().unwrap();
-        let active = campaign(dir.path());
+        let (dir, active) = temp_campaign(campaign);
         let id = creature(dir.path(), "Cinder Wolf", false);
         let old = Snapshot::load(&active, &[]).unwrap();
         let file = dir.path().join("Cinder Wolf.md");
@@ -10232,8 +10199,7 @@ mod tests {
     /// stored field name.
     #[test]
     fn encounter_faults_name_the_row_not_its_key() {
-        let dir = tempfile::tempdir().unwrap();
-        let active = campaign(dir.path());
+        let (dir, active) = temp_campaign(campaign);
         let id = creature(dir.path(), "Cinder Wolf", false);
         let snapshot = Snapshot::load(&active, &[]).unwrap();
         let new_draft = || {
@@ -10372,8 +10338,7 @@ mod tests {
 
     #[test]
     fn roster_faults_survive_a_row_with_missing_cells() {
-        let dir = tempfile::tempdir().unwrap();
-        let active = campaign(dir.path());
+        let (dir, active) = temp_campaign(campaign);
         let wolf = stat_creature(dir.path(), "Wolf", 20);
         let mut draft = Draft::new();
         draft.add(wolf, false);
@@ -10401,8 +10366,7 @@ mod tests {
 
     #[test]
     fn iter4_b_unread_roster_blocks_direct_and_plan_starts_without_writing() {
-        let dir = tempfile::tempdir().unwrap();
-        let active = campaign(dir.path());
+        let (dir, active) = temp_campaign(campaign);
         let wolf = stat_creature(dir.path(), "Wolf", 20);
         let mut draft = Draft::new();
         draft.add(wolf, false);
@@ -10465,8 +10429,7 @@ mod tests {
 
     #[test]
     fn history_never_takes_the_live_slot_or_writes_the_saved_run() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
+        let (dir, campaign) = temp_campaign(campaign);
         let wolf = stat_creature(dir.path(), "Wolf", 20);
         let mut draft = Draft::new();
         draft.add(wolf, false);
@@ -10726,8 +10689,7 @@ mod tests {
 
     #[test]
     fn i19_p2_missing_run_folder_clears_resume_and_reports_one_issue() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
+        let (dir, campaign) = temp_campaign(campaign);
         let mut draft = Draft::new();
         draft.add(stat_creature(dir.path(), "Wolf", 20), false);
         draft.save(&campaign, &[]).unwrap();
@@ -10812,8 +10774,7 @@ mod tests {
 
     #[test]
     fn the_rail_resumes_the_newest_unfinished_run_and_keeps_a_draft() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
+        let (dir, campaign) = temp_campaign(campaign);
         let wolf = stat_creature(dir.path(), "Wolf", 20);
         let mut draft = Draft::new();
         draft.add(wolf, false);
@@ -10898,8 +10859,7 @@ mod tests {
     }
     #[test]
     fn overrides_save_with_the_slot_and_reach_the_run() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
+        let (dir, campaign) = temp_campaign(campaign);
         let rival = stat_creature(dir.path(), "Rival", 20);
         let creature_note = fs::read_to_string(dir.path().join("Rival.md")).unwrap();
         let mut d = Draft::new();
@@ -11010,8 +10970,7 @@ mod tests {
     }
     #[test]
     fn a_bad_override_names_its_slot_and_saves_nothing() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
+        let (dir, campaign) = temp_campaign(campaign);
         let id = stat_creature(dir.path(), "Rival", 20);
         let mut d = Draft::new();
         d.add(id, false);
@@ -11044,8 +11003,7 @@ mod tests {
     }
     #[test]
     fn a_file_with_a_bad_override_says_which_slot_when_opened() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
+        let (dir, campaign) = temp_campaign(campaign);
         let id = stat_creature(dir.path(), "Rival", 20);
         let mut d = Draft::new();
         d.add(id, false);
@@ -11073,8 +11031,7 @@ mod tests {
     }
     #[test]
     fn a_side_override_uses_the_encounters_sides_and_counts_in_its_summary() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
+        let (dir, campaign) = temp_campaign(campaign);
         let id = stat_creature(dir.path(), "Rival", 20);
         let mut d = Draft::new();
         d.add(id, false);
@@ -11260,8 +11217,7 @@ mod tests {
     }
     #[test]
     fn a_linked_character_cannot_override_what_its_sheet_decides() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
+        let (dir, campaign) = temp_campaign(campaign);
         let hero = creature(dir.path(), "Hero", true);
         let mut d = Draft::new();
         d.add(hero, true);
@@ -11275,8 +11231,7 @@ mod tests {
     }
     #[test]
     fn a_changed_override_changes_the_roster_fingerprint_and_none_leaves_it_alone() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
+        let (dir, campaign) = temp_campaign(campaign);
         let id = stat_creature(dir.path(), "Rival", 20);
         let mut d = Draft::new();
         d.add(id, false);
@@ -11316,8 +11271,7 @@ mod tests {
     }
     #[test]
     fn combat_sync_is_on_unless_an_encounter_says_off_and_older_notes_do_not_change() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
+        let (dir, campaign) = temp_campaign(campaign);
         let id = creature(dir.path(), "Hero", true);
         let mut draft = Draft::new();
         draft.add(id, true);
@@ -11349,8 +11303,7 @@ mod tests {
     }
     #[test]
     fn a_synced_player_starts_from_the_sheet_and_every_other_slot_from_the_encounter() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path());
+        let (dir, campaign) = temp_campaign(campaign);
         let hero = creature(dir.path(), "Hero", true);
         let monster = creature(dir.path(), "Monster", false);
         let mut draft = Draft::new();

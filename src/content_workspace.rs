@@ -3412,21 +3412,16 @@ mod tests {
     fn entry(name: &str, kind: &str) -> Entry {
         Entry::parse(&format!("{name}.md"), &note_text(name, kind, None)).unwrap()
     }
-    fn campaign(path: PathBuf) -> Campaign {
+    use crate::test_support::{temp_campaign, with_document};
+
+    fn campaign(path: &std::path::Path) -> Campaign {
         let campaign = Campaign::local(Uuid::new_v4(), "Test campaign", path);
-        if campaign.path.is_dir() && !campaign.path.join("Campaign.md").exists() {
-            crate::content_workspace::CampaignDocument::new(&campaign)
-                .unwrap()
-                .save()
-                .unwrap();
-        }
-        campaign
+        with_document(campaign)
     }
 
     #[test]
     fn fmt_f1_readable_requirements_resolve_or_stay_flagged() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path().into());
+        let (dir, campaign) = temp_campaign(campaign);
         fs::create_dir(dir.path().join("Rules")).unwrap();
         let target = note_text("Beacon", "rule", None);
         let target_id = note_id(&target).unwrap();
@@ -3486,7 +3481,7 @@ mod tests {
         // entries it visits grow by a constant for each note, not by the count of notes.
         let visits = |notes: usize| {
             let dir = tempfile::tempdir().unwrap();
-            let campaign = super::tests::campaign(dir.path().into());
+            let campaign = super::tests::campaign(dir.path());
             fs::create_dir(dir.path().join("Rules")).unwrap();
             let beacon = note_text("Beacon", "rule", None);
             let beacon_id = note_id(&beacon).unwrap();
@@ -3738,8 +3733,7 @@ mod tests {
     }
     #[test]
     fn invalid_campaign_note_can_be_repaired_without_losing_manifest() {
-        let temp = tempfile::tempdir().unwrap();
-        let campaign = campaign(temp.path().into());
+        let (temp, campaign) = temp_campaign(campaign);
         let mut doc = CampaignDocument::load(&campaign).unwrap();
         doc.save().unwrap();
         fs::write(temp.path().join("Broken.md"), "---\nsplat_id: [\n---\n").unwrap();
@@ -3754,9 +3748,9 @@ mod tests {
     #[test]
     fn manifest_mismatch_names_what_to_repair() {
         let temp = tempfile::tempdir().unwrap();
-        let registered = campaign(temp.path().into());
+        let registered = campaign(temp.path());
         CampaignDocument::load(&registered).unwrap().save().unwrap();
-        let stale = campaign(temp.path().into());
+        let stale = campaign(temp.path());
         let error = CampaignDocument::load(&stale).err().unwrap();
         for detail in [
             stale.name,
@@ -3772,7 +3766,7 @@ mod tests {
     fn invalid_notes_prevent_creation_of_a_second_manifest() {
         let temp = tempfile::tempdir().unwrap();
         fs::write(temp.path().join("Campaign.md"), "---\nsplat_id: [\n---\n").unwrap();
-        assert!(CampaignDocument::load(&campaign(temp.path().into())).is_err());
+        assert!(CampaignDocument::load(&campaign(temp.path())).is_err());
     }
     #[test]
     fn unrelated_parse_errors_do_not_block_independent_copy() {
@@ -3790,8 +3784,7 @@ mod tests {
     }
     #[test]
     fn campaign_selection_save_preserves_notes_and_rejects_external_edits() {
-        let temp = tempfile::tempdir().unwrap();
-        let campaign = campaign(temp.path().into());
+        let (temp, campaign) = temp_campaign(campaign);
         let mut doc = CampaignDocument::load(&campaign).unwrap();
         assert!(
             doc.baseline.is_some(),
@@ -4231,8 +4224,7 @@ mod tests {
     }
     #[test]
     fn new_work_extends_partial_selections_and_keeps_whole_packages() {
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = campaign(dir.path().into());
+        let (_dir, campaign) = temp_campaign(campaign);
         let package = Uuid::new_v4();
         let first = Uuid::new_v4();
         let second = Uuid::new_v4();

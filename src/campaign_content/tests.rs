@@ -29,15 +29,13 @@ fn folder_recovery_requires_exactly_one_matching_identity() {
     assert!(crate::hermetic::pick_folder().is_none());
 }
 
+#[cfg(test)]
+use splat_content_ui::test_support::temp_campaign;
+use splat_content_ui::test_support::with_document;
+
 fn campaign(root: &std::path::Path) -> Campaign {
     let campaign = Campaign::local(uuid::Uuid::new_v4(), "Test campaign", root);
-    if campaign.path.is_dir() && !campaign.path.join("Campaign.md").exists() {
-        crate::content_workspace::CampaignDocument::new(&campaign)
-            .unwrap()
-            .save()
-            .unwrap();
-    }
-    campaign
+    with_document(campaign)
 }
 
 /// What `pick` reads from each kept result of `campaign`, newest first.
@@ -254,8 +252,7 @@ fn an_unclosed_list_names_and_marks_its_opening_line() {
 
 #[test]
 fn a_check_reaches_the_sidebar_and_the_review_list_and_changes_nothing() {
-    let temp = tempfile::tempdir().unwrap();
-    let active = campaign(temp.path());
+    let (temp, active) = temp_campaign(campaign);
     let campaigns = Campaigns::at(temp.path().join("settings.json"));
     let mut content = CampaignContent::default();
     assert_eq!(content.review_detail(), None);
@@ -336,8 +333,7 @@ fn a_check_reaches_the_sidebar_and_the_review_list_and_changes_nothing() {
 /// locks Save, and no write of the choices (Save, Ctrl+S, Remove from this campaign) drops one.
 #[test]
 fn a_broken_note_blocks_only_what_it_requires() {
-    let temp = tempfile::tempdir().unwrap();
-    let active = campaign(temp.path());
+    let (temp, active) = temp_campaign(campaign);
     fs::create_dir_all(temp.path().join("Notes")).unwrap();
     let page = || {
         let (repairs, snapshot) = load_snapshot(&active, &[]);
@@ -497,8 +493,7 @@ fn a_broken_note_blocks_only_what_it_requires() {
 
 #[test]
 fn closure_follows_a_selection_change() {
-    let temp = tempfile::tempdir().unwrap();
-    let active = campaign(temp.path());
+    let (_temp, active) = temp_campaign(campaign);
     let catalogue = Catalogue::load(&[], None).unwrap();
     let document = CampaignDocument::load(&active).unwrap();
     let mut content = CampaignContent {
