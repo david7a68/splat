@@ -57,22 +57,22 @@ pub(crate) fn save_key(root: &mut SplatRoot, _: &mut Context<SplatRoot>) {
             }
         }
         crate::CampaignTab::Link => {
-            // The details form or the run folder while it owns the key (`campaign_save`), else
+            // The details form or a combat folder while it owns the key (`campaign_save`), else
             // the session folder.
             if crate::gui::pages::settings::campaign_list::save_details_key(root) {
                 return;
             }
-            if crate::gui::pages::settings::campaign_list::campaign_save(root)
-                == crate::gui::pages::settings::campaign_list::CampaignSave::RunFolder
+            if let crate::gui::pages::settings::campaign_list::CampaignSave::CombatFolder(kind) =
+                crate::gui::pages::settings::campaign_list::campaign_save(root)
             {
                 if let Some(active) = root.app.campaigns.active_campaign()
                     && root
                         .app
                         .encounters
-                        .folder_row(&active)
+                        .folder_row(kind, &active)
                         .is_some_and(|row| row.state.can_save())
                 {
-                    root.app.encounters.save_run_folder(&active);
+                    root.app.encounters.save_folder(kind, &active);
                 }
                 return;
             }

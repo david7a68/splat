@@ -1,10 +1,10 @@
-//! The run settings drafts (issue #1130): the run folder on Link and folder, and the rules on
+//! The run settings drafts (issue #1130): the folders on Link and folder, and the rules on
 //! Rules and runs. A draft is only the fields the DM edited, each with the value the file held
 //! when the edit began, over the file's values. So a read of the campaign brings in what the DM
 //! did not touch, and a field that changed both in the file and in the draft is a conflict that
-//! Save waits on. Both drafts and their commit answers live in one campaign-owned place
+//! Save waits on. All drafts and their commit answers live in one campaign-owned place
 //! (`SettingsDrafts`) for their whole life: a read of the campaign hands nothing over.
-use crate::encounter_settings::{Grouping, Rules};
+use crate::encounter_settings::{CombatFolder, FolderValue, Grouping, Rules};
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
@@ -68,21 +68,21 @@ impl<T: Clone + PartialEq> Field<T> {
     }
 }
 
-/// The run folder draft: the DM's words over the folder the file names.
+/// One folder draft: the DM's words over the folder the file names.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(super) struct FolderDraft(Field<String>);
+pub(super) struct FolderDraft(Field<FolderValue>);
 
 impl FolderDraft {
-    pub(super) fn shown<'a>(&'a self, file: &'a String) -> &'a str {
-        self.0.shown(file)
+    pub(super) fn shown<'a>(&'a self, file: &'a FolderValue) -> &'a str {
+        self.0.shown(file).as_str()
     }
-    pub(super) fn set(&mut self, file: &String, words: &str) {
-        self.0.set(file, words.to_owned());
+    pub(super) fn set(&mut self, file: &FolderValue, words: &str) {
+        self.0.set(file, words.into());
     }
-    pub(super) fn conflict(&self, file: &String) -> bool {
+    pub(super) fn conflict(&self, file: &FolderValue) -> bool {
         self.0.conflict(file)
     }
-    pub(super) fn keep_mine(&mut self, file: &String) {
+    pub(super) fn keep_mine(&mut self, file: &FolderValue) {
         self.0.keep_mine(file);
     }
     pub(super) fn is_empty(&self) -> bool {
@@ -181,25 +181,48 @@ impl RulesDraft {
     }
 }
 
-/// The open campaign's run settings drafts and each one's last commit answer: the one place
-/// each lives, from the first edit to its Save or Discard, reads of the campaign included. A
-/// commit of one draft does not touch the other or its answer. Another campaign starts empty.
+/// A folder's edit and its results belong to this field through every reload.
+#[derive(Clone, Debug, Default)]
+pub(super) struct FolderState {
+    pub(super) draft: FolderDraft,
+    pub(super) discarded: Option<(FolderValue, FolderDraft)>,
+    pub(super) saved: Option<FolderValue>,
+    pub(super) error: Option<String>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub(super) struct SettingsDrafts {
-    pub(super) folder: FolderDraft,
+    folders: [FolderState; CombatFolder::ALL.len()],
     pub(super) rules: RulesDraft,
-    /// The run folder commit's answer: its failure, or the warning of a move that wrote. It
-    /// ends at the next folder commit, edit or discard.
-    pub(super) folder_error: Option<String>,
-    /// The rules commit's answer, by the same rule.
     pub(super) rules_error: Option<String>,
 }
 
 impl SettingsDrafts {
-    /// A read of the campaign landed with these settings: each draft drops the edits the file
-    /// now holds; everything the DM did not edit is the file's.
+    pub(super) fn folder(&self, kind: CombatFolder) -> &FolderState {
+        &self.folders[kind as usize]
+    }
+
+    pub(super) fn folder_mut(&mut self, kind: CombatFolder) -> &mut FolderState {
+        &mut self.folders[kind as usize]
+    }
+
+    /// Drop edits that are now in the file. Keep edits to other fields.
     pub(super) fn read(&mut self, file: &crate::encounter_settings::Options) {
-        self.folder.0.read(&file.folder);
+        for kind in CombatFolder::ALL {
+            let folder = self.folder_mut(kind);
+            let value = kind.value(file);
+            folder.draft.0.read(value);
+            if folder
+                .discarded
+                .as_ref()
+                .is_some_and(|(saved, _)| saved != value)
+            {
+                folder.discarded = None;
+            }
+            if folder.saved.as_ref().is_some_and(|saved| saved != value) {
+                folder.saved = None;
+            }
+        }
         self.rules.read(&file.rules);
     }
 }

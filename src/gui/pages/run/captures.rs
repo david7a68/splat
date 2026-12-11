@@ -3,6 +3,8 @@
 //! so it pairs with its reference by name.
 //! The asserts only check that each state was reached, so a fixture change fails here rather
 //! than giving a wrong picture.
+use crate::encounter_settings::CombatFolder;
+
 use super::test_open::{open_saved, start};
 use super::tests::current_name;
 use crate::Page;
@@ -1920,7 +1922,7 @@ fn run_folder_defect() {
     shell.click("Link and folder");
     // The settings are read on a thread of their own, in real time.
     shell.poll_until(200, |shell| {
-        shell.read_app(|app| app.encounters.run_folder().is_some())
+        shell.read_app(|app| app.encounters.folder(CombatFolder::Runs).is_some())
     });
     // Issue #1165: a file of the old folder that does not read may hold an unfinished fight or
     // not, so the warning says its count apart from the unfinished runs'.
@@ -1933,7 +1935,7 @@ fn run_folder_defect() {
     shell.press("ctrl-a");
     shell.type_text("Elsewhere");
     assert_eq!(
-        shell.read_app(|app| app.encounters.run_folder().map(str::to_owned)),
+        shell.read_app(|app| app.encounters.folder(CombatFolder::Runs).map(str::to_owned)),
         Some("Elsewhere".to_owned())
     );
     // The runs the old folder keeps are read after the edit: wait on the choices they bring.

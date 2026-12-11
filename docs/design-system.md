@@ -1238,9 +1238,9 @@ One rule for every setting, in Settings and on the Campaign page: a setting chan
 form's Save, or Ctrl+S. Until then the form is a draft: its save row says `Unsaved`, `Discard` puts the saved
 settings back, the rail names the draft, and closing the window asks first. A form's save row is the kit's
 `SaveRow`, drawn from its one `DraftState`, so no form picks its own words, weight or Discard. The forms:
-Packages (`Save selections`), Rules and runs (`Save run settings`), the session folder (`Save folder`), the run
-folder (`Save run folder`, under the session folder on Link and folder, so every folder Splat writes to is in one
-place; it writes only the folder, and Rules and runs' Save writes the folder as the file holds it), a campaign's
+Packages (`Save selections`), Rules and runs (`Save run settings`), the session folder (`Save folder`), the run,
+encounter and group folders (`Save run folder`, `Save encounter folder` and `Save group folder` on Link and
+folder, each writing only its own property), a campaign's
 details (`Save details`) and Recording and processing (`Save settings`, the form's save row first under the tabs,
 so it stays in view). An API key is a small form of its own with `Save key`, and Connect is the account's.
 A setting that cannot wait for a Save says so beside it, in the words of `kit::APPLIES_AT_ONCE`: Touchpad's
@@ -2120,7 +2120,7 @@ written text, the message and its Undo go away.
 
 ### Link and folder
 
-Name the campaign folder, session folder, run folder and link. A draft of the run folder or the rules leaves
+Name the campaign, session, run, encounter and group folders and the link. A combat folder or rules draft leaves
 the session folder, D&D Beyond link and campaign name open for editing. Switching campaigns or changing the
 campaign's location waits for those drafts. The session folder has one heading and no repeated visible
 Folder label; keep its accessible field name. Fields and save actions end at `FORM_WIDTH`; the D&D Beyond campaign picker
@@ -2137,7 +2137,11 @@ A session-folder change counts notes, events, templates and recordings left behi
 choice costs: `If you save without moving, Splat no longer shows these files.` Offer Move files and save
 or Save without moving. The Link and folder pane is one block per value (ruling R24, `design::ValueBlock`):
 its heading row, its field with its help, its save row, then the save row's own messages `S` below it. The
-session folder's block comes first, then the campaign folder's and D&D Beyond's. The three heading rows have one
+session folder comes first, then runs, encounters, groups, the campaign folder and D&D Beyond.
+After a changed details form, Ctrl+S saves the first changed folder in that order.
+The encounter and group folders apply to new notes and copies. Keep existing notes in place.
+The encounter folder help reminds the DM to update path links after moving notes.
+The heading rows have one
 form (`HeadingRow`): the heading, its note (a state) on the same line, and its action at the right edge, one
 control high. The session folder's warning, its save error and its move result are its block's messages (the
 typed `Row` place), so the first typed letter, a refusal or a move never moves the save row or its field; they
@@ -2644,7 +2648,7 @@ then the side, then the XP number, through the one difficulty line (`difficulty:
 never adds a line. The answer is worked out when the encounter, the saved sheets or the rules
 change, and when the editor's draft changes; never on a frame with no change.
 
-A Ready row's menu has `Duplicate` after Edit encounter: a new note in `Encounters/` with a new id and the next
+A Ready row's menu has `Duplicate` after Edit encounter: a new note in the encounter folder with a new id and the next
 free name (`Bridge Ambush copy`, then `Bridge Ambush copy 2`), with the roster, loot and text, and none of its saved
 runs or History. The name and the file are chosen together: a name that an encounter has, or whose file is there, takes
 the next number. The copy is made as Copy to campaign makes one (`content_workspace::fresh_copy`, the one list of what
@@ -2778,8 +2782,8 @@ beside it owns the primary; `Done` sits at the right of its heading line while n
 one control's height, so the save row never moves. Rules and runs puts its save state, Discard and reasons at
 the start of one row with `Save run settings` at its end; without room, the state's words wrap before Save. After
 a Save writes (also a repair), the row says `Saved` until the form's next edit, another campaign, or a change of the
-file's rules outside Splat; an edit put back then says `No changes`. The run folder's row follows the same rule for
-the folder (also after a move). Each Save reads the campaign again and keeps the other draft and its answer. A run
+file's rules outside Splat; an edit put back then says `No changes`. Each combat folder follows the same rule, including
+a run move. Each Save reads the campaign again and keeps the other drafts and their answers. A run
 settings draft is only the fields the DM edited, over the file's values, so a read brings in every field the DM did not
 touch; a field that changed in the file too is a conflict, and Save waits with its reason while the draft's warning
 offers `Keep my changes` (Discard takes the file's).

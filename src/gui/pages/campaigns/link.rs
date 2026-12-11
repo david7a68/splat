@@ -1,6 +1,7 @@
 //! Campaign → Link and folder: the page's lock said once, then one block per
-//! value (the Session folder, the run folder, the campaign's folder, its D&D Beyond link), the
+//! value (the session and combat folders, the campaign's folder, its D&D Beyond link), the
 //! details form while it is open, and the tab's footer.
+use crate::CombatFolder;
 use crate::gui::kit::{self, Button, Link, Pane, TextField};
 use crate::gui::pages::settings::{self, campaign_list};
 use crate::gui::theme::{Density, FORM_WIDTH, L, LIST_MEASURE, S, Type, XS, colors};
@@ -38,7 +39,12 @@ pub(super) fn render(
     let mut column = kit::v_flex().w_full().max_w(LIST_MEASURE).pb(L);
     column = column.children(campaign_list::blocked_reason(lock));
     column = column.child(session_folder(root, lock, cx));
-    column = column.child(run_folder(root, cx));
+    root.app
+        .encounters
+        .run_settings_prepare(&root.ctx, &root.app.campaigns);
+    for kind in CombatFolder::ALL {
+        column = column.child(combat_folder(root, kind, cx));
+    }
     column = column.child(kit::rule());
     // The campaign's folder: its block's heading row with Edit details.
     let edited = campaign.clone();
@@ -160,21 +166,34 @@ fn session_folder(
         .into_any_element()
 }
 
-/// The run folder's block (issue #1130): its field and help, its save row, and its own messages
-/// under it (the discard's Undo, the runs a change leaves with their two choices, the commit's
-/// answer). Its locks are the run settings' own (`settings_wait`).
-fn run_folder(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
+/// Each combat folder owns its save row, conflict messages and discard Undo.
+fn combat_folder(
+    root: &mut SplatRoot,
+    kind: CombatFolder,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let c = colors();
     let Some(active) = root.app.campaigns.active_campaign() else {
         return div().into_any_element();
     };
-    {
-        let SplatRoot { app, ctx, .. } = root;
-        app.encounters.run_settings_prepare(ctx, &app.campaigns);
-    }
+    let form = crate::SettingsForm::CombatFolder(kind);
+    let (id, help) = match kind {
+        CombatFolder::Runs => (
+            "run_folder",
+            "Fights are saved here. Inside the campaign folder, unless the path is absolute.",
+        ),
+        CombatFolder::Encounters => (
+            "encounter_folder",
+            "New encounters go here, inside the campaign. If you move notes, update links that use their paths.",
+        ),
+        CombatFolder::Groups => (
+            "group_folder",
+            "New encounter groups go here, inside the campaign. Existing notes stay where they are.",
+        ),
+    };
     let heading = kit::heading(
         kit::Heading::Group {
-            title: "Run folder",
+            title: kind.label(),
             count: 0,
         },
         false,
@@ -182,54 +201,50 @@ fn run_folder(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let mut block = kit::v_flex().gap(XS).max_w(FORM_WIDTH).child(heading);
     let encounters = &mut root.app.encounters;
     let (Some(words), Some(row)) = (
-        encounters.run_folder().map(str::to_owned),
-        encounters.folder_row(&active),
+        encounters.folder(kind).map(str::to_owned),
+        encounters.folder_row(kind, &active),
     ) else {
         return block
             .child(kit::icon(icons::BUSY, Type::Body, c.connection.busy))
             .into_any_element();
     };
     let closed = encounters.draft_dirty();
-    let focus = encounters.take_run_folder_focus();
-    let lines = encounters.run_folder_lines(&active);
+    let focus = kind == CombatFolder::Runs && encounters.take_run_folder_focus();
+    let lines = encounters.folder_lines(kind, &active);
     let field = TextField::new(
-        gpui::ElementId::Name(format!("run_folder-{}", active.id).into()),
+        gpui::ElementId::Name(format!("{id}-{}", active.id).into()),
         words,
     )
-    .name("Run folder")
+    .name(kind.label())
     .disabled(closed)
     .focus(focus)
-    .on_change(cx.listener(|root, words: &str, _, cx| {
-        root.app.encounters.set_run_folder(words);
+    .on_change(cx.listener(move |root, words: &str, _, cx| {
+        root.app.encounters.set_folder(kind, words);
         cx.notify();
     }));
-    let owns_key = campaign_list::campaign_save(root) == campaign_list::CampaignSave::RunFolder;
+    let owns_key =
+        campaign_list::campaign_save(root) == campaign_list::CampaignSave::CombatFolder(kind);
     let save_active = active.clone();
-    block = block
-        .child(field)
-        .child(kit::help(
-            "Fights are saved here. Inside the campaign folder, unless the path is absolute.",
-        ))
-        .child(
-            kit::SaveRow::new(
-                crate::SettingsForm::RunFolder,
-                "Save run folder",
-                &row.state,
-            )
-            .key(owns_key)
-            .discard_locked(closed)
-            .on_save(cx.listener(move |root, _, _, cx| {
-                root.app.encounters.save_run_folder(&save_active);
-                cx.notify();
-            }))
-            .on_discard(cx.listener(|root, _, _, cx| {
-                root.app.encounters.discard_run_folder();
-                cx.notify();
-            })),
-        );
+    block = block.child(field).child(kit::help(help)).child(
+        kit::SaveRow::new(
+            form,
+            format!("Save {}", kind.label().to_lowercase()),
+            &row.state,
+        )
+        .key(owns_key)
+        .discard_locked(closed)
+        .on_save(cx.listener(move |root, _, _, cx| {
+            root.app.encounters.save_folder(kind, &save_active);
+            cx.notify();
+        }))
+        .on_discard(cx.listener(move |root, _, _, cx| {
+            root.app.encounters.discard_folder(kind);
+            cx.notify();
+        })),
+    );
     let press_active = active.clone();
     let messages = kit::messages::lines(
-        "run-folder-messages",
+        gpui::ElementId::Name(format!("{}-messages", form.id()).into()),
         &scope(),
         lines,
         kit::messages::handler(cx, move |root, press, _, cx| {
@@ -238,7 +253,7 @@ fn run_folder(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
                 campaigns,
                 ..
             } = &mut root.app;
-            encounters.run_folder_press(&press_active, campaigns, press);
+            encounters.folder_press(kind, &press_active, campaigns, press);
             cx.notify();
         }),
     );

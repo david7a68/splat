@@ -84,6 +84,7 @@ pub use splat_design::state_context;
 use splat_encounters_ui::encounter_run;
 #[cfg(test)]
 use splat_encounters_ui::encounter_settings;
+use splat_encounters_ui::encounter_settings::CombatFolder;
 use splat_encounters_ui::encounters;
 use splat_library_page::library;
 #[cfg(test)]
@@ -323,8 +324,8 @@ pub(crate) enum SettingsForm {
     RunSettings,
     /// Campaign → Link and folder: the Session folder.
     SessionFolder,
-    /// Campaign → Link and folder: the run folder.
-    RunFolder,
+    /// Campaign → Link and folder: one destination for combat files.
+    CombatFolder(CombatFolder),
     /// The campaign details form (name and folder), on Settings → Account and Link and folder.
     CampaignDetails,
     /// Settings → Recording and processing.
@@ -332,11 +333,13 @@ pub(crate) enum SettingsForm {
 }
 
 impl SettingsForm {
-    pub(crate) const ALL: [Self; 6] = [
+    pub(crate) const ALL: [Self; 8] = [
         Self::Packages,
         Self::RunSettings,
         Self::SessionFolder,
-        Self::RunFolder,
+        Self::CombatFolder(CombatFolder::Runs),
+        Self::CombatFolder(CombatFolder::Encounters),
+        Self::CombatFolder(CombatFolder::Groups),
         Self::CampaignDetails,
         Self::Recording,
     ];
@@ -347,7 +350,9 @@ impl SettingsForm {
             Self::Packages => "content",
             Self::RunSettings => "run-settings",
             Self::SessionFolder => "session-folder",
-            Self::RunFolder => "run-folder",
+            Self::CombatFolder(CombatFolder::Runs) => "run-folder",
+            Self::CombatFolder(CombatFolder::Encounters) => "encounter-folder",
+            Self::CombatFolder(CombatFolder::Groups) => "group-folder",
             Self::CampaignDetails => "campaign-details",
             Self::Recording => "recording-settings",
         }
@@ -359,7 +364,9 @@ impl SettingsForm {
             Self::Packages => CAMPAIGN_DRAFT,
             Self::RunSettings => encounters::RUN_SETTINGS_DRAFT,
             Self::SessionFolder => "Session folder draft",
-            Self::RunFolder => "Run folder draft",
+            Self::CombatFolder(CombatFolder::Runs) => "Run folder draft",
+            Self::CombatFolder(CombatFolder::Encounters) => "Encounter folder draft",
+            Self::CombatFolder(CombatFolder::Groups) => "Group folder draft",
             Self::CampaignDetails => "Campaign details draft",
             Self::Recording => "Recording settings draft",
         }
@@ -370,7 +377,7 @@ impl SettingsForm {
         match self {
             Self::Packages => (Page::Campaign, DraftTab::Campaign(CampaignTab::Packages)),
             Self::RunSettings => (Page::Campaign, DraftTab::Campaign(CampaignTab::RunSettings)),
-            Self::SessionFolder | Self::RunFolder => {
+            Self::SessionFolder | Self::CombatFolder(_) => {
                 (Page::Campaign, DraftTab::Campaign(CampaignTab::Link))
             }
             Self::CampaignDetails => (Page::Settings, DraftTab::Settings(SettingsTab::Account)),
@@ -384,7 +391,7 @@ impl SettingsForm {
             Self::Packages => app.campaign_content.dirty(),
             Self::RunSettings => app.encounters.settings_unsaved(),
             Self::SessionFolder => app.sessions.folder_unsaved(),
-            Self::RunFolder => app.encounters.folder_unsaved(),
+            Self::CombatFolder(kind) => app.encounters.folder_unsaved(kind),
             Self::CampaignDetails => {
                 app.campaigns.editing().is_some() && !app.campaigns.form_unchanged()
             }
@@ -400,7 +407,10 @@ impl SettingsForm {
             Self::SessionFolder => {
                 format!("The session folder for {campaign} has unsaved changes.")
             }
-            Self::RunFolder => format!("The run folder for {campaign} has unsaved changes."),
+            Self::CombatFolder(kind) => format!(
+                "The {} for {campaign} has unsaved changes.",
+                kind.label().to_lowercase()
+            ),
             Self::CampaignDetails => "Campaign details have unsaved changes.".to_owned(),
             Self::Recording => "Recording and processing settings have unsaved changes.".to_owned(),
         }
@@ -759,7 +769,7 @@ impl Splat {
         )
     }
 
-    /// The run folder and rules drafts belong to this campaign. A switch would lose them,
+    /// The combat folder and rules drafts belong to this campaign. A switch would lose them,
     /// but an edit in the same folder leaves them in place over the new manifest.
     fn blocked_campaign_edit(&self) -> Option<&'static str> {
         self.campaign_lock(self.encounters.draft_dirty())

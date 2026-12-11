@@ -28,6 +28,7 @@ use uuid::Uuid;
 pub mod view;
 pub use view::{GroupFields, MemberRow};
 
+#[cfg(test)]
 const FOLDER: &str = "Encounter Groups";
 const DEFAULT_SIDE: &str = "enemies";
 /// Belongs to's words for no encounter, which `GONE_ENCOUNTER` names too: one literal, so the
@@ -468,7 +469,7 @@ impl GroupDraft {
         Self {
             recovery: Default::default(),
             id,
-            path: format!("{FOLDER}/{id}.md"),
+            path: format!("{id}.md"),
             origin: design::save_row::DraftOrigin::New,
             baseline: None,
             source: format!(
@@ -905,6 +906,9 @@ impl GroupDraft {
     fn save(&mut self, campaign: &Campaign, modules: &[Module]) -> Result<(), ActFault<Refusal>> {
         self.check_disk(campaign)?;
         let snapshot = self.check_now(campaign, modules)?;
+        if !self.has_file() {
+            self.choose_path(campaign, &snapshot, &Default::default())?;
+        }
         let text = self.text_to_save(&snapshot, campaign)?;
         // Create the manifest first so a new campaign keeps its package selections.
         let document = CampaignDocument::load(campaign)?;
@@ -924,11 +928,24 @@ impl GroupDraft {
         }
         Ok(self.write(campaign, &text)?)
     }
+    pub(super) fn choose_path(
+        &mut self,
+        campaign: &Campaign,
+        snapshot: &Snapshot,
+        reserved: &std::collections::BTreeSet<String>,
+    ) -> Result<(), String> {
+        let folder = super::CombatFolder::Groups
+            .note_directory(campaign, snapshot.saved_options.group_folder.as_str())?;
+        self.set_new_path(super::named_note_path(
+            &campaign.path,
+            &folder,
+            &self.name,
+            reserved,
+        )?);
+        Ok(())
+    }
     pub(super) fn check_disk(&mut self, campaign: &Campaign) -> Result<(), String> {
         self.touch();
-        if self.baseline.is_none() {
-            self.path = super::named_note_path(&campaign.path, FOLDER, &self.name)?;
-        }
         self.recovery.check(
             &campaign.path,
             &mut self.path,
@@ -2219,6 +2236,90 @@ mod tests {
         )
         .unwrap();
         id
+    }
+
+    #[test]
+    fn combat_folders_only_choose_destinations_for_new_notes() {
+        for custom in [false, true] {
+            let (dir, campaign, scout) = with_scout();
+            let root = dir.path();
+            let manifest = root.join("Campaign.md");
+            let defaults = fs::read_to_string(&manifest).unwrap();
+            let (encounters, groups, runs) = if custom {
+                fs::write(&manifest, defaults.replacen("splat_schema: 2", "splat_schema: 2\nsplat_encounter_folder: Combat/Encounters\nsplat_group_folder: Combat/Groups\nsplat_run_folder: Combat/Runs", 1)).unwrap();
+                ("Combat/Encounters", "Combat/Groups", "Combat/Runs")
+            } else {
+                ("Encounters", "Encounter Groups", "Encounter Runs")
+            };
+            let mut fight = Draft::new();
+            fight.name = "Ambush".into();
+            fight.add(scout, false);
+            let mut owned = GroupDraft::for_encounter(fight.id);
+            owned.name = "Relief".into();
+            owned.add(scout);
+            fight.groups.push(owned);
+            fight.save(&campaign, &[]).unwrap();
+            let mut group = GroupDraft::new();
+            group.name = "Patrol".into();
+            group.add(scout);
+            group.save(&campaign, &[]).unwrap();
+            let path = format!("{encounters}/Ambush.md");
+            assert_eq!(fight.path, path, "new encounters follow Campaign.md");
+            assert!(
+                root.join(groups).join("Relief.md").is_file(),
+                "the encounter saves its group in the group folder"
+            );
+            assert_eq!(
+                group.path,
+                format!("{groups}/Patrol.md"),
+                "standalone groups follow Campaign.md"
+            );
+            let mut editor = Encounters {
+                active: Some(campaign.clone()),
+                draft: Some(fight),
+                ..Default::default()
+            };
+            let mut run = editor.start_run(&campaign, &[]).unwrap();
+            run.save().unwrap();
+            assert!(run.path().unwrap().starts_with(root.join(runs)));
+            drop(run);
+            let (problems, count) = splat_campaign::folder_check::check(root).unwrap();
+            assert!(problems.is_empty(), "{problems:?}");
+            assert_eq!(
+                count, 6,
+                "campaign, creature, encounter, two groups and run"
+            );
+            editor.refresh_now(&campaign, &[]);
+            editor.duplicate(&campaign, &crate::campaigns::Campaigns::default(), &path);
+            assert!(
+                root.join(encounters).join("Ambush copy.md").is_file(),
+                "duplicates use the configured folder"
+            );
+            if custom {
+                fs::write(&manifest, defaults).unwrap();
+                let snapshot = Snapshot::load(&campaign, &[]).unwrap();
+                assert!(snapshot.templates.iter().any(|t| t.path == path));
+                assert!(snapshot.groups.iter().any(|g| g.path == group.path));
+                group.notes.replace("New words.");
+                group.save(&campaign, &[]).unwrap();
+                let mut reopened = Draft::open(root, &path).unwrap();
+                reopened.name = "A different name".into();
+                reopened.save(&campaign, &[]).unwrap();
+                assert!(
+                    fs::read_to_string(root.join(&group.path))
+                        .unwrap()
+                        .contains("New words.")
+                );
+                assert!(
+                    fs::read_to_string(root.join(path))
+                        .unwrap()
+                        .contains("A different name")
+                );
+                for old in ["Encounters", "Encounter Groups", "Encounter Runs"] {
+                    assert!(!root.join(old).exists(), "unwanted {old}");
+                }
+            }
+        }
     }
 
     /// Review of PR 339 (1), the encounter twin: a result belongs to its draft's content.
@@ -3675,6 +3776,31 @@ mod tests {
         let both = vec![own("Rivals"), own("Rivals")];
         draft.groups = both;
         draft.save(&campaign, &[]).unwrap();
+        // When the destinations coincide, skip paths held by this batch and by files on disk.
+        let file = dir.path().join("Campaign.md");
+        let text = fs::read_to_string(&file).unwrap();
+        fs::write(
+            file,
+            text.replacen(
+                "splat_schema: 2",
+                "splat_schema: 2\nsplat_group_folder: Encounters",
+                1,
+            ),
+        )
+        .unwrap();
+        let taken = dir.path().join("Encounters/Bridge 2.md");
+        fs::write(&taken, "Keep this note.").unwrap();
+        let mut fight = Draft::new();
+        fight.name = "Bridge".into();
+        let mut group = GroupDraft::for_encounter(fight.id);
+        group.name = fight.name.clone();
+        group.add(scout);
+        fight.groups.push(group);
+        fight
+            .save(&campaign, &[])
+            .expect("skip the reserved name and the existing file");
+        assert_eq!(fight.groups[0].path, "Encounters/Bridge 3.md");
+        assert_eq!(fs::read_to_string(taken).unwrap(), "Keep this note.");
     }
 
     #[test]
