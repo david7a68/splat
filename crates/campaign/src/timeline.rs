@@ -577,16 +577,10 @@ pub fn each_reference<'a>(
     mut found: impl FnMut(usize, usize, &'a str, Option<&'a str>),
 ) {
     const START: &str = "[[Timeline#^";
-    let mut from = 0;
-    while let Some(start) = text[from..].find(START).map(|at| at + from) {
-        let inner = start + START.len();
-        let Some(end) = text[inner..].find("]]").map(|at| at + inner) else {
-            return;
-        };
+    for (range, inner) in splat_content::content::uses::link_spans(text, START) {
         // The one split of a link's inside: a table's `\|` is a bar, not a letter of the id.
-        let inside = splat_content::content::links::Inside::of(&text[inner..end]);
-        found(start, end + 2, inside.target, inside.label);
-        from = end + 2;
+        let inside = splat_content::content::links::Inside::of(inner);
+        found(range.start, range.end, inside.target, inside.label);
     }
 }
 

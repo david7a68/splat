@@ -4,14 +4,14 @@
 //! and its second line in `Small` with each status part in its own colour; an open fight's result
 //! is a link back to its run.
 use crate::gui::kit::RowIds as _;
-use crate::gui::theme::{HAIRLINE_WIDTH, S, Type, TypeExt, XS, colors};
+use crate::gui::theme::{HAIRLINE_WIDTH, S, Type, TypeExt, TypeFace, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::timeline::page::{RowTint, RowWords, long_rest_status, short_session};
 use crate::timeline::{Kind, kind_icon};
 use gpui::{
     AnyElement, Context, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement,
-    ScrollStrategy, SharedString, StatefulInteractiveElement, Styled, StyledText, TextRun, Window,
-    div, prelude::*, px,
+    ScrollStrategy, SharedString, StatefulInteractiveElement, Styled, StyledText, TextRun, div,
+    prelude::*, px,
 };
 
 /// A row's height, and the gap under it.
@@ -21,11 +21,7 @@ const ROW_GAP: gpui::Pixels = px(6.0);
 const ICON_COLUMN: gpui::Pixels = px(16.0);
 
 /// The list, or `No matching events` when the filters hide every event.
-pub(crate) fn render(
-    root: &mut SplatRoot,
-    _window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+pub(crate) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let view = root.app.timeline_page.view(&root.app.timeline);
     if view.rows.is_empty() {
         // An unreadable file has its own message, and no filter caused it.
@@ -37,10 +33,10 @@ pub(crate) fn render(
             "No matching events",
             "Clear the search and filters to see the whole timeline.",
             Some(
-                kit::Link::new("timeline-show-all", "Show all events").on_click(cx.listener(
-                    |root, _, _, cx| {
+                kit::Link::new("timeline-show-all", "Show all events").on_click(kit::clicked(
+                    cx,
+                    |root| {
                         root.app.timeline_page.show_all();
-                        cx.notify();
                     },
                 )),
             ),
@@ -275,9 +271,7 @@ fn row_element(
             .when(grow, |line| line.flex_1())
             .when(!day, |line| line.bg(c.rule))
     };
-    let icon = div()
-        .flex()
-        .flex_col()
+    let icon = kit::v_flex()
         .items_center()
         .w(ICON_COLUMN)
         .h_full()
@@ -298,48 +292,36 @@ fn row_element(
             words.title.clone(),
         ))
     };
-    let mut first = div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(S)
-        .min_w_0()
-        .child(title.min_w_0());
+    let mut first = kit::h_flex().gap(S).min_w_0().child(title.min_w_0());
     if let Some(flag) = &words.flag {
         first = first.child(
-            div()
-                .flex()
-                .flex_row()
+            kit::flex_row()
                 .flex_none()
                 .gap(XS)
                 .child(kit::icon(icons::WARN, Type::Small, c.result.warning))
-                .child(kit::text(Type::Small, c.muted, flag.clone())),
+                .child(kit::secondary_text(flag.clone())),
         );
     }
-    let mut text = div().flex().flex_col().flex_1().min_w_0().child(first);
+    let mut text = kit::v_flex().flex_1().min_w_0().child(first);
     if !words.detail.is_empty() {
         if words.open && !words.summary.is_empty() {
             // The open fight's result is a link back to its run; the words around it stay.
             let (before, _) = words.detail.split_once(&words.summary).unwrap_or(("", ""));
             let from = before.len() + words.summary.len();
             text = text.child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
+                kit::h_flex()
                     .min_w_0()
                     .ty(Type::Small)
                     .whitespace_nowrap()
                     .overflow_hidden()
-                    .child(kit::text(Type::Small, c.muted, before.to_owned()))
+                    .child(kit::secondary_text(before.to_owned()))
                     .child(
                         kit::status_link(
                             ElementId::Name(format!("timeline-run-{id}").into()),
                             kit::Status::new(icons::RUN, words.summary.clone(), c.text),
                         )
-                        .on_click(cx.listener(|root, _, _, cx| {
+                        .on_click(kit::clicked(cx, |root| {
                             root.app.timeline_page.wants_back_to_run = true;
-                            cx.notify();
                         })),
                     )
                     .child(second_line(&words, from)),

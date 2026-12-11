@@ -278,16 +278,10 @@ fn splitter(
             }
         })
         // A double-click on it gives back the natural width, as Home does.
-        .child(
-            double_press_layer(
-                band_id,
-                std::rc::Rc::new(move |window: &mut Window, cx: &mut App| press.reset(window, cx)),
-            )
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full(),
-        )
+        .child(super::covering_canvas(double_press_layer(
+            band_id,
+            std::rc::Rc::new(move |window: &mut Window, cx: &mut App| press.reset(window, cx)),
+        )))
         .role(Role::Splitter)
         .aria_label(SharedString::from(format!("Resize {} column", column.name)))
         .aria_description(super::panes::KEY_HELP)

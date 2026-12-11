@@ -1,17 +1,17 @@
 //! Parts the Encounters page's views share: the page's acts with the campaign, text measures,
 //! footer lines, a row's `⋯` menu and a row's second line.
 use crate::campaigns::Campaigns;
-use crate::gui::theme::{self, Type, TypeExt, XS, colors};
+use crate::gui::theme::{self, HAIRLINE_WIDTH, L, S, Type, TypeExt, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::persistence::Campaign;
 use crate::state_context::StateContext;
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, ElementId, Hsla, IntoElement, ParentElement, Pixels,
     SharedString, Styled, Window, div, px,
 };
 use splat_encounters_ui::encounters::Encounters;
-use splat_encounters_ui::encounters::FooterPress;
-use splat_encounters_ui::encounters::model::{ChangesOf, GroupAt, Line};
+use splat_encounters_ui::encounters::model::{ChangesOf, GroupAt, Line, NarrowPane};
 
 /// Run `act` on the page's state with the active campaign and the state context, in a pass of its
 /// own (`StateContext::begin_pass`), for the state methods that start a read in the background.
@@ -41,6 +41,86 @@ pub(super) fn on_page(
     })
 }
 
+/// Both editors keep their header, panes and results in one Undo scope.
+pub(super) fn editor_frame(
+    (editor_id, footer_id): (&'static str, &'static str),
+    root: &SplatRoot,
+    head: Div,
+    body: AnyElement,
+    lines: Vec<Line>,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    let scope = kit::UndoScope::new(editor_id);
+    let footer_lines = footer(footer_id, &scope, lines, cx);
+    scope
+        .column()
+        .size_full()
+        .min_w_0()
+        .overflow_hidden()
+        .child(room_probe(root.pages.encounters.room.clone()))
+        .child(head)
+        .child(kit::rule())
+        .child(div().flex_1().min_h_0().pt(S).child(body))
+        .when(!footer_lines.is_empty(), |editor| {
+            editor.child(
+                kit::v_flex()
+                    .gap(S)
+                    .pt(S)
+                    .border_t(HAIRLINE_WIDTH)
+                    .border_color(colors().hairline)
+                    .children(footer_lines),
+            )
+        })
+        .into_any_element()
+}
+
+/// The narrow encounter and group editors share pane selection. An encounter also shows
+/// its difficulty at the end of the tab row.
+pub(super) fn narrow_panes(
+    root: &SplatRoot,
+    (id, list, add): (&'static str, &'static str, &'static str),
+    count: usize,
+    (list_pane, add_pane): (AnyElement, AnyElement),
+    summary: Option<Div>,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    let pane = root.app.encounters.narrow_pane();
+    let list = if count == 0 {
+        list.to_owned()
+    } else {
+        format!("{list} {}", crate::design::count(count, "", ""))
+    };
+    let tabs = kit::Segmented::new(
+        id,
+        [list, add.to_owned()],
+        usize::from(pane == NarrowPane::Add),
+    )
+    .on_select(kit::on_edit(cx, |root, at: &usize| {
+        root.app.encounters.show_narrow_pane(if *at == 0 {
+            NarrowPane::Roster
+        } else {
+            NarrowPane::Add
+        });
+    }));
+    let header = match summary {
+        Some(summary) => kit::h_flex()
+            .gap(L)
+            .child(tabs)
+            .child(div().flex_1())
+            .child(summary),
+        None => div().flex().child(tabs),
+    };
+    kit::tabs::scope(kit::v_flex(), id)
+        .size_full()
+        .gap(S)
+        .child(header)
+        .child(div().flex_1().min_h_0().child(match pane {
+            NarrowPane::Roster => list_pane,
+            NarrowPane::Add => add_pane,
+        }))
+        .into_any_element()
+}
+
 /// A pane's footer lines (`design::outcome::plain`) as kit messages
 /// (`kit::messages::lines`); each press goes to `Encounters::footer_press` with its ticket.
 pub(super) fn footer(
@@ -53,16 +133,12 @@ pub(super) fn footer(
         id,
         scope,
         lines,
-        cx.listener(
-            |root: &mut SplatRoot, pressed: &kit::messages::Pressed<FooterPress>, _, cx| {
-                if let Some(press) = pressed.take() {
-                    with_page(root, |page, ctx, active, campaigns| {
-                        page.footer_press(ctx, press, active, campaigns)
-                    });
-                    cx.notify();
-                }
-            },
-        ),
+        kit::messages::handler(cx, |root, press, _, cx| {
+            with_page(root, |page, ctx, active, campaigns| {
+                page.footer_press(ctx, press, active, campaigns)
+            });
+            cx.notify();
+        }),
     )
 }
 
@@ -138,7 +214,7 @@ pub(super) fn small_icon(glyph: &'static str, color: Hsla) -> Div {
 
 /// Small muted words that wrap: a reason or a help line in a list.
 pub(super) fn reason(words: impl Into<SharedString>) -> Div {
-    kit::text(Type::Small, colors().muted, words)
+    kit::secondary_text(words)
 }
 
 /// The list measure as a width cap.
@@ -179,11 +255,11 @@ pub(super) fn side_choice(
         .collect();
     options.push("Other…".to_owned());
     let (picked, pick, open_id) = (named.clone(), on_pick.clone(), id.clone());
-    let mut row = div().flex().flex_row().items_center().gap(theme::S).child(
+    let mut row = kit::h_flex().gap(theme::S).child(
         kit::Dropdown::new(ElementId::Name(id.clone().into()), name, options, chosen)
             .width(px(104.0))
             .density(theme::Density::Read)
-            .on_select(cx.listener(move |root: &mut SplatRoot, at: &usize, _, cx| {
+            .on_select(kit::on_edit(cx, move |root, at: &usize| {
                 match picked.get(*at) {
                     Some(side) => {
                         root.pages.encounters.other_side = None;
@@ -195,7 +271,6 @@ pub(super) fn side_choice(
                         root.pages.encounters.other_focus.set(true);
                     }
                 }
-                cx.notify();
             })),
     );
     if other_open {
@@ -241,23 +316,16 @@ pub(super) fn side_choice(
 pub(super) fn room_probe(
     room: std::rc::Rc<std::cell::Cell<Option<Pixels>>>,
 ) -> impl gpui::IntoElement {
-    gpui::canvas(
-        move |bounds, window, _| {
-            let width = bounds.size.width;
-            if room
-                .get()
-                .is_none_or(|old| (f32::from(old) - f32::from(width)).abs() > 0.5)
-            {
-                room.set(Some(width));
-                window.refresh();
-            }
-        },
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
+    kit::on_prepaint(move |bounds, window, _| {
+        let width = bounds.size.width;
+        if room
+            .get()
+            .is_none_or(|old| (f32::from(old) - f32::from(width)).abs() > 0.5)
+        {
+            room.set(Some(width));
+            window.refresh();
+        }
+    })
 }
 
 /// Open or close a roster row's form (its fields and Changes, or a missing creature's

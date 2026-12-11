@@ -88,17 +88,11 @@ impl Fault for SettingsFault<'_> {
     }
 }
 
-/// Which text setting a [`ProcessingSettings::setting_field`] edits.
-#[derive(Clone, Copy)]
-enum Text {
-    SpeechUrl,
-    SpeechModel,
-    LlmUrl,
-    LlmModel,
-}
-
 /// Common services, to fill the address. The DM can still enter any other.
-const LLM_CHOICES: [(&str, Provider, &str, &str); 6] = [
+type Preset = (&'static str, Provider, &'static str, &'static str);
+const OPENAI_COMPATIBLE: Provider = Provider::OpenAiCompatible;
+
+const LLM_CHOICES: [Preset; 6] = [
     (
         "Codex CLI, GPT-6.1 Sol",
         Provider::CodexCli,
@@ -111,38 +105,44 @@ const LLM_CHOICES: [(&str, Provider, &str, &str); 6] = [
         ANTHROPIC_URL,
         ANTHROPIC_MODEL,
     ),
-    ("OpenAI", Provider::OpenAiCompatible, OPENAI_URL, ""),
+    ("OpenAI", OPENAI_COMPATIBLE, OPENAI_URL, ""),
     (
         "Google Gemini",
-        Provider::OpenAiCompatible,
+        OPENAI_COMPATIBLE,
         "https://generativelanguage.googleapis.com/v1beta/openai",
         "",
     ),
     (
         "OpenRouter",
-        Provider::OpenAiCompatible,
+        OPENAI_COMPATIBLE,
         "https://openrouter.ai/api/v1",
         "",
     ),
     (
         "Ollama on this computer",
-        Provider::OpenAiCompatible,
+        OPENAI_COMPATIBLE,
         "http://localhost:11434/v1",
         "",
     ),
 ];
-const SPEECH_CHOICES: [(&str, &str, &str); 3] = [
-    ("OpenAI", OPENAI_URL, OPENAI_SPEECH_MODEL),
-    ("Groq", "https://api.groq.com/openai/v1", ""),
+const SPEECH_CHOICES: [Preset; 3] = [
+    ("OpenAI", OPENAI_COMPATIBLE, OPENAI_URL, OPENAI_SPEECH_MODEL),
+    (
+        "Groq",
+        OPENAI_COMPATIBLE,
+        "https://api.groq.com/openai/v1",
+        "",
+    ),
     (
         "whisper.cpp on this computer",
+        OPENAI_COMPATIBLE,
         "http://localhost:8080/v1",
         "",
     ),
 ];
 const OTHER_SERVICE: &str = "Another service";
 
-#[derive(Default)]
+#[cfg_attr(any(test, feature = "test-support"), derive(Default))]
 struct Store {
     path: Option<PathBuf>,
     /// The file's bytes as Splat last read or wrote them (`None`: no file). A save replaces the
@@ -170,21 +170,18 @@ enum NotWritten {
     Failed(String),
 }
 
-impl Store {
-    #[cfg(not(any(test, feature = "test-support")))]
-    fn user() -> Self {
+#[cfg(not(any(test, feature = "test-support")))]
+impl Default for Store {
+    fn default() -> Self {
         Self {
             path: directories::ProjectDirs::from("", "", "splat")
                 .map(|dirs| dirs.config_dir().join("session-processing.json")),
             baseline: None,
         }
     }
+}
 
-    #[cfg(any(test, feature = "test-support"))]
-    fn user() -> Self {
-        Self::default()
-    }
-
+impl Store {
     /// The file's name, as the DM's messages say it: its name, never the computer's path.
     fn name(&self) -> String {
         self.path
@@ -290,9 +287,10 @@ fn write(
 /// settings apply): one state, and the reads, `save_settings`, `save_key` and the footer's
 /// choices are its moves (`ProcessingSettings::read_file`, `write_settings`, `file_choice`).
 /// A write happens only in `InStep`, so no Save writes over words that Splat did not show.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 enum FileState {
     /// The file holds what Splat last read or wrote (or there is none yet).
+    #[default]
     InStep,
     /// The file does not parse. It stays until a read works or the DM chooses to replace it.
     Unreadable,
@@ -348,6 +346,7 @@ enum Reply {
     Found(KeySlot, bool),
 }
 
+#[derive(Default)]
 pub struct ProcessingSettings {
     store: Store,
     /// The settings as saved: what recording and processing use (`in_use`). The Settings form
@@ -384,34 +383,6 @@ pub struct ProcessingSettings {
     /// `Discard` of the form: the draft it dropped, with Undo (`view::FormDiscard`). It ends at
     /// the form's next edit, Save, Discard, and any read of the file.
     discards: crate::design::Results<view::RecordingForm, view::FormDiscard>,
-}
-
-impl Default for ProcessingSettings {
-    fn default() -> Self {
-        Self {
-            store: Store::user(),
-            saved: Config::default(),
-            draft: Config::default(),
-            just_saved: false,
-            file: FileState::InStep,
-            recording_now: false,
-            focus_input: false,
-            focus_speech_key: false,
-            started: false,
-            save_error: None,
-            probe: None,
-            probing: None,
-            probed: None,
-            codex_found: false,
-            speech_key: KeyField::default(),
-            llm_key: KeyField::default(),
-            replies: None,
-            held_speech_key: None,
-            held_llm_key: None,
-            prompt_resets: Default::default(),
-            discards: Default::default(),
-        }
-    }
 }
 
 impl ProcessingSettings {
@@ -1114,7 +1085,8 @@ mod tests {
         let path = dir.path().join("session-processing.json");
         let ctx = StateContext::new();
         let mut settings = ProcessingSettings::in_file(path.clone());
-        settings.choose_speech_service(SPEECH_CHOICES[0].0);
+        let (first, _, first_url, _) = SPEECH_CHOICES[0];
+        settings.choose_service(KeySlot::Speech, first);
         settings.save_settings();
         settings.set_key_typing(KeySlot::Speech, "key-of-a");
         settings.save_key(KeySlot::Speech, &ctx);
@@ -1125,10 +1097,10 @@ mod tests {
         // The DM chooses another service in the form and types its key; the write fails.
         let other = SPEECH_CHOICES
             .iter()
-            .find(|(_, url, _)| *url != SPEECH_CHOICES[0].1)
+            .find(|(_, _, url, _)| *url != first_url)
             .expect("two speech services")
             .0;
-        settings.choose_speech_service(other);
+        settings.choose_service(KeySlot::Speech, other);
         settings.set_key_typing(KeySlot::Speech, "key-of-b");
         fs::remove_file(&path).unwrap();
         fs::create_dir(&path).unwrap();
@@ -1139,6 +1111,6 @@ mod tests {
             "the key in use is still A's, for A's service"
         );
         assert_eq!(settings.key_view(KeySlot::Speech).typing, "key-of-b");
-        assert_eq!(settings.in_use().speech_key_for, SPEECH_CHOICES[0].1);
+        assert_eq!(settings.in_use().speech_key_for, first_url);
     }
 }

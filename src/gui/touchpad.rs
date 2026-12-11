@@ -24,7 +24,7 @@ thread_local! {
 /// The distance of `event` as the device sent it, before the touchpad speed: for a control that
 /// counts the gesture itself (a stepper's wheel steps), not a scroll that moves content.
 pub(crate) fn as_sent(event: &ScrollEvent) -> ScrollDelta {
-    match (RESENT.with(Cell::get), event.delta) {
+    match (RESENT.get(), event.delta) {
         (Some(factor), ScrollDelta::Pixels(delta)) => ScrollDelta::Pixels(delta * (1.0 / factor)),
         (_, delta) => delta,
     }
@@ -57,7 +57,7 @@ pub(super) fn listener(speed: TouchpadSpeed) -> impl IntoElement {
         move |_, _, window, _| {
             window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
                 if phase != DispatchPhase::Capture
-                    || RESENT.with(Cell::get).is_some()
+                    || RESENT.get().is_some()
                     || !scales(event, speed)
                 {
                     return;

@@ -77,10 +77,7 @@ pub(super) fn render(
     // scroll around it.
     let ledger = matches!(*body, Body::Ledger(_));
     let content: AnyElement = match &*body {
-        Body::Reading => div()
-            .flex()
-            .flex_row()
-            .items_center()
+        Body::Reading => kit::h_flex()
             .gap(S)
             .child(small_icon(icons::BUSY, colors().muted))
             .child(kit::text(
@@ -90,9 +87,7 @@ pub(super) fn render(
             ))
             .into_any_element(),
         Body::Nothing => div().into_any_element(),
-        Body::Empty { issues } => div()
-            .flex()
-            .flex_col()
+        Body::Empty { issues } => kit::v_flex()
             .children(issues_block(issues, issues_open, cx))
             .child(crate::gui::pages::page_empty(
                 crate::Page::Encounters,
@@ -100,10 +95,7 @@ pub(super) fn render(
                 "No encounters yet",
                 None,
                 Some(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
+                    kit::h_flex()
                         .gap(L)
                         .child(
                             kit::Button::primary("encounters-first", "New encounter")
@@ -136,9 +128,7 @@ pub(super) fn render(
     for line in footer("encounters-list-footer", &scope, lines, cx) {
         pane = pane.footer(line);
     }
-    div()
-        .flex()
-        .flex_col()
+    kit::v_flex()
         .size_full()
         .max_w(super::common::measure())
         .child(kit::page_header(
@@ -160,15 +150,12 @@ fn issues_block(issues: &[String], open: bool, cx: &mut Context<SplatRoot>) -> O
         } else {
             format!("{count} content issues to repair")
         };
-        div()
-            .flex()
-            .flex_col()
+        kit::v_flex()
             .child(
                 kit::Section::new("encounters-issues", title, open)
                     .warning()
-                    .on_toggle(cx.listener(|root: &mut SplatRoot, open: &bool, _, cx| {
+                    .on_toggle(kit::on_edit(cx, |root, open: &bool| {
                         root.pages.encounters.issues_open = *open;
-                        cx.notify();
                     }))
                     .children(issues.iter().map(|issue| reason(issue.clone()))),
             )
@@ -1148,10 +1135,7 @@ fn ledger_row(
     actions: Vec<AnyElement>,
 ) -> Div {
     let _ = id;
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
+    kit::h_flex()
         .min_h(Density::Scan.row() + S)
         .child(
             div()
@@ -1161,9 +1145,7 @@ fn ledger_row(
                 .child(facts),
         )
         .child(
-            div()
-                .flex()
-                .flex_row()
+            kit::flex_row()
                 .flex_none()
                 .items_center()
                 .justify_end()
@@ -1175,9 +1157,7 @@ fn ledger_row(
 }
 
 fn facts(name: &str, line: impl IntoElement) -> Div {
-    div()
-        .flex()
-        .flex_col()
+    kit::v_flex()
         .min_w_0()
         .child(kit::text::one_line(
             Type::Strong,
@@ -1202,11 +1182,7 @@ fn run_row(row: &RunRow, columns: &Columns, cx: &mut Context<SplatRoot>) -> Div 
         ),
         None => {
             let id = ElementId::Name(format!("resume:{key}").into());
-            let button = if row.resume_primary {
-                kit::Button::primary(id, "Resume")
-            } else {
-                kit::Button::secondary(id, "Resume")
-            };
+            let button = kit::Button::primary_when(row.resume_primary, id, "Resume");
             actions.push(
                 button
                     .icon(icons::RUN)
@@ -1246,7 +1222,7 @@ fn run_row(row: &RunRow, columns: &Columns, cx: &mut Context<SplatRoot>) -> Div 
 
 /// The In progress row's Edit slot: as wide where the row has no Edit, so Resume keeps its place.
 fn button_slot() -> Div {
-    div().flex().flex_row().justify_end().min_w(px(44.0))
+    kit::flex_row().justify_end().min_w(px(44.0))
 }
 
 fn ready_row(row: &ReadyRow, columns: &Columns, cx: &mut Context<SplatRoot>) -> Div {
@@ -1293,11 +1269,7 @@ fn ready_row(row: &ReadyRow, columns: &Columns, cx: &mut Context<SplatRoot>) -> 
         actions.push(reason(short).whitespace_nowrap().mr(S).into_any_element());
     }
     let id = ElementId::Name(format!("start:{key}").into());
-    let start = if row.start_primary {
-        kit::Button::primary(id, "Start fight")
-    } else {
-        kit::Button::secondary(id, "Start fight")
-    };
+    let start = kit::Button::primary_when(row.start_primary, id, "Start fight");
     actions.push(
         start
             .icon(icons::RUN)
@@ -1405,7 +1377,7 @@ fn group_row(row: &GroupRow, columns: &Columns, cx: &mut Context<SplatRoot>) -> 
         )
         .into_any_element(),
     ];
-    let mut block = div().flex().flex_col().child(ledger_row(
+    let mut block = kit::v_flex().child(ledger_row(
         ElementId::Name(format!("group-row:{key}").into()),
         L,
         columns,
@@ -1445,18 +1417,19 @@ fn group_row(row: &GroupRow, columns: &Columns, cx: &mut Context<SplatRoot>) -> 
                 .flex_wrap()
                 .items_center()
                 .gap(S)
-                .child(div().min_w_0().child(
-                    kit::Message::new(kit::messages::tone(fault.tone), fault.words.clone()).small(),
-                ))
+                .child(
+                    div()
+                        .min_w_0()
+                        .child(kit::Message::new(fault.tone, fault.words.clone()).small()),
+                )
                 .child(
                     kit::Button::secondary(
                         ElementId::Name(format!("group-fault:{key}:{index}").into()),
                         label,
                     )
                     .density(Density::Read)
-                    .on_click(cx.listener(move |root, _, _, cx| {
+                    .on_click(kit::clicked(cx, move |root| {
                         repair(root);
-                        cx.notify();
                     })),
                 ),
         );
@@ -1501,14 +1474,10 @@ fn past_row(row: &PastRow, columns: &Columns, cx: &mut Context<SplatRoot>) -> Di
 fn read_run(read: &ReadRun, row: &PastRow, names: Pixels, cx: &mut Context<SplatRoot>) -> Div {
     let c = colors();
     let key = row.path.to_string_lossy().to_string();
-    let mut block = div()
-        .flex()
-        .flex_col()
+    let mut block = kit::v_flex()
         .pl(L)
         .child(
-            div()
-                .flex()
-                .flex_row()
+            kit::flex_row()
                 .flex_wrap()
                 .items_baseline()
                 .gap(S)
@@ -1517,7 +1486,7 @@ fn read_run(read: &ReadRun, row: &PastRow, names: Pixels, cx: &mut Context<Splat
                     "Read-only",
                     c.document.read_only,
                 )))
-                .child(kit::text(Type::Small, c.muted, read.end_reason.clone())),
+                .child(kit::secondary_text(read.end_reason.clone())),
         )
         .child(kit::gap(S));
     block = match &read.not_last {
@@ -1534,17 +1503,9 @@ fn read_run(read: &ReadRun, row: &PastRow, names: Pixels, cx: &mut Context<Splat
             ),
         ),
     };
-    block = block.child(kit::heading(
-        kit::Heading::Group {
-            title: "Final state",
-            count: 0,
-        },
-        false,
-    ));
+    block = block.child(kit::group_heading("Final state", 0, false));
     for final_row in &read.rows {
-        let mut values = div()
-            .flex()
-            .flex_row()
+        let mut values = kit::flex_row()
             .flex_wrap()
             .items_baseline()
             .gap(M)
@@ -1554,7 +1515,7 @@ fn read_run(read: &ReadRun, row: &PastRow, names: Pixels, cx: &mut Context<Splat
             values = values.child(div().text_color(c.hp.temp).child(temp.clone()));
         }
         if !final_row.rest.is_empty() {
-            let mut rest = div().flex().flex_row().flex_wrap().items_baseline();
+            let mut rest = kit::flex_row().flex_wrap().items_baseline();
             for (index, (words, color)) in final_row.rest.iter().enumerate() {
                 if index > 0 {
                     rest = rest.child(div().text_color(c.muted).child(" · "));
@@ -1568,9 +1529,7 @@ fn read_run(read: &ReadRun, row: &PastRow, names: Pixels, cx: &mut Context<Splat
             values = values.child(rest);
         }
         block = block.child(
-            div()
-                .flex()
-                .flex_row()
+            kit::flex_row()
                 .items_baseline()
                 .gap(M)
                 .child(div().w(names).flex_none().child(kit::text(
@@ -1581,13 +1540,7 @@ fn read_run(read: &ReadRun, row: &PastRow, names: Pixels, cx: &mut Context<Splat
                 .child(values),
         );
     }
-    block = block.child(kit::heading(
-        kit::Heading::Group {
-            title: "Combat log",
-            count: 0,
-        },
-        false,
-    ));
+    block = block.child(kit::group_heading("Combat log", 0, false));
     for line in &read.log {
         block = block.child(reason(line.clone()));
     }

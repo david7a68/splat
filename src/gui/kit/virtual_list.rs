@@ -11,13 +11,24 @@
 //!   fits every row to its room before it draws). The content of a `scroll_column_with`: the
 //!   page keeps its `ScrollHandle` and the rows' places, so it scrolls to a row and says what is
 //!   out of view from them, as for a list that builds every row.
+use crate::gui::kit::v_flex;
 use crate::gui::theme::SCROLL_BAR_WIDTH;
 use gpui::{
-    AnyElement, App, ElementId, InteractiveElement, IntoElement, ListState, ParentElement,
+    AnyElement, App, Context, ElementId, InteractiveElement, IntoElement, ListState, ParentElement,
     ScrollHandle, Styled, UniformListScrollHandle, Window, div, px, uniform_list,
 };
 use gpui_component::scroll::ScrollableElement;
 use std::ops::Range;
+
+/// Bind a view's row renderer to the range GPUI lays out.
+pub fn visible_rows<V: 'static, R: IntoElement + 'static>(
+    cx: &Context<V>,
+    row: impl Fn(&mut V, usize, &mut Window, &mut Context<V>) -> Option<R> + 'static,
+) -> impl Fn(Range<usize>, &mut Window, &mut App) -> Vec<R> + 'static {
+    cx.processor(move |view, range: Range<usize>, window, cx| {
+        range.filter_map(|at| row(view, at, window, cx)).collect()
+    })
+}
 
 /// `count` rows of one height, each made by `rows` for the rows in view (`cx.processor(|root,
 /// range, window, cx| …)` reads the page's state). The list's element id is `id`.
@@ -83,9 +94,7 @@ pub fn placed_rows(
         .clone()
         .last()
         .map_or(end - above, |last| end - spans[last].1);
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .w_full()
         .child(div().flex_none().h(px(above)))
         .children(range.map(&mut row))

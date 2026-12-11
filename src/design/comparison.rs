@@ -1,64 +1,10 @@
 //! Align equal source lines before counting, marking or navigating changes.
 
-pub(super) struct Comparison<'a> {
-    pub columns: [Vec<Option<&'a str>>; 2],
-    pub changed: usize,
-    pub groups: Vec<usize>,
-}
-
-/// The aligned rows as line indexes, so the layout can be kept between frames.
-#[derive(Clone, Default)]
-struct Layout {
-    rows: Vec<[Option<usize>; 2]>,
-    changed: usize,
-    groups: Vec<usize>,
-}
-
-impl Layout {
-    fn of(lines: &[Vec<&str>; 2]) -> Self {
-        let mut anchors = Vec::new();
-        matching_lines(&lines[0], &lines[1], [0, 0], &mut anchors);
-        anchors.push((lines[0].len(), lines[1].len()));
-        let mut rows = Vec::new();
-        let mut start = [0, 0];
-        for (left, right) in anchors {
-            let end = [left, right];
-            for offset in 0..(left - start[0]).max(right - start[1]) {
-                rows.push([0, 1].map(|side| {
-                    (start[side] + offset < end[side]).then_some(start[side] + offset)
-                }));
-            }
-            if left < lines[0].len() {
-                rows.push([Some(left), Some(right)]);
-            }
-            start = [left + 1, right + 1];
-        }
-        let mut changed = 0;
-        let mut groups = Vec::new();
-        let mut in_change = false;
-        for (row, [left, right]) in rows.iter().enumerate() {
-            let differs = left.map(|at| lines[0][at]) != right.map(|at| lines[1][at]);
-            if differs {
-                changed += 1;
-                if !in_change {
-                    groups.push(row);
-                }
-            }
-            in_change = differs;
-        }
-        Self {
-            rows,
-            changed,
-            groups,
-        }
-    }
-}
-
 /// Two texts' lines aligned for a side-by-side comparison: each
 /// row's line on each side (`None`: no line there), how many rows differ, and the first row of
 /// each run of differing rows (a `Next difference` stop). For a view that keeps it between
 /// frames itself (the GPUI comparison keeps it until either text changes).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Aligned {
     pub rows: Vec<[Option<String>; 2]>,
     pub changed: usize,
@@ -69,40 +15,36 @@ pub struct Aligned {
 /// the result while the texts stay.
 pub fn aligned(text: [&str; 2]) -> Aligned {
     let lines = text.map(|text| text.lines().collect::<Vec<_>>());
-    let layout = Layout::of(&lines);
-    Aligned {
-        rows: layout
-            .rows
-            .iter()
-            .map(|row| [0, 1].map(|side| row[side].map(|at| lines[side][at].to_owned())))
-            .collect(),
-        changed: layout.changed,
-        groups: layout.groups,
-    }
-}
-
-impl<'a> Comparison<'a> {
-    /// Uncached: a UI that keeps its own copy of the result (`kit::comparison`) calls this once
-    /// per pair of texts.
-    pub fn new(text: [&'a str; 2]) -> Self {
-        let lines = text.map(|text| text.lines().collect::<Vec<_>>());
-        Self::from_layout(&lines, Layout::of(&lines))
-    }
-
-    fn from_layout(lines: &[Vec<&'a str>; 2], layout: Layout) -> Self {
-        let columns = [0, 1].map(|side| {
-            layout
-                .rows
-                .iter()
-                .map(|row| row[side].map(|at| lines[side][at]))
-                .collect()
-        });
-        Self {
-            columns,
-            changed: layout.changed,
-            groups: layout.groups,
+    let mut anchors = Vec::new();
+    matching_lines(&lines[0], &lines[1], [0, 0], &mut anchors);
+    let mut aligned = Aligned::default();
+    let mut start = [0, 0];
+    for (left, right) in anchors
+        .into_iter()
+        .chain([(lines[0].len(), lines[1].len())])
+    {
+        let end = [left, right];
+        let count = (left - start[0]).max(right - start[1]);
+        if count > 0 {
+            aligned.groups.push(aligned.rows.len());
+            aligned.changed += count;
         }
+        for offset in 0..count {
+            aligned.rows.push([0, 1].map(|side| {
+                lines[side][start[side]..end[side]]
+                    .get(offset)
+                    .map(|line| (*line).to_owned())
+            }));
+        }
+        if left < lines[0].len() {
+            aligned.rows.push([
+                Some(lines[0][left].to_owned()),
+                Some(lines[1][right].to_owned()),
+            ]);
+        }
+        start = [left + 1, right + 1];
     }
+    aligned
 }
 
 /// Hirschberg's longest common subsequence uses linear working memory. Trim shared
@@ -202,25 +144,11 @@ mod tests {
                 ],
             ),
         ] {
-            let comparison = Comparison::new([left, right]);
-            let shared = aligned([left, right]);
-            assert_eq!(
-                shared
-                    .rows
-                    .iter()
-                    .map(|row| [row[0].as_deref(), row[1].as_deref()])
-                    .collect::<Vec<_>>(),
-                expected,
-                "the shared alignment is the comparison's"
-            );
-            assert_eq!(
-                (shared.changed, shared.groups),
-                (comparison.changed, comparison.groups.clone())
-            );
-            let rows: Vec<_> = comparison.columns[0]
+            let result = aligned([left, right]);
+            let rows: Vec<_> = result
+                .rows
                 .iter()
-                .zip(&comparison.columns[1])
-                .map(|(&a, &b)| [a, b])
+                .map(|[a, b]| [a.as_deref(), b.as_deref()])
                 .collect();
             assert_eq!(rows, expected);
         }
@@ -243,22 +171,17 @@ mod tests {
         }
         for left in &notes {
             for right in &notes {
-                let comparison = Comparison::new([left, right]);
+                let result = aligned([left, right]);
                 for (side, source) in [left, right].iter().enumerate() {
-                    assert_eq!(
-                        comparison.columns[side]
+                    assert!(
+                        result
+                            .rows
                             .iter()
-                            .copied()
-                            .flatten()
-                            .collect::<Vec<_>>(),
-                        source.lines().collect::<Vec<_>>()
+                            .filter_map(|row| row[side].as_deref())
+                            .eq(source.lines())
                     );
                 }
-                let equal = comparison.columns[0]
-                    .iter()
-                    .zip(&comparison.columns[1])
-                    .filter(|(a, b)| a == b)
-                    .count();
+                let equal = result.rows.iter().filter(|[a, b]| a == b).count();
                 // Independent full-table LCS oracle for these small inputs.
                 let a: Vec<_> = left.lines().collect();
                 let b: Vec<_> = right.lines().collect();
@@ -273,13 +196,17 @@ mod tests {
                     }
                 }
                 assert_eq!(equal, table[a.len()][b.len()], "{left:?} vs {right:?}");
-                assert!(
-                    comparison.columns[0]
-                        .iter()
-                        .zip(&comparison.columns[1])
-                        .all(|(a, b)| a.is_some() || b.is_some())
-                );
-                assert_eq!(comparison.changed + equal, comparison.columns[0].len());
+                assert!(result.rows.iter().all(|[a, b]| a.is_some() || b.is_some()));
+                assert_eq!(result.changed + equal, result.rows.len());
+                let mut previous_equal = true;
+                let mut groups = Vec::new();
+                for (at, [a, b]) in result.rows.iter().enumerate() {
+                    if previous_equal && a != b {
+                        groups.push(at);
+                    }
+                    previous_equal = a == b;
+                }
+                assert_eq!(result.groups, groups);
             }
         }
     }

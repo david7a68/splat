@@ -547,7 +547,7 @@ impl<F: NoteFile> FileDraft<F> {
     /// the bytes they were based on, and meet the file as a save does (`meet_file`): a file that
     /// holds other bytes is the ordinary conflict choice. No Undo of the typing spans it.
     pub fn take_back(&mut self, words: String, baseline: Option<Own>) {
-        let _ = self.body.loaded(|body| body.replace(words));
+        self.body.loaded(&words);
         self.baseline = baseline;
         self.edited();
         self.meet_file();
@@ -747,7 +747,7 @@ impl<F: NoteFile> FileDraft<F> {
         let (prefix, words) = self.file.split(&text.0).unwrap_or(("", &text.0));
         self.prefix = prefix.to_owned();
         let words = words.to_owned();
-        let _ = self.body.loaded(|body| body.replace(words));
+        self.body.loaded(&words);
         self.baseline = Some(text);
         self.state = DraftState::Clean;
         self.last_edit = None;

@@ -20,7 +20,7 @@ pub enum ChangesOf {
     Member(GroupAt, usize),
 }
 
-/// How a change row's number changes, as its drop-down offers it (`ChangeKind`).
+/// How a change row's number changes, as its drop-down offers it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChangeHow {
     Same,
@@ -30,10 +30,10 @@ pub enum ChangeHow {
 
 impl ChangeHow {
     fn of(value: Option<Change>) -> Self {
-        match ChangeKind::of(value) {
-            ChangeKind::Same => Self::Same,
-            ChangeKind::Set => Self::Set,
-            ChangeKind::Add => Self::Add,
+        match value {
+            None => Self::Same,
+            Some(Change::Set(_)) => Self::Set,
+            Some(Change::Add(_)) => Self::Add,
         }
     }
 }
@@ -186,34 +186,26 @@ pub fn changes_form(
     };
     let base = Base::of(entry, side);
     let linked = entry.fields.contains_key("splat_external");
-    let on_a_field = CHANGE_LABELS.iter().any(|label| {
-        single_change(label, value_of(&overrides, label))
-            .resolve(&base)
-            .is_err()
-    });
-    form.top_fault = overrides
-        .resolve_for(entry, side)
-        .err()
-        .filter(|_| !on_a_field)
-        .map(|error| override_error(&error));
     form.rows = CHANGE_LABELS
         .iter()
         // A linked character's sheet decides its HP. One already here can still be cleared.
         .filter(|label| **label != "Maximum HP" || !linked || overrides.max_hp.is_some())
         .map(|&label| {
             let value = value_of(&overrides, label);
-            let preview = single_change(label, value);
+            let mut preview = Overrides::default();
+            set_value(&mut preview, label, value);
+            let (set, add) = ranges(label);
             ChangeRowView {
                 label,
                 how: ChangeHow::of(value),
-                can_set: ranges(label).0.is_some(),
+                can_set: set.is_some(),
                 number: match value {
                     Some(Change::Set(number) | Change::Add(number)) => number,
                     None => 0,
                 },
-                range: match (value, ranges(label)) {
-                    (Some(Change::Set(_)), (set, _)) => set.unwrap_or(0..=0),
-                    (_, (_, add)) => add,
+                range: match value {
+                    Some(Change::Set(_)) => set.unwrap_or(0..=0),
+                    _ => add,
                 },
                 preview: preview
                     .rows(&base)
@@ -223,6 +215,11 @@ pub fn changes_form(
             }
         })
         .collect();
+    form.top_fault = overrides
+        .resolve_for(entry, side)
+        .err()
+        .filter(|_| form.rows.iter().all(|row| row.fault.is_none()))
+        .map(|error| override_error(&error));
     form.side = match sides {
         Some(_) if overrides.side.is_none() => SideView::Hidden,
         Some(sides) => SideView::Row {

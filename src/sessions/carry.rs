@@ -431,13 +431,13 @@ impl Offer {
                 Part::Threads | Part::Other => "the open threads",
             })
             .collect();
-        match parts.as_slice() {
-            [] => String::new(),
-            [one] => format!("Not carried: {one}. A code block there is not closed."),
-            [rest @ .., last] => format!(
-                "Not carried: {} and {last}. A code block there is not closed.",
-                rest.join(", ")
-            ),
+        if parts.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "Not carried: {}. A code block there is not closed.",
+                splat_campaign::and_list(&parts)
+            )
         }
     }
 
@@ -456,11 +456,7 @@ impl Offer {
         .into_iter()
         .flatten()
         .collect();
-        match parts.as_slice() {
-            [] => String::new(),
-            [one] => one.clone(),
-            [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-        }
+        splat_campaign::and_list(&parts)
     }
 
     /// The action's hover: what it will add.
@@ -724,12 +720,7 @@ struct CarryOwner {
     session: Uuid,
 }
 
-impl design::results::Owner for CarryOwner {
-    type Scope = ();
-    fn scope(&self) -> &() {
-        &()
-    }
-}
+design::results::result_scope!(CarryOwner, ());
 
 /// A session's carry-over result in the page's store: its owner only, for the footer's order
 /// (issued at the act) and its press's ticket. Its words and Undo come from `Carries::results`,
@@ -738,13 +729,9 @@ struct CarryMark(CarryOwner);
 
 impl design::results::Kept for CarryMark {
     type Owner = CarryOwner;
-    const ENDS: design::results::Ends = design::results::Ends {
-        // Its result ended (the note's text changed, its Undo was done): `Carries::end`.
-        owner_changed: design::results::OwnerChanged::Ends,
-        // A folder scan keeps it; the note's own words end it.
-        disk_changed: design::results::DiskChanged::Stays,
-        press: design::results::Press::Undo,
-    };
+    // Its result ended (the note's text changed, its Undo was done): `Carries::end`.
+    // A folder scan keeps it; the note's own words end it.
+    const ENDS: design::results::Ends = design::results::Ends::UNDO_UNTIL_OWNER_CHANGE;
     fn owner(&self) -> CarryOwner {
         self.0.clone()
     }
@@ -1701,16 +1688,11 @@ mod tests {
         "## Recap of last time\n\n## Plan for tonight\n\n- [[Ashfall]]\n\n## What happened\n\n";
 
     fn fight(name: &str) -> PlanFight {
-        PlanFight {
-            unsourced: None,
-            saved: None,
-            id: uuid::Uuid::nil(),
-            name: name.into(),
-            path: format!("Encounters/{name}.md"),
-            summary: Default::default(),
-            revision: None,
-            difficulty: Default::default(),
-        }
+        PlanFight::unprepared(
+            uuid::Uuid::nil(),
+            name.into(),
+            format!("Encounters/{name}.md"),
+        )
     }
 
     fn note(dir: &Path, number: u32, title: &str, template: &str) -> Note {
@@ -1746,16 +1728,13 @@ mod tests {
     /// `Ford Ambush`'s run, saved and not ended: a paused fight.
     fn paused() -> crate::encounter_run::SavedRunInfo {
         crate::encounter_run::SavedRunInfo {
-            path: "Ford Ambush.json".into(),
             id: Some(FORD_RUN),
-            source: None,
-            encounter: "Ford Ambush".into(),
             label: "Ford Ambush".into(),
-            standing: crate::encounter_run::Standing::Unfinished,
-            setup: false,
-            saved_at: None,
-            unsent: Vec::new(),
-            seen: None,
+            ..crate::encounter_run::SavedRunInfo::fixture(
+                "Ford Ambush.json",
+                "Ford Ambush",
+                crate::encounter_run::Standing::Unfinished,
+            )
         }
     }
 
@@ -1776,20 +1755,7 @@ mod tests {
             fights,
             fight_of_run: &crate::encounters::fight_of_run(fights),
             saved_runs,
-            saved_runs_revision: still,
-            fights_revision: still,
-            groups: &[],
-            group_blocked: None,
-            group_open: false,
-            group_discard: &|_| None,
-            arrivals_open: false,
-            blocked: None,
-            run_directory: None,
-            open_run: None,
-            open_state: String::new(),
-            open_encounter: None,
-            party: &[],
-            tables: &[],
+            ..Plan::empty(still)
         };
         add(&plan)
     }
@@ -1807,13 +1773,7 @@ mod tests {
     fn read_draws_a_session_embed_by_its_target() {
         use super::super::gpui_facade::ReadPart;
         let root = tempfile::tempdir().unwrap();
-        let campaign = crate::persistence::Campaign {
-            id: Uuid::new_v4(),
-            name: "Sample".into(),
-            path: root.path().into(),
-            dndbeyond_campaign_id: None,
-            dndbeyond_campaign_name: None,
-        };
+        let campaign = crate::persistence::Campaign::local(Uuid::new_v4(), "Sample", root.path());
         let dir = root.path().join(crate::sessions::DEFAULT_FOLDER);
         fs::create_dir_all(&dir).unwrap();
         let last = note(&dir, 1, "The Road", LAST);

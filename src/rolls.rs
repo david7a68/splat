@@ -21,7 +21,7 @@ pub enum Mode {
 
 impl Mode {
     /// The same, from the keys a toolkit says are held.
-    fn from_held(link: &RollLink, shift: bool, command: bool) -> Self {
+    pub fn from_held(link: &RollLink, shift: bool, command: bool) -> Self {
         let d20 = matches!(link, RollLink::D20 { .. });
         if d20 && shift {
             Self::Advantage

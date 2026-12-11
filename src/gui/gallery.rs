@@ -3,9 +3,10 @@
 //! menu, a dialog). `Shell::update(|root, ..| root.gallery = Some(Gallery::default()))` shows it.
 use super::{SplatRoot, icons, kit, theme};
 use crate::design::outcome::plain::PlainLine;
+use crate::gui::kit::{flex_row, v_flex, wrapping_row};
 use gpui::prelude::FluentBuilder;
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, px};
-use theme::{L, Type, colors};
+use theme::{L, colors};
 
 /// What the gallery's parts edit.
 #[derive(Default)]
@@ -157,10 +158,8 @@ fn undo_pane(
         gpui::ElementId::Name(format!("g-lines-{name}").into()),
         &scope,
         vec![line],
-        cx.listener(move |root, pressed: &kit::messages::Pressed<()>, _, cx| {
-            if pressed.take().is_some()
-                && let Some(gallery) = &mut root.gallery
-            {
+        kit::messages::handler(cx, move |root, _, _, cx| {
+            if let Some(gallery) = &mut root.gallery {
                 gallery.pressed.push(word);
             }
             cx.notify();
@@ -189,14 +188,7 @@ pub(crate) fn render(
         return div().into_any_element();
     };
     let c = colors();
-    let row = || {
-        div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_center()
-            .gap(theme::S)
-    };
+    let row = || wrapping_row().gap(theme::S);
     let buttons = row()
         .child(
             kit::Button::primary("g-primary", "Start fight")
@@ -223,11 +215,10 @@ pub(crate) fn render(
                 None,
                 kit::TextField::new("g-name", gallery.name.clone())
                     .placeholder("Campaign name")
-                    .on_change(cx.listener(|root, words: &str, _, cx| {
+                    .on_change(kit::on_edit(cx, |root, words: &str| {
                         if let Some(gallery) = &mut root.gallery {
                             gallery.name = words.to_owned();
                         }
-                        cx.notify();
                     })),
             )),
         )
@@ -249,11 +240,10 @@ pub(crate) fn render(
                     gallery.kind,
                 )
                 .placeholder("Choose a kind")
-                .on_select(cx.listener(|root, index: &usize, _, cx| {
+                .on_select(kit::on_edit(cx, |root, index: &usize| {
                     if let Some(gallery) = &mut root.gallery {
                         gallery.kind = Some(*index);
                     }
-                    cx.notify();
                 })),
             )),
         );
@@ -320,31 +310,29 @@ pub(crate) fn render(
                     ["Packages", "Rules and runs", "Link and folder"],
                     gallery.tab,
                 )
-                .on_select(cx.listener(|root, index: &usize, _, cx| {
+                .on_select(kit::on_edit(cx, |root, index: &usize| {
                     if let Some(gallery) = &mut root.gallery {
                         gallery.tab = *index;
                     }
-                    cx.notify();
                 })),
             ),
         )
         .child(
             kit::Checkbox::new("g-remember", "Remember my sign-in", gallery.remember).on_click(
-                cx.listener(|root, _, _, cx| {
+                kit::clicked(cx, |root| {
                     if let Some(gallery) = &mut root.gallery {
                         gallery.remember = !gallery.remember;
                     }
-                    cx.notify();
                 }),
             ),
         )
         .child(
-            kit::Switch::new("g-sync", "Combat sync", gallery.sync).on_click(cx.listener(
-                |root, _, _, cx| {
+            kit::Switch::new("g-sync", "Combat sync", gallery.sync).on_click(kit::clicked(
+                cx,
+                |root| {
                     if let Some(gallery) = &mut root.gallery {
                         gallery.sync = !gallery.sync;
                     }
-                    cx.notify();
                 },
             )),
         )
@@ -372,16 +360,14 @@ pub(crate) fn render(
             let id = gpui::ElementId::Name("g-layer-menu".into());
             let opener = id.clone();
             let open = kit::menu::is_open(&id, window, cx);
-            div()
-                .flex()
-                .flex_col()
+            v_flex()
                 .child(kit::Button::quiet("g-layer-open", "Row actions").on_click(
                     move |_, window, cx| kit::menu::open_popup(opener.clone(), window, cx),
                 ))
                 .when(open, |column| {
                     column.child(
                         kit::LayerMenu::new(id)
-                            .top(kit::text(Type::Small, c.muted, "Bite against the goblin"))
+                            .top(kit::secondary_text("Bite against the goblin"))
                             .item(
                                 kit::MenuItem::keyed("row-1:roll", "Roll the bite")
                                     .heading_before("Roll")
@@ -394,9 +380,7 @@ pub(crate) fn render(
                     )
                 })
         });
-    let messages = div()
-        .flex()
-        .flex_col()
+    let messages = v_flex()
         .gap(theme::S)
         .child(
             kit::Message::new(kit::Tone::Success, "Saved “Bridge Ambush”.")
@@ -455,11 +439,7 @@ pub(crate) fn render(
             "Not linked",
             false,
         ))
-        .child(kit::Row::new("g-row-3", "Hollow Keep").child(kit::text(
-            Type::Body,
-            c.text,
-            "Hollow Keep",
-        )));
+        .child(kit::Row::new("g-row-3", "Hollow Keep").child(kit::body_text("Hollow Keep")));
     let markdown = div().w(px(420.0)).child(kit::markdown(
         "g-markdown",
         "## Ash Exposure\n\nA creature **without** a face covering makes a *DC 12* save, or gains [Exhaustion](exhaustion.md).\n\n- one level\n- `1d4` hours\n\n| Level | Effect |\n|---|---|\n| 1 | −2 to d20 tests |\n",
@@ -486,20 +466,17 @@ pub(crate) fn render(
         "undo-rook",
         cx,
     );
-    let mut page = div()
-        .flex()
-        .flex_col()
+    let mut page = v_flex()
         .gap(L)
         .child(kit::page_header(
             "Kit gallery",
             Some("every part".into()),
             vec![
                 kit::Button::secondary("g-open-dialog", "Open dialog")
-                    .on_click(cx.listener(|root, _, _, cx| {
+                    .on_click(kit::clicked(cx, |root| {
                         if let Some(gallery) = &mut root.gallery {
                             gallery.dialog = true;
                         }
-                        cx.notify();
                     }))
                     .into_any_element(),
             ],
@@ -508,27 +485,11 @@ pub(crate) fn render(
         .child(fields)
         .child(choices)
         .child(
-            div()
-                .flex()
-                .flex_row()
+            flex_row()
                 .gap(theme::XL)
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(theme::S)
-                        .child(messages)
-                        .child(ash_pane),
-                )
+                .child(v_flex().gap(theme::S).child(messages).child(ash_pane))
                 .child(lists)
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(L)
-                        .child(markdown)
-                        .child(rook_pane),
-                ),
+                .child(v_flex().gap(L).child(markdown).child(rook_pane)),
         )
         .child(kit::empty_state(
             icons::CAMPAIGN,
@@ -545,14 +506,10 @@ pub(crate) fn render(
         });
         page = page.child(
             kit::Dialog::new("g-dialog", "Unsaved changes")
-                .child(kit::text(
-                    Type::Body,
-                    c.text,
+                .child(kit::body_text(
                     "“Ash Exposure” in the Ashen Marches package has unsaved changes.",
                 ))
-                .child(kit::text(
-                    Type::Small,
-                    c.muted,
+                .child(kit::secondary_text(
                     "Save and close, keep editing, or close and lose these changes.",
                 ))
                 .destructive(kit::Button::destructive("g-discard", "Discard and close"))

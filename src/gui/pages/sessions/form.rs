@@ -7,7 +7,7 @@ use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, KeyBinding, ParentElement, Styled,
     Window, actions, div,
 };
-use theme::{FORM_WIDTH, L, S, Type, colors};
+use theme::{FORM_WIDTH, L, S};
 
 actions!(session_form, [CancelForm]);
 
@@ -27,7 +27,6 @@ pub(super) fn render(
     _window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let c = colors();
     let Some(form) = root.app.sessions.gv_form() else {
         return div().into_any_element();
     };
@@ -89,43 +88,29 @@ pub(super) fn render(
     } else {
         "Create session"
     };
-    let create = if form.primary {
-        kit::Button::primary("session-create", word)
-    } else {
-        kit::Button::secondary("session-create", word)
-    }
-    .blocked(form.reason)
-    .on_click(cx.listener(|root, _, _, cx| {
-        root.app.sessions.gv_form_create();
-        cx.notify();
-    }));
+    let create = kit::Button::primary_when(form.primary, "session-create", word)
+        .blocked(form.reason)
+        .on_click(kit::clicked(cx, |root| {
+            root.app.sessions.gv_form_create();
+        }));
     let cancel =
-        kit::Button::quiet("session-cancel", "Cancel").on_click(cx.listener(|root, _, _, cx| {
+        kit::Button::quiet("session-cancel", "Cancel").on_click(kit::clicked(cx, |root| {
             root.app.sessions.gv_form_cancel();
-            cx.notify();
         }));
     // The kept line: the reason Create waits, else the file it makes.
     let kept = form
         .reason
         .map(str::to_owned)
         .or(form.preview.clone())
-        .map(|words| kit::text(Type::Small, c.muted, words));
+        .map(kit::secondary_text);
     let error = form
         .error
         .clone()
         .map(|words| kit::Message::new(kit::Tone::Error, words));
-    let fields = div()
-        .flex()
-        .flex_col()
+    let fields = kit::v_flex()
         .w(FORM_WIDTH)
         .max_w_full()
-        .child(kit::heading(
-            kit::Heading::Group {
-                title: heading,
-                count: 0,
-            },
-            true,
-        ))
+        .child(kit::group_heading(heading, 0, true))
         .child(kit::field("Number", None, None, number).pb(S))
         .child(
             kit::field(
@@ -204,11 +189,7 @@ pub(super) fn delete_dialog(
     let entity = cx.entity().downgrade();
     Some(
         kit::Dialog::new("delete-session", "Delete this session?")
-            .child(kit::text(
-                Type::Body,
-                colors().text,
-                words.trim_end().to_owned(),
-            ))
+            .child(kit::body_text(words.trim_end().to_owned()))
             .destructive(
                 kit::Button::destructive("delete-session-confirm", confirm).on_click(cx.listener(
                     |root, _, _, cx| {

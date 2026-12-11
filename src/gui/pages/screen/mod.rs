@@ -246,9 +246,6 @@ impl State {
     }
 }
 
-/// Once, when the root is built.
-pub(crate) fn init(_root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context<SplatRoot>) {}
-
 /// The DM screen's keys as the Keys panel shows them (`gui::keys`).
 pub(crate) fn key_sections() -> Vec<crate::gui::kit::key_table::Section> {
     keys::sections()
@@ -678,7 +675,7 @@ fn not_played(root: &SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) ->
         )
     });
     let resumes = paused.is_some();
-    let mut steps = div().flex().flex_row().flex_wrap().items_center().gap(S);
+    let mut steps = kit::wrapping_row().gap(S);
     if let Some((path, name, fights)) = paused {
         let words = if fights == 1 {
             format!("Resume “{name}”")
@@ -726,9 +723,7 @@ fn not_played(root: &SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) ->
                     arrange::go(root, screen::Move::Arrange { stacked: false }, window, cx);
                 })),
         );
-    div()
-        .flex()
-        .flex_col()
+    kit::v_flex()
         .size_full()
         .child(kit::page_header(
             crate::Page::Screen.name(),
@@ -741,12 +736,10 @@ fn not_played(root: &SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) ->
             "No session is being played",
             Some(NOT_PLAYED_RULE),
             Some(
-                div()
-                    .flex()
-                    .flex_col()
+                kit::v_flex()
                     .gap(S)
                     .child(steps)
-                    .children(waits.map(|why| kit::text(Type::Small, colors().muted, why))),
+                    .children(waits.map(kit::secondary_text)),
             ),
         ))
         .children(fault.map(|fault| {
@@ -769,9 +762,7 @@ pub(crate) const NOT_PLAYED_RULE: &str = "It shows the session you play. A sessi
 /// words, the parser's words in muted `Small` (`outcome::fault_words`), the next step, and
 /// `Open the folder`. The rest of the campaign works.
 fn unreadable(root: &SplatRoot, unreadable: &screen::Unreadable) -> AnyElement {
-    div()
-        .flex()
-        .flex_col()
+    kit::v_flex()
         .size_full()
         .child(kit::page_header(
             crate::Page::Screen.name(),
@@ -790,20 +781,14 @@ fn unreadable(root: &SplatRoot, unreadable: &screen::Unreadable) -> AnyElement {
 /// `Open the folder`: the one message of the file's fault, in the fault view and under the
 /// empty state.
 fn fault_message(root: &SplatRoot, unreadable: &screen::Unreadable) -> kit::Message {
-    let c = colors();
-    let (first, next) = match unreadable.line {
-        Some(line) => (
-            format!("Splat cannot read line {line} of {}.", screen::FileName),
-            "Fix the line in an editor. Splat reads the file again when it changes.",
-        ),
-        None => (
-            format!("Splat cannot read {}.", screen::FileName),
-            "Splat reads the file again when it changes.",
-        ),
+    let next = if unreadable.line.is_some() {
+        "Fix the line in an editor. Splat reads the file again when it changes."
+    } else {
+        "Splat reads the file again when it changes."
     };
-    let mut message = kit::Message::new(kit::Tone::Error, first)
-        .detail(kit::text(Type::Small, c.muted, unreadable.words()))
-        .detail(kit::text(Type::Body, c.text, next));
+    let mut message = kit::Message::new(kit::Tone::Error, unreadable.headline())
+        .detail(kit::secondary_text(unreadable.words()))
+        .detail(kit::body_text(next));
     if let Some(root_folder) = root.app.screen.root()
         && let Some(url) = crate::design::outcome::file_url(root_folder)
     {
@@ -832,7 +817,7 @@ fn result_elements<A: Clone + 'static>(
     id: impl Into<gpui::ElementId>,
     scope: &kit::UndoScope,
     lines: Vec<crate::design::outcome::plain::PlainLine<A>>,
-    press: impl Fn(&kit::messages::Pressed<A>, &mut Window, &mut gpui::App) + 'static,
+    press: impl Fn(crate::design::outcome::Press<A>, &mut Window, &mut gpui::App) + 'static,
 ) -> Vec<tile::PageLine> {
     let keys: Vec<_> = lines
         .iter()
@@ -878,7 +863,7 @@ pub(crate) fn embedded_results<A: Clone + 'static>(
     cx: &gpui::App,
     id: impl Into<gpui::ElementId>,
     lines: Vec<crate::design::outcome::plain::PlainLine<A>>,
-    press: impl Fn(&kit::messages::Pressed<A>, &mut Window, &mut gpui::App) + 'static,
+    press: impl Fn(crate::design::outcome::Press<A>, &mut Window, &mut gpui::App) + 'static,
 ) -> Vec<AnyElement> {
     let scope = root.pages.lookup.undo_scope();
     if root.app.page == crate::Page::Screen {
@@ -919,9 +904,9 @@ fn encounter_result(
         "screen-encounter-result",
         &page_scope(),
         messages.into_plain(),
-        cx.listener(|root, pressed: &kit::messages::Pressed<()>, _, cx| {
+        kit::messages::handler(cx, |root, press, _, cx| {
             if root.app.page == crate::Page::Screen
-                && let Some(ticket) = pressed.take().and_then(|press| press.ticket)
+                && let Some(ticket) = press.ticket
                 && let Some(run) = root.app.encounters.run_mut()
             {
                 let _ = run.undo_plan_join(ticket);
@@ -939,7 +924,7 @@ fn tracker_result(
     cx: &mut Context<SplatRoot>,
 ) -> Vec<tile::PageLine> {
     use crate::design::outcome::{Messages, PaneFrame};
-    use crate::trackers::view::{self, AskedIn, TrackerPress};
+    use crate::trackers::view::{self, AskedIn};
 
     // The tile that asked: Ctrl+Z in it presses this result's Undo.
     let scope = match &from {
@@ -961,18 +946,15 @@ fn tracker_result(
         "screen-tracker-result",
         &scope,
         lines,
-        cx.listener(
-            move |root, pressed: &kit::messages::Pressed<TrackerPress>, _, cx| {
-                if root.app.page == crate::Page::Screen
-                    && let Some(press) = pressed.take()
-                    && let Some(ticket) = press.ticket
-                {
-                    let asker = root.app.trackers.asker(from.clone());
-                    root.app.trackers.press_footer(press.id, &ticket, asker);
-                    cx.notify();
-                }
-            },
-        ),
+        kit::messages::handler(cx, move |root, press, _, cx| {
+            if root.app.page == crate::Page::Screen
+                && let Some(ticket) = press.ticket
+            {
+                let asker = root.app.trackers.asker(from.clone());
+                root.app.trackers.press_footer(press.id, &ticket, asker);
+                cx.notify();
+            }
+        }),
     )
 }
 
@@ -1013,25 +995,20 @@ fn footer(
         "screen-footer",
         &page_scope(),
         lines,
-        cx.listener(
-            |root, pressed: &kit::messages::Pressed<screen::FooterAct>, window, cx| {
-                if root.app.page == crate::Page::Screen
-                    && let Some(press) = pressed.take()
-                    && let Some(ticket) = press.ticket
-                {
-                    match press.id {
-                        screen::FooterAct::Undo => undo(root, ticket, window, cx),
-                    }
-                    cx.notify();
+        kit::messages::handler(cx, |root, press, window, cx| {
+            if root.app.page == crate::Page::Screen
+                && let Some(ticket) = press.ticket
+            {
+                match press.id {
+                    screen::FooterAct::Undo => undo(root, ticket, window, cx),
                 }
-            },
-        ),
+                cx.notify();
+            }
+        }),
     );
     Some(
         kit::target(
-            div()
-                .flex()
-                .flex_col()
+            kit::v_flex()
                 .flex_none()
                 .gap(S)
                 .py(S)
@@ -1136,12 +1113,7 @@ fn grid(
     } else if tiles.is_empty() {
         // The next step: `Arrange`, or why it is blocked while the grid is stacked.
         let next = if stacked {
-            kit::text(
-                Type::Small,
-                colors().muted,
-                arrange::stacked_reason(root, window, cx),
-            )
-            .into_any_element()
+            kit::secondary_text(arrange::stacked_reason(root, window, cx)).into_any_element()
         } else {
             kit::Button::secondary("screen-empty-arrange", "Arrange")
                 .name("Arrange this grid")

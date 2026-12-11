@@ -2193,7 +2193,7 @@ impl Draft {
             Some(moved) => *self = moved,
             None => {
                 let words = self.file_text().map(body_of).unwrap_or_default().to_owned();
-                let _ = self.body.loaded(|body| body.replace(words));
+                self.body.loaded(&words);
                 self.revision = splat_content_ui::note_draft::next_revision();
                 self.core.gone();
             }
@@ -2221,7 +2221,7 @@ impl Draft {
     pub fn undo_dropped(&mut self) {
         if let Some(Dropped::Reloaded(words) | Dropped::Discarded(words)) = self.dropped.take() {
             // The drop's own Undo (its banner's): the words come back with no text history.
-            let _ = self.body.loaded(|body| body.replace(words));
+            self.body.loaded(&words);
             self.edited();
             // The file changed since the words were dropped, and the draft followed it: the DM
             // chooses between the two, as in any conflict. Its witness is the file the draft
@@ -2246,7 +2246,7 @@ impl Draft {
         let words = fresh.body.as_str().to_owned();
         std::mem::swap(&mut fresh.body, &mut self.body);
         *self = fresh;
-        let _ = self.body.loaded(|body| body.replace(words));
+        self.body.loaded(&words);
         Ok(())
     }
 
@@ -2517,7 +2517,7 @@ impl Draft {
     fn write_rewards(&mut self, text: String, record: RewardsRecord) {
         let (prefix, body) = split_note(&text).unwrap_or(("", &text));
         let (prefix, body) = (prefix.to_owned(), body.to_owned());
-        self.body.rewards_act(body);
+        self.body.rewards_act(&body);
         self.prefix = prefix;
         self.edited();
         // The file gets exactly `text`, as this act, through the one write path: it waits until

@@ -29,7 +29,7 @@ const COMPARE_WIDTH: Pixels = px(30.0);
 const COMPARE_FROM: Pixels = px(480.0);
 
 fn numbers(cells: impl IntoIterator<Item = (Pixels, AnyElement)>) -> gpui::Div {
-    div().flex().flex_row().items_center().flex_none().children(
+    kit::h_flex().flex_none().children(
         cells
             .into_iter()
             .map(|(width, cell)| div().w(width).flex().justify_end().child(cell)),
@@ -84,18 +84,12 @@ pub(super) fn list(
     header_cells.push((AC_WIDTH, label("AC")));
     // The header keeps a row's columns: the names and the compare columns, then HP against them
     // (`-S` takes back the row's gap, so the columns meet).
-    let header = div()
-        .flex()
-        .flex_row()
-        .items_center()
+    let header = kit::h_flex()
         .h(px(24.0))
         .px(S)
         .gap(S)
         .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
+            kit::h_flex()
                 .flex_1()
                 .min_w_0()
                 .child(div().flex_1().child(label("NAME")))
@@ -347,21 +341,18 @@ fn row(
     );
     // The detail's words on one line at their own width; each status keeps its words whole.
     let status = |status: kit::Status| div().flex_none().child(kit::status(&status));
-    let mut detail = div()
-        .flex()
-        .flex_row()
-        .items_center()
+    let mut detail = kit::h_flex()
         .flex_none()
         .whitespace_nowrap()
-        .child(kit::text(Type::Small, c.muted, summary));
+        .child(kit::secondary_text(summary));
     if guest {
         detail = detail
-            .child(kit::text(Type::Small, c.muted, " · "))
+            .child(kit::secondary_text(" · "))
             .child(status(kit::Status::new(icons::PARTY, "Guest", c.muted)));
     }
     if local_edits {
         detail = detail
-            .child(kit::text(Type::Small, c.muted, " · "))
+            .child(kit::secondary_text(" · "))
             .child(status(kit::Status::new(
                 icons::DRAFT,
                 "Local edits",
@@ -371,7 +362,7 @@ fn row(
     match crate::design::hp_state(hp, max_hp) {
         crate::design::HpState::Bloodied => {
             detail = detail
-                .child(kit::text(Type::Small, c.muted, " · "))
+                .child(kit::secondary_text(" · "))
                 .child(status(kit::Status::new(
                     icons::BLOODIED,
                     "Bloodied",
@@ -407,15 +398,13 @@ fn row(
     // the row less HP and `M` before it, so a long detail ("Bloodied · Poisoned") is whole.
     let detail_name = format!("{member_name} detail");
     let detail = kit::target(
-        div()
-            .flex()
-            .flex_row()
+        kit::flex_row()
             .overflow_hidden()
             .mr(M - S)
             .child(kit::target(detail, format!("{detail_name} words"))),
         detail_name,
     );
-    let mut readout = div().flex().flex_row().items_baseline().gap(S);
+    let mut readout = kit::flex_row().items_baseline().gap(S);
     if temp > 0 {
         readout = readout.child(kit::hp::temp(temp, Type::Numeral));
     }
@@ -427,9 +416,7 @@ fn row(
     ));
     let hp_cell = (
         HP_WIDTH,
-        div()
-            .flex()
-            .flex_col()
+        kit::v_flex()
             .items_end()
             .gap(XS)
             .child(readout)
@@ -456,16 +443,11 @@ fn row(
             ROW_PORTRAIT,
         ))
         .child(
-            div()
-                .flex()
-                .flex_col()
+            kit::v_flex()
                 .flex_1()
                 .min_w_0()
                 .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
+                    kit::h_flex()
                         .child(div().flex_1().min_w_0().child(kit::text::one_line(
                             Type::Name,
                             c.text,
@@ -475,7 +457,7 @@ fn row(
                 )
                 .child(detail)
                 .when_some((!wide).then_some(compared), |column, compared| {
-                    column.child(kit::text(Type::Small, c.muted, compared))
+                    column.child(kit::secondary_text(compared))
                 }),
         )
         .child(numbers([hp_cell]).ml(-S));

@@ -3,7 +3,7 @@
 use super::footer;
 use crate::gui::{SplatRoot, kit, theme};
 use crate::sessions::page::gpui_facade::PanelState;
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, prelude::*};
+use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div};
 use std::rc::Rc;
 use theme::{M, S, Type, colors};
 
@@ -21,39 +21,30 @@ pub(super) fn render(
         .sessions
         .gv_note_status()
         .map(|status| kit::status(&kit::Status::of(&status)));
-    let head = div()
-        .flex()
-        .flex_row()
-        .items_center()
+    let head = kit::h_flex()
         .gap(S)
         .child(
-            div()
-                .flex()
-                .flex_row()
+            kit::flex_row()
                 .flex_wrap()
                 .items_baseline()
                 .gap_x(S)
                 .flex_1()
                 .min_w_0()
                 .child(kit::text(Type::Section, c.text, title))
-                .children(date.map(|date| kit::text(Type::Small, c.muted, date))),
+                .children(date.map(kit::secondary_text)),
         )
         .child(
             kit::IconButton::new("notes-panel-close", crate::gui::icons::CLOSE, "Close notes")
-                .on_click(cx.listener(|root, _, _, cx| {
+                .on_click(kit::clicked(cx, |root| {
                     root.app.sessions.notes_open = false;
-                    cx.notify();
                 })),
         );
     let body: AnyElement = match root.app.sessions.gv_panel() {
         PanelState::NoSession => kit::Message::new(kit::Tone::Info, "No session yet.")
             .action(
-                kit::Button::primary("notes-panel-new", "New session").on_click(cx.listener(
-                    |root, _, _, cx| {
-                        root.app.sessions.gv_start_new_session();
-                        cx.notify();
-                    },
-                )),
+                kit::Button::primary("notes-panel-new", "New session").on_click(kit::clicked(cx, |root| {
+                    root.app.sessions.gv_start_new_session();
+                })),
             )
             .into_any_element(),
         PanelState::NoCurrent => kit::Message::new(
@@ -83,9 +74,7 @@ pub(super) fn render(
         cx,
     );
     let panel = scope
-        .surface(div())
-        .flex()
-        .flex_col()
+        .column()
         .size_full()
         .p(M)
         .bg(c.page)
@@ -93,18 +82,7 @@ pub(super) fn render(
         .children(status)
         .child(kit::rule().my(S))
         .child(div().flex_1().min_h_0().child(body))
-        .when(!footer.is_empty(), |panel| {
-            panel.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(S)
-                    .pt(S)
-                    .border_t(theme::HAIRLINE_WIDTH)
-                    .border_color(c.hairline)
-                    .children(footer),
-            )
-        })
+        .children(footer::section(footer))
         .into_any_element();
     (panel, text)
 }

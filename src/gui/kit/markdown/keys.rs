@@ -21,7 +21,7 @@
 //! blocks that hold the edit (`Tier::Units`). Where those cannot stand alone (the note has
 //! reference definitions, or a block outside the edit changed), it prepares the whole note
 //! (`Tier::Whole`): never a weaker guard, only a dearer one.
-use super::parse::{self, Block, Inputs, Look, Mode, Paragraph, Source};
+use super::parse::{self, Block, Inputs, Look, Paragraph, Source};
 use super::source::{ShownByte, SourceByte};
 use crate::markdown_view::LinkTarget;
 use gpui::{App, Pixels};
@@ -114,16 +114,11 @@ pub(crate) fn accepts_link(
     let prepared = parse::prepare(
         &after,
         &Inputs {
-            mode: Mode::Reader,
             index,
             from,
             art,
             managed,
-            source: Source::Written,
-            sections: None,
-            folds: &crate::gui::kit::markdown::parse::as_written,
-            fold_headings: false,
-            embeds: None,
+            ..Inputs::reader(Source::Written)
         },
     );
     let label = &proposal.label;
@@ -253,16 +248,11 @@ pub(crate) fn accepts_by(
         parse::prepare(
             words,
             &Inputs {
-                mode: Mode::Reader,
                 index,
                 from,
                 art: &art,
                 managed,
-                source: Source::Written,
-                sections: None,
-                folds: &crate::gui::kit::markdown::parse::as_written,
-                fold_headings: false,
-                embeds: None,
+                ..Inputs::reader(Source::Written)
             },
         )
     };

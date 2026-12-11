@@ -474,19 +474,7 @@ fn links_no_entry(index: &ContentIndex, words: &str) -> bool {
 /// A scene's words that are outside its links, as `Add to Log` starts its field with them:
 /// `[[Captain Varra]]: the ropes` gives `the ropes`.
 pub(super) fn words_outside_links(words: &str) -> String {
-    let mut out = String::new();
-    let mut rest = words;
-    while let Some(start) = rest.find("[[") {
-        out.push_str(&rest[..start]);
-        match rest[start..].find("]]") {
-            Some(end) => rest = &rest[start + end + 2..],
-            None => {
-                rest = &rest[start..];
-                break;
-            }
-        }
-    }
-    out.push_str(rest);
+    let out = splat_content::content::uses::map_link_words(words, |_| "");
     out.split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
@@ -1676,20 +1664,11 @@ struct PlanLineOwner {
     journey: String,
 }
 
-impl design::results::Owner for PlanLineOwner {
-    type Scope = Option<Uuid>;
-    fn scope(&self) -> &Option<Uuid> {
-        &self.campaign
-    }
-}
+design::results::result_scope!(PlanLineOwner, campaign: Option<Uuid>);
 
 impl design::results::Kept for PlannedLine {
     type Owner = PlanLineOwner;
-    const ENDS: design::results::Ends = design::results::Ends {
-        owner_changed: design::results::OwnerChanged::Ends,
-        disk_changed: design::results::DiskChanged::Checked,
-        press: design::results::Press::Undo,
-    };
+    const ENDS: design::results::Ends = design::results::Ends::UNDO_WHILE_FILES_MATCH;
     fn owner(&self) -> PlanLineOwner {
         PlanLineOwner {
             campaign: self.campaign,
@@ -1815,16 +1794,7 @@ enum NoteSource {
 fn plan_fight_stubs(names: &[String]) -> Vec<PlanFight> {
     names
         .iter()
-        .map(|name| PlanFight {
-            unsourced: None,
-            saved: None,
-            id: Uuid::nil(),
-            name: name.clone(),
-            path: String::new(),
-            summary: Default::default(),
-            revision: None,
-            difficulty: Default::default(),
-        })
+        .map(|name| PlanFight::unprepared(Uuid::nil(), name.clone(), String::new()))
         .collect()
 }
 
@@ -2036,12 +2006,7 @@ struct RewardsOwner {
     event: String,
 }
 
-impl design::results::Owner for RewardsOwner {
-    type Scope = ();
-    fn scope(&self) -> &() {
-        &()
-    }
-}
+design::results::result_scope!(RewardsOwner, ());
 
 /// A rewards result in the plan's store: its owner only. Its words and its Undo come from
 /// `Rewards::done`, which ends it.
@@ -2049,13 +2014,9 @@ struct RewardsMark(RewardsOwner);
 
 impl design::results::Kept for RewardsMark {
     type Owner = RewardsOwner;
-    const ENDS: design::results::Ends = design::results::Ends {
-        // Its block no longer stands as the act left it, or its Undo was done (`Rewards::see`).
-        owner_changed: design::results::OwnerChanged::Ends,
-        // The note's own words end it, when the draft reads them.
-        disk_changed: design::results::DiskChanged::Stays,
-        press: design::results::Press::Undo,
-    };
+    // Its block no longer stands as the act left it, or its Undo was done (`Rewards::see`).
+    // The note's own words end it, when the draft reads them.
+    const ENDS: design::results::Ends = design::results::Ends::UNDO_UNTIL_OWNER_CHANGE;
     fn owner(&self) -> RewardsOwner {
         self.0.clone()
     }
@@ -3410,7 +3371,7 @@ impl Sessions {
                     }
                 }
             },
-            _ => self.session_press(press, book, plan),
+            _ => self.gv_session_press(press, book, plan),
         }
         rewards
     }
@@ -4228,32 +4189,40 @@ mod tests {
         );
     }
 
+    fn plan_note(
+        folder: &std::path::Path,
+        number: u32,
+        title: &str,
+        date: &str,
+        template: &str,
+    ) -> crate::sessions::Note {
+        crate::sessions::create_note(
+            folder,
+            &crate::sessions::NewNote {
+                number,
+                title,
+                date,
+                template,
+                campaign: "Marches",
+            },
+        )
+        .unwrap()
+    }
+
     fn legacy_plan_run(name: &str) -> crate::encounter_run::SavedRunInfo {
         crate::encounter_run::SavedRunInfo {
-            path: PathBuf::from("legacy.json"),
             id: Some(Uuid::new_v4()),
-            source: None,
-            encounter: name.into(),
             label: "Round 2".into(),
-            standing: crate::encounter_run::Standing::Unfinished,
-            setup: false,
-            saved_at: None,
-            unsent: vec![],
-            seen: None,
+            ..crate::encounter_run::SavedRunInfo::fixture(
+                "legacy.json",
+                name,
+                crate::encounter_run::Standing::Unfinished,
+            )
         }
     }
 
     fn planned_fight(name: &str, path: &str) -> PlanFight {
-        PlanFight {
-            saved: None,
-            unsourced: None,
-            id: uuid::Uuid::nil(),
-            name: name.into(),
-            path: path.into(),
-            summary: Default::default(),
-            revision: None,
-            difficulty: Default::default(),
-        }
+        PlanFight::unprepared(uuid::Uuid::nil(), name.into(), path.into())
     }
 
     /// A plan row holds its own link's place (`Planned::link`). A link in a heading of the plan
@@ -4262,58 +4231,32 @@ mod tests {
     /// was made is refused with its reason, and the note keeps its words.
     #[test]
     fn remove_takes_the_rows_own_link_and_refuses_a_changed_line() {
-        use crate::sessions::{NewNote, create_note};
         let dir = tempfile::tempdir().unwrap();
-        let note = create_note(
+        let note = plan_note(
             dir.path(),
-            &NewNote {
-                number: 1,
-                title: "One",
-                date: "2026-11-01",
-                campaign: "Marches",
-                template: "## Plan for tonight\n\n### [[Bridge Ambush]] at dusk\n\n- [[Bridge Ambush]]\n\n```\n[[Ash Pack]]\n```\n",
-            },
-        )
-        .unwrap();
+            1,
+            "One",
+            "2026-11-01",
+            "## Plan for tonight\n\n### [[Bridge Ambush]] at dusk\n\n- [[Bridge Ambush]]\n\n```\n[[Ash Pack]]\n```\n",
+        );
         let fights = [planned_fight(
             "Bridge Ambush",
             "Encounters/Bridge Ambush.md",
         )];
+        let group = crate::encounter_run::RunGroup::empty(
+            Uuid::new_v4(),
+            "Group.md".into(),
+            "Ash Pack".into(),
+        );
         let groups = [std::sync::Arc::new(crate::encounter_run::RunGroup {
-            id: Uuid::new_v4(),
-            path: "Group.md".into(),
-            name: "Ash Pack".into(),
             side: "enemies".into(),
-            encounter: None,
-            encounter_name: None,
-            members: vec![],
-            notes: String::new(),
-            xp: 0,
-            xp_unknown: vec![],
-            unavailable: 0,
-            unavailable_members: vec![],
-            problem: None,
-            warnings: vec![],
+            ..group
         })];
         let still = crate::design::memo::Revised::new(()).revision();
         let plan = Plan {
             fights: &fights,
-            fight_of_run: &Default::default(),
-            saved_runs: crate::saved_runs::SavedRuns::none(),
-            saved_runs_revision: still,
-            fights_revision: still,
             groups: &groups,
-            group_blocked: None,
-            group_open: false,
-            group_discard: &|_| None,
-            arrivals_open: false,
-            blocked: None,
-            run_directory: None,
-            open_run: None,
-            open_state: String::new(),
-            open_encounter: None,
-            party: &[],
-            tables: &[],
+            ..Plan::empty(still)
         };
         let book = Book::default();
         let mut page = Sessions {
@@ -4431,19 +4374,8 @@ mod tests {
         [checks::RoadMark; 2],
         String,
     ) {
-        use crate::sessions::{NewNote, create_note};
         let dir = tempfile::tempdir().unwrap();
-        let note = create_note(
-            dir.path(),
-            &NewNote {
-                number: 1,
-                title: "Road",
-                date: "2026-11-12",
-                campaign: "Marches",
-                template: "## Plan for tonight\n",
-            },
-        )
-        .unwrap();
+        let note = plan_note(dir.path(), 1, "Road", "2026-11-12", "## Plan for tonight\n");
         let session = Some(note.id);
         let mut b = Book::default();
         b.open(Some(dir.path()));
@@ -4568,19 +4500,14 @@ mod tests {
     /// note cannot be read at Begin.
     #[test]
     fn pr284_r2_plain_fight_has_no_travel_notice() {
-        use crate::sessions::{Draft, NewNote, create_note};
         let dir = tempfile::tempdir().unwrap();
-        let note = create_note(
+        let note = plan_note(
             dir.path(),
-            &NewNote {
-                number: 1,
-                title: "Plain evening",
-                date: "2026-11-12",
-                campaign: "Marches",
-                template: "## Plan for tonight\n- [[Bridge Ambush]]\n",
-            },
-        )
-        .unwrap();
+            1,
+            "Plain evening",
+            "2026-11-12",
+            "## Plan for tonight\n- [[Bridge Ambush]]\n",
+        );
         let session = Some(note.id);
         let sessions = Sessions {
             selected: session,
@@ -4620,19 +4547,14 @@ mod tests {
     /// read, so a plan line's mark is not among its words.
     #[test]
     fn pr284_r2_search_shows_no_mark() {
-        use crate::sessions::{NewNote, create_note};
         let dir = tempfile::tempdir().unwrap();
-        let note = create_note(
+        let note = plan_note(
             dir.path(),
-            &NewNote {
-                number: 1,
-                title: "Road",
-                date: "2026-11-12",
-                campaign: "Marches",
-                template: "## Plan for tonight\n- [[Bridge Ambush]] <!-- splat:check journey=t-road at=24 sum=12345678 --> Bring silver weapons.\n",
-            },
-        )
-        .unwrap();
+            1,
+            "Road",
+            "2026-11-12",
+            "## Plan for tonight\n- [[Bridge Ambush]] <!-- splat:check journey=t-road at=24 sum=12345678 --> Bring silver weapons.\n",
+        );
         let sessions = Sessions {
             notes: crate::design::memo::Revised::new(vec![note]),
             ..Sessions::default()
@@ -4649,19 +4571,8 @@ mod tests {
     /// the open draft, which can be older.
     #[test]
     fn pr284_review_begin_reads_current_note() {
-        use crate::sessions::{Draft, NewNote, create_note};
         let dir = tempfile::tempdir().unwrap();
-        let note = create_note(
-            dir.path(),
-            &NewNote {
-                number: 1,
-                title: "Road",
-                date: "2026-11-12",
-                campaign: "Marches",
-                template: "## Plan for tonight\n",
-            },
-        )
-        .unwrap();
+        let note = plan_note(dir.path(), 1, "Road", "2026-11-12", "## Plan for tonight\n");
         let session = Some(note.id);
         let mut b = Book::default();
         b.add(Kind::Day, session);
@@ -4812,20 +4723,16 @@ mod tests {
     /// the ID, and wins by its plainer name, does not take the Undo.
     #[test]
     fn undo_remove_follows_a_moved_note_and_not_a_copy() {
-        use crate::sessions::{Apply, Draft, NewNote, create_note};
+        use crate::sessions::Apply;
         for copy in [false, true] {
             let dir = tempfile::tempdir().unwrap();
-            let note = create_note(
+            let note = plan_note(
                 dir.path(),
-                &NewNote {
-                    number: 1,
-                    title: "One",
-                    date: "2026-11-01",
-                    campaign: "Marches",
-                    template: "## Plan for tonight\n\n- [[Bridge]]\n",
-                },
-            )
-            .unwrap();
+                1,
+                "One",
+                "2026-11-01",
+                "## Plan for tonight\n\n- [[Bridge]]\n",
+            );
             let mut draft = Draft::open(&note.path, note.id).unwrap();
             let undo = draft
                 .apply(note.id, Apply::WithTyping, |words| {
@@ -4874,16 +4781,13 @@ mod tests {
             let path = folder.path().join("run.json");
             fs::write(&path, "{}").unwrap();
             let info = crate::encounter_run::SavedRunInfo {
-                path,
                 id,
-                source: None,
-                encounter: "Bridge Ambush".into(),
-                label: String::new(),
-                standing: crate::encounter_run::Standing::Unfinished,
-                setup: false,
-                saved_at: None,
-                unsent: Vec::new(),
                 seen: Some(splat_campaign::file_batch::Print::of(b"{}")),
+                ..crate::encounter_run::SavedRunInfo::fixture(
+                    path,
+                    "Bridge Ambush",
+                    crate::encounter_run::Standing::Unfinished,
+                )
             };
             let deleted = crate::encounter_run::DeletedRun::delete(&info).unwrap();
             sessions.record_deleted_run(book, deleted, id);
@@ -5179,20 +5083,15 @@ mod tests {
     /// words, scene Undo and open event; B's note gets the line; the result and Undo are B's.
     #[test]
     fn row_123_timeline_plans_into_another_session_and_leaves_the_open_one() {
-        use crate::sessions::{NewNote, create_note};
         let dir = tempfile::tempdir().unwrap();
         let new_note = |number, title| {
-            create_note(
+            plan_note(
                 dir.path(),
-                &NewNote {
-                    number,
-                    title,
-                    date: "2026-11-14",
-                    campaign: "Marches",
-                    template: "## Plan for tonight\n",
-                },
+                number,
+                title,
+                "2026-11-14",
+                "## Plan for tonight\n",
             )
-            .unwrap()
         };
         let b_note = new_note(1, "Road");
         let a_note = new_note(2, "Keep");
@@ -5219,13 +5118,8 @@ mod tests {
             name: name.into(),
             check: check.clone(),
         };
-        let campaign = |name: &str| crate::persistence::Campaign {
-            id: Uuid::new_v4(),
-            name: name.into(),
-            path: dir.path().into(),
-            dndbeyond_campaign_id: None,
-            dndbeyond_campaign_name: None,
-        };
+        let campaign =
+            |name: &str| crate::persistence::Campaign::local(Uuid::new_v4(), name, dir.path());
         let mut sessions = Sessions {
             campaign: Some(campaign("Marches")),
             selected: Some(a),
@@ -5565,7 +5459,7 @@ mod tests {
         assert!(sessions.plan_line_shown_in(Some(b)));
         b_file(1);
         // Final review point 4: a quiet frame checks no words.
-        let checks = || timeline::page::PLAN_LINE_CHECKS.with(std::cell::Cell::get);
+        let checks = || timeline::page::PLAN_LINE_CHECKS.get();
         sessions.plan_line_shown_in(Some(b));
         let before = checks();
         for _ in 0..3 {
@@ -5744,8 +5638,8 @@ mod tests {
         );
         // E5: with a refused answer kept, an unchanged frame looks up no owner and walks no
         // entry.
-        let scans = || PLAN_OWNER_SCANS.with(std::cell::Cell::get);
-        let walks = || PLAN_FOLLOW_WALKS.with(std::cell::Cell::get);
+        let scans = || PLAN_OWNER_SCANS.get();
+        let walks = || PLAN_FOLLOW_WALKS.get();
         sessions.follow_plan_line();
         sessions.end_plan_answers_of_lost_journeys(&book);
         let (still, walked) = (scans(), walks());
@@ -6014,16 +5908,9 @@ mod tests {
         book.events_mut()[0].title = "Bridge".into();
         book.events_mut()[0].run = Some(run);
         let saved = SavedRunInfo {
-            path: PathBuf::from("bridge-run.json"),
             id: Some(run),
-            source: None,
-            encounter: "Bridge".into(),
             label: "Round 2".into(),
-            standing: Standing::Unfinished,
-            setup: false,
-            saved_at: None,
-            unsent: Vec::new(),
-            seen: None,
+            ..SavedRunInfo::fixture("bridge-run.json", "Bridge", Standing::Unfinished)
         };
         let mut page = Sessions {
             selected: Some(session),
@@ -6144,16 +6031,14 @@ mod tests {
         book.events_mut()[0].result = "Round 2".into();
         book.events_mut()[0].run = Some(run);
         let saved = SavedRunInfo {
-            path: PathBuf::from("source-deleted/run.json"),
             id: Some(run),
-            source: None,
-            encounter: "Bridge Ambush".into(),
             label: "Round 2".into(),
-            standing: Standing::Unfinished,
-            setup: false,
-            saved_at: None,
             unsent: vec!["Kestrel".into()],
-            seen: None,
+            ..SavedRunInfo::fixture(
+                "source-deleted/run.json",
+                "Bridge Ambush",
+                Standing::Unfinished,
+            )
         };
         let mut other = saved.clone();
         other.id = Some(Uuid::new_v4());
@@ -6254,20 +6139,15 @@ mod tests {
         // half with a paused run their save names and half with a paused run of a save that
         // names none, and 200 played fights whose runs ended. The rows look each run up: a
         // rebuild walks each run row at most once, and each fight row shows its own run.
-        use crate::sessions::{NewNote, create_note};
         let dir = tempfile::tempdir().unwrap();
         let links: String = (0..200).map(|n| format!("- [[Fight {n}]]\n")).collect();
-        let note = create_note(
+        let note = plan_note(
             dir.path(),
-            &NewNote {
-                number: 1,
-                title: "One",
-                date: "2026-11-01",
-                campaign: "Marches",
-                template: &format!("## Plan for tonight\n\n{links}"),
-            },
-        )
-        .unwrap();
+            1,
+            "One",
+            "2026-11-01",
+            &format!("## Plan for tonight\n\n{links}"),
+        );
         let mut fights: Vec<PlanFight> = (0..200)
             .map(|n| PlanFight {
                 id: Uuid::new_v4(),
@@ -6310,20 +6190,7 @@ mod tests {
             fights: &fights,
             fight_of_run: &crate::encounters::fight_of_run(&fights),
             saved_runs: &listed,
-            saved_runs_revision: still,
-            fights_revision: still,
-            groups: &[],
-            group_blocked: None,
-            group_open: false,
-            group_discard: &|_| None,
-            arrivals_open: false,
-            blocked: None,
-            run_directory: None,
-            open_run: None,
-            open_state: String::new(),
-            open_encounter: None,
-            party: &[],
-            tables: &[],
+            ..Plan::empty(still)
         };
         let mut page = Sessions {
             selected: Some(note.id),
@@ -6378,7 +6245,6 @@ mod tests {
     #[test]
     fn rewards_are_a_note_act_with_their_own_undo() {
         // The run writer is the app's (`src/encounter_run.rs`), reached here through Encounters.
-        use crate::sessions::{NewNote, create_note};
         use splat_encounters_ui::encounter_run::{Participant, write_ended_run_with};
         let root = tempfile::tempdir().unwrap();
         let (sessions, runs) = (root.path().join("Sessions"), root.path().join("Runs"));
@@ -6428,17 +6294,13 @@ mod tests {
             "# Shrine",
             vec![joined("varra", creature("Captain Varra", ""))],
         );
-        let note = create_note(
+        let note = plan_note(
             &sessions,
-            &NewNote {
-                number: 2,
-                title: "The Crossing",
-                date: "2026-11-01",
-                campaign: "Marches",
-                template: "## What happened\n\n## Loot and rewards\n\n## Open threads\n\n",
-            },
-        )
-        .unwrap();
+            2,
+            "The Crossing",
+            "2026-11-01",
+            "## What happened\n\n## Loot and rewards\n\n## Open threads\n\n",
+        );
         let mut book = Book::default();
         book.open(Some(&sessions));
         book.record_run(&bridge, Some(note.id), false);
@@ -6458,34 +6320,17 @@ mod tests {
             notes: crate::design::memo::Revised::new(vec![note.clone()]),
             folder: Some(sessions.clone()),
             draft: Some(Draft::open(&note.path, note.id).unwrap()),
-            campaign: Some(crate::persistence::Campaign {
-                id: campaign,
-                name: "Marches".into(),
-                path: root.path().to_owned(),
-                dndbeyond_campaign_id: None,
-                dndbeyond_campaign_name: None,
-            }),
+            campaign: Some(crate::persistence::Campaign::local(
+                campaign,
+                "Marches",
+                root.path(),
+            )),
             ..Sessions::default()
         };
         let still = crate::design::memo::Revised::new(()).revision();
         let plan = Plan {
-            fights: &[],
-            fight_of_run: &Default::default(),
-            saved_runs: crate::saved_runs::SavedRuns::none(),
-            saved_runs_revision: still,
-            fights_revision: still,
-            groups: &[],
-            group_blocked: None,
-            group_open: false,
-            group_discard: &|_| None,
-            arrivals_open: false,
-            blocked: None,
             run_directory: Some(runs.clone()),
-            open_run: None,
-            open_state: String::new(),
-            open_encounter: None,
-            party: &[],
-            tables: &[],
+            ..Plan::empty(still)
         };
         let block_a = format!(
             "- [[Timeline#^{a}|Bridge]]\n  - XP 200 for 1 at 0 HP · 1 still stood (XP 200)\n  - 30 gp\n"
@@ -6500,6 +6345,9 @@ mod tests {
         // byte, with the heading there, added, or right before the next heading, and on `\r\n`.
         // An Add whose write failed and whose retry wrote it has an Undo that works too.
         let settings = crate::processing::settings::ProcessingSettings::default();
+        let add_rewards = |page: &mut Sessions, book: &mut Book, event: &str, run| {
+            page.do_rewards_act((RewardsAct::Add(event.to_owned(), run), None), book, &plan);
+        };
         let press_of = |page: &mut Sessions, book: &mut Book, fight: &str| {
             page.gv_plan_footer(&settings, book, &plan, None, false)
                 .iter()
@@ -6515,11 +6363,7 @@ mod tests {
         fs::write(&note.path, &before_probe).unwrap();
         page.draft = Some(Draft::open(&note.path, note.id).unwrap());
         page.rewards = Rewards::default();
-        page.do_rewards_act(
-            (RewardsAct::Add(a.clone(), bridge.id), None),
-            &mut book,
-            &plan,
-        );
+        add_rewards(&mut page, &mut book, &a, bridge.id);
         let after_a = read();
         let draft = page.draft.as_mut().unwrap();
         draft.body.own(|body| body.push_str("Reed."));
@@ -6528,11 +6372,7 @@ mod tests {
         draft.edited();
         assert_eq!(read(), after_a);
         assert_eq!(draft.text(), after_a);
-        page.do_rewards_act(
-            (RewardsAct::Add(b.clone(), shrine.id), None),
-            &mut book,
-            &plan,
-        );
+        add_rewards(&mut page, &mut book, &b, shrine.id);
         let undo = press_of(&mut page, &mut book, "Bridge").unwrap();
         page.gv_plan_press(undo, &mut book, &plan);
         let now = read();
@@ -6556,11 +6396,7 @@ mod tests {
             if fail_add {
                 page.draft.as_mut().unwrap().failing_write = Some(28);
             }
-            page.do_rewards_act(
-                (RewardsAct::Add(a.clone(), bridge.id), None),
-                &mut book,
-                &plan,
-            );
+            add_rewards(&mut page, &mut book, &a, bridge.id);
             if fail_add {
                 let draft = page.draft.as_mut().unwrap();
                 assert!(draft.unsaved());
@@ -6568,11 +6404,7 @@ mod tests {
                 draft.save();
                 assert!(!draft.unsaved());
             } else {
-                page.do_rewards_act(
-                    (RewardsAct::Add(b.clone(), shrine.id), None),
-                    &mut book,
-                    &plan,
-                );
+                add_rewards(&mut page, &mut book, &b, shrine.id);
             }
             assert!(read().contains(&block_a));
             let order = match (fail_add, reverse) {
@@ -6600,11 +6432,7 @@ mod tests {
             &format!("Following [[Timeline#^{b}|Slate ridge]].\n\n## What happened"),
         );
         fs::write(&note.path, &link_before).unwrap();
-        page.do_rewards_act(
-            (RewardsAct::Add(a.clone(), bridge.id), None),
-            &mut book,
-            &plan,
-        );
+        add_rewards(&mut page, &mut book, &a, bridge.id);
         let draft = page.draft.as_ref().unwrap().clone();
         let linked = draft.body.as_str().replace("Slate ridge", "Drift ridge");
         page.update_event_link_notes(vec![(draft, linked)], "Drift ridge".into(), &book);
@@ -6632,16 +6460,8 @@ mod tests {
         );
         // A blank line typed and saved between the blocks ends both Undos.
         fs::write(&note.path, &before_probe).unwrap();
-        page.do_rewards_act(
-            (RewardsAct::Add(a.clone(), bridge.id), None),
-            &mut book,
-            &plan,
-        );
-        page.do_rewards_act(
-            (RewardsAct::Add(b.clone(), shrine.id), None),
-            &mut book,
-            &plan,
-        );
+        add_rewards(&mut page, &mut book, &a, bridge.id);
+        add_rewards(&mut page, &mut book, &b, shrine.id);
         let both = read();
         assert!(both.contains(&format!("{block_a}{block_b}")));
         let spaced = both.replace(&block_b, &format!("\n{block_b}"));
@@ -6671,17 +6491,9 @@ mod tests {
             (false, false, true),
         ] {
             fs::write(&note.path, if followed { &before_probe } else { &original }).unwrap();
-            page.do_rewards_act(
-                (RewardsAct::Add(a.clone(), bridge.id), None),
-                &mut book,
-                &plan,
-            );
+            add_rewards(&mut page, &mut book, &a, bridge.id);
             if typed {
-                page.do_rewards_act(
-                    (RewardsAct::Add(b.clone(), shrine.id), None),
-                    &mut book,
-                    &plan,
-                );
+                add_rewards(&mut page, &mut book, &b, shrine.id);
             }
             let settings = crate::processing::settings::ProcessingSettings::default();
             let footer = page.gv_plan_footer(&settings, &mut book, &plan, None, false);
@@ -6749,11 +6561,7 @@ mod tests {
         // An edit on disk a moment before is in the words that the act changes.
         let outside = read().replace("## What happened\n", "## What happened\n\nThe ford held.\n");
         fs::write(&note.path, &outside).unwrap();
-        page.do_rewards_act(
-            (RewardsAct::Add(a.clone(), bridge.id), None),
-            &mut book,
-            &plan,
-        );
+        add_rewards(&mut page, &mut book, &a, bridge.id);
         let with_a = outside.replace(
             "## Loot and rewards\n\n",
             &format!("## Loot and rewards\n\n{block_a}\n"),
@@ -6783,11 +6591,7 @@ mod tests {
                 "the history has steps before the act"
             );
         }
-        page.do_rewards_act(
-            (RewardsAct::Add(b.clone(), shrine.id), None),
-            &mut book,
-            &plan,
-        );
+        add_rewards(&mut page, &mut book, &b, shrine.id);
         assert_eq!(
             page.draft.as_ref().map(|draft| draft.body.steps()),
             Some((0, 0)),
@@ -6826,11 +6630,7 @@ mod tests {
         // changes no words: only the request itself can end the jump.)
         page.focus_notes = true;
         let _ = page.gv_take_focus();
-        page.do_rewards_act(
-            (RewardsAct::Add(a.clone(), bridge.id), None),
-            &mut book,
-            &plan,
-        );
+        add_rewards(&mut page, &mut book, &a, bridge.id);
         let revision = page.draft.as_ref().map(Draft::revision);
         page.focus_notes = true;
         let _ = page.gv_take_focus();
@@ -6892,7 +6692,7 @@ mod tests {
     #[test]
     fn add_menus_read_only_the_names_their_words_can_be_in() {
         use splat_content::matching::NAMES_TESTED;
-        let tested = || NAMES_TESTED.with(|tested| tested.replace(0));
+        let tested = || NAMES_TESTED.replace(0);
         let words = [
             "Bridge", "Ambush", "Mill", "Pond", "Wolves", "the", "Ash", "Road",
         ];
@@ -6933,21 +6733,14 @@ mod tests {
                 },
             ]);
             let group = |name: String| {
-                std::sync::Arc::new(crate::encounter_run::RunGroup {
-                    id: Uuid::new_v4(),
-                    path: format!("{name}.md"),
+                let group = crate::encounter_run::RunGroup::empty(
+                    Uuid::new_v4(),
+                    format!("{name}.md"),
                     name,
+                );
+                std::sync::Arc::new(crate::encounter_run::RunGroup {
                     side: "enemies".into(),
-                    encounter: None,
-                    encounter_name: None,
-                    members: vec![],
-                    notes: String::new(),
-                    xp: 0,
-                    xp_unknown: vec![],
-                    unavailable: 0,
-                    unavailable_members: vec![],
-                    problem: None,
-                    warnings: vec![],
+                    ..group
                 })
             };
             let mut groups: Vec<_> = (0..count / 10)
@@ -6959,22 +6752,8 @@ mod tests {
             let read = crate::design::memo::Revised::new(()).revision();
             let plan = Plan {
                 fights: &fights,
-                fight_of_run: &Default::default(),
-                saved_runs: crate::saved_runs::SavedRuns::none(),
-                saved_runs_revision: read,
-                fights_revision: read,
                 groups: &groups,
-                group_blocked: None,
-                group_open: false,
-                group_discard: &|_| None,
-                arrivals_open: false,
-                blocked: None,
-                run_directory: None,
-                open_run: None,
-                open_state: String::new(),
-                open_encounter: None,
-                party: &[],
-                tables: &[],
+                ..Plan::empty(read)
             };
             // Issue #1152: as many Timeline events, all of another session, and three of the
             // plan's own: the plan reads its session's events from the book's index by session.
@@ -7120,23 +6899,10 @@ mod tests {
     ) -> R {
         let saved_runs = &crate::saved_runs::SavedRuns::new(saved_runs.to_vec());
         let plan = Plan {
-            fights: &[],
-            fight_of_run: &Default::default(),
             saved_runs,
-            saved_runs_revision: revision,
-            fights_revision: revision,
-            groups: &[],
-            group_blocked: None,
-            group_open: false,
-            group_discard: &|_| None,
-            arrivals_open: false,
-            blocked: None,
-            run_directory: None,
             open_run,
             open_state: "Round 2".into(),
-            open_encounter: None,
-            party: &[],
-            tables: &[],
+            ..Plan::empty(revision)
         };
         act(&plan)
     }

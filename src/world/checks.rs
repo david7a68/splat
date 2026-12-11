@@ -312,13 +312,7 @@ mod tests {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, text).unwrap();
         }
-        let campaign = Campaign {
-            id: Uuid::new_v4(),
-            name: "Sample".into(),
-            path: dir.path().into(),
-            dndbeyond_campaign_id: None,
-            dndbeyond_campaign_name: None,
-        };
+        let campaign = Campaign::local(Uuid::new_v4(), "Sample", dir.path());
         let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
         let checks = run(&index);
         let name = |page: &usize| index.items[*page].entry.name.as_str();

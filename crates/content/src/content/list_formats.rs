@@ -80,8 +80,7 @@ pub fn owned_header(group: bool) -> Vec<&'static str> {
 pub fn owned_table(text: &str, group: bool) -> Option<Owned> {
     let columns = if group { GROUP_COLUMNS } else { ROSTER_COLUMNS };
     let headers: Vec<&str> = columns.iter().map(|c| c.word()).collect();
-    let section = if group { "Members" } else { "Roster" };
-    table(text, section, &headers)
+    table(text, member_section(group), &headers)
         .or_else(|| group.then(|| Document::new(text).table(&headers)).flatten())
         .map(|table| Owned { table, columns })
 }
@@ -353,6 +352,20 @@ fn table(text: &str, section: &str, headers: &[&str]) -> Option<super::layout::T
         .and_then(|s| s.table(headers))
 }
 
+/// The section of the table a list note owns: a group's Members (`group`) or an encounter's
+/// Roster.
+fn member_section(group: bool) -> &'static str {
+    if group { "Members" } else { "Roster" }
+}
+
+fn model_key(group: bool) -> &'static str {
+    if group {
+        "splat_encounter_group"
+    } else {
+        "splat_encounter"
+    }
+}
+
 /// A rejected table row stays visible without becoming a runnable member.
 pub struct UnreadGroupMember {
     pub before: usize,
@@ -487,6 +500,79 @@ fn only_references(raw: &str) -> Result<Vec<Value>, String> {
     Ok(values)
 }
 
+/// Read each Only line in the context of its package. A disabled task still reports a bad reference.
+fn read_packages(text: &str, flags: &mut Vec<Flag>) -> Vec<Value> {
+    enum PreviousTask {
+        Missing,
+        Disabled,
+        Enabled(usize),
+    }
+    let mut previous = PreviousTask::Missing;
+    let mut packages: Vec<Value> = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for cell in package_section_lines(text) {
+        let mut flag = |message| flags.push(Flag::new(cell.line, message));
+        match package_line(&cell.value) {
+            PackageLine::Blank => {}
+            PackageLine::Prose => previous = PreviousTask::Missing,
+            PackageLine::Only(only) => {
+                if matches!(previous, PreviousTask::Missing) {
+                    flag("Only: needs a package task first.".into());
+                    continue;
+                }
+                let entries = only_references(only.trim()).unwrap_or_else(|message| {
+                    flag(message);
+                    Vec::new()
+                });
+                if let PreviousTask::Enabled(at) = previous {
+                    packages[at]["selection"] = map(&[
+                        ("mode", "selected".into()),
+                        ("entries", Value::Sequence(entries)),
+                    ]);
+                }
+            }
+            PackageLine::Item(item) => {
+                previous = match package_value(item, &mut seen) {
+                    Ok((true, value)) => {
+                        packages.push(value);
+                        PreviousTask::Enabled(packages.len() - 1)
+                    }
+                    Ok((false, _)) => PreviousTask::Disabled,
+                    Err(message) => {
+                        flag(message);
+                        PreviousTask::Missing
+                    }
+                };
+            }
+        }
+    }
+    packages
+}
+
+fn package_value(
+    item: &str,
+    seen: &mut std::collections::BTreeSet<String>,
+) -> Result<(bool, Value), String> {
+    let (enabled, name, id) = package_task(item)?;
+    let reference = if id.is_empty() {
+        map(&[("link", name.into())])
+    } else {
+        Uuid::parse_str(id).map_err(|_| "Package id not found")?;
+        if !seen.insert(id.to_owned()) {
+            return Err("Duplicate package".into());
+        }
+        map(&[("id", id.into())])
+    };
+    Ok((
+        enabled,
+        map(&[
+            ("name", name.into()),
+            ("package", reference),
+            ("selection", map(&[("mode", "all".into())])),
+        ]),
+    ))
+}
+
 pub fn read(text: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
     let kind = fields
         .get("splat_kind")
@@ -509,92 +595,7 @@ pub fn read(text: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
                 fields.insert(old.into(), map(&[("directory", value)]));
             }
         }
-        let mut packages = Vec::new();
-        let mut last_enabled = false;
-        let mut last_task = false;
-        let mut seen = std::collections::BTreeSet::new();
-        for source_line in package_section_lines(text) {
-            let line = source_line.line - 1;
-            let raw = source_line.value.as_str();
-            let item = match package_line(raw) {
-                PackageLine::Only(only) => Some(only),
-                PackageLine::Blank => continue,
-                PackageLine::Prose => {
-                    last_enabled = false;
-                    last_task = false;
-                    continue;
-                }
-                PackageLine::Item(_) => None,
-            };
-            if let Some(only) = item {
-                if !last_task {
-                    flags.push(Flag::new(
-                        line + 1,
-                        "Only: needs a package task first.".into(),
-                    ));
-                } else if !last_enabled && let Err(message) = only_references(only.trim()) {
-                    flags.push(Flag::new(line + 1, message));
-                }
-                if last_enabled && let Some(last) = packages.last_mut() {
-                    *last = set_selection(
-                        last,
-                        map(&[
-                            ("mode", "selected".into()),
-                            ("entries", Value::Sequence(Vec::new())),
-                        ]),
-                    );
-                    let entries = only_references(only.trim());
-                    match entries {
-                        Ok(entries) => {
-                            *last = set_selection(
-                                last,
-                                map(&[
-                                    ("mode", "selected".into()),
-                                    ("entries", Value::Sequence(entries)),
-                                ]),
-                            )
-                        }
-                        Err(message) => flags.push(Flag::new(line + 1, message)),
-                    }
-                }
-                continue;
-            }
-            let PackageLine::Item(raw) = package_line(raw) else {
-                continue;
-            };
-            let parsed = (|| {
-                let (enabled, name, id) = package_task(raw)?;
-                if id.is_empty() {
-                    return Ok((
-                        enabled,
-                        map(&[
-                            ("name", name.trim().into()),
-                            ("package", map(&[("link", name.trim().into())])),
-                            ("selection", map(&[("mode", "all".into())])),
-                        ]),
-                    ));
-                }
-                Uuid::parse_str(id).map_err(|_| "Package id not found")?;
-                if !seen.insert(id.to_owned()) {
-                    return Err("Duplicate package".into());
-                }
-                Ok((
-                    enabled,
-                    map(&[
-                        ("name", name.trim().into()),
-                        ("package", map(&[("id", id.into())])),
-                        ("selection", map(&[("mode", "all".into())])),
-                    ]),
-                ))
-            })();
-            last_enabled = matches!(&parsed, Ok((true, _)));
-            last_task = parsed.is_ok();
-            match parsed {
-                Ok((true, value)) => packages.push(value),
-                Ok((false, _)) => {}
-                Err(message) => flags.push(Flag::new(line + 1, message)),
-            }
-        }
+        let packages = read_packages(text, flags);
         fields.insert("splat_packages".into(), Value::Sequence(packages));
         let mut choices = Mapping::new();
         if let Some(table) = table(text, "Rule choices", RULES) {
@@ -604,13 +605,7 @@ pub fn read(text: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
                     if row.len() != 2 {
                         return Err(Flag::new(line, "Rule: missing or extra cells".into()));
                     }
-                    let slot = machine(&row[1].value, "rule").unwrap_or_else(|| {
-                        if row[0].value.eq_ignore_ascii_case("Combat initiative") {
-                            "dnd2024:rules/combat_initiative".into()
-                        } else {
-                            row[0].value.clone()
-                        }
-                    });
+                    let slot = rule_slot(&row[0].value, &row[1].value);
                     if !super::resource_key(&slot) {
                         return Err(Flag::new(line, "Rule not found; default used".into()));
                     }
@@ -641,11 +636,7 @@ pub fn read(text: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
         return;
     }
     let group = kind == "encounter_group";
-    let key = if group {
-        "splat_encounter_group"
-    } else {
-        "splat_encounter"
-    };
+    let key = model_key(group);
     let mut model = data
         .remove(key)
         .and_then(|v| v.as_mapping().cloned())
@@ -885,11 +876,6 @@ pub fn read(text: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
     );
     fields.insert(key.into(), model.into());
 }
-fn set_selection(value: &Value, selection: Value) -> Value {
-    let mut value = value.clone();
-    value["selection"] = selection;
-    value
-}
 fn cell(value: &str) -> String {
     value
         .replace("\\|", "|")
@@ -913,12 +899,44 @@ fn header(headers: &[&str]) -> String {
         row(&headers.iter().map(|_| "---".into()).collect::<Vec<_>>())
     )
 }
+fn rule_slot(label: &str, choice: &str) -> String {
+    machine(choice, "rule").unwrap_or_else(|| {
+        if label.eq_ignore_ascii_case("Combat initiative") {
+            "dnd2024:rules/combat_initiative".into()
+        } else {
+            label.into()
+        }
+    })
+}
+
 fn choice_name(choice: &Value) -> &str {
     choice
         .get("link")
         .and_then(Value::as_str)
         .filter(|name| !name.trim().is_empty() && Uuid::parse_str(name).is_err())
         .unwrap_or("Campaign initiative")
+}
+
+fn only_line(package: &Value) -> String {
+    if words(&package["selection"], "mode") != "selected" {
+        return String::new();
+    }
+    let entries = seq(&package["selection"], "entries");
+    let links = entries.iter().map(show_reference).collect::<Vec<_>>();
+    format!("  - Only: {}\n", links.join(", "))
+}
+
+fn package_markdown(package: &Value) -> Result<String, String> {
+    let id = words(&package["package"], "id");
+    if id.is_empty() {
+        return Err("Package needs an id".into());
+    }
+    let name = package.get("name").and_then(Value::as_str).unwrap_or(id);
+    Ok(format!(
+        "- [x] {} ^{id}\n{}",
+        cell(name),
+        only_line(package)
+    ))
 }
 
 /// Generate just the owned list/table and flat fields; all other machine values stay at the end.
@@ -939,22 +957,7 @@ fn render(fields: &Mapping) -> Result<Rendered, String> {
             .into_iter()
             .flatten()
         {
-            let id = words(&package["package"], "id");
-            if id.is_empty() {
-                return Err("Package needs an id".into());
-            }
-            let name = package.get("name").and_then(Value::as_str).unwrap_or(id);
-            body.push_str(&format!("- [x] {} ^{id}\n", cell(name)));
-            if words(&package["selection"], "mode") == "selected" {
-                body.push_str(&format!(
-                    "  - Only: {}\n",
-                    seq(&package["selection"], "entries")
-                        .iter()
-                        .map(show_reference)
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ));
-            }
+            body.push_str(&package_markdown(package)?);
         }
         front.push(("splat_packages", None));
         body.push_str("\n## Rule choices\n");
@@ -994,11 +997,7 @@ fn render(fields: &Mapping) -> Result<Rendered, String> {
         return Ok((front, body, data));
     }
     let group = kind == "encounter_group";
-    let key = if group {
-        "splat_encounter_group"
-    } else {
-        "splat_encounter"
-    };
+    let key = model_key(group);
     let mut model = fields
         .get(key)
         .and_then(Value::as_mapping)
@@ -1023,11 +1022,7 @@ fn render(fields: &Mapping) -> Result<Rendered, String> {
         });
         front.push(("splat_encounter", flat));
     }
-    body.push_str(if group {
-        "\n## Members\n"
-    } else {
-        "\n## Roster\n"
-    });
+    body.push_str(&format!("\n## {}\n", member_section(group)));
     body.push_str(&header(&owned_header(group)));
     let mut slots = Mapping::new();
     let mut members_data = Vec::new();
@@ -1093,13 +1088,9 @@ fn render(fields: &Mapping) -> Result<Rendered, String> {
             }
             if let Some(initial) = extra.get_mut("initial").and_then(Value::as_mapping_mut) {
                 initial.remove("hp");
-            }
-            if extra
-                .get("initial")
-                .and_then(Value::as_mapping)
-                .is_some_and(Mapping::is_empty)
-            {
-                extra.remove("initial");
+                if initial.is_empty() {
+                    extra.remove("initial");
+                }
             }
             if !extra.is_empty() {
                 slots.insert(key.into(), extra.into());
@@ -1155,14 +1146,6 @@ fn render(fields: &Mapping) -> Result<Rendered, String> {
             }
         }
         // Defaults have no separate source in schema 2.
-        if model.get("limits")
-            == Some(&map(&[
-                ("rounds", 20.into()),
-                ("resolution_events", 10000.into()),
-            ]))
-        {
-            model.remove("limits");
-        }
         if model.get("completion") == Some(&map(&[("mode", "manual".into())])) {
             model.remove("completion");
         }
@@ -1371,13 +1354,14 @@ pub fn patch(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, St
             }
             for package in &wanted {
                 let id = words(&package["package"], "id");
+                let old = original
+                    .fields
+                    .get("splat_packages")
+                    .and_then(Value::as_sequence)
+                    .and_then(|a| a.iter().find(|p| words(&p["package"], "id") == id));
                 let cached = package.get("name").and_then(Value::as_str);
                 if let Some(name) = cached
-                    && let Some(old) = original
-                        .fields
-                        .get("splat_packages")
-                        .and_then(Value::as_sequence)
-                        .and_then(|a| a.iter().find(|p| words(&p["package"], "id") == id))
+                    && let Some(old) = old
                     && old.get("name").and_then(Value::as_str) != Some(name)
                 {
                     for cell in package_section_lines(&after) {
@@ -1390,11 +1374,6 @@ pub fn patch(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, St
                         }
                     }
                 }
-                let old = original
-                    .fields
-                    .get("splat_packages")
-                    .and_then(Value::as_sequence)
-                    .and_then(|a| a.iter().find(|p| words(&p["package"], "id") == id));
                 if old.and_then(|p| p.get("selection")) == package.get("selection") {
                     continue;
                 }
@@ -1416,18 +1395,7 @@ pub fn patch(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, St
                         child_range = Some(offset..offset + line.len());
                     }
                 }
-                let replacement = if words(&package["selection"], "mode") == "selected" {
-                    format!(
-                        "  - Only: {}\n",
-                        seq(&package["selection"], "entries")
-                            .iter()
-                            .map(show_reference)
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    )
-                } else {
-                    String::new()
-                };
+                let replacement = only_line(package);
                 if let Some(range) = child_range {
                     after.replace_range(range, &replacement);
                 } else if let Some(at) = insertion {
@@ -1438,22 +1406,9 @@ pub fn patch(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, St
                 .iter()
                 .filter(|p| !seen.contains(words(&p["package"], "id")))
             {
-                let mut fields = Mapping::new();
-                fields.insert("splat_kind".into(), "campaign".into());
-                fields.insert(
-                    "splat_packages".into(),
-                    Value::Sequence(vec![package.clone()]),
-                );
-                let (_, body, _) = render(&fields)?;
-                let task = body
-                    .split("## Packages\n\n")
-                    .nth(1)
-                    .unwrap()
-                    .split("\n## Rule choices")
-                    .next()
-                    .unwrap();
+                let task = package_markdown(package)?;
                 let at = package_list_end(&after);
-                after.insert_str(at, task);
+                after.insert_str(at, &task);
             }
         } else if ["splat_run_storage", "splat_session_storage"].contains(key) {
             after = patch_fields(
@@ -1517,25 +1472,11 @@ pub fn patch(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, St
                         )?
                     }
                     (Some(row), None) => {
-                        let start = after[..row[0].range.start].rfind('\n').map_or(0, |n| n + 1);
-                        let end = after[row[0].range.start..]
-                            .find('\n')
-                            .map_or(after.len(), |n| row[0].range.start + n + 1);
-                        after.replace_range(start..end, "");
+                        after.replace_range(row[0].line_range(&after), "");
                     }
                     (None, Some(value)) => {
                         if let Some(t) = table(&after, "Rule choices", RULES) {
-                            let last = t
-                                .rows
-                                .last()
-                                .and_then(|r| r.first())
-                                .unwrap_or(&t.header[0]);
-                            let mut at = after[last.range.start..]
-                                .find('\n')
-                                .map_or(after.len(), |n| last.range.start + n + 1);
-                            if t.rows.is_empty() {
-                                at = after[at..].find('\n').map_or(after.len(), |n| at + n + 1);
-                            }
+                            let at = t.end(&after);
                             after.insert_str(at, &row(&[slot, value]));
                         } else {
                             after.push_str(&format!(
@@ -1557,16 +1498,13 @@ pub fn patch(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, St
             }
             let old = owned_table(&after, group).ok_or("Member table not found")?;
             let next = owned_table(&proposed, group).ok_or("Member table not found")?;
-            let old_model = original.fields[*key]
-                .get(if group { "members" } else { "roster" })
-                .and_then(Value::as_sequence)
-                .cloned()
-                .unwrap_or_default();
-            let new_model = expected[*key]
-                .get(if group { "members" } else { "roster" })
-                .and_then(Value::as_sequence)
-                .cloned()
-                .unwrap_or_default();
+            let members = if group { "members" } else { "roster" };
+            let [old_model, new_model] = [&original.fields[*key], &expected[*key]].map(|model| {
+                model
+                    .get(members)
+                    .and_then(Value::as_sequence)
+                    .map_or(&[][..], Vec::as_slice)
+            });
             let mut patches = Vec::new();
             for (index, (was, now)) in old.table.rows.iter().zip(&next.table.rows).enumerate() {
                 if !old.whole(was) || !next.whole(now) {
@@ -1614,31 +1552,10 @@ pub fn patch(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, St
                 }
             }
             for row in old.table.rows.iter().skip(next.table.rows.len()) {
-                let start = after[..row[0].range.start].rfind('\n').map_or(0, |n| n + 1);
-                let end = after[row[0].range.start..]
-                    .find('\n')
-                    .map_or(after.len(), |n| row[0].range.start + n + 1);
-                patches.push((start..end, String::new()));
+                patches.push((row[0].line_range(&after), String::new()));
             }
             if next.table.rows.len() > old.table.rows.len() {
-                let at = old.table.rows.last().map_or_else(
-                    || {
-                        let start = old.table.header[0].range.start;
-                        let header_end = after[start..]
-                            .find('\n')
-                            .map(|n| start + n + 1)
-                            .unwrap_or(after.len());
-                        after[header_end..]
-                            .find('\n')
-                            .map(|n| header_end + n + 1)
-                            .unwrap_or(after.len())
-                    },
-                    |r| {
-                        after[r[0].range.start..]
-                            .find('\n')
-                            .map_or(after.len(), |n| r[0].range.start + n + 1)
-                    },
-                );
+                let at = old.table.end(&after);
                 let mut addition = next
                     .table
                     .rows
@@ -1658,13 +1575,7 @@ pub fn patch(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, St
                 &after,
                 &front
                     .into_iter()
-                    .filter(|(key, _)| {
-                        *key != if group {
-                            "splat_encounter_group"
-                        } else {
-                            "splat_encounter"
-                        }
-                    })
+                    .filter(|(key, _)| *key != model_key(group))
                     .collect::<Vec<_>>(),
             )?;
             after = patch_data(&after, &data)?;
@@ -1955,13 +1866,7 @@ pub fn resolve(entry: &mut Entry, entries: &formats::Readable, source: &str) {
             let rule = |entry: &Entry| entry.kind == "rule";
             let mut seen = std::collections::BTreeSet::new();
             for row in table.rows.into_iter().filter(|row| row.len() == 2) {
-                let slot = machine(&row[1].value, "rule").unwrap_or_else(|| {
-                    if row[0].value.eq_ignore_ascii_case("Combat initiative") {
-                        "dnd2024:rules/combat_initiative".into()
-                    } else {
-                        row[0].value.clone()
-                    }
-                });
+                let slot = rule_slot(&row[0].value, &row[1].value);
                 if !super::resource_key(&slot) || !seen.insert(slot.clone()) {
                     continue;
                 }
@@ -2030,23 +1935,11 @@ pub fn resolve(entry: &mut Entry, entries: &formats::Readable, source: &str) {
 }
 
 fn owned_ranges(body: &str, group: bool) -> Vec<std::ops::Range<usize>> {
-    let section = if group { "Members" } else { "Roster" };
+    let section = member_section(group);
     let mut ranges = Vec::new();
     if let Some(Owned { table, .. }) = owned_table(body, group) {
-        let start = body[..table.header[0].range.start]
-            .rfind('\n')
-            .map_or(0, |n| n + 1);
-        let last = table
-            .rows
-            .last()
-            .and_then(|r| r.first())
-            .unwrap_or(&table.header[0]);
-        let mut end = body[last.range.start..]
-            .find('\n')
-            .map_or(body.len(), |n| last.range.start + n + 1);
-        if table.rows.is_empty() {
-            end = body[end..].find('\n').map_or(body.len(), |n| end + n + 1);
-        }
+        let start = table.header[0].line_range(body).start;
+        let end = table.end(body);
         let heading = format!("## {section}");
         let start = body[..start]
             .rfind(&heading)

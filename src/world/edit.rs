@@ -471,11 +471,7 @@ impl EditDraft {
                     .into_iter()
                     .map(|group| value_name(index, group, "group"))
                     .collect();
-                match names.split_last() {
-                    Some((last, [])) => last.clone(),
-                    Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
-                    None => String::new(),
-                }
+                splat_campaign::and_list(&names)
             };
             // Groups compare by target. Each list is resolved once per frame.
             let saved_keys = super::group_keys(index, &saved);
@@ -514,12 +510,7 @@ impl EditDraft {
             if parts.is_empty() {
                 parts.push("keeps the note’s groups".into());
             }
-            let last = parts.pop().unwrap_or_default();
-            let words = if parts.is_empty() {
-                last
-            } else {
-                format!("{} and {last}", parts.join(", "))
-            };
+            let words = splat_campaign::and_list(&parts);
             effects.push(("Part of", format!("Overwrite {words}.")));
         }
         if self.now.status.trim() != theirs.status.trim() {
@@ -1307,13 +1298,7 @@ mod tests {
     #[test]
     fn iter8_fd5_adding_a_group_keeps_untouched_stored_values() {
         let dir = tempfile::tempdir().unwrap();
-        let campaign = Campaign {
-            id: Uuid::new_v4(),
-            name: "Sample".into(),
-            path: dir.path().into(),
-            dndbeyond_campaign_id: None,
-            dndbeyond_campaign_name: None,
-        };
+        let campaign = Campaign::local(Uuid::new_v4(), "Sample", dir.path());
         super::super::create_entry(&campaign, "Zarel", &super::super::WorldType::NPC).unwrap();
         super::super::create_entry(
             &campaign,
@@ -1371,13 +1356,7 @@ mod tests {
 
     fn unread_group_note() -> (tempfile::TempDir, Campaign, ContentIndex, Uuid, String) {
         let dir = tempfile::tempdir().unwrap();
-        let campaign = Campaign {
-            id: Uuid::new_v4(),
-            name: "Sample".into(),
-            path: dir.path().into(),
-            dndbeyond_campaign_id: None,
-            dndbeyond_campaign_name: None,
-        };
+        let campaign = Campaign::local(Uuid::new_v4(), "Sample", dir.path());
         let id =
             super::super::create_entry(&campaign, "Rook", &super::super::WorldType::NPC).unwrap();
         super::super::create_entry(
@@ -1748,13 +1727,7 @@ mod tests {
         String,
     ) {
         let dir = tempfile::tempdir().unwrap();
-        let campaign = Campaign {
-            id: Uuid::new_v4(),
-            name: "Sample".into(),
-            path: dir.path().into(),
-            dndbeyond_campaign_id: None,
-            dndbeyond_campaign_name: None,
-        };
+        let campaign = Campaign::local(Uuid::new_v4(), "Sample", dir.path());
         super::super::create_entry(
             &campaign,
             "Added Guild",
@@ -2031,13 +2004,7 @@ mod tests {
     fn lead_review_a_discarded_draft_belongs_to_its_campaign() {
         // Lookup keeps its reader across a campaign change. A draft let go in one campaign
         // offers its Undo discard (and its lost-note warning) only there.
-        let campaign = |dir: &std::path::Path| Campaign {
-            id: Uuid::new_v4(),
-            name: "Sample".into(),
-            path: dir.into(),
-            dndbeyond_campaign_id: None,
-            dndbeyond_campaign_name: None,
-        };
+        let campaign = |dir: &std::path::Path| Campaign::local(Uuid::new_v4(), "Sample", dir);
         let (home_dir, other_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let (home, other) = (campaign(home_dir.path()), campaign(other_dir.path()));
         let id = super::super::create_entry(&home, "Rook", &super::super::WorldType::NPC).unwrap();
@@ -2088,13 +2055,7 @@ mod tests {
     #[test]
     fn save_writes_every_change_once_keeps_the_identity_and_undoes() {
         let dir = tempfile::tempdir().unwrap();
-        let campaign = Campaign {
-            id: Uuid::new_v4(),
-            name: "Sample".into(),
-            path: dir.path().into(),
-            dndbeyond_campaign_id: None,
-            dndbeyond_campaign_name: None,
-        };
+        let campaign = Campaign::local(Uuid::new_v4(), "Sample", dir.path());
         let place = super::super::create_entry(
             &campaign,
             "Watch House",

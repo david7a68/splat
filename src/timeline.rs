@@ -54,12 +54,7 @@ pub fn fights_that_keep_hp(
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TimelineFile(pub PathBuf);
 
-impl crate::design::results::Owner for TimelineFile {
-    type Scope = Path;
-    fn scope(&self) -> &Path {
-        &self.0
-    }
-}
+crate::design::results::result_scope!(TimelineFile, 0: Path);
 
 /// `Reloaded. Your version, with <n> events, is gone unless you undo.`: the events a reload
 /// replaced, for `Undo reload`.
@@ -77,13 +72,10 @@ impl Reloaded {
 
 impl crate::design::results::Kept for Reloaded {
     type Owner = TimelineFile;
-    const ENDS: crate::design::results::Ends = crate::design::results::Ends {
-        // The next edit ends it (`touch`).
-        owner_changed: crate::design::results::OwnerChanged::Ends,
-        // Another reload makes a new one (`record`).
-        disk_changed: crate::design::results::DiskChanged::Stays,
-        press: crate::design::results::Press::Undo,
-    };
+    // The next edit ends it (`touch`).
+    // Another reload makes a new one (`record`).
+    const ENDS: crate::design::results::Ends =
+        crate::design::results::Ends::UNDO_UNTIL_OWNER_CHANGE;
     fn owner(&self) -> TimelineFile {
         self.file.clone()
     }
@@ -105,13 +97,10 @@ impl Ruling {
 
 impl crate::design::results::Kept for Ruling {
     type Owner = TimelineFile;
-    const ENDS: crate::design::results::Ends = crate::design::results::Ends {
-        // The next edit or a reload of its file ends it (`touch`, `reload`); another
-        // campaign's ruling stays.
-        owner_changed: crate::design::results::OwnerChanged::Ends,
-        disk_changed: crate::design::results::DiskChanged::Stays,
-        press: crate::design::results::Press::Undo,
-    };
+    // The next edit or a reload of its file ends it (`touch`, `reload`); another
+    // campaign's ruling stays.
+    const ENDS: crate::design::results::Ends =
+        crate::design::results::Ends::UNDO_UNTIL_OWNER_CHANGE;
     fn owner(&self) -> TimelineFile {
         self.file.clone()
     }
@@ -124,12 +113,7 @@ pub struct OfEvent {
     id: String,
 }
 
-impl crate::design::results::Owner for OfEvent {
-    type Scope = Path;
-    fn scope(&self) -> &Path {
-        &self.file.0
-    }
-}
+crate::design::results::result_scope!(OfEvent, file.0: Path);
 
 /// The DM's last act on one event, with its Undo: one slot for each event, in one store
 /// (`BookResults::acts`), so a new act on the event replaces the older one (`Results::record`),
@@ -204,14 +188,9 @@ fn same_order(events: &[Event], order: &[String]) -> bool {
 
 impl crate::design::results::Kept for EventAct {
     type Owner = OfEvent;
-    const ENDS: crate::design::results::Ends = crate::design::results::Ends {
-        // A new act on the event replaces it.
-        owner_changed: crate::design::results::OwnerChanged::Ends,
-        // An edit or a read that changed its event or a move's order ends it
-        // (`end_acts_that_changed`).
-        disk_changed: crate::design::results::DiskChanged::Checked,
-        press: crate::design::results::Press::Undo,
-    };
+    // A new act on the event replaces it. An edit or a read that changed its event or a move's
+    // order ends it (`end_acts_that_changed`).
+    const ENDS: crate::design::results::Ends = crate::design::results::Ends::UNDO_WHILE_FILES_MATCH;
     fn owner(&self) -> OfEvent {
         self.owner.clone()
     }
@@ -287,14 +266,11 @@ impl Removal {
 
 impl crate::design::results::Kept for Removal {
     type Owner = TimelineFile;
-    const ENDS: crate::design::results::Ends = crate::design::results::Ends {
-        // An edit of its event's session ends it (`end_removal_if_its_session_changed`); a
-        // newer removal, in any session, replaces it (`record`).
-        owner_changed: crate::design::results::OwnerChanged::Ends,
-        // Events read from the file are checked as an edit is (`accept_events`).
-        disk_changed: crate::design::results::DiskChanged::Stays,
-        press: crate::design::results::Press::Undo,
-    };
+    // An edit of its event's session ends it (`end_removal_if_its_session_changed`); a
+    // newer removal, in any session, replaces it (`record`).
+    // Events read from the file are checked as an edit is (`accept_events`).
+    const ENDS: crate::design::results::Ends =
+        crate::design::results::Ends::UNDO_UNTIL_OWNER_CHANGE;
     fn owner(&self) -> TimelineFile {
         self.file.clone()
     }
@@ -3043,17 +3019,11 @@ mod tests {
         fight.set_own_session(Some(Uuid::new_v4()));
         fight.run = Some(Uuid::new_v4());
         let run = SavedRunInfo {
-            path: PathBuf::new(),
             id: fight.run,
-            source: None,
-            encounter: fight.title.clone(),
             label: label.into(),
-            standing,
             // The fixture's phase, as `Run::info` sets it from the run's state.
             setup: label.split(" · ").any(|part| part == "Setup"),
-            saved_at: None,
-            unsent: Vec::new(),
-            seen: None,
+            ..SavedRunInfo::fixture(PathBuf::new(), fight.title.clone(), standing)
         };
         (fight, run)
     }

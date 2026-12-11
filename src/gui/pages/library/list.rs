@@ -58,10 +58,7 @@ fn section_row(
         .children(count.map(|count| {
             // Named by its words, so a test finds the grouped count.
             let words = crate::design::count(count, "", "");
-            kit::target(
-                kit::text(Type::Small, c.muted, words.clone()).flex_none(),
-                words,
-            )
+            kit::target(kit::secondary_text(words.clone()).flex_none(), words)
         }))
 }
 
@@ -116,9 +113,7 @@ pub(super) fn sections_column(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let sections = sections_list(root, list, true, window, cx);
-    div()
-        .flex()
-        .flex_col()
+    kit::v_flex()
         .size_full()
         .gap(XS)
         .child(div().pr(SCROLL_BAR_WIDTH).child(scope_menu(root, cx)))
@@ -223,16 +218,7 @@ fn sections_list(
     if groups {
         for (group_at, group) in list.groups.iter().enumerate() {
             if !group.title.is_empty() {
-                rows.push(
-                    kit::heading(
-                        kit::Heading::Group {
-                            title: group.title,
-                            count: group.count,
-                        },
-                        false,
-                    )
-                    .into_any_element(),
-                );
+                rows.push(kit::group_heading(group.title, group.count, false).into_any_element());
             }
             for (row_at, row) in group.rows.iter().enumerate() {
                 let at = rows.len();
@@ -262,19 +248,14 @@ fn subtitle(words: &str) -> impl IntoElement {
         None => (false, words),
     };
     let (head, folder) = folder_last(rest);
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
+    kit::h_flex()
         .gap(XS)
         .min_w_0()
         .when(mark, |line| {
             line.child(kit::icon(icons::WARN, Type::Small, c.result.warning))
         })
         .child(
-            div()
-                .flex()
-                .flex_row()
+            kit::flex_row()
                 .min_w_0()
                 .ty(Type::Small)
                 .text_color(c.muted)
@@ -308,7 +289,7 @@ pub(super) fn entries_column(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
-    let mut column = div().flex().flex_col().size_full();
+    let mut column = kit::v_flex().size_full();
     if compact {
         let sections: Vec<_> = list.section_choices.iter().map(|(s, _)| *s).collect();
         let chosen = list
@@ -323,9 +304,7 @@ pub(super) fn entries_column(
                 _ => label,
             });
         column = column.child(
-            div()
-                .flex()
-                .flex_row()
+            kit::flex_row()
                 .gap(S)
                 .pb(XS)
                 .child(div().flex_1().min_w_0().child(scope_menu(root, cx)))
@@ -349,54 +328,31 @@ pub(super) fn entries_column(
     }
     let search = root.app.library.search_text().to_owned();
     let keys = entry_keys(root, list);
-    column = column.child(
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(S)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    // Escape clears the words first; with none, it goes on to the page.
-                    .capture_key_down(cx.listener(|root, event: &gpui::KeyDownEvent, _, cx| {
-                        let escape = event.keystroke.key == "escape"
-                            && !event.keystroke.modifiers.modified()
-                            && !root.app.library.search_text().is_empty();
-                        if escape {
-                            root.app.library.set_search("");
-                            cx.stop_propagation();
-                            cx.notify();
-                        }
-                    }))
-                    // Down, Up, Page Down and Page Up move the list's active row, as in every
-                    // key list (`kit::Keys`); Enter opens it.
-                    .child(
-                        keys.field(
-                            kit::TextField::new("library-search", search.clone())
-                                .search()
-                                .placeholder("Search by name or detail…")
-                                .name("Search the Library")
-                                .on_change(cx.listener(|root, words: &str, _, cx| {
-                                    root.app.library.set_search(words);
-                                    cx.notify();
-                                })),
-                            cx,
-                        ),
-                    ),
-            )
-            .when(!search.is_empty(), |line| {
-                line.child(
-                    kit::Button::quiet("library-search-clear", "Clear").on_click(cx.listener(
-                        |root, _, _, cx| {
-                            root.app.library.set_search("");
-                            cx.notify();
-                        },
-                    )),
-                )
-            }),
+    let field = kit::TextField::search_for(
+        "library-search",
+        search.clone(),
+        "Search the Library",
+        "Search by name or detail…",
+        cx,
+        |root, words| root.app.library.set_search(words),
     );
+    // Escape clears the words first; with none, it goes on to the page. Down, Up, Page Down and
+    // Page Up move the list's active row, as in every key list (`kit::Keys`); Enter opens it.
+    let field = div()
+        .capture_key_down(kit::handle_list_key(cx, |root, keystroke, _, _| {
+            let escape = keystroke.key == "escape"
+                && !keystroke.modifiers.modified()
+                && !root.app.library.search_text().is_empty();
+            if escape {
+                root.app.library.set_search("");
+            }
+            escape
+        }))
+        .child(keys.field(field, cx));
+    let clear = kit::clear_search("library-search-clear", &search, cx, |root| {
+        root.app.library.set_search("");
+    });
+    column = column.child(kit::search_line(field, clear));
     if compact && list.about.is_some() {
         column = column.child(sections_list(root, list, false, window, cx));
     }
@@ -413,10 +369,10 @@ pub(super) fn entries_column(
                 )
                 .facts(facts)
                 .entries(entries)
-                .on_change(cx.listener(
-                    |root, filter: &splat_content::content::creature_filter::Filter, _, cx| {
+                .on_change(kit::on_edit(
+                    cx,
+                    |root, filter: &splat_content::content::creature_filter::Filter| {
                         root.app.library.set_filter(filter.clone());
-                        cx.notify();
                     },
                 )),
             ),
@@ -424,7 +380,7 @@ pub(super) fn entries_column(
     }
     match list.heading {
         Some((title, count)) => {
-            column = column.child(kit::heading(kit::Heading::Group { title, count }, false));
+            column = column.child(kit::group_heading(title, count, false));
         }
         None => column = column.child(kit::gap(XS)),
     }
@@ -440,9 +396,7 @@ pub(super) fn entries_column(
             column = column.child(kit::gap(S));
         }
         column = column.child(match empty {
-            EmptyList::Package { name, form: true } => div()
-                .flex()
-                .flex_col()
+            EmptyList::Package { name, form: true } => kit::v_flex()
                 .gap(S)
                 .child(kit::icon(icons::LIBRARY, Type::Title, c.muted))
                 .child(kit::text(
@@ -458,16 +412,13 @@ pub(super) fn entries_column(
                 Some(
                     kit::Button::secondary("library-empty-new", "New entry")
                         .icon(icons::ADD)
-                        .on_click(cx.listener(|root, _, _, cx| {
+                        .on_click(kit::clicked(cx, |root| {
                             root.app.library.start_package_entry();
-                            cx.notify();
                         })),
                 ),
             )
             .into_any_element(),
-            EmptyList::Words { words, wider } => div()
-                .flex()
-                .flex_col()
+            EmptyList::Words { words, wider } => kit::v_flex()
                 .items_start()
                 .pl(S)
                 .child(kit::text(Type::Body, c.muted, words.clone()))
@@ -479,9 +430,8 @@ pub(super) fn entries_column(
                         )
                         .density(Density::Read)
                         .line_start()
-                        .on_click(cx.listener(|root, _, _, cx| {
+                        .on_click(kit::clicked(cx, |root| {
                             root.app.library.search_everything();
-                            cx.notify();
                         })),
                     )
                 })
@@ -518,66 +468,58 @@ pub(super) fn entries_column(
         "library-entries",
         "Entries",
         root,
-        cx.processor(
-            move |root: &mut SplatRoot, range: std::ops::Range<usize>, _, cx| {
-                let unsaved = root.app.library.unsaved_entry();
-                range
-                    .filter_map(|row| {
-                        let entry = root.app.library.entry_row(row, index.as_deref())?;
-                        let id = entry.id;
-                        let c = colors();
-                        let name: SharedString = entry.name.clone().into();
-                        let press = row_keys.clone();
-                        // A drag of the row carries its entry (`kit::drag::Entry`: folder, file,
-                        // id): into a note as its link, into an encounter as a creature.
-                        let drag = entry.entry.clone().map(|file| {
-                            (file, kit::drag::Ghost::new(icons::LIBRARY, name.clone()))
-                        });
-                        Some(
-                            div()
-                                .id(ElementId::Name(format!("library-entry-{id}").into()))
-                                .w_full()
-                                .with_tooltip(entry.hover.clone())
-                                .child(
-                                    kit::Row::new(
-                                        ElementId::Name(format!("library-row-{id}").into()),
-                                        format!("{} · {}", entry.name, entry.subtitle),
-                                    )
-                                    .listed(press.listed())
-                                    .height(px(crate::design::ENTRY_ROW_HEIGHT))
-                                    .selected(entry.selected)
-                                    .unsaved(unsaved == Some(entry.id))
-                                    .drags(drag)
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .flex_col()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .child(
-                                                div()
-                                                    .ty(if entry.selected {
-                                                        Type::Strong
-                                                    } else {
-                                                        Type::Body
-                                                    })
-                                                    .text_color(c.text)
-                                                    .truncate()
-                                                    .child(name),
-                                            )
-                                            .child(subtitle(&entry.subtitle)),
-                                    )
-                                    .on_click(cx.listener(
-                                        move |root, _, window, cx| {
-                                            press.act(root, row, window, cx);
-                                        },
-                                    )),
-                                ),
+        kit::virtual_list::visible_rows(cx, move |root, row, _, cx| {
+            let entry = root.app.library.entry_row(row, index.as_deref())?;
+            let id = entry.id;
+            let c = colors();
+            let name: SharedString = entry.name.clone().into();
+            let press = row_keys.clone();
+            // A drag of the row carries its entry (`kit::drag::Entry`: folder, file, id): into a
+            // note as its link, into an encounter as a creature.
+            let drag = entry
+                .entry
+                .clone()
+                .map(|file| (file, kit::drag::Ghost::new(icons::LIBRARY, name.clone())));
+            Some(
+                div()
+                    .id(ElementId::Name(format!("library-entry-{id}").into()))
+                    .w_full()
+                    .with_tooltip(entry.hover.clone())
+                    .child(
+                        kit::Row::new(
+                            ElementId::Name(format!("library-row-{id}").into()),
+                            format!("{} · {}", entry.name, entry.subtitle),
                         )
-                    })
-                    .collect::<Vec<_>>()
-            },
-        ),
+                        .listed(press.listed())
+                        .height(px(crate::design::ENTRY_ROW_HEIGHT))
+                        .selected(entry.selected)
+                        .unsaved(root.app.library.unsaved_entry() == Some(entry.id))
+                        .drags(drag)
+                        .child(
+                            kit::v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .ty(if entry.selected {
+                                            Type::Strong
+                                        } else {
+                                            Type::Body
+                                        })
+                                        .text_color(c.text)
+                                        .truncate()
+                                        .child(name),
+                                )
+                                .child(subtitle(&entry.subtitle)),
+                        )
+                        .on_click(cx.listener(
+                            move |root, _, window, cx| {
+                                press.act(root, row, window, cx);
+                            },
+                        )),
+                    ),
+            )
+        }),
         cx,
     );
     root.pages.library.entry_keys = Some(keys);
@@ -692,42 +634,33 @@ pub(super) fn empty_scope(
 ) -> AnyElement {
     let c = colors();
     let (_, new_form) = root.app.library.forms();
-    let body =
-        if new_form {
-            forms::new_entry(root, window, cx)
-        } else {
-            div()
-                .flex()
-                .flex_col()
-                .items_start()
-                .gap(S)
-                .child(kit::icon(icons::LIBRARY, Type::Title, c.muted))
-                .child(kit::text(Type::Title, c.text, "No entries of your own yet"))
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .flex_wrap()
-                        .items_center()
-                        .child(kit::text(Type::Body, c.muted, "Copy an "))
-                        .child(kit::link("library-can-use", "entry you can use").on_click(
-                            cx.listener(|root, _, _, cx| {
-                                root.app.library.show_usable();
-                                cx.notify();
-                            }),
-                        ))
-                        .child(kit::text(Type::Body, c.muted, ", or make a new one here.")),
-                )
-                .child(
-                    kit::Button::primary("library-empty-scope-new", "New entry")
-                        .icon(icons::ADD)
-                        .on_click(cx.listener(|root, _, _, cx| {
-                            root.app.library.start_entry();
-                            cx.notify();
-                        })),
-                )
-                .into_any_element()
-        };
+    let body = if new_form {
+        forms::new_entry(root, window, cx)
+    } else {
+        kit::v_flex()
+            .items_start()
+            .gap(S)
+            .child(kit::icon(icons::LIBRARY, Type::Title, c.muted))
+            .child(kit::text(Type::Title, c.text, "No entries of your own yet"))
+            .child(
+                kit::wrapping_row()
+                    .child(kit::text(Type::Body, c.muted, "Copy an "))
+                    .child(kit::link("library-can-use", "entry you can use").on_click(
+                        kit::clicked(cx, |root| {
+                            root.app.library.show_usable();
+                        }),
+                    ))
+                    .child(kit::text(Type::Body, c.muted, ", or make a new one here.")),
+            )
+            .child(
+                kit::Button::primary("library-empty-scope-new", "New entry")
+                    .icon(icons::ADD)
+                    .on_click(kit::clicked(cx, |root| {
+                        root.app.library.start_entry();
+                    })),
+            )
+            .into_any_element()
+    };
     let lines = root.app.library.form_footer(&root.app.campaigns);
     let scope = kit::UndoScope::new("library-empty-scope");
     let mut pane = kit::Pane::new("library-empty-scope")
@@ -736,9 +669,7 @@ pub(super) fn empty_scope(
     for line in footer::render(&scope, lines, cx) {
         pane = pane.footer(line);
     }
-    div()
-        .flex()
-        .flex_col()
+    kit::v_flex()
         .size_full()
         .gap(L)
         .child(div().w(px(166.0)).child(scope_menu(root, cx)))

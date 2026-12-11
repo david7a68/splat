@@ -80,6 +80,11 @@ impl UndoScope {
         self.surface_in(surface, "")
     }
 
+    /// A vertical focus surface. Size and spacing are set by the caller.
+    pub(crate) fn column(&self) -> gpui::Div {
+        self.surface(super::v_flex())
+    }
+
     /// [`UndoScope::surface`] for a surface with its own key context `own` (`"World"`): the
     /// surface's context names both.
     pub fn surface_in<E: InteractiveElement + ParentElement + Styled>(
@@ -332,17 +337,10 @@ pub(super) fn pressed(window: &Window, cx: &mut App) -> Option<UndoScope> {
 
 /// A surface tells the window where it was painted.
 fn region(scope: UndoScope) -> impl IntoElement {
-    gpui::canvas(
-        |_, _, _| {},
-        move |at, _, window, cx| {
-            let scope = scope.clone();
-            drawn(window, cx, |drawn| drawn.regions.push((scope, at)));
-        },
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
+    super::on_paint(move |at, window, cx| {
+        let scope = scope.clone();
+        drawn(window, cx, |drawn| drawn.regions.push((scope, at)));
+    })
 }
 
 /// An Undo button tells the window, at each paint, where it was painted, while its middle is in
@@ -353,25 +351,18 @@ fn register(
     order: Option<ResultOrder>,
     press: Option<Press>,
 ) -> impl IntoElement {
-    gpui::canvas(
-        |_, _, _| {},
-        move |at, _, window, cx| {
-            if !window.content_mask().bounds.contains(&at.center()) {
-                return;
-            }
-            let line = Line {
-                id: id.clone(),
-                scope: scope.clone(),
-                order,
-                press: press.clone(),
-            };
-            drawn(window, cx, |drawn| drawn.lines.push(line));
-        },
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
+    super::on_paint(move |at, window, cx| {
+        if !window.content_mask().bounds.contains(&at.center()) {
+            return;
+        }
+        let line = Line {
+            id: id.clone(),
+            scope: scope.clone(),
+            order,
+            press: press.clone(),
+        };
+        drawn(window, cx, |drawn| drawn.lines.push(line));
+    })
 }
 
 /// The Undo look: its icon before its words. Every Undo button has it, and only this part gives

@@ -3,14 +3,14 @@
 //! (Library entries, sessions, events); put the row's facts and actions in its `child`ren. A row's
 //! actions go in one column `L` after its widest facts (`docs/design-system.md`, Action rows).
 use super::{OnClick, button::element_name, target};
+use crate::gui::kit::v_flex;
 use crate::gui::theme::{
     Density, FOCUS_WIDTH, MARK_WIDTH, RADIUS_CONTROL, S, Type, TypeExt, colors,
 };
 use gpui::{
-    AnyElement, App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
-    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*,
+    AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*,
 };
-use std::rc::Rc;
 
 /// The mark of a row in a key list: [`Row::listed`] takes one, and only a key list makes it
 /// (`Keys::listed`), with the arrows, Enter, the row keys and the row menu that come with it.
@@ -121,13 +121,7 @@ impl Row {
         self
     }
 
-    pub fn on_click(
-        mut self,
-        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_click = Some(Rc::new(handler));
-        self
-    }
+    event_handler!(on_click(&gpui::ClickEvent));
 }
 
 impl ParentElement for Row {
@@ -281,9 +275,7 @@ pub fn two_line_row(
         .height(Density::Glance.row())
         .selected(selected)
         .child(
-            div()
-                .flex()
-                .flex_col()
+            v_flex()
                 .min_w_0()
                 .flex_1()
                 .child(

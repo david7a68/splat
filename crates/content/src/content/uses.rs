@@ -96,10 +96,40 @@ pub fn of_file(text: &str, folder: &str, entry: Option<&Entry>) -> Vec<UseTarget
     targets
 }
 
+/// The byte range and inner text of each closed wiki link, in source order.
+/// `opening` is `[[` for ordinary links, or a specific opening such as `[[Timeline#^`.
+/// An unfinished link and the text after its opening stay outside the returned ranges.
+pub fn link_spans<'a>(
+    text: &'a str,
+    opening: &'static str,
+) -> impl Iterator<Item = (std::ops::Range<usize>, &'a str)> {
+    let mut from = 0;
+    std::iter::from_fn(move || {
+        let start = from + text[from..].find(opening)?;
+        let inner = start + opening.len();
+        let end = inner + text[inner..].find("]]")?;
+        from = end + 2;
+        Some((start..from, &text[inner..end]))
+    })
+}
+
+/// Copy the text around its links exactly. Each complete link supplies its own replacement.
+pub fn map_link_words<'a>(text: &'a str, words: impl Fn(&'a str) -> &'a str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut from = 0;
+    for (range, inner) in link_spans(text, "[[") {
+        out.push_str(&text[from..range.start]);
+        out.push_str(words(inner));
+        from = range.end;
+    }
+    out.push_str(&text[from..]);
+    out
+}
+
 /// Each part of `text` a reader shows as text: outside fenced and inline code, and outside
 /// comments.
 fn visible_parts(text: &str, mut each: impl FnMut(&str)) {
-    let text = without(&without(text, "%%", "%%"), "<!--", "-->");
+    let text = without_comments(text);
     let mut fence = false;
     for line in text.lines() {
         let trimmed = line.trim_start();
@@ -121,18 +151,12 @@ fn visible_parts(text: &str, mut each: impl FnMut(&str)) {
 pub fn visible_links(text: &str) -> Vec<String> {
     let mut found = Vec::new();
     visible_parts(text, |part| {
-        let mut rest = part;
-        while let Some(start) = rest.find("[[") {
-            let inner = &rest[start + 2..];
-            let Some(end) = inner.find("]]") else {
-                break;
-            };
-            let target = inner[..end].split('|').next().unwrap_or("");
+        for (_, inner) in link_spans(part, "[[") {
+            let target = inner.split('|').next().unwrap_or("");
             let target = target.trim_end_matches('\\').trim();
             if !target.is_empty() {
                 found.push(target.to_owned());
             }
-            rest = &inner[end + 2..];
         }
     });
     found
@@ -163,6 +187,11 @@ pub fn markdown_destinations(text: &str) -> Vec<String> {
         }
     });
     found
+}
+
+/// The visible note text after removing Obsidian and HTML comments.
+pub fn without_comments(text: &str) -> String {
+    without(&without(text, "%%", "%%"), "<!--", "-->")
 }
 
 /// `text` without each span from `open` to `close`. An open span runs to the end.

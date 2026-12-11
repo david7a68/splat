@@ -7,7 +7,7 @@
 //! state) with `scroll_column_with` when the page scrolls it itself (a reveal, a jump to a row).
 //! A column with nothing under it that draws a line of its own (a footer's) is `ruled_column`:
 //! a hairline at its foot says there is more below (`kit::Pane::scroll_ruled` for a pane).
-use crate::gui::theme::{HAIRLINE_WIDTH, SCROLL_BAR_WIDTH, colors};
+use crate::gui::theme::{HAIRLINE_WIDTH, SCROLL_BAR_WIDTH, TypeFace, colors};
 use gpui::{
     AnyElement, App, Bounds, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
     RenderOnce, ScrollHandle, StatefulInteractiveElement, Styled, Window, canvas, div,
@@ -211,7 +211,7 @@ pub(crate) fn key_step(handle: &ScrollHandle, key: &str, window: &mut Window) ->
     if most <= px(0.0) {
         return false;
     }
-    let line = crate::gui::theme::Type::Body.line();
+    let line = crate::gui::theme::Type::Body.line_px();
     let page = (handle.bounds().size.height - line).max(line);
     // GPUI's offset is the content's move: 0 at the top, `-most` at the end.
     let offset = handle.offset();

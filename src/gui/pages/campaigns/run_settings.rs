@@ -4,7 +4,6 @@
 //! and folder, with the Session folder (`link.rs`).
 use crate::gui::SplatRoot;
 use crate::gui::kit::{self, Checkbox, Dropdown, Pane};
-use crate::gui::pages::settings;
 use crate::gui::theme::{FORM_WIDTH, L, S, Type, XS, colors};
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, SharedString, Styled, Window, div,
@@ -47,13 +46,7 @@ pub(super) fn render(
         .then_some("Save or discard the open encounter first.");
     let lines = root.app.encounters.run_settings_lines(&active);
     let row = root.app.encounters.run_row(&active);
-    let mut column = div()
-        .flex()
-        .flex_col()
-        .w_full()
-        .max_w(FORM_WIDTH)
-        .pt(S)
-        .pb(L);
+    let mut column = kit::v_flex().w_full().max_w(FORM_WIDTH).pt(S).pb(L);
     let id = |name: &str| ElementId::Name(SharedString::from(format!("{name}-{}", active.id)));
     column = column.child(kit::field(
         "Roll NPC initiative",
@@ -67,9 +60,8 @@ pub(super) fn render(
         )
         .width(FORM_WIDTH)
         .blocked(closed)
-        .on_select(cx.listener(|root, at: &usize, _, cx| {
+        .on_select(crate::gui::kit::on_edit(cx, |root, at: &usize| {
             root.app.encounters.set_grouping(*at);
-            cx.notify();
         })),
     ));
     let ties = form.roster_ties;
@@ -81,39 +73,34 @@ pub(super) fn render(
                 ties,
             )
             .blocked(closed)
-            .on_click(cx.listener(move |root, _, _, cx| {
+            .on_click(kit::clicked(cx, move |root| {
                 root.app.encounters.set_roster_ties(!ties);
-                cx.notify();
             })),
         ),
     );
     // Row 10: the party a fight is weighed for while the campaign has none.
     let stated = form.weigh_for;
-    let mut weigh = div().flex().flex_col().gap(XS).child(
+    let mut weigh = kit::v_flex().gap(XS).child(
         Checkbox::new(
             id("run_weigh_for"),
             "Weigh fights for a stated party",
             stated.is_some(),
         )
         .blocked(closed)
-        .on_click(cx.listener(move |root, _, _, cx| {
+        .on_click(kit::clicked(cx, move |root| {
             let next = if stated.is_some() {
                 None
             } else {
                 Some(WEIGH_FOR_NEW)
             };
             root.app.encounters.set_weigh_for(next);
-            cx.notify();
         })),
     );
     if let Some((count, level)) = stated {
         let (most, highest) = form.weigh_most;
         let number = |at: i64| u64::try_from(at).unwrap_or(1);
         weigh = weigh.child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
+            kit::h_flex()
                 .gap(S)
                 .child(
                     kit::Stepper::new(
@@ -124,14 +111,13 @@ pub(super) fn render(
                     )
                     .grouped()
                     .disabled(closed.is_some())
-                    .on_change(cx.listener(move |root, at: &i64, _, cx| {
+                    .on_change(kit::on_edit(cx, move |root, at: &i64| {
                         root.app
                             .encounters
                             .set_weigh_for(Some((number(*at), level)));
-                        cx.notify();
                     })),
                 )
-                .child(kit::text(Type::Body, c.text, "characters at level"))
+                .child(kit::body_text("characters at level"))
                 .child(
                     kit::Stepper::new(
                         id("run_weigh_level"),
@@ -141,11 +127,10 @@ pub(super) fn render(
                     )
                     .grouped()
                     .disabled(closed.is_some())
-                    .on_change(cx.listener(move |root, at: &i64, _, cx| {
+                    .on_change(kit::on_edit(cx, move |root, at: &i64| {
                         root.app
                             .encounters
                             .set_weigh_for(Some((count, number(*at))));
-                        cx.notify();
                     })),
                 ),
         );
@@ -172,9 +157,8 @@ pub(super) fn render(
                 .placeholder("Inspiration rule")
                 .width(FORM_WIDTH)
                 .blocked(closed)
-                .on_select(cx.listener(|root, at: &usize, _, cx| {
+                .on_select(crate::gui::kit::on_edit(cx, |root, at: &usize| {
                     root.app.encounters.set_inspiration(*at);
-                    cx.notify();
                 })),
         ));
         if form.inspiration_unset {
@@ -203,14 +187,13 @@ pub(super) fn render(
         ));
     }
     if !form.house_rules.is_empty() {
-        let mut switches = div().flex().flex_col().gap(XS);
+        let mut switches = kit::v_flex().gap(XS);
         for (at, (note, name, on)) in form.house_rules.into_iter().enumerate() {
             switches = switches.child(
                 Checkbox::new(("run-house-rule", at), name, on)
                     .blocked(closed)
-                    .on_click(cx.listener(move |root, _, _, cx| {
+                    .on_click(kit::clicked(cx, move |root| {
                         root.app.encounters.set_in_play(note, !on);
-                        cx.notify();
                     })),
             );
         }
@@ -247,7 +230,7 @@ pub(super) fn render(
         "run-settings-footer",
         &scope,
         lines,
-        settings::on_press(cx, move |root, press, cx| {
+        kit::messages::handler(cx, move |root, press, _, cx| {
             let SplatRoot { app, ctx, .. } = root;
             app.encounters
                 .run_settings_press(ctx, &press_active, &app.campaigns, press);

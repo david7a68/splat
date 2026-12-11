@@ -8,18 +8,17 @@ use crate::fixtures::{GROUP_GOBLINS, RUN, Seed};
 use crate::gui::harness::Shell;
 use gpui::{px, size};
 
-fn current_name(shell: &mut Shell) -> Option<String> {
-    shell.read(|root| {
-        let run = root.app.encounters.run()?;
+pub(super) fn current_name(shell: &mut Shell) -> Option<String> {
+    shell.read_app(|app| {
+        let run = app.encounters.run()?;
         run.current()
             .map(|at| run.state.participants[at].name.clone())
     })
 }
 
 fn participant(shell: &mut Shell, name: &str) -> crate::encounter_run::Participant {
-    shell.read(|root| {
-        root.app
-            .encounters
+    shell.read_app(|app| {
+        app.encounters
             .run()
             .and_then(|run| {
                 run.state
@@ -38,8 +37,8 @@ fn participant(shell: &mut Shell, name: &str) -> crate::encounter_run::Participa
 fn encounter_run_live() {
     let mut shell = Shell::new("encounter-run", Seed::Campaign);
     open_saved(&mut shell, RUN);
-    shell.update(|root, _, _| {
-        if let Some(run) = root.app.encounters.run_mut() {
+    shell.update_app(|app| {
+        if let Some(run) = app.encounters.run_mut() {
             run.simulate_fresh_live_history();
         }
     });
@@ -56,10 +55,7 @@ fn encounter_run_live() {
     // A click selects a row; the keyboard goes to Amount, so digits and Enter damage it.
     shell.click("Ember Cultist");
     assert_eq!(
-        shell.read(|root| {
-            let run = root.app.encounters.run().unwrap();
-            run.state.participants[run.selected].name.clone()
-        }),
+        shell.read_run(|run| { run.state.participants[run.selected].name.clone() }),
         "Ember Cultist"
     );
     shell.capture("encounter-run__04-participant-selected__1200x800");
@@ -79,15 +75,9 @@ fn encounter_run_live() {
     shell.type_text("5-");
     shell.press("enter");
     assert_eq!(participant(&mut shell, "Ember Cultist").hp(), Some(hp - 7));
-    assert_eq!(
-        shell.read(|root| root.app.encounters.run().unwrap().amount.clone()),
-        "5-"
-    );
+    assert_eq!(shell.read_run(|run| run.amount.clone()), "5-");
     let refused = |shell: &mut Shell| {
-        shell
-            .texts()
-            .iter()
-            .any(|(text, _)| text.contains("Splat cannot read \u{201c}5-\u{201d}."))
+        shell.has_text(|text| text.contains("Splat cannot read \u{201c}5-\u{201d}."))
     };
     assert!(
         refused(&mut shell),
@@ -118,8 +108,7 @@ fn encounter_run_live() {
         shell.press("ctrl-a backspace");
     }
     // The ½ mark acts on the mark only: the targets stay, and only its row's half changes.
-    let other = shell.read(|root| {
-        let run = root.app.encounters.run().unwrap();
+    let other = shell.read_run(|run| {
         run.state
             .order
             .iter()
@@ -136,10 +125,7 @@ fn encounter_run_live() {
         },
     );
     let targets = |shell: &mut Shell| {
-        shell.read(|root| {
-            let run = root.app.encounters.run().unwrap();
-            (run.also.clone(), run.halved.clone(), run.selected)
-        })
+        shell.read_run(|run| (run.also.clone(), run.halved.clone(), run.selected))
     };
     let (also, _, selected) = targets(&mut shell);
     assert_eq!(also.len(), 1, "Ctrl+click adds {other} as a target");
@@ -165,18 +151,13 @@ fn encounter_run_live() {
     shell.click("Ember Cultist");
     // The keyboard does the same: Ctrl+Up moves the keyboard's row and keeps the selection,
     // Space takes that row in or out of the targets, and H gives it half.
-    let key_row =
-        |shell: &mut Shell| shell.read(|root| root.app.encounters.run().unwrap().key_row());
+    let key_row = |shell: &mut Shell| shell.read_run(|run| run.key_row());
     shell.press("ctrl-up");
     let row = key_row(&mut shell);
     assert_ne!(row, selected, "Ctrl+Up moves the keyboard's row");
-    let row_name = shell.read(|root| {
-        root.app.encounters.run().unwrap().state.participants[row]
-            .name
-            .clone()
-    });
+    let row_name = shell.read_run(|run| run.state.participants[row].name.clone());
     assert!(
-        shell.bounds(&format!("Keyboard on {row_name}")).is_some(),
+        shell.has_target(&format!("Keyboard on {row_name}")),
         "the roster marks the keyboard's row"
     );
     shell.capture("encounter-run__04b-keyboard-row__1200x800");
@@ -184,8 +165,7 @@ fn encounter_run_live() {
         targets(&mut shell),
         (Default::default(), Default::default(), selected)
     );
-    shell.press("space");
-    shell.press("h");
+    shell.press("space h");
     assert_eq!(
         targets(&mut shell),
         ([row].into(), [row].into(), selected),
@@ -203,9 +183,7 @@ fn encounter_run_live() {
     assert!(conc(&mut shell), "Shift+C marks concentration");
     shell.type_text("2");
     shell.press("enter");
-    let due = |shell: &mut Shell| {
-        shell.read(|root| root.app.encounters.run().unwrap().conc_save_dc(selected))
-    };
+    let due = |shell: &mut Shell| shell.read_run(|run| run.conc_save_dc(selected));
     assert!(due(&mut shell).is_some(), "the damage made a save due");
     // The DC on the row records the save: with no Constitution save in its stat block, it
     // opens the row's menu, as Shift+F10 does. The DM's targets, ½ marks and Amount stay.
@@ -217,10 +195,9 @@ fn encounter_run_live() {
             ..Default::default()
         },
     );
-    shell.click("Half damage for Ember Cultist");
-    shell.type_text("9");
+    shell.type_in("Half damage for Ember Cultist", "9");
     let work = |shell: &mut Shell| {
-        let amount = shell.read(|root| root.app.encounters.run().unwrap().amount.clone());
+        let amount = shell.read_run(|run| run.amount.clone());
         (targets(shell), amount)
     };
     let kept = work(&mut shell);
@@ -229,12 +206,9 @@ fn encounter_run_live() {
         (1, 1, "9")
     );
     shell.click("Record the concentration save of Ember Cultist");
-    assert!(
-        shell.bounds("Save made").is_some(),
-        "the DC opens the row menu"
-    );
+    shell.expect_bounds("Save made", "the DC opens the row menu");
     shell.press("escape");
-    assert!(shell.bounds("Save made").is_none());
+    assert!(!shell.has_target("Save made"));
     assert_eq!(work(&mut shell), kept, "the menu keeps the DM's work");
     shell.press("ctrl-a backspace");
     shell.click("Half damage for Ember Cultist");
@@ -255,7 +229,7 @@ fn encounter_run_live() {
     let before = participant(&mut shell, "Ember Cultist").hp();
     shell.type_text("6");
     shell.press("shift-f10");
-    assert!(shell.bounds("Save made").is_some(), "the row menu is open");
+    shell.expect_bounds("Save made", "the row menu is open");
     shell.press("ctrl-z");
     assert_eq!(
         participant(&mut shell, "Ember Cultist").hp(),
@@ -273,28 +247,20 @@ fn encounter_run_live() {
         "F1 kept the row menu and its pending save"
     );
     shell.press("enter");
-    assert!(
-        shell.bounds("Save made").is_none(),
-        "the choice closed the menu"
-    );
+    shell.expect_no_target("Save made", "the choice closed the menu");
     assert_eq!(participant(&mut shell, "Ember Cultist").hp(), before);
     assert!(conc(&mut shell), "the save is made, concentration stays");
     shell.press("ctrl-a backspace");
-    assert_eq!(
-        shell.read(|root| root.app.encounters.run().unwrap().conc_save_dc(selected)),
-        None
-    );
+    assert_eq!(shell.read_run(|run| run.conc_save_dc(selected)), None);
     shell.type_text("+2");
-    shell.press("enter");
-    shell.press("shift-c");
+    shell.press("enter shift-c");
     assert!(!conc(&mut shell));
     // T replaces temporary HP with the amount; Shift+A marks absent and present again.
     shell.type_text("4");
     shell.press("t");
     assert_eq!(participant(&mut shell, "Ember Cultist").temporary_hp, 4);
     shell.type_text("0");
-    shell.press("t");
-    shell.press("shift-a");
+    shell.press("t shift-a");
     assert!(!participant(&mut shell, "Ember Cultist").present);
     shell.press("shift-a");
     assert!(participant(&mut shell, "Ember Cultist").present);
@@ -315,10 +281,7 @@ fn encounter_run_live() {
 
     // Conditions: the dock opens the tab; a toggle adds one; U takes it back.
     shell.click("id:run-dock-conditions");
-    assert_eq!(
-        shell.read(|root| root.app.encounters.run().unwrap().panel),
-        Panel::Conditions
-    );
+    assert_eq!(shell.read_run(|run| run.panel), Panel::Conditions);
     shell.capture("encounter-run__06-condition-tab__1200x800");
     shell.click("Frightened");
     assert!(
@@ -360,9 +323,9 @@ fn encounter_run_live() {
     };
     // #1020: Undo checks the run's file before the roster. A sync changes the file: U refuses,
     // says why in the run's footer, and changes nothing.
-    let (file, folder) = shell.read(|root| {
-        let run = root.app.encounters.run().unwrap();
-        let campaign = root.app.campaigns.active_campaign().unwrap();
+    let (file, folder) = shell.read_app(|app| {
+        let run = app.encounters.run().unwrap();
+        let campaign = app.campaigns.active_campaign().unwrap();
         (run.path().unwrap().to_path_buf(), campaign.path)
     });
     let mut synced: serde_json::Value =
@@ -388,7 +351,7 @@ fn encounter_run_live() {
     let refusal = "Nothing was undone for add Frightened on Ember Cultist. The run file changed on \
                    disk. Choose how to keep this run first.";
     assert!(
-        shell.texts().iter().any(|(text, _)| text.contains(refusal)),
+        shell.has_text(|text| text.contains(refusal)),
         "the reason shows in the run's footer: {:?}",
         shell.texts()
     );
@@ -411,7 +374,7 @@ fn encounter_run_live() {
     shell.press("u");
     assert!(!frightened(&mut shell), "U undoes the condition");
     assert!(
-        !shell.texts().iter().any(|(text, _)| text.contains(refusal)),
+        !shell.has_text(|text| text.contains(refusal)),
         "the refusal ended with its attempt"
     );
     assert_eq!(
@@ -432,14 +395,9 @@ fn encounter_run_live() {
     // Correct: the well keeps the DM's words while they type, so a cleared Current HP and a
     // new number are one step, one Log line and one Undo step, on Enter.
     shell.click("Ember Cultist");
-    shell.update(|root, _, _| root.app.encounters.run_mut().unwrap().panel = Panel::Record);
+    shell.update_app(|app| app.encounters.run_mut().unwrap().panel = Panel::Record);
     shell.settle();
-    let counts = |shell: &mut Shell| {
-        shell.read(|root| {
-            let run = root.app.encounters.run().unwrap();
-            (run.step_count(), run.state.log.len())
-        })
-    };
+    let counts = |shell: &mut Shell| shell.read_run(|run| (run.step_count(), run.state.log.len()));
     let (steps, lines) = counts(&mut shell);
     shell.click("Current HP");
     shell.press("end backspace backspace backspace backspace");
@@ -514,31 +472,26 @@ fn encounter_run_live() {
 fn encounter_run_small() {
     let mut shell = Shell::with_size("encounter-run", Seed::Campaign, size(px(960.0), px(640.0)));
     open_saved(&mut shell, RUN);
-    shell.update(|root, _, _| {
-        if let Some(run) = root.app.encounters.run_mut() {
+    shell.update_app(|app| {
+        if let Some(run) = app.encounters.run_mut() {
             run.simulate_fresh_live_history();
         }
     });
     shell.capture("encounter-run__02-live-with-no-history__960x640");
     // The dock's second line at the smallest window: Amount's refusal, then an attack's offer.
-    shell.click("Ember Cultist");
-    shell.type_text("5-");
+    shell.type_in("Ember Cultist", "5-");
     shell.press("enter");
     shell.capture("encounter-run__05b-amount-refused__960x640");
     shell.press("backspace backspace");
-    shell.update(|root, _, _| {
-        root.app.encounters.run_mut().unwrap().offer_for_test(10);
+    shell.update_app(|app| {
+        app.encounters.run_mut().unwrap().offer_for_test(10);
     });
     shell.settle();
-    assert!(
-        shell
-            .bounds("If it hits: put 10 damage in Amount")
-            .is_some()
-    );
+    assert!(shell.has_target("If it hits: put 10 damage in Amount"));
     shell.capture("encounter-run__05c-hit-offer__960x640");
     shell.press("i");
     assert_eq!(
-        shell.read(|root| root.app.encounters.run().unwrap().amount.clone()),
+        shell.read_run(|run| run.amount.clone()),
         "10",
         "I puts the offer in Amount"
     );
@@ -565,10 +518,7 @@ fn encounter_run_small() {
     // follow it), and Escape closes it.
     shell.click("Keys");
     assert!(
-        shell
-            .texts()
-            .iter()
-            .any(|(text, _)| text == "Shift+F10 or Menu"),
+        shell.shows_text("Shift+F10 or Menu"),
         "the panel names the row menu's keys"
     );
     shell.capture("encounter-run__09b-keys-panel__960x640");
@@ -645,21 +595,14 @@ fn encounter_run_small() {
 fn encounter_run_setup() {
     let mut shell = Shell::new("encounter-run", Seed::Campaign);
     start(&mut shell, "Encounters/Shrine of Cinders.md");
-    assert_eq!(
-        shell.read(|root| root.app.encounters.run().unwrap().state.phase.clone()),
-        Phase::Setup
-    );
+    assert_eq!(shell.read_run(|run| run.state.phase.clone()), Phase::Setup);
     shell.capture("encounter-run__12-run-setup__1200x800");
-    let reason = shell.read(|root| root.app.encounters.run().unwrap().setup_blocked());
+    let reason = shell.read_run(|run| run.setup_blocked());
     assert!(reason.is_some_and(|reason| reason.contains("need initiative")));
     // Ctrl+R rolls them as Roll NPCs does, from a row's initiative field too.
     shell.press("ctrl-r");
-    let npcs_rolled = shell.read(|root| {
-        root.app
-            .encounters
-            .run()
-            .unwrap()
-            .state
+    let npcs_rolled = shell.read_run(|run| {
+        run.state
             .participants
             .iter()
             .filter(|p| p.npc)
@@ -668,12 +611,8 @@ fn encounter_run_setup() {
     assert!(npcs_rolled, "Roll NPCs rolls every NPC");
     shell.capture("encounter-run__13-npc-initiative-rolled__1200x800");
     // Each player's total, typed in their row's field.
-    let players: Vec<String> = shell.read(|root| {
-        root.app
-            .encounters
-            .run()
-            .unwrap()
-            .state
+    let players: Vec<String> = shell.read_run(|run| {
+        run.state
             .participants
             .iter()
             .filter(|p| p.initiative.is_none())
@@ -697,8 +636,8 @@ fn encounter_run_setup() {
     );
     // Correct: a negative initiative bonus is typed from its sign.
     let first = players[0].clone();
-    shell.update(|root, _, _| {
-        let run = root.app.encounters.run_mut().unwrap();
+    shell.update_app(|app| {
+        let run = app.encounters.run_mut().unwrap();
         let at = run
             .state
             .participants
@@ -723,16 +662,13 @@ fn encounter_run_setup() {
         participant(&mut shell, &players[0]).initiative_bonus,
         Some(-1)
     );
-    assert_eq!(
-        shell.read(|root| root.app.encounters.run().unwrap().setup_blocked()),
-        None
-    );
+    assert_eq!(shell.read_run(|run| run.setup_blocked()), None);
     // A short rest before combat: the row menu's Heal… puts the keyboard in Correct's Heal, and
     // Enter heals by the amount, by the run's one step, up to the maximum. Words typed for
     // another row stay its own, and Undo takes the heal back.
     let (a, b) = (players[0].clone(), players[1].clone());
-    let max = shell.update(|root, _, _| {
-        let run = root.app.encounters.run_mut().unwrap();
+    let max = shell.update_app(|app| {
+        let run = app.encounters.run_mut().unwrap();
         let at = |name: &str| {
             run.state
                 .participants
@@ -751,26 +687,24 @@ fn encounter_run_setup() {
     shell.click(&format!("Heal {b} by"));
     shell.type_text("3");
     shell.click(&format!("More actions for {a}"));
-    shell.click("Heal…");
-    shell.type_text("5");
+    shell.type_in("Heal…", "5");
     shell.capture("encounter-run__12c-setup-heal__1200x800");
     shell.press("enter");
     let b_key = participant(&mut shell, &b).key;
     assert_eq!(
         (
             participant(&mut shell, &a).hp(),
-            shell.read(|root| root.app.encounters.run().unwrap().heal_fields.clone())
+            shell.read_run(|run| run.heal_fields.clone())
         ),
         (Some(max - 3), [(b_key, "3".to_owned())].into()),
         "Heal… heals {a} by 5, and {b}'s words stay"
     );
-    let undo =
-        |shell: &mut Shell| shell.read(|root| root.app.encounters.run().unwrap().undo_label());
+    let undo = |shell: &mut Shell| shell.read_run(|run| run.undo_label());
     assert_eq!(undo(&mut shell), format!("Undo: 5 healing to {a}"));
     // Words that are not a whole number, and a heal at full HP, change nothing: not HP, not
     // the log, not the last Undo step. The footer says why.
     let refused = |shell: &mut Shell, words: &str| {
-        let log = shell.read(|root| root.app.encounters.run().unwrap().state.log.len());
+        let log = shell.read_run(|run| run.state.log.len());
         let (hp, step) = (participant(shell, &a).hp(), undo(shell));
         shell.click(&format!("Heal {a} by"));
         shell.press("ctrl-a backspace");
@@ -779,9 +713,9 @@ fn encounter_run_setup() {
         assert_eq!(
             (
                 participant(shell, &a).hp(),
-                shell.read(|root| root.app.encounters.run().unwrap().state.log.len()),
+                shell.read_run(|run| run.state.log.len()),
                 undo(shell),
-                shell.read(|root| root.app.encounters.run().unwrap().error.is_some()),
+                shell.read_run(|run| run.error.is_some()),
             ),
             (hp, log, step, true),
             "{words:?} heals nothing"
@@ -800,10 +734,7 @@ fn encounter_run_setup() {
     // Shift+F10 opens the keyboard's row's Setup menu, as it opens the row menu in combat.
     shell.click(&a);
     shell.press("shift-f10");
-    let menu = shell.read(|root| {
-        let run = root.app.encounters.run().unwrap();
-        run.state.participants[run.key_row()].key.clone()
-    });
+    let menu = shell.read_run(|run| run.state.participants[run.key_row()].key.clone());
     assert!(
         shell.update(|_, window, cx| crate::gui::kit::menu::is_open(
             &super::setup::row_menu_id(&menu),
@@ -945,8 +876,7 @@ fn encounter_run_setup() {
         run.panel = Panel::Record;
     });
     // Every row has an initiative: each says its place in the order.
-    let order: Vec<String> = shell.read(|root| {
-        let run = root.app.encounters.run().unwrap();
+    let order: Vec<String> = shell.read_run(|run| {
         run.state
             .order
             .iter()
@@ -956,15 +886,15 @@ fn encounter_run_setup() {
     for (at, name) in order.iter().enumerate() {
         let place = crate::encounter_run::view::ordinal(at + 1);
         assert!(
-            shell.bounds(&format!("Place of {name}: {place}")).is_some(),
+            shell.has_target(&format!("Place of {name}: {place}")),
             "{name} is {place}"
         );
     }
     // A player who is not here, with no HP yet: Begin allows it, and the fight saves and reads
     // again (one rule, `State::unfit_for_combat`).
     let late = players[1].clone();
-    let path = shell.update(|root, _, _| {
-        let run = root.app.encounters.run_mut().unwrap();
+    let path = shell.update_app(|app| {
+        let run = app.encounters.run_mut().unwrap();
         let at = run
             .state
             .participants
@@ -1015,29 +945,27 @@ fn encounter_run_setup() {
     );
     let reopen = |shell: &mut Shell| {
         shell.click("Close run");
-        assert!(!shell.read(|root| root.app.encounters.has_run()));
+        assert!(!shell.read_app(|app| app.encounters.has_run()));
         shell.update(|root, _, cx| {
             let campaign = root.app.campaigns.active_campaign().unwrap();
             root.app.encounters.open_saved_run(&path, &campaign);
             root.show_page(Page::Run, cx);
         });
         assert!(
-            shell.read(|root| root.app.encounters.has_run()),
+            shell.read_app(|app| app.encounters.has_run()),
             "the run reads again"
         );
     };
     reopen(&mut shell);
     // On arrival, Correct's two fields take the values one at a time, then Shift+A.
     shell.click(&late);
-    shell.update(|root, _, _| root.app.encounters.run_mut().unwrap().panel = Panel::Record);
+    shell.update_app(|app| app.encounters.run_mut().unwrap().panel = Panel::Record);
     shell.settle();
-    shell.click("Enter Current HP");
-    shell.click("Current HP");
+    shell.click_through(&["Enter Current HP", "Current HP"]);
     shell.press("ctrl-a backspace");
     shell.type_text("9");
     shell.press("enter");
-    shell.click("Enter Maximum HP");
-    shell.click("Maximum HP");
+    shell.click_through(&["Enter Maximum HP", "Maximum HP"]);
     shell.press("ctrl-a backspace");
     shell.type_text("20");
     shell.press("enter");
@@ -1062,39 +990,37 @@ fn run_end_undo_and_close() {
     let mut shell = Shell::new("run-continue", Seed::Campaign);
     open_saved(&mut shell, RUN);
     shell.click("End encounter…");
-    assert!(shell.read(|root| root.app.encounters.run().unwrap().ending));
+    assert!(shell.read_run(|run| run.ending));
     shell.type_text("Fled");
     shell.click("id:run-end-confirm");
     assert!(matches!(
-        shell.read(|root| root.app.encounters.run().unwrap().state.phase.clone()),
+        shell.read_run(|run| run.state.phase.clone()),
         Phase::Ended { outcome } if outcome == "Fled"
     ));
     shell.capture("run-continue__02-ended-undo-is-the-way-on__1200x800");
     // The ended view says the fight's XP line, as Add rewards counts it, with nothing to enter.
-    let xp = shell.read(|root| root.app.encounters.run().unwrap().rewards().xp_words());
+    let xp = shell.read_run(|run| run.rewards().xp_words());
     assert!(xp.starts_with("XP "), "{xp}");
     assert!(
-        shown(&mut shell, &xp),
+        shell.shows_text(&xp),
         "the ended view shows its XP line: {xp}"
     );
     shell.click("Undo: end encounter");
     assert_eq!(
-        shell.read(|root| root.app.encounters.run().unwrap().state.phase.clone()),
+        shell.read_run(|run| run.state.phase.clone()),
         Phase::Running
     );
     // A run that cannot close quietly (here its file changed on disk) asks first; Keep running
     // and Escape, the safe choice, keep the run at every opening.
     let conflict = |shell: &mut Shell, on: bool| {
-        shell.update(|root, _, cx| {
+        shell.update_and_notify(|root| {
             root.app.encounters.run_mut().unwrap().disk_conflict = on;
-            cx.notify();
         });
     };
     conflict(&mut shell, true);
     let closing = |shell: &mut Shell| {
-        shell.read(|root| {
-            root.app
-                .encounters
+        shell.read_app(|app| {
+            app.encounters
                 .run()
                 .is_some_and(|run| run.closing.is_open())
         })
@@ -1102,7 +1028,7 @@ fn run_end_undo_and_close() {
     for keep in ["Keep running", "escape", "Keep running"] {
         shell.click("id:run-close");
         assert!(closing(&mut shell), "Close run asks first");
-        assert!(shell.bounds("Keep running").is_some(), "{:?}", names());
+        assert!(shell.has_target("Keep running"), "{:?}", names());
         if keep == "escape" {
             shell.press("escape");
         } else {
@@ -1110,18 +1036,18 @@ fn run_end_undo_and_close() {
         }
         assert!(!closing(&mut shell), "{keep} closes the dialog");
         assert!(
-            shell.read(|root| root.app.encounters.has_run()),
+            shell.read_app(|app| app.encounters.has_run()),
             "{keep} keeps the run"
         );
-        assert_eq!(shell.read(|root| root.app.page), Page::Run);
+        assert_eq!(shell.read_app(|app| app.page), Page::Run);
     }
     conflict(&mut shell, false);
     shell.click("id:run-close");
     assert!(
-        shell.read(|root| !root.app.encounters.has_run()),
+        shell.read_app(|app| !app.encounters.has_run()),
         "Close run closes a saved run in one step"
     );
-    assert_ne!(shell.read(|root| root.app.page), Page::Run);
+    assert_ne!(shell.read_app(|app| app.page), Page::Run);
 }
 
 /// On another page the strip keeps the turn; Next turn there moves it, and Back to run returns.
@@ -1132,9 +1058,8 @@ fn run_strip_on_another_page() {
     open_saved(&mut shell, RUN);
     // Iselle, next up, has a long name and an effect, and the Library is read before the strip is
     // seen there.
-    shell.update(|root, _, _| {
-        root.app
-            .encounters
+    shell.update_app(|app| {
+        app.encounters
             .simulate_rename("Iselle Marrowind", LONG_NAME)
     });
     shell.click(LONG_NAME);
@@ -1143,20 +1068,20 @@ fn run_strip_on_another_page() {
     shell.press("enter");
     shell.update(|root, _, cx| root.show_page(Page::Library, cx));
     for _ in 0..200 {
-        if shell.read(|root| root.app.library.loaded() && !root.app.library.loading()) {
+        if shell.read_app(|app| app.library.loaded() && !app.library.loading()) {
             break;
         }
         shell.wait(std::time::Duration::from_millis(50));
     }
     assert!(
-        shell.read(|root| root.app.library.loaded()),
+        shell.read_app(|app| app.library.loaded()),
         "the Library loads"
     );
     shell.capture("run-long-names__02-long-name-on-the-strip__1200x800");
     // The newest step is the Bless, not a Next turn: the strip offers no Undo for it.
-    assert!(
-        shell.bounds("id:run-strip-undo").is_none(),
-        "the strip's Undo takes back only a Next turn"
+    shell.expect_no_target(
+        "id:run-strip-undo",
+        "the strip's Undo takes back only a Next turn",
     );
     let before = current_name(&mut shell);
     shell.click("id:run-strip-next-turn");
@@ -1175,11 +1100,7 @@ fn run_strip_on_another_page() {
         "the strip's Undo takes back its Next turn"
     );
     assert!(
-        shell.read(|root| root
-            .app
-            .encounters
-            .run()
-            .unwrap()
+        shell.read_run(|run| run
             .state
             .participants
             .iter()
@@ -1189,7 +1110,7 @@ fn run_strip_on_another_page() {
     shell.click("id:run-strip-next-turn");
     assert_ne!(before, current_name(&mut shell));
     shell.click("Back to run");
-    assert_eq!(shell.read(|root| root.app.page), Page::Run);
+    assert_eq!(shell.read_app(|app| app.page), Page::Run);
 }
 
 /// The ended view with loot to roll; Roll all rolls it.
@@ -1199,11 +1120,9 @@ fn run_loot() {
     // The fixture's run with loot, by name: the first saved run depends on when the list is read.
     open_saved(&mut shell, crate::fixtures::RUN_VAULT);
     shell.capture("run-loot__01-loot-on-the-card__1200x800");
-    shell.click("End encounter…");
-    shell.click("id:run-end-confirm");
+    shell.click_through(&["End encounter…", "id:run-end-confirm"]);
     shell.capture("run-loot__02-ended-with-loot__1200x800");
-    let unrolled = shell.read(|root| {
-        let run = root.app.encounters.run().unwrap();
+    let unrolled = shell.read_run(|run| {
         let holders: Vec<_> = run.holders().into_iter().filter(|h| h.open).collect();
         run.unrolled(&holders).len()
     });
@@ -1214,7 +1133,7 @@ fn run_loot() {
         shell.click("Roll");
     }
     assert!(
-        shell.read(|root| !root.app.encounters.run().unwrap().state.loot.is_empty()),
+        shell.read_app(|app| !app.encounters.run().unwrap().state.loot.is_empty()),
         "the loot is rolled"
     );
     shell.capture("run-loot__03-loot-rolled__1200x800");
@@ -1222,34 +1141,19 @@ fn run_loot() {
 
 /// The fixture's saved run, signed in, with the party's sheets read.
 fn signed_in_run(shell: &mut Shell) {
-    shell.update(|root, _, _| {
-        root.app
-            .settings
-            .simulate(crate::settings::Account::Connected);
+    shell.update_app(|app| {
+        app.settings.simulate(crate::settings::Account::Connected);
     });
     open_saved(shell, RUN);
-    for _ in 0..400 {
-        if shell.read(|root| {
-            !root.app.party.reader.loading() && !root.app.party.reader.sheets.is_empty()
-        }) {
-            break;
-        }
-        shell.wait(std::time::Duration::from_millis(50));
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-}
-
-/// Whether the words `words` are laid out in view, whole (`Shell::texts`).
-fn shown(shell: &mut Shell, words: &str) -> bool {
-    shell.texts().iter().any(|(text, _)| text == words)
+    shell.poll_until(400, |shell| {
+        shell.read_app(|app| !app.party.reader.loading() && !app.party.reader.sheets.is_empty())
+    });
 }
 
 /// The roster row's accessible name (`row_name`: its name, HP, state words and sync state).
 fn row_words(shell: &mut Shell, name: &str) -> String {
     shell.settle();
-    crate::gui::kit::probe::names()
-        .into_iter()
-        .find(|words| words.starts_with(&format!("{name}, ")))
+    crate::gui::kit::probe::first_name(|words| words.starts_with(&format!("{name}, ")))
         .unwrap_or_else(|| panic!("no row {name}"))
 }
 
@@ -1263,9 +1167,9 @@ const REMINDERS: [&str; 3] = [
 /// The header's reminders for `current`, where they are laid out, and the words they show:
 /// none when they gave way.
 fn reminders_shown(current: &str) -> Option<(gpui::Bounds<gpui::Pixels>, String)> {
-    let name = crate::gui::kit::probe::names()
-        .into_iter()
-        .find(|name| name.starts_with(&format!("Reminders for {current}")))?;
+    let name = crate::gui::kit::probe::first_name(|name| {
+        name.starts_with(&format!("Reminders for {current}"))
+    })?;
     let bounds = crate::gui::kit::probe::find(&name)?;
     let words = crate::gui::kit::probe::texts()
         .into_iter()
@@ -1277,38 +1181,11 @@ fn reminders_shown(current: &str) -> Option<(gpui::Bounds<gpui::Pixels>, String)
 }
 
 fn sync_of(shell: &mut Shell, name: &str) -> Option<splat_party::combat_sync::SyncState> {
-    shell.read(|root| {
-        let run = root.app.encounters.run()?;
+    shell.read_app(|app| {
+        let run = app.encounters.run()?;
         let at = run.state.participants.iter().position(|p| p.name == name)?;
         run.syncs.get(&at).map(|sync| sync.state())
     })
-}
-
-/// Every sync state on the roster, and a linked row whose sync is off.
-#[test]
-fn run_sync_states() {
-    use splat_party::combat_sync::SyncState;
-    let mut shell = Shell::new("run-sync-states", Seed::Campaign);
-    signed_in_run(&mut shell);
-    shell.update(|root, _, _| {
-        for (name, state) in [
-            ("Brannoch Vale", SyncState::Conflict),
-            ("Iselle Marrowind", SyncState::Matching),
-            ("Kestrel Dunmoor", SyncState::Pending),
-            ("Oren Thistlewick", SyncState::ReadOnly),
-            ("Sable Harrowgate", SyncState::Error),
-        ] {
-            root.app.encounters.simulate_sync_state(name, state);
-        }
-    });
-    shell.capture("run-sync-states__01-every-sync-state__1200x800");
-    shell.update(|root, _, _| {
-        root.app
-            .encounters
-            .simulate_sync_state("Sable Harrowgate", SyncState::Off);
-    });
-    shell.click("Sable Harrowgate");
-    shell.capture("run-sync-states__02-linked-row-sync-off__1200x800");
 }
 
 /// A conflict on a row, its choices in the panel, and Use D&D Beyond values settling it
@@ -1319,8 +1196,8 @@ fn run_sync_conflict() {
     let mut shell = Shell::new("run-sync-conflict", Seed::Campaign);
     signed_in_run(&mut shell);
     shell.capture("run-sync-conflict__01-run-before-conflict__1200x800");
-    shell.update(|root, _, _| {
-        root.app.encounters.simulate_sync_conflict("Brannoch Vale");
+    shell.update_app(|app| {
+        app.encounters.simulate_sync_conflict("Brannoch Vale");
     });
     shell.capture("run-sync-conflict__02-conflict-with-nothing-expanded__1200x800");
     // 03: closing the app with the sync unsettled warns, names the character, and offers to
@@ -1328,24 +1205,18 @@ fn run_sync_conflict() {
     let closes = shell.update(|root, window, cx| root.should_close(window, cx));
     assert!(!closes, "the app stays open while the conflict waits");
     assert!(
-        shown(&mut shell, "Brannoch Vale has a sync conflict")
-            && shell.bounds("Review conflict").is_some()
-            && shell.bounds("Keep running").is_some(),
+        shell.shows_text("Brannoch Vale has a sync conflict")
+            && shell.has_target("Review conflict")
+            && shell.has_target("Keep running"),
         "the close prompt names the conflict: {:?}",
         crate::gui::kit::probe::names()
     );
     shell.capture("run-sync-conflict__03-close-with-pending-sync__1200x800");
     // 04: Review conflict closes the prompt and selects the character.
     shell.click("Review conflict");
-    assert!(
-        shell.bounds("Keep running").is_none(),
-        "the close prompt is gone"
-    );
+    shell.expect_no_target("Keep running", "the close prompt is gone");
     assert_eq!(
-        shell.read(|root| {
-            let run = root.app.encounters.run().unwrap();
-            run.state.participants[run.selected].name.clone()
-        }),
+        shell.read_run(|run| { run.state.participants[run.selected].name.clone() }),
         "Brannoch Vale",
         "Review conflict selects the character"
     );
@@ -1367,8 +1238,7 @@ fn run_sync_conflict() {
         before,
         "the strip's Next turn acts"
     );
-    shell.click("Back to run");
-    shell.click("Brannoch Vale");
+    shell.click_through(&["Back to run", "Brannoch Vale"]);
     assert_eq!(
         sync_of(&mut shell, "Brannoch Vale"),
         Some(SyncState::Conflict)
@@ -1390,11 +1260,11 @@ fn run_sync_conflict() {
         "Oren Thistlewick",
         "Sable Harrowgate",
     ];
-    shell.update(|root, _, _| root.app.encounters.simulate_connection());
+    shell.update_app(|app| app.encounters.simulate_connection());
     shell.click("Sync party");
     for name in PARTY {
         // The state word drawn in the row, not only its accessible name.
-        let row = shell.bounds(name).expect("the party row");
+        let row = shell.expect_bounds(name, "the party row");
         assert!(
             shell.texts().iter().any(|(text, seen)| {
                 (text == "Reading sheet…" || text == "Synced") && row.contains(&seen.center())
@@ -1407,15 +1277,12 @@ fn run_sync_conflict() {
             "{name}’s row says its sync state: {words:?}"
         );
     }
-    assert!(
-        shell.bounds("Stop party sync").is_some(),
-        "sync can be stopped"
-    );
+    shell.expect_bounds("Stop party sync", "sync can be stopped");
     shell.capture("run-sync-conflict__07-party-sync-on__1200x800");
 
     // 08: a sheet read takes the character's Undo step away, and the notice under the roster
     // says so, with what changed; no row moves.
-    if shell.bounds("Dismiss this message").is_some() {
+    if shell.has_target("Dismiss this message") {
         shell.click("Dismiss this message");
     }
     let rows = |shell: &mut Shell| PARTY.map(|name| shell.bounds(name));
@@ -1425,11 +1292,11 @@ fn run_sync_conflict() {
         "Brannoch Vale’s sheet changed: HP {hp} → {} · 1 Undo step removed",
         hp - 3
     );
-    assert!(!shown(&mut shell, &notice));
-    shell.update(|root, _, _| root.app.encounters.simulate_read("Brannoch Vale", 3));
+    assert!(!shell.shows_text(&notice));
+    shell.update_app(|app| app.encounters.simulate_read("Brannoch Vale", 3));
     shell.settle();
     assert!(
-        shown(&mut shell, &notice),
+        shell.shows_text(&notice),
         "the notice says {notice:?}: {:?}",
         shell.texts()
     );
@@ -1438,7 +1305,7 @@ fn run_sync_conflict() {
     // A new run action clears the notice.
     shell.click("Next turn");
     assert!(
-        !shown(&mut shell, &notice),
+        !shell.shows_text(&notice),
         "the next turn clears the notice"
     );
     shell.click("Stop party sync");
@@ -1446,12 +1313,8 @@ fn run_sync_conflict() {
     // 09: a conflict on the current turn's row beside three reminders, with Lookup open: the
     // conflict stands whole before Undo, and the reminders give way between them.
     let current = current_name(&mut shell).expect("a turn");
-    let at = shell.read(|root| {
-        root.app
-            .encounters
-            .run()
-            .unwrap()
-            .state
+    let at = shell.read_run(|run| {
+        run.state
             .participants
             .iter()
             .position(|p| p.name == current)
@@ -1459,33 +1322,24 @@ fn run_sync_conflict() {
     });
     shell.click(&current);
     for words in REMINDERS {
-        shell.update(|root, _, cx| {
+        shell.update_and_notify(|root| {
             let run = root.app.encounters.run_mut().unwrap();
             run.run_command(Command::Condition(at, words.to_owned()));
-            cx.notify();
         });
     }
-    shell.update(|root, _, _| {
-        root.app
-            .encounters
-            .simulate_sync_conflict("Oren Thistlewick")
-    });
+    shell.update_app(|app| app.encounters.simulate_sync_conflict("Oren Thistlewick"));
     shell.press("ctrl-k");
     shell.type_text("hold person");
-    let conflict = crate::gui::kit::probe::names()
-        .into_iter()
-        .find(|name| name.starts_with("Sync conflict: Oren"))
-        .and_then(|name| shell.bounds(&name))
-        .expect("the conflict on the header’s line");
-    let undo = shell.bounds("id:run-undo").expect("Undo");
+    let conflict =
+        crate::gui::kit::probe::first_name(|name| name.starts_with("Sync conflict: Oren"))
+            .and_then(|name| shell.bounds(&name))
+            .expect("the conflict on the header’s line");
+    let undo = shell.expect_bounds("id:run-undo", "Undo");
     assert!(
         conflict.right() < undo.left(),
         "the conflict {conflict:?} ends before Undo {undo:?}"
     );
-    assert!(
-        shell.bounds("Review").is_none(),
-        "the conflict’s words are its one review link"
-    );
+    shell.expect_no_target("Review", "the conflict’s words are its one review link");
     // Beside Lookup at 1200 the reminders' count has no room between the conflict and Undo:
     // they give way, never cut (their room counts the line's gaps).
     assert!(
@@ -1527,11 +1381,10 @@ fn run_sync_conflict() {
         )
     });
     assert_eq!(words, "3", "the count, as the whole reminders do not fit");
-    let conflict = crate::gui::kit::probe::names()
-        .into_iter()
-        .find(|name| name.starts_with("Sync conflict: Oren"))
-        .and_then(|name| wide.bounds(&name))
-        .expect("the conflict");
+    let conflict =
+        crate::gui::kit::probe::first_name(|name| name.starts_with("Sync conflict: Oren"))
+            .and_then(|name| wide.bounds(&name))
+            .expect("the conflict");
     let undo = wide.bounds("id:run-undo").expect("Undo");
     let (count, shown) = wide.update(|_, window, _| {
         (
@@ -1584,24 +1437,20 @@ fn run_correct_sync_editor() {
         size(px(1200.0), px(1600.0)),
     );
     signed_in_run(&mut shell);
-    shell.update(|root, _, _| {
-        root.app.encounters.simulate_connection();
-        root.app
-            .encounters
+    shell.update_app(|app| {
+        app.encounters.simulate_connection();
+        app.encounters
             .simulate_sync_state("Iselle Marrowind", SyncState::Matching);
     });
-    shell.click("Iselle Marrowind");
-    shell.click("Correct");
-    assert_eq!(
-        shell.read(|root| root.app.encounters.run().unwrap().panel),
-        Panel::Record
-    );
+    shell.click_through(&["Iselle Marrowind", "Correct"]);
+    assert_eq!(shell.read_run(|run| run.panel), Panel::Record);
+    assert!(shell.has_target("Values with − and + are editable. Splat sends a change to D&D Beyond half a second after you stop, then reads the sheet to confirm it.")
+        || shell.has_target("Decrease Current HP"));
     let before = participant(&mut shell, "Iselle Marrowind")
         .hp()
         .expect("HP");
     shell.click("Decrease Current HP");
-    let removed = shell.read(|root| {
-        let run = root.app.encounters.run().unwrap();
+    let removed = shell.read_run(|run| {
         let at = run
             .state
             .participants
@@ -1622,22 +1471,18 @@ fn run_correct_sync_editor() {
     shell.capture("run-sync-states__05-correct-sync-editor__1200x1600");
     // The Sheet tab: the party sheet's pages.
     shell.click("Sheet");
-    assert!(
-        shell.bounds("id:run-sheet-pages-Overview").is_some(),
-        "the sheet's page tabs"
-    );
+    shell.expect_bounds("id:run-sheet-pages-Overview", "the sheet's page tabs");
     shell.capture("party-from-run__02-sheet-beside-run__1200x1600");
-    let check = shell.read(|root| {
-        let run = root.app.encounters.run().unwrap();
+    let check = shell.read_run(|run| {
         run.sheet
             .as_ref()
             .and_then(|sheet| sheet.stat("strength_modifier"))
     });
     let check = check.expect("a sheet with a strength modifier");
-    let log = shell.read(|root| root.app.encounters.run().unwrap().state.log.len());
+    let log = shell.read_run(|run| run.state.log.len());
     shell.click(&format!("Strength {}", crate::design::signed(check)));
     assert_eq!(
-        shell.read(|root| root.app.encounters.run().unwrap().state.log.len()),
+        shell.read_run(|run| run.state.log.len()),
         log + 1,
         "the check rolls for this row, into the run's Log"
     );
@@ -1755,12 +1600,8 @@ fn run_arrivals_add_tie_and_drag() {
     let mut shell = Shell::new("run-arrivals", Seed::Groups);
     open_saved(&mut shell, RUN);
     shell.click("Add to fight");
-    assert_eq!(
-        shell.read(|root| root.app.encounters.run().unwrap().panel),
-        Panel::Groups
-    );
-    let groups: Vec<(String, usize)> = shell.read(|root| {
-        let run = root.app.encounters.run().unwrap();
+    assert_eq!(shell.read_run(|run| run.panel), Panel::Groups);
+    let groups: Vec<(String, usize)> = shell.read_run(|run| {
         run.groups
             .iter()
             .flat_map(|groups| groups.iter())
@@ -1794,8 +1635,8 @@ fn run_arrivals_add_tie_and_drag() {
 
     // A party member marked absent shows under `Party not in the fight`, and arrives by its
     // own press; every member present, the section goes.
-    let absent = shell.update(|root, _, _| {
-        let run = root.app.encounters.run_mut().unwrap();
+    let absent = shell.update_app(|app| {
+        let run = app.encounters.run_mut().unwrap();
         let at = run
             .state
             .participants
@@ -1810,13 +1651,12 @@ fn run_arrivals_add_tie_and_drag() {
     shell.click(&format!("Mark {absent} present"));
     assert!(participant(&mut shell, &absent).present, "{absent} arrives");
     assert!(
-        shell.bounds(&format!("Mark {absent} present")).is_none(),
+        !shell.has_target(&format!("Mark {absent} present")),
         "a member who is here is not offered"
     );
 
     // A total that ties a present row: Enter adds the group, and the footer offers the Move.
-    let (before_count, tie) = shell.read(|root| {
-        let run = root.app.encounters.run().unwrap();
+    let (before_count, tie) = shell.read_run(|run| {
         let tie = run
             .state
             .participants
@@ -1829,7 +1669,7 @@ fn run_arrivals_add_tie_and_drag() {
     shell.click(&format!("Initiative total for {first}"));
     shell.type_text(&tie.to_string());
     shell.press("enter");
-    let after = shell.read(|root| root.app.encounters.run().unwrap().state.participants.len());
+    let after = shell.read_run(|run| run.state.participants.len());
     assert_eq!(after, before_count + first_count, "Enter adds {first}");
     let mover = names()
         .into_iter()
@@ -1838,11 +1678,7 @@ fn run_arrivals_add_tie_and_drag() {
     shell.capture("run-arrivals__02-tie-move__1200x800");
     shell.click(&mover);
     assert!(
-        shell.read(|root| root
-            .app
-            .encounters
-            .run()
-            .unwrap()
+        shell.read_run(|run| run
             .state
             .log
             .last()
@@ -1854,11 +1690,8 @@ fn run_arrivals_add_tie_and_drag() {
     let (second, second_count) = groups[1].clone();
     shell.click(&format!("Initiative total for {second}"));
     shell.type_text("3");
-    let before = shell.read(|root| root.app.encounters.run().unwrap().state.participants.len());
-    let row = shell.read(|root| {
-        let run = root.app.encounters.run().unwrap();
-        run.state.participants[run.state.order[0]].name.clone()
-    });
+    let before = shell.read_run(|run| run.state.participants.len());
+    let row = shell.read_run(|run| run.state.participants[run.state.order[0]].name.clone());
     // Escape during the drag ends it: the release adds nothing.
     let grip = shell
         .bounds(&format!("Drag {second} to the initiative list"))
@@ -1874,13 +1707,13 @@ fn run_arrivals_add_tie_and_drag() {
     );
     shell.release(list);
     assert_eq!(
-        shell.read(|root| root.app.encounters.run().unwrap().state.participants.len()),
+        shell.read_run(|run| run.state.participants.len()),
         before,
         "a drag ended by Escape adds nothing"
     );
     shell.drag_target(&format!("Drag {second} to the initiative list"), &row);
     assert_eq!(
-        shell.read(|root| root.app.encounters.run().unwrap().state.participants.len()),
+        shell.read_run(|run| run.state.participants.len()),
         before + second_count,
         "a drop on the initiative list adds {second}"
     );
@@ -1893,8 +1726,7 @@ fn run_arrivals_add_tie_and_drag() {
     );
     shell.click(&format!("Initiative total for {first}"));
     shell.type_text("x");
-    let waits = shell.read(|root| {
-        let run = root.app.encounters.run().unwrap();
+    let waits = shell.read_run(|run| {
         let group = run
             .groups
             .iter()
@@ -1906,23 +1738,18 @@ fn run_arrivals_add_tie_and_drag() {
     });
     let blocked = format!("{first} cannot join now {waits}");
     assert!(
-        shell
-            .bounds(&format!("Drag {first} to the initiative list"))
-            .is_none(),
+        !shell.has_target(&format!("Drag {first} to the initiative list")),
         "a waiting group offers no drag"
     );
     assert!(
         !shell.drag_starts(&blocked),
         "a waiting group does not start a drag"
     );
-    let count = shell.read(|root| root.app.encounters.run().unwrap().state.participants.len());
+    let count = shell.read_run(|run| run.state.participants.len());
     shell.click(&format!("Initiative total for {first}"));
     shell.press("enter");
     assert_eq!(
-        shell.read(|root| {
-            let run = root.app.encounters.run().unwrap();
-            (run.state.participants.len(), run.error.clone())
-        }),
+        shell.read_run(|run| { (run.state.participants.len(), run.error.clone()) }),
         (count, Some(waits)),
         "Enter says why the group waits"
     );
@@ -2005,7 +1832,7 @@ fn run_effects_on_rows() {
     open_saved(&mut shell, RUN);
     shell.click("Ember Cultist");
     let run_read = |shell: &mut Shell, read: fn(&crate::encounter_run::Run) -> String| {
-        shell.read(|root| read(root.app.encounters.run().unwrap()))
+        shell.read_app(|app| read(app.encounters.run().unwrap()))
     };
     // From the first frame, E opens the dock's Effect line while the dock has room for it.
     shell.press("e");
@@ -2020,8 +1847,7 @@ fn run_effects_on_rows() {
     shell.press("escape");
     // A row's effects act from the row: a count of uses spends one, a recharge is marked spent
     // and then rolled, each its own step in the Log.
-    let at = shell.read(|root| {
-        let run = root.app.encounters.run().unwrap();
+    let at = shell.read_run(|run| {
         run.state
             .participants
             .iter()
@@ -2029,18 +1855,16 @@ fn run_effects_on_rows() {
             .unwrap()
     });
     let add = |shell: &mut Shell, words: &'static str| {
-        shell.update(|root, _, cx| {
+        shell.update_and_notify(|root| {
             let run = root.app.encounters.run_mut().unwrap();
             run.run_command(Command::Condition(at, words.into()));
-            cx.notify();
         });
     };
     let remove_last = |shell: &mut Shell| {
-        shell.update(|root, _, cx| {
+        shell.update_and_notify(|root| {
             let run = root.app.encounters.run_mut().unwrap();
             let last = run.state.participants[at].conditions.len() - 1;
             run.run_command(Command::RemoveCondition(at, last));
-            cx.notify();
         });
     };
     add(&mut shell, "Legendary actions 3 uses");
@@ -2060,7 +1884,7 @@ fn run_effects_on_rows() {
     // The row menu has the same moves for the keyboard: Shift+F10, then Enter on the first.
     let has = |shell: &mut Shell, count: &str| words(shell).contains(&count.to_owned());
     shell.press("shift-f10");
-    assert!(shell.bounds("Refill Legendary actions").is_some());
+    assert!(shell.has_target("Refill Legendary actions"));
     shell.press("enter");
     assert!(
         has(&mut shell, "Legendary actions 1 of 3"),
@@ -2075,11 +1899,7 @@ fn run_effects_on_rows() {
         has(&mut shell, "Legendary actions 0 of 3"),
         "the press spent nothing"
     );
-    assert!(
-        shell
-            .bounds("Spend one use of Legendary actions (0 of 3 left)")
-            .is_none()
-    );
+    assert!(!shell.has_target("Spend one use of Legendary actions (0 of 3 left)"));
     shell.press("enter");
     assert!(
         has(&mut shell, "Legendary actions 3 of 3"),
@@ -2095,38 +1915,31 @@ fn run_effects_on_rows() {
         words(&mut shell)
     );
     // By the keyboard: Mark ready is second in the menu after the roll; Mark spent is first.
-    shell.press("shift-f10");
-    shell.press("down");
-    shell.press("enter");
+    shell.press("shift-f10 down enter");
     assert!(
         has(&mut shell, "Fire Breath ready"),
         "{:?}",
         words(&mut shell)
     );
-    shell.press("shift-f10");
-    shell.press("enter");
+    shell.press("shift-f10 enter");
     assert!(
         has(&mut shell, "Fire Breath spent"),
         "{:?}",
         words(&mut shell)
     );
-    let lines = shell.read(|root| root.app.encounters.run().unwrap().state.log.len());
+    let lines = shell.read_run(|run| run.state.log.len());
     shell.click("Roll 1d6. 5–6 makes it ready");
     assert!(
-        shell.read(|root| root.app.encounters.run().unwrap().state.log.len()) > lines,
+        shell.read_run(|run| run.state.log.len()) > lines,
         "the recharge roll is in the Log"
     );
     // Copy log puts the run's name and its whole Log on the clipboard, oldest first, as the
     // Log tab shows them newest first.
-    shell.update(|root, _, cx| {
+    shell.update_and_notify(|root| {
         root.app.encounters.run_mut().unwrap().panel = Panel::Log;
-        cx.notify();
     });
     shell.click("Copy log");
-    let (name, log) = shell.read(|root| {
-        let run = root.app.encounters.run().unwrap();
-        (run.name.clone(), run.state.log.clone())
-    });
+    let (name, log) = shell.read_run(|run| (run.name.clone(), run.state.log.clone()));
     assert!(log.len() > 1, "a Log of several lines");
     let copied = shell.update(|_, _, cx| cx.read_from_clipboard().and_then(|item| item.text()));
     assert_eq!(
@@ -2134,22 +1947,16 @@ fn run_effects_on_rows() {
         Some(format!("{name}\n\n{}", log.join("\n")).as_str()),
         "oldest first"
     );
-    let said = |shell: &mut Shell| {
-        shell
-            .texts()
-            .iter()
-            .any(|(words, _)| words == "Log copied.")
-    };
+    let said = |shell: &mut Shell| shell.shows_text("Log copied.");
     assert!(said(&mut shell), "Log copied. shows");
     // A dock roll adds a line with no step: the clipboard no longer holds the whole Log.
-    shell.update(|root, _, cx| {
+    shell.update_and_notify(|root| {
         root.app
             .encounters
             .run_mut()
             .unwrap()
             .roll_dice("1d1+3")
-            .unwrap();
-        cx.notify();
+            .unwrap()
     });
     assert!(!said(&mut shell), "a new line ends it");
     shell.click("Copy log");
@@ -2159,7 +1966,7 @@ fn run_effects_on_rows() {
     // An official condition on a row opens its rule in Lookup, beside the run.
     shell.press("ctrl-k");
     for _ in 0..200 {
-        if shell.read(|root| root.app.lookup.index().is_some()) {
+        if shell.read_app(|app| app.lookup.index().is_some()) {
             break;
         }
         shell.wait(std::time::Duration::from_millis(50));
@@ -2168,14 +1975,12 @@ fn run_effects_on_rows() {
     add(&mut shell, "Blinded");
     shell.click("Rule: Blinded");
     assert!(
-        shell.read(|root| root.app.lookup.open),
+        shell.read_app(|app| app.lookup.open),
         "the rule opens in Lookup"
     );
     shell.press("escape");
     remove_last(&mut shell);
-    shell.click("Ember Cultist");
-    shell.click("id:run-dock-conditions");
-    shell.click("Other effect");
+    shell.click_through(&["Ember Cultist", "id:run-dock-conditions", "Other effect"]);
     shell.type_text("Shield of Faith");
     shell.press("enter");
     assert!(
@@ -2249,8 +2054,7 @@ fn run_effects_on_rows() {
     // The dock's Effect field belongs to its row:
     // its words wait while another row is selected, and Enter adds them to that row only.
     let cultist = participant(&mut shell, "Ember Cultist").key;
-    let other = shell.read(|root| {
-        let run = root.app.encounters.run().unwrap();
+    let other = shell.read_run(|run| {
         run.state
             .participants
             .iter()
@@ -2260,26 +2064,24 @@ fn run_effects_on_rows() {
             .clone()
     });
     let waiting = |shell: &mut Shell| {
-        shell.read(|root| {
-            let run = root.app.encounters.run().unwrap();
+        shell.read_run(|run| {
             run.effect_fields
                 .get(&cultist)
                 .map(|field| field.words.clone())
         })
     };
-    shell.click("Effect: words for this row");
-    shell.type_text("Bless 10 rounds");
+    shell.type_in("Effect: words for this row", "Bless 10 rounds");
     shell.click(&other);
     assert_eq!(waiting(&mut shell).as_deref(), Some("Bless 10 rounds"));
     let field = format!("id:run-effect-{cultist}");
     assert!(
-        shell.bounds(&field).is_none(),
+        !shell.has_target(&field),
         "another row's dock has no open field: {:?}",
         names()
     );
     shell.click("Ember Cultist");
     assert!(
-        shell.bounds(&field).is_some(),
+        shell.has_target(&field),
         "its field is open again with its row"
     );
     shell.click(&field);
@@ -2293,14 +2095,13 @@ fn run_effects_on_rows() {
     assert!(blessed(&mut shell, "Ember Cultist"), "Enter adds the words");
     assert!(!blessed(&mut shell, &other), "to their own row only");
     assert_eq!(waiting(&mut shell), None);
-    assert!(shell.read(|root| root.app.encounters.run().unwrap().effect_open.is_none()));
+    assert!(shell.read_run(|run| run.effect_open.is_none()));
     // Escape in the field drops its words and closes it (the root passes Escape on).
-    shell.click("Effect: words for this row");
-    shell.type_text("Haste");
+    shell.type_in("Effect: words for this row", "Haste");
     assert_eq!(waiting(&mut shell).as_deref(), Some("Haste"));
     shell.press("escape");
     assert_eq!(waiting(&mut shell), None, "Escape drops the field's words");
-    assert!(shell.read(|root| root.app.encounters.run().unwrap().effect_open.is_none()));
+    assert!(shell.read_run(|run| run.effect_open.is_none()));
     assert!(
         !participant(&mut shell, "Ember Cultist")
             .conditions
@@ -2309,8 +2110,7 @@ fn run_effects_on_rows() {
         "Escape adds nothing"
     );
     // Escape in the Conditions tab's Other effect clears the same draft.
-    shell.click("id:run-dock-conditions");
-    shell.click("Other effect");
+    shell.click_through(&["id:run-dock-conditions", "Other effect"]);
     shell.type_text("Haste");
     assert_eq!(waiting(&mut shell).as_deref(), Some("Haste"));
     shell.press("escape");
@@ -2320,8 +2120,7 @@ fn run_effects_on_rows() {
         "Escape clears Other effect's words"
     );
     // A row's initiative field closes on Escape and on a click away, leaving the total.
-    let open_total =
-        |shell: &mut Shell| shell.read(|root| root.app.encounters.run().unwrap().live_initiative);
+    let open_total = |shell: &mut Shell| shell.read_run(|run| run.live_initiative);
     shell.click("Change initiative for Ember Cultist");
     assert!(
         open_total(&mut shell).is_some(),
@@ -2340,9 +2139,8 @@ fn run_effects_on_rows() {
     shell.click("Ember Cultist");
     // Exhaustion moves one level a press, and a press at 6 says why it stops. Its Undo
     // arithmetic (one step a press) is the run's: `Run::step_exhaustion` and its model test.
-    shell.update(|root, _, cx| {
+    shell.update_and_notify(|root| {
         root.app.encounters.run_mut().unwrap().panel = Panel::Conditions;
-        cx.notify();
     });
     let level = |shell: &mut Shell| {
         participant(shell, "Ember Cultist")
@@ -2351,9 +2149,7 @@ fn run_effects_on_rows() {
             .find(|c| c.name().starts_with("Exhaustion"))
             .map(|c| crate::encounter_run::view::exhaustion_level(c.name()))
     };
-    let steps =
-        |shell: &mut Shell| shell.read(|root| root.app.encounters.run().unwrap().step_count());
-    // Here, each button reaches it.
+    let steps = |shell: &mut Shell| shell.read_run(|run| run.step_count());
     shell.click("Exhaustion");
     assert_eq!(level(&mut shell), Some(1));
     for _ in 0..5 {
@@ -2363,9 +2159,7 @@ fn run_effects_on_rows() {
     shell.click("Raise exhaustion");
     assert_eq!(level(&mut shell), Some(6), "a press at 6 changes nothing");
     assert_eq!(
-        shell
-            .read(|root| root.app.encounters.run().unwrap().error.clone())
-            .as_deref(),
+        shell.read_run(|run| run.error.clone()).as_deref(),
         Some("Exhaustion stops at 6.")
     );
     shell.click("Lower exhaustion");
@@ -2424,31 +2218,6 @@ fn run_effects_on_rows() {
     assert_eq!(on(&mut shell), (false, None), "Undo takes the Cast back");
 }
 
-/// A creature the encounter changed: its card says what to add by hand
-/// and its row marks the change.
-#[test]
-fn run_overrides_card_and_row() {
-    let mut shell = Shell::new("run-overrides", Seed::Groups);
-    open_saved(&mut shell, crate::fixtures::RUN_ARENA);
-    shell.click("Rival Captain");
-    assert!(
-        shell.bounds("Add by hand: speed 40 ft").is_some(),
-        "the card says what to add by hand: {:?}",
-        names()
-    );
-    crate::gui::pages::reader::entry::assert_quiet_frame(&mut shell, "the run's creature reader");
-    let changed = format!("{}\u{a0}Changed", crate::gui::icons::CHANGED);
-    let changes = format!("{}\u{a0}", crate::gui::icons::CHANGED);
-    assert!(
-        names()
-            .iter()
-            .any(|name| *name == changed
-                || (name.starts_with(&changes) && name.ends_with("changes"))),
-        "the row marks the change: {:?}",
-        names()
-    );
-}
-
 /// The keyboard comes back to the run when Lookup or Notes close: the run's letters work again
 /// once nothing else holds the keyboard.
 #[test]
@@ -2456,10 +2225,7 @@ fn run_keys_after_lookup_and_notes() {
     let mut shell = Shell::new("encounter-run", Seed::Campaign);
     open_saved(&mut shell, RUN);
     shell.press("ctrl-k");
-    assert!(
-        shell.read(|root| root.app.lookup.open),
-        "Ctrl+K opens Lookup"
-    );
+    assert!(shell.read_app(|app| app.lookup.open), "Ctrl+K opens Lookup");
     // Beside Lookup: in its search field a letter is the search's; with the keyboard in no
     // field, N moves the turn and Lookup stays open.
     let before = current_name(&mut shell);
@@ -2472,7 +2238,7 @@ fn run_keys_after_lookup_and_notes() {
     // Tab leaves the search for one of Lookup's controls, outside the run's page area: N is
     // still the run's there, through the root's side listener.
     shell.press("tab");
-    assert!(shell.read(|root| root.app.lookup.open));
+    assert!(shell.read_app(|app| app.lookup.open));
     shell.press("n");
     let moved = current_name(&mut shell);
     assert_ne!(before, moved, "N moves the turn from a Lookup control");
@@ -2485,10 +2251,10 @@ fn run_keys_after_lookup_and_notes() {
         current_name(&mut shell),
         "N moves the turn beside Lookup"
     );
-    assert!(shell.read(|root| root.app.lookup.open));
+    assert!(shell.read_app(|app| app.lookup.open));
     shell.press("escape");
     assert!(
-        !shell.read(|root| root.app.lookup.open),
+        !shell.read_app(|app| app.lookup.open),
         "Escape closes Lookup"
     );
     let before = current_name(&mut shell);
@@ -2496,7 +2262,7 @@ fn run_keys_after_lookup_and_notes() {
     assert_ne!(before, current_name(&mut shell), "N works after Lookup");
     shell.press("ctrl-j");
     assert!(
-        shell.read(|root| root.app.sessions.notes_open),
+        shell.read_app(|app| app.sessions.notes_open),
         "Ctrl+J opens Notes"
     );
     // The fixture has no session yet: words pasted beside "No session yet" go nowhere, not in
@@ -2512,19 +2278,16 @@ fn run_keys_after_lookup_and_notes() {
     shell.press("ctrl-v");
     // Make one, then back to the run with Notes beside it: the new note holds exactly what its
     // template wrote.
-    shell.click("New session");
-    shell.click("Create session");
-    shell.click("Back to run");
-    if !shell.read(|root| root.app.sessions.notes_open) {
+    shell.click_through(&["New session", "Create session", "Back to run"]);
+    if !shell.read_app(|app| app.sessions.notes_open) {
         shell.press("ctrl-j");
     }
     let path = shell
-        .read(|root| root.app.sessions.gv_selected_note().map(|n| n.path.clone()))
+        .read_app(|app| app.sessions.gv_selected_note().map(|n| n.path.clone()))
         .expect("the new session's note");
     let file = std::fs::read_to_string(&path).expect("the note's file");
-    let draft = shell.update(|root, _, _| {
-        root.app
-            .sessions
+    let draft = shell.update_app(|app| {
+        app.sessions
             .gv_note_words(&crate::gui::pages::sessions::NoteView::Page)
             .unwrap_or_default()
     });
@@ -2537,8 +2300,7 @@ fn run_keys_after_lookup_and_notes() {
     // Beside Notes a click on a row takes the keyboard for one number; after the step the
     // keyboard is the note's again, so the next letter is a word of the note.
     let hp = participant(&mut shell, "Ember Cultist").hp().unwrap();
-    shell.click("Ember Cultist");
-    shell.type_text("3");
+    shell.type_in("Ember Cultist", "3");
     shell.press("enter");
     assert_eq!(participant(&mut shell, "Ember Cultist").hp(), Some(hp - 3));
     let turn = current_name(&mut shell);
@@ -2548,9 +2310,8 @@ fn run_keys_after_lookup_and_notes() {
         current_name(&mut shell),
         "a letter beside Notes is the note's"
     );
-    let words = shell.update(|root, _, _| {
-        root.app
-            .sessions
+    let words = shell.update_app(|app| {
+        app.sessions
             .gv_note_words(&crate::gui::pages::sessions::NoteView::Panel)
     });
     assert!(
@@ -2586,7 +2347,7 @@ fn run_keys_after_lookup_and_notes() {
     );
     shell.press("escape");
     assert!(
-        !shell.read(|root| root.app.sessions.notes_open),
+        !shell.read_app(|app| app.sessions.notes_open),
         "Escape closes Notes"
     );
     let before = current_name(&mut shell);

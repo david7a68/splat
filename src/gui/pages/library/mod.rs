@@ -19,30 +19,10 @@ pub(crate) mod tests;
 use crate::Page;
 use crate::gui::{SplatRoot, kit, theme};
 use gpui::{
-    AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window,
-    actions, div, px,
+    AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
+    px,
 };
 use std::sync::Arc;
-
-actions!(
-    library,
-    [
-        /// Up in the entry list: the keyboard goes to the row above.
-        RowUp,
-        /// Down in the entry list: the keyboard goes to the row below.
-        RowDown,
-        /// Page Up in the entry list: the keyboard goes a page of rows up.
-        RowPageUp,
-        /// Page Down in the entry list: the keyboard goes a page of rows down.
-        RowPageDown,
-        /// Home in the entry list: the keyboard goes to the first row.
-        RowFirst,
-        /// End in the entry list: the keyboard goes to the last row.
-        RowLast,
-        /// Enter or Space on a row that has the keyboard: it opens.
-        RowOpen,
-    ]
-);
 
 /// This area's GPUI-only state, kept in `root.pages.library`.
 #[derive(Default)]
@@ -73,83 +53,13 @@ pub struct State {
     pub(super) folders: Option<(&'static str, std::path::PathBuf, String, Arc<Vec<String>>)>,
     /// The Markdown editor's state, by the file it edits, so the page can place its caret.
     pub(super) editor: Option<(String, kit::EditorHandle)>,
-    /// The comparison's aligned rows, by the two texts (`design::comparison_rows`), and the
-    /// change group `Next difference` went to.
-    pub(super) comparison: Option<(u64, Arc<crate::design::ComparedLines>)>,
-    pub(super) difference: Option<usize>,
 }
-
-/// Once, when the root is built.
-pub(crate) fn init(_root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context<SplatRoot>) {}
-
-/// A key of the Library's entry list.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum EntryKey {
-    Up,
-    Down,
-    PageUp,
-    PageDown,
-    First,
-    Last,
-    Open,
-}
-
-/// The Library list's keys: GPUI binds each row to its action in the `Library` context
-/// (`bindings`). A text field or the editor binds these keys in its own, deeper context first.
-pub(super) const KEYS: &[kit::KeyRow<EntryKey>] = &[
-    kit::KeyRow {
-        action: EntryKey::Up,
-        chords: &[kit::Chord::Plain("up")],
-        words: "The entry above",
-    },
-    kit::KeyRow {
-        action: EntryKey::Down,
-        chords: &[kit::Chord::Plain("down")],
-        words: "The entry below",
-    },
-    kit::KeyRow {
-        action: EntryKey::PageUp,
-        chords: &[kit::Chord::Plain("pageup")],
-        words: "A page of entries up",
-    },
-    kit::KeyRow {
-        action: EntryKey::PageDown,
-        chords: &[kit::Chord::Plain("pagedown")],
-        words: "A page of entries down",
-    },
-    kit::KeyRow {
-        action: EntryKey::First,
-        chords: &[kit::Chord::Plain("home")],
-        words: "The first entry",
-    },
-    kit::KeyRow {
-        action: EntryKey::Last,
-        chords: &[kit::Chord::Plain("end")],
-        words: "The last entry",
-    },
-    kit::KeyRow {
-        action: EntryKey::Open,
-        chords: &[kit::Chord::Plain("enter"), kit::Chord::Plain("space")],
-        words: "Open the entry",
-    },
-];
 
 /// GPUI's bindings of the list's keys (`gui::keys::bind`).
 pub(crate) fn bindings(cx: &App) -> Vec<gpui::KeyBinding> {
     kit::key_table::bindings(
-        KEYS,
-        |key| {
-            let action: Box<dyn gpui::Action> = match key {
-                EntryKey::Up => Box::new(RowUp),
-                EntryKey::Down => Box::new(RowDown),
-                EntryKey::PageUp => Box::new(RowPageUp),
-                EntryKey::PageDown => Box::new(RowPageDown),
-                EntryKey::First => Box::new(RowFirst),
-                EntryKey::Last => Box::new(RowLast),
-                EntryKey::Open => Box::new(RowOpen),
-            };
-            vec![(action, Some("Library"))]
-        },
+        kit::ListCommand::ROWS,
+        |key| vec![(Box::new(key), Some("Library"))],
         cx,
     )
 }
@@ -161,7 +71,7 @@ pub(crate) fn key_sections() -> Vec<kit::key_table::Section> {
     vec![kit::key_table::Section::in_mode(
         "In the Library list",
         "nothing else on the page has the keyboard",
-        KEYS,
+        kit::ListCommand::ROWS,
     )]
 }
 
@@ -244,40 +154,31 @@ pub(crate) fn page_keys(
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Stateful<gpui::Div> {
     area.key_context("Library")
-        .on_action(cx.listener(|root, _: &RowUp, window, cx| {
-            list_key(root, "up", window, cx);
-        }))
-        .on_action(cx.listener(|root, _: &RowDown, window, cx| {
-            list_key(root, "down", window, cx);
-        }))
-        .on_action(cx.listener(|root, _: &RowPageUp, window, cx| {
-            list_key(root, "pageup", window, cx);
-        }))
-        .on_action(cx.listener(|root, _: &RowPageDown, window, cx| {
-            list_key(root, "pagedown", window, cx);
-        }))
-        .on_action(cx.listener(|root, _: &RowFirst, window, cx| {
-            list_key(root, "home", window, cx);
-        }))
-        .on_action(cx.listener(|root, _: &RowLast, window, cx| {
-            list_key(root, "end", window, cx);
-        }))
-        .on_action(cx.listener(|root, _: &RowOpen, window, cx| {
-            list_key(root, "enter", window, cx);
+        .on_action(cx.listener(|root, command: &kit::ListCommand, window, cx| {
+            list_key(root, *command, window, cx);
         }))
         .on_action(cx.listener(dismiss))
 }
 
-/// A list key heard on the page (`key`, a key name), when the list takes keys now.
+/// A list key heard on the page (`command`), when the list takes keys now: it goes to the entry
+/// list's keys as the key it is bound to (`kit::ListCommand::ROWS`).
 fn list_key(
     root: &mut SplatRoot,
-    key: &'static str,
+    command: kit::ListCommand,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
     if list_keys(root, window, cx)
         && let Some(keys) = root.pages.library.entry_keys.clone()
     {
+        let key = kit::ListCommand::ROWS
+            .iter()
+            .find(|row| row.action == command)
+            .and_then(|row| match row.chords.first() {
+                Some(kit::Chord::Plain(key)) => Some(*key),
+                _ => None,
+            })
+            .expect("each list command has a plain key");
         let keystroke = gpui::Keystroke::parse(key).expect("a key name");
         if !keys.page_key(root, &keystroke, window, cx) {
             cx.propagate();
@@ -339,23 +240,20 @@ fn body(
     let c = theme::colors();
     let library = &root.app.library;
     if library.loading() {
-        return div()
-            .flex()
-            .flex_row()
-            .items_center()
+        return kit::h_flex()
             .gap(theme::S)
             .child(kit::icon(
                 crate::gui::icons::BUSY,
                 theme::Type::Body,
                 c.muted,
             ))
-            .child(kit::text(theme::Type::Body, c.text, "Loading the Library…"))
+            .child(kit::body_text("Loading the Library…"))
             .into_any_element();
     }
     if !library.loaded() {
         // Nothing loaded: there is no pane, so a failed load says so here.
         return match library.load_fault() {
-            Some((tone, words)) => kit::Message::new(footer::tone(tone), words).into_any_element(),
+            Some((tone, words)) => kit::Message::new(tone, words).into_any_element(),
             None => div().into_any_element(),
         };
     }

@@ -1,6 +1,16 @@
 //! The note fields shared by character sheets and the rules interpreter.
 use serde::{Deserialize, Serialize};
 
+/// Ability stat keys in book order.
+pub const ABILITIES: [&str; 6] = [
+    "strength",
+    "dexterity",
+    "constitution",
+    "intelligence",
+    "wisdom",
+    "charisma",
+];
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Stat {

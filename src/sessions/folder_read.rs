@@ -52,7 +52,7 @@ pub fn index_work() -> usize {
 /// The files `SessionFolder` read on this thread so far.
 #[cfg(any(test, feature = "test-support"))]
 pub fn file_reads() -> usize {
-    FILE_READS.with(std::cell::Cell::get)
+    FILE_READS.get()
 }
 
 /// The one place `SessionFolder` reads a file.

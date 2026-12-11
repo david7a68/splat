@@ -176,6 +176,29 @@ pub struct SavedRunInfo {
     pub seen: Option<splat_campaign::file_batch::Print>,
 }
 
+#[cfg(any(test, feature = "test-support"))]
+impl SavedRunInfo {
+    /// A listed run with no saved metadata beyond its encounter and standing.
+    pub fn fixture(
+        path: impl Into<PathBuf>,
+        encounter: impl Into<String>,
+        standing: Standing,
+    ) -> Self {
+        Self {
+            path: path.into(),
+            encounter: encounter.into(),
+            standing,
+            id: None,
+            source: None,
+            label: String::new(),
+            setup: false,
+            saved_at: None,
+            unsent: Vec::new(),
+            seen: None,
+        }
+    }
+}
+
 /// A run file the DM deleted, kept in memory for one step of undo.
 pub struct DeletedRun {
     path: PathBuf,

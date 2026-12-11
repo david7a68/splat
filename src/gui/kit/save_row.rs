@@ -18,12 +18,11 @@
 use super::{Button, OnClick, Status, status};
 use crate::design::DraftState;
 use crate::design::save_row::SaveWeight;
+use crate::gui::kit::{h_flex, v_flex};
 use crate::gui::theme::{S, Type, XS, colors};
 use gpui::{
-    App, ClickEvent, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window, div,
-    prelude::*,
+    App, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window, div, prelude::*,
 };
-use std::rc::Rc;
 
 /// The first words of a setting that applies as the DM changes it, the one exception to the
 /// rule, said beside the setting.
@@ -96,41 +95,21 @@ impl SaveRow {
         self
     }
 
-    pub fn on_save(
-        mut self,
-        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_save = Some(Rc::new(handler));
-        self
-    }
+    event_handler!(on_save(&gpui::ClickEvent));
 
-    pub fn on_discard(
-        mut self,
-        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_discard = Some(Rc::new(handler));
-        self
-    }
+    event_handler!(on_discard(&gpui::ClickEvent));
 
-    /// `Cancel`, while the form has no changes and its state offers it
-    /// (`DraftState::cancels`): the form closes.
-    pub fn on_cancel(
-        mut self,
-        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_cancel = Some(Rc::new(handler));
-        self
-    }
+    event_handler!(
+        /// `Cancel`, while the form has no changes and its state offers it
+        /// (`DraftState::cancels`): the form closes.
+        on_cancel(&gpui::ClickEvent)
+    );
 }
 
 impl RenderOnce for SaveRow {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let save_id = SharedString::from(format!("{}-save", self.id));
-        let save = if self.primary {
-            Button::primary(save_id, self.label)
-        } else {
-            Button::secondary(save_id, self.label)
-        };
+        let save = Button::primary_when(self.primary, save_id, self.label);
         let save = if self.key { save.key("Ctrl+S") } else { save };
         let mut save = save.blocked(self.blocked.clone());
         if let Some(on_save) = self.on_save {
@@ -154,10 +133,7 @@ impl RenderOnce for SaveRow {
             }
             cancel
         });
-        let row = div()
-            .flex()
-            .flex_row()
-            .items_center()
+        let row = h_flex()
             .gap(S)
             .py(XS)
             .child(status(&self.state))
@@ -168,7 +144,7 @@ impl RenderOnce for SaveRow {
         let reason = (self.changed && self.reason)
             .then_some(self.blocked)
             .flatten()
-            .map(|words| super::text(Type::Small, colors().muted, words));
-        div().flex().flex_col().child(row).children(reason)
+            .map(super::secondary_text);
+        v_flex().child(row).children(reason)
     }
 }

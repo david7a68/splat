@@ -218,7 +218,7 @@ fn storage_words(counts: super::StorageCounts, events: usize) -> Option<String> 
     if counts.files == 0 {
         return None;
     }
-    let mut words = vec![
+    let words = [
         design::count(counts.notes, "note", "notes"),
         design::count(events, "event", "events"),
         design::count(counts.templates, "template", "templates"),
@@ -227,12 +227,7 @@ fn storage_words(counts: super::StorageCounts, events: usize) -> Option<String> 
     .into_iter()
     .filter(|count| !count.is_empty())
     .collect::<Vec<_>>();
-    let last = words.pop().unwrap_or_default();
-    let words = if words.is_empty() {
-        last
-    } else {
-        format!("{} and {last}", words.join(", "))
-    };
+    let words = splat_campaign::and_list(&words);
     Some(if words.is_empty() {
         "Timeline.md".to_owned()
     } else {
@@ -351,6 +346,34 @@ pub struct Plan<'a> {
     pub party: &'a [Uuid],
     /// The campaign's marked tables, for a journey's encounter checks.
     pub tables: &'a [crate::roll_table::Table],
+}
+
+#[cfg(test)]
+impl Plan<'_> {
+    /// A plan with no fight or party, at the revisions the test controls.
+    fn empty(revision: design::memo::Revision) -> Self {
+        static NO_FIGHTS: std::sync::LazyLock<std::collections::HashMap<Uuid, usize>> =
+            std::sync::LazyLock::new(std::collections::HashMap::new);
+        Self {
+            fights: &[],
+            fight_of_run: &NO_FIGHTS,
+            saved_runs: crate::saved_runs::SavedRuns::none(),
+            saved_runs_revision: revision,
+            fights_revision: revision,
+            groups: &[],
+            group_blocked: None,
+            group_open: false,
+            group_discard: &|_| None,
+            arrivals_open: false,
+            blocked: None,
+            run_directory: None,
+            open_run: None,
+            open_state: String::new(),
+            open_encounter: None,
+            party: &[],
+            tables: &[],
+        }
+    }
 }
 
 /// What the previous session left, for the top of this one.
@@ -720,7 +743,7 @@ pub struct Sessions {
     pub party_hidden: bool,
     /// The DM hid the session list. It is the DM's choice for the app, saved with the window's
     /// state, and only the header's toggle (or `Ctrl+\`) changes it. The list still shows where
-    /// it is the only thing to show (`list_hides`).
+    /// it is the only thing to show (`gv_list_hides`).
     pub list_hidden: bool,
     pub run_open: bool,
     campaign: Option<Campaign>,
@@ -1457,7 +1480,7 @@ pub(super) fn compact_plan(
                     .any(|fight| fight.name.eq_ignore_ascii_case(name))
         })
         .count();
-    let mut counts = [
+    let counts = [
         (fight_count, "fight", "fights"),
         (group_count, "group", "groups"),
         (scenes.len(), "scene", "scenes"),
@@ -1466,12 +1489,7 @@ pub(super) fn compact_plan(
     .filter(|(count, _, _)| *count > 0)
     .map(|(count, one, many)| design::count(count, one, many))
     .collect::<Vec<_>>();
-    let last = counts.pop().unwrap_or_default();
-    let words = if counts.is_empty() {
-        format!("{last}, in the plan")
-    } else {
-        format!("{} and {last}, in the plan", counts.join(", "))
-    };
+    let words = format!("{}, in the plan", splat_campaign::and_list(&counts));
     // The plan's words without the blanks around them.
     let under = &body[found.words.clone()];
     let start = found.words.start + under.len() - under.trim_start().len();
@@ -2652,13 +2670,13 @@ impl Sessions {
     /// The wide page leaves the list out: the DM hid it, and a session stands in its place.
     /// With no session open, the list is the only thing to show, so it shows; the DM's
     /// choice stays.
-    fn list_hides(&self) -> bool {
+    pub fn gv_list_hides(&self) -> bool {
         self.list_hidden && self.session_open()
     }
 
     /// The header offers the list's toggle: the notes view of a wide page, with a session open
     /// and the folder there. `wide` is the page's width test (`TWO_COLUMNS_FROM`).
-    fn offers_list_toggle(&self, wide: bool) -> bool {
+    pub fn gv_offers_list_toggle(&self, wide: bool) -> bool {
         wide && self.view == View::Notes
             && self.session_open()
             && self.folder.as_ref().is_some_and(|folder| folder.is_dir())
@@ -2667,7 +2685,7 @@ impl Sessions {
     /// `Ctrl+\`: hide or show the session list, where the header offers its toggle. The width
     /// test is the last drawn page's. Returns whether the key does something here.
     pub fn list_toggle_key(&self) -> bool {
-        self.offers_list_toggle(self.list_beside)
+        self.gv_offers_list_toggle(self.list_beside)
     }
 
     pub fn toggle_list(&mut self) {
@@ -2685,19 +2703,19 @@ impl Sessions {
             self.select(current);
         }
         if current == self.selected {
-            self.play_this_one();
+            self.gv_play_this_one();
         }
     }
 
     /// From anywhere: to the form for a new session.
     fn start_new_session(&mut self) {
         self.view = View::Notes;
-        self.open_form();
+        self.gv_open_form();
         self.wants_sessions_page = true;
     }
 
     /// The DM prepared this session earlier, and is playing it now.
-    fn play_this_one(&mut self) {
+    pub fn gv_play_this_one(&mut self) {
         let today = self.today();
         let confirming = self.confirm_record;
         let Some(note) = self
@@ -3568,7 +3586,7 @@ impl Sessions {
 
     /// Stop the recording, and arm the end of its `Recording saved` (`settle_words`), so a stop
     /// made after this frame's owner update still ends with no input.
-    fn finish_recording(&mut self, ctx: &StateContext) {
+    pub fn gv_stop_recording(&mut self, ctx: &StateContext) {
         self.stop_recorder(true);
         self.settle_words(ctx);
     }
@@ -3807,7 +3825,7 @@ impl Sessions {
     }
 
     /// A template draft's state, for its title line (`TitleLine::state`).
-    fn draft_status(state: &DraftState) -> Status<'static> {
+    pub fn gv_template_status(state: &DraftState) -> Status<'static> {
         let c = colors();
         let (icon, word, color) = match state {
             DraftState::Clean => (icons::OK, SaveWord::Saved.words(), c.document.clean),
@@ -3869,7 +3887,7 @@ impl Sessions {
     }
 
     /// A press in a draft's footer: the Undo of its dropped words, or of a template's delete.
-    fn draft_press(&mut self, press: Press<SessionAct>, template: bool) {
+    pub fn gv_draft_press(&mut self, press: Press<SessionAct>, template: bool) {
         match press.id {
             SessionAct::UndoDrop => {
                 let draft = if template {
@@ -3898,7 +3916,7 @@ impl Sessions {
     /// The new-session form, for every way in (the page's `New session`, the Notes panel's,
     /// the DM screen's). A form open already is the DM's work: it is shown as it is, never
     /// replaced by a blank one.
-    fn open_form(&mut self) {
+    pub fn gv_open_form(&mut self) {
         self.list_only = false;
         self.focus_form_title = true;
         if self.form.is_some() {
@@ -4323,13 +4341,12 @@ impl Sessions {
         messages
     }
 
-    /// A press in the Notes panel's footer (both UIs).
     /// A press in the Notes panel's footer. Its Undo acts by the line's ticket, as the page's
     /// does: a press of a line whose result was replaced does nothing.
-    fn panel_press(&mut self, press: Press<SessionAct>) {
+    pub fn gv_panel_press(&mut self, press: Press<SessionAct>) {
         match press.id {
-            SessionAct::UndoDrop => self.draft_press(press, false),
-            SessionAct::PlayTonight => self.play_this_one(),
+            SessionAct::UndoDrop => self.gv_draft_press(press, false),
+            SessionAct::PlayTonight => self.gv_play_this_one(),
             SessionAct::NewSession => self.start_new_session(),
             _ => {}
         }
@@ -4610,7 +4627,7 @@ impl Sessions {
     /// Round 26 FM4, FD3: the session page's results and notices that come and go sit in its
     /// message footer, so the title's line, Last time, the tabs and the recordings never move
     /// when one comes. Made before the body draws (`Messages` hold no borrow of the page), so
-    /// the body may change anything; `session_press` acts on the footer's press after it.
+    /// the body may change anything; `gv_session_press` acts on the footer's press after it.
     #[allow(
         clippy::disallowed_methods,
         reason = "staged: the notice slot of the page keeps its own order (`outcome_at`, design::results::STAGED)"
@@ -4871,7 +4888,7 @@ impl Sessions {
 
     /// What a press in the session page's footer does. A kept result's Undo acts on the entry
     /// its ticket names; an entry replaced or ended since is gone, and nothing happens.
-    fn session_press(&mut self, press: Press<SessionAct>, book: &mut Book, plan: &Plan<'_>) {
+    pub fn gv_session_press(&mut self, press: Press<SessionAct>, book: &mut Book, plan: &Plan<'_>) {
         let Some(press) = self.kept_press(press, book) else {
             return;
         };
@@ -4895,7 +4912,7 @@ impl Sessions {
                 }
                 None => self.end_notice(),
             },
-            SessionAct::PlayThisOne => self.play_this_one(),
+            SessionAct::PlayThisOne => self.gv_play_this_one(),
             SessionAct::Open(session) => self.select(session),
             SessionAct::OpenSettings => self.wants_processing_settings = true,
             SessionAct::UndoCarry(session) => self.undo_carry(session, press.ticket),
@@ -4909,7 +4926,7 @@ impl Sessions {
                         .ok();
                 }
             }
-            SessionAct::PlayTonight => self.play_this_one(),
+            SessionAct::PlayTonight => self.gv_play_this_one(),
             SessionAct::NewSession => self.start_new_session(),
             // The template pane's own press (`draft_press`), and the plan's.
             // Another owner's line: the app gives its press to that owner.
@@ -5543,19 +5560,6 @@ impl Sessions {
         self.saved.get(&self.of_session(self.selected)).is_some()
     }
 
-    /// A processing failure for the open session, as the job would raise it.
-    pub fn simulate_alert(&mut self, words: &str) {
-        let session = self.selected.expect("an open session");
-        self.raise(Alert {
-            session,
-            can_record: false,
-            retry: None,
-            said: None,
-            word: "Processing failed",
-            words: words.to_owned(),
-        });
-    }
-
     /// Processing of the open session finishes now, as the background job would.
     pub fn simulate_job_finished(&mut self) {
         let session = self.selected.expect("an open session");
@@ -5933,13 +5937,7 @@ mod tests {
     #[test]
     fn a_selected_session_refuses_a_save_while_the_campaign_folder_is_read_only() {
         let dir = tempfile::tempdir().unwrap();
-        let campaign = Campaign {
-            id: Uuid::new_v4(),
-            name: "Red Canal".into(),
-            path: dir.path().to_owned(),
-            dndbeyond_campaign_id: None,
-            dndbeyond_campaign_name: None,
-        };
+        let campaign = Campaign::local(Uuid::new_v4(), "Red Canal", dir.path());
         let folder = dir.path().join("Sessions");
         fs::create_dir(&folder).unwrap();
         let note = create_note(
@@ -6037,13 +6035,7 @@ mod tests {
         )
         .unwrap();
         let mut sessions = Sessions {
-            campaign: Some(Campaign {
-                id: Uuid::new_v4(),
-                name: "Campaign".into(),
-                path: dir.path().into(),
-                dndbeyond_campaign_id: None,
-                dndbeyond_campaign_name: None,
-            }),
+            campaign: Some(Campaign::local(Uuid::new_v4(), "Campaign", dir.path())),
             folder: Some(dir.path().into()),
             selected: Some(id),
             draft: Some(Draft::open(&path, id).unwrap()),
@@ -6320,7 +6312,7 @@ mod tests {
         super::NOTE_READS.with(|reads| reads.set(0));
         sessions.expire_event_link_undo(false, &book);
         sessions.expire_event_link_undo(false, &book);
-        assert_eq!(super::NOTE_READS.with(std::cell::Cell::get), 0);
+        assert_eq!(super::NOTE_READS.get(), 0);
         // (b) A is replaced by a note with another session id and the same words. Undo refuses
         // it, names it, and leaves it byte for byte.
         let replaced = a_written.replace(&notes[0].id.to_string(), &Uuid::new_v4().to_string());
@@ -6750,110 +6742,60 @@ mod tests {
         );
     }
 
+    fn bridge_ambush() -> PlanFight {
+        PlanFight::unprepared(uuid::Uuid::nil(), "Bridge Ambush".into(), String::new())
+    }
+
+    fn read_plan(
+        body: &str,
+        fights: &[PlanFight],
+        groups: &[std::sync::Arc<crate::encounter_run::RunGroup>],
+        beside: bool,
+    ) -> String {
+        let model = plan::PlanModel::build(body, fights, groups, None);
+        compact_plan_for_reading(body, fights, groups, &model.scene_lines(), beside)
+    }
+
     #[test]
-    fn read_plan_summary_keeps_mixed_notes_and_repeated_fights_in_the_file() {
-        let fights = [PlanFight {
-            unsourced: None,
-            saved: None,
-            id: uuid::Uuid::nil(),
-            name: "Bridge Ambush".into(),
-            path: String::new(),
-            summary: Default::default(),
-            revision: None,
-            difficulty: Default::default(),
-        }];
+    fn read_plan_summary_compacts_repeated_fights_and_keeps_surrounding_text() {
+        let fights = [bridge_ambush()];
         let source = "## Plan for tonight\n\n- [[Bridge Ambush]]\n- [[Bridge Ambush]]\n\n## What happened\n\nWe crossed the bridge.\n";
-        let compact = compact_plan_for_reading(
-            source,
-            &fights,
-            &[],
-            &plan::PlanModel::build(source, &fights, &[], None).scene_lines(),
-            true,
-        );
+        let compact = read_plan(source, &fights, &[], true);
         assert!(!compact.contains("Plan for tonight"));
         assert!(!compact.contains("[[Bridge Ambush]]"));
         assert!(compact.contains("We crossed the bridge."));
-        let tab = compact_plan_for_reading(
-            source,
-            &fights,
-            &[],
-            &plan::PlanModel::build(source, &fights, &[], None).scene_lines(),
-            false,
-        );
+        let tab = read_plan(source, &fights, &[], false);
         assert!(tab.contains("2 fights, in the plan"));
         assert!(!tab.contains("at left"));
         let empty = source.replace("We crossed the bridge.", "");
-        assert!(!has_written_text(&compact_plan_for_reading(
-            &empty,
-            &fights,
-            &[],
-            &plan::PlanModel::build(&empty, &fights, &[], None).scene_lines(),
-            true
-        )));
+        assert!(!has_written_text(&read_plan(&empty, &fights, &[], true)));
         let repeated = format!(
             "## Recap of last time\n\n- [[Bridge Ambush]]\n- [[Bridge Ambush]]\n\n{source}"
         );
-        let compact = compact_plan_for_reading(
-            &repeated,
-            &fights,
-            &[],
-            &plan::PlanModel::build(&repeated, &fights, &[], None).scene_lines(),
-            true,
-        );
+        let compact = read_plan(&repeated, &fights, &[], true);
         assert_eq!(compact.matches("[[Bridge Ambush]]").count(), 2);
         assert!(compact.starts_with("## Recap of last time\n\n- [[Bridge Ambush]]"));
         // Reading a repeated plan heading must keep the surrounding prose and find
         // the same section that provided the links.
         let headings = "Keep the ferry.\n\n### Plan for tonight\n- [[Bridge Ambush]]\n\n## Plan for tonight\nAsk the guard.\n";
-        let reading = compact_plan_for_reading(
-            headings,
-            &fights,
-            &[],
-            &plan::PlanModel::build(headings, &fights, &[], None).scene_lines(),
-            true,
-        );
+        let reading = read_plan(headings, &fights, &[], true);
         assert!(reading.contains("Keep the ferry.") && reading.contains("Ask the guard."));
         let mixed = source.replace("- [[Bridge Ambush]]\n\n##", "- Ask the ferryman.\n\n##");
-        assert_eq!(
-            compact_plan_for_reading(
-                &mixed,
-                &fights,
-                &[],
-                &plan::PlanModel::build(&mixed, &fights, &[], None).scene_lines(),
-                true
-            ),
-            mixed
-        );
+        assert_eq!(read_plan(&mixed, &fights, &[], true), mixed);
     }
 
     #[test]
     fn iter_2_c_read_plan_compacts_groups_and_keeps_prose_and_unknown_links() {
+        let group = crate::encounter_run::RunGroup::empty(
+            Uuid::new_v4(),
+            "Group.md".into(),
+            "Ash Pack".into(),
+        );
         let groups = [std::sync::Arc::new(crate::encounter_run::RunGroup {
-            id: Uuid::new_v4(),
-            path: "Group.md".into(),
-            name: "Ash Pack".into(),
             side: "enemies".into(),
-            encounter: None,
-            encounter_name: None,
-            members: vec![],
-            notes: String::new(),
-            xp: 0,
-            xp_unknown: vec![],
-            unavailable: 0,
-            unavailable_members: vec![],
-            problem: None,
-            warnings: vec![],
+            ..group
         })];
-        let fights = [PlanFight {
-            unsourced: None,
-            saved: None,
-            id: uuid::Uuid::nil(),
-            name: "Bridge Ambush".into(),
-            path: String::new(),
-            summary: Default::default(),
-            revision: None,
-            difficulty: Default::default(),
-        }];
+        let fights = [bridge_ambush()];
         for (links, count) in [
             ("- [[ash pack|The wolves]]", "1 group"),
             ("- [[Ash Pack]]\n- [[Bridge Ambush]]", "1 fight and 1 group"),
@@ -6868,24 +6810,12 @@ mod tests {
             let source = format!(
                 "## Plan for tonight\n\n{links}\n\n## What happened\n\nWe reached the mill.\n"
             );
-            let compact = compact_plan_for_reading(
-                &source,
-                &fights,
-                &groups,
-                &plan::PlanModel::build(&source, &fights, &groups, None).scene_lines(),
-                true,
-            );
+            let compact = read_plan(&source, &fights, &groups, true);
             assert!(!compact.contains("Plan for tonight"));
             assert!(compact.contains("We reached the mill."));
             assert!(
-                compact_plan_for_reading(
-                    &source,
-                    &fights,
-                    &groups,
-                    &plan::PlanModel::build(&source, &fights, &groups, None).scene_lines(),
-                    false
-                )
-                .contains(&format!("{count}, in the plan"))
+                read_plan(&source, &fights, &groups, false)
+                    .contains(&format!("{count}, in the plan"))
             );
         }
         for lines in [
@@ -6898,21 +6828,12 @@ mod tests {
             "- [ ] [[Bridge Ambush]]",
         ] {
             let source = format!("## Plan for tonight\n\n{lines}\n");
-            assert_eq!(
-                compact_plan_for_reading(
-                    &source,
-                    &fights,
-                    &groups,
-                    &plan::PlanModel::build(&source, &fights, &groups, None).scene_lines(),
-                    true
-                ),
-                source
-            );
+            assert_eq!(read_plan(&source, &fights, &groups, true), source);
         }
     }
 
     #[test]
-    fn read_view_keeps_inline_note_and_event_links_without_rewriting_the_note() {
+    fn read_view_keeps_inline_note_and_event_links() {
         let mut book = Book::default();
         let id = book.add(Kind::LongRest, None);
         book.events_mut()[0].title = "Rest at the mill".into();
@@ -7038,70 +6959,70 @@ mod tests {
             ..Sessions::default()
         };
         assert!(
-            !sessions.list_hides(),
+            !sessions.gv_list_hides(),
             "the list shows until the DM hides it"
         );
-        assert!(sessions.offers_list_toggle(true));
+        assert!(sessions.gv_offers_list_toggle(true));
         assert!(
-            !sessions.offers_list_toggle(false),
+            !sessions.gv_offers_list_toggle(false),
             "a narrow page has its own back link"
         );
         sessions.toggle_list();
-        assert!(sessions.list_hides());
+        assert!(sessions.gv_list_hides());
         // No session open: the list is all there is to show, and the choice stays.
         for (case, selected) in [
             ("none chosen", None),
             ("its file went", Some(Uuid::new_v4())),
         ] {
             sessions.selected = selected;
-            assert!(!sessions.list_hides(), "{case}");
-            assert!(!sessions.offers_list_toggle(true), "{case}");
+            assert!(!sessions.gv_list_hides(), "{case}");
+            assert!(!sessions.gv_offers_list_toggle(true), "{case}");
             assert!(sessions.list_hidden, "{case}");
         }
         sessions.selected = Some(note.id);
         assert!(
-            sessions.list_hides(),
+            sessions.gv_list_hides(),
             "the session open again: the list stays hidden"
         );
         sessions.view = View::Templates;
         assert!(
-            !sessions.offers_list_toggle(true),
+            !sessions.gv_offers_list_toggle(true),
             "Templates has its own list"
         );
         sessions.view = View::Notes;
         sessions.folder = Some(dir.path().join("gone"));
         assert!(
-            !sessions.offers_list_toggle(true),
+            !sessions.gv_offers_list_toggle(true),
             "a missing folder shows its fault alone"
         );
         sessions.folder = Some(dir.path().to_path_buf());
         sessions.toggle_list();
-        assert!(!sessions.list_hides());
+        assert!(!sessions.gv_list_hides());
     }
 
-    /// Round 28 K4a, the New session form's facts: the chosen template is read from the folder
-    /// at the press (changed or removed outside Splat since the form opened), a refused press
-    /// keeps the form and its words, and the form belongs to its campaign (a switch ends it, and
-    /// B's form never offers A's template).
-    #[test]
-    fn the_new_session_form_reads_its_template_at_the_press_and_keeps_to_its_campaign() {
+    fn two_campaigns_with_sessions(
+        first_template: &str,
+    ) -> ([tempfile::TempDir; 2], [Campaign; 2]) {
         let dirs = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
-        let [a, b] = [0, 1].map(|at| {
-            let campaign = Campaign {
-                id: Uuid::from_u128(at + 1),
-                name: format!("Campaign {at}"),
-                path: dirs[at as usize].path().into(),
-                dndbeyond_campaign_id: None,
-                dndbeyond_campaign_name: None,
-            };
+        let campaigns = [0, 1].map(|at| {
+            let campaign = Campaign::local(
+                Uuid::from_u128(at as u128 + 1),
+                format!("Campaign {at}"),
+                dirs[at].path(),
+            );
             crate::content_workspace::CampaignDocument::new(&campaign)
                 .unwrap()
                 .save()
                 .unwrap();
             let folder = super::super::open_folder(&campaign).unwrap();
             if at == 0 {
-                fs::create_dir_all(folder.join(super::super::TEMPLATES)).unwrap();
-                fs::write(folder.join(super::super::TEMPLATES).join("Mine.md"), "Mine").unwrap();
+                let templates = folder.join(super::super::TEMPLATES);
+                fs::create_dir_all(&templates).unwrap();
+                fs::write(
+                    templates.join(format!("{first_template}.md")),
+                    first_template,
+                )
+                .unwrap();
             }
             create_note(
                 &folder,
@@ -7116,6 +7037,16 @@ mod tests {
             .unwrap();
             campaign
         });
+        (dirs, campaigns)
+    }
+
+    /// Round 28 K4a, the New session form's facts: the chosen template is read from the folder
+    /// at the press (changed or removed outside Splat since the form opened), a refused press
+    /// keeps the form and its words, and the form belongs to its campaign (a switch ends it, and
+    /// B's form never offers A's template).
+    #[test]
+    fn the_new_session_form_reads_its_template_at_the_press_and_keeps_to_its_campaign() {
+        let (_dirs, [a, b]) = two_campaigns_with_sessions("Mine");
         let mine = a
             .path
             .join("Sessions")
@@ -7126,7 +7057,7 @@ mod tests {
         let mut sessions = Sessions::default();
         sessions.poll(&ctx, Some(&a), &mut book);
         let open = |sessions: &mut Sessions, title: &str| {
-            sessions.open_form();
+            sessions.gv_open_form();
             sessions.gv_form_set(gpui_facade::FormField::Template, "Mine");
             sessions.gv_form_set(gpui_facade::FormField::Title, title);
         };
@@ -7160,7 +7091,7 @@ mod tests {
             "a new session opens on its plan, which a narrow page shows alone"
         );
         // The next New session starts at the template the last one used.
-        sessions.open_form();
+        sessions.gv_open_form();
         assert_eq!(
             sessions.gv_form().map(|form| form.template),
             Some("Mine".to_owned())
@@ -7188,7 +7119,7 @@ mod tests {
         // Another campaign and back: the switch ends A's form; B's form offers B's templates.
         sessions.poll(&ctx, Some(&b), &mut book);
         assert!(sessions.form.is_none(), "a switch ends the form");
-        sessions.open_form();
+        sessions.gv_open_form();
         assert_eq!(
             sessions.gv_form().map(|form| form.template),
             Some(super::super::BUILT_IN_TEMPLATES[0].0.to_owned())
@@ -7208,7 +7139,7 @@ mod tests {
         fs::create_dir_all(&b_templates).unwrap();
         fs::write(b_templates.join("Mine.md"), "B's own").unwrap();
         sessions.form = None;
-        sessions.open_form();
+        sessions.gv_open_form();
         assert_eq!(
             sessions.gv_form().map(|form| form.template),
             Some(super::super::BUILT_IN_TEMPLATES[0].0.to_owned()),
@@ -7223,37 +7154,7 @@ mod tests {
     /// back, the ended result stays ended.
     #[test]
     fn a_folder_move_result_is_its_campaigns_over_a_switch_and_a_lost_folder() {
-        let dirs = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
-        let [a, b] = [0, 1].map(|at| {
-            let campaign = Campaign {
-                id: Uuid::from_u128(at + 1),
-                name: format!("Campaign {at}"),
-                path: dirs[at as usize].path().into(),
-                dndbeyond_campaign_id: None,
-                dndbeyond_campaign_name: None,
-            };
-            crate::content_workspace::CampaignDocument::new(&campaign)
-                .unwrap()
-                .save()
-                .unwrap();
-            let folder = super::super::open_folder(&campaign).unwrap();
-            if at == 0 {
-                fs::create_dir_all(folder.join(super::super::TEMPLATES)).unwrap();
-                fs::write(folder.join(super::super::TEMPLATES).join("One.md"), "One").unwrap();
-            }
-            create_note(
-                &folder,
-                &NewNote {
-                    number: 1,
-                    title: "One",
-                    date: "2026-11-01",
-                    campaign: &campaign.name,
-                    template: "",
-                },
-            )
-            .unwrap();
-            campaign
-        });
+        let (_dirs, [a, b]) = two_campaigns_with_sessions("One");
         const A_MOVED: &str = "Moved 1 note and 1 template to Moved A.";
         const B_MOVED: &str = "Moved 1 note to Moved B.";
         const MISSING: &str = "Splat cannot find the session folder ";
@@ -7335,13 +7236,7 @@ mod tests {
         // campaign whose session folder is empty, back, and Save without moving into an empty
         // folder.
         let dir_c = tempfile::tempdir().unwrap();
-        let c = Campaign {
-            id: Uuid::from_u128(3),
-            name: "Campaign 2".into(),
-            path: dir_c.path().into(),
-            dndbeyond_campaign_id: None,
-            dndbeyond_campaign_name: None,
-        };
+        let c = Campaign::local(Uuid::from_u128(3), "Campaign 2", dir_c.path());
         crate::content_workspace::CampaignDocument::new(&c)
             .unwrap()
             .save()

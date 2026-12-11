@@ -36,6 +36,6 @@ pub mod walks {
     /// The rows walked on this thread so far.
     #[cfg(any(test, feature = "test-support"))]
     pub fn rows_walked() -> usize {
-        ROWS_WALKED.with(std::cell::Cell::get)
+        ROWS_WALKED.get()
     }
 }

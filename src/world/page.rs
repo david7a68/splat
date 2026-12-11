@@ -147,20 +147,11 @@ struct PageKept(crate::world::PageResult);
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct PageSlot;
 
-impl design::results::Owner for PageSlot {
-    type Scope = ();
-    fn scope(&self) -> &() {
-        &()
-    }
-}
+design::results::result_scope!(PageSlot, ());
 
 impl design::results::Kept for PageKept {
     type Owner = PageSlot;
-    const ENDS: design::results::Ends = design::results::Ends {
-        owner_changed: design::results::OwnerChanged::Ends,
-        disk_changed: design::results::DiskChanged::Stays,
-        press: design::results::Press::Undo,
-    };
+    const ENDS: design::results::Ends = design::results::Ends::UNDO_UNTIL_OWNER_CHANGE;
     fn owner(&self) -> PageSlot {
         PageSlot
     }
@@ -174,20 +165,11 @@ struct MarkerCopied(String);
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct MarkerSlot;
 
-impl design::results::Owner for MarkerSlot {
-    type Scope = ();
-    fn scope(&self) -> &() {
-        &()
-    }
-}
+design::results::result_scope!(MarkerSlot, ());
 
 impl design::results::Kept for MarkerCopied {
     type Owner = MarkerSlot;
-    const ENDS: design::results::Ends = design::results::Ends {
-        owner_changed: design::results::OwnerChanged::Ends,
-        disk_changed: design::results::DiskChanged::Stays,
-        press: design::results::Press::Nothing,
-    };
+    const ENDS: design::results::Ends = design::results::Ends::NOTICE_UNTIL_OWNER_CHANGE;
     fn owner(&self) -> MarkerSlot {
         MarkerSlot
     }
@@ -201,23 +183,14 @@ struct TickOwner {
     at: usize,
 }
 
-impl design::results::Owner for TickOwner {
-    type Scope = Uuid;
-    fn scope(&self) -> &Uuid {
-        &self.campaign
-    }
-}
+design::results::result_scope!(TickOwner, campaign: Uuid);
 
 /// A tick's result lives while its note holds the ticked line where the tick wrote it (the
 /// check of the notes after each load, `disk_changed`), until its Undo, or a new tick of that
 /// line.
 impl design::results::Kept for Tick {
     type Owner = TickOwner;
-    const ENDS: design::results::Ends = design::results::Ends {
-        owner_changed: design::results::OwnerChanged::Ends,
-        disk_changed: design::results::DiskChanged::Checked,
-        press: design::results::Press::Undo,
-    };
+    const ENDS: design::results::Ends = design::results::Ends::UNDO_WHILE_FILES_MATCH;
     fn owner(&self) -> TickOwner {
         TickOwner {
             campaign: self.campaign,
@@ -752,6 +725,7 @@ impl WorldPage {
 }
 
 /// One row of the list of notes, as any view draws it.
+#[derive(PartialEq)]
 pub struct ListRow {
     pub position: usize,
     pub id: Uuid,
@@ -1703,13 +1677,7 @@ mod tests {
 
     /// A campaign with an open question, a problem and a note that cannot be read.
     fn held_npc_campaign(dir: &std::path::Path) -> (Campaign, Arc<ContentIndex>) {
-        let campaign = Campaign {
-            id: Uuid::new_v4(),
-            name: "Held".into(),
-            path: dir.into(),
-            dndbeyond_campaign_id: None,
-            dndbeyond_campaign_name: None,
-        };
+        let campaign = Campaign::local(Uuid::new_v4(), "Held", dir);
         for (path, text) in [
             (
                 "NPCs/Rook.md",
@@ -2111,7 +2079,7 @@ mod tests {
     fn groups_found_once_per_load_and_search() {
         let dir = tempfile::tempdir().unwrap();
         let (_, index) = held_npc_campaign(dir.path());
-        let searches = || GROUP_SEARCHES.with(std::cell::Cell::get);
+        let searches = || GROUP_SEARCHES.get();
         let mut page = WorldPage::default();
         let before = searches();
         assert!(!page.groups(&index).is_empty());

@@ -4,7 +4,8 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_yaml_ng::{Mapping, Value};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -61,7 +62,7 @@ mod model;
 pub mod spell_list;
 pub mod spell_rolls;
 pub mod uses;
-pub use markdown::{body_text, inline_text};
+pub use markdown::{body_text, inline_text, note_events, source_events};
 mod shared;
 mod shared_text;
 pub use shared_text::SharedText;
@@ -399,6 +400,11 @@ impl Failed {
 }
 
 impl Entry {
+    /// The whole number in a stat, when the note supplies one.
+    pub fn stat(&self, key: &str) -> Option<i64> {
+        self.fields.stat(key)
+    }
+
     pub fn parse(path: &str, text: &str) -> Result<Self, String> {
         Self::read(path, text).map_err(|failed| failed.message)
     }
@@ -1267,16 +1273,6 @@ pub fn validate_all(entries: &[&Entry]) -> Report {
     report
 }
 
-/// A file can vanish between listing and reading, because a save replaces it through a
-/// temporary file. That file is simply no longer there, and the load goes on.
-fn unless_vanished<T>(result: std::io::Result<T>) -> Result<Option<T>, String> {
-    match result {
-        Ok(value) => Ok(Some(value)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(crate::file_fault::cause(&error)),
-    }
-}
-
 /// Replace only named top-level fields; all other bytes, comments and body stay intact.
 pub fn patch_fields(
     text: &str,
@@ -1587,9 +1583,92 @@ impl Folder {
     }
 }
 
-/// How a folder's reading takes a Markdown file: as a Splat note (its properties have a
-/// `splat_` line), or not, with the problems it names in the file. The one rule for a whole
-/// folder ([`read_folder`]) and for one changed file.
+/// A file can vanish between listing and reading, because a save replaces it through a
+/// temporary file. That file is simply no longer there, and the load goes on.
+fn unless_vanished<T>(result: std::io::Result<T>) -> Result<Option<T>, String> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(crate::file_fault::cause(&error)),
+    }
+}
+
+pub struct WalkFault<'a> {
+    pub path: &'a Path,
+    pub message: String,
+}
+
+type WalkItem<'a> = Result<PathBuf, WalkFault<'a>>;
+
+/// Visit visible files in sorted depth-first order, skipping symbolic links below the root.
+/// Returns an error when the root cannot be listed. Sends other errors to `visit`.
+pub fn walk_files(root: &Path, visit: &mut impl FnMut(WalkItem<'_>)) -> io::Result<()> {
+    let mut paths = Vec::new();
+    for entry in std::fs::read_dir(root)? {
+        match entry {
+            Ok(entry) => paths.push(entry.path()),
+            Err(error) => visit(Err(WalkFault {
+                path: root,
+                message: crate::file_fault::cause(&error),
+            })),
+        }
+    }
+    paths.sort();
+    for path in paths {
+        if path
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().starts_with('.'))
+        {
+            continue;
+        }
+        match unless_vanished(std::fs::symlink_metadata(&path)) {
+            Ok(Some(meta)) if meta.is_dir() => {
+                if let Err(error) = walk_files(&path, visit) {
+                    visit(Err(WalkFault {
+                        path: &path,
+                        message: crate::file_fault::cause(&error),
+                    }));
+                }
+            }
+            Ok(Some(meta)) if !meta.file_type().is_symlink() => visit(Ok(path)),
+            Err(message) => visit(Err(WalkFault {
+                path: &path,
+                message,
+            })),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// What marks a Markdown file as a Splat note, or the problem with a missing marker.
+fn splat_fields(text: &str) -> Result<bool, &'static str> {
+    let text = text.trim_start_matches('\u{feff}');
+    // Most notes have no CR. Replacing still copies and scans every byte.
+    let text = if text.as_bytes().contains(&b'\r') {
+        std::borrow::Cow::Owned(text.replace("\r\n", "\n"))
+    } else {
+        std::borrow::Cow::Borrowed(text)
+    };
+    if let Some(frontmatter) = text.strip_prefix("---\n") {
+        let frontmatter = before_line(frontmatter, "---");
+        if has_line(frontmatter, "splat_") {
+            return Ok(true);
+        }
+        if ["schema:", "id:", "kind:"]
+            .iter()
+            .all(|key| has_line(frontmatter, key))
+        {
+            return Err(
+                "Line 2: These fields look like Splat content. Restore their splat_ prefixes.",
+            );
+        }
+    } else if text.trim_start().starts_with("splat_") {
+        return Err("Line 1: Splat fields need an opening --- line.");
+    }
+    Ok(false)
+}
+
 /// Whether a file is a note: its extension is `md`, in any case (`Harbor.MD`). The one rule for
 /// every scan of a campaign or a package and for the stamp walk that follows their changes
 /// (`world::stamps`), so a file a scan reads is a file the walk stamps.
@@ -1598,151 +1677,24 @@ pub fn is_note_file(path: &std::path::Path) -> bool {
         .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
 }
 
+/// How a folder's reading takes a Markdown file: as a Splat note (its properties have a
+/// `splat_` line), or not, with the problems it names in the file. The one rule for a whole
+/// folder ([`read_folder`]) and for one changed file.
 pub fn file_reading(name: &str, text: &str) -> (bool, Vec<Diagnostic>) {
-    let mut errors = Vec::new();
-    let note = {
-        let normalized = text.trim_start_matches('\u{feff}');
-        // Most notes have no CR. Replacing still copies and scans every byte.
-        let normalized = if normalized.as_bytes().contains(&b'\r') {
-            std::borrow::Cow::Owned(normalized.replace("\r\n", "\n"))
-        } else {
-            std::borrow::Cow::Borrowed(normalized)
-        };
-        if let Some(frontmatter) = normalized.strip_prefix("---\n") {
-            let frontmatter = before_line(frontmatter, "---");
-            if has_line(frontmatter, "splat_") {
-                true
-            } else {
-                if ["schema:", "id:", "kind:"]
-                    .iter()
-                    .all(|key| has_line(frontmatter, key))
-                {
-                    errors.push(Diagnostic { path: name.to_owned(), message: "Line 2: These fields look like Splat content. Restore their splat_ prefixes.".into() });
-                }
-                false
-            }
-        } else {
-            if normalized.trim_start().starts_with("splat_") {
-                errors.push(Diagnostic {
-                    path: name.to_owned(),
-                    message: "Line 1: Splat fields need an opening --- line.".into(),
-                });
-            }
-            false
-        }
-    };
-    (note, errors)
+    match splat_fields(text) {
+        Ok(note) => (note, Vec::new()),
+        Err(message) => (
+            false,
+            vec![Diagnostic {
+                path: name.to_owned(),
+                message: message.into(),
+            }],
+        ),
+    }
 }
 
 /// [`read_directory`], shared: later reads of unchanged notes return the same `Folder`.
 pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
-    /// Each file's links as it was walked: `None` when the last reading had the same text.
-    type Links = Vec<Option<Vec<uses::UseTarget>>>;
-    fn walk(
-        root: &Path,
-        current: &Path,
-        files: &mut Vec<(String, Text, bool)>,
-        errors: &mut Vec<Diagnostic>,
-        (previous, links): (Option<&Folder>, &mut Links),
-    ) -> Result<(), String> {
-        let mut report = |path: &Path, message: String| {
-            errors.push(Diagnostic {
-                path: path
-                    .strip_prefix(root)
-                    .unwrap_or(path)
-                    .to_string_lossy()
-                    .into_owned(),
-                message,
-            })
-        };
-        let listing = match std::fs::read_dir(current) {
-            Ok(listing) => listing,
-            Err(error) if current == root => return Err(crate::file_fault::on_read(root)(error)),
-            Err(error) => {
-                report(current, crate::file_fault::cause(&error));
-                return Ok(());
-            }
-        };
-        let mut paths = Vec::new();
-        for entry in listing {
-            match entry {
-                Ok(entry) => paths.push(entry.path()),
-                Err(error) => report(current, crate::file_fault::cause(&error)),
-            }
-        }
-        paths.sort();
-        for path in paths {
-            if path
-                .file_name()
-                .is_some_and(|name| name.to_string_lossy().starts_with('.'))
-            {
-                continue;
-            }
-            let meta = match unless_vanished(std::fs::symlink_metadata(&path)) {
-                Ok(Some(meta)) => meta,
-                Ok(None) => continue,
-                Err(message) => {
-                    errors.push(Diagnostic {
-                        path: path
-                            .strip_prefix(root)
-                            .unwrap_or(&path)
-                            .to_string_lossy()
-                            .into_owned(),
-                        message,
-                    });
-                    continue;
-                }
-            };
-            if meta.file_type().is_symlink() {
-                continue;
-            }
-            if meta.is_dir() {
-                walk(root, &path, files, errors, (previous, &mut *links))?
-            } else if is_note_file(&path) {
-                let text = match unless_vanished(std::fs::read_to_string(&path)) {
-                    Ok(Some(text)) => text,
-                    Ok(None) => continue,
-                    Err(message) => {
-                        errors.push(Diagnostic {
-                            path: path
-                                .strip_prefix(root)
-                                .unwrap_or(&path)
-                                .to_string_lossy()
-                                .into_owned(),
-                            message,
-                        });
-                        continue;
-                    }
-                };
-                let name = path
-                    .strip_prefix(root)
-                    .unwrap_or(&path)
-                    .to_string_lossy()
-                    .into_owned();
-                let (note, problems) = file_reading(&name, &text);
-                let named = !problems.is_empty();
-                errors.extend(problems);
-                // A problem names this file, and a repair needs its text.
-                let (kept, plain) = if note || named {
-                    (Text::Kept(text.into()), None)
-                } else {
-                    (Text::digest(&text), Some(text))
-                };
-                let text = plain.as_deref().or(kept.as_str()).unwrap_or_default();
-                // Its links, unless the last reading read the same text.
-                let same = previous.is_some_and(|previous| {
-                    previous
-                        .by_path
-                        .get(&name)
-                        .is_some_and(|&at| previous.texts[at].1 == kept)
-                });
-                let folder = name.rsplit_once('/').map_or("", |(folder, _)| folder);
-                links.push((!same).then(|| uses::of_file(text, folder, None)));
-                files.push((name, kept, note));
-            }
-        }
-        Ok(())
-    }
     // Pages name some folders by their canonical path. Both names share one reading.
     let key = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     // Pages often read the same folder at the same time. The later ones wait and reuse it.
@@ -1754,13 +1706,60 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
     let mut walked = Vec::new();
     let previous = read_cache::last(&key);
     let mut links = Vec::new();
-    walk(
-        root,
-        root,
-        &mut texts,
-        &mut walked,
-        (previous.as_deref(), &mut links),
-    )?;
+    let relative = |path: &Path| {
+        path.strip_prefix(root)
+            .unwrap_or(path)
+            .to_string_lossy()
+            .into_owned()
+    };
+    walk_files(root, &mut |file| {
+        let mut report = |WalkFault { path, message }| {
+            walked.push(Diagnostic {
+                path: relative(path),
+                message,
+            });
+        };
+        let path = match file {
+            Ok(path) if is_note_file(&path) => path,
+            Ok(_) => return,
+            Err(issue) => return report(issue),
+        };
+        let text = match unless_vanished(std::fs::read_to_string(&path)) {
+            Ok(Some(text)) => text,
+            Ok(None) => return,
+            Err(message) => {
+                return report(WalkFault {
+                    path: &path,
+                    message,
+                });
+            }
+        };
+        let fields = splat_fields(&text);
+        if let Err(message) = fields {
+            report(WalkFault {
+                path: &path,
+                message: message.into(),
+            });
+        }
+        let name = relative(&path);
+        // A problem names this file, and a repair needs its text.
+        let (kept, plain) = if fields == Ok(false) {
+            (Text::digest(&text), Some(text))
+        } else {
+            (Text::Kept(text.into()), None)
+        };
+        let text = plain.as_deref().or(kept.as_str()).unwrap_or_default();
+        let same = previous.as_ref().is_some_and(|previous| {
+            previous
+                .by_path
+                .get(&name)
+                .is_some_and(|&at| previous.texts[at].1 == kept)
+        });
+        let folder = name.rsplit_once('/').map_or("", |(folder, _)| folder);
+        links.push((!same).then(|| uses::of_file(text, folder, None)));
+        texts.push((name, kept, fields == Ok(true)));
+    })
+    .map_err(crate::file_fault::on_read(root))?;
     if let Some(found) = read_cache::find(&key, &texts, &walked) {
         return Ok(found);
     }

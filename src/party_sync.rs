@@ -400,12 +400,7 @@ pub struct Archived {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ArchivedSheet(PathBuf);
 
-impl crate::design::results::Owner for ArchivedSheet {
-    type Scope = ();
-    fn scope(&self) -> &() {
-        &()
-    }
-}
+crate::design::results::result_scope!(ArchivedSheet, ());
 
 impl crate::design::results::Kept for Archived {
     type Owner = ArchivedSheet;

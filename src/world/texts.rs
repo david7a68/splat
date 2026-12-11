@@ -110,9 +110,8 @@ pub enum Place {
 pub enum TextState {
     /// The words are saved, or wait for the timer.
     Writing,
-    /// The file changed on disk under unsaved words: the DM chooses. The draft's words and the
-    /// file's, for the comparison.
-    Conflict { draft: String, disk: String },
+    /// The file changed on disk under unsaved words: the DM chooses.
+    Conflict { disk: Arc<str> },
     /// The file is gone from its place.
     Missing,
     /// The last save failed; the words wait in the draft. Its words.
@@ -186,14 +185,13 @@ impl Text {
             // The bytes the save met (`FileDraft::disk`), as Splat reads them: a `\r\n` file
             // does not show every line as different.
             DraftState::Conflict { disk } => TextState::Conflict {
-                draft: self.draft.body.as_str().to_owned(),
                 disk: {
                     let text = crate::note_editor::normalise_line_endings(disk.as_str());
                     self.draft
                         .file
                         .split(&text)
                         .map_or(text.as_ref(), |(_, words)| words)
-                        .to_owned()
+                        .into()
                 },
             },
             DraftState::Missing { .. } => TextState::Missing,

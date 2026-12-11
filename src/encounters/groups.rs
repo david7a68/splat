@@ -641,41 +641,17 @@ impl GroupDraft {
             || self.baseline.as_deref() != Some(self.source.as_str())
     }
     fn text(&self) -> Result<String, String> {
-        let disk_source = self
-            .recovery
-            .change
-            .as_ref()
-            .and_then(|change| change.text.as_deref())
-            .unwrap_or(&self.source);
-        let source = if self.notes_saved() {
-            disk_source.to_owned()
-        } else {
-            splat::content::list_formats::with_prose(disk_source, &self.notes)?
-        };
-        let text = splat::content::formats::patch_model(
-            &source,
-            &[
-                ("splat_name", Some(self.name.clone().into())),
-                (
-                    "splat_encounter_group",
-                    Some(serde_yaml_ng::to_value(&self.setup).map_err(|e| e.to_string())?),
-                ),
-            ],
-        )?;
-        Ok(text)
-    }
-    fn comparison_text(&self, snapshot: &Snapshot) -> Result<String, String> {
-        super::disk::comparison_text(&self.path, self.text()?, snapshot)
+        let prose = (!self.notes_saved()).then(|| self.notes.as_str());
+        self.recovery.draft_text(
+            &self.source,
+            prose,
+            &self.name,
+            "splat_encounter_group",
+            &self.setup,
+        )
     }
     fn write_text(&self, snapshot: &Snapshot) -> Result<String, String> {
-        splat::content::list_formats::write_references(
-            &self.text()?,
-            snapshot
-                .catalogue
-                .entries
-                .values()
-                .map(|entry| &entry.entry),
-        )
+        super::disk::write_text(self.text()?, snapshot)
     }
 
     pub(super) fn add(&mut self, id: Uuid) {
@@ -970,7 +946,7 @@ impl GroupDraft {
     /// The group's disk conflict as data.
     pub(super) fn disk_view(&self, snapshot: &Snapshot) -> Option<super::disk::DiskView> {
         self.recovery
-            .view(&self.comparison_text(snapshot).ok()?, ("group", &self.name))
+            .view(&self.write_text(snapshot).ok()?, ("group", &self.name))
     }
     /// The DM's choice in the group's disk conflict: `keep` takes the file's place and text as
     /// the baseline, else the group's file is read again.
@@ -1239,23 +1215,13 @@ pub(super) fn claimed(catalogue: &Catalogue, campaign: Uuid) -> Vec<Arc<RunGroup
                 || "Two files claim this group.".to_owned(),
                 |note| note.word.clone(),
             );
+            let group = RunGroup::empty(e.entry.id, e.entry.path.clone(), e.entry.name.clone());
             Arc::new(RunGroup {
-                id: e.entry.id,
-                path: e.entry.path.clone(),
-                name: e.entry.name.clone(),
-                side: String::new(),
                 encounter: EncounterGroup::of(&e.entry)
                     .ok()
                     .and_then(|group| group.encounter),
-                encounter_name: None,
-                members: Vec::new(),
-                notes: String::new(),
-                xp: 0,
-                xp_unknown: Vec::new(),
-                unavailable: 0,
-                unavailable_members: Vec::new(),
                 problem: Some(problem),
-                warnings: Vec::new(),
+                ..group
             })
         })
         .collect()
@@ -1553,7 +1519,7 @@ impl Encounters {
         let snapshot = self.snapshot.as_ref()?;
         let draft = self.group_draft.as_ref()?;
         draft.recovery.view(
-            &draft.comparison_text(snapshot).unwrap_or_default(),
+            &draft.write_text(snapshot).unwrap_or_default(),
             ("group", &draft.name),
         )
     }
@@ -1693,55 +1659,6 @@ pub(super) fn change_words(
     } else {
         words.join(" · ")
     }
-}
-
-/// How a change row's value changes, as its drop-down offers it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ChangeKind {
-    Same,
-    Set,
-    Add,
-}
-
-impl ChangeKind {
-    fn of(value: Option<Change>) -> Self {
-        match value {
-            None => Self::Same,
-            Some(Change::Set(_)) => Self::Set,
-            Some(Change::Add(_)) => Self::Add,
-        }
-    }
-}
-
-/// One change on its own, for its row's preview and its own fault.
-fn single_change(label: &str, value: Option<Change>) -> Overrides {
-    let mut preview = Overrides::default();
-    match label {
-        "Maximum HP" => preview.max_hp = value,
-        "AC" => preview.armor_class = value,
-        "Initiative bonus" => preview.initiative_bonus = value,
-        "Speed" => preview.speed = value,
-        "Attack bonus" => {
-            preview.attack_bonus = value.and_then(|c| {
-                if let Change::Add(n) = c {
-                    Some(n)
-                } else {
-                    None
-                }
-            })
-        }
-        "Damage bonus" => {
-            preview.damage_bonus = value.and_then(|c| {
-                if let Change::Add(n) = c {
-                    Some(n)
-                } else {
-                    None
-                }
-            })
-        }
-        _ => {}
-    }
-    preview
 }
 
 impl ActFault<Refusal> {
@@ -1942,7 +1859,7 @@ fn next_revision() -> u64 {
 /// unchanged count means that no group of this page changed: a stored edit generation that a
 /// cache reads in constant time. Revisions themselves stay unique across threads.
 pub(super) fn revisions_issued() -> u64 {
-    ISSUED_HERE.with(std::cell::Cell::get)
+    ISSUED_HERE.get()
 }
 
 /// Remove the member at `index`: its data goes with the result to the page's store.
@@ -2286,13 +2203,7 @@ mod tests {
     use super::*;
 
     fn campaign(root: &std::path::Path) -> Campaign {
-        let campaign = Campaign {
-            id: Uuid::new_v4(),
-            name: "Arena".into(),
-            path: root.into(),
-            dndbeyond_campaign_id: None,
-            dndbeyond_campaign_name: None,
-        };
+        let campaign = Campaign::local(Uuid::new_v4(), "Arena", root);
         if campaign.path.is_dir() && !campaign.path.join("Campaign.md").exists() {
             crate::content_workspace::CampaignDocument::new(&campaign)
                 .unwrap()
@@ -2663,7 +2574,7 @@ mod tests {
         );
         assert!(encounters.search.is_empty());
         encounters.search = "scout".into();
-        encounters.start_new_draft();
+        encounters.new_encounter();
         assert!(encounters.search.is_empty());
     }
 
@@ -2701,13 +2612,7 @@ mod tests {
         draft.add(scout);
         draft.save(&campaign, &[]).unwrap();
         // Older files can share a name. Nothing saved through the app can.
-        splat_content_ui::test_support::write_note_fixture(
-            dir.path(),
-            "Patrol encounter.md",
-            None,
-            &splat::content::formats::fixture("Fixture.md", &format!("splat_id: {}\nsplat_kind: encounter\nsplat_name: Patrol\nsplat_encounter: {{roster: []}}\n", Uuid::new_v4()), "").expect("schema-2 fixture"),
-        )
-        .unwrap();
+        encounter_at(dir.path(), "Patrol encounter.md", "Patrol");
         let ctx = StateContext::new();
         let mut encounters = Encounters {
             snapshot: Some(Snapshot::load(&campaign, &[]).unwrap()),
@@ -2738,13 +2643,7 @@ mod tests {
         // A group keeps its own name through an edit.
         first.notes.replace("New words.");
         first.save(&campaign, &[]).unwrap();
-        splat_content_ui::test_support::write_note_fixture(
-            dir.path(),
-            "Ford.md",
-            None,
-            &splat::content::formats::fixture("Fixture.md", &format!("splat_id: {}\nsplat_kind: encounter\nsplat_name: Ford\nsplat_encounter: {{roster: []}}\n", Uuid::new_v4()), "").expect("schema-2 fixture"),
-        )
-        .unwrap();
+        encounter(dir.path(), "Ford");
         second.name = "ford".into();
         let error = second.save(&campaign, &[]).unwrap_err().into_text();
         assert!(error.contains("An encounter"), "{error}");
@@ -2755,29 +2654,21 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let campaign = campaign(dir.path());
         let scout = creature(dir.path(), "Scout");
-        let encounter = |name: &str| {
-            let id = Uuid::new_v4();
-            splat_content_ui::test_support::write_note_fixture(
-                dir.path(),
-                &format!("{name}.md"),
-                None,
-                &splat::content::formats::fixture("Fixture.md", &format!("splat_id: {id}\nsplat_kind: encounter\nsplat_name: {name}\nsplat_encounter: {{roster: []}}\n"), "").expect("schema-2 fixture"),
-            )
-            .unwrap();
-            id
-        };
-        let (bridge, shrine) = (encounter("Bridge"), encounter("Shrine"));
-        for owner in [bridge, shrine] {
-            let mut draft = GroupDraft::for_encounter(owner);
+        let (bridge, shrine) = (
+            encounter(dir.path(), "Bridge"),
+            encounter(dir.path(), "Shrine"),
+        );
+        let mut drafts = [
+            GroupDraft::for_encounter(bridge),
+            GroupDraft::for_encounter(shrine),
+            GroupDraft::new(),
+        ];
+        for draft in &mut drafts {
             draft.name = "Reinforcements".into();
             draft.add(scout);
             draft.save(&campaign, &[]).unwrap();
         }
-        // A group for any encounter is linked by name, so it can take a name only they have.
-        let mut free = GroupDraft::new();
-        free.name = "Reinforcements".into();
-        free.add(scout);
-        free.save(&campaign, &[]).unwrap();
+        let [_, _, mut free] = drafts;
         let mut encounters = Encounters {
             snapshot: Some(Snapshot::load(&campaign, &[]).unwrap()),
             ..Encounters::default()
@@ -2810,16 +2701,14 @@ mod tests {
         );
         // The saved runs: Bridge's unfinished run, listed with the snapshot's revision kept.
         let run = crate::encounter_run::SavedRunInfo {
-            path: std::path::PathBuf::from("bridge.json"),
             id: Some(Uuid::new_v4()),
             source: Some(bridge),
-            encounter: "Bridge".into(),
             label: "Round 2".into(),
-            standing: crate::encounter_run::Standing::Unfinished,
-            setup: false,
-            saved_at: None,
-            unsent: vec![],
-            seen: None,
+            ..crate::encounter_run::SavedRunInfo::fixture(
+                "bridge.json",
+                "Bridge",
+                crate::encounter_run::Standing::Unfinished,
+            )
         };
         encounters.snapshot.as_mut().unwrap().take_run_list(
             Ok(crate::encounter_run::RunFolder {
@@ -2892,14 +2781,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let campaign = campaign(dir.path());
         let scout = creature(dir.path(), "Scout");
-        let owner = Uuid::new_v4();
-        splat_content_ui::test_support::write_note_fixture(
-            dir.path(),
-            "Bridge.md",
-            None,
-            &splat::content::formats::fixture("Fixture.md", &format!("splat_id: {owner}\nsplat_kind: encounter\nsplat_name: Bridge\nsplat_encounter: {{roster: []}}\n"), "").expect("schema-2 fixture"),
-        )
-        .unwrap();
+        let owner = encounter(dir.path(), "Bridge");
         let ctx = StateContext::new();
         let mut encounters = Encounters::default();
         encounters.new_group_in_plan();
@@ -3211,124 +3093,100 @@ mod tests {
         assert_eq!(error, "Unknown creature: Not in this campaign’s packages.");
         assert!(!dir.path().join(&draft.path).exists());
 
-        // E2, R37: a missing part never hides a change that cannot stand. A blank name does
-        // not end the check before the member's fault is read, and the save row says the
-        // refusal, not a new draft's `New`.
-        use design::save_row::{Changed, DraftState, Primary, SaveWord};
-        let word = |draft: &GroupDraft, refusal: Option<&Refusal>| {
+        use design::save_row::{Changed, DraftState, InvalidCause, Primary, SaveWord};
+        let word = |draft: &GroupDraft, refusal: &Refusal| {
             DraftState::new(draft.origin(), Changed::Yes, Primary::Draft)
-                .check(save_row_diagnosis(refusal, draft.is_empty()))
+                .check(save_row_diagnosis(Some(refusal), draft.is_empty()))
                 .word()
         };
-        let snapshot = Snapshot::load(&campaign, &[]).unwrap();
-        draft.name.clear();
-        let refusal = draft.check(&snapshot, None).unwrap_err();
-        assert_eq!(
-            refusal.text(),
-            "Unknown creature: Not in this campaign’s packages.",
-            "a blank name and a member's fault: the member's fault"
-        );
-        assert!(matches!(word(&draft, Some(&refusal)), SaveWord::Invalid(_)));
-        // An empty new group whose name another group has: the taken name, not `New`.
         let scout = creature(dir.path(), "Scout");
         let mut other = GroupDraft::new();
         other.name = "Ash Pack".into();
         other.add(scout);
         other.save(&campaign, &[]).unwrap();
         let snapshot = Snapshot::load(&campaign, &[]).unwrap();
-        let mut empty = GroupDraft::new();
-        empty.name = "Ash Pack".into();
-        let refusal = empty.check(&snapshot, None).unwrap_err();
-        assert!(
-            refusal.text().starts_with("Another group is named"),
-            "{}",
-            refusal.text()
-        );
-        assert!(matches!(word(&empty, Some(&refusal)), SaveWord::Invalid(_)));
-        // With a name of its own it is a new group with only its name: `New`.
-        empty.name = "Ember Pack".into();
-        let refusal = empty.check(&snapshot, None).unwrap_err();
-        assert_eq!(word(&empty, Some(&refusal)), SaveWord::New);
-
-        // N1: in an encounter, a changed group's refusal is not hidden by another, new and
-        // empty group: the encounter says Invalid, not New. The new group alone is New.
-        let encounter_word = |groups: &[GroupDraft]| {
-            let super::super::OwnedGroupsFound { found, origin, .. } =
-                super::super::owned_groups_found(groups, &snapshot, Uuid::new_v4());
-            DraftState::new(
-                origin.unwrap_or(design::save_row::DraftOrigin::Saved),
-                Changed::Yes,
-                Primary::Draft,
-            )
-            .check(found)
-            .word()
-        };
-        let mut faulty = GroupDraft::new();
-        faulty.name = "Picket".into();
-        faulty.add(Uuid::new_v4());
+        draft.name.clear();
+        let mut taken = GroupDraft::new();
+        taken.name = "Ash Pack".into();
         let mut fresh = GroupDraft::new();
-        fresh.name = "Ash Hounds".into();
-        assert_eq!(encounter_word(std::slice::from_ref(&fresh)), SaveWord::New);
-        // R41 (s30 B11): its member's creature is not in the packages, a thing that is gone, so
-        // `Invalid` takes the warning tone that the member's row says it in.
-        assert!(matches!(
-            encounter_word(&[faulty, fresh]),
-            SaveWord::Invalid(design::save_row::InvalidCause::Missing)
-        ));
-        // Lead ruling 1 (s30 B11 F1): the most severe fault leads, in either order: inside a
-        // group (a count that cannot stand, an error, over a creature not in the packages, a
-        // warning) and across the encounter's groups, whose footer and cause come with it.
-        let missing_member = |name: &str| {
+        fresh.name = "Ember Pack".into();
+        for (group, text, expected) in [
+            (
+                draft,
+                "Unknown creature: Not in this campaign’s packages.",
+                SaveWord::Invalid(InvalidCause::Missing),
+            ),
+            (
+                taken,
+                "Another group is named",
+                SaveWord::Invalid(InvalidCause::Refused),
+            ),
+        ] {
+            let refusal = group.check(&snapshot, None).unwrap_err();
+            assert!(refusal.text().starts_with(text), "{refusal:?}");
+            assert_eq!(word(&group, &refusal), expected);
+        }
+        let refusal = fresh.check(&snapshot, None).unwrap_err();
+        assert_eq!(word(&fresh, &refusal), SaveWord::New);
+
+        let encounter = Uuid::new_v4();
+        let found =
+            |groups: &[GroupDraft]| super::super::owned_groups_found(groups, &snapshot, encounter);
+        let encounter_word = |groups: &[GroupDraft]| {
+            let groups = found(groups);
+            DraftState::new(groups.origin.unwrap(), Changed::Yes, Primary::Draft)
+                .check(groups.found)
+                .word()
+        };
+        let group_with = |name: &str, count| {
             let mut group = GroupDraft::new();
             group.name = name.into();
             group.add(Uuid::new_v4());
+            group.setup.members[0].count = count;
             group
         };
-        let refused_member = |name: &str| {
-            let mut group = missing_member(name);
-            group.setup.members[0].count = 0;
-            group
-        };
-        let mut pair = missing_member("Pair");
+        assert_eq!(encounter_word(std::slice::from_ref(&fresh)), SaveWord::New);
+        assert_eq!(
+            encounter_word(&[group_with("Picket", 1), fresh]),
+            SaveWord::Invalid(InvalidCause::Missing)
+        );
+
+        let mut pair = group_with("Pair", 1);
         pair.add(Uuid::new_v4());
         pair.setup.members[1].count = 0;
         for _ in 0..2 {
             let refusal = pair.check(&snapshot, None).unwrap_err();
-            assert_eq!(refusal.tone(), Tone::Error, "{refusal:?}");
+            assert_eq!(refusal.tone(), Tone::Error);
             assert!(refusal.text().contains("Count must be"), "{refusal:?}");
             pair.setup.members.reverse();
         }
-        for groups in [
-            [missing_member("Picket"), refused_member("Vanguard")],
-            [refused_member("Vanguard"), missing_member("Picket")],
-        ] {
-            let found = super::super::owned_groups_found(&groups, &snapshot, Uuid::new_v4());
-            assert_eq!(
-                found.found.cause(),
-                Some(design::save_row::InvalidCause::Refused)
-            );
+        let mut pair = [group_with("Picket", 1), group_with("Vanguard", 0)];
+        for _ in 0..2 {
+            let groups = found(&pair);
+            assert_eq!(groups.found.cause(), Some(InvalidCause::Refused));
+            let cause = groups.cause.as_deref().expect("the group fault is named");
+            assert!(cause.starts_with("Group Vanguard:"), "{cause}");
             assert!(
-                found
-                    .cause
-                    .as_deref()
-                    .is_some_and(|cause| cause.starts_with("Group Vanguard:")),
+                matches!(&groups.footer, Some(super::super::EncounterFault::Failed(words)) if words.starts_with("Group Vanguard:")),
                 "{:?}",
-                found.cause
+                groups.footer
             );
-            assert!(
-                matches!(&found.footer, Some(super::super::EncounterFault::Failed(words)) if words.starts_with("Group Vanguard:")),
-                "{:?}",
-                found.footer
-            );
+            pair.reverse();
         }
 
-        // F4: no editor opens a group whose note does not read: open gives an error.
-        let unreadable = dir.path().join(FOLDER).join("Broken.md");
+        let relative = format!("{FOLDER}/Broken.md");
+        let unreadable = dir.path().join(&relative);
         fs::create_dir_all(unreadable.parent().unwrap()).unwrap();
-        fs::write(&unreadable, "---\nsplat_kind: [encounter_group\n---\n").unwrap();
-        assert!(GroupDraft::open(dir.path(), &format!("{FOLDER}/Broken.md")).is_err());
-        fs::write(&unreadable, [0xff_u8, 0xfe, 0x00]).unwrap();
-        assert!(GroupDraft::open(dir.path(), &format!("{FOLDER}/Broken.md")).is_err());
+        for bytes in [
+            b"---\nsplat_kind: [encounter_group\n---\n".as_slice(),
+            &[0xff, 0xfe, 0x00],
+        ] {
+            fs::write(&unreadable, bytes).unwrap();
+            assert!(
+                GroupDraft::open(dir.path(), &relative).is_err(),
+                "{bytes:?}"
+            );
+        }
         fs::remove_file(&unreadable).unwrap();
 
         // F5 (B3b): the edit generation that keys the owned-group check counts this thread's
@@ -3363,7 +3221,7 @@ mod tests {
         saved.touch();
         let refusal = saved.check(&snapshot, None).unwrap_err();
         assert_eq!(
-            word(&saved, Some(&refusal)),
+            word(&saved, &refusal),
             SaveWord::Invalid(design::save_row::InvalidCause::Incomplete)
         );
     }
@@ -3593,72 +3451,51 @@ mod tests {
             snapshot: Some(Snapshot::load(&campaign, &[]).unwrap()),
             ..Encounters::default()
         };
-        let rows = |encounters: &Encounters, at: GroupAt| {
+        let mut draft = super::super::Draft::open(dir.path(), "Arena.md").unwrap();
+        draft.name = "Ambush".into();
+        for (at, open, expected) in [
+            (
+                GroupAt::Open,
+                None,
+                vec![("North/Ambush.md", north), ("South/Ambush.md", south)],
+            ),
+            (
+                GroupAt::Owned(0),
+                Some(draft),
+                vec![
+                    ("North/Ambush.md", north),
+                    ("South/Ambush.md", south),
+                    ("Arena.md", arena),
+                ],
+            ),
+        ] {
+            encounters.draft = open;
             let matches = encounters.belongs_find(at, "ambush");
-            encounters.belongs_rows(at, &matches, 0..matches.len())
-        };
-        // Two of one name come in load order, so the checks sort them; `position` must
-        // name the place each one was drawn at.
-        let sorted = |found: &[view::BelongsRow]| {
-            let mut pairs = found
-                .iter()
-                .map(|row| (row.detail.clone(), row.id))
-                .collect::<Vec<_>>();
-            pairs.sort_by_key(|(detail, _)| format!("{detail:?}"));
-            pairs
-        };
-        let place =
-            |found: &[view::BelongsRow], id: Uuid| found.iter().position(|row| row.id == id);
-        let found = rows(&encounters, GroupAt::Open);
-        let file = |path: &str| Some(BelongsDetail::File(path.to_owned()));
-        assert_eq!(
-            sorted(&found),
-            [
-                (file("North/Ambush.md"), north),
-                (file("South/Ambush.md"), south)
-            ],
-            "two of one name show their folders"
-        );
-        let matches = encounters.belongs_find(GroupAt::Open, "ambush");
-        for id in [north, south] {
-            assert_eq!(
-                encounters.belongs_position(GroupAt::Open, &matches, id),
-                place(&found, id)
-            );
-        }
-        // The Arena encounter is open, renamed Ambush: its draft is a row of its own, which
-        // says its saved file, and the other two keep theirs.
-        let mut open = super::super::Draft::open(dir.path(), "Arena.md").unwrap();
-        open.name = "Ambush".into();
-        encounters.draft = Some(open);
-        let found = rows(&encounters, GroupAt::Owned(0));
-        assert_eq!(
-            sorted(&found),
-            [
-                (file("Arena.md"), arena),
-                (file("North/Ambush.md"), north),
-                (file("South/Ambush.md"), south),
-            ],
-            "the renamed draft and the two it clashes with each say their file"
-        );
-        assert_eq!(
-            found.last().map(|row| row.id),
-            Some(arena),
-            "the draft comes last"
-        );
-        let matches = encounters.belongs_find(GroupAt::Owned(0), "ambush");
-        for id in [north, south, arena] {
-            assert_eq!(
-                encounters.belongs_position(GroupAt::Owned(0), &matches, id),
-                place(&found, id)
-            );
+            let rows = encounters.belongs_rows(at, &matches, 0..matches.len());
+            assert_eq!(rows.len(), expected.len());
+            for (path, id) in expected {
+                let position = rows.iter().position(|row| row.id == id).expect(path);
+                assert_eq!(
+                    rows[position].detail,
+                    Some(BelongsDetail::File(path.into()))
+                );
+                assert_eq!(
+                    encounters.belongs_position(at, &matches, id),
+                    Some(position)
+                );
+            }
+            if matches!(at, GroupAt::Owned(_)) {
+                assert_eq!(rows.last().map(|row| row.id), Some(arena));
+            }
         }
         // A new encounter, never saved, of that name says so.
         let mut new = super::super::Draft::new();
         new.name = "Ambush".into();
         let new_id = new.id;
         encounters.draft = Some(new);
-        let found = rows(&encounters, GroupAt::Owned(0));
+        let at = GroupAt::Owned(0);
+        let matches = encounters.belongs_find(at, "ambush");
+        let found = encounters.belongs_rows(at, &matches, 0..matches.len());
         assert_eq!(
             found.last().map(|row| (row.id, row.detail.clone())),
             Some((new_id, Some(BelongsDetail::Unsaved)))

@@ -1,5 +1,7 @@
 //! Shared UI parts. Screens compose these instead of styling widgets themselves.
-use super::{comparison::Comparison, icons, tokens::*};
+#[cfg(test)]
+use super::comparison::aligned;
+use super::{icons, tokens::*};
 
 /// [`words_that_fit`] with any measure of a line's width (the GPUI text system's).
 pub fn words_that_fit_by(text: &str, width: f32, measure: impl Fn(&str) -> f32) -> String {
@@ -127,13 +129,18 @@ pub fn hp_state(hp: Option<i64>, max: Option<i64>) -> HpState {
 }
 
 pub fn hp_color(state: HpState) -> Color {
-    let hp = colors().hp;
-    match state {
-        HpState::Unknown => hp.unknown,
-        HpState::Healthy => hp.healthy,
-        HpState::Damaged => hp.damaged,
-        HpState::Bloodied => hp.bloodied,
-        HpState::Zero => hp.zero,
+    colors().hp.for_state(state)
+}
+
+impl<C> Hp<C> {
+    pub fn for_state(self, state: HpState) -> C {
+        match state {
+            HpState::Unknown => self.unknown,
+            HpState::Healthy => self.healthy,
+            HpState::Damaged => self.damaged,
+            HpState::Bloodied => self.bloodied,
+            HpState::Zero => self.zero,
+        }
     }
 }
 
@@ -193,7 +200,7 @@ pub fn count(n: usize, one: &str, many: &str) -> String {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tone {
     Info,
     Success,
@@ -202,8 +209,11 @@ pub enum Tone {
 }
 
 impl Tone {
-    pub(super) fn parts(self) -> (&'static str, Color) {
-        let result = colors().result;
+    pub fn parts(self) -> (&'static str, Color) {
+        self.parts_in(colors().result)
+    }
+
+    pub fn parts_in<C>(self, result: ResultTones<C>) -> (&'static str, C) {
         match self {
             Self::Info => (icons::INFO, result.info),
             Self::Success => (icons::SUCCESS, result.success),
@@ -272,7 +282,7 @@ pub fn side_panel_width(available: f32) -> f32 {
 /// Consecutive differing lines are one destination for Next difference.
 #[cfg(test)]
 pub fn comparison_changes(draft: &str, disk: &str) -> (usize, Vec<usize>) {
-    let comparison = Comparison::new([draft, disk]);
+    let comparison = aligned([draft, disk]);
     (comparison.changed, comparison.groups)
 }
 
@@ -317,67 +327,37 @@ fn adjacent_draft_lines_form_one_change() {
 /// The comparison's summary: the count, then the nearest heading at or above `line` of the left
 /// column (`5 lines differ · Under the heading “Actions”`).
 pub fn comparison_summary_words(count: &str, lines: &[Option<&str>], line: usize) -> String {
-    let heading = lines
-        .iter()
-        .take(line + 1)
-        .rev()
-        .flatten()
-        .find(|line| line.trim_start().starts_with('#'));
-    heading.map_or_else(
-        || count.to_owned(),
-        |heading| {
-            format!(
-                "{count} · Under the heading “{}”",
-                heading.trim_start_matches('#').trim()
-            )
-        },
+    under_heading(
+        count.to_owned(),
+        lines.iter().take(line + 1).rev().flatten().copied(),
     )
 }
 
-/// A draft and the file's text aligned line by line, for a UI that draws the comparison itself
-/// (the GPUI port): the same alignment, count and change groups `draft_comparison_labeled` uses.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ComparedLines {
-    /// Each row's line of the draft and of the file; `None` where that side has no line.
-    pub rows: Vec<[Option<String>; 2]>,
-    /// How many rows differ.
-    pub changed: usize,
-    /// The row where each change starts.
-    pub groups: Vec<usize>,
+fn under_heading<'a>(count: String, mut above: impl Iterator<Item = &'a str>) -> String {
+    match above.find(|words| words.trim_start().starts_with('#')) {
+        Some(heading) => format!(
+            "{count} · Under the heading “{}”",
+            heading.trim_start_matches('#').trim()
+        ),
+        None => count,
+    }
 }
 
-impl ComparedLines {
-    /// Align `draft` and `disk` (about n × m line comparisons: keep the result while both texts
-    /// stay the same).
-    pub fn of(draft: &str, disk: &str) -> Self {
-        let comparison = Comparison::new([draft, disk]);
-        let [left, right] = comparison.columns;
-        Self {
-            rows: left
-                .into_iter()
-                .zip(right)
-                .map(|(left, right)| [left.map(str::to_owned), right.map(str::to_owned)])
-                .collect(),
-            changed: comparison.changed,
-            groups: comparison.groups,
-        }
-    }
-
-    /// The summary over the comparison at change `group` (the first when there is none):
-    /// `No lines differ`, or the count and the heading the change is under.
-    pub fn summary(&self, group: Option<usize>) -> String {
-        if self.groups.is_empty() {
-            return "No lines differ".into();
-        }
-        let line = group
-            .and_then(|at| self.groups.get(at))
-            .copied()
-            .unwrap_or(self.groups[0]);
-        let left: Vec<Option<&str>> = self.rows.iter().map(|row| row[0].as_deref()).collect();
-        comparison_summary_words(
-            &super::count(self.changed, "line differs", "lines differ"),
-            &left,
-            line,
+impl super::comparison::Aligned {
+    /// The heading at an aligned row, with the number of differing lines.
+    pub fn summary_at(&self, line: usize) -> String {
+        let count = if self.groups.is_empty() {
+            "No lines differ".to_owned()
+        } else {
+            super::count(self.changed, "line differs", "lines differ")
+        };
+        under_heading(
+            count,
+            self.rows
+                .iter()
+                .take(line + 1)
+                .rev()
+                .filter_map(|row| row[0].as_deref()),
         )
     }
 }

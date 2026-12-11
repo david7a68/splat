@@ -23,7 +23,7 @@ use std::{
     hash::{Hash, Hasher},
     marker::PhantomData,
     rc::Rc,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, mpsc},
     time::{Duration, Instant},
 };
 
@@ -241,6 +241,20 @@ impl StateContext {
         self.0.waker.clone()
     }
 
+    /// Run one job in the background and wake the window after sending its answer.
+    pub fn background<T: Send + 'static>(
+        &self,
+        work: impl FnOnce() -> T + Send + 'static,
+    ) -> mpsc::Receiver<T> {
+        let (send, receive) = mpsc::channel();
+        let waker = self.waker();
+        std::thread::spawn(move || {
+            let _ = send.send(work());
+            waker.request_repaint();
+        });
+        receive
+    }
+
     /// Ask for a frame now.
     #[cfg_attr(any(test, feature = "test-support"), track_caller)]
     pub fn request_repaint(&self) {
@@ -290,6 +304,16 @@ impl StateContext {
             }
         }
     }
+}
+
+/// Wait for a single answer in a test, then leave that answer or disconnect for the usual poll.
+#[cfg(any(test, feature = "test-support"))]
+pub fn wait_for_answer<T>(receiver: &mut mpsc::Receiver<T>) {
+    let (send, ready) = mpsc::channel();
+    if let Ok(answer) = receiver.recv() {
+        let _ = send.send(answer);
+    }
+    *receiver = ready;
 }
 
 #[cfg(test)]

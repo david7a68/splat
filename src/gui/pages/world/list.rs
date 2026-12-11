@@ -608,14 +608,9 @@ fn row(
             )
             .into_any_element()
         }
-        Flat::BrokenHeading(count) => kit::heading(
-            kit::Heading::Group {
-                title: "Cannot be read",
-                count: *count,
-            },
-            false,
-        )
-        .into_any_element(),
+        Flat::BrokenHeading(count) => {
+            kit::group_heading("Cannot be read", *count, false).into_any_element()
+        }
         Flat::Broken { path, cause, hover } => {
             let open = entity
                 .upgrade()
@@ -629,14 +624,9 @@ fn row(
                 (press(entity, keys, at), keys.listed()),
             )
         }
-        Flat::DraftHeading(count) => kit::heading(
-            kit::Heading::Group {
-                title: "Repair drafts",
-                count: *count,
-            },
-            false,
-        )
-        .into_any_element(),
+        Flat::DraftHeading(count) => {
+            kit::group_heading("Repair drafts", *count, false).into_any_element()
+        }
         Flat::Draft(path) => {
             kit::two_line_row(("world-draft", at), path.clone(), "Unsaved repair", false)
                 .listed(keys.listed())
@@ -759,10 +749,7 @@ fn marked_line(detail: &str, terms: &[String]) -> impl IntoElement {
         Some(rest) => (Some(icons::WARN), rest.trim_start().to_owned()),
         None => (None, detail.to_owned()),
     };
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
+    kit::h_flex()
         .gap(theme::XS)
         .min_w_0()
         .when_some(mark, |line, mark| {
@@ -796,9 +783,7 @@ fn broken_row(
                 .selected(open)
                 .on_click(press)
                 .child(
-                    div()
-                        .flex()
-                        .flex_col()
+                    kit::v_flex()
                         .min_w_0()
                         .flex_1()
                         .py(theme::XS)
@@ -812,17 +797,11 @@ fn broken_row(
                             path.to_owned(),
                         ))
                         .child(
-                            div()
-                                .flex()
-                                .flex_row()
+                            kit::flex_row()
                                 .items_start()
                                 .gap(theme::XS)
                                 .child(kit::icon(icons::ERROR, theme::Type::Small, c.result.error))
-                                .child(
-                                    kit::text(theme::Type::Small, c.muted, cause.to_owned())
-                                        .flex_1()
-                                        .min_w_0(),
-                                ),
+                                .child(kit::secondary_text(cause.to_owned()).flex_1().min_w_0()),
                         ),
                 ),
         )
