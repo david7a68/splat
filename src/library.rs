@@ -6399,6 +6399,15 @@ mod tests {
                 .find(|note| note.owner.key() == owner && note.path == path)
                 .unwrap_or_else(|| panic!("{path} is listed"))
         };
+        let broken = note(OwnerKey::Package(module.id), "Broken.md");
+        assert!(broken.error.is_some() && broken.entry.is_none());
+        assert_eq!(broken.text.as_str(), unknown_schema);
+        assert!(
+            loaded
+                .diagnostic_texts()
+                .iter()
+                .any(|text| text.starts_with("Broken.md"))
+        );
         for (owner, path) in [
             (OwnerKey::Package(module.id), "Bad.md"),
             (OwnerKey::Campaign(campaign.id), "Notes/Bad.md"),

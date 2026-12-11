@@ -3093,12 +3093,12 @@ mod tests {
             ),
             (
                 taken,
-                "Another group is named",
+                "Another group is named Ash Pack. Choose another name.",
                 SaveWord::Invalid(InvalidCause::Refused),
             ),
         ] {
             let refusal = group.check(&snapshot, None).unwrap_err();
-            assert!(refusal.text().starts_with(text), "{refusal:?}");
+            assert_eq!(refusal.text(), text);
             assert_eq!(word(&group, &refusal), expected);
         }
         let refusal = fresh.check(&snapshot, None).unwrap_err();
