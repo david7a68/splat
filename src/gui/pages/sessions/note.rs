@@ -636,7 +636,9 @@ fn drawn_editor(
 /// A pressed note link, by the note it names (the Reader's typed routing, `on_note`): the one
 /// routing for Read and for the editor's drawn blocks and source, so they cannot differ. Every
 /// other link keeps the Reader's own (a web link opens the browser).
-fn follow_link(cx: &mut Context<SplatRoot>) -> impl Fn(&str, &mut Window, &mut App) + 'static {
+pub(super) fn follow_link(
+    cx: &mut Context<SplatRoot>,
+) -> impl Fn(&str, &mut Window, &mut App) + 'static {
     kit::on_edit(cx, |root, target: &str| {
         let index = root.app.lookup.index();
         root.app.sessions.gv_open_link(index.as_deref(), target);
