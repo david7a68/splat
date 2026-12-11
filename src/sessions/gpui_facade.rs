@@ -12,7 +12,7 @@ use crate::state_context::StateContext;
 use crate::timeline::Book;
 use crate::timeline::EventDisplay as _;
 use splat_content_ui::note_editor::history::{Applied, BodyRevision, Edit, Snapshot};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 /// The New session form (or Session details) as the view draws it.
@@ -3921,9 +3921,9 @@ pub struct TemplateView {
     pub name: String,
     /// A campaign template: its file, its draft's words and state, and its menu's word
     /// (`Delete`, or `Go back to built-in`).
-    pub file: Option<(PathBuf, String, DraftState, &'static str)>,
+    pub file: Option<(PathBuf, Snapshot, DraftState, &'static str)>,
     /// A built-in template: its words, read-only, with `Customize`.
-    pub built_in: Option<String>,
+    pub built_in: Option<&'static str>,
 }
 
 impl Sessions {
@@ -3972,7 +3972,8 @@ impl Sessions {
         let template = &self.templates[index];
         let built_in = crate::sessions::BUILT_IN_TEMPLATES
             .iter()
-            .any(|(other, _)| *other == template.name);
+            .find(|(other, _)| *other == template.name)
+            .map(|(_, words)| *words);
         Some(TemplateView {
             name: template.name.clone(),
             file: template
@@ -3982,32 +3983,55 @@ impl Sessions {
                 .map(|(path, draft)| {
                     (
                         path,
-                        draft.body.as_str().to_owned(),
+                        draft.body.snapshot(),
                         draft.state.clone(),
-                        if built_in {
+                        if built_in.is_some() {
                             "Go back to built-in"
                         } else {
                             "Delete"
                         },
                     )
                 }),
-            built_in: template.path.is_none().then(|| template.body.clone()),
+            built_in: built_in.filter(|_| template.path.is_none()),
         })
     }
 
-    /// The DM's edit of the template's words.
-    pub fn gv_template_edited(&mut self, words: &str) {
-        if let Some(draft) = &mut self.template_draft
-            && !draft.body.same_words(words)
-        {
-            let _ = draft.body.own(|body| body.replace(words.to_owned()));
+    /// A delayed edit or Undo belongs to the file its editor showed. Only a change
+    /// to that file starts the save timer and ends its delete result.
+    fn change_template<T>(
+        &mut self,
+        path: &Path,
+        change: impl FnOnce(&mut splat_content_ui::note_draft::NoteBody) -> T,
+    ) -> Option<(T, Snapshot)> {
+        let draft = self
+            .template_draft
+            .as_mut()
+            .filter(|draft| draft.path == path)?;
+        let before = draft.body.revision();
+        let result = change(&mut draft.body);
+        if draft.body.revision() != before {
             draft.edited();
-            let template = super::kept::Template {
-                root: self.folder.clone().unwrap_or_default(),
-                path: draft.path.clone(),
-            };
-            self.deleted_templates.owner_changed(&template);
+            self.deleted_templates
+                .owner_changed(&super::kept::Template {
+                    root: self.folder.clone().unwrap_or_default(),
+                    path: draft.path.clone(),
+                });
         }
+        Some((result, draft.body.snapshot()))
+    }
+
+    pub fn gv_template_edit(
+        &mut self,
+        path: &Path,
+        base: BodyRevision,
+        edit: Edit,
+    ) -> Option<(Applied, Snapshot)> {
+        self.change_template(path, |body| body.edit(base, edit))
+    }
+
+    pub fn gv_template_step(&mut self, path: &Path, back: bool) -> Option<Snapshot> {
+        self.change_template(path, |body| body.step(back))
+            .map(|(_, now)| now)
     }
 
     /// Ctrl+S in the template.

@@ -4,8 +4,8 @@
 use super::footer;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
-    AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, SharedString,
-    Styled, Window, div, px,
+    AnyElement, Context, ElementId, IntoElement, ParentElement, SharedString, Styled, Window, div,
+    px,
 };
 use std::rc::Rc;
 use theme::{Density, L, S, Type, colors};
@@ -26,7 +26,7 @@ pub(super) fn render(
     if narrow && sessions.gv_templates_list_only() {
         return list(root, true, cx);
     }
-    let editor = editor(root, template, cx);
+    let editor = editor(root, template, window, cx);
     if narrow {
         let back = kit::Button::quiet("templates-all", "All templates")
             .icon(icons::HISTORY_BACK)
@@ -169,6 +169,7 @@ fn commands(root: &mut SplatRoot, name: &str) -> Vec<kit::RowCommand<SplatRoot>>
 fn editor(
     root: &mut SplatRoot,
     template: Option<crate::sessions::page::gpui_facade::TemplateView>,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
@@ -181,7 +182,7 @@ fn editor(
             .gap(L)
             .min_h(Density::Scan.control())
             .child(kit::text(Type::Section, c.text, template.name.clone()).flex_1());
-        let words: AnyElement = if let Some((path, words, state, word)) = template.file {
+        let words: AnyElement = if let Some((path, now, state, word)) = template.file {
             let status = crate::sessions::page::Sessions::gv_template_status(&state);
             line = line.child(kit::status(&kit::Status::of(&status))).child(
                 kit::MenuButton::new(
@@ -196,26 +197,50 @@ fn editor(
                     },
                 ))),
             );
-            // The pane's width, styled as the note's source is (the full pane, headings bold,
-            // `{{…}}` muted).
-            div()
-                .key_context("SessionTemplate")
-                .size_full()
-                .child(
-                    kit::TextEditor::new(id(format!("template-text-{}", path.display())), words)
-                        .name("Template text")
-                        .focus(focus)
-                        .text_type(Type::Prose)
-                        .markdown_source()
-                        .fill()
-                        .on_note_link(kit::on_edit(cx, |root, target: &str| {
-                            let index = root.app.lookup.index();
-                            root.app.sessions.gv_open_link(index.as_deref(), target);
-                        }))
-                        .on_change(kit::on_edit(cx, |root, words: &str| {
-                            root.app.sessions.gv_template_edited(words);
-                        })),
-                )
+            let id = id(format!("template-text-{}", path.display()));
+            let handle = window
+                .use_keyed_state(id.clone(), cx, |window, cx| {
+                    kit::NoteHandle::new("", window, cx)
+                })
+                .read(cx)
+                .clone();
+            if focus {
+                handle.follow(&now, window, cx);
+                handle.focus(window, cx);
+            }
+            let path = Rc::<std::path::Path>::from(path);
+            let edited = path.clone();
+            let (on_edit, on_step) = (cx.weak_entity(), cx.weak_entity());
+            kit::NoteEditor::new(id, now, crate::gui::links::note_links(root, cx))
+                .handle(&handle)
+                .name("Template text")
+                .file(path.clone())
+                .fill()
+                .on_note_link(super::note::follow_link(cx))
+                .on_edit(move |edit, base, _, cx| {
+                    on_edit
+                        .update(cx, |root, cx| {
+                            let (applied, now) =
+                                root.app.sessions.gv_template_edit(&edited, base, edit)?;
+                            cx.notify();
+                            Some(kit::EditAnswer {
+                                applied: Some(applied),
+                                now,
+                            })
+                        })
+                        .ok()
+                        .flatten()
+                })
+                .on_step(move |back, _, cx| {
+                    on_step
+                        .update(cx, |root, cx| {
+                            let now = root.app.sessions.gv_template_step(&path, back)?;
+                            cx.notify();
+                            Some(now)
+                        })
+                        .ok()
+                        .flatten()
+                })
                 .into_any_element()
         } else {
             let read_only = kit::Status::new(icons::READ_ONLY, "Read-only", c.document.read_only);
@@ -228,9 +253,10 @@ fn editor(
             );
             kit::scroll_column(
                 "template-built-in",
-                div()
-                    .max_w(theme::READER_MEASURE)
-                    .child(source_read_only(template.built_in.unwrap_or_default())),
+                div().max_w(theme::READER_MEASURE).child(
+                    kit::markdown("template-preview", template.built_in.unwrap_or_default())
+                        .written(),
+                ),
             )
             .into_any_element()
         };
@@ -310,19 +336,5 @@ fn new_template(
             })),
         ))
         .children(blocked.map(|reason| kit::secondary_text(reason).pt(px(4.0))))
-        .into_any_element()
-}
-
-/// A built-in template's words, read-only, with the looks the note's editor gives its source
-/// (`kit::markdown_source`): headings bold, markup and `{{…}}` faint.
-fn source_read_only(words: String) -> AnyElement {
-    let c = colors();
-    let highlights: Vec<_> = kit::markdown_source::style(&words)
-        .decorations
-        .into_iter()
-        .map(|decoration| (decoration.range, decoration.style))
-        .collect();
-    kit::text(Type::Prose, c.text, "")
-        .child(gpui::StyledText::new(words).with_highlights(highlights))
         .into_any_element()
 }

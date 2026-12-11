@@ -7824,7 +7824,17 @@ mod tests {
         sessions.set_folder_text("Empty");
         // A template can fail its first save at the folder change itself.
         sessions.select_template("One");
-        sessions.gv_template_edited("The party reached the river.");
+        use splat_content_ui::note_editor::history::{Edit, Exact, selection_in};
+        let (path, now, ..) = sessions.gv_template().unwrap().file.unwrap();
+        let range = 0..now.words.len();
+        let edit = Edit::Exact(Exact::Replace {
+            before: selection_in(&now.words, range.clone(), false),
+            range,
+            text: "The party reached the river.".to_owned(),
+        });
+        sessions
+            .gv_template_edit(&path, now.revision, edit)
+            .unwrap();
         sessions.template_draft.as_mut().unwrap().failing_write = Some(28);
         sessions.folder_act(&book, FolderAct::WithoutMoving);
         assert!(

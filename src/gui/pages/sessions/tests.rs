@@ -268,8 +268,15 @@ fn session_notes_main_states() {
     // Templates: the built-in one, a customized copy, a new one, and a deleted one.
     shell.click("Templates");
     shell.capture("session-notes__29-templates-built-in__1200x800");
+    let title = "Session {{number}}: {{title}}";
+    let built_in = shell.shows_text(title);
     shell.click("Customize");
     shell.capture("session-notes__30-templates-own__1200x800");
+    let own_title = shell.shows_text(title);
+    assert!(
+        built_in && own_title,
+        "draw the heading with literal placeholders before ({built_in}) and after Customize ({own_title})"
+    );
     // The DM's copy is edited, and the edit is saved with it.
     shell.click("Template text");
     shell.press("ctrl-end");
@@ -1428,7 +1435,15 @@ fn close_retries_the_note_and_template() {
             .expect("the template file");
         shell.click("Template text");
         shell.press("ctrl-end");
+        let mark = "<!-- splat:check journey=j-1 at=12 sum=9f3a -->";
+        shell.insert_text(&format!("{mark}\n\n"));
+        // A capture saves pending changes. Leave the last words for the close retry.
+        shell.capture(&format!("session-template__01-edit__{w}x{h}"));
         shell.type_text("A future journey.");
+        assert!(
+            shell.shows_text("Session {{number}}: {{title}}") && shell.shows_text("⋯"),
+            "the template draws the title and folds the comment above the edited paragraph"
+        );
         set_note(&mut shell, "The party arrived.");
         let closes = shell.update(|root, window, cx| {
             root.app.sessions.gv_fail_note_writes(Some(28));
@@ -1445,12 +1460,23 @@ fn close_retries_the_note_and_template() {
             "both failed drafts can retry"
         );
         shell.capture(&format!("session-close__01-retry__{w}x{h}"));
+        assert!(
+            !std::fs::read_to_string(&template)
+                .unwrap()
+                .contains("A future journey."),
+            "the template still needs the retry"
+        );
         shell.click("Save and close");
         assert!(shell.bounds("Keep editing").is_some());
         assert!(
             std::fs::read_to_string(&template)
                 .unwrap()
                 .contains("A future journey.")
+        );
+        assert_eq!(
+            std::fs::read_to_string(&template).unwrap(),
+            format!("# Session {{{{number}}}}: {{{{title}}}}\n\n{mark}\n\nA future journey."),
+            "the saved template keeps the placeholders and the whole folded comment"
         );
         assert!(
             !std::fs::read_to_string(&note)
@@ -6438,11 +6464,15 @@ fn a_template_field_keeps_its_own_text_history() {
     let words = |shell: &mut Shell| {
         shell
             .update_app(|app| app.sessions.gv_template())
-            .and_then(|view| view.file.map(|(_, words, ..)| words))
+            .and_then(|view| view.file.map(|(_, now, ..)| now.words.to_string()))
             .expect("a template of the campaign")
     };
     shell.click("id:template-row-Downtime");
     let downtime = words(&mut shell);
+    let old_path = shell
+        .update_app(|app| app.sessions.gv_template())
+        .and_then(|view| view.file.map(|(path, ..)| path))
+        .unwrap();
     shell.click("Template text");
     shell.press("ctrl-end");
     shell.type_text("Dusk!");
@@ -6478,6 +6508,9 @@ fn a_template_field_keeps_its_own_text_history() {
     shell.press("ctrl-end enter enter");
     shell.type_text("- Oars");
     let listed = words(&mut shell);
+    // A delayed Undo from the previous editor cannot take Travel's last edit.
+    shell.update_app(|app| app.sessions.gv_template_step(&old_path, true));
+    assert_eq!(words(&mut shell), listed, "Downtime cannot undo Travel");
     shell.press("enter");
     assert_eq!(
         words(&mut shell),
