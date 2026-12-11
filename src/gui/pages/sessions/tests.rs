@@ -291,6 +291,16 @@ fn session_notes_main_states() {
         "Ctrl+S saves the template: {saved:?}"
     );
     shell.type_in("New template", "Downtime");
+    assert!(
+        !shell.update(|root, window, cx| root.should_close(window, cx)),
+        "the template name waits for Create"
+    );
+    assert!(shell.bounds("Keep editing").is_some() && shell.bounds("Save and close").is_none());
+    shell.press("escape");
+    assert_eq!(
+        shell.read(|root| root.app.sessions.gv_new_template_name().map(str::to_owned)),
+        Some("Downtime".to_owned())
+    );
     shell.capture("session-notes__31-templates-new__1200x800");
     shell.click_through(&["Create template", "id:template-more-button", "Delete"]);
     shell.capture("session-notes__32-templates-deleted__1200x800");
@@ -916,6 +926,13 @@ fn session_recording_states() {
         shell.texts()
     );
     shell.capture("session-recording__24-marker-added__1200x800");
+    shell.click("00:10:00");
+    assert!(
+        shell.bounds("On the timeline").is_some(),
+        "the saved marker opens with its own event"
+    );
+    shell.capture("session-recording__25-marked-transcript__1200x800");
+    shell.click("Back to recordings");
     // The marker's event opens on the Timeline, and back to the recording. Leaving the tab ends the
     // marker's result (its owner event).
     shell.click("On the timeline");
@@ -928,6 +945,105 @@ fn session_recording_states() {
         "Undo add Rest at the mill",
         "the marker's result ended when the DM left the tab",
     );
+    // A second identical comment must open at its own sentence, even in one long part.
+    let recording = shell.update(|root, _, _| {
+        let app = &mut root.app;
+        app.sessions
+            .gv_recording_rows(&app.processing, &app.timeline)[0]
+            .path
+            .clone()
+    });
+    let marked = crate::processing::marked_path(&recording);
+    let original = std::fs::read_to_string(&marked).unwrap();
+    let long = "Along the river.\n\n".repeat(65);
+    let ford = r#"<!-- splat:event kind="short_rest" at="00:12:00" title="Camp" place="Ford" duration="1 hour" -->"#;
+    let mill = ford.replace("Ford", "Mill").replace("1 hour", "8 hours");
+    let words = |one: &str, two: &str| {
+        format!(
+            "## 00:00:00\n\nBefore.\n\n## 00:10:00\n\n{one}\nFirst sentence.\n\n{long}{two}\nSecond sentence.\n\n{long}"
+        )
+    };
+    let replace = |shell: &mut Shell, text: &str| {
+        std::fs::write(&marked, text).unwrap();
+        shell.update(|root, _, cx| {
+            root.app.sessions.simulate_recordings_read();
+            cx.notify();
+        });
+    };
+    let second = format!("id:marker-at-{}-1", recording.display());
+    replace(&mut shell, &words(ford, ford));
+    shell.click(&second);
+    let line = shell.bounds("Marker line").expect("the second marker");
+    let column = shell.bounds("Recording text").unwrap();
+    assert!(
+        (line.top() - column.top()).abs() < px(1.0) && shown(&mut shell, "Second sentence."),
+        "the second occurrence opens at the top of the text"
+    );
+    shell.capture("session-recording__26-second-marker__1200x800");
+    shell.scroll(
+        column.center(),
+        gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(200.0))),
+        gpui::Modifiers::default(),
+    );
+    shell.settle();
+    assert!(
+        shell.bounds("Marker line").unwrap().top() > column.top() + px(50.0),
+        "the reader keeps the DM’s own scroll"
+    );
+    shell.click("Back to recordings");
+    shell.click("Clean transcript");
+    assert!(
+        shown(&mut shell, "Before."),
+        "an ordinary reading starts at its own top"
+    );
+    shell.click("Back to recordings");
+
+    // Processing changes the same key's facts, order, or presence under an open reading.
+    let before = shell.read(|root| root.app.timeline.events().len());
+    for changed in [words(ford, &mill), words(&mill, &mill), words(&mill, "")] {
+        replace(&mut shell, &words(&mill, ford));
+        shell.click(&second);
+        assert!(shell.bounds("Add this event to the timeline").is_some());
+        replace(&mut shell, &changed);
+        assert!(
+            shell.bounds("Add this event to the timeline").is_none()
+                && shown(&mut shell, "The recording changed."),
+            "an old reading cannot add another suggestion"
+        );
+        shell.click("Back to recordings");
+    }
+    // A disk change can also land after the last frame, before the next refresh.
+    replace(&mut shell, &words(&mill, ford));
+    shell.click(&second);
+    std::fs::write(&marked, words(ford, &mill)).unwrap();
+    shell.click("Add this event to the timeline");
+    assert_eq!(shell.read(|root| root.app.timeline.events().len()), before);
+    assert!(shown(&mut shell, "The recording changed."));
+    shell.click("Back to recordings");
+    replace(&mut shell, &words(&mill, ford));
+    shell.click(&second);
+    shell.click("Add this event to the timeline");
+    let key = format!(
+        "{} 00:12:00 short_rest Camp",
+        recording.file_stem().unwrap().to_str().unwrap()
+    );
+    let event = shell
+        .read(|root| root.app.timeline.event_of_marker(&key).cloned())
+        .expect("the saved marker key");
+    assert_eq!(
+        (event.place.as_str(), event.duration.as_str()),
+        ("Ford", "1 hour")
+    );
+    let disk = shell.read(|root| root.app.timeline.path().unwrap().to_path_buf());
+    assert!(
+        crate::timeline::parse(&std::fs::read_to_string(disk).unwrap())
+            .unwrap()
+            .iter()
+            .any(|saved| saved.marker == key && saved.place == "Ford")
+    );
+    shell.click("Undo add Camp");
+    shell.click("Back to recordings");
+    replace(&mut shell, &original);
     // The recording is processed again, with a warning, before the DM deletes it.
     shell.update_and_notify(|root| {
         root.app
@@ -1273,6 +1389,85 @@ fn recording_banner_priority() {
         Some(own),
         "Continue processing keeps the DM’s summary byte for byte"
     );
+
+    // The processing job outlives its session file. Closing still stops that job.
+    shell.update(|root, _, cx| {
+        let sessions = &mut root.app.sessions;
+        sessions.simulate_job(crate::processing::Progress::Asking {
+            pass: crate::processing::Pass::Review,
+            seconds: 9,
+        });
+        std::fs::remove_file(&sessions.gv_selected_note().unwrap().path).unwrap();
+        sessions.refresh();
+        cx.notify();
+    });
+    assert!(shell.read(|root| root.app.sessions.processing_label().is_none()));
+    shell.press("ctrl-q");
+    assert!(
+        shell.bounds("Keep processing").is_some(),
+        "a running job counts even when its note is gone"
+    );
+}
+
+/// A failed note and template both retry. A second failure leaves that draft alone.
+#[test]
+fn close_retries_the_note_and_template() {
+    for (w, h) in [SMALL, (1200.0, 800.0)] {
+        let mut shell =
+            Shell::with_size("session-close-drafts", Seed::Campaign, size(px(w), px(h)));
+        shell.click("Session");
+        new_session(&mut shell, TITLE);
+        let note = shell.read(|root| root.app.sessions.gv_selected_note().unwrap().path.clone());
+        shell.click("Templates");
+        shell.click("New template");
+        shell.type_text("Journey");
+        shell.click("Create template");
+        let template = shell
+            .update(|root, _, _| root.app.sessions.gv_template())
+            .and_then(|view| view.file.map(|(path, ..)| path))
+            .expect("the template file");
+        shell.click("Template text");
+        shell.press("ctrl-end");
+        shell.type_text("A future journey.");
+        set_note(&mut shell, "The party arrived.");
+        let closes = shell.update(|root, window, cx| {
+            root.app.sessions.gv_fail_note_writes(Some(28));
+            splat_content_ui::note_draft::FAILING_WRITES.with(|code| {
+                code.set(Some(28));
+                let closes = root.should_close(window, cx);
+                code.set(None);
+                closes
+            })
+        });
+        assert!(!closes);
+        assert!(
+            shell.bounds("Save and close").is_some(),
+            "both failed drafts can retry"
+        );
+        shell.capture(&format!("session-close__01-retry__{w}x{h}"));
+        shell.click("Save and close");
+        assert!(shell.bounds("Keep editing").is_some());
+        assert!(
+            std::fs::read_to_string(&template)
+                .unwrap()
+                .contains("A future journey.")
+        );
+        assert!(
+            !std::fs::read_to_string(&note)
+                .unwrap()
+                .contains("The party arrived.")
+        );
+        shell.click("Keep editing");
+        assert!(shell.bounds("Note text").is_some(), "the failed note opens");
+        shell.press("ctrl-q");
+        shell.update(|root, _, _| root.app.sessions.gv_fail_note_writes(None));
+        assert!(shell.click_to_close("Save and close"));
+        assert!(
+            std::fs::read_to_string(&note)
+                .unwrap()
+                .contains("The party arrived.")
+        );
+    }
 }
 
 // Interaction tests: the main flows, driven through presses and keys.
@@ -1302,6 +1497,35 @@ fn form_creates_cancels_and_edits() {
     assert_eq!(
         selected_label(&mut shell).as_deref(),
         Some("Session 1: The Crossing")
+    );
+    let path = shell.read(|root| root.app.sessions.gv_selected_note().unwrap().path.clone());
+    shell.click("Details");
+    shell.click("Date");
+    shell.press("ctrl-a");
+    shell.type_text("wrong");
+    shell.press("ctrl-q");
+    assert!(shell.bounds("Save and close").is_none());
+    shell.press("escape");
+    shell.click("Date");
+    shell.press("ctrl-a");
+    shell.type_text("2026-03-04");
+    shell.press("ctrl-q");
+    assert!(
+        shell.bounds("Save and close").is_some(),
+        "valid session details have a Save on close"
+    );
+    let before = std::fs::read_to_string(&path).unwrap();
+    let outside = before.replace("The Crossing", "The Spire");
+    std::fs::write(&path, &outside).unwrap();
+    shell.click("Save and close");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), outside);
+    assert!(shell.bounds("Keep editing").is_some());
+    std::fs::write(&path, before).unwrap();
+    assert!(shell.click_to_close("Save and close"));
+    assert!(
+        std::fs::read_to_string(path)
+            .unwrap()
+            .contains("2026-03-04")
     );
 }
 
@@ -1588,6 +1812,14 @@ fn note_typing_saves_at_ctrl_s() {
         })
     };
     assert!(failed(&mut shell), "the write failed");
+    shell.press("ctrl-q");
+    assert!(
+        shell.bounds("Save and close").is_some(),
+        "a failed note can retry on close"
+    );
+    shell.click("Save and close");
+    assert!(shell.bounds("Keep editing").is_some() && failed(&mut shell));
+    shell.press("escape");
     shell.update_app(|app| app.sessions.gv_fail_note_writes(None));
     shell.capture("session-note-typing__01-write-failed__1200x800");
     assert!(
@@ -2569,6 +2801,14 @@ fn plan_scene_add_and_tick() {
     drop(narrow);
     // The Scene field takes the keyboard as it opens.
     shell.type_in("Add a scene", "Meet the ferryman");
+    shell.click("Templates");
+    assert!(
+        !shell.update(|root, window, cx| root.should_close(window, cx)),
+        "a scene waits for Add, even while Templates shows"
+    );
+    assert!(shell.bounds("Save and close").is_none());
+    shell.click("Keep editing");
+    shell.click("Plan a scene: words, a person or a place");
     shell.press("enter");
     assert!(note_words(&mut shell).contains("- [ ] Meet the ferryman"));
     // The Scene field links a person or a place with the note editor's picker: a pick puts the
@@ -6449,6 +6689,7 @@ fn a_composition_lands_in_its_sentence_after_an_outside_change() {
             "Pond",
             at..at + 4,
             original.replace("A kite landed.", "A kite rose.\nA kite landed."),
+            "楓",
             "楓 landed",
         ),
         // A caret after the word, and lines added before and after the note's words.
@@ -6456,10 +6697,19 @@ fn a_composition_lands_in_its_sentence_after_an_outside_change() {
             "Gull",
             at + 4..at + 4,
             format!("North.\n{original}South.\n"),
+            "楓",
             "kite楓 landed",
         ),
+        // Clearing the marked letters cancels the composition over the selection.
+        (
+            "Lark",
+            at..at + 4,
+            format!("North.\n{original}"),
+            "",
+            "kite landed",
+        ),
     ];
-    for (title, range, incoming, composed) in cases {
+    for (title, range, incoming, commit, composed) in cases {
         new_session(&mut shell, title);
         load_note(&mut shell, original);
         let note = note_handle(&mut shell);
@@ -6474,7 +6724,7 @@ fn a_composition_lands_in_its_sentence_after_an_outside_change() {
             incoming,
             "{title}: the note holds the outside words"
         );
-        shell.update(move |_, window, cx| note.commit("楓", window, cx));
+        shell.update(move |_, window, cx| note.commit(commit, window, cx));
         shell.press("ctrl-s");
         assert_eq!(
             review_saved_body(&mut shell),
@@ -7019,7 +7269,7 @@ fn drawn_width(window: &mut gpui::Window, words: &str) -> gpui::Pixels {
 }
 
 /// Captures of the session note in Write at `size` (as `1200x800`) with a paragraph, a heading,
-/// a list item and a table open.
+/// list items, a code block and a table open.
 fn capture_note_blocks(shell: &mut Shell, size: &str) {
     let words = note_words(shell).replace(
         "## What happened\n",
@@ -7037,6 +7287,8 @@ fn capture_note_blocks(shell: &mut Shell, size: &str) {
     shell_at(shell, "02-paragraph-open", words.find("crossed the ford"));
     shell_at(shell, "03-heading-open", words.find("What happened"));
     shell_at(shell, "04-list-item-open", words.find("Pay the toll"));
+    shell_at(shell, "06-quoted-item-open", words.find("Two riders"));
+    shell_at(shell, "07-code-open", words.find("Toll: 2 sp"));
     shell_at(shell, "05-table-open", words.find("| Wolf"));
 }
 

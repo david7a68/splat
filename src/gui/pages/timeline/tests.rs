@@ -137,6 +137,25 @@ fn session_notes_timeline_steps() {
     shell.capture("session-notes__21-timeline-filtered__1200x800");
     shell.click_through(&["All", "More actions for Rest at the mill", "Remove"]);
     shell.capture("session-notes__22-timeline-removed__1200x800");
+    // A change to How long moves the following event to another day without a change
+    // of kind. Place after must show that day before the draft is saved.
+    let remaining = events(&mut shell);
+    shell.update(|root, _, cx| {
+        root.app.timeline_page.select(Some(remaining[1].id.clone()));
+        cx.notify();
+    });
+    shell.settle();
+    shell.click("How long");
+    shell.press("ctrl-a");
+    shell.type_text("1 day");
+    shell.settle();
+    let label = shell.read(|root| super::pickers::event_words(root, &remaining[2].id));
+    assert!(
+        label
+            .as_deref()
+            .is_some_and(|words| words.contains("Day 2")),
+        "Place after follows a change of duration across midnight: {label:?}"
+    );
 }
 
 /// The file changed under an edit of the same event: the draft beside the file, aligned, the

@@ -59,6 +59,22 @@ pub enum Body {
 /// revision changes only when one of them does, and the data is made again only then.
 #[derive(PartialEq, Eq)]
 pub(super) struct LedgerInputs {
+    order: LedgerOrder,
+    loading: bool,
+    start_blocked: Option<&'static str>,
+    group_blocked: Option<&'static str>,
+    history_blocked: Option<&'static str>,
+    /// The ended run read in History.
+    history_read: crate::design::memo::Revision,
+    planned: Option<crate::design::memo::Revision>,
+    /// The clock the age words were made at; it moves when the first of them changes.
+    clock: u64,
+}
+
+/// The subset that determines the names and their places in the search. An age word,
+/// a plan or a disclosure can change the body while leaving the index alone.
+#[derive(Clone, PartialEq, Eq)]
+struct LedgerOrder {
     /// The read of the encounters, groups and their faults (a save of an encounter is a new
     /// revision too).
     snapshot: Option<Uuid>,
@@ -66,20 +82,8 @@ pub(super) struct LedgerInputs {
     runs: Option<crate::design::memo::Revision>,
     /// The open run as it is now.
     open: Option<SavedRunInfo>,
-    loading: bool,
-    start_blocked: Option<&'static str>,
-    group_blocked: Option<&'static str>,
-    history_blocked: Option<&'static str>,
-    /// The ended run read in History.
-    history_read: crate::design::memo::Revision,
-    /// The Timeline's events, the Sessions folder's listing and its plans.
-    story: Option<(
-        crate::design::memo::Revision,
-        u64,
-        crate::design::memo::Revision,
-    )>,
-    /// The clock the age words were made at; it moves when the first of them changes.
-    clock: u64,
+    /// History groups the runs by the sessions of their latest events.
+    history: Option<(crate::design::memo::Revision, u64)>,
 }
 
 pub struct Ledger {
@@ -96,7 +100,6 @@ pub struct Ledger {
     /// Why every Start waits (an unsaved draft).
     pub ready_blocked: Option<&'static str>,
     pub groups: Vec<GroupSet>,
-    pub group_count: usize,
     pub history: History,
 }
 
@@ -146,7 +149,8 @@ pub struct GroupSet {
 
 /// A ledger row by what it is, not by its place: the key of the list's search.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum RowKey {
+enum RowKey {
+    Unread(PathBuf),
     /// A run (In progress, History), by its file.
     Run(PathBuf),
     /// A Ready encounter, by its file.
@@ -155,147 +159,115 @@ pub enum RowKey {
     Group(String),
 }
 
-/// What the list's search keeps: every row (no words), or the rows by key, by kind, so a row
-/// asks with its own path and nothing is made for the question.
-#[derive(Clone, Debug, Default)]
-pub struct LedgerFound {
-    keys: Option<FoundKeys>,
+/// One row's place in the ledger. The order is the order of the sections and their rows.
+/// An unread file has one place in the search and appears in both run sections.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum LedgerRow {
+    Run(usize),
+    Unread(usize),
+    Ready(usize),
+    Group(usize, usize),
+    Past(usize, usize),
 }
 
-#[derive(Clone, Debug, Default)]
-struct FoundKeys {
-    runs: std::collections::HashSet<PathBuf>,
-    encounters: std::collections::HashSet<String>,
-    groups: std::collections::HashSet<String>,
-}
+/// The rows to list, in ledger order. An empty search uses the whole list kept at the read.
+pub type LedgerFound = Vec<LedgerRow>;
 
-impl LedgerFound {
-    fn of<'a>(keys: Option<impl Iterator<Item = &'a RowKey>>) -> Self {
-        Self {
-            keys: keys.map(|keys| {
-                let mut found = FoundKeys::default();
-                for key in keys {
-                    match key {
-                        RowKey::Run(path) => {
-                            found.runs.insert(path.clone());
-                        }
-                        RowKey::Encounter(path) => {
-                            found.encounters.insert(path.clone());
-                        }
-                        RowKey::Group(path) => {
-                            found.groups.insert(path.clone());
-                        }
-                    }
-                }
-                found
-            }),
-        }
-    }
-
-    /// Whether the search has words: without, every row is kept.
-    pub fn searching(&self) -> bool {
-        self.keys.is_some()
-    }
-
-    /// Whether the search keeps the run of the file `path` (In progress, History).
-    pub fn keeps_run(&self, path: &std::path::Path) -> bool {
-        self.keys
-            .as_ref()
-            .is_none_or(|keys| keys.runs.contains(path))
-    }
-
-    /// Whether the search keeps the Ready encounter of the file `path`.
-    pub fn keeps_encounter(&self, path: &str) -> bool {
-        self.keys
-            .as_ref()
-            .is_none_or(|keys| keys.encounters.contains(path))
-    }
-
-    /// Whether the search keeps the group of the file `path`.
-    pub fn keeps_group(&self, path: &str) -> bool {
-        self.keys
-            .as_ref()
-            .is_none_or(|keys| keys.groups.contains(path))
-    }
-}
-
-/// The list's search (`Encounters::ledger_search`): one index of the ledger's row names by
-/// `RowKey`, which follows a changed row in O(1) (`KeyedNames`), and the last search's result,
-/// kept by its words and the index's revision. A frame where neither changed does no search work.
+/// A change of name replaces one entry in the name index. A change of order (including a
+/// run moving from one session to another) changes the places its keys lead to.
 #[derive(Default)]
 pub(super) struct LedgerSearch {
+    synced: Option<LedgerOrder>,
     names: KeyedNames<RowKey>,
-    /// What the index was last brought up to: the read of the encounters and of the runs, and the
-    /// open run. Another ledger build (a plan, an age word) leaves the index alone.
-    synced: Option<(
-        Option<Uuid>,
-        Option<crate::design::memo::Revision>,
-        Option<SavedRunInfo>,
-    )>,
-    kept: Option<(String, u64, Revised<Arc<LedgerFound>>)>,
+    places: std::collections::HashMap<RowKey, LedgerRow>,
+    all: Arc<LedgerFound>,
+    kept: Option<(String, Revised<Arc<LedgerFound>>)>,
 }
 
 impl LedgerSearch {
-    /// Bring the index up to `ledger`'s rows, when what they were made from changed.
-    fn sync(
-        &mut self,
-        ledger: &Ledger,
-        from: (
-            Option<Uuid>,
-            Option<crate::design::memo::Revision>,
-            Option<SavedRunInfo>,
-        ),
-    ) {
-        if self.synced.as_ref() == Some(&from) {
+    /// List the places and the names together, once per change of order. A later search looks
+    /// up only its matches and sorts those places, without visiting other rows or headings.
+    fn sync(&mut self, ledger: &Ledger, order: &LedgerOrder) {
+        if self.synced.as_ref() == Some(order) {
             return;
         }
-        self.synced = Some(from);
-        let runs = ledger
-            .in_progress
-            .iter()
-            .map(|row| (RowKey::Run(row.path.clone()), row.name.as_str()))
-            .chain(
-                ledger
-                    .history
-                    .sessions
-                    .iter()
-                    .flat_map(|(_, rows)| rows)
-                    .map(|row| (RowKey::Run(row.path.clone()), row.name.as_str())),
+        self.synced = Some(order.clone());
+        let runs = ledger.in_progress.iter().enumerate().map(|(at, row)| {
+            (
+                RowKey::Run(row.path.clone()),
+                row.name.as_str(),
+                LedgerRow::Run(at),
             )
-            // A file that does not read, by its base name: one key for both places that name it.
-            .chain(
-                ledger
-                    .unread
-                    .iter()
-                    .map(|file| (RowKey::Run(file.path.to_path_buf()), &*file.name)),
-            );
-        let ready = ledger
-            .ready
+        });
+        let unread = ledger.unread.iter().enumerate().map(|(at, file)| {
+            (
+                RowKey::Unread(file.path.to_path_buf()),
+                &*file.name,
+                LedgerRow::Unread(at),
+            )
+        });
+        let ready = ledger.ready.iter().enumerate().map(|(at, row)| {
+            (
+                RowKey::Encounter(row.path.clone()),
+                row.name.as_str(),
+                LedgerRow::Ready(at),
+            )
+        });
+        let groups = ledger.groups.iter().enumerate().flat_map(|(set, group)| {
+            group.rows.iter().enumerate().map(move |(at, row)| {
+                (
+                    RowKey::Group(row.path.clone()),
+                    row.name.as_str(),
+                    LedgerRow::Group(set, at),
+                )
+            })
+        });
+        let past = ledger
+            .history
+            .sessions
             .iter()
-            .map(|row| (RowKey::Encounter(row.path.clone()), row.name.as_str()));
-        let groups = ledger
-            .groups
-            .iter()
-            .flat_map(|set| &set.rows)
-            .map(|row| (RowKey::Group(row.path.clone()), row.name.as_str()));
-        self.names.sync(runs.chain(ready).chain(groups));
+            .enumerate()
+            .flat_map(|(session, (_, rows))| {
+                rows.iter().enumerate().map(move |(at, row)| {
+                    (
+                        RowKey::Run(row.path.clone()),
+                        row.name.as_str(),
+                        LedgerRow::Past(session, at),
+                    )
+                })
+            });
+        let rows = runs.chain(unread).chain(ready).chain(groups).chain(past);
+        self.places.clear();
+        let mut all = Vec::new();
+        self.names.sync(rows.map(|(key, name, place)| {
+            self.places.insert(key.clone(), place);
+            all.push(place);
+            (key, name)
+        }));
+        self.all = Arc::new(all);
+        self.kept = None;
     }
 
-    /// The rows whose names hold `words` (in any case); every row without words. A new search
-    /// is a new revision.
     fn found(&mut self, words: &str) -> Revised<Arc<LedgerFound>> {
         let words = words.trim().to_lowercase();
-        let revision = self.names.revision();
-        if let Some((kept, at, found)) = &self.kept
+        if let Some((kept, found)) = &self.kept
             && *kept == words
-            && *at == revision
         {
             return found.clone();
         }
-        let found = Revised::new(Arc::new(LedgerFound::of(
-            (!words.is_empty()).then(|| self.names.holding(&words)),
-        )));
-        self.kept = Some((words, revision, found.clone()));
+        let rows = if words.is_empty() {
+            self.all.clone()
+        } else {
+            let mut rows: Vec<_> = self
+                .names
+                .holding(&words)
+                .map(|key| self.places[key])
+                .collect();
+            rows.sort_unstable();
+            Arc::new(rows)
+        };
+        let found = Revised::new(rows);
+        self.kept = Some((words, found.clone()));
         found
     }
 }
@@ -313,12 +285,11 @@ pub struct GroupRow {
 
 /// History.
 pub struct History {
-    pub count: usize,
+    /// A saved run is open in this section, so show it even when the section was closed.
+    pub reading: bool,
     /// Why it is empty or cannot be read; then nothing else shows.
     pub reason: Option<String>,
     pub sessions: Vec<(String, Vec<PastRow>)>,
-    /// The files of the run folder that do not read, as In progress names them (`Ledger::unread`).
-    pub unreadable: Vec<crate::encounter_run::UnreadRunFile>,
 }
 
 pub struct PastRow {
@@ -507,19 +478,25 @@ impl Encounters {
     /// page keys its own work on the body by it.
     pub fn ledger_data(&mut self, story: &Story<'_>) -> Revised<Arc<Body>> {
         let now = crate::hermetic::now();
-        let inputs = LedgerInputs {
+        let order = LedgerOrder {
             snapshot: self.snapshot.as_ref().map(|snapshot| snapshot.revision),
             runs: self
                 .snapshot
                 .as_ref()
                 .map(|snapshot| snapshot.runs_read.revision()),
             open: self.runs_now().open().cloned(),
+            history: story
+                .revision
+                .map(|(events, sessions, _)| (events, sessions)),
+        };
+        let inputs = LedgerInputs {
+            order,
             loading: self.reading.busy(),
             start_blocked: self.start_blocked(),
             group_blocked: self.draft_dirty().then_some(BLOCKED_BY_DRAFT),
             history_blocked: self.history_blocked,
             history_read: self.history_read.revision(),
-            story: story.revision,
+            planned: story.revision.map(|(_, _, planned)| planned),
             clock: self.ledger_clock.at(now),
         };
         let clock = inputs.clock;
@@ -531,7 +508,6 @@ impl Encounters {
         self.ledger_inputs.set(Some(inputs));
         let key = self.ledger_inputs.revision();
         if let Some(body) = self.ledger.get(key).cloned() {
-            self.sync_search(&body);
             return body;
         }
         // Every age word is made at the input's clock, so the words are the ones it keys.
@@ -542,23 +518,11 @@ impl Encounters {
             .ledger
             .get_or(key, || Revised::new(Arc::new(body)))
             .clone();
-        self.sync_search(&body);
-        body
-    }
-
-    /// Bring the search's index up to the ledger the page draws (`LedgerSearch::sync`): only
-    /// when the encounters, the runs or the open run were read anew since.
-    fn sync_search(&mut self, body: &Body) {
-        if let Body::Ledger(ledger) = body {
-            let from = (
-                self.snapshot.as_ref().map(|snapshot| snapshot.revision),
-                self.snapshot
-                    .as_ref()
-                    .map(|snapshot| snapshot.runs_read.revision()),
-                self.runs_now().open().cloned(),
-            );
-            self.ledger_search.sync(ledger, from);
+        if let Body::Ledger(ledger) = &**body {
+            let inputs = self.ledger_inputs.as_ref().expect("the inputs just set");
+            self.ledger_search.sync(ledger, &inputs.order);
         }
+        body
     }
 
     /// The rows the list's search keeps for `words` (`LedgerSearch`): kept by the words and the
@@ -646,7 +610,6 @@ impl Encounters {
             unread: snapshot.unread_files.clone(),
             ready_blocked: start_blocked,
             ready,
-            group_count: snapshot.groups.len(),
             groups,
             history,
         }));
@@ -848,20 +811,19 @@ fn history_view(
 ) -> History {
     if let Some(fault) = page.runs_unread {
         return History {
-            count: 0,
+            reading: false,
             reason: Some(fault.list_words(true).to_owned()),
             sessions: Vec::new(),
-            unreadable: Vec::new(),
         };
     }
     if page.ended_count() == 0 && unread.is_empty() {
         return History {
-            count: 0,
+            reading: false,
             reason: Some("No ended fights yet.".to_owned()),
             sessions: Vec::new(),
-            unreadable: Vec::new(),
         };
     }
+    let mut reading = false;
     let sessions: Vec<(String, Vec<PastRow>)> = page
         .history
         .iter()
@@ -879,6 +841,7 @@ fn history_view(
                         });
                         read_run(read.summary, blocked.filter(|_| !here), not_last)
                     });
+                    reading |= read.is_some();
                     PastRow {
                         path: run.path.clone(),
                         name: run.encounter.clone(),
@@ -897,10 +860,9 @@ fn history_view(
         })
         .collect();
     History {
-        count: page.ended_count(),
+        reading,
         reason: None,
         sessions,
-        unreadable: unread.to_vec(),
     }
 }
 

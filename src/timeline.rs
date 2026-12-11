@@ -7,6 +7,7 @@
 pub mod checks;
 
 use crate::design::icons;
+use crate::stamp::Stamp;
 use crate::state_context::StateContext;
 /// The count of rows walked (`walks::rows_walked`), for a reader of the events outside the book.
 pub use crate::walks::walked;
@@ -16,7 +17,7 @@ use std::{
     collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
-    time::{Duration, Instant},
+    time::{Duration, SystemTime},
 };
 use uuid::Uuid;
 
@@ -369,6 +370,29 @@ pub fn played_fight_line(event: &Event, open: bool, continues: bool) -> String {
     .unwrap_or_else(|| event.result.clone())
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Files and bytes opened by this thread's Timeline disk checks.
+    static DISK_READS: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+fn read_file(path: &Path) -> std::io::Result<Vec<u8>> {
+    let bytes = fs::read(path)?;
+    #[cfg(test)]
+    DISK_READS.with(|reads| {
+        let (files, size) = reads.get();
+        reads.set((files + 1, size + bytes.len()));
+    });
+    Ok(bytes)
+}
+
+/// Take this before the read. Until the file time tick has passed, the same stamp could
+/// stand for a second write of the same length.
+fn settled_stamp(path: &Path, now: SystemTime) -> Option<Stamp> {
+    let stamp = Stamp::of(&fs::metadata(path).ok()?);
+    stamp.settled(now).then_some(stamp)
+}
+
 const SAVE_AFTER: Duration = Duration::from_secs(1);
 const CHECK_DISK_EVERY: Duration = Duration::from_secs(1);
 
@@ -518,8 +542,12 @@ pub struct Book {
     /// Saved, an edit waiting for its pause, or a conflict (`unsaved`, `conflict`). It moves
     /// only through `move_edits`.
     edits: Edits,
-    last_edit: Option<Instant>,
-    last_check: Option<Instant>,
+    last_edit: Option<f64>,
+    last_check: Option<f64>,
+    /// Only the idle check trusts these stamps. An act reads the Timeline's bytes.
+    checked: Option<Stamp>,
+    /// Each settled note beside the Timeline, and whether it holds a second Timeline.
+    copies: std::collections::HashMap<PathBuf, (Stamp, bool)>,
     /// The file changed on disk, or cannot be read, under an edit that waits for its pause,
     /// as the last read found: why. The save, or a read that finds the file as it was, ends it.
     pub moved_under_edit: Option<String>,
@@ -598,7 +626,9 @@ enum FileRead {
     /// Read as a timeline, or not there yet (no file was ever read).
     #[default]
     Read,
-    /// It cannot be read as a timeline. It is left as it is, and nothing saves.
+    /// Its bytes were read but do not form a timeline.
+    Malformed(String),
+    /// Its bytes could not be read. Even the same bytes are tried again when it reopens.
     Unreadable(String),
     /// It was here, and it is gone. Its events stay in memory until the DM chooses.
     Gone(String),
@@ -830,6 +860,8 @@ pub struct Shape {
     now: Option<u64>,
     at: std::collections::HashMap<String, usize>,
     sessions: std::collections::HashMap<Uuid, Vec<usize>>,
+    /// The first event with each saved marker key, in story order.
+    markers: std::collections::HashMap<String, usize>,
     /// The events of no session.
     unowned: Vec<usize>,
     /// The fights played in each journey, by the journey's id (`Within`).
@@ -849,7 +881,9 @@ impl Shape {
         let mut unowned = Vec::new();
         let mut fights_in: std::collections::HashMap<String, Vec<usize>> =
             std::collections::HashMap::new();
+        let mut markers = std::collections::HashMap::new();
         for (at, event) in events.iter().enumerate() {
+            markers.entry(event.marker.clone()).or_insert(at);
             if let Some(within) = &event.within {
                 fights_in
                     .entry(within.journey.clone())
@@ -876,6 +910,7 @@ impl Shape {
                 .map(|(at, event)| (event.id.clone(), at))
                 .collect(),
             sessions,
+            markers,
             unowned,
             fights_in,
         }
@@ -919,6 +954,14 @@ impl Book {
         self.baseline.as_deref()
     }
 
+    /// Only a stamp taken before a read can describe its bytes. A stat after a write
+    /// could already see another writer's file, so a write gives no stamp.
+    fn set_baseline(&mut self, bytes: Option<Vec<u8>>, stamp: Option<Stamp>) {
+        self.baseline = bytes;
+        self.checked = stamp;
+        self.revision.advance();
+    }
+
     pub fn open(&mut self, folder: Option<&Path>) {
         let path = folder.map(|folder| folder.join(FILE));
         if self.path == path {
@@ -943,29 +986,59 @@ impl Book {
         self.reload();
     }
 
-    fn check_copies(&mut self) {
+    fn check_copies(&mut self, now: SystemTime) {
+        self.duplicate = None;
         let Some(path) = &self.path else {
-            self.duplicate = None;
             return;
         };
-        self.duplicate = path
-            .parent()
-            .and_then(|folder| fs::read_dir(folder).ok())
-            .into_iter()
-            .flatten()
-            .filter_map(Result::ok)
-            .map(|file| file.path())
-            .filter(|other| other != path && splat::content::is_note_file(other))
-            .find(|other| {
-                fs::read_to_string(other).is_ok_and(|text| {
-                    text.lines()
-                        .any(|line| line.starts_with("timeline_version:"))
-                })
-            });
+        let Some(files) = path.parent().and_then(|folder| fs::read_dir(folder).ok()) else {
+            self.copies.clear();
+            return;
+        };
+        // Keep only notes still in the folder. A failed read is tried again next time.
+        let previous = std::mem::take(&mut self.copies);
+        self.copies.reserve(previous.len());
+        for file in files.flatten() {
+            let other = file.path();
+            if other == *path || !splat::content::is_note_file(&other) {
+                continue;
+            }
+            let stamp = settled_stamp(&other, now);
+            let copy = match previous.get(&other) {
+                Some(&(old, copy)) if Some(old) == stamp => copy,
+                _ => {
+                    let Ok(bytes) = read_file(&other) else {
+                        continue;
+                    };
+                    std::str::from_utf8(&bytes).is_ok_and(|text| {
+                        text.lines()
+                            .any(|line| line.starts_with("timeline_version:"))
+                    })
+                }
+            };
+            if copy && self.duplicate.is_none() {
+                self.duplicate = Some(other.clone());
+            }
+            if let Some(stamp) = stamp {
+                self.copies.insert(other, (stamp, copy));
+            }
+        }
     }
 
     /// Read the file, and drop any edit not yet saved.
     pub fn reload(&mut self) {
+        let now = SystemTime::now();
+        self.check_copies(now);
+        let stamp = self
+            .path
+            .as_deref()
+            .and_then(|path| settled_stamp(path, now));
+        let read = self.path.as_deref().map(read_file);
+        self.load(read, stamp);
+    }
+
+    fn load(&mut self, read: Option<std::io::Result<Vec<u8>>>, stamp: Option<Stamp>) {
+        self.checked = None;
         self.changes += 1;
         self.revision.advance();
         let file = self.file();
@@ -976,12 +1049,11 @@ impl Book {
         self.merged_outside = false;
         self.error = None;
         self.read = FileRead::Read;
-        self.check_copies();
-        let Some(path) = &self.path else {
+        let Some(read) = read else {
             self.events.clear();
             return;
         };
-        match fs::read(path) {
+        match read {
             Ok(bytes) => {
                 match std::str::from_utf8(&bytes)
                     .map_err(|e| e.to_string())
@@ -1008,13 +1080,12 @@ impl Book {
                     }
                     Err(error) => {
                         self.events.clear();
-                        self.read = FileRead::Unreadable(format!(
+                        self.read = FileRead::Malformed(format!(
                             "{FILE} could not be read, so Splat did not change it. {error}"
                         ));
                     }
                 }
-                self.baseline = Some(bytes);
-                self.revision.advance();
+                self.set_baseline(Some(bytes), stamp);
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 if self.baseline.is_some() {
@@ -1090,7 +1161,7 @@ impl Book {
             .acts
             .end_refusals(|act| act.owner.file == file, |_| true);
         self.move_edits(EditsMove::Edit);
-        self.last_edit = Some(Instant::now());
+        self.last_edit = Some(splat_design::frame_clock::now());
         self.results.reloaded.owner_changed(&file);
     }
 
@@ -1278,84 +1349,99 @@ impl Book {
     fn merged_events(&self, disk: &str, overwrite: bool) -> Result<Vec<Event>, String> {
         parse(disk)?;
         let disk = formats::parse_with_sessions(disk, &self.session_links).0;
-        let mut merged = disk.clone();
+        // The reader keeps one event per id. Match each version once, independently
+        // of where outside edits have moved it.
+        fn index(events: &[Event]) -> std::collections::HashMap<&str, &Event> {
+            events.iter().map(|e| (e.id.as_str(), e)).collect()
+        }
+        let saved = index(&self.saved_events);
+        let ours = index(&self.events);
+        let theirs = index(&disk);
         for old in &self.saved_events {
-            let ours = self.events.iter().find(|e| e.id == old.id);
-            let theirs = disk.iter().find(|e| e.id == old.id);
-            if ours == Some(old) {
-                continue;
-            }
-            if !overwrite && theirs != Some(old) && ours != theirs {
+            let here = ours.get(old.id.as_str()).copied();
+            let there = theirs.get(old.id.as_str()).copied();
+            if !overwrite && here != Some(old) && there != Some(old) && here != there {
                 return Err("The same timeline item changed on both sides.".into());
             }
-            if ours.is_none() {
-                merged.retain(|e| e.id != old.id);
-            }
         }
-        for (index, event) in self.events.iter().enumerate() {
-            if self.saved_events.iter().any(|old| old == event) {
-                continue;
-            }
-            let at = merged
-                .iter()
-                .position(|e| e.id == event.id)
-                .unwrap_or_else(|| {
-                    self.events[..index]
-                        .iter()
-                        .rev()
-                        .find_map(|previous| merged.iter().position(|e| e.id == previous.id))
-                        .map_or(0, |at| at + 1)
-                });
-            let existing = merged.get(at).is_some_and(|e| e.id == event.id);
-            let mut event = event.clone();
-            if overwrite
-                && self
-                    .saved_events
-                    .iter()
-                    .find(|old| old.id == event.id)
-                    .is_some_and(|old| old.extra == event.extra)
-                && let Some(theirs) = disk.iter().find(|e| e.id == event.id)
-            {
-                event.extra.clone_from(&theirs.extra);
-            }
-            if existing {
-                merged[at] = event;
-            } else {
-                merged.insert(at, event);
-            }
-        }
-        // Reordering changes the relationship between items. Keep outside order otherwise.
+
+        // Only ids present in all three versions can show a move. Keep outside
+        // order unless we also moved an event.
         let order = |events: &[Event]| {
             events
                 .iter()
                 .filter(|e| {
-                    self.saved_events.iter().any(|old| old.id == e.id)
-                        && self.events.iter().any(|ours| ours.id == e.id)
-                        && disk.iter().any(|theirs| theirs.id == e.id)
+                    saved.contains_key(e.id.as_str())
+                        && ours.contains_key(e.id.as_str())
+                        && theirs.contains_key(e.id.as_str())
                 })
                 .map(|e| e.id.clone())
                 .collect::<Vec<_>>()
         };
         let baseline_order = order(&self.saved_events);
-        let ours = order(&self.events);
-        let theirs = order(&disk);
-        if ours != baseline_order {
-            if !overwrite && theirs != baseline_order && ours != theirs {
+        let our_order = order(&self.events);
+        let moved = our_order != baseline_order;
+        if moved && !overwrite {
+            let outside = order(&disk);
+            if outside != baseline_order && outside != our_order {
                 return Err("The timeline order changed on both sides.".into());
             }
-            let ordered: Vec<_> = self
-                .events
-                .iter()
-                .filter_map(|e| merged.iter().find(|m| m.id == e.id).cloned())
-                .collect();
-            let mut ordered = ordered.into_iter();
-            for event in &mut merged {
-                if self.events.iter().any(|e| e.id == event.id) {
-                    *event = ordered.next().unwrap();
+        }
+
+        // A new event goes after the nearest preceding event still on disk.
+        // Gather each run of additions before emitting the order, so neither
+        // a long run of removals nor a run of insertions shifts the whole list.
+        let mut additions = std::collections::HashMap::<Option<&str>, Vec<&Event>>::new();
+        let mut after = None;
+        for event in &self.events {
+            if theirs.contains_key(event.id.as_str()) {
+                after = Some(event.id.as_str());
+            } else if saved.get(event.id.as_str()).copied() != Some(event) {
+                additions.entry(after).or_default().push(event);
+            }
+        }
+        let mut story = additions.remove(&None).unwrap_or_default();
+        for event in &disk {
+            let id = event.id.as_str();
+            if saved.contains_key(id) && !ours.contains_key(id) {
+                continue;
+            }
+            story.push(event);
+            if let Some(added) = additions.remove(&Some(id)) {
+                story.extend(added);
+            }
+        }
+        if moved {
+            // Leave outside-only additions in their slots in the merged story.
+            let mut ordered = self.events.iter().filter(|event| {
+                theirs.contains_key(event.id.as_str())
+                    || saved.get(event.id.as_str()).copied() != Some(*event)
+            });
+            for event in &mut story {
+                if ours.contains_key(event.id.as_str()) {
+                    *event = ordered.next().expect("one slot per kept event");
                 }
             }
         }
-        Ok(merged)
+
+        Ok(story
+            .into_iter()
+            .map(|event| {
+                let id = event.id.as_str();
+                let old = saved.get(id).copied();
+                let Some(ours) = ours.get(id).copied().filter(|e| Some(*e) != old) else {
+                    return theirs[id].clone();
+                };
+                let mut updated = ours.clone();
+                if overwrite
+                    && old.is_some_and(|old| old.extra == ours.extra)
+                    && let Some(theirs) = theirs.get(id)
+                {
+                    updated.extra.clone_from(&theirs.extra);
+                }
+                updated
+            })
+            .collect())
     }
 
     pub fn conflict_comparison(&self) -> Result<(String, String), String> {
@@ -1414,8 +1500,7 @@ impl Book {
             outcome @ Written::Refused(_) => return Err(outcome.words(path).unwrap_or_default()),
         };
         self.flags = formats::parse_with_sessions(&text, &self.session_links).1;
-        self.baseline = Some(text.into_bytes());
-        self.revision.advance();
+        self.set_baseline(Some(text.into_bytes()), None);
         self.accept_events(events);
         self.set_saved(self.events.clone());
         self.merged_outside = outside;
@@ -1487,8 +1572,7 @@ impl Book {
                             return;
                         }
                     }
-                    self.baseline = Some(bytes);
-                    self.revision.advance();
+                    self.set_baseline(Some(bytes), None);
                 }
                 Err(error) => {
                     self.error = Some(format!("Timeline.md could not be read. {error}"));
@@ -1505,8 +1589,7 @@ impl Book {
     /// The file went, and the DM keeps these events: they go where it was.
     pub fn save_again(&mut self) {
         self.read = FileRead::Read;
-        self.baseline = None;
-        self.revision.advance();
+        self.set_baseline(None, None);
         // Before the file is written, so that it holds what the open run said meanwhile.
         if let Some((fact, session, played, road)) = self.pending_run.take() {
             self.apply_run(&fact, session, played, road.as_ref());
@@ -1749,7 +1832,7 @@ impl Book {
     pub fn unreadable(&self) -> Option<&str> {
         match &self.read {
             FileRead::Read => None,
-            FileRead::Unreadable(why) | FileRead::Gone(why) => Some(why),
+            FileRead::Malformed(why) | FileRead::Unreadable(why) | FileRead::Gone(why) => Some(why),
         }
     }
 
@@ -1767,66 +1850,83 @@ impl Book {
     }
 
     pub fn poll(&mut self, ctx: &StateContext) {
-        let now = Instant::now();
+        let now = splat_design::frame_clock::now();
         if self.unsaved() {
             // Test builds save only when told to, so a capture never depends on the clock.
             #[cfg(not(any(test, feature = "test-support")))]
             if self.autosaves()
                 && self
                     .last_edit
-                    .is_none_or(|at| now.duration_since(at) >= SAVE_AFTER)
+                    .is_none_or(|at| now - at >= SAVE_AFTER.as_secs_f64())
             {
                 self.save();
             }
-            #[cfg(any(test, feature = "test-support"))]
-            let _ = SAVE_AFTER;
             ctx.request_repaint_after(SAVE_AFTER);
-            // A dirty or conflicted book still follows the folder's other timeline file, so its
-            // warning never names a file that moved or went (M4 review).
-            if self
-                .last_check
-                .is_none_or(|at| now.duration_since(at) >= CHECK_DISK_EVERY)
-            {
-                self.last_check = Some(now);
-                self.check_copies();
-            }
-        } else if self
+        }
+        if self
             .last_check
-            .is_none_or(|at| now.duration_since(at) >= CHECK_DISK_EVERY)
+            .is_none_or(|at| now - at >= CHECK_DISK_EVERY.as_secs_f64())
         {
             self.last_check = Some(now);
-            self.read_if_changed();
+            self.poll_files(SystemTime::now());
         }
     }
 
-    /// Read the file again if it changed on disk. The poll does this once a second, and an act
-    /// that needs the newest events does it first. An edit waiting for its pause is newer, so
-    /// the file is not read over it: false says that the file changed under that edit, and
-    /// the events may lack what it holds until the save settles it.
+    fn poll_files(&mut self, now: SystemTime) {
+        // A dirty or conflicted book still follows the folder's other timeline file.
+        self.check_copies(now);
+        if !self.unsaved() {
+            self.follow_file(Some(now));
+        }
+    }
+
+    /// An act that needs the newest events checks the bytes, even if the stamp is unchanged.
+    /// An edit waiting for its pause is newer, so the file is not read over it: false says
+    /// that the file changed under that edit and the events may lack what it holds.
     pub fn read_if_changed(&mut self) -> bool {
         if self.unsaved() {
             return self.check_under_edit();
         }
-        // A file that went is looked for again only once it is back.
-        if !self
-            .path
-            .as_ref()
-            .is_some_and(|path| !self.gone() || path.exists())
-        {
-            return true;
-        }
-        self.check_copies();
-        let current = self.path.as_ref().and_then(|path| fs::read(path).ok());
-        // A file that is back is read again, also when it is the file that went.
-        if current != self.baseline || self.gone() {
-            self.reload();
-            if self.unreadable().is_none()
-                && let Some((fact, session, played, road)) = self.pending_run.take()
-            {
-                self.apply_run_keeping_removal(&fact, session, played, road.as_ref());
-            }
-        }
+        self.check_copies(SystemTime::now());
+        self.follow_file(None);
         true
+    }
+
+    fn follow_file(&mut self, poll: Option<SystemTime>) {
+        let Some(path) = self.path.as_deref() else {
+            return;
+        };
+        let stamp = poll.and_then(|now| settled_stamp(path, now));
+        if stamp.is_some() && stamp == self.checked {
+            return;
+        }
+        let current = read_file(path);
+        match &current {
+            Ok(bytes)
+                if self.baseline.as_ref() == Some(bytes)
+                    && matches!(self.read, FileRead::Read | FileRead::Malformed(_)) =>
+            {
+                if poll.is_some() {
+                    self.checked = stamp;
+                }
+                return;
+            }
+            Err(e)
+                if e.kind() == std::io::ErrorKind::NotFound
+                    && (self.gone()
+                        || (self.baseline.is_none() && self.unreadable().is_none())) =>
+            {
+                return;
+            }
+            _ => {}
+        }
+        // When a file returns, even with the old bytes, try it and any waiting run again.
+        self.load(Some(current), stamp);
+        if self.unreadable().is_none()
+            && let Some((fact, session, played, road)) = self.pending_run.take()
+        {
+            self.apply_run_keeping_removal(&fact, session, played, road.as_ref());
+        }
     }
 
     /// While an edit waits for its pause: does the file still hold what Splat last read? When
@@ -2417,7 +2517,8 @@ impl Book {
 
     /// The event added from this marker, however it was renamed since.
     pub fn event_of_marker(&self, key: &str) -> Option<&Event> {
-        self.events.iter().find(|event| event.marker == key)
+        let at = *self.shape().markers.get(key)?;
+        self.events.get(at)
     }
 
     /// The DM accepts a suggestion from a transcript.
@@ -2747,6 +2848,53 @@ mod tests {
     }
 
     #[test]
+    fn a_quiet_timeline_check_reads_no_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE);
+        let events = (0..30_000)
+            .map(|i| Event::new(format!("t-{i}"), Kind::Event, None))
+            .collect::<Vec<_>>();
+        let text = formats::render(&events, &BTreeMap::new());
+        fs::write(&path, &text).unwrap();
+        let note = "A".repeat(1024);
+        for i in 0..1500 {
+            fs::write(dir.path().join(format!("{i}.md")), &note).unwrap();
+        }
+        let mut book = Book {
+            path: Some(path),
+            baseline: Some(text.into_bytes()),
+            events,
+            ..Default::default()
+        };
+        // Past even a two-second file time tick, so the first read can be kept.
+        let now = std::time::SystemTime::now() + Duration::from_secs(5);
+        let reads = || DISK_READS.with(|reads| reads.replace((0, 0)));
+        reads();
+        book.poll_files(now);
+        let first = reads();
+        assert_eq!(
+            first,
+            (1501, book.baseline().unwrap().len() + 1500 * note.len())
+        );
+        book.poll_files(now + CHECK_DISK_EVERY);
+        assert_eq!(
+            reads(),
+            (0, 0),
+            "quiet check after reading {first:?} (files, bytes)"
+        );
+
+        let copy = dir.path().join("2.md");
+        let marker = "timeline_version: 2";
+        fs::write(&copy, marker).unwrap();
+        book.poll_files(now + CHECK_DISK_EVERY * 2);
+        assert_eq!(reads(), (1, marker.len()), "only the changed note");
+        assert_eq!(book.duplicate.as_deref(), Some(copy.as_path()));
+        fs::write(&copy, &note).unwrap();
+        book.poll_files(now + CHECK_DISK_EVERY * 3);
+        assert_eq!(book.duplicate, None, "the note stopped being a copy");
+    }
+
+    #[test]
     fn integrity_d18_a_timeline_copy_is_named_and_kept() {
         let dir = tempfile::tempdir().unwrap();
         let mut book = book(dir.path());
@@ -2771,6 +2919,14 @@ mod tests {
         book.last_check = None;
         book.poll(&StateContext::new());
         assert_eq!(book.duplicate, None);
+        fs::copy(dir.path().join(FILE), &copy).unwrap();
+        splat_design::frame_clock::advance(CHECK_DISK_EVERY);
+        book.poll(&StateContext::new());
+        assert_eq!(
+            book.duplicate.as_deref(),
+            Some(copy.as_path()),
+            "the frame clock makes a check due"
+        );
     }
 
     #[test]

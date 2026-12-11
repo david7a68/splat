@@ -247,8 +247,8 @@ impl Options {
     }
 
     /// Writes the folder and the rules: the rules draft's commit, with the folder as the file
-    /// holds it.
-    pub fn save(&self, campaign: &Campaign, baseline: &str) -> Result<(), String> {
+    /// holds it. A sync warning travels with the committed settings.
+    pub fn save(&self, campaign: &Campaign, baseline: &str) -> Result<Option<String>, String> {
         self.directory(campaign)?;
         let document = document_at(campaign, baseline)?;
         let entry = Entry::parse(&document.path, &document.text)?;
@@ -390,8 +390,7 @@ impl Options {
                 Some(&text),
             ),
         ])
-        .done()?
-        .map_or(Ok(()), Err)
+        .done()
     }
 }
 
@@ -443,14 +442,20 @@ pub fn move_runs(
     let files = runs_left(&run_directory(old, campaign)?, &target)?;
     fs::create_dir_all(&target).map_err(splat_content::file_fault::on_make_folder(&target))?;
     let mut copied = Vec::new();
+    let mut copy_warning = None;
     let result = (|| {
         for source in &files {
             let destination = target.join(source.file_name().ok_or("Invalid run file name")?);
             let bytes = fs::read(source).map_err(splat_content::file_fault::on_read(source))?;
             // The one write path: a first creation, refused where a file has the path.
             match crate::file_batch::write(&destination, None, &bytes) {
-                crate::file_batch::Written::Done(())
-                | crate::file_batch::Written::Unsynced((), _) => {}
+                crate::file_batch::Written::Done(()) => {}
+                crate::file_batch::Written::Unsynced((), error) => {
+                    // One folder sync fault can affect every copy in the same folder.
+                    copy_warning.get_or_insert_with(|| {
+                        crate::file_batch::unsynced_words(&destination, &error)
+                    });
+                }
                 outcome => {
                     return Err(format!(
                         "Could not move runs. No existing file was replaced: {}",
@@ -465,18 +470,32 @@ pub fn move_runs(
     // Each copy and each source goes only while it holds the bytes this move read
     // (`file_batch::write`, the one conditional write).
     use crate::file_batch::{OwnFile, Refusal, Written, remove_read};
-    if let Err(error) = result {
-        let mut words = vec![error];
-        for (_, destination, bytes) in &copied {
-            // A copy that changed since this move made it stays, with its words.
-            match remove_read(destination, bytes).forget_own(OwnFile::RolledBack) {
-                Written::Done(()) | Written::Refused(_) => {}
-                outcome => words.extend(outcome.words(destination)),
+    let manifest_warning = match result {
+        Ok(warning) => warning,
+        Err(error) => {
+            let mut words = vec![error];
+            for (_, destination, bytes) in &copied {
+                // A copy that changed since this move made it stays, with its words.
+                match remove_read(destination, bytes).forget_own(OwnFile::RolledBack) {
+                    Written::Done(()) | Written::Refused(_) => {}
+                    outcome => words.extend(outcome.words(destination)),
+                }
             }
+            return Err(words.join(" "));
         }
-        return Err(words.join(" "));
+    };
+    if copied.is_empty() {
+        return Ok(manifest_warning);
     }
-    let mut warnings = Vec::new();
+    // The manifest names the copies now. Keep both sets if a crash could still lose
+    // either the copies or the manifest change.
+    let mut warnings: Vec<_> = copy_warning.into_iter().chain(manifest_warning).collect();
+    if !warnings.is_empty() {
+        return Ok(Some(format!(
+            "Splat copied the runs and kept the originals in the old folder. {}",
+            warnings.join(" ")
+        )));
+    }
     for (source, destination, bytes) in copied {
         // `OwnFile::Moved` is true only while the copy holds these bytes: a sync or the DM
         // may have taken it away or changed it since.
@@ -522,7 +541,12 @@ fn document_at(campaign: &Campaign, baseline: &str) -> Result<CampaignDocument, 
 
 /// Writes the run folder alone (`splat_run_storage`): the run folder draft's commit
 /// (issue #1130). The rules, their note and every other field keep the bytes they have.
-pub fn save_folder(folder: &str, campaign: &Campaign, baseline: &str) -> Result<(), String> {
+/// Once the manifest names the folder, even a failed sync is a committed write.
+pub fn save_folder(
+    folder: &str,
+    campaign: &Campaign,
+    baseline: &str,
+) -> Result<Option<String>, String> {
     run_directory(folder, campaign)?;
     let document = document_at(campaign, baseline)?;
     let text = splat::content::formats::patch_model(
@@ -534,8 +558,7 @@ pub fn save_folder(folder: &str, campaign: &Campaign, baseline: &str) -> Result<
         document.baseline.as_deref(),
         Some(&text),
     )])
-    .done()?
-    .map_or(Ok(()), Err)
+    .done()
 }
 
 /// The campaign's saved choice of inspiration rule, if it still names one of its rules. A
@@ -996,7 +1019,7 @@ mod tests {
 
     #[test]
     fn a_settings_conflict_leaves_the_old_runs_and_removes_staged_copies() {
-        let (_dir, campaign) = temp_campaign(campaign);
+        let (dir, campaign) = temp_campaign(campaign);
         let old = Options::default();
         let next = Options {
             folder: "Moved".into(),
@@ -1011,6 +1034,28 @@ mod tests {
         );
         assert_eq!(fs::read(source.join("run.json")).unwrap(), b"saved run");
         assert!(!next.directory(&campaign).unwrap().join("run.json").exists());
+
+        // A failed folder sync comes after the manifest change. The saved folder must
+        // contain the run, and the original stays until the copy is safe.
+        let document = CampaignDocument::load(&campaign).unwrap();
+        crate::file_batch::fail_folder_sync(true);
+        let moved = next.move_runs_and_save(&old, &campaign, &document.text);
+        crate::file_batch::fail_folder_sync(false);
+        let catalogue = Catalogue::load(&[], Some(&campaign)).unwrap();
+        let saved = Options::load(&campaign, &catalogue).unwrap();
+        assert_eq!(saved.folder, next.folder);
+        assert_eq!(
+            fs::read(saved.directory(&campaign).unwrap().join("run.json")).ok(),
+            Some(b"saved run".to_vec()),
+            "a committed move keeps the run in the folder named by Campaign.md"
+        );
+        assert_eq!(fs::read(source.join("run.json")).unwrap(), b"saved run");
+        let warning = moved.expect("the move wrote").expect("the sync failed");
+        let manifest_folder = splat_content::file_fault::shown(dir.path());
+        assert!(
+            warning.contains("run.json") && warning.contains(manifest_folder.as_str()),
+            "{warning}"
+        );
     }
 
     #[test]

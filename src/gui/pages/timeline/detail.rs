@@ -31,21 +31,9 @@ pub(crate) fn apply(root: &mut SplatRoot, id: &str, acts: DetailActs, cx: &mut C
     cx.notify();
 }
 
-/// Change the open event `id` with `edit`, as a field's edit (`Book::edit_event`): the book
-/// saves after its pause. Place after's list makes only this event's entry again
-/// (`follow_event_edit`).
+/// The book saves after its pause. Its edit log also drives the Place after picker.
 fn edit(root: &mut SplatRoot, id: &str, edit: impl FnOnce(&mut crate::timeline::Event)) {
-    let book = &mut root.app.timeline;
-    let before = book.revision();
-    let Some(kind) = book.position(id).map(|at| book.events()[at].kind) else {
-        return;
-    };
-    if !book.edit_event(id, edit) {
-        return;
-    }
-    root.app
-        .timeline_page
-        .follow_event_edit(before, kind, &root.app.timeline, id);
+    root.app.timeline.edit_event(id, edit);
 }
 
 /// The form of the open event `id`.
@@ -280,7 +268,6 @@ fn form(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
-    let sessions = root.app.sessions.links();
     let book = &root.app.timeline;
     let event = &book.events()[index];
     let starts = book.shape().starts()[index];
@@ -323,7 +310,8 @@ fn form(
                 .focus(focus_length)
                 .on_change(kit::on_edit(cx, move |root, words: &str| {
                     let book = &mut root.app.timeline;
-                    if let Some(event) = book.events().iter().find(|e| e.id == owner).cloned() {
+                    if let Some(at) = book.position(&owner) {
+                        let event = book.events()[at].clone();
                         book.length.type_words(&event, words);
                     }
                 }))
@@ -548,22 +536,17 @@ fn form(
         form = form.child(div().ty(Type::Mono).text_color(c.muted).pb(S).child(link));
     }
     // The session notes that mention it.
-    let mentions: Vec<_> = sessions
-        .iter()
-        .filter(|session| session.mentions.iter().any(|m| m == id))
-        .collect();
+    let mentions = root.app.sessions.mentioning(id);
     if !mentions.is_empty() {
         let mut links = kit::v_flex().items_start();
-        for session in mentions {
-            let target = session.id;
+        for (target, label) in mentions {
+            let target = *target;
             links = links.child(
-                kit::Link::new(
-                    part(id, &format!("mention-{target}")),
-                    session.label.clone(),
-                )
-                .on_click(kit::clicked(cx, move |root| {
-                    root.app.timeline_page.open_session = Some(target);
-                })),
+                kit::Link::new(part(id, &format!("mention-{target}")), label.clone()).on_click(
+                    kit::clicked(cx, move |root| {
+                        root.app.timeline_page.open_session = Some(target);
+                    }),
+                ),
             );
         }
         form = form

@@ -28,6 +28,7 @@ use crate::{
         removed_event_words,
     },
 };
+use splat::content::links::{fold, same_name};
 use std::{collections::BTreeMap, path::Path, sync::Arc};
 use uuid::Uuid;
 
@@ -215,8 +216,7 @@ pub(super) fn plan_link_to(plan: &Plan<'_>, group: bool, file: &AddFile) -> Resu
                     Target::Fight(at) => plan.fights.get(at).map(|fight| fight.name.as_str()),
                     Target::Group(at) => plan.groups.get(at).map(|group| group.name.as_str()),
                 };
-                *target != picked
-                    && other.is_some_and(|other| other.trim().eq_ignore_ascii_case(name))
+                *target != picked && other.is_some_and(|other| same_name(other.trim(), name))
             });
             Err(if shared_name {
                 format!(
@@ -269,7 +269,7 @@ fn unlink_group(body: &mut String, name: &str) {
 fn unlink_planned_fight(body: &str, name: &str, occurrence: usize) -> String {
     crate::sessions::plan_links_in(body, &crate::sessions::headings(body))
         .into_iter()
-        .filter(|link| link.name.eq_ignore_ascii_case(name))
+        .filter(|link| same_name(&link.name, name))
         .nth(occurrence)
         .map_or_else(|| body.to_owned(), |link| unlink(body, &link))
 }
@@ -423,8 +423,10 @@ pub(super) fn links_fight_or_group(
 /// as the note editor's link picker writes a link that one name cannot make sure of).
 fn names_file(target: &str, name: &str, path: &str) -> bool {
     let target = target.split('#').next().unwrap_or(target).trim();
-    let bare = |path: &str| path.strip_suffix(".md").unwrap_or(path).to_owned();
-    target.eq_ignore_ascii_case(name) || bare(target).eq_ignore_ascii_case(&bare(path))
+    fn bare(path: &str) -> &str {
+        path.strip_suffix(".md").unwrap_or(path)
+    }
+    same_name(target, name) || same_name(bare(target), bare(path))
 }
 
 /// Whether a plan entry is a fight line, by the line's own form (`PlanForm::is_fight_line`, the
@@ -557,7 +559,7 @@ impl PlanModel {
                             .filter_map(|link| {
                                 fights
                                     .iter()
-                                    .find(|fight| fight.name.eq_ignore_ascii_case(&link.name))
+                                    .find(|fight| same_name(&fight.name, &link.name))
                                     .map(|fight| crate::sessions::PlanLink {
                                         name: fight.name.clone(),
                                         ..link
@@ -617,13 +619,13 @@ impl PlanModel {
             let names = each_linked_name(&scene.task.words);
             if let Some(entry) = &scene.entry {
                 for name in &names {
-                    seen.insert(name.to_lowercase(), entry.detail.is_some());
+                    seen.insert(fold(name), entry.detail.is_some());
                 }
             }
             scene.second_line = scene.not_found
                 && names
                     .iter()
-                    .any(|name| seen.get(&name.to_lowercase()) == Some(&true));
+                    .any(|name| seen.get(&fold(name)) == Some(&true));
         }
     }
 
@@ -1485,7 +1487,7 @@ fn plan_links<'a>(
         .filter_map(|link| {
             let fight = fights
                 .iter()
-                .find(|fight| fight.name.eq_ignore_ascii_case(&link.name))?;
+                .find(|fight| same_name(&fight.name, &link.name))?;
             let waiting = take_played(&mut played, &fight.name);
             Some((link, fight, waiting))
         })
@@ -1497,7 +1499,7 @@ fn played_in(events: &[timeline::Event], session: Option<Uuid>) -> BTreeMap<Stri
     let mut played: BTreeMap<String, usize> = BTreeMap::new();
     for event in events {
         if event.is_in(session) && event.run.is_some() {
-            *played.entry(event.title.to_lowercase()).or_default() += 1;
+            *played.entry(fold(&event.title)).or_default() += 1;
         }
     }
     played
@@ -1506,7 +1508,7 @@ fn played_in(events: &[timeline::Event], session: Option<Uuid>) -> BTreeMap<Stri
 /// One more plan link to the fight `name`: whether it is still to come (no play of it is left
 /// to take this link). The one rule of which link a play takes: the first ones, in order.
 pub(super) fn take_played(played: &mut BTreeMap<String, usize>, name: &str) -> bool {
-    let done = played.entry(name.to_lowercase()).or_default();
+    let done = played.entry(fold(name)).or_default();
     let waiting = *done == 0;
     *done = done.saturating_sub(1);
     waiting
@@ -1561,8 +1563,8 @@ fn offer_state<'a>(
     mut coming: impl Iterator<Item = &'a str>,
 ) -> Option<bool> {
     known
-        .any(|known| known.eq_ignore_ascii_case(name))
-        .then(|| coming.any(|coming| coming.eq_ignore_ascii_case(name)))
+        .any(|known| same_name(known, name))
+        .then(|| coming.any(|coming| same_name(coming, name)))
 }
 
 /// Row 123: a session plan as Timeline's check results see it: the names the campaign can plan,
@@ -1609,8 +1611,8 @@ impl JourneyPlan {
             crate::sessions::linked_names_in(body, &headings)
                 .into_iter()
                 .filter(|name| {
-                    !fights.iter().any(|fight| fight.eq_ignore_ascii_case(name))
-                        && groups.iter().any(|group| group.eq_ignore_ascii_case(name))
+                    !fights.iter().any(|fight| same_name(fight, name))
+                        && groups.iter().any(|group| same_name(group, name))
                 }),
         );
         Self {
@@ -5076,6 +5078,30 @@ mod tests {
             &pack,
         );
         assert_eq!(linked.get("Ash Pack"), Some(true));
+        // The plan, the check result and Remove read the same name as a note link.
+        let words = "## Plan for tonight\n\n- [ ] [[élan|Ambush]]\n- [[île]]\n";
+        let fights = [planned_fight("Élan", "Encounters/Élan.md")];
+        let plan = PlanModel::build(words, &fights, &[], None);
+        let offer = JourneyPlan::read(words, &[], Some(session), &["Élan".into()], &["Île".into()]);
+        let mut left = words.to_owned();
+        unlink_group(&mut left, "Île");
+        assert_eq!(
+            (
+                plan.scene_lines().len(),
+                plan_links(words, &[], Some(session), &fights).len(),
+                offer.get("élan"),
+                offer.get("ÎLE"),
+                left.as_str(),
+            ),
+            (
+                0,
+                1,
+                Some(true),
+                Some(true),
+                "## Plan for tonight\n\n- [ ] [[élan|Ambush]]\n"
+            ),
+            "a change of case keeps the same fight and group"
+        );
     }
 
     /// Row 123, R26 and points 1 to 3, 5: Timeline's `Plan “<name>”` for a journey of session B

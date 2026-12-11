@@ -389,23 +389,7 @@ impl SplatRoot {
         crate::timeline::checks::settle_length(&mut app.timeline, None);
         app.timeline.run_open = app.encounters.has_run();
         app.timeline.save();
-        let loses = app.library.dirty()
-            || app.world_page.dirty()
-            || app.world_page.has_generated()
-            || app.lookup.generated_name().is_some()
-            || app.any_unsaved_edits()
-            || crate::SettingsForm::ALL
-                .into_iter()
-                .any(|form| form.unsaved(app))
-            || app.encounters.unsaved()
-            || app.encounters.pending_sync()
-            || app.party.unconfirmed()
-            || app.sessions.recording()
-            || app.sessions.processing()
-            || app.sessions.busy_with_edit()
-            || app.sessions.form_not_saved().is_some()
-            || app.timeline.not_saved();
-        if loses && !app.discard_on_close {
+        if !app.discard_on_close && !app.unsaved_items().is_empty() {
             app.confirm_close = true;
             // The prompt is the one layer: an open menu or the Keys panel (drawn above dialogs)
             // closes, so nothing covers it.

@@ -27,6 +27,7 @@ use crate::{
     recording::{Health, Recorder},
     timeline::{self, Book, EventDisplay, page::SessionLink},
 };
+use splat::content::links::same_name;
 use splat_campaign::file_batch::owned::{self, Owned};
 use std::{
     fs,
@@ -175,6 +176,7 @@ pub enum FolderAct {
 enum FolderWait {
     Recording,
     Processing,
+    Form,
     Unsaved,
     CannotRead,
     NoChanges,
@@ -185,6 +187,7 @@ impl FolderWait {
         match self {
             Self::Recording => "Stop the recording first.",
             Self::Processing => "Wait for processing to finish.",
+            Self::Form => "Finish or cancel the form on the Session page first.",
             Self::Unsaved => "Choose what to do with the unsaved file first.",
             Self::CannotRead => "Could not read the session files. Check the current folder first.",
             Self::NoChanges => "No changes to save.",
@@ -195,6 +198,7 @@ impl FolderWait {
         match self {
             Self::Recording => crate::sentence!("Stop the recording first."),
             Self::Processing => crate::sentence!("Wait for processing to finish."),
+            Self::Form => crate::sentence!("Finish or cancel the form on the Session page first."),
             Self::Unsaved => crate::sentence!("Choose what to do with the unsaved file first."),
             Self::CannotRead => crate::sentence!(
                 "Could not read the session files. Check the current folder first."
@@ -388,9 +392,28 @@ struct LastTime {
     offer: Option<(u64, Option<carry::Offer>)>,
 }
 
+/// Work the close prompt can take the DM back to. Only an existing note, template or
+/// session's details has a Save. Closing never creates a session, template or scene.
+#[derive(Clone, Copy)]
+pub enum CloseWork {
+    Form,
+    NewTemplate,
+    Note,
+    Template,
+    Scene,
+}
+
+/// A switch can flush the note editors, but these fields need the DM to act.
+struct UnsentForms<'a> {
+    session: Option<&'a Form>,
+    template: bool,
+    scene: bool,
+}
+
 /// The new-session form, or the same fields for a session that exists.
 struct Form {
-    editing: Option<Uuid>,
+    /// The file and details the DM saw, even if the folder is read again before Save.
+    editing: Option<Note>,
     number: String,
     title: String,
     date: String,
@@ -402,23 +425,28 @@ struct Form {
 
 impl Form {
     /// What the DM types or chooses in it: number, title, date and template.
-    fn words(&self) -> [String; 4] {
-        [
-            self.number.clone(),
-            self.title.clone(),
-            self.date.clone(),
-            self.template.clone(),
-        ]
+    fn words(&self) -> [&str; 4] {
+        [&self.number, &self.title, &self.date, &self.template]
     }
 
     /// A form whose words are as it opened.
     fn opened(mut self) -> Self {
-        self.opened = self.words();
+        self.opened = self.words().map(str::to_owned);
         self
+    }
+
+    fn close_line(&self) -> String {
+        match self.editing {
+            None if !self.title.trim().is_empty() => {
+                format!("The new session “{}” is not made yet.", self.title.trim())
+            }
+            None => "A new session is not made yet.".to_owned(),
+            Some(_) => "Changes to a session’s details are not saved.".to_owned(),
+        }
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Made {
     Transcript,
     Marked,
@@ -446,8 +474,91 @@ impl Made {
     }
 }
 
+/// A suggestion as it appeared when the recording was read. The key belongs to
+/// the Timeline. Only the source and its exact revision identify a line in the text.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Suggestion {
+    made: Made,
+    revision: [u8; 32],
+    nth: usize,
+    index: usize,
+    marker: timeline::Marker,
+    key: String,
+    title: String,
+    facts: String,
+}
+
+impl Suggestion {
+    fn revision(text: &str) -> [u8; 32] {
+        use sha2::Digest as _;
+        sha2::Sha256::digest(text.as_bytes()).into()
+    }
+
+    pub(super) fn list(path: &Path) -> Vec<std::sync::Arc<Self>> {
+        let name = path.file_stem().unwrap_or_default().to_string_lossy();
+        let mut list = Vec::new();
+        for made in [Made::Marked, Made::Summary] {
+            let Ok(text) = fs::read_to_string(made.path(path)) else {
+                continue;
+            };
+            let revision = Self::revision(&text);
+            for (nth, marker) in timeline::parse_markers(body_of(&text))
+                .into_iter()
+                .enumerate()
+            {
+                let title = if marker.title.is_empty() {
+                    marker.kind.word().to_owned()
+                } else {
+                    marker.title.clone()
+                };
+                let facts = [marker.kind.word(), &marker.duration, &marker.place]
+                    .into_iter()
+                    .filter(|fact| !fact.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" · ");
+                list.push(std::sync::Arc::new(Self {
+                    made,
+                    revision,
+                    nth,
+                    index: list.len(),
+                    key: marker.key(&name),
+                    marker,
+                    title,
+                    facts,
+                }));
+            }
+        }
+        list
+    }
+
+    fn listed(&self, recording: &Recording) -> bool {
+        recording
+            .markers
+            .get(self.index)
+            .is_some_and(|now| now.as_ref() == self)
+    }
+
+    /// The list may have refreshed since the press was drawn. The file itself
+    /// may have changed since that refresh. Only take the suggestion it showed.
+    fn current_text(&self, recording: &Recording) -> Option<String> {
+        if !self.listed(recording) {
+            return None;
+        }
+        fs::read_to_string(self.made.path(&recording.path))
+            .ok()
+            .filter(|text| Self::revision(text) == self.revision)
+    }
+}
+
+struct ReadingMarker {
+    suggestion: std::sync::Arc<Suggestion>,
+    part: usize,
+    offset: usize,
+}
+
 /// A text from a recording, read once, one part at a time.
 struct Reading {
+    marker: Option<ReadingMarker>,
     recording: PathBuf,
     name: String,
     made: Made,
@@ -464,7 +575,15 @@ struct Reading {
 /// once when the text opens, so the part is the words' revision.
 struct ShownPart {
     part: usize,
-    body: String,
+    /// All the words, or those before the chosen line.
+    body: std::sync::Arc<str>,
+    line: Option<ShownMarker>,
+}
+
+struct ShownMarker {
+    suggestion: std::sync::Arc<Suggestion>,
+    words: std::sync::Arc<str>,
+    after: std::sync::Arc<str>,
 }
 
 #[cfg(test)]
@@ -478,10 +597,9 @@ impl ShownPart {
         #[cfg(test)]
         SHOWN_PARTS_MADE.with(|made| made.set(made.get() + 1));
         let (time, text) = &reading.parts[reading.part];
-        let cleaned = text.replace(
-            "> This is a draft from an LLM. Check it against your own memory.\n",
-            "",
-        );
+        const WARNING: &str = "> This is a draft from an LLM. Check it against your own memory.\n";
+        let cleaned = text.replace(WARNING, "");
+        let cleaned_len = cleaned.len();
         let heading = format!("## {time}");
         let body = if reading.parts.len() > 1 {
             cleaned
@@ -492,9 +610,28 @@ impl ShownPart {
         } else {
             cleaned
         };
+        let mut before = body.as_str();
+        let line = reading
+            .marker
+            .as_ref()
+            .filter(|marker| marker.part == reading.part)
+            .and_then(|marker| {
+                let prefix = &text[..marker.offset];
+                let start = (marker.offset - prefix.matches(WARNING).count() * WARNING.len())
+                    .checked_sub(cleaned_len - body.len())?;
+                let words = marker.suggestion.marker.reading_words();
+                let after = body.get(start..)?.strip_prefix(&words)?;
+                before = &body[..start];
+                Some(ShownMarker {
+                    suggestion: marker.suggestion.clone(),
+                    words: words.strip_prefix("**")?.strip_suffix("**")?.into(),
+                    after: after.into(),
+                })
+            });
         Self {
             part: reading.part,
-            body,
+            body: before.into(),
+            line,
         }
     }
 }
@@ -637,15 +774,15 @@ thread_local! {
 }
 /// A rename's offer to update the links in the notes: what it says, its action, and what it
 /// would write.
-pub struct LinkOffer {
-    changes: Vec<(Draft, String)>,
+pub struct LinkOffer<T = Vec<(Draft, String)>> {
+    changes: T,
     title: String,
     /// The old names the links say, and how many links would change.
     old: Vec<String>,
     count: usize,
 }
 
-impl LinkOffer {
+impl<T> LinkOffer<T> {
     /// The old names the offer changes the links from.
     #[cfg(any(test, feature = "test-support"))]
     pub fn old(&self) -> &[String] {
@@ -664,6 +801,19 @@ impl LinkOffer {
             update,
         ))
     }
+}
+
+/// The notes that mention each event, in session order, and how often each
+/// editable label appears. The open draft takes its file's place.
+#[derive(Default)]
+struct Mentioned {
+    notes: Vec<(Uuid, String)>,
+    counts: std::collections::HashMap<String, usize>,
+}
+
+struct TimelineLinks {
+    draft: Option<(Uuid, splat_content_ui::note_editor::history::BodyRevision)>,
+    events: std::collections::HashMap<String, Mentioned>,
 }
 
 struct LinkUndoState {
@@ -766,6 +916,8 @@ pub struct Sessions {
     /// its data: the one owner of that data (`kept::PlanMark`).
     plan_marks: design::Results<kept::PlanOwner, kept::PlanMark>,
     folder_text: String,
+    /// The words the field opened with, even when the saved folder could not open.
+    saved_folder_text: String,
     view: View,
     tab: Tab,
     /// The list of sessions stands beside this one, and it already gives the date.
@@ -846,6 +998,8 @@ pub struct Sessions {
     /// The folder as last read: the one source of `notes`, `unreadable` and the notes' links
     /// on disk (`mentions_of`).
     folder_read: super::folder_read::SessionFolder,
+    /// Dropped whenever the folder's last read changes.
+    timeline_links: Option<TimelineLinks>,
     unreadable: Vec<String>,
     selected: Option<Uuid>,
     today: Option<String>,
@@ -1235,18 +1389,22 @@ fn words_to_read_spliced(body: &str, book: &Book) -> (String, [super::spliced::S
     (read, [super::spliced::Splices::of(links), sections])
 }
 
+#[cfg(test)]
 fn updated_event_links(body: &str, book: &Book) -> (String, usize) {
-    let days = timeline::day_numbers(book.events());
+    links_for_event(body, book, None)
+}
+
+fn links_for_event(body: &str, book: &Book, only: Option<&str>) -> (String, usize) {
+    let shape = book.shape();
+    let days = shape.days();
     let mut out = String::new();
     let mut copied = 0;
     let mut count = 0;
     timeline::each_reference(body, |start, end, id, label| {
         out.push_str(&body[copied..start]);
-        if let Some((at, event)) = book
-            .events()
-            .iter()
-            .enumerate()
-            .find(|(_, event)| event.id == id)
+        if only.is_none_or(|only| only == id)
+            && let Some(at) = book.position(id)
+            && let Some(event) = book.events().get(at)
             && let Some(label) = label
             && book
                 .renamed_links
@@ -1441,12 +1599,8 @@ pub(super) fn compact_plan(
             })
             .is_some_and(|name| {
                 let name = name.split('|').next().unwrap_or(name);
-                fights
-                    .iter()
-                    .any(|fight| fight.name.eq_ignore_ascii_case(name))
-                    || groups
-                        .iter()
-                        .any(|group| group.name.eq_ignore_ascii_case(name))
+                fights.iter().any(|fight| same_name(&fight.name, name))
+                    || groups.iter().any(|group| same_name(&group.name, name))
             })
         });
     if !only_planned_links {
@@ -1463,21 +1617,15 @@ pub(super) fn compact_plan(
                 .split('|')
                 .next()
                 .unwrap_or("");
-            fights
-                .iter()
-                .any(|fight| fight.name.eq_ignore_ascii_case(name))
+            fights.iter().any(|fight| same_name(&fight.name, name))
         })
         .count();
     // The working plan lists a linked group once, even when its link is repeated.
     let group_count = linked_names(plan)
         .iter()
         .filter(|name| {
-            groups
-                .iter()
-                .any(|group| group.name.eq_ignore_ascii_case(name))
-                && !fights
-                    .iter()
-                    .any(|fight| fight.name.eq_ignore_ascii_case(name))
+            groups.iter().any(|group| same_name(&group.name, name))
+                && !fights.iter().any(|fight| same_name(&fight.name, name))
         })
         .count();
     let counts = [
@@ -1746,30 +1894,21 @@ impl Sessions {
         self.campaign.as_ref().map(|campaign| campaign.path.clone())
     }
 
+    /// Only the open note and template can still hold dropped words. Closing a draft
+    /// releases its result just as editing it or using its Undo does.
+    fn end_dropped(&mut self) {
+        self.dropped.end_unreachable(|result| {
+            [self.draft.as_ref(), self.template_draft.as_ref()]
+                .into_iter()
+                .flatten()
+                .any(|draft| draft.path == result.file.path && draft.dropped.is_some())
+        });
+    }
+
     /// A removed event's result and Undo belong to the event's session. An edit of that
     /// session's note ends them, from any page; another note's edit does not. Book edits and
     /// combat that begins in that session end them in the book itself. This runs every frame,
     /// so it looks at the notes and the words only when the removal or the draft changed.
-    /// A dropped-words result ends with the words: at an edit, at its Undo or at another change
-    /// of the draft's file, the draft lets them go (`Draft::dropped`). Read on every frame, it
-    /// changes the store only at that change.
-    fn end_dropped(&mut self) {
-        if self.dropped.is_empty() {
-            return;
-        }
-        for draft in [self.draft.as_ref(), self.template_draft.as_ref()]
-            .into_iter()
-            .flatten()
-        {
-            let file = kept::DraftFile {
-                path: draft.path.clone(),
-            };
-            if draft.dropped.is_none() && self.dropped.get(&file).is_some() {
-                self.dropped.owner_changed(&file);
-            }
-        }
-    }
-
     fn end_removal_on_note_edit(&mut self, book: &mut Book) {
         let Some(removed) = book.removed_event() else {
             self.removal_note = None;
@@ -1843,7 +1982,10 @@ impl Sessions {
         self.end_dropped();
         if let Some(live) = &mut self.live {
             live.recorder.poll();
-            if let Health::Stopped(words) = live.recorder.health().clone() {
+            if live.recorder.finishing() {
+                self.stop_recorder(true);
+                ctx.request_repaint_after(Duration::from_millis(50));
+            } else if let Health::Stopped(words) = live.recorder.health().clone() {
                 let label = live.label.clone();
                 let session = live.session;
                 let kept = if self.stop_recorder(false) {
@@ -2247,8 +2389,10 @@ impl Sessions {
         // A live recording blocks a campaign switch, so none is lost here.
         self.draft = None;
         self.template_draft = None;
+        self.end_dropped();
         self.selected = None;
         self.template = None;
+        self.gv_cancel_new_template();
         self.reading = None;
         self.form = None;
         // The page's notices and link updates are the old campaign's, of every session folder it
@@ -2273,6 +2417,7 @@ impl Sessions {
             Some(campaign) => {
                 self.folder_text =
                     folder_setting(campaign).unwrap_or_else(|_| DEFAULT_FOLDER.to_owned());
+                self.saved_folder_text.clone_from(&self.folder_text);
                 match super::open_folder_typed(campaign) {
                     Ok(folder) => self.folder = Some(folder),
                     Err(fault) => {
@@ -2356,6 +2501,7 @@ impl Sessions {
             }
             self.unreadable.clear();
             self.templates.clear();
+            self.timeline_links = None;
             self.folder_read = super::folder_read::SessionFolder::default();
             return;
         };
@@ -2386,6 +2532,7 @@ impl Sessions {
     /// Take the list and the unreadable names from the folder as last read (`folder_read`),
     /// after it changed.
     fn take_folder_read(&mut self) {
+        self.timeline_links = None;
         let notes = self.folder_read.notes().to_vec();
         // A new, renamed or removed note: the campaign's content holds session notes too,
         // so Lookup and Read's links find it. A new number or title too: Lookup and World
@@ -2439,9 +2586,13 @@ impl Sessions {
     /// Read the file at `path` again now, after Splat wrote it, so its row and links follow the
     /// write before the next scan.
     fn read_file_again(&mut self, path: &Path) {
+        self.read_files_again([path]);
+    }
+
+    fn read_files_again<'a>(&mut self, paths: impl IntoIterator<Item = &'a Path>) {
         if self
             .folder_read
-            .read_again(path, std::time::SystemTime::now())
+            .read_again(paths, std::time::SystemTime::now())
         {
             self.take_folder_read();
         }
@@ -2462,6 +2613,22 @@ impl Sessions {
             (Some(folder), Some(session)) => list_recordings(folder, session),
             _ => Vec::new(),
         };
+        // The live row has the private file's identity and the proposed recording's name.
+        if let Some(live) = &self.live
+            && let Some(row) = self
+                .recordings
+                .iter_mut()
+                .find(|row| row.path == live.recorder.path())
+        {
+            let destination = live.recorder.destination();
+            row.name = destination
+                .file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            row.title = recording_title(destination);
+            self.recordings.sort_by(|a, b| b.name.cmp(&a.name));
+        }
         // A saved recording's result ends with its file, in whichever session it is.
         self.saved.disk_changed(|saved| saved.path.exists());
     }
@@ -2829,6 +2996,77 @@ impl Sessions {
             .collect()
     }
 
+    /// The Timeline form and footer use this one index. An unchanged draw does
+    /// not open files, scan sessions or copy the Timeline.
+    fn timeline_links(&mut self, event: &str) -> Option<&Mentioned> {
+        let draft = self
+            .selected
+            .zip(self.draft.as_ref().map(|d| d.body.revision()));
+        if self
+            .timeline_links
+            .as_ref()
+            .is_none_or(|links| links.draft != draft)
+        {
+            let mut events = std::collections::HashMap::<String, Mentioned>::new();
+            for note in self.notes.iter() {
+                for id in self.mentions_of(note.id) {
+                    events
+                        .entry(id.clone())
+                        .or_default()
+                        .notes
+                        .push((note.id, note.label()));
+                }
+                let edited;
+                let labels = if let Some(active) = self
+                    .draft
+                    .as_ref()
+                    .filter(|_| self.selected == Some(note.id))
+                {
+                    edited = super::folder_read::timeline_labels(&active.body);
+                    &edited[..]
+                } else {
+                    self.folder_read.labels_of(note.id)
+                };
+                for (id, label) in labels {
+                    let counts = &mut events.entry(id.clone()).or_default().counts;
+                    *counts.entry(label.clone()).or_default() += 1;
+                }
+            }
+            self.timeline_links = Some(TimelineLinks { draft, events });
+        }
+        self.timeline_links.as_ref()?.events.get(event)
+    }
+
+    pub fn mentioning(&mut self, event: &str) -> &[(Uuid, String)] {
+        self.timeline_links(event)
+            .map_or(&[], |links| links.notes.as_slice())
+    }
+
+    /// The offer's words only. A press reads the current drafts and checks
+    /// their files again before it can write anything (`event_link_offer`).
+    pub fn shown_link_offer(&mut self, book: &Book, event: &str) -> Option<LinkOffer<()>> {
+        let renamed = book.renamed_links.get(event)?;
+        let at = book.position(event)?;
+        let title = timeline::reference_label(&book.events()[at], book.shape().days()[at]);
+        let links = self.timeline_links(event)?;
+        let mut count = 0;
+        let mut old = Vec::new();
+        for label in renamed {
+            if label != &title
+                && let Some(n) = links.counts.get(label)
+            {
+                count += *n;
+                old.push(label.clone());
+            }
+        }
+        (count > 0).then_some(LinkOffer {
+            changes: (),
+            title,
+            old,
+            count,
+        })
+    }
+
     /// The session whose note the page shows, for the window's Back and Forward (`places`).
     pub fn selected(&self) -> Option<Uuid> {
         self.selected
@@ -2880,21 +3118,9 @@ impl Sessions {
     /// Round 26: a rename's link offer as words, its action's name and the changes it would
     /// write, for the Timeline's message footer. It reads the notes once, when it is asked.
     pub fn event_link_offer(&self, book: &Book, event: &str) -> Option<LinkOffer> {
-        if book.renamed_links.is_empty()
-            && self
-                .link_update()
-                .and_then(kept::LinkUpdate::writes)
-                .is_none()
-        {
-            return None;
-        }
         let renamed = book.renamed_links.get(event)?;
-        let current = book.events().iter().find(|item| item.id == event)?;
-        let mut scoped = Book::default();
-        *scoped.events_mut() = book.events().to_vec();
-        scoped
-            .renamed_links
-            .insert(event.to_owned(), renamed.clone());
+        let at = book.position(event)?;
+        let current = &book.events()[at];
         let mut changes = Vec::new();
         let mut count = 0;
         // The old names that the notes' links say: a title typed letter by letter passes many
@@ -2909,7 +3135,7 @@ impl Sessions {
                 } else {
                     continue;
                 };
-            let (body, found) = updated_event_links(&draft.body, &scoped);
+            let (body, found) = links_for_event(&draft.body, book, Some(event));
             if found > 0 {
                 count += found;
                 timeline::each_reference(&draft.body, |_, _, id, label| {
@@ -2924,12 +3150,7 @@ impl Sessions {
         }
         // Issue #569: the result and a refused Undo name the links' own words (the reference
         // label, never blank), not the event's title, which a rename can leave blank.
-        let days = timeline::day_numbers(book.events());
-        let day = book
-            .events()
-            .iter()
-            .position(|item| item.id == event)
-            .map_or(0, |at| days[at]);
+        let day = book.shape().days()[at];
         (count > 0).then(|| LinkOffer {
             changes,
             title: timeline::reference_label(current, day),
@@ -3196,6 +3417,7 @@ impl Sessions {
                 ))
             }
         };
+        self.read_files_again(written.iter().map(|write| write.before.path.as_path()));
         let writes = kept::LinkWrites::new(written)?;
         Some(kept::LinkState::Written { writes, retry })
     }
@@ -3333,6 +3555,12 @@ impl Sessions {
             }
         }
         self.last_time = None;
+        self.read_files_again(
+            writes
+                .as_slice()
+                .iter()
+                .map(|write| write.before.path.as_path()),
+        );
         // The Undo ends the update's warning. Any refusal is on the result itself.
         refused.zip(kept::LinkWrites::new(remaining))
     }
@@ -3520,10 +3748,9 @@ impl Sessions {
             .map(Note::label)
     }
 
-    /// Each draft that closing the app would lose, by name.
     /// The open note when its work is not saved and waits for the DM (a conflict, a moved
     /// file, a failed write): the one answer for its list row's mark, its title's state, the
-    /// rail and the leave question (`not_saved`). An autosave that has not run yet is not one.
+    /// rail. An autosave that has not run yet is not one.
     pub fn unsaved_note(&self) -> Option<&Draft> {
         self.draft.as_ref().filter(|draft| draft.needs_attention())
     }
@@ -3534,44 +3761,149 @@ impl Sessions {
         self.draft.as_ref().is_some_and(|draft| draft.unsaved())
     }
 
-    pub fn not_saved(&self) -> Vec<String> {
+    fn unsent_forms(&self) -> UnsentForms<'_> {
+        UnsentForms {
+            session: self
+                .form
+                .as_ref()
+                .filter(|form| form.words() != form.opened.each_ref().map(String::as_str)),
+            template: self
+                .new_template
+                .as_ref()
+                .is_some_and(|name| !name.is_empty()),
+            scene: self
+                .scenes
+                .field
+                .as_ref()
+                .is_some_and(|field| !field.words.is_empty()),
+        }
+    }
+
+    fn has_unsent_forms(&self) -> bool {
+        let forms = self.unsent_forms();
+        forms.session.is_some() || forms.template || forms.scene
+    }
+
+    /// A switch releases both drafts. Wait for even the first autosave, since a
+    /// file can change under the draft before that save reaches the disk.
+    pub fn holds_campaign(&self) -> bool {
+        self.has_unsent_forms()
+            || self.folder_unsaved()
+            || self.has_unsaved_words()
+            || self
+                .template_draft
+                .as_ref()
+                .is_some_and(|draft| draft.unsaved())
+    }
+
+    /// List forms ahead of the editors behind them. Keep editing can then show the
+    /// first item without ever clearing a form with work in it.
+    pub fn close_items(&self) -> Vec<(String, CloseWork)> {
         let mut items = Vec::new();
-        if let Some(draft) = self.unsaved_note() {
-            items.push(format!(
-                "Notes in “{}” are not saved.",
-                draft.path.file_stem().unwrap_or_default().to_string_lossy()
+        let forms = self.unsent_forms();
+        if let Some(form) = forms.session {
+            items.push((form.close_line(), CloseWork::Form));
+        }
+        if forms.template {
+            items.push((
+                "The new template is not made yet.".to_owned(),
+                CloseWork::NewTemplate,
             ));
         }
-        if let Some(draft) = self
-            .template_draft
-            .as_ref()
-            .filter(|draft| draft.needs_attention())
-        {
-            items.push(format!(
-                "Template “{}” is not saved.",
-                draft.path.file_stem().unwrap_or_default().to_string_lossy()
+        if let Some(draft) = self.draft.as_ref().filter(|draft| draft.unsaved()) {
+            items.push((
+                format!(
+                    "Notes in “{}” are not saved.",
+                    draft.path.file_stem().unwrap_or_default().to_string_lossy()
+                ),
+                CloseWork::Note,
+            ));
+        }
+        if let Some(draft) = self.template_draft.as_ref().filter(|draft| draft.unsaved()) {
+            items.push((
+                format!(
+                    "Template “{}” is not saved.",
+                    draft.path.file_stem().unwrap_or_default().to_string_lossy()
+                ),
+                CloseWork::Template,
+            ));
+        }
+        if forms.scene {
+            items.push((
+                "The new scene is not added to the plan yet.".to_owned(),
+                CloseWork::Scene,
             ));
         }
         items
     }
 
-    /// The session form, while its words changed since it opened: what a close would lose
-    /// (`Splat::unsaved_items`, and the close guard through `Splat::form_not_saved`).
-    pub fn form_not_saved(&self) -> Option<String> {
-        let form = self
-            .form
-            .as_ref()
-            .filter(|form| form.words() != form.opened)?;
-        Some(match form.editing {
-            None if !form.title.trim().is_empty() => {
-                format!(
-                    "The new session \u{201c}{}\u{201d} is not made yet.",
-                    form.title.trim()
-                )
+    pub fn can_save_on_close(&self, item: CloseWork) -> bool {
+        match item {
+            CloseWork::Form => self.form.as_ref().is_some_and(|form| {
+                form.editing.is_some() && form_reason(form, &self.templates).is_none()
+            }),
+            CloseWork::Note => self.draft.as_ref().is_some_and(|draft| draft.can_save()),
+            CloseWork::Template => self
+                .template_draft
+                .as_ref()
+                .is_some_and(|draft| draft.can_save()),
+            CloseWork::NewTemplate | CloseWork::Scene => false,
+        }
+    }
+
+    /// Only after every item passed its own checks. Retry the drafts first, so the
+    /// details form never replaces a draft that failed to save.
+    pub fn save_for_close(&mut self) -> bool {
+        let items = self.close_items();
+        if !items.iter().all(|(_, item)| self.can_save_on_close(*item)) {
+            return false;
+        }
+        self.flush();
+        if self.busy_with_edit() {
+            return false;
+        }
+        if items
+            .iter()
+            .any(|(_, item)| matches!(item, CloseWork::Form))
+        {
+            self.gv_form_create();
+        }
+        self.close_items().is_empty()
+    }
+
+    /// Show the first session item in the close prompt, also at widths where the list
+    /// or a tab would otherwise hide the edit.
+    pub fn keep_editing(&mut self, item: CloseWork) {
+        match item {
+            CloseWork::NewTemplate | CloseWork::Template => {
+                self.view = View::Templates;
+                self.templates_list_only = false;
+                if matches!(item, CloseWork::Template) {
+                    self.new_template = None;
+                }
             }
-            None => "A new session is not made yet.".to_owned(),
-            Some(_) => "Changes to a session\u{2019}s details are not saved.".to_owned(),
-        })
+            CloseWork::Form | CloseWork::Scene | CloseWork::Note => {
+                self.view = View::Notes;
+                self.list_only = false;
+                if matches!(item, CloseWork::Form) {
+                    self.focus_form_title = true;
+                } else {
+                    self.form = None;
+                    if matches!(item, CloseWork::Scene) {
+                        self.tab = Tab::Plan;
+                        self.scenes.focus_now = true;
+                    } else {
+                        self.write_in_note();
+                        self.refocus_note = true;
+                    }
+                }
+            }
+        }
+    }
+
+    /// The session form, while its words changed since it opened.
+    pub fn form_not_saved(&self) -> Option<String> {
+        self.unsent_forms().session.map(Form::close_line)
     }
 
     pub fn notes_changed_on_disk(&self) -> bool {
@@ -3581,19 +3913,27 @@ impl Sessions {
     }
 
     pub fn busy_with_edit(&self) -> bool {
-        !self.not_saved().is_empty()
+        self.unsaved_note().is_some()
+            || self
+                .template_draft
+                .as_ref()
+                .is_some_and(Draft::needs_attention)
     }
 
     /// Stop the recording, and arm the end of its `Recording saved` (`settle_words`), so a stop
     /// made after this frame's owner update still ends with no input.
     pub fn gv_stop_recording(&mut self, ctx: &StateContext) {
+        // An explicit Stop cancels even a Record again waiting on a slow child.
+        if let Some(live) = &mut self.live {
+            live.recorder.restart_after_stop(None);
+        }
         self.stop_recorder(true);
         self.settle_words(ctx);
     }
 
     /// Stop, and say what is true of the file. Returns whether it holds any audio.
     fn stop_recorder(&mut self, tell: bool) -> bool {
-        let Some(live) = self.live.take() else {
+        let Some(mut live) = self.live.take() else {
             return false;
         };
         let (session, label) = (live.session, live.label.clone());
@@ -3604,7 +3944,11 @@ impl Sessions {
             )),
             _ => None,
         };
-        let path = live.recorder.stop();
+        let Some(finished) = live.recorder.try_stop() else {
+            self.live = Some(live);
+            return false;
+        };
+        let path = finished.path;
         if let Some(words) = stopped {
             owned::write(Owned::RecordingState { recording: &path }, words.as_bytes()).ok();
         }
@@ -3636,6 +3980,19 @@ impl Sessions {
             );
         }
         self.refresh_recordings();
+        if let Some(restart) = finished.restart
+            && let Err(error) =
+                self.begin_recording(session, restart.tool, restart.input.as_deref())
+        {
+            self.raise(Alert {
+                word: "Recording stopped",
+                words: format!("The recording did not start again. {error}"),
+                session,
+                can_record: true,
+                retry: None,
+                said: None,
+            });
+        }
         has_audio
     }
 
@@ -3644,7 +4001,30 @@ impl Sessions {
         settings: &ProcessingSettings,
         session: Uuid,
     ) -> Result<(), String> {
-        let (Some(folder), Some(tool)) = (&self.folder, settings.tool()) else {
+        let Some(tool) = settings.tool() else {
+            return Err("No recorder is ready.".to_owned());
+        };
+        if let Some(live) = &mut self.live {
+            if live.session != session || !live.recorder.finishing() {
+                return Err("Wait for the recorder to finish.".to_owned());
+            }
+            live.recorder
+                .restart_after_stop(Some(crate::recording::Restart {
+                    tool,
+                    input: settings.input().map(str::to_owned),
+                }));
+            return Ok(());
+        }
+        self.begin_recording(session, tool, settings.input())
+    }
+
+    fn begin_recording(
+        &mut self,
+        session: Uuid,
+        tool: crate::recording::Tool,
+        input: Option<&str>,
+    ) -> Result<(), String> {
+        let Some(folder) = &self.folder else {
             return Err("No recorder is ready.".to_owned());
         };
         let label = self
@@ -3653,7 +4033,7 @@ impl Sessions {
             .find(|note| note.id == session)
             .map_or_else(|| "this session".to_owned(), Note::label);
         let path = new_recording_path(folder, session);
-        match Recorder::start(tool, settings.input(), path) {
+        match Recorder::start(tool, input, path) {
             Ok(recorder) => {
                 self.processed_session = None;
                 self.processed_recording = None;
@@ -3897,9 +4277,12 @@ impl Sessions {
                 };
                 if let (Some(draft), Some(ticket)) = (draft, press.ticket) {
                     self.dropped
-                        .undo_by(ticket, |_| {
+                        .undo_by(ticket, |result| {
+                            if draft.path != result.file.path {
+                                return Err(());
+                            }
                             draft.undo_dropped();
-                            Ok::<(), ()>(())
+                            Ok(())
                         })
                         .ok();
                 }
@@ -4161,21 +4544,22 @@ impl Sessions {
         if let Some(reason) = form_reason(form, &self.templates) {
             return Err(reason.words().to_owned());
         }
-        if let Some(id) = form.editing {
-            let note = self
+        if let Some(note) = &form.editing {
+            if !self
                 .notes
                 .iter()
-                .find(|note| note.id == id)
-                .cloned()
-                .ok_or("This session is gone from the folder.")?;
+                .any(|current| current.id == note.id && current.path == note.path)
+            {
+                return Err("This session is gone from the folder.".to_owned());
+            }
             self.flush();
             if self.draft.as_ref().is_some_and(Draft::needs_attention) {
                 return Err("Choose what to do with the unsaved notes first.".to_owned());
             }
-            update_details(&note, &form.title, &form.date, number)?;
+            update_details(note, &form.title, &form.date, number)?;
             // The file changed, so the draft reads it again.
             self.draft = None;
-            return Ok(id);
+            return Ok(note.id);
         }
         let folder = self.folder.as_ref().ok_or("No session folder.")?;
         let campaign = self.campaign.as_ref().ok_or("No campaign.")?;
@@ -4420,17 +4804,13 @@ impl Sessions {
     /// A saved group has a new name. Every note's link to it follows, so that no plan loses it.
     pub fn rename_links(&mut self, old: &str, new: &str) {
         if let Some(campaign) = &self.campaign {
-            let other_entry =
-                splat::content::read_directory(&campaign.path).is_ok_and(|(entries, _)| {
-                    entries
-                        .iter()
-                        .any(|entry| entry.name.eq_ignore_ascii_case(old))
-                });
+            let other_entry = splat::content::read_directory(&campaign.path)
+                .is_ok_and(|(entries, _)| entries.iter().any(|entry| same_name(&entry.name, old)));
             let session_folder = self.folder.as_deref().unwrap_or(&campaign.path);
             let other_note = crate::world::scan(&campaign.path, session_folder)
                 .notes
                 .iter()
-                .any(|note| note.name.eq_ignore_ascii_case(old));
+                .any(|note| same_name(&note.name, old));
             if other_entry || other_note {
                 self.rename_problem = Some(format!(
                     "More than one note can answer to {old}. Links were kept. Choose the group in each note before renaming its link."
@@ -4447,10 +4827,7 @@ impl Sessions {
             }
         }
         if let Some((.., names)) = &mut self.tonight_links {
-            for name in names
-                .iter_mut()
-                .filter(|name| name.eq_ignore_ascii_case(old))
-            {
+            for name in names.iter_mut().filter(|name| same_name(name, old)) {
                 new.clone_into(name);
             }
         }
@@ -4601,17 +4978,40 @@ impl Sessions {
         }
     }
 
-    /// Read a text once, and open it at a time, or at its start.
-    fn open_reading(&mut self, recording: &Recording, made: Made, at: Option<&str>) {
-        let text = fs::read_to_string(made.path(&recording.path)).unwrap_or_default();
-        let body = timeline::markers_for_reading(body_of(&text));
+    /// Read the comment and the words that follow it from the same file revision.
+    fn open_reading(
+        &mut self,
+        recording: &Recording,
+        made: Made,
+        target: Option<(std::sync::Arc<Suggestion>, String)>,
+    ) {
+        let (suggestion, text) = match target {
+            Some((suggestion, text)) => (Some(suggestion), text),
+            None => (
+                None,
+                fs::read_to_string(made.path(&recording.path)).unwrap_or_default(),
+            ),
+        };
+        let (body, offset) =
+            timeline::markers_for_reading_at(body_of(&text), suggestion.as_ref().map(|s| s.nth));
         let parts = parts_of(&body);
+        let marker = suggestion.zip(offset).and_then(|(suggestion, mut offset)| {
+            for (part, (_, words)) in parts.iter().enumerate() {
+                if offset < words.len() {
+                    return Some(ReadingMarker {
+                        suggestion,
+                        part,
+                        offset,
+                    });
+                }
+                offset -= words.len();
+            }
+            None
+        });
         self.clear_success();
-        // The last part that starts at or before the time. A time is not always a heading.
-        let part = at
-            .and_then(|at| parts.iter().rposition(|(time, _)| time.as_str() <= at))
-            .unwrap_or(0);
+        let part = marker.as_ref().map_or(0, |marker| marker.part);
         self.reading = Some(Reading {
+            marker,
             recording: recording.path.clone(),
             name: recording.title.clone(),
             made,
@@ -4812,11 +5212,11 @@ impl Sessions {
         }
         // Round 27 FI3, FN2: a marker's Add result, in its own session's footer while its event
         // stands. The marker row keeps `✓ On the timeline`.
-        if let Some(shown) = self.markers.get(&mine).filter(|shown| {
-            book.events()
-                .iter()
-                .any(|event| event.id == shown.value().id)
-        }) {
+        if let Some(shown) = self
+            .markers
+            .get(&mine)
+            .filter(|shown| book.position(&shown.value().id).is_some())
+        {
             let session = Self::session_name(&self.notes, self.selected);
             messages.kept(shown.outcome(frame, |added| {
                 let words = match &session {
@@ -4916,19 +5316,10 @@ impl Sessions {
             SessionAct::Open(session) => self.select(session),
             SessionAct::OpenSettings => self.wants_processing_settings = true,
             SessionAct::UndoCarry(session) => self.undo_carry(session, press.ticket),
-            SessionAct::UndoDrop => {
-                if let (Some(draft), Some(ticket)) = (&mut self.draft, press.ticket) {
-                    self.dropped
-                        .undo_by(ticket, |_| {
-                            draft.undo_dropped();
-                            Ok::<(), ()>(())
-                        })
-                        .ok();
-                }
-            }
+            SessionAct::UndoDrop => self.gv_draft_press(press, false),
             SessionAct::PlayTonight => self.gv_play_this_one(),
             SessionAct::NewSession => self.start_new_session(),
-            // The template pane's own press (`draft_press`), and the plan's.
+            // The template pane's own press (`gv_draft_press`), and the plan's.
             // Another owner's line: the app gives its press to that owner.
             SessionAct::UndoDeleteTemplate | SessionAct::Plan(_) | SessionAct::Outside(_) => {}
         }
@@ -4991,7 +5382,12 @@ impl Sessions {
     /// runs and its recordings are never deleted with it: they keep the session's id, so its
     /// Undo links them again.
     pub fn press_delete_session(&mut self, book: &Book) {
-        let Some(id) = self.form.as_ref().and_then(|form| form.editing) else {
+        let Some(id) = self
+            .form
+            .as_ref()
+            .and_then(|form| form.editing.as_ref())
+            .map(|note| note.id)
+        else {
             return;
         };
         let Some(note) = self.notes.iter().find(|note| note.id == id) else {
@@ -5340,13 +5736,27 @@ impl Sessions {
         }
     }
 
+    /// Work a folder change would lose. The save row and both choices check this,
+    /// and the press checks again after trying to write the note and template.
+    fn folder_edit_wait(&self) -> Option<FolderWait> {
+        if self.busy_with_edit() {
+            Some(FolderWait::Unsaved)
+        } else if self.has_unsent_forms() {
+            Some(FolderWait::Form)
+        } else {
+            None
+        }
+    }
+
     /// Why the folder cannot be saved now, by the folder's own state; `None` when it can.
     fn folder_wait(&self, book: &Book, changed: bool, files: &FolderFiles) -> Option<FolderWait> {
         if self.live.is_some() {
             Some(FolderWait::Recording)
         } else if self.job.is_some() {
             Some(FolderWait::Processing)
-        } else if self.busy_with_edit() || book.not_saved() {
+        } else if let Some(wait) = self.folder_edit_wait() {
+            Some(wait)
+        } else if book.not_saved() {
             Some(FolderWait::Unsaved)
         } else if files.is_err() {
             Some(FolderWait::CannotRead)
@@ -5362,9 +5772,10 @@ impl Sessions {
     fn save_folder_act(&mut self, campaign: &Campaign, book: &Book, act: FolderAct) {
         let move_files = act == FolderAct::Move;
         self.flush();
-        // The save just now can fail. Those words stay on screen, as `select` keeps them.
-        if self.draft.as_ref().is_some_and(Draft::needs_attention) {
-            self.folder_error = Some(FolderFault::NoteNotSaved);
+        if let Some(wait) = self.folder_edit_wait() {
+            if wait == FolderWait::Unsaved {
+                self.folder_error = Some(FolderFault::NoteNotSaved);
+            }
             return;
         }
         // The rule: an act commits only what the DM was shown. The row and the warning were
@@ -5430,8 +5841,11 @@ impl Sessions {
                     });
                 }
                 self.folder = Some(folder);
+                self.saved_folder_text.clone_from(&self.folder_text);
                 self.folder_error = None;
                 self.manifest_changed = Some(campaign.path.clone());
+                self.form = None;
+                self.gv_cancel_new_template();
                 self.draft = None;
                 self.template_draft = None;
                 self.template = None;
@@ -5478,9 +5892,7 @@ impl Sessions {
     /// folder differs and the listing drawn finds files. The form's warning says it; the move's
     /// result says what `move_storage` moved (`storage_words`).
     fn folder_move_counts(&self, book: &Book, files: &FolderFiles) -> Option<String> {
-        let campaign = self.campaign.as_ref()?;
-        let changed = super::resolve(campaign, &self.folder_text).ok() != self.folder.clone();
-        self.folder.as_ref().filter(|_| changed)?;
+        self.folder.as_ref().filter(|_| self.folder_unsaved())?;
         storage_words(*files.as_ref().ok()?.as_ref()?, book.events().len())
     }
 
@@ -5508,11 +5920,7 @@ impl Sessions {
             // row says why, and no choice is offered.
             let mut warning = Notice::warning(folder_keeps(&counts));
             if !page_locked {
-                let campaign = self.campaign.as_ref();
-                let changed = campaign.is_some_and(|campaign| {
-                    super::resolve(campaign, &self.folder_text).ok() != self.folder.clone()
-                });
-                let wait = self.folder_wait(book, changed, &files);
+                let wait = self.folder_wait(book, self.folder_unsaved(), &files);
                 for (words, act) in [
                     (MOVE_FILES, FolderAct::Move),
                     ("Save without moving", FolderAct::WithoutMoving),
@@ -5553,6 +5961,10 @@ impl Sessions {
 impl Sessions {
     pub fn busy(&self) -> bool {
         self.job.as_ref().is_some_and(|(job, _)| !job.is_held())
+    }
+
+    pub fn simulate_recordings_read(&mut self) {
+        self.refresh_recordings();
     }
 
     /// `Recording saved: …` stands for the open session, so its footer shows it.
@@ -5669,6 +6081,67 @@ mod tests {
     )]
     use super::*;
     use crate::timeline::{Kind, removed_event_words};
+
+    #[test]
+    fn record_again_waits_for_the_previous_file_and_keeps_its_session() {
+        use super::gpui_facade::{BannerAct, RecordingAct};
+        let ctx = StateContext::new();
+        let mut settings = ProcessingSettings::default();
+        settings.poll(&ctx);
+        for from_banner in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let session = Uuid::new_v4();
+            let other = Uuid::new_v4();
+            let mut sessions = Sessions {
+                folder: Some(dir.path().to_owned()),
+                selected: Some(session),
+                ..Sessions::default()
+            };
+            let mut book = Book::default();
+            sessions.start_recording(&settings, session).unwrap();
+            sessions.simulate_recorder_health(Health::Stalled);
+            let recorder = &mut sessions.live.as_mut().unwrap().recorder;
+            let private = recorder.path().to_owned();
+            let first = recorder.destination().to_owned();
+            let release = recorder.delay_stop();
+            if from_banner {
+                sessions.gv_banner_act(BannerAct::StalledRecord, &ctx, &settings, &book);
+            } else {
+                sessions.gv_recording_act(
+                    &private,
+                    RecordingAct::RecordAgain,
+                    &settings,
+                    &mut book,
+                    &ctx,
+                );
+            }
+            assert!(
+                private.exists() && !first.exists(),
+                "a slow child still owns its WAV"
+            );
+            sessions.selected = Some(other);
+            release.send(()).unwrap();
+            let waiting = std::time::Instant::now();
+            while sessions
+                .live
+                .as_ref()
+                .is_some_and(|live| live.recorder.finishing())
+            {
+                sessions.poll(&ctx, None, &mut book);
+                assert!(waiting.elapsed() < Duration::from_secs(5));
+                std::thread::yield_now();
+            }
+            let second = sessions
+                .live
+                .as_ref()
+                .expect("Record again starts after the slow child exits");
+            assert_eq!(second.session, session);
+            assert!(first.exists() && !private.exists());
+            sessions.gv_stop_recording(&ctx);
+            assert_eq!(list_recordings(dir.path(), session).len(), 2);
+            assert!(list_recordings(dir.path(), other).is_empty());
+        }
+    }
 
     #[test]
     fn iter10_c_known_recorder_errors_use_plain_words() {
@@ -5974,6 +6447,55 @@ mod tests {
             "Z6: the campaign root"
         );
         assert_eq!(fs::read(note.path).unwrap(), before);
+    }
+
+    #[test]
+    fn undo_reload_follows_the_draft_that_kept_the_words() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut sessions = Sessions::default();
+        let mut dropped = |name: &str| {
+            let path = dir.path().join(name);
+            fs::write(&path, "Saved").unwrap();
+            let mut draft = Draft::without_id(&path).unwrap();
+            draft.body.own(|body| body.push_str(" and edited"));
+            draft.edited();
+            draft.reload_keeping_undo().unwrap();
+            keep_dropped(&mut sessions.dropped, &draft, Some(DraftAct::Reload));
+            let shown = sessions.dropped.get(&kept::DraftFile { path }).unwrap();
+            (
+                draft,
+                shown.ticket_for_caller_test(),
+                shown.ticket_for_caller_test(),
+            )
+        };
+        let (a, stale, ticket) = dropped("A.md");
+        let (b, other, _) = dropped("B.md");
+        sessions.template_draft = Some(a);
+        sessions.draft = Some(b);
+        let undo = |ticket| Press {
+            id: SessionAct::UndoDrop,
+            ticket: Some(ticket),
+        };
+        // A press left over from a different footer cannot act on B.
+        sessions.gv_draft_press(undo(stale), false);
+        let wrong_draft_untouched = sessions.draft.as_ref().unwrap().body.as_str() == "Saved";
+        sessions.draft = None;
+        sessions.end_dropped();
+        assert_eq!(
+            (
+                wrong_draft_untouched,
+                sessions.dropped.get_by(&other).is_none(),
+                sessions.dropped.get_by(&ticket).is_some()
+            ),
+            (true, true, true),
+            "only the open draft keeps its own Undo"
+        );
+        sessions.gv_draft_press(undo(ticket), true);
+        assert_eq!(
+            sessions.template_draft.unwrap().body.as_str(),
+            "Saved and edited"
+        );
+        assert!(sessions.dropped.is_empty());
     }
 
     #[test]
@@ -7063,6 +7585,16 @@ mod tests {
         };
         // Changed outside before Create: the note holds the template as the folder has it.
         open(&mut sessions, "Unsent");
+        let folder = sessions.folder.clone();
+        sessions.set_folder_text("Other");
+        let files = sessions.folder_files();
+        let waits = sessions.folder_wait(&book, true, &files).is_some();
+        sessions.folder_act(&book, FolderAct::WithoutMoving);
+        assert!(
+            waits && sessions.folder == folder,
+            "both the warning and the press wait for the new session"
+        );
+        sessions.discard_folder();
         assert_eq!(
             sessions.gv_form().map(|form| form.template),
             Some("Mine".to_owned())
@@ -7226,6 +7758,16 @@ mod tests {
             shows(&mut sessions, &book, B_MOVED),
             "the result of B stays over the lost folder of A"
         );
+        sessions.poll(&ctx, Some(&a), &mut book);
+        assert!(sessions.folder.is_none());
+        assert!(
+            !sessions.folder_unsaved(),
+            "a missing folder is not a draft"
+        );
+        sessions.set_folder_text("Elsewhere");
+        assert!(sessions.folder_unsaved());
+        sessions.discard_folder();
+        sessions.poll(&ctx, Some(&b), &mut book);
         fs::rename(&aside, &moved_a2).unwrap();
         sessions.poll(&ctx, Some(&a), &mut book);
         assert!(
@@ -7280,6 +7822,21 @@ mod tests {
         sessions.select(Some(id));
         fs::create_dir_all(a.path.join("Empty")).unwrap();
         sessions.set_folder_text("Empty");
+        // A template can fail its first save at the folder change itself.
+        sessions.select_template("One");
+        sessions.gv_template_edited("The party reached the river.");
+        sessions.template_draft.as_mut().unwrap().failing_write = Some(28);
+        sessions.folder_act(&book, FolderAct::WithoutMoving);
+        assert!(
+            sessions.folder.as_ref() == Some(&moved_a2) && sessions.busy_with_edit(),
+            "a failed template must stay with its folder"
+        );
+        sessions.template_draft.as_mut().unwrap().failing_write = None;
+        sessions.flush();
+        assert_eq!(
+            fs::read_to_string(moved_a2.join(super::super::TEMPLATES).join("One.md")).unwrap(),
+            "The party reached the river."
+        );
         sessions.folder_act(&book, FolderAct::WithoutMoving);
         assert_eq!(
             sessions.folder.as_deref(),

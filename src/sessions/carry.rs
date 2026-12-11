@@ -18,6 +18,7 @@ use crate::{
 use design::results::{Cause, FailedAct, Fallback, File, Name, Recovery, Refusal, Step};
 use serde::Deserialize;
 use serde_yaml_ng::Value;
+use splat::content::links::{fold, same_name};
 use std::{collections::BTreeMap, fs, path::Path, sync::Arc};
 use uuid::Uuid;
 
@@ -196,7 +197,7 @@ impl Source {
         let paused = |run: Uuid| plan.saved_runs.unfinished_with_id(run).is_some();
         for event in book.events() {
             if event.is_in(Some(note.id)) && event.run.is_some_and(|run| !paused(run)) {
-                *played.entry(event.title.to_lowercase()).or_default() += 1;
+                *played.entry(fold(&event.title)).or_default() += 1;
             }
         }
         // The note's headings, read once for every section below.
@@ -262,15 +263,10 @@ fn to_come(
         let keep = if super::plan::is_fight_line(&entry, fights, groups) {
             let mut waiting = false;
             for name in &names {
-                if let Some(fight) = fights
-                    .iter()
-                    .find(|fight| fight.name.eq_ignore_ascii_case(name))
-                {
+                if let Some(fight) = fights.iter().find(|fight| same_name(&fight.name, name)) {
                     waiting |= super::plan::take_played(&mut played, &fight.name);
                 } else {
-                    waiting |= groups
-                        .iter()
-                        .any(|group| group.name.eq_ignore_ascii_case(name));
+                    waiting |= groups.iter().any(|group| same_name(&group.name, name));
                 }
             }
             waiting

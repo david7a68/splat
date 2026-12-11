@@ -1086,6 +1086,14 @@ nonzero count. Overflow tabs use a quiet caret menu without a button border; it 
 selected page when that page is inside. Fight and Packages menus put the caret after the word. Keep remains
 the default focus when closing could lose work.
 
+The close prompt lists what the window would lose, including a new template’s name and a scene
+that the DM has yet to add. `Keep editing` opens the first item. Offer `Save and close` only when
+each item has a Save that can run now. A Library draft, a session note or template that failed to
+save, and changes to Session details use their own save checks. If a write fails, keep the window
+open and list the work that remains. Closing never presses Create or Add for the DM.
+A campaign switch waits for the DM to submit, clear or cancel a changed session form, a new
+template name or a new scene. It also waits for the session note, template and Timeline to save.
+
 An open menu or drop-down measures its rows from the words, fonts, width and scale. A closed one measures
 no rows.
 
@@ -1742,8 +1750,9 @@ With no words, Lookup lists under a `Recent` label the entries and found notes t
 each place once, at most five (`Lookup::recent`): they are read from Back's trail, its one record of what it showed, and a
 press opens one as a result does. Two rows of one title each add, muted, what tells them apart (the entry's type and
 source). Clear leaves the entry it takes off the screen on that trail; a press on the entry Back would open, from the
-empty reader, is that step, so Back then goes to the one before it. Campaign entries add Campaign; source appears
-only when different from the campaign's main source. Shorten metadata only, by whole parts; hover and accessibility
+empty reader, is that step, so Back then goes to the one before it. Campaign entries add `Campaign` and package
+entries add the package name. In Lookup and Library, a built-in entry adds `SRD` when a campaign or package entry
+has the same name. Shorten metadata only, by whole parts; hover and accessibility
 keep the whole row. The kind and other parts before a fault go first, then parts after it. The file, which tells
 duplicate rows apart, stays whole while the fault shortens to whole words and then to its warning mark; only then is
 the file cut. No cut is inside a word, and a cut ends with `…`, never on a separator. Results never scroll sideways.
@@ -2115,12 +2124,18 @@ written text, the message and its Undo go away.
 
 ### Link and folder
 
-Name the campaign folder, session folder and link. The session folder has one heading and no repeated visible
+Name the campaign folder, session folder, run folder and link. A draft of the run folder or the rules leaves
+the session folder, D&D Beyond link and campaign name open for editing. Switching campaigns or changing the
+campaign's location waits for those drafts. The session folder has one heading and no repeated visible
 Folder label; keep its accessible field name. Fields and save actions end at `FORM_WIDTH`; the D&D Beyond campaign picker
 has the same width when a run locks it. A clean folder form
 shows the check icon and No changes. Locked controls have no clean-state reason. Folder help names its files
 and permits a folder in an Obsidian vault. Disconnected campaign-link help opens Settings from an inline link.
 Its state says Not connected · showing the name saved on this computer.
+
+A change to the session folder also holds the campaign open. A missing folder alone does not.
+Saving the folder waits for the DM to finish any open Session form with changes. It also waits
+for the session note and template to save.
 
 A session-folder change counts notes, events, templates and recordings left behind, and says what the safe
 choice costs: `If you save without moving, Splat no longer shows these files.` Offer Move files and save
@@ -2142,9 +2157,10 @@ change counts saved files left behind. The run folder keeps the same commit rule
 holds its place in every state; while the folder change leaves saved runs it waits, disabled with its reason
 (`Choose below to move the runs or not.`), and Move runs and save and Save without moving are the folder warning's
 two choices in the block's messages under it, offered only while no run and no encounter draft locks the folder. A choice's answer
-(a failed move) shows in the frame after its press, as every footer press's does. Move runs and
-save stages all files without replacement, saves
-settings, then removes unchanged originals. Save without moving leaves files in the old folder. Block
+(a failed move) shows in the frame after its press, as every footer press's does. The warning says the DM
+cannot undo a folder move. Move runs and save copies all files without replacement, saves the settings,
+then removes unchanged originals. If the system cannot confirm a copy or the settings, Splat keeps both
+sets of files and shows the warning. Save without moving leaves files in the old folder. Block
 run-settings saves while a run is open. Folder changes name hidden unfinished runs and their states. A move
 result gives counts and destination without another Saved label. A moved run has confirmation and `Undo move <fight>`
 until the next note or plan edit.
@@ -3557,6 +3573,8 @@ Reader faces: visible markup in the plain face and faint colour, headings in the
 block has no box, fill or border: its words start at the drawn words' left edge and wrap at their width,
 and opening it moves no other block. An open list item keeps its mark (its bullet, number or task box)
 drawn in the mark's column, and its source starts at its words, so the words do not move when it opens.
+An open block of italic words, such as an item in a quote, wraps in the italic face. A code block
+opens in `Mono` and keeps the prose line height, including the lines with its fences.
 The mark shows as source only while the selection reaches into it: Left from the words' start, Home,
 Shift+Home, Backspace and a delete to the line's start there act on the mark's bytes as in a plain text
 area, and the mark is drawn again when the caret goes back to the words. Up, Down and a click on an
@@ -3628,10 +3646,11 @@ moves the blocks below it.
   (a letter typed over a selection is a replacement, not a deletion; a paste of the selected word over
   itself is still an edit, and goes to the draft), never a comparison of the words before and after. Each
   report is taken with the words it came with, never with the text area's words at a later moment (a key
-  may change them before the report arrives). While the input method holds marked text the editor follows
-  no outside change: the composition ends as the DM's edit of the bytes it began over, and the draft
-  carries that edit into the newer words line by line (a comparison of lines with a step limit; past it,
-  the lines between the same first and last lines are one change). Whether a composition is open is the
+  may change them before the report arrives). While the input method holds marked text the editor waits
+  for the composition to end before it follows an outside change. Clearing the marked text cancels the
+  replacement and keeps the selected words. A commit replaces the bytes it began over. The draft carries
+  the edit into the newer words by matching lines and then words within changed lines. Each comparison
+  has a step limit. Past it, the remaining run counts as one change. Whether a composition is open is the
   text area's marked text (`NoteHandle::composing`, which the DM screen's tiles and Sessions read). Every
   move of the DM's takes one order (`NoteState::dm`): a composition ends where it is, those letters go to
   the draft and the editor takes the draft's answer, and only then the move acts, on those words. A write
@@ -3685,13 +3704,15 @@ moves the blocks below it.
   that the moved item ends with). A numbered item that starts a list counts from 1, one that joins a numbered list with the same
   delimiter (going in, the last thing in the item above; going out, its parent's list) counts on,
   as the Reader counts. A number with more or fewer digits keeps the item's other lines under its
-  words. It declares the moved items one level in or out; the list's numbers
+  words. A tab that still reaches those words needs no extra blank. The key declares the moved
+  items one level in or out. The list's numbers
   may change with them, and nothing else may change. The edit
   holds only the bytes it changes, so a selection elsewhere in the list stays. The first item of a
-  list cannot go in and a top-level item cannot go out; an item in a quote moves neither way, an
-  item whose parent holds more after its list (a paragraph) does not go out, and no items move that
-  hold code, an HTML block, or inline HTML or a comment over several lines, that hold a line
-  without the first item's indent, or where a tab after the indent would stop at another column. In a list item Tab and Shift+Tab are the
+  list cannot go in and a top-level item cannot go out. An item in a quote moves neither way. An
+  item whose parent holds more after its list (a paragraph) does not go out. Each moved line must
+  have the first item's indent. A move cannot change the indent or a number inside a code block,
+  an HTML block, or inline HTML or a comment over several lines. A number before a comment can
+  change when the comment stays intact. In a list item Tab and Shift+Tab are the
   list's, also where the item cannot move, and Escape, then Tab or Shift+Tab, moves the keyboard on
   (only the Tab right after the editor's own Escape); while the NPC card is open they go into it
   (`links::tab_in`); everywhere else they move the keyboard on (`markdown_keys::in_list_item`). Ctrl+] and Ctrl+[ do nothing where no item
@@ -5273,6 +5294,10 @@ and transcript markers. Marker text takes its content width, capped at READER_ME
 result (`<event> added to <session>.` with `Undo add <event>`), from the list or the marked transcript, is in the session
 pane's message footer, newest first among its results; the row keeps On the timeline. One action column
 sits an L gap after it. Add and On the timeline align left in that column. Row rules span only the combined width. The After placement line is kept on every marker row, empty until the marker is added, so an Add moves no row below it. It does not affect that column’s width and wraps below the facts.
+
+A marker’s time opens its own line at the top of the text, as far as the scroll permits. The line shows Add
+or On the timeline after its words. If the source changed, the line says “The recording changed.” and offers
+no Add. Each new reading starts at its own place and lets the DM scroll away.
 
 The viewer is one block, READER_MEASURE wide, or as wide as its view choices when they are wider. It has back
 link and muted date on line one, Add to notes at the block's right edge on Summary, and left-aligned

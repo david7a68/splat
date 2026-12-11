@@ -605,6 +605,7 @@ pub(super) struct Frame {
     pub input: Entity<TextareaState>,
     pub focused: bool,
     pub ty: Type,
+    pub line: Pixels,
     /// The bytes of the note the hole in the drawn blocks takes.
     pub hole: Option<Range<usize>>,
     /// The selected bytes the Reader shows on its rows (`NoteModel::drawn_selection`).
@@ -985,7 +986,7 @@ impl NoteState {
         let note_window = model.window();
         let (start, end) = (note_window.start().get(), note_window.end().get());
         let selection = model.drawn_selection();
-        let ty = self.seat_type();
+        let (ty, line) = self.seat_type();
         // The text area's rows follow its type (`AreaFit`). The frame that fits them is asked
         // for as the next frame: a notify while the window draws asks for none.
         let (fit, now) = self.area_fit.next(hole.is_some().then_some(ty));
@@ -1002,6 +1003,7 @@ impl NoteState {
             input: self.note.input().clone(),
             focused: self.owns_keys(window, cx),
             ty,
+            line,
             hole,
             selection,
             words: self.note.words(),
@@ -2411,10 +2413,10 @@ impl NoteState {
         true
     }
 
-    /// The type of the seat's words: a heading's own when the seat is one heading, `Mono` for
-    /// one table, else `Prose`, as the Reader sets them.
-    fn seat_type(&self) -> Type {
-        match self.note.read().seat_kind() {
+    /// The type and line of the seat's words, as the Reader sets them. In written spacing
+    /// a code block uses the prose line, including the lines that hold its fences.
+    fn seat_type(&self) -> (Type, Pixels) {
+        let ty = match self.note.read().seat_kind() {
             Some(BlockKind::Heading(level)) => {
                 pulldown_cmark::HeadingLevel::try_from(level as usize)
                     .map_or(Type::Prose, |level| {
@@ -2422,8 +2424,10 @@ impl NoteState {
                     })
             }
             Some(BlockKind::Table) => Type::Mono,
-            _ => Type::Prose,
-        }
+            Some(BlockKind::Code) => return (Type::Mono, Type::Prose.line_px()),
+            _ => self.note.prose,
+        };
+        (ty, ty.line_px())
     }
 }
 

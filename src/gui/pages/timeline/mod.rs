@@ -252,14 +252,13 @@ pub(crate) fn render(
     }
     let narrow = page_width < TWO_COLUMNS_FROM;
     root.app.timeline_page.narrow = narrow;
-    let selected = root.app.timeline_page.selected.clone();
-    let open = selected.clone().filter(|id| {
-        root.app
-            .timeline
-            .events()
-            .iter()
-            .any(|event| event.id == *id)
-    });
+    let open = root
+        .app
+        .timeline_page
+        .selected
+        .as_ref()
+        .filter(|id| root.app.timeline.position(id).is_some())
+        .cloned();
     if !(narrow && open.is_some()) {
         page = page.child(filters(root, page_width, cx));
     }
@@ -372,7 +371,7 @@ fn list_footer(
     cx: &mut Context<SplatRoot>,
 ) -> Vec<AnyElement> {
     let app = &mut root.app;
-    let offer = open.and_then(|id| app.sessions.event_link_offer(&app.timeline, id));
+    let offer = open.and_then(|id| app.sessions.shown_link_offer(&app.timeline, id));
     let frame = PaneFrame::new();
     let lines = app
         .timeline_page

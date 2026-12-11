@@ -1,9 +1,20 @@
 //! The one parse of Markdown with source offsets. Every reader that needs an event's bytes goes
 //! through [`offset_events`]; Clippy bans `Parser::into_offset_iter` elsewhere (`clippy.toml`).
 use pulldown_cmark::{
-    DefaultBrokenLinkCallback, Event, OffsetIter, Options, Parser, RefDefs, Tag, TagEnd,
+    CowStr, DefaultBrokenLinkCallback, Event, OffsetIter, Options, Parser, RefDefs, Tag, TagEnd,
 };
 use std::ops::Range;
+
+/// Where the parser borrowed the words from. A value it made (for example by
+/// unescaping an HTML entity) has no matching slice.
+pub fn borrowed_range(text: &CowStr<'_>, parsed: &str) -> Option<Range<usize>> {
+    let CowStr::Borrowed(words) = text else {
+        return None;
+    };
+    let start = words.as_ptr().addr().checked_sub(parsed.as_ptr().addr())?;
+    let end = start.checked_add(words.len())?;
+    (end <= parsed.len()).then_some(start..end)
+}
 
 /// The events of `text` with their source bytes, as pulldown-cmark gives them, except that a
 /// list or a list item starts at its first marker (`-`, `*`, `+`, `1.`).

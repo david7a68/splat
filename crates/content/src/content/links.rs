@@ -113,6 +113,15 @@ pub fn fold(words: &str) -> String {
     words.to_lowercase()
 }
 
+/// Compare two link names by the same rule as the index, without allocating for ASCII names.
+pub fn same_name(left: &str, right: &str) -> bool {
+    if left.is_ascii() && right.is_ascii() {
+        left.eq_ignore_ascii_case(right)
+    } else {
+        fold(left) == fold(right)
+    }
+}
+
 /// A relative Markdown link's destination (`[Gate](Places/Gate%20House.md#Door)`,
 /// `[Keep](../Keep.md)`), read as Obsidian follows it: its `%` escapes read, its section split
 /// off, `.md` taken away. Lookup's reader and rename writer (`ContentIndex::relative_link`) and
@@ -126,6 +135,20 @@ pub struct RelativePath {
 }
 
 impl RelativePath {
+    /// The file stem's bytes as written. A folder separator, extension or heading can
+    /// itself contain percent escapes. A rename keeps those bytes exactly.
+    pub fn stem_range(destination: &str) -> Option<std::ops::Range<usize>> {
+        let link = Self::of(destination)?;
+        let start = link.path.rfind('/').map_or(0, |at| at + 1);
+        let mut bytes = decoded_bytes(destination.trim());
+        let offset = destination.len() - destination.trim_start().len();
+        let first = bytes.nth(start)?.0;
+        let end = bytes
+            .nth(link.path.len().checked_sub(start + 1)?)
+            .map_or(destination.trim().len(), |(at, _)| at);
+        Some(offset + first..offset + end)
+    }
+
     /// None for a link with a scheme (`https:`, `splat-note:`), one to a place in the same
     /// note (`#Door`), one from the vault's root (`/`), and one to a file that is not a note
     /// (`map.png`).
@@ -197,27 +220,23 @@ impl RelativePath {
 
 /// `text` with each `%XX` escape read as its byte; none when the bytes are not UTF-8.
 pub fn percent_decoded(text: &str) -> Option<String> {
+    String::from_utf8(decoded_bytes(text).map(|(_, byte)| byte).collect()).ok()
+}
+
+/// Each decoded byte with the position where it starts in the original text.
+fn decoded_bytes(text: &str) -> impl Iterator<Item = (usize, u8)> + '_ {
     let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
     let mut at = 0;
-    while at < bytes.len() {
-        let byte = bytes[at];
+    std::iter::from_fn(move || {
+        let start = at;
+        let byte = *bytes.get(at)?;
         let escaped = (byte == b'%')
             .then(|| text.get(at + 1..at + 3))
             .flatten()
             .and_then(|hex| u8::from_str_radix(hex, 16).ok());
-        match escaped {
-            Some(value) => {
-                out.push(value);
-                at += 3;
-            }
-            None => {
-                out.push(byte);
-                at += 1;
-            }
-        }
-    }
-    String::from_utf8(out).ok()
+        at += if escaped.is_some() { 3 } else { 1 };
+        Some((start, escaped.unwrap_or(byte)))
+    })
 }
 
 /// Every name a link can open `entry` by, folded ([`fold`]): its name, file name, path (without

@@ -13,23 +13,19 @@ use splat_content_ui::session_notes::{
     NOTE_PATHS, Note, note_paths, order_notes, parse_note, unreadable_note,
 };
 use splat_session_records::encounters::{PlanForm, PlannedIn};
+use splat_session_records::stamp::Stamp;
 use std::sync::Arc;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
-    time::{Duration, SystemTime},
+    time::SystemTime,
 };
 use uuid::Uuid;
 
 fn changed(any: bool) -> Changed {
     if any { Changed::Yes } else { Changed::No }
 }
-
-/// The coarsest file time a folder may keep (some file systems keep two seconds). A file read
-/// less than this after its last change is read again at the next scan, so a change in the
-/// same tick as that read, with the same length, is never kept as the older read.
-const TICK: Duration = Duration::from_secs(2);
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
@@ -62,46 +58,6 @@ fn read(path: &Path) -> std::io::Result<Vec<u8>> {
     fs::read(path)
 }
 
-/// What a stat of a file says. Its length, its modification time, and (where the system keeps
-/// it) the time its inode changed, which a sync tool that sets the modification time back
-/// cannot set: a write changes it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Stamp {
-    len: u64,
-    modified: Option<SystemTime>,
-    changed: Option<SystemTime>,
-}
-
-impl Stamp {
-    fn of(meta: &fs::Metadata) -> Self {
-        #[cfg(unix)]
-        let changed = {
-            use std::os::unix::fs::MetadataExt;
-            u64::try_from(meta.ctime()).ok().map(|seconds| {
-                SystemTime::UNIX_EPOCH
-                    + Duration::new(seconds, u32::try_from(meta.ctime_nsec()).unwrap_or(0))
-            })
-        };
-        #[cfg(not(unix))]
-        let changed = None;
-        Self {
-            len: meta.len(),
-            modified: meta.modified().ok(),
-            changed,
-        }
-    }
-
-    /// Whether a read at `now` is past the file's last change by a tick: the stamp then names
-    /// those bytes.
-    fn settled(&self, now: SystemTime) -> bool {
-        [self.modified, self.changed]
-            .into_iter()
-            .flatten()
-            .max()
-            .is_some_and(|newest| newest + TICK <= now)
-    }
-}
-
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static PARSED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -122,6 +78,7 @@ enum Found {
     Note {
         note: Note,
         mentions: Vec<String>,
+        labels: Vec<(String, String)>,
         plans: Arc<[PlanForm]>,
     },
     /// A file that cannot be read as a session note: its bytes are not text (`mentions` is
@@ -407,24 +364,31 @@ impl SessionFolder {
             .and_then(|kept| kept.print)
     }
 
-    /// Read one listed file again at `now`, after Splat wrote it, so its row and links follow
-    /// the write before the next scan. Whether the list or a note's links may have changed.
-    pub fn read_again(&mut self, path: &Path, now: SystemTime) -> bool {
+    /// Read the listed files again after Splat wrote them. Even a link update
+    /// across many notes makes the list only once.
+    pub fn read_again<'a>(
+        &mut self,
+        paths: impl IntoIterator<Item = &'a Path>,
+        now: SystemTime,
+    ) -> bool {
         let Some(folder) = self.folder.clone() else {
             return false;
         };
-        let Ok(meta) = fs::metadata(path) else {
-            return false;
-        };
-        let stamp = Stamp::of(&meta);
-        if self
-            .files
-            .get(path)
-            .is_none_or(|kept| kept.stamp == stamp && kept.settled)
-        {
-            return false;
+        let mut changed = false;
+        for path in paths {
+            let Ok(meta) = fs::metadata(path) else {
+                continue;
+            };
+            let stamp = Stamp::of(&meta);
+            if self
+                .files
+                .get(path)
+                .is_none_or(|kept| kept.stamp == stamp && kept.settled)
+            {
+                continue;
+            }
+            changed |= self.take(path.to_owned(), stamp, now);
         }
-        let changed = self.take(path.to_owned(), stamp, now);
         self.words.settle();
         if changed {
             self.list(&folder);
@@ -583,6 +547,18 @@ impl SessionFolder {
         }
     }
 
+    /// The editable Timeline links as last read. A change of alias alone also
+    /// changes `Found`, so the offer follows even when the event ids stay the same.
+    pub fn labels_of(&self, id: Uuid) -> &[(String, String)] {
+        match self.rows.get(&id).and_then(|path| self.files.get(path)) {
+            Some(Kept {
+                found: Found::Note { labels, .. },
+                ..
+            }) => labels,
+            _ => &[],
+        }
+    }
+
     /// Keep each listed note's path in the note paths file, so its plainest name stays known.
     /// It runs only after the list changed, writes only when a path is new, and then keeps what
     /// it wrote.
@@ -633,6 +609,17 @@ fn plan_forms(text: &str) -> Arc<[PlanForm]> {
         .collect()
 }
 
+/// The links whose words can follow an event's title, including repetitions.
+pub fn timeline_labels(body: &str) -> Vec<(String, String)> {
+    let mut labels = Vec::new();
+    crate::timeline::each_reference(body, |_, _, id, label| {
+        if let Some(label) = label {
+            labels.push((id.to_owned(), label.to_owned()));
+        }
+    });
+    labels
+}
+
 /// What the file at `path` holds now, and a session note's words (its body). A file that cannot
 /// be read now keeps `last`, the note it was the row of. Links are found only in a session's
 /// words.
@@ -661,6 +648,7 @@ fn found_in(
             Found::Note {
                 note,
                 mentions,
+                labels: timeline_labels(&body),
                 plans: plan_forms(&text),
             },
             Some(body),

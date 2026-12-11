@@ -444,10 +444,8 @@ pub struct TimelinePage {
     /// (`Sessions::notes_revision`): `follow_choices`.
     pub session_choices: super::choices::ChoiceList<Uuid>,
     pub session_choices_of: Option<u64>,
-    /// The events Place after offers, for the book's revision and the sessions' listing, and
-    /// each event's day, in story order.
+    /// The events Place after offers, for the book's revision and the sessions' listing.
     pub event_choices: super::choices::ChoiceList<String>,
-    pub event_days: Vec<u32>,
     pub event_choices_of: Option<(design::memo::Revision, u64)>,
     /// Why Place after refused to move an event, and that event: its owner. It ends at the
     /// event's next Place after or when another event opens (`place_refused`).
@@ -469,41 +467,29 @@ impl TimelinePage {
             self.session_choices_of = Some(listing);
         }
         let of = (book.revision(), listing);
-        if self.event_choices_of != Some(of) {
-            (self.event_choices, self.event_days) =
-                super::choices::events(book, &self.session_choices);
-            self.event_choices_of = Some(of);
-        }
-    }
-
-    /// The open event's form changed event `id` (its kind was `kind`), and the book's revision
-    /// moved from `before`: only that event's entry in Place after can have changed, so only it
-    /// is made again, and the list stays current. A changed kind can change the days of the
-    /// events after it: then the list is left for `follow_choices` to make again.
-    pub fn follow_event_edit(
-        &mut self,
-        before: design::memo::Revision,
-        kind: Kind,
-        book: &Book,
-        id: &str,
-    ) {
-        let Some((made_at, listing)) = self.event_choices_of else {
-            return;
-        };
-        let id = id.to_owned();
-        let Some(place) = self.event_choices.place(&id) else {
-            return;
-        };
-        let Some(event) = book.events().get(place).filter(|event| event.id == id) else {
-            return;
-        };
-        if made_at != before || event.kind != kind {
+        if self.event_choices_of == Some(of) {
             return;
         }
-        let label =
-            super::choices::event_label(event, self.event_days[place], &self.session_choices);
-        self.event_choices.set_words(&id, label);
-        self.event_choices_of = Some((book.revision(), listing));
+        // A word edit keeps the clock and the order. Anything else, including a change
+        // of duration, can change the day of every event after it.
+        if let Some((seen, old_listing)) = self.event_choices_of
+            && listing == old_listing
+            && let Some(edits) = book.word_edits_since(seen)
+        {
+            let shape = book.shape();
+            for edit in edits {
+                let event = &book.events()[edit.at];
+                let label = super::choices::event_label(
+                    event,
+                    shape.days()[edit.at],
+                    &self.session_choices,
+                );
+                self.event_choices.set_words(&event.id, label);
+            }
+        } else {
+            self.event_choices = super::choices::events(book, &self.session_choices);
+        }
+        self.event_choices_of = Some(of);
     }
 }
 
@@ -1154,7 +1140,7 @@ impl TimelinePage {
         book: &Book,
         notes: &mut crate::sessions::page::Sessions,
         open: Option<&str>,
-        offer: Option<&crate::sessions::page::LinkOffer>,
+        offer: Option<&crate::sessions::page::LinkOffer<()>>,
     ) -> Messages<'f, ListAct> {
         let mut messages = Messages::new();
         if let Some(line) = notes.event_link_line(frame, ListAct::UndoLinks) {

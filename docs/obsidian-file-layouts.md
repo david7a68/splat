@@ -4,6 +4,9 @@ Splat reads `splat_schema: 2` and `timeline_version: 2`. It leaves files with
 other versions on disk and reports the path and reason. The reader hides
 Splat's own front matter. A flagged row stays in its file with a line warning.
 
+Splat keeps no version history for a note. To find an earlier version, check
+**File recovery** in Obsidian or the version history in Obsidian Sync.
+
 ## Plain notes
 
 A plain note is a note Splat did not write. Splat never changes its

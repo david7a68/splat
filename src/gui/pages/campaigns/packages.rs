@@ -212,7 +212,7 @@ pub(super) fn save_key(root: &mut SplatRoot, active: &crate::persistence::Campai
         None if app
             .campaign_content
             .save_bar()
-            .is_some_and(|bar| bar.dirty && bar.repair.is_none() && !bar.reload_blocked) =>
+            .is_some_and(|bar| bar.state().can_save() && !bar.reload_blocked) =>
         {
             app.campaign_content.save_now()
         }
@@ -348,33 +348,18 @@ fn save_bar(
     active: &crate::persistence::Campaign,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let c = colors();
-    let mut row = kit::wrapping_row().gap(S).py(XS);
-    if bar.changed {
-        row = row
-            .child(kit::status(&kit::Status::new(
-                icons::DRAFT,
-                "Unsaved",
-                c.document.unsaved,
-            )))
-            .child(
-                Button::quiet("content-discard", "Discard")
-                    .density(Density::Read)
-                    .on_click(kit::clicked(cx, |root| {
-                        root.app.campaign_content.discard_choices();
-                    })),
-            );
-    } else {
-        // Its subject named: the review below has changes of its own (`Apply 1 change`).
-        row = row.child(kit::status(&kit::Status::new(
-            icons::OK,
-            "Selections saved",
-            c.muted,
-        )));
-    }
-    if !bar.dirty {
+    let state = bar.state();
+    let mut row = kit::SaveRow::new(crate::SettingsForm::Packages, "Save selections", &state)
+        .key(!bar.reload_blocked)
+        .on_save(kit::clicked(cx, |root| {
+            root.app.campaign_content.save_now();
+        }))
+        .on_discard(kit::clicked(cx, |root| {
+            root.app.campaign_content.discard_choices();
+        }));
+    if state.word() == crate::design::save_row::SaveWord::NoChanges {
         let reload = active.clone();
-        row = row.child(
+        row = row.reload(
             Button::quiet("content-reload", "Reload from disk")
                 .icon(icons::REFRESH)
                 .density(Density::Read)
@@ -389,32 +374,7 @@ fn save_bar(
                 })),
         );
     }
-    if let Some(reason) = bar.switch_reason {
-        row = row.child(kit::secondary_text(reason));
-    }
-    let blocked = bar
-        .repair
-        .clone()
-        .or((!bar.dirty).then(|| "No changes to save.".to_owned()));
-    row = row.child(div().flex_1()).child(
-        Button::primary_when(bar.primary, "content-save", "Save selections")
-            .density(Density::Read)
-            .key("Ctrl+S")
-            .blocked(blocked)
-            .on_click(kit::clicked(cx, |root| {
-                root.app.campaign_content.save_now();
-            })),
-    );
-    let mut column = kit::v_flex().child(row);
-    if let Some(reason) = bar.repair {
-        column = column.child(
-            div()
-                .flex()
-                .justify_end()
-                .child(kit::secondary_text(reason)),
-        );
-    }
-    column.into_any_element()
+    row.into_any_element()
 }
 
 /// The most rows the review shows whole; a longer one builds only the rows in view.

@@ -1050,16 +1050,7 @@ fn run_strip_on_another_page() {
     shell.type_text("Bless 10 rounds");
     shell.press("enter");
     shell.show_page(Page::Library);
-    for _ in 0..200 {
-        if shell.read_app(|app| app.library.loaded() && !app.library.loading()) {
-            break;
-        }
-        shell.wait(std::time::Duration::from_millis(50));
-    }
-    assert!(
-        shell.read_app(|app| app.library.loaded()),
-        "the Library loads"
-    );
+    crate::gui::pages::library::tests::loaded(&mut shell);
     shell.capture("run-long-names__02-long-name-on-the-strip__1200x800");
     // The newest step is the Bless, not a Next turn: the strip offers no Undo for it.
     shell.expect_no_target(

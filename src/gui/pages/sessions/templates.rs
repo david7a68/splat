@@ -173,8 +173,8 @@ fn editor(
 ) -> AnyElement {
     let c = colors();
     let new_form = root.app.sessions.gv_new_template_name().map(str::to_owned);
+    let focus = std::mem::take(&mut root.pages.sessions.focus_template);
     let body: AnyElement = if let Some(name) = new_form {
-        let focus = std::mem::take(&mut root.pages.sessions.focus_template_name);
         new_template(name, root.app.sessions.gv_open_run(), focus, cx)
     } else if let Some(template) = template {
         let mut line = kit::h_flex()
@@ -204,6 +204,7 @@ fn editor(
                 .child(
                     kit::TextEditor::new(id(format!("template-text-{}", path.display())), words)
                         .name("Template text")
+                        .focus(focus)
                         .text_type(Type::Prose)
                         .markdown_source()
                         .fill()

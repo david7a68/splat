@@ -271,7 +271,7 @@ pub enum FolderFault {
     CannotRead(String),
     /// A write failed: the folder setting, the move, or the notes' list.
     NotSaved(String),
-    /// A folder save waited, because the open note could not be saved first.
+    /// The open session note or template could not be saved before a folder change.
     NoteNotSaved,
     /// Save folder found files in the current folder that the form did not show yet.
     FilesCame,
@@ -310,7 +310,7 @@ impl Fault for FolderFault {
             ),
             Self::CannotRead(words) | Self::NotSaved(words) => notice_sentence(words),
             Self::NoteNotSaved => crate::sentence!(
-                "Not changed. Your note could not be saved. Choose what to do with it first."
+                "Not changed. Your file could not be saved. Choose what to do with it first."
             ),
             Self::FilesCame => crate::sentence!(
                 "Not changed. The current folder now keeps session files. Choose to move them or not."
@@ -356,6 +356,6 @@ pub fn each_link(text: &str) -> Vec<(String, std::ops::Range<usize>)> {
 pub fn linked_names(text: &str) -> Vec<String> {
     let mut names = each_linked_name(text);
     let mut seen = std::collections::BTreeSet::new();
-    names.retain(|name| seen.insert(name.clone()));
+    names.retain(|name| seen.insert(splat_content::content::links::fold(name)));
     names
 }

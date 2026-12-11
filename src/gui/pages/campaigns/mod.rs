@@ -76,7 +76,7 @@ pub(crate) fn save_key(root: &mut SplatRoot, _: &mut Context<SplatRoot>) {
                 }
                 return;
             }
-            let lock = crate::campaigns::Campaigns::link_lock(root.app.blocked_switch());
+            let lock = crate::campaigns::Campaigns::link_lock(root.app.blocked_campaign_edit());
             let crate::Splat {
                 sessions, timeline, ..
             } = &mut root.app;

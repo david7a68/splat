@@ -3,7 +3,7 @@
 //! recording or processing runs, only the run could not be saved, or only sync has not finished.
 use super::{SplatRoot, kit, theme};
 use crate::gui::kit::flex_row;
-use crate::{Page, SettingsTab};
+use crate::{CloseWork, Page, SettingsTab};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div};
 use theme::S;
 
@@ -23,16 +23,19 @@ pub fn prompt(
         window.on_next_frame(|window, _| window.refresh());
         return div().into_any_element();
     }
-    let only_sync = items.len() == 1 && !app.encounters.pending_sync_names().is_empty();
+    let only_sync = matches!(items.as_slice(), [(_, CloseWork::Sync)]);
     let conflict = app.encounters.run().and_then(|run| run.strip().conflict);
-    let only_run_unsaved = items.len() == 1 && app.encounters.run_not_saved().is_some();
+    let only_run_unsaved = matches!(items.as_slice(), [(_, CloseWork::Run)]);
     let sync_loss = app
         .encounters
         .run()
         .is_some_and(|run| !run.unsent_only_here_names().is_empty());
-    let background = usize::from(app.sessions.recording()) + usize::from(app.sessions.processing());
+    let background = items
+        .iter()
+        .all(|(_, work)| matches!(work, CloseWork::Background));
+    let can_save = app.can_save_on_close(&items);
     let signed_out = app.settings.signed_out();
-    let (title, keep_label, discard_label, advice) = if items.len() == background {
+    let (title, keep_label, discard_label, advice) = if background {
         (
             if app.sessions.recording() {
                 "Recording has not finished"
@@ -82,10 +85,14 @@ pub fn prompt(
             "Unsaved changes",
             "Keep editing",
             "Discard and close",
-            "Save and close, keep editing, or close and lose these changes.",
+            if can_save {
+                "Save and close, keep editing, or close and lose these changes."
+            } else {
+                "Keep editing, or close and lose these changes."
+            },
         )
     };
-    let title = if items.len() == background {
+    let title = if background {
         app.sessions
             .recording_label()
             .map(|label| format!("“{label}” is recording"))
@@ -100,7 +107,7 @@ pub fn prompt(
     } else {
         title.to_owned()
     };
-    let loses = items.len() != background && (!only_sync || sync_loss);
+    let loses = !background && (!only_sync || sync_loss);
     let mut dialog = kit::Dialog::new("unsaved-on-close", title);
     if !only_sync || conflict.is_none() {
         for (item, ..) in &items {
@@ -146,8 +153,8 @@ pub fn prompt(
         }
         dialog = dialog.child(recovery);
     }
-    let keep = cx.listener(move |root, _, _, cx| keep_editing(root, background, cx));
-    let keep_on_escape = cx.listener(move |root, _: &(), _, cx| keep_editing(root, background, cx));
+    let keep = cx.listener(move |root, _, _, cx| keep_editing(root, cx));
+    let keep_on_escape = cx.listener(move |root, _: &(), _, cx| keep_editing(root, cx));
     dialog = dialog.on_escape(move |window, cx| keep_on_escape(&(), window, cx));
     if loses {
         dialog = dialog.destructive(
@@ -176,11 +183,11 @@ pub fn prompt(
                 }),
             ),
         );
-    } else if items.len() == 1 && app.library.can_save_and_close() {
+    } else if can_save {
         dialog = dialog.action(
             kit::Button::primary("close-save", "Save and close").on_click(cx.listener(
                 |root, _, window, cx| {
-                    if root.app.library.save_for_close() {
+                    if root.app.save_for_close() {
                         root.app.confirm_close = false;
                         root.close_window(window, cx);
                     }
@@ -199,24 +206,46 @@ pub fn prompt(
 }
 
 /// Keep editing: the prompt closes, and the first thing named is where the DM goes.
-fn keep_editing(root: &mut SplatRoot, background: usize, cx: &mut Context<SplatRoot>) {
+fn keep_editing(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
     let app = &mut root.app;
-    let items = app.unsaved_items();
     app.confirm_close = false;
-    if items.len() != background
-        && let Some((_, page, tab)) = items.first()
-    {
-        app.go_to(*page, *tab);
-    }
-    // Lookup is a panel, not a page, so it opens beside the page on its draft.
-    if let Some((id, _)) = app.lookup.reader.unsaved_edits().first() {
-        app.lookup.open_id(*id);
-    }
-    match app.page {
-        Page::Library => app.library.refocus_draft(),
-        Page::Sessions => app.sessions.return_focus_to_note(),
-        Page::Encounters => app.encounters.refocus_draft(),
-        _ => {}
+    if let Some((_, work)) = app.unsaved_items().first() {
+        match *work {
+            CloseWork::Library => {
+                app.page = Page::Library;
+                app.library.refocus_draft();
+            }
+            CloseWork::Settings(form) => {
+                let (page, tab) = form.place();
+                app.go_to(page, Some(tab));
+            }
+            CloseWork::Session(item) => {
+                app.page = Page::Sessions;
+                app.sessions.keep_editing(item);
+                root.pages.sessions.focus_template = app.sessions.gv_templates_shown();
+            }
+            CloseWork::WorldNpc => {
+                app.page = Page::World;
+                app.world_page.open_held();
+            }
+            CloseWork::World(id) => {
+                app.page = Page::World;
+                app.world_page.press_note(id);
+            }
+            CloseWork::LookupNpc => {
+                app.notes_give_way();
+                app.lookup.show_generated();
+            }
+            CloseWork::Lookup(id) => app.open_in_lookup(id),
+            CloseWork::Page(page) => {
+                app.page = page;
+                if page == Page::Encounters {
+                    app.encounters.refocus_draft();
+                }
+            }
+            CloseWork::Run | CloseWork::Sync => app.page = Page::Run,
+            CloseWork::Background => {}
+        }
     }
     cx.notify();
 }

@@ -4,7 +4,7 @@ use crate::content::{
     layout::{Flag, replace_value},
     list_formats::machine,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 
 #[derive(Clone)]
@@ -111,6 +111,18 @@ fn scalar(value: &str) -> String {
 fn is_check_label(label: &str) -> bool {
     label.eq_ignore_ascii_case("Checks table") || Check::read(label, String::new()).is_some()
 }
+
+/// A labelled field, without any trailing machine values.
+fn field(raw: &str) -> Option<(&str, &str, usize)> {
+    let (label, value) = raw.trim_start().strip_prefix("- ")?.split_once(':')?;
+    let start = raw.len() - value.trim_start().len();
+    let value = value.trim();
+    let words = value
+        .split_once("%% splat ")
+        .map_or(value, |(words, _)| words);
+    Some((label, words.trim_end(), start))
+}
+
 fn rows(text: &str) -> (Vec<Row>, Vec<Flag>) {
     let mut rows: Vec<Row> = Vec::new();
     let mut flags = Vec::new();
@@ -180,11 +192,7 @@ fn rows(text: &str) -> (Vec<Row>, Vec<Flag>) {
             row.lines.push(line);
             continue;
         }
-        if let Some(item) = raw.trim_start().strip_prefix("- ")
-            && let Some((label, value)) = item.split_once(':')
-        {
-            let value = value.trim();
-            let value = value.split("%% splat ").next().unwrap_or(value).trim();
+        if let Some((label, value, _)) = field(raw) {
             let target = match label.to_lowercase().as_str() {
                 "place" => Some(&mut row.event.place),
                 "duration" => Some(&mut row.event.duration),
@@ -273,10 +281,9 @@ fn written_day(head: &str) -> Option<u32> {
 /// row can say `Written as Day 5`. A day heading is flagged only when that number is out of order.
 pub fn flagged_days(text: &str) -> Vec<(String, u32)> {
     let (rows, flags) = rows(text);
+    let flagged: HashSet<_> = flags.iter().map(|flag| flag.line).collect();
     rows.into_iter()
-        .filter(|row| {
-            row.event.kind == Kind::Day && flags.iter().any(|flag| flag.line == row.head.number)
-        })
+        .filter(|row| row.event.kind == Kind::Day && flagged.contains(&row.head.number))
         .filter_map(|row| Some((row.event.id, written_day(&row.head.text)?)))
         .collect()
 }
@@ -289,6 +296,14 @@ pub fn parse_with_sessions(
     sessions: &BTreeMap<Uuid, String>,
 ) -> (Vec<Event>, Vec<Flag>) {
     let (mut rows, mut flags) = rows(text);
+    // A repeated name resolves to no session.
+    let mut names = HashMap::new();
+    for (&id, name) in sessions {
+        names
+            .entry(name.to_ascii_lowercase())
+            .and_modify(|only| *only = None)
+            .or_insert(Some(id));
+    }
     for row in &mut rows {
         for line in &row.lines {
             let Some((label, value)) = line
@@ -304,18 +319,14 @@ pub fn parse_with_sessions(
             }
             let raw = value.trim().trim_start_matches("[[").trim_end_matches("]]");
             let target = raw.split('|').next().unwrap_or(raw).trim_end_matches(".md");
-            let matches: Vec<_> = sessions
-                .iter()
-                .filter(|(_, name)| name.eq_ignore_ascii_case(target))
-                .collect();
             // A saved id of a session with no note (deleted, or not synced yet) stays: a new
             // note that took the old name is another session, and gets none of its events.
             let saved_gone = row
                 .event
                 .session
                 .is_some_and(|saved| !sessions.contains_key(&saved));
-            if matches.len() == 1 && !saved_gone {
-                row.event.session = Some(*matches[0].0);
+            if !saved_gone && let Some(&Some(id)) = names.get(&target.to_ascii_lowercase()) {
+                row.event.session = Some(id);
             } else {
                 flags.push(Flag::new(
                     line.number,
@@ -404,6 +415,54 @@ fn result(event: &Event) -> String {
     };
     format!("  - Result: {}{suffix}\n", clean(&event.result))
 }
+/// Change only the words of rolled checks. In particular, Session links belong to the
+/// session reader and a World file rename must leave them alone. Read back the result
+/// before giving the caller any bytes to write.
+pub fn map_check_words(
+    text: &str,
+    mut change: impl FnMut(&str) -> String,
+) -> Result<Option<String>, String> {
+    if !is_v2(text) {
+        return Err("Splat cannot read the Timeline version.".into());
+    }
+    let (mut rows, flags) = rows(text);
+    let mut after = String::new();
+    let mut copied = 0;
+    for row in &mut rows {
+        let lines = row.lines.iter().filter_map(|line| {
+            let (label, value, at) = field(&line.text)?;
+            Check::read(label, String::new())?;
+            let start = line.range.start + at;
+            Some(start..start + value.len())
+        });
+        for (check, range) in row.event.checks.iter_mut().zip(lines) {
+            let words = change(&check.words);
+            if words == check.words {
+                continue;
+            }
+            after.push_str(&text[copied..range.start]);
+            // Keep a hand-written check's quoting and escapes when they still read.
+            let written = change(&text[range.clone()]);
+            if scalar(&written) == words {
+                after.push_str(&written);
+            } else {
+                after.push_str(&serde_json::to_string(&words).map_err(|e| e.to_string())?);
+            }
+            copied = range.end;
+            check.words = words;
+        }
+    }
+    if copied == 0 {
+        return Ok(None);
+    }
+    after.push_str(&text[copied..]);
+    let expected = rows.into_iter().map(|row| row.event).collect();
+    if parse(&after) != (expected, flags) {
+        return Err("The changed check would change other Timeline words.".into());
+    }
+    Ok(Some(after))
+}
+
 /// A journey's table line and its check lines. Each check's words go in quotes.
 fn checks_text(event: &Event) -> String {
     let mut out = String::new();
@@ -485,6 +544,24 @@ pub fn is_v2(text: &str) -> bool {
         })
         .is_some_and(|n| n == 2)
 }
+
+/// Apply the non-overlapping edits in file order. Each byte that stays is copied
+/// once, even when every block moves or every day needs a new number.
+fn edited(text: &str, edits: Vec<(Range<usize>, String)>) -> Result<String, String> {
+    let mut after = String::with_capacity(text.len());
+    let mut copied = 0;
+    for (range, words) in edits {
+        after.push_str(
+            text.get(copied..range.start)
+                .ok_or("Two Timeline changes overlap.")?,
+        );
+        after.push_str(&words);
+        copied = range.end;
+    }
+    after.push_str(&text[copied..]);
+    Ok(after)
+}
+
 pub fn patch(
     text: &str,
     events: &[Event],
@@ -494,12 +571,14 @@ pub fn patch(
     let (old, _) = rows(text);
     let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
     let mut edits: Vec<(Range<usize>, String)> = Vec::new();
+    let days = day_numbers(events);
+    let by_id: HashMap<_, _> = events
+        .iter()
+        .zip(&days)
+        .map(|(event, &day)| (event.id.as_str(), (day, event)))
+        .collect();
     for row in &old {
-        let Some((index, event)) = events
-            .iter()
-            .enumerate()
-            .find(|(_, e)| e.id == row.event.id)
-        else {
+        let Some(&(day, event)) = by_id.get(row.event.id.as_str()) else {
             edits.push((row.head.range.clone(), String::new()));
             for line in &row.lines {
                 edits.push((line.range.clone(), String::new()));
@@ -545,7 +624,7 @@ pub fn patch(
         if row.event.kind != event.kind || row.event.title != event.title || row.missing_id {
             edits.push((
                 row.head.range.clone(),
-                head(Stored::of(event), day_numbers(events)[index]).replace('\n', newline),
+                head(Stored::of(event), day).replace('\n', newline),
             ));
         }
         let mut addition = String::new();
@@ -685,35 +764,35 @@ pub fn patch(
             }
         }
     }
-    for (index, event) in events
+    // An addition follows the nearest preceding block that was on disk.
+    let ends: HashMap<_, _> = old
         .iter()
-        .enumerate()
-        .filter(|(_, e)| !old.iter().any(|r| r.event.id == e.id))
-    {
-        let at = events[..index]
-            .iter()
-            .rev()
-            .find_map(|previous| old.iter().find(|r| r.event.id == previous.id))
-            .map(|r| r.lines.last().map_or(r.head.range.end, |l| l.range.end))
-            .unwrap_or(text.len());
+        .map(|row| {
+            let end = row.lines.last().map_or(row.head.range.end, |l| l.range.end);
+            (row.event.id.as_str(), end)
+        })
+        .collect();
+    let mut at = text.len();
+    for (event, &day) in events.iter().zip(&days) {
+        if let Some(&end) = ends.get(event.id.as_str()) {
+            at = end;
+            continue;
+        }
         edits.push((
             at..at,
             format!(
                 "{newline}{}",
-                event_text(event, day_numbers(events)[index], sessions).replace('\n', newline)
+                event_text(event, day, sessions).replace('\n', newline)
             ),
         ));
     }
     edits.sort_by_key(|(range, _)| (range.start, range.end));
-    let mut after = text.to_owned();
-    for (range, value) in edits.into_iter().rev() {
-        after.replace_range(range, &value);
-    }
+    let mut after = edited(text, edits)?;
     let (current, _) = rows(&after);
     if current.len() == events.len()
         && current
             .iter()
-            .all(|r| events.iter().any(|e| e.id == r.event.id))
+            .all(|r| by_id.contains_key(r.event.id.as_str()))
         && current
             .iter()
             .map(|r| &r.event.id)
@@ -729,10 +808,15 @@ pub fn patch(
                 )
             })
             .collect();
-        for (row, event) in current.iter().zip(events).rev() {
-            let end = row.lines.last().map_or(row.head.range.end, |l| l.range.end);
-            after.replace_range(row.head.range.start..end, &chunks[&event.id]);
-        }
+        let edits = current
+            .iter()
+            .zip(events)
+            .map(|(row, event)| {
+                let end = row.lines.last().map_or(row.head.range.end, |l| l.range.end);
+                (row.head.range.start..end, chunks[&event.id].clone())
+            })
+            .collect();
+        after = edited(&after, edits)?;
     }
     // A day's heading holds its number, which follows the order: it is written again with the
     // app's number (a day written with another number is flagged so: "Splat renumbers it when
@@ -740,14 +824,18 @@ pub fn patch(
     // file's words (a kind word of the DM's, say), so a move rewrites no words of the blocks it
     // moves, and its Undo gives the bytes back.
     let (current, _) = rows(&after);
-    for (row, day) in current.iter().zip(day_numbers(events)).rev() {
+    let mut headings = Vec::new();
+    for (row, day) in current.iter().zip(days) {
         if row.event.kind != Kind::Day {
             continue;
         }
         let heading = head(Stored::of(&row.event), day).replace('\n', newline);
         if after[row.head.range.clone()] != heading {
-            after.replace_range(row.head.range.clone(), &heading);
+            headings.push((row.head.range.clone(), heading));
         }
+    }
+    if !headings.is_empty() {
+        after = edited(&after, headings)?;
     }
     let parse_model = |raw: &str| -> Result<serde_yaml_ng::Value, String> {
         let mut model = serde_yaml_ng::Mapping::new();

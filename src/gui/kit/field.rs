@@ -1073,6 +1073,11 @@ fn link_at_point(
         units += letter.len_utf16();
         here.then_some(byte)
     })?;
+    // GPUI gives the first character for a press in the blank indent of a wrapped row.
+    // Its drawn start includes that indent, so only presses from there on can follow it.
+    if position.x < input.read(cx).range_to_bounds(&(byte..byte))?.left() {
+        return None;
+    }
     match whole {
         Some(whole) => {
             let (text, start) = whole(cx);
@@ -1642,6 +1647,32 @@ mod tests {
         let rolled = shell
             .read(|root| crate::rolls::plain::preview_words(&root.ctx, "Gate Mechanics", &[&dice]));
         assert!(rolled.is_none(), "the editor rolled nothing: {rolled:?}");
+        // A wrapped link starts after the repeated indent. Only its letters are a target.
+        let wrapped = format!("   [[Verori|{}]]", "home country ".repeat(30));
+        editor.write(&mut shell, &wrapped);
+        let input = editor.handle.input();
+        let (indent, first) = shell.update(move |_, _, cx| {
+            let input = input.read(cx);
+            let row = gpui_component::input::DisplayPoint::new(1, 0);
+            let start = input.display_map().display_pos_to_buffer_pos(row).col;
+            let first = input.range_to_bounds(&(start..start)).unwrap();
+            let indent = point(input.input_bounds().left() + px(1.0), first.center().y);
+            assert!(
+                start > 3 && first.left() > indent.x,
+                "a wrapped, indented row"
+            );
+            (indent, point(first.left() + px(1.0), first.center().y))
+        });
+        shell.click_at_with(indent, key);
+        assert!(!open(&mut shell), "the blank indent followed the link");
+        let input = editor.handle.input();
+        assert!(
+            shell.update(move |_, window, cx| {
+                super::link_at_point(&input, None, first, window, cx).is_some()
+            }),
+            "the first letter after the indent still links"
+        );
+        editor.write(&mut shell, &changed);
         // A click that moves 1 px over a letter's edge inside the link, with a redraw between
         // press and release, is still a click: it opens the note once.
         let letter = |shell: &mut Shell, at: usize| {

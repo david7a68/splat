@@ -17,9 +17,9 @@
 //! ```
 use super::{Button, OnClick, Status, status};
 use crate::design::DraftState;
-use crate::design::save_row::SaveWeight;
-use crate::gui::kit::{h_flex, v_flex};
-use crate::gui::theme::{S, Type, XS, colors};
+use crate::design::save_row::{NO_CHANGES, SaveWeight, SaveWord};
+use crate::gui::kit::{h_flex, secondary_text, v_flex};
+use crate::gui::theme::{Density, S, XS, colors};
 use gpui::{
     App, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window, div, prelude::*,
 };
@@ -33,10 +33,11 @@ pub const APPLIES_AT_ONCE: &str = "Applies at once.";
 #[derive(IntoElement)]
 #[must_use = "put it under the fields"]
 pub struct SaveRow {
-    id: SharedString,
+    form: crate::SettingsForm,
     label: SharedString,
     state: Status,
-    changed: bool,
+    lock_reason: Option<&'static str>,
+    reload: Option<Button>,
     discard: bool,
     cancel: bool,
     primary: bool,
@@ -57,10 +58,19 @@ impl SaveRow {
         state: &DraftState<'_>,
     ) -> Self {
         Self {
-            id: form.id().into(),
+            form,
             label: label.into(),
-            state: Status::of(&state.status()),
-            changed: state.discard_shown(),
+            state: match (form, state.word()) {
+                // The review below this form can have changes of its own.
+                (crate::SettingsForm::Packages, SaveWord::NoChanges) => {
+                    Status::new(crate::gui::icons::OK, "Selections saved", colors().muted)
+                }
+                _ => Status::of(&state.status()),
+            },
+            lock_reason: state
+                .lock_reason()
+                .filter(|_| form == crate::SettingsForm::Packages),
+            reload: None,
             discard: state.discard_shown(),
             cancel: state.cancel_shown(),
             primary: state.save_weight() == SaveWeight::Primary,
@@ -68,11 +78,19 @@ impl SaveRow {
                 .save_blocked()
                 .map(|why| SharedString::from(why.to_owned())),
             key: false,
-            reason: true,
+            reason: state.discard_shown()
+                || (form == crate::SettingsForm::Packages
+                    && state.save_blocked() != Some(NO_CHANGES)),
             on_save: None,
             on_discard: None,
             on_cancel: None,
         }
+    }
+
+    /// A clean form can offer a fresh read beside its saved state.
+    pub fn reload(mut self, button: Button) -> Self {
+        self.reload = Some(button);
+        self
     }
 
     /// Save shows `Ctrl+S` while the key is this form's (one owner on screen at a time).
@@ -108,43 +126,57 @@ impl SaveRow {
 
 impl RenderOnce for SaveRow {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let save_id = SharedString::from(format!("{}-save", self.id));
+        let id = self.form.id();
+        let packages = self.form == crate::SettingsForm::Packages;
+        let density = if packages {
+            Density::Read
+        } else {
+            Density::Scan
+        };
+        let save_id = SharedString::from(format!("{id}-save"));
         let save = Button::primary_when(self.primary, save_id, self.label);
         let save = if self.key { save.key("Ctrl+S") } else { save };
-        let mut save = save.blocked(self.blocked.clone());
+        let mut save = save.density(density).blocked(self.blocked.clone());
         if let Some(on_save) = self.on_save {
             save = save.on_click(move |event, window, cx| on_save(event, window, cx));
         }
         let discard = (self.discard).then(|| {
-            let mut discard = Button::quiet(
-                SharedString::from(format!("{}-discard", self.id)),
-                "Discard",
-            );
+            let mut discard = Button::quiet(SharedString::from(format!("{id}-discard")), "Discard")
+                .density(density);
             if let Some(on_discard) = self.on_discard {
                 discard = discard.on_click(move |event, window, cx| on_discard(event, window, cx));
             }
             discard
         });
         let cancel = (self.cancel).then(|| {
-            let mut cancel =
-                Button::quiet(SharedString::from(format!("{}-cancel", self.id)), "Cancel");
+            let mut cancel = Button::quiet(SharedString::from(format!("{id}-cancel")), "Cancel");
             if let Some(on_cancel) = self.on_cancel {
                 cancel = cancel.on_click(move |event, window, cx| on_cancel(event, window, cx));
             }
             cancel
         });
         let row = h_flex()
+            .when(packages, |row| row.flex_wrap())
             .gap(S)
             .py(XS)
             .child(status(&self.state))
             .children(discard)
             .children(cancel)
+            .children(self.reload)
+            .children(self.lock_reason.map(secondary_text))
             .child(div().flex_1())
             .child(save);
-        let reason = (self.changed && self.reason)
-            .then_some(self.blocked)
-            .flatten()
-            .map(super::secondary_text);
-        v_flex().child(row).children(reason)
+        let mut column = v_flex().child(row);
+        if self.reason
+            && let Some(words) = self.blocked
+        {
+            let reason = secondary_text(words);
+            column = if packages {
+                column.child(div().flex().justify_end().child(reason))
+            } else {
+                column.child(reason)
+            };
+        }
+        column
     }
 }

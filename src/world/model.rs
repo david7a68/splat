@@ -262,7 +262,7 @@ impl Reader {
                     ReaderResult::FileRename(owner, rename) => {
                         let holds = read(campaign.path.join(&owner.path)).is_ok_and(|text| {
                             splat::content::file_id(&text).whole() == Some(owner.id)
-                                && rename.holds(&text)
+                                && rename.holds(&campaign.path, &text)
                         });
                         rename.links_read_again();
                         holds

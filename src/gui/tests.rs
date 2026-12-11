@@ -583,6 +583,83 @@ fn the_switcher_changes_the_campaign() {
     shell.click("Quiet Harbor");
     let after = shell.read_app(|app| app.campaigns.active_campaign().map(|c| c.name));
     assert_eq!(after.as_deref(), Some("Quiet Harbor"));
+    // The campaign owns these fields until the DM submits or cancels them.
+    let locked = |shell: &mut Shell| shell.read(|root| root.app.blocked_switch().is_some());
+    shell.click("Session");
+    shell.click("New session");
+    let empty = locked(&mut shell);
+    shell.type_text("The winter court");
+    let session = locked(&mut shell);
+    shell.click("Create session");
+    let created = locked(&mut shell);
+    shell.click("Add a scene");
+    shell.type_text("A warning");
+    let scene = locked(&mut shell);
+    shell.click("id:plan-scene-cancel");
+    let cancelled = locked(&mut shell);
+    shell.click("Templates");
+    shell.click("New template");
+    shell.type_text("Winter");
+    let template = locked(&mut shell);
+    assert_eq!(
+        [empty, session, created, scene, cancelled, template],
+        [false, true, false, true, false, true],
+        "the campaign switch waits for each unsent session field"
+    );
+    shell.click("id:active-campaign");
+    shell.click("No campaign");
+    assert_eq!(
+        shell.read(|root| root.app.campaigns.active_campaign().map(|c| c.name)),
+        after
+    );
+    shell.press("escape");
+    assert_eq!(
+        shell.read(|root| root.app.sessions.gv_new_template_name().map(str::to_owned)),
+        Some("Winter".to_owned())
+    );
+    shell.click("Template name");
+    shell.press("ctrl-a backspace");
+    assert!(!locked(&mut shell));
+    shell.click("id:active-campaign");
+    shell.click("The Emberfall Marches");
+    assert_eq!(
+        shell.read(|root| root.app.campaigns.active_campaign().map(|c| c.name)),
+        before
+    );
+    assert!(!shell.read(|root| root.app.sessions.gv_new_template_open()));
+    // A sync can make the first save fail while switching campaigns.
+    shell.click("id:templates-back");
+    super::pages::sessions::tests::new_session(&mut shell, "Camp");
+    let path = super::pages::sessions::tests::session_file(&mut shell);
+    let timeline_pending = shell.update_app(|app| {
+        app.timeline.add(crate::timeline::Kind::Day, None);
+        let pending = app.blocked_switch().is_some();
+        app.timeline.save();
+        pending
+    });
+    shell.click("Templates");
+    shell.type_in("New template", "Travel");
+    shell.click("Create template");
+    assert!(!locked(&mut shell));
+    shell.type_in("Template text", "First day.");
+    let template_pending = locked(&mut shell);
+    shell.press("ctrl-s");
+    assert!(!locked(&mut shell));
+    let note_pending = shell.update_app(|app| {
+        app.sessions.gv_note_set("At the camp.");
+        std::fs::write(&path, "An outside edit.").unwrap();
+        app.blocked_switch().is_some()
+    });
+    assert!(
+        timeline_pending && template_pending && note_pending,
+        "pending writes hold the campaign open before the first save: timeline={timeline_pending}, template={template_pending}, note={note_pending}"
+    );
+    shell.click_through(&["id:active-campaign", "No campaign"]);
+    assert_eq!(
+        shell.read_app(|app| app.campaigns.active_campaign().map(|c| c.name)),
+        before
+    );
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "An outside edit.");
 }
 
 /// Every kit part, and the parts that keep state working: a text field takes typed words into the
@@ -1616,9 +1693,7 @@ fn ctrl_s_saves_only_the_page_shown() {
     let encounter_dirty = |shell: &mut Shell| shell.encounter_dirty();
     // A Library draft: a local entry's Markdown, typed into.
     shell.click("Library");
-    wait(&mut shell, |root| {
-        root.app.library.loaded() && !root.app.library.loading()
-    });
+    super::pages::library::tests::loaded(&mut shell);
     shell.click_through(&[
         "id:library-scope",
         "Ashen Marches",
@@ -1697,7 +1772,7 @@ fn ctrl_s_saves_only_the_page_shown() {
     // The keyboard on the rail item just pressed: Ctrl+S saves the Library's draft.
     shell.click("Library");
     shell.press("ctrl-s");
-    wait(&mut shell, |root| !root.app.library.loading());
+    super::pages::library::tests::loaded(&mut shell);
     assert!(
         !library_dirty(&mut shell),
         "Ctrl+S saved the Library's draft"
@@ -1760,13 +1835,7 @@ fn frame_cost_report() {
     });
     let world_many = shell.frame_cost(20);
     shell.click("Library");
-    for _ in 0..400 {
-        if shell.read_app(|app| app.library.loaded() && !app.library.loading()) {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-        shell.wait(Duration::from_millis(50));
-    }
+    super::pages::library::tests::loaded(&mut shell);
     let library = shell.frame_cost(20);
     println!(
         "frame cost: Encounters list {quiet:?}; World with {notes} notes {world_few:?}, with {many} notes {world_many:?}; Library browse {library:?}"
@@ -2062,9 +2131,7 @@ fn first_named(prefix: &str) -> String {
 fn dialogs() {
     let mut shell = Shell::new("dialogs", Seed::Campaign);
     shell.click("Library");
-    wait_for(&mut shell, "the Library loads", |root| {
-        root.app.library.loaded() && !root.app.library.loading()
-    });
+    super::pages::library::tests::loaded(&mut shell);
     shell.click("Creatures");
     shell.click(&first_named("Aboleth ·"));
     shell.click("Copy to…");
@@ -2183,9 +2250,7 @@ fn dialogs() {
     );
     // The copy reloads the Library behind the dialog; the step waits until the page is still, so
     // the full Library shows with the copy in it.
-    wait_for(&mut shell, "the Library reloads", |root| {
-        root.app.library.loaded() && !root.app.library.loading()
-    });
+    super::pages::library::tests::loaded(&mut shell);
     assert_eq!(
         shell.read_app(|app| app.library.total()),
         before + 1,
@@ -2340,9 +2405,7 @@ fn dialogs() {
 fn discard_and_close_leaves_the_file() {
     let mut shell = Shell::new("dialogs-discard", Seed::Campaign);
     shell.click("Library");
-    wait_for(&mut shell, "the Library loads", |root| {
-        root.app.library.loaded() && !root.app.library.loading()
-    });
+    super::pages::library::tests::loaded(&mut shell);
     shell.click_through(&[
         "id:library-scope",
         "Ashen Marches",
@@ -2355,8 +2418,17 @@ fn discard_and_close_leaves_the_file() {
     assert!(shell.library_dirty());
     let file = file_holding(shell.home(), "Ash Exposure");
     let before = std::fs::read_to_string(&file).unwrap();
+    // Saving the Library alone would lose the name typed on another page.
+    shell.click("id:nav-Session");
+    shell.click("Templates");
+    shell.click("New template");
+    shell.type_text("A winter night");
     let closes = shell.update(|root, window, cx| root.should_close(window, cx));
     assert!(!closes, "the draft keeps the window open");
+    assert!(
+        shell.bounds("Save and close").is_none(),
+        "a Library save cannot also create a new template"
+    );
     assert!(
         shell.click_to_close("Discard and close"),
         "Discard and close closes the window"
@@ -2398,9 +2470,7 @@ fn nav_state() {
     use crate::CampaignTab;
     let mut shell = Shell::new("nav-state", Seed::Campaign);
     shell.click("Library");
-    wait_for(&mut shell, "the Library loads", |root| {
-        root.app.library.loaded() && !root.app.library.loading()
-    });
+    super::pages::library::tests::loaded(&mut shell);
     shell.type_in("id:library-search", "dragon");
     shell.click(&first_named("Adult Black Dragon ·"));
     let path = shell.capture("nav-state__01-library-set-up__1200x800");
@@ -2744,9 +2814,7 @@ fn a_list_keeps_its_place_after_a_visit() {
     ] {
         shell.click(word);
         if page == Page::Library {
-            wait_for(&mut shell, "the Library loads", |root| {
-                root.app.library.loaded() && !root.app.library.loading()
-            });
+            super::pages::library::tests::loaded(&mut shell);
         }
         shell.settle();
         // The DM turns the wheel over the row: the list moves under it.

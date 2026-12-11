@@ -2234,6 +2234,14 @@ fn world_at_960() {
     assert_eq!(selected(&mut shell), Some(rook), "and Rook stays open");
     shell.click("Edit Rook Ambry");
     shell.capture("world-edit-round-trip__04-world-edit-without-run__960x640");
+    let status = shell
+        .bounds("Save row: No changes")
+        .expect("the save status");
+    let cancel = shell.bounds("Cancel").expect("the Cancel button");
+    assert!(
+        status.size.height <= cancel.size.height && status.right() <= cancel.left(),
+        "the clean status fits beside Cancel with Lookup open"
+    );
     shell.press("escape");
     shell.click_through(&["New ▾", "Generate NPC"]);
     shell.capture("world-held-npc__01-held-npc-card__960x640");

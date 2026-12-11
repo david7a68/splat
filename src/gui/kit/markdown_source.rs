@@ -25,6 +25,8 @@ use std::ops::Range;
 
 /// A source's decorations and the byte where each section heading ends.
 pub(crate) struct SourceStyle {
+    /// The text area wraps in one face, before applying the decorations.
+    pub(crate) prose: Type,
     pub(crate) decorations: Vec<TextDecoration>,
     pub(crate) rules: Vec<usize>,
 }
@@ -63,11 +65,29 @@ pub(crate) fn link_at(text: &str, at: usize) -> Option<LinkTarget> {
 
 /// The decorations of `text`: one for each stretch with a look of its own.
 pub(crate) fn style(text: &str) -> SourceStyle {
+    style_from(text, 0)
+}
+
+/// An open item's mark and quote marks are drawn outside its text area. Read the whole
+/// source for context, then give the area only the looks of its own bytes.
+pub(crate) fn style_after(lead: &str, text: &str) -> SourceStyle {
+    if lead.is_empty() {
+        style(text)
+    } else {
+        style_from(&format!("{lead}{text}"), lead.len())
+    }
+}
+
+fn style_from(text: &str, start: usize) -> SourceStyle {
     let c = colors();
     let (runs, rules) = source_looks(text);
-    let decorations = runs
-        .iter()
-        .filter(|(range, _)| !range.is_empty())
+    let shown = runs.iter().filter(|(range, _)| range.end > start);
+    let prose = if text.len() > start && shown.clone().all(|(_, look)| look.role == Role::Italic) {
+        Type::ProseItalic
+    } else {
+        Type::Prose
+    };
+    let decorations = shown
         .filter_map(|(range, look)| {
             let face = match look.role {
                 Role::Prose => None,
@@ -98,37 +118,20 @@ pub(crate) fn style(text: &str) -> SourceStyle {
                 }),
                 ..HighlightStyle::default()
             };
-            (style != HighlightStyle::default()).then(|| TextDecoration::new(range.clone(), style))
+            (style != HighlightStyle::default()).then(|| {
+                TextDecoration::new(range.start.saturating_sub(start)..range.end - start, style)
+            })
         })
         .collect();
-    SourceStyle { decorations, rules }
-}
-
-/// The decorations of `text` read after `lead` on its first line (an open list item's mark and
-/// quote marks, which the seat does not hold): the styles `text` has in its place in the note,
-/// with ranges and rules in `text`'s own bytes.
-pub(crate) fn style_after(lead: &str, text: &str) -> SourceStyle {
-    if lead.is_empty() {
-        return style(text);
+    let rules = rules
+        .into_iter()
+        .filter_map(|rule| rule.checked_sub(start))
+        .collect();
+    SourceStyle {
+        prose,
+        decorations,
+        rules,
     }
-    let shift = lead.len();
-    let whole = style(&format!("{lead}{text}"));
-    let decorations = whole
-        .decorations
-        .into_iter()
-        .filter(|decoration| decoration.range.end > shift)
-        .map(|decoration| {
-            let range = decoration.range.start.max(shift) - shift..decoration.range.end - shift;
-            TextDecoration::new(range, decoration.style)
-        })
-        .collect();
-    let rules = whole
-        .rules
-        .into_iter()
-        .filter(|rule| *rule >= shift)
-        .map(|rule| rule - shift)
-        .collect();
-    SourceStyle { decorations, rules }
 }
 
 #[cfg(test)]

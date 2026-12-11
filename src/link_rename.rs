@@ -80,6 +80,26 @@ pub struct PlannedEdits {
 }
 
 impl PlannedEdits {
+    /// One file with its own format (the Timeline) supplies its own edit. It shares the
+    /// same guarded write, refusal and Undo as a note.
+    pub(crate) fn include(
+        &mut self,
+        root: &Path,
+        path: String,
+        edit: Result<Option<(String, String)>, String>,
+    ) {
+        match edit {
+            Ok(Some((before, after))) => self.changes.push(Written {
+                root: root.to_owned(),
+                path,
+                before,
+                after,
+            }),
+            Ok(None) => {}
+            Err(reason) => self.kept.push(Kept { path, reason }),
+        }
+    }
+
     /// The files that change.
     pub fn files(&self) -> usize {
         self.changes.len()
@@ -161,58 +181,58 @@ pub fn renamed_in(text: &str, path: &str, renames: Renames<'_>) -> Renamed {
     }
 }
 
+/// The inline destinations we can change in place, by the Markdown reader's parse.
+/// Keep the offset of the written destination so a title or a nested image stays untouched.
+fn inline_links(words: &str) -> impl Iterator<Item = (usize, &str, bool)> {
+    use pulldown_cmark::{Event, LinkType, Tag};
+    crate::note_editor::parse(words).filter_map(|(event, _)| {
+        let Event::Start(Tag::Link {
+            link_type: LinkType::Inline,
+            dest_url,
+            ..
+        }) = event
+        else {
+            return None;
+        };
+        let range = splat_content::markdown_events::borrowed_range(&dest_url, words)?;
+        let angled = words[..range.start].ends_with('<');
+        Some((range.start, &words[range], angled))
+    })
+}
+
+/// Add the decoded paths too, so a search for the old file name reaches an escaped link.
+pub(crate) fn escaped_paths(words: &str, add: &mut dyn FnMut(&str)) {
+    if words.contains('%') && words.contains("](") {
+        for (_, destination, _) in inline_links(words) {
+            if destination.contains('%')
+                && let Some(link) = splat::content::links::RelativePath::of(destination)
+            {
+                add(&link.path.to_lowercase());
+            }
+        }
+    }
+}
+
 /// The relative Markdown links in `words` whose destination `names_moved` says leads to the
 /// moved file, each with its file name now `new_stem`: its folder part, extension, heading and
-/// words stay. Spaces, brackets and `%` in the new name are escaped, unless the destination is
-/// in `<…>`.
+/// words stay. Escape `%` in the new name, and spaces and brackets outside `<…>`.
 fn moved_links(
     words: &str,
     new_stem: &str,
     mut names_moved: impl FnMut(&str) -> bool,
 ) -> (String, usize) {
-    use pulldown_cmark::{Event, LinkType, Tag};
-    let mut changes: Vec<(std::ops::Range<usize>, String)> = Vec::new();
-    for (event, range) in crate::note_editor::parse(words) {
-        let Event::Start(Tag::Link {
-            link_type: LinkType::Inline,
-            ..
-        }) = event
-        else {
-            continue;
-        };
-        let link = &words[range.clone()];
-        let Some(open) = link.rfind("](") else {
-            continue;
-        };
-        let start = range.start + open + 2;
-        let rest = &words[start..range.end];
-        let trimmed = rest.trim_start();
-        let start = start + (rest.len() - trimmed.len());
-        let (destination, angled) = match trimmed.strip_prefix('<') {
-            Some(inner) => match inner.find('>') {
-                Some(end) => (&inner[..end], true),
-                None => continue,
-            },
-            None => {
-                let end = trimmed
-                    .find(|c: char| c.is_whitespace() || c == ')')
-                    .unwrap_or(trimmed.len());
-                (&trimmed[..end], false)
-            }
-        };
+    let mut out = String::with_capacity(words.len());
+    let mut copied = 0;
+    let mut count = 0;
+    for (start, destination, angled) in inline_links(words) {
         if !names_moved(destination) {
             continue;
         }
-        // The file name: after the last `/`, before a `#` and the extension.
-        let before_heading = destination.split('#').next().unwrap_or(destination);
-        let name_start = before_heading.rfind('/').map_or(0, |at| at + 1);
-        let name = &before_heading[name_start..];
-        let stem_end = name
-            .rfind('.')
-            .filter(|&dot| name[dot + 1..].eq_ignore_ascii_case("md"))
-            .unwrap_or(name.len());
+        let Some(stem) = splat::content::links::RelativePath::stem_range(destination) else {
+            continue;
+        };
         let shown: String = if angled {
-            new_stem.to_owned()
+            new_stem.replace('%', "%25")
         } else {
             new_stem
                 .chars()
@@ -227,14 +247,12 @@ fn moved_links(
                 })
                 .collect()
         };
-        let at = start + usize::from(angled) + name_start;
-        changes.push((at..at + stem_end, shown));
+        out.push_str(&words[copied..start + stem.start]);
+        out.push_str(&shown);
+        copied = start + stem.end;
+        count += 1;
     }
-    let count = changes.len();
-    let mut out = words.to_owned();
-    for (range, shown) in changes.into_iter().rev() {
-        out.replace_range(range, &shown);
-    }
+    out.push_str(&words[copied..]);
     (out, count)
 }
 
@@ -342,10 +360,10 @@ impl LinkEdits {
     }
 
     /// What the rename wrote in the file at `path`, while its Undo owns that file.
-    pub fn wrote(&self, path: &str) -> Option<&str> {
+    pub fn wrote(&self, root: &Path, path: &str) -> Option<&str> {
         self.written
             .iter()
-            .find(|file| file.path == path)
+            .find(|file| file.root == root && file.path == path)
             .map(|file| file.after.as_str())
     }
 
@@ -567,6 +585,16 @@ mod tests {
         assert_eq!(
             renamed.text,
             "[a](Places/Gull%20Tower%20%28old%29.md#Door), [b](<Places/Gull Tower (old).md>), [c](Places/Older.md), `[d](Places/Old.md)`.\n"
+        );
+        let renamed = renamed_in(
+            "[gate](Places/Old.md \"see [gate](Places/Old.md)\")",
+            "A.md",
+            renames,
+        );
+        assert_eq!(
+            renamed.text,
+            "[gate](Places/Gull%20Tower%20%28old%29.md \"see [gate](Places/Old.md)\")",
+            "only the destination changes, even when the title repeats it"
         );
     }
 }

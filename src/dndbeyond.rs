@@ -143,7 +143,8 @@ impl crate::design::results::Kept for SavedLink {
 
 #[derive(Default)]
 pub struct DndBeyond {
-    account_epoch: u64,
+    /// A session can expire without a new sign-in attempt (and thus without a new epoch).
+    account: (u64, bool),
     campaigns: Vec<RemoteCampaign>,
     pending: Option<Receiver<Result<Vec<RemoteCampaign>, String>>>,
     loaded: bool,
@@ -168,6 +169,7 @@ impl DndBeyond {
     #[cfg(test)]
     pub(crate) fn listed_for_test(list: &[(&str, &str)]) -> Self {
         Self {
+            account: (0, true),
             campaigns: list
                 .iter()
                 .map(|(id, name)| RemoteCampaign {
@@ -206,7 +208,9 @@ impl DndBeyond {
             self.open = open;
             self.end_link_result();
         }
-        if epoch != self.account_epoch || !connected {
+        // A disconnect ends the old account's work once. While offline the DM can
+        // still unlink the campaign, and that local result keeps its Undo.
+        if self.account != (epoch, connected) {
             // Dropping the receiver discards a previous account's late response.
             self.pending = None;
             self.pending_link = None;
@@ -214,7 +218,7 @@ impl DndBeyond {
             self.campaigns.clear();
             local.cancel_import();
             self.loaded = false;
-            self.account_epoch = epoch;
+            self.account = (epoch, connected);
             self.error = None;
             self.end_link_result();
             return;

@@ -44,9 +44,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use splat_campaign::file_batch::Change;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
-use std::{fs, time::SystemTime};
 use uuid::Uuid;
 
 pub const FOLDER: &str = "Campaign Package";
@@ -101,10 +101,15 @@ struct SharedEntry {
 
 struct Shared {
     package: EnabledPackage,
-    entries: Arc<Vec<SharedEntry>>,
+    index: Arc<PackageIndex>,
+}
+
+struct PackageIndex {
+    owner: PackageOwner,
+    entries: Vec<SharedEntry>,
     /// Every note of the package that has a key, of any kind, by that key: what a key
     /// requirement of a campaign note can name there.
-    keys: Arc<Keys>,
+    keys: Keys,
 }
 
 /// The notes with each key: their ids and their files.
@@ -143,12 +148,8 @@ impl Destinations {
             .filter_map(|package| {
                 // A package that cannot be read, or is not the one registered, takes no routes
                 // and no writes. The catalogue reports it.
-                let (manifest, entries, keys) = indexed(&package.path).ok()?;
-                (manifest == Some(package.id)).then_some(Shared {
-                    package,
-                    entries,
-                    keys,
-                })
+                let index = indexed(&package.path)?;
+                (index.owner.id == package.id).then_some(Shared { package, index })
             })
             .collect();
         Self {
@@ -190,6 +191,7 @@ impl Destinations {
             .and_then(|id| self.package(id))
             .is_some_and(|shared| {
                 shared
+                    .index
                     .entries
                     .iter()
                     .any(|entry| entry.id == route.id && selected(&shared.package, entry))
@@ -198,6 +200,7 @@ impl Destinations {
     fn entries(&self) -> impl Iterator<Item = (&Shared, &SharedEntry)> {
         self.packages.iter().flat_map(|shared| {
             shared
+                .index
                 .entries
                 .iter()
                 .filter(|entry| selected(&shared.package, entry))
@@ -251,91 +254,83 @@ fn selected(package: &EnabledPackage, entry: &SharedEntry) -> bool {
     })
 }
 
-/// Share the match words between overlapping reads. Once they finish, the folder keeps the
-/// parsed notes and releases this extra copy of their text.
-type Indexed = (Option<Uuid>, Arc<Vec<SharedEntry>>, Arc<Keys>);
-fn indexed(root: &Path) -> Result<Indexed, String> {
-    type Memo = Mutex<
-        HashMap<
-            PathBuf,
-            (
-                (usize, SystemTime),
-                Option<Uuid>,
-                Weak<Vec<SharedEntry>>,
-                Weak<Keys>,
-            ),
-        >,
-    >;
-    static MEMO: OnceLock<Memo> = OnceLock::new();
-    let signature = signature(root)?;
-    let memo = MEMO.get_or_init(Default::default);
-    if let Some((seen, manifest, indexed, keys)) = memo.lock().map_err(|e| e.to_string())?.get(root)
-        && *seen == signature
-        && let Some(entries) = indexed.upgrade()
-        && let Some(keys) = keys.upgrade()
-    {
-        return Ok((*manifest, entries, keys));
+/// The manifest that identified the package when its entries were read. Its name and
+/// location come from that reading: the file need not be called Package.md.
+#[derive(Clone)]
+struct PackageOwner {
+    path: PathBuf,
+    id: Uuid,
+}
+
+impl PackageOwner {
+    fn check(&self) -> Result<(), String> {
+        let path = &self.path;
+        let text = fs::read_to_string(path).map_err(splat_content::file_fault::on_read(path))?;
+        let entry = Entry::parse(&path.to_string_lossy(), &text)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        if entry.kind != "package" || entry.id != self.id {
+            return Err(format!("{} no longer names this package.", path.display()));
+        }
+        Ok(())
     }
-    // A package's own folder, not the campaign's notes: `Notes` is not for it.
-    let (entries, _) = crate::content::read_directory(root)?;
-    let manifests: Vec<_> = entries.iter().filter(|e| e.kind == "package").collect();
-    let manifest = match manifests.as_slice() {
-        [manifest] if !entries.iter().any(|e| e.kind == "campaign") => Some(manifest.id),
-        _ => None,
+}
+
+/// Overlapping reads share the match words only for the same folder reading. Its generation
+/// follows every note's path and text, even if a rename keeps the file count and newest time.
+fn indexed(root: &Path) -> Option<Arc<PackageIndex>> {
+    type Memo = Mutex<HashMap<PathBuf, (u64, Weak<PackageIndex>)>>;
+    static MEMO: OnceLock<Memo> = OnceLock::new();
+    let folder = crate::content::read_folder(root).ok()?;
+    let memo = MEMO.get_or_init(Default::default);
+    if let Some((seen, indexed)) = memo.lock().ok()?.get(root)
+        && *seen == folder.generation()
+        && let Some(index) = indexed.upgrade()
+    {
+        return Some(index);
+    }
+    let entries = &folder.entries;
+    let mut owners = entries.iter().filter(|e| e.kind == "package");
+    let manifest = owners.next()?;
+    if owners.next().is_some() || entries.iter().any(|e| e.kind == "campaign") {
+        return None;
+    }
+    let owner = PackageOwner {
+        path: root.join(&manifest.path),
+        id: manifest.id,
     };
     let mut keys = Keys::new();
-    for entry in &entries {
+    for entry in entries {
         if let Some(key) = &entry.key {
             keys.entry(key.clone())
                 .or_default()
                 .push((entry.id, entry.path.clone()));
         }
     }
-    let keys = Arc::new(keys);
-    let entries: Vec<_> = entries
-        .into_iter()
+    let entries = entries
+        .iter()
         .filter(|entry| ["item", "spell", "rule", "reference"].contains(&entry.kind.as_str()))
         .map(|entry| SharedEntry {
             id: entry.id,
             words: normalized(source_section(&entry.body)),
-            dndbeyond_ids: listed_ids(&entry),
+            dndbeyond_ids: listed_ids(entry),
             key: entry.key.clone(),
             kind: entry.kind.clone(),
             name: entry.name.clone(),
             path: root.join(&entry.path),
         })
         .collect();
-    let entries = Arc::new(entries);
-    let mut memo = memo.lock().map_err(|e| e.to_string())?;
-    memo.retain(|_, (_, _, entries, keys)| entries.strong_count() > 0 && keys.strong_count() > 0);
+    let index = Arc::new(PackageIndex {
+        owner,
+        entries,
+        keys,
+    });
+    let mut memo = memo.lock().ok()?;
+    memo.retain(|_, (_, index)| index.strong_count() > 0);
     memo.insert(
         root.to_owned(),
-        (
-            signature,
-            manifest,
-            Arc::downgrade(&entries),
-            Arc::downgrade(&keys),
-        ),
+        (folder.generation(), Arc::downgrade(&index)),
     );
-    Ok((manifest, entries, keys))
-}
-fn signature(root: &Path) -> Result<(usize, SystemTime), String> {
-    fn walk(path: &Path, count: &mut usize, newest: &mut SystemTime) -> std::io::Result<()> {
-        for item in fs::read_dir(path)? {
-            let item = item?;
-            let meta = item.metadata()?;
-            if meta.is_dir() {
-                walk(&item.path(), count, newest)?;
-            } else {
-                *count += 1;
-                *newest = (*newest).max(meta.modified()?);
-            }
-        }
-        Ok(())
-    }
-    let (mut count, mut newest) = (0, SystemTime::UNIX_EPOCH);
-    walk(root, &mut count, &mut newest).map_err(|e| e.to_string())?;
-    Ok((count, newest))
+    Some(index)
 }
 fn json_field(entry: &Entry, field: &str) -> Option<Value> {
     entry
@@ -674,8 +669,23 @@ fn refresh_coverage(fields: &mut Value) -> Result<(), String> {
 /// A change to a shared note. The save checks `previous` again before it replaces the file.
 pub(super) struct SharedWrite {
     pub path: PathBuf,
-    pub previous: String,
-    pub text: String,
+    owner: PackageOwner,
+    previous: String,
+    text: String,
+}
+impl SharedWrite {
+    /// Refresh and Apply both recheck the owner at the write, after planning the changes.
+    pub(super) fn publish(
+        &self,
+        _saving: &Saving,
+    ) -> Result<splat_campaign::file_batch::Written, String> {
+        self.owner.check()?;
+        Ok(disk::write(
+            &self.path,
+            Some(self.previous.as_bytes()),
+            self.text.as_bytes(),
+        ))
+    }
 }
 pub(super) struct Routed {
     /// Dependencies, then the creature.
@@ -945,6 +955,7 @@ fn package_write(
     Entry::parse(&path.to_string_lossy(), &text).map_err(|e| format!("{}: {e}", target.name))?;
     Ok(Some(SharedWrite {
         path: path.to_owned(),
+        owner: live.owner().clone(),
         previous: previous.to_owned(),
         text,
     }))
@@ -1561,6 +1572,7 @@ fn live_path(destinations: &Destinations, route: &Route) -> Option<PathBuf> {
 /// Why a package note is not one target: other files of its package hold its id.
 fn several_in_package(shared: &Shared, found: &SharedEntry) -> Option<String> {
     let same: Vec<&SharedEntry> = shared
+        .index
         .entries
         .iter()
         .filter(|entry| entry.id == found.id)
@@ -2054,8 +2066,9 @@ fn apply_lines(
                         let mut written: BTreeSet<&Path> = BTreeSet::new();
                         let mut failed = None;
                         for write in planned.writes.values() {
-                            if let Err(error) =
-                                replace(&saving, &write.path, Some(&write.previous), &write.text)
+                            if let Err(error) = write
+                                .publish(&saving)
+                                .and_then(|outcome| replaced(&write.path, outcome))
                             {
                                 failed = Some(error);
                                 break;
@@ -2883,8 +2896,14 @@ pub(super) fn replace(
     previous: Option<&str>,
     text: &str,
 ) -> Result<(), String> {
+    replaced(
+        path,
+        disk::write(path, previous.map(str::as_bytes), text.as_bytes()),
+    )
+}
+fn replaced(path: &Path, outcome: splat_campaign::file_batch::Written) -> Result<(), String> {
     use splat_campaign::file_batch::{Refusal, Written};
-    match disk::write(path, previous.map(str::as_bytes), text.as_bytes()) {
+    match outcome {
         // A failed folder sync is not shown: the manifest save has no notice for a done write
         // (a gap the PR names).
         Written::Done(()) | Written::Unsynced((), _) => Ok(()),
@@ -2922,6 +2941,7 @@ mod proof {
 
     /// A package note proved to be the one (`Destinations::target`).
     pub(super) struct Live<'a> {
+        owner: &'a PackageOwner,
         path: &'a Path,
         id: Uuid,
     }
@@ -2933,7 +2953,8 @@ mod proof {
             entry: Uuid,
         ) -> Result<Self, Away<'a>> {
             let shared = destinations.package(package).ok_or(Away::NotEnabled)?;
-            let found = shared.entries.iter().find(|found| found.id == entry);
+            shared.index.owner.check().map_err(Away::Owner)?;
+            let found = shared.index.entries.iter().find(|found| found.id == entry);
             let found = found.ok_or(Away::Missing)?;
             if let Some(words) = several_in_package(shared, found) {
                 return Err(Away::Several(words));
@@ -2942,9 +2963,13 @@ mod proof {
                 return Err(Away::NotSelected(&found.path));
             }
             Ok(Live {
+                owner: &shared.index.owner,
                 path: &found.path,
                 id: found.id,
             })
+        }
+        pub(super) fn owner(&self) -> &'a PackageOwner {
+            self.owner
         }
         pub(super) fn path(&self) -> &'a Path {
             self.path
@@ -2958,6 +2983,8 @@ mod proof {
     pub(super) enum Away<'a> {
         /// The package is not enabled.
         NotEnabled,
+        /// The package manifest changed hands or can no longer be read.
+        Owner(String),
         /// No file of the package has the id.
         Missing,
         /// More than one file has it: the words name them.
@@ -2970,6 +2997,7 @@ mod proof {
         pub(super) fn words(&self, name: &str) -> String {
             match self {
                 Self::NotEnabled => format!("The package of {name} is not enabled."),
+                Self::Owner(words) => words.clone(),
                 Self::Missing => format!("{name} is no longer in its package."),
                 Self::Several(words) => words.clone(),
                 Self::NotSelected(_) => format!("The campaign does not select {name}."),
@@ -3076,7 +3104,7 @@ mod proof {
             };
         };
         for shared in &destinations.packages {
-            for (id, path) in shared.keys.get(key).into_iter().flatten() {
+            for (id, path) in shared.index.keys.get(key).into_iter().flatten() {
                 if !found.iter().any(|(seen, _)| seen == id) {
                     found.push((*id, format!("{path} ({})", shared.package.name)));
                 }
@@ -3619,6 +3647,21 @@ mod tests {
 
         let keys = proposals.clone();
         let old = campaign_notes(campaign.path(), "item").remove(0);
+        // The owner can change after the package was indexed, even when its note did not.
+        let manifest = folder.join("Package.md");
+        let owner = fs::read_to_string(&manifest).unwrap();
+        fs::write(
+            &manifest,
+            owner.replace(&PACKAGE.to_string(), &Uuid::from_u128(99).to_string()),
+        )
+        .unwrap();
+        let before = (tree(campaign.path()), tree(&folder));
+        let refused = apply(campaign.path(), &destinations, &records, &keys);
+        assert!(
+            refused.done() == 0 && (tree(campaign.path()), tree(&folder)) == before,
+            "Apply leaves both folders alone when the package owner changed"
+        );
+        fs::write(&manifest, owner).unwrap();
         let applied = apply(campaign.path(), &destinations, &records, &keys);
         assert_eq!(
             outcomes(&applied, &keys),
@@ -5550,6 +5593,22 @@ mod tests {
         assert_eq!(tree(&folder), before_files, "no package file changes");
         assert_eq!(link(campaign.path()), before, "the stored link stands");
 
+        // Keep the first index alive. A rename changes neither file count nor newest mtime.
+        fs::remove_file(folder.join("Items/Copy.md")).unwrap();
+        let indexed = enabled(&folder);
+        let renamed = folder.join("Items/Staff.md");
+        fs::rename(&rod, &renamed).unwrap();
+        record
+            .save_campaign_copy_to(campaign.path(), &enabled(&folder))
+            .unwrap();
+        assert!(
+            link(campaign.path())
+                .unwrap()
+                .ends_with("package/Items/Staff.md"),
+            "an overlapping read follows the renamed package note"
+        );
+        drop(indexed);
+
         // F3: a first save, with the package note doubled and only one copy listing the ID.
         // No new route goes to a note that is not the one: the definition goes to the
         // campaign package, the sheet's link opens a note that exists, and both package files
@@ -5601,6 +5660,24 @@ mod tests {
         assert_eq!(
             fs::read_to_string(folder.join("Items/Rod.md")).unwrap(),
             original
+        );
+        let indexed = enabled(&folder);
+        let manifest = folder.join("Package.md");
+        let owner = fs::read_to_string(&manifest).unwrap();
+        fs::write(
+            &manifest,
+            owner.replace(&PACKAGE.to_string(), &Uuid::from_u128(99).to_string()),
+        )
+        .unwrap();
+        let before = tree(&folder);
+        let fresh = tempfile::tempdir().unwrap();
+        let record = with_words();
+        record
+            .save_campaign_copy_to(fresh.path(), &indexed)
+            .unwrap();
+        assert!(
+            tree(&folder) == before && !sheet_uses(&record, fresh.path(), WAND),
+            "a refresh gives no write or new route to a package whose owner changed"
         );
     }
 
