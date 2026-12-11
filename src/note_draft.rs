@@ -21,6 +21,7 @@ pub use body::{ActUndo, NoteBody};
 use std::{
     fs,
     path::{Path, PathBuf},
+    sync::Arc,
     time::{Duration, Instant},
 };
 use uuid::Uuid;
@@ -57,6 +58,8 @@ pub enum DraftState {
         /// (`conflict_with_followed`): the conflict view shows them, and Overwrite replaces only
         /// them.
         disk: Own,
+        /// The same file without the head, prepared once when the conflict starts.
+        words: Arc<str>,
     },
     /// The file is gone from the folder. It may have been moved or renamed.
     Missing {
@@ -350,7 +353,7 @@ impl<F: NoteFile> FileDraft<F> {
     /// shows.
     pub fn disk(&self) -> Option<&str> {
         match &self.state {
-            DraftState::Conflict { disk } => Some(disk.as_str()),
+            DraftState::Conflict { disk, .. } => Some(disk.as_str()),
             _ => None,
         }
     }
@@ -358,10 +361,21 @@ impl<F: NoteFile> FileDraft<F> {
     /// The words of the file's bytes the save met (`disk`), as the conflict view shows them:
     /// the head left out, and `\r\n` read as `\n`, so a `\r\n` file differs only where its words
     /// do.
-    pub fn disk_words(&self) -> Option<String> {
-        let disk = self.disk()?;
-        let words = self.file.split(disk).map_or(disk, |(_, words)| words);
-        Some(crate::note_editor::normalise_line_endings(words).into_owned())
+    pub fn disk_words(&self) -> Option<Arc<str>> {
+        match &self.state {
+            DraftState::Conflict { words, .. } => Some(words.clone()),
+            _ => None,
+        }
+    }
+
+    fn conflict(&mut self, disk: Own) {
+        let text = crate::note_editor::normalise_line_endings(disk.as_str());
+        let words = self
+            .file
+            .split(&text)
+            .map_or(text.as_ref(), |(_, body)| body)
+            .into();
+        self.state = DraftState::Conflict { disk, words };
     }
 
     /// Changes whenever the words or the file change, so a reader can skip an unchanged draft.
@@ -506,7 +520,7 @@ impl<F: NoteFile> FileDraft<F> {
                 true
             }
             Read::Own(disk) => {
-                self.state = DraftState::Conflict { disk };
+                self.conflict(disk);
                 false
             }
         }
@@ -520,7 +534,7 @@ impl<F: NoteFile> FileDraft<F> {
     /// bytes of this note followed (another note took the path) the note is `Missing`.
     pub fn conflict_with_followed(&mut self) {
         match self.baseline.clone() {
-            Some(disk) => self.state = DraftState::Conflict { disk },
+            Some(disk) => self.conflict(disk),
             None => self.gone(),
         }
     }
@@ -725,7 +739,7 @@ impl<F: NoteFile> FileDraft<F> {
     pub fn overwrite(&mut self) -> bool {
         // The DM's choice writes the draft's words; it is no act's write.
         self.waiting = None;
-        let DraftState::Conflict { disk } = &self.state else {
+        let DraftState::Conflict { disk, .. } = &self.state else {
             // No conflict: the words go over the bytes Splat read, as a save does.
             self.write();
             return self.state == DraftState::Saved;

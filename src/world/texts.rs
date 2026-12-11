@@ -182,17 +182,8 @@ impl Text {
 
     fn state(&self) -> TextState {
         match &self.draft.state {
-            // The bytes the save met (`FileDraft::disk`), as Splat reads them: a `\r\n` file
-            // does not show every line as different.
-            DraftState::Conflict { disk } => TextState::Conflict {
-                disk: {
-                    let text = crate::note_editor::normalise_line_endings(disk.as_str());
-                    self.draft
-                        .file
-                        .split(&text)
-                        .map_or(text.as_ref(), |(_, words)| words)
-                        .into()
-                },
+            DraftState::Conflict { words, .. } => TextState::Conflict {
+                disk: words.clone(),
             },
             DraftState::Missing { .. } => TextState::Missing,
             DraftState::Failed(words) => TextState::Failed(words.clone()),

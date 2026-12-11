@@ -1800,10 +1800,10 @@ impl Sessions {
     }
 
     /// A conflict's two texts: the draft and the file's bytes the save met (`disk_words`).
-    pub fn gv_conflict_texts(&mut self) -> Option<(String, String)> {
+    pub fn gv_conflict_texts(&self) -> Option<(std::sync::Arc<str>, std::sync::Arc<str>)> {
         let draft = self.draft.as_ref()?;
         let disk = draft.disk_words()?;
-        Some((draft.body.as_str().to_owned(), disk))
+        Some((draft.body.shared(), disk))
     }
 }
 
