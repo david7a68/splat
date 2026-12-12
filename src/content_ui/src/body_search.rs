@@ -24,13 +24,16 @@ use std::{
 /// Keep the words of the reader, including custom tables, without indexing
 /// link targets, markup, or a marked table or YAML block beside the prose.
 pub(crate) fn prose(entry: &Entry) -> String {
+    // Strip comments before splitting sections. A hidden heading or
+    // roster slot must not become a search result or a preview.
+    let visible = crate::note_editor::comments::without_comments(&entry.body);
     if entry.kind == "world" {
-        return format!("{} {}", crate::world::aliases(entry).join(" "), entry.body);
+        return format!("{} {visible}", crate::world::aliases(entry).join(" "));
     }
     let body = if creature::has_stats(entry) {
-        creature::without_vitals(entry, &entry.body)
+        creature::without_vitals(entry, &visible)
     } else {
-        content::stat_blocks::reading_body(entry, &entry.body)
+        content::stat_blocks::reading_body(entry, &visible)
     };
     let mut out = String::new();
     for section in presentation::reading_sections(&body, &entry.name) {
@@ -108,7 +111,7 @@ type Documents<'a> = Vec<(usize, &'a Entry)>;
 #[cfg(not(any(test, feature = "test-support")))]
 fn cache_path(root: Option<&Path>) -> Option<PathBuf> {
     let dirs = directories::ProjectDirs::from("", "", "splat")?;
-    let dir = dirs.cache_dir().join("search-v2");
+    let dir = dirs.cache_dir().join("search-v3");
     if root.is_some_and(|p| dir.starts_with(p)) {
         return None;
     }
@@ -400,7 +403,7 @@ mod tests {
     #[test]
     fn indexed_prose_ranks_like_text_and_keeps_storage_out() {
         let note = entry(
-            "# Reader\n\nA **silver** ink cloud! [Grapple](invisible). O’Brien. Côté.\n\n<!-- splat:yaml path=test -->\n\n```yaml\nsecret: hidden\n```\n\nAfterword.\n\n## Splat data\n\nPrivate.",
+            "# Reader\n\nA **silver** ink cloud! [Grapple](invisible). O’Brien. Côté. %% splat slot=actor_wolf_1 %%\n\n`%% visible %%`\n\n<!-- splat:yaml path=test -->\n\n```yaml\nsecret: hidden\n```\n\nAfterword.\n\n## Splat data\n\nPrivate.",
         );
         let dir = tempfile::tempdir().unwrap();
         let mut bodies = Bodies::new(std::iter::once((3, Some(dir.path()), &note)));
@@ -417,6 +420,8 @@ mod tests {
             "!",
             "cl",
             "afterword",
+            "actor_wolf_1",
+            "visible",
             "grxppxe",
             "\"",
             "or",
@@ -435,10 +440,11 @@ mod tests {
                 text.as_str()
             );
         }
-        for q in ["hidden", "secret", "private", "invisible"] {
+        for q in ["hidden", "secret", "private", "invisible", "actor_wolf_1"] {
             assert!(!text.as_str().contains(q), "{q}");
         }
         assert!(text.as_str().contains("afterword"));
+        assert!(text.contains("%% visible %%"));
         assert!(dir.path().read_dir().unwrap().next().is_none());
 
         // Library saves run on the UI thread. A write to the shared store can
