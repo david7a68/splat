@@ -126,8 +126,8 @@ pub(crate) fn render(
             let crate::Splat {
                 party_page, party, ..
             } = &mut root.app;
-            if let Some(url) = party_page.footer_press(party, press) {
-                cx.open_url(&url);
+            if let Some(path) = party_page.footer_press(party, press) {
+                root.open_file(&kit::OpenFile::Show(path), cx);
             }
             cx.notify();
         }),

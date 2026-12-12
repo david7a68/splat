@@ -15,6 +15,7 @@
 use crate::gui::theme::TypeFace;
 
 mod close;
+mod file;
 #[cfg(test)]
 mod gallery;
 #[cfg(test)]
@@ -216,6 +217,9 @@ pub struct SplatRoot {
     /// The `Report a problem` button this window last pressed (`keys::report_section`): its
     /// result shows beside that button until Keys opens again or the page changes.
     pub(crate) reported: Option<&'static str>,
+    file_warning: Option<file::Warning>,
+    #[cfg(test)]
+    opened_files: Vec<String>,
     _poll: Option<Task<()>>,
     /// The keyboard comes back to the root when the focused element leaves the window
     /// (`SplatRoot::new`), and the root's Escape runs before any page's own Escape binding.
@@ -245,6 +249,9 @@ impl SplatRoot {
             windows: saved.windows.clone(),
             title: String::new(),
             reported: None,
+            file_warning: None,
+            #[cfg(test)]
+            opened_files: Vec::new(),
             _poll: None,
             _keys: Vec::new(),
             #[cfg(test)]
@@ -1123,6 +1130,7 @@ impl Render for SplatRoot {
                 ))
                 // The session banner sits at the bottom, so it never moves `Next turn` under a
                 // pointer parked on it (`Sessions::banner`).
+                .children(self.file_notice(cx))
                 .children(banner);
         // After the page drew: its list answered its search, so the place is what was shown.
         places::observe(self);
@@ -1172,6 +1180,9 @@ impl Render for SplatRoot {
                 let ctx = self.ctx.clone();
                 move |_, _, _| ctx.tick_clock()
             })
+            .on_action(
+                cx.listener(|root, action: &kit::OpenFile, _, cx| root.open_file(action, cx)),
+            )
             .on_action(cx.listener(Self::toggle_lookup))
             .on_action(cx.listener(Self::toggle_notes))
             .on_action(cx.listener(Self::toggle_trackers))

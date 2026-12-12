@@ -8,9 +8,7 @@ use crate::lookup::card::Destination;
 use crate::lookup::{ContentIndex, Item};
 use crate::persistence::Campaign;
 use crate::world::Nav;
-use crate::world::model::{
-    BodyFacts, JoinAct, PickAct, TitleAct, ValueShown, file_link, missing_text, obsidian_link,
-};
+use crate::world::model::{BodyFacts, JoinAct, PickAct, TitleAct, ValueShown, missing_text};
 use gpui::{
     AnyElement, Context, Hsla, IntoElement, ParentElement, SharedString, Styled, Window, div,
     prelude::*, px,
@@ -572,12 +570,12 @@ pub(super) fn edit_in_obsidian(
     host: Host,
     campaign: Uuid,
     id: Uuid,
-    url: String,
+    path: std::path::PathBuf,
 ) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
+    let action = kit::OpenFile::Edit(path);
     cx.listener(move |root: &mut SplatRoot, _: &gpui::ClickEvent, _, cx| {
         host.reader(root).texts().save_now(campaign, id);
-        cx.open_url(&url);
-        cx.notify();
+        root.open_file(&action, cx);
     })
 }
 
@@ -957,8 +955,6 @@ fn faults(
     if let Some(line) = &facts.file_line {
         let path = campaign.path.join(&line.path);
         let whole = path.display().to_string();
-        let edit = obsidian_link(&path);
-        let show = file_link(&path);
         column = column.child(
             kit::wrapping_row()
                 .gap_x(theme::S)
@@ -971,24 +967,20 @@ fn faults(
                     links.child(
                         kit::Link::new(host.id("world-file-edit"), "Edit in Obsidian")
                             .hint(whole.clone())
-                            .on_click(edit_in_obsidian(cx, host, campaign.id, id, edit)),
+                            .on_click(edit_in_obsidian(cx, host, campaign.id, id, path.clone())),
                     )
                 })
-                .child(
-                    kit::Link::new(host.id("world-file-show"), "Show file")
-                        .hint(whole)
-                        .on_click(move |_, _, cx| cx.open_url(&show)),
-                ),
+                .child(kit::OpenFile::Show(path).link(host.id("world-file-show"))),
         );
     }
     if let Some((reason, whole)) = &facts.unread {
         let mut message = kit::Message::new(kit::Tone::Warning, reason.clone());
         if facts.file_line.is_none() {
-            let url = obsidian_link(&campaign.path.join(&item.entry.path));
+            let path = campaign.path.join(&item.entry.path);
             message = message.action(
                 kit::Button::secondary(host.id("world-unread-edit"), "Edit in Obsidian")
                     .density(theme::Density::Read)
-                    .on_click(edit_in_obsidian(cx, host, campaign.id, id, url)),
+                    .on_click(edit_in_obsidian(cx, host, campaign.id, id, path)),
             );
         }
         column = column.child(with_hint(host.id("world-unread"), message, whole));

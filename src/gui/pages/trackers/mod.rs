@@ -468,13 +468,9 @@ fn body(
                 })),
         );
         if let Some(path) = trackers.ledger_path()
-            && let Some(url) = crate::design::outcome::file_url(&path)
+            && path.is_absolute()
         {
-            message = message.action(
-                kit::Link::new("trackers-show-file", "Show file")
-                    .hint(path.display().to_string())
-                    .on_click(move |_, _, cx| cx.open_url(&url)),
-            );
+            message = message.action(kit::OpenFile::Show(path).link("trackers-show-file"));
         }
         return div().pt(S).child(message).into_any_element();
     }

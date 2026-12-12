@@ -52,7 +52,7 @@ enum Fit {
     Cut,
 }
 
-/// `link(id, "Show file").on_click(…)`: the same as `Link::new`.
+/// `link(id, "Open this session").on_click(…)`: the same as `Link::new`.
 pub fn link(id: impl Into<ElementId>, words: impl Into<SharedString>) -> Link {
     Link::new(id, words)
 }

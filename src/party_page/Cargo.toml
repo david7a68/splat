@@ -6,7 +6,6 @@ rust-version = "1.95"
 publish = false
 
 [dependencies]
-url = "2.5"
 splat-party = { path = "../party_support" }
 splat-character = { path = "../../crates/character" }
 splat-content = { path = "../../crates/content" }
