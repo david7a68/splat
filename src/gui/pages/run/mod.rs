@@ -76,8 +76,10 @@ pub struct State {
     /// The live roster's scroll, kept so the selected row can be brought into view and the
     /// overflow line can say what is out of it.
     roster_scroll: gpui::ScrollHandle,
+    roster_focus: Option<gpui::FocusHandle>,
     /// Each side panel body's scroll, by the body's id: the stat block's controls come into its
     /// view when Tab reaches them (`EntryView::jump_in`). A handful: one per panel and row seen.
+    card: std::cell::RefCell<crate::gui::pages::reader::entry::combat::Reading>,
     panel_scrolls: std::cell::RefCell<std::collections::HashMap<String, gpui::ScrollHandle>>,
     /// The ended view's final state and loot, so only the rows in view are built.
     final_scroll: gpui::ScrollHandle,
@@ -240,11 +242,14 @@ fn page_width(root: &SplatRoot, window: &Window, cx: &gpui::App) -> Pixels {
     root.page_width(window, cx)
 }
 
-/// The run panel's natural width beside the roster: the stat block's share
-/// of the window, or more when the roster would pass its largest width.
-fn panel_width(room: Pixels, window: Pixels) -> Pixels {
+/// The live roster uses spare width for conditions. Setup and Ended
+/// keep their list width and give the rest to the panel.
+fn panel_width(side: Side, room: Pixels, window: Pixels) -> Pixels {
     let share = px(design::side_panel_width(f32::from(window)));
-    share.max(room - px(theme::RUN_LARGE.max_width) - theme::M)
+    match side {
+        Side::Live => share,
+        Side::Setup | Side::Ended => share.max(room - px(theme::RUN_LARGE.max_width) - theme::M),
+    }
 }
 
 /// The run panel's columns, by the ids their widths are saved under (`ui_state`).
@@ -276,7 +281,7 @@ pub(super) fn side_column(side: Side, room: Pixels, window: Pixels) -> kit::Edge
     kit::EdgeColumn::new(
         side.id(),
         kit::edge::Side::Right,
-        panel_width(room, window),
+        panel_width(side, room, window),
         theme::PANEL_MIN_WIDTH..=theme::PANEL_DRAG_MAX_WIDTH,
     )
     .page_keeps(theme::RUN_LIST_KEEPS)

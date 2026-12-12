@@ -1,7 +1,7 @@
 //! The run's footers and second steps:
 //! the live footer's Close run, End encounter…, Sync party and the save state; the end
 //! step's outcome field; the close dialog; and the message footer under each body.
-use super::{on_run, save_status};
+use super::on_run;
 use crate::encounter_run::{Command, NO_OUTCOME, Panel, PartySync, Run, view};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
@@ -34,35 +34,38 @@ pub(super) fn close_button(
     button
         .name("Close run")
         .blocked(run.close_block())
-        .on_click(cx.listener(|root: &mut SplatRoot, _: &ClickEvent, _, cx| {
-            let closed = root
-                .app
-                .encounters
-                .run_mut()
-                .is_some_and(|run| run.request_close());
-            if closed {
-                super::closed(root, cx);
-            }
-            cx.notify();
-        }))
+        .on_click(close_action(cx))
 }
 
-/// The live footer: Close run and End encounter… on the left; Sync party and the save state on
-/// the right. While the DM ends the fight, the outcome field, End encounter and Keep
-/// playing take the line.
-pub(super) fn live(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
-    let line = kit::h_flex()
-        .gap(theme::XS)
-        .flex_none()
-        .h(gpui::px(super::live::FOOTER_HEIGHT))
-        .pt(theme::XS);
-    if run.ending {
-        return line.child(end_step(run, cx));
-    }
-    let end = kit::Button::quiet("run-end-encounter", "End encounter…")
-        .density(Density::Read)
-        .hint("End encounter… Set an outcome. You can undo this.")
-        .on_click(on_run(cx, |run| {
+fn close_action(cx: &mut Context<SplatRoot>) -> super::OnClick {
+    Box::new(cx.listener(|root: &mut SplatRoot, _: &ClickEvent, _, cx| {
+        let closed = root
+            .app
+            .encounters
+            .run_mut()
+            .is_some_and(|run| run.request_close());
+        if closed {
+            super::closed(root, cx);
+        }
+        cx.notify();
+    }))
+}
+
+pub(super) fn options(run: &Run, cx: &mut Context<SplatRoot>) -> kit::MenuButton {
+    kit::MenuButton::new(
+        "run-options-menu",
+        kit::Button::quiet("run-options", "Run options")
+            .line_start()
+            .icon_after(icons::DOWN)
+            .density(Density::Read),
+    )
+    .item(
+        kit::MenuItem::new(close_word(run))
+            .blocked(run.close_block())
+            .on_click(close_action(cx)),
+    )
+    .item(
+        kit::MenuItem::new("End encounter…").on_click(on_run(cx, |run| {
             if run.outcome.is_empty()
                 && let Some(outcome) = run.outcome_before_continue()
             {
@@ -70,13 +73,17 @@ pub(super) fn live(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
             }
             run.ending = true;
             run.focus_outcome = true;
-        }));
-    line.child(close_button(run, "run-close", false, cx))
-        .child(end)
-        .child(div().flex_1())
-        .children(sync_party(run, cx))
-        .child(div().w(theme::S).flex_none())
-        .child(save_status(run))
+        })),
+    )
+}
+
+pub(super) fn live(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
+    let line = kit::h_flex()
+        .gap(theme::XS)
+        .flex_none()
+        .h(gpui::px(super::live::FOOTER_HEIGHT))
+        .pt(theme::XS);
+    line.child(end_step(run, cx))
 }
 
 /// `Sync party` or `Stop sync`, while the run has linked characters (`party_sync_action`).

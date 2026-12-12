@@ -315,6 +315,14 @@ fn encounter_run_live() {
         pane(&mut shell) == roster && focused(&mut shell) == control,
         "Shift+F6 goes back to the roster control it left"
     );
+    shell.press("ctrl-up space");
+    assert_eq!(
+        shell.read_run(|run| run.also.len()),
+        1,
+        "Space targets the keyboard row after F6 returns"
+    );
+    shell.press("space");
+    assert!(shell.read_run(|run| run.also.is_empty()));
     let frightened = |shell: &mut Shell| {
         participant(shell, "Ember Cultist")
             .conditions
@@ -927,7 +935,7 @@ fn encounter_run_setup() {
         "a second Redo puts back the step after it"
     );
     let reopen = |shell: &mut Shell| {
-        shell.click("Close run");
+        shell.click_through(&["Run options", "Close run"]);
         assert!(!shell.read_app(|app| app.encounters.has_run()));
         shell.update(|root, _, cx| {
             let campaign = root.app.campaigns.active_campaign().unwrap();
@@ -972,7 +980,7 @@ fn encounter_run_setup() {
 fn run_end_undo_and_close() {
     let mut shell = Shell::new("run-continue", Seed::Campaign);
     open_saved(&mut shell, RUN);
-    shell.click("End encounter…");
+    shell.click_through(&["Run options", "End encounter…"]);
     assert!(shell.read_run(|run| run.ending));
     shell.type_text("Fled");
     shell.click("id:run-end-confirm");
@@ -1009,7 +1017,7 @@ fn run_end_undo_and_close() {
         })
     };
     for keep in ["Keep running", "escape", "Keep running"] {
-        shell.click("id:run-close");
+        shell.click_through(&["Run options", "Close run"]);
         assert!(closing(&mut shell), "Close run asks first");
         assert!(shell.has_target("Keep running"), "{:?}", names());
         if keep == "escape" {
@@ -1025,7 +1033,7 @@ fn run_end_undo_and_close() {
         assert_eq!(shell.page(), Page::Run);
     }
     conflict(&mut shell, false);
-    shell.click("id:run-close");
+    shell.click_through(&["Run options", "Close run"]);
     assert!(
         shell.read_app(|app| !app.encounters.has_run()),
         "Close run closes a saved run in one step"
@@ -1094,7 +1102,7 @@ fn run_loot() {
     // The fixture's run with loot, by name: the first saved run depends on when the list is read.
     open_saved(&mut shell, crate::fixtures::RUN_VAULT);
     shell.capture("run-loot__01-loot-on-the-card__1200x800");
-    shell.click_through(&["End encounter…", "id:run-end-confirm"]);
+    shell.click_through(&["Run options", "End encounter…", "id:run-end-confirm"]);
     shell.capture("run-loot__02-ended-with-loot__1200x800");
     let unrolled = shell.read_run(|run| {
         let holders: Vec<_> = run.holders().into_iter().filter(|h| h.open).collect();

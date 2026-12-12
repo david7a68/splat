@@ -1,6 +1,5 @@
-//! The run's own panel beside the roster: the selected participant's name or `This fight · …`, the tabs, the death
-//! saves and a sync conflict, then the tab's body: the stat block or sheet with its action
-//! tiles, Conditions, Correct, Log, Prep, or Arrivals.
+//! The selected card and the views that run beside the roster. Setup keeps
+//! its tabs. Live play has pinned controls around a scrolling document.
 use super::{on_command, on_run};
 use crate::design::outcome::plain::PlainLine;
 use crate::encounter_run::{Command, MAX_FROM_SHEET, Panel, Participant, Phase, Run, view};
@@ -119,8 +118,13 @@ pub(super) fn render(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
-    let fight = matches!(run.panel, Panel::Log | Panel::Encounter | Panel::Groups);
-    let index = if run.panel == Panel::Reference {
+    let live = run.state.phase == Phase::Running;
+    let panel = match run.panel {
+        Panel::Log | Panel::Encounter if live => Panel::Reference,
+        panel => panel,
+    };
+    let fight = matches!(panel, Panel::Log | Panel::Encounter | Panel::Groups);
+    let index = if panel == Panel::Reference {
         run.panel_row()
     } else {
         run.selected
@@ -138,25 +142,75 @@ pub(super) fn render(
     let inner = width - theme::L - theme::HAIRLINE_WIDTH;
     // A long name gives up whole words, keeping its copy number.
     let shown = super::measure::fit_name(window, Type::Title, &title, inner);
-    let mut top = kit::v_flex()
-        .flex_none()
-        .child(
-            div()
-                .id("run-panel-title")
-                .ty(Type::Title)
-                .text_color(c.text)
-                .truncate()
-                .child(shown)
-                .with_tooltip(title.clone()),
-        )
-        .child(tabs(
-            run,
-            if is_sheet { "Sheet" } else { "Stat block" },
-            inner,
-            window,
-            cx,
-        ))
-        .child(kit::rule());
+    let mut top = if live {
+        let mut top = kit::v_flex().flex_none();
+        if panel != Panel::Groups {
+            top = top
+                .child(super::dock::render(run, inner, cx))
+                .child(kit::rule());
+        }
+        if panel == Panel::Reference && !(run.sheet.is_some() && run.sheet_for == Some(index)) {
+            let scroll = root
+                .pages
+                .run
+                .panel_scroll(&format!("run-panel-body-{:?}-{}", panel, p.key));
+            let mut reading = root.pages.run.card.borrow_mut();
+            reading.select(run.id(), &p.key, run.revision.revision());
+            top = top.children(reading.shortcuts(&scroll, |name| {
+                kit::Button::quiet(ElementId::Name(format!("run-jump-{name}").into()), name)
+            }));
+            if let Some(armed) = run.armed_view() {
+                top = top.child(armed_line(&armed, cx));
+            }
+        }
+        if panel != Panel::Reference {
+            let label = match panel {
+                Panel::Record => "Correct",
+                Panel::Conditions => "Conditions",
+                _ => "Add to fight",
+            };
+            top = top.child(
+                kit::h_flex()
+                    .justify_between()
+                    .child(kit::text(Type::Heading, c.text, label))
+                    .child(
+                        kit::IconButton::new(
+                            "run-back-to-creature",
+                            icons::CLOSE,
+                            if is_sheet { "Sheet" } else { "Stat block" },
+                        )
+                        .on_click(on_run(cx, |run| run.panel = Panel::Reference)),
+                    ),
+            );
+        } else if index != run.selected {
+            top = top.child(kit::text(
+                Type::Strong,
+                c.accent,
+                format!("Rolling for {title}"),
+            ));
+        }
+        top
+    } else {
+        kit::v_flex()
+            .flex_none()
+            .child(
+                div()
+                    .id("run-panel-title")
+                    .ty(Type::Title)
+                    .text_color(c.text)
+                    .truncate()
+                    .child(shown)
+                    .with_tooltip(title.clone()),
+            )
+            .child(tabs(
+                run,
+                if is_sheet { "Sheet" } else { "Stat block" },
+                inner,
+                window,
+                cx,
+            ))
+            .child(kit::rule())
+    };
     if run.state.phase == Phase::Setup {
         top = top.children(sync_block(run, cx));
     }
@@ -171,12 +225,12 @@ pub(super) fn render(
         body = body.child(conflicts(index, None, sync, cx));
     }
     // The stat block's notice is the panel's footer, so the stat block keeps its top.
-    let stat_block = run.panel == Panel::Reference
+    let stat_block = panel == Panel::Reference
         && !(run.sheet.is_some() && run.sheet_for == Some(index))
         && p.definition.path != "Made up in this fight";
     let footer = if stat_block {
         super::stat_block::footer(run, index, cx)
-    } else if run.panel == Panel::Record && !fight {
+    } else if panel == Panel::Record && !fight {
         // This row's sync result (a rest D&D Beyond took, or one Stop sync dropped).
         crate::gui::pages::party::sync_editor::result(
             crate::gui::pages::party::sync_editor::Host::Run(index),
@@ -187,7 +241,7 @@ pub(super) fn render(
     } else {
         Vec::new()
     };
-    body = match run.panel {
+    body = match panel {
         Panel::Reference => body.child(reference(root, run, index, cx)),
         Panel::Conditions => body.child(conditions(
             run,
@@ -205,14 +259,14 @@ pub(super) fn render(
                 &root
                     .pages
                     .run
-                    .panel_scroll(&format!("run-panel-body-{:?}-{}", run.panel, p.key)),
+                    .panel_scroll(&format!("run-panel-body-{:?}-{}", panel, p.key)),
             ),
             cx,
         )),
         // Its own list, below (`arrivals_list`).
         Panel::Groups => body,
     };
-    let footer = if run.panel == Panel::Groups {
+    let footer = if panel == Panel::Groups {
         arrivals_footer(arrival_lines, cx)
     } else {
         footer
@@ -232,10 +286,10 @@ pub(super) fn render(
         .border_color(c.hairline)
         .child(top)
         .child(div().flex_1().min_h_0().pt(theme::S).child({
-            if run.panel == Panel::Groups {
+            if panel == Panel::Groups {
                 arrivals_list(root, run, inner, cx)
             } else {
-                let id = format!("run-panel-body-{:?}-{}", run.panel, p.key);
+                let id = format!("run-panel-body-{:?}-{}", panel, p.key);
                 let scroll = root.pages.run.panel_scroll(&id);
                 kit::scroll::scroll_column_with(ElementId::Name(id.into()), &scroll, body)
                     .into_any_element()
@@ -252,6 +306,9 @@ pub(super) fn render(
                     .border_color(c.hairline)
                     .children(footer),
             )
+        })
+        .when(live && panel != Panel::Groups, |panel| {
+            panel.child(super::dock::dice(run, cx))
         })
         .into_any_element()
 }
@@ -406,6 +463,7 @@ fn death_saves(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> impl Int
                         .density(Density::Read)
                         .on_click(on_run(cx, move |run| {
                             run.roll_link(Ask {
+                                intent: rolls::Intent::Action,
                                 link: splat::content::dice_text::RollLink::d20(
                                     splat::content::dice_text::D20::DeathSave,
                                     0,
@@ -613,11 +671,11 @@ fn reference(root: &SplatRoot, run: &Run, index: usize, cx: &mut Context<SplatRo
             .into_any_element();
     }
     let p = &run.state.participants[index];
-    let scroll = root
-        .pages
-        .run
-        .panel_scroll(&format!("run-panel-body-{:?}-{}", run.panel, p.key));
-    super::stat_block::render(run, index, &scroll, cx)
+    let scroll =
+        root.pages
+            .run
+            .panel_scroll(&format!("run-panel-body-{:?}-{}", Panel::Reference, p.key));
+    super::stat_block::render(run, index, &scroll, &root.pages.run.card.borrow(), cx)
 }
 
 /// A linked character's Sheet tab (`reference_tab`): what the run changed, the sheet's age and
@@ -824,6 +882,7 @@ fn chip_click(
         let keys = event.modifiers();
         if let Some(run) = root.app.encounters.run_mut() {
             run.roll_link(Ask {
+                intent: rolls::Intent::Action,
                 mode: Mode::from_held(&link, keys.shift, keys.secondary(cx)),
                 link: link.clone(),
                 occurrence,
@@ -869,10 +928,15 @@ fn armed_line(view: &rolls::ArmedView, cx: &mut Context<SplatRoot>) -> impl Into
         .gap(theme::XS)
         .pl(theme::S)
         .child(
-            kit::h_flex()
+            kit::flex_row()
+                .w_full()
                 .gap(theme::XS)
                 .child(kit::icon(icons::ARMED, Type::Small, c.accent))
-                .child(kit::text(Type::Small, c.text, view.status.clone())),
+                .child(
+                    kit::text(Type::Small, c.text, view.status.clone())
+                        .flex_1()
+                        .min_w_0(),
+                ),
         )
         .child(actions)
 }
@@ -1545,7 +1609,7 @@ pub(super) fn log(run: &Run, cx: &mut Context<SplatRoot>) -> AnyElement {
         return kit::empty_state(
             icons::SESSIONS,
             "No log entries yet",
-            "Begin combat, or add a note on the Correct tab, to record what happens.",
+            "Begin combat or open Correct to add a note.",
             None::<AnyElement>,
         )
         .into_any_element();
