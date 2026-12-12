@@ -2350,9 +2350,7 @@ mod both_readers {
     #[test]
     fn no_id_is_in_both_readers() {
         let mut shell = Shell::new("world-lookup-ids", Seed::Campaign);
-        shell.poll_until(300, |shell| {
-            shell.read_app(|app| app.lookup.index().is_some())
-        });
+        shell.expect_index();
         let rook = world_entry(&mut shell, "NPCs/Rook Ambry.md", "Rook Ambry", "npc", "");
         shell.reload_index(Some(rook));
         shell.update(|root, _, cx| root.show_page(crate::Page::World, cx));

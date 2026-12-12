@@ -2911,9 +2911,7 @@ fn package_file_changed() {
     assert_eq!(open_name(&mut shell).as_deref(), Some("Cinder Wolf"));
     // 03: Lookup reads the changed file too.
     shell.press("ctrl-k");
-    shell.poll_until(200, |shell| {
-        shell.read_app(|app| app.lookup.index().is_some() && !app.lookup.busy())
-    });
+    shell.expect_index();
     shell.type_text("Cinder Wolf");
     let lookup_left = shell.bounds("Search everything").map(|field| field.left());
     let in_lookup = shell

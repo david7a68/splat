@@ -2057,12 +2057,7 @@ fn run_effects_on_rows() {
     assert!(!said(&mut shell), "the next step ends it");
     // An official condition on a row opens its rule in Lookup, beside the run.
     shell.press("ctrl-k");
-    for _ in 0..200 {
-        if shell.read_app(|app| app.lookup.index().is_some()) {
-            break;
-        }
-        shell.wait(std::time::Duration::from_millis(50));
-    }
+    shell.expect_index();
     shell.press("escape");
     add(&mut shell, "Blinded");
     shell.click("Rule: Blinded");

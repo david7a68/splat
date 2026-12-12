@@ -2178,7 +2178,7 @@ fn world_at_960() {
 fn file_formats_flagged_value() {
     let mut shell = Shell::with_size("file-formats", Seed::Formats, default_size());
     shell.show_page(Page::World);
-    shell.wait_until("the notes load", |root| root.app.lookup.index().is_some());
+    shell.expect_index();
     let path = shell.campaign().path.join("NPCs/Malformed.md");
     let before = std::fs::read(&path).unwrap();
     let id = shell.read_app(|app| {

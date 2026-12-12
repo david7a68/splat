@@ -1554,13 +1554,7 @@ mod tests {
     #[test]
     fn ctrl_click_on_a_link_in_the_editor_follows_it() {
         let mut shell = Shell::new("gpui-source-links", Seed::World);
-        for _ in 0..300 {
-            if shell.read_app(|app| app.lookup.index().is_some()) {
-                break;
-            }
-            shell.wait(std::time::Duration::from_millis(100));
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
+        shell.expect_index();
         let dice = crate::content::dice_text::RollLink::d20(
             crate::content::dice_text::D20::Check,
             6,
