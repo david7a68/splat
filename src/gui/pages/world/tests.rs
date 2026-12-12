@@ -2499,6 +2499,17 @@ fn plain_note_properties(shell: &mut Shell) {
         "the open properties show each value"
     );
     shell.capture("world-entry-links__03-plain-note-properties__1200x800");
+    let property = shell
+        .text_bounds(|text| text == "aliases: Lighthouse")
+        .unwrap();
+    shell.drag(
+        gpui::point(property.left(), property.center().y),
+        gpui::point(property.right() - px(0.5), property.center().y),
+    );
+    assert_eq!(
+        super::super::reader::tests::copy(shell),
+        "aliases: Lighthouse"
+    );
     let tide = crate::world::note_id("Tide Notes.md");
     shell.update_app(|app| app.world_page.press_note(tide));
     shell.settle();

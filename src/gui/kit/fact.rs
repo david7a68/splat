@@ -8,8 +8,8 @@
 //! - [`words`] and [`tile_label`]: the same form as words (`Str: 8`), from `design::fact`.
 //! - [`roll_tile`]: a stat tile whose value rolls: its muted label line over the caller's link.
 use crate::gui::kit::v_flex;
-use crate::gui::theme::{Type, TypeExt, colors};
-use gpui::{Div, IntoElement, ParentElement, Styled, div};
+use crate::gui::theme::{Type, colors};
+use gpui::{Div, IntoElement, ParentElement};
 use std::fmt::Display;
 
 pub use crate::design::fact::{tile_label, words};
@@ -19,24 +19,18 @@ const AFTER_DOT: &str = "·\u{a0}";
 
 /// `Resistance: Fire · Cold` on a line of its own, in `Body`, wrapped so no line ends at a dot.
 pub fn fact_line(label: &str, values: impl IntoIterator<Item = impl Display>) -> Div {
-    let shown = gpui::SharedString::from(words(label, values).replace("· ", AFTER_DOT));
-    let element = div().ty(Type::Body).text_color(colors().text);
-    #[cfg(test)]
-    let element = super::shown_text(element, &shown);
-    element.child(shown)
+    super::body_text(words(label, values).replace("· ", AFTER_DOT))
 }
 
 /// A stat tile whose value rolls: the label line (sentence-case muted `Small` words, cut to the
 /// tile) above the caller's roll link.
 pub fn roll_tile(label: &str, link: impl IntoElement) -> Div {
     v_flex()
-        .child(
-            div()
-                .ty(Type::Small)
-                .text_color(colors().muted)
-                .truncate()
-                .child(label.to_owned()),
-        )
+        .child(super::text::one_line(
+            Type::Small,
+            colors().muted,
+            label.to_owned(),
+        ))
         .child(link)
 }
 

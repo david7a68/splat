@@ -392,11 +392,8 @@ fn numeral(
         .entry(record.definition.splat_name.clone())
         .roller(reader.roller)
         .into_any_element(),
-        None => div()
+        None => kit::text(Type::Numeral, colors().text, "—")
             .min_w(px(24.0))
-            .ty(Type::Numeral)
-            .text_color(colors().text)
-            .child("—")
             .into_any_element(),
     }
 }
