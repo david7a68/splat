@@ -136,7 +136,7 @@ src/gui/pages/world/reader.rs page-focus 3
 # A system error turned straight into words (`raw-io-error`): the GUI tests' fixtures stop a
 # test with the system's words, and `splat check` prints to the terminal. Neither reaches the DM.
 src/commands.rs raw-io-error 1
-src/fixtures.rs raw-io-error 16
+src/fixtures.rs raw-io-error 11
 # A selected fill by hand (`selected-fill`): Party's open sheet entry uses a chevron to show its state.
 src/gui/pages/party/sheet.rs selected-fill 1
 # Underlined words that are no link (`hand-link`): a run row's act (HP, a condition) acts in

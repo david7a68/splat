@@ -24,6 +24,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+mod renderer;
+
 /// One part of a batch (`Shell::pointer_batch`): a platform event, or a change of the app's own
 /// that comes between two events with no frame drawn (a column that is narrower from then on).
 pub(crate) enum Batched {
@@ -201,6 +203,12 @@ pub(crate) mod pointer {
     }
 }
 
+enum Settle {
+    Quiet,
+    Action,
+    Input(u64),
+}
+
 /// The app in a headless window.
 pub(crate) struct Shell {
     cx: HeadlessAppContext,
@@ -362,9 +370,8 @@ impl Shell {
                 super::theme::family::UI,
             ),
         );
-        let mut cx = HeadlessAppContext::with_platform(text_system, Arc::new(()), || {
-            gpui_platform::current_headless_renderer()
-        });
+        let mut cx =
+            HeadlessAppContext::with_platform(text_system, Arc::new(()), renderer::current);
         cx.update(super::init);
         let mut root = None;
         let handle = cx
@@ -462,28 +469,43 @@ impl Shell {
     /// One quiet frame, including any reads it starts. Display callbacks belong to
     /// `display_frame` and `asked_frames`.
     pub(crate) fn settle(&mut self) {
-        self.finish_frames(false);
+        self.finish_frames(Settle::Quiet);
     }
 
     /// Layout can set a scroll offset during paint. Draw its result, then follow
     /// changing controls and text through at most four frames in all.
     fn after_action(&mut self) {
-        self.finish_frames(true);
+        self.finish_frames(Settle::Action);
     }
 
-    fn finish_frames(&mut self, action: bool) {
+    /// GPUI draws a dirty window as the input's effects end. An isolated
+    /// editor can use that frame once its controls and text are in place.
+    fn type_and_settle(&mut self, input: impl FnOnce(&mut Self)) {
+        let before = FRAMES.get().drawn;
+        input(self);
+        self.finish_frames(Settle::Input(before));
+    }
+
+    fn finish_frames(&mut self, frames: Settle) {
         self.cx.run_until_parked();
+        let painted = matches!(frames, Settle::Input(before) if FRAMES.get().drawn > before)
+            && self.read(|root| {
+                root.pages.reader.isolated && kit::probe::drawn() == Some(root.probe_window)
+            });
         for pass in 0..=10 {
-            self.draw();
-            self.cx.run_until_parked();
-            if action || pass > 0 {
-                for _ in 1..4 {
-                    self.draw();
-                    self.cx.run_until_parked();
-                    if !kit::probe::layout_changed() {
-                        break;
-                    }
+            // A page can schedule a scroll during paint without changing any
+            // probes until the next draw. Always give it that next draw.
+            let (minimum, maximum) = match frames {
+                Settle::Quiet if pass == 0 => (1, 1),
+                Settle::Input(_) if pass == 0 && painted => (0, 1),
+                _ => (2, 4),
+            };
+            for frame in 0..maximum {
+                if frame >= minimum && !kit::probe::layout_changed() {
+                    break;
                 }
+                self.draw();
+                self.cx.run_until_parked();
             }
             if !self.read(|root| BACKGROUND_READS.iter().any(|read| (read.busy)(root))) {
                 return;
@@ -1307,10 +1329,11 @@ impl Shell {
     pub(crate) fn press(&mut self, keystrokes: &str) {
         for text in keystrokes.split_whitespace() {
             let key = self.key(text);
-            self.dispatch_key(key.clone());
-            self.cx.run_until_parked();
-            self.release_key(key);
-            self.after_action();
+            self.type_and_settle(|shell| {
+                shell.dispatch_key(key.clone());
+                shell.cx.run_until_parked();
+                shell.release_key(key);
+            });
         }
     }
 
@@ -1350,11 +1373,12 @@ impl Shell {
 
     /// Type words into the focused field, one character at a time.
     pub(crate) fn type_text(&mut self, words: &str) {
-        for character in words.chars() {
-            self.dispatch_key(Self::text_key(character.to_string()));
-            self.cx.run_until_parked();
-        }
-        self.after_action();
+        self.type_and_settle(|shell| {
+            for character in words.chars() {
+                shell.dispatch_key(Self::text_key(character.to_string()));
+                shell.cx.run_until_parked();
+            }
+        });
     }
 
     /// Type words into the focused field, then press `keystrokes`, with no settle and no task
@@ -1384,8 +1408,7 @@ impl Shell {
     /// Put words into the focused field in one input, as a paste or an input method gives them:
     /// the field changes once, not once per character.
     pub(crate) fn insert_text(&mut self, words: &str) {
-        self.dispatch_key(Self::text_key(words.to_owned()));
-        self.after_action();
+        self.type_and_settle(|shell| shell.dispatch_key(Self::text_key(words.to_owned())));
     }
 
     /// Render the window and give its pixels (a test reads what a capture shows).

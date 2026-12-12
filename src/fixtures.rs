@@ -15,8 +15,9 @@ use crate::{
 use serde_json::json;
 use serde_yaml_ng::Mapping;
 use splat::{
-    character::{Cache, EntitySnapshot, stable_id},
+    character::{Cache, EntitySnapshot, campaign_package::Destinations, stable_id},
     content::{Entry, overrides::Overrides},
+    memo::Memo,
 };
 use std::{
     fs,
@@ -169,16 +170,16 @@ fn seed_campaigns(
     });
     document.save()?;
 
-    let party = party(&active.path, cache, active.id)?;
+    let party = party(&active, cache)?;
     write_campaign_notes(&active.path)?;
-    write_encounters(&active.path, &party)?;
-    write_run(&active, &module.path, &party, RUN, &[(2, 17), (1, 9)])?;
+    write_encounters(&active.path, &party.slots)?;
+    write_run(&active, &module.path, party, RUN, &[(2, 17), (1, 9)])?;
     if seed == Seed::LargeRosters {
-        write_run(&active, &module.path, &party, RUN_12, &[(5, 15), (2, 7)])?;
-        write_run(&active, &module.path, &party, RUN_20, &[(12, 15), (3, 7)])?;
+        write_run(&active, &module.path, party, RUN_12, &[(5, 15), (2, 7)])?;
+        write_run(&active, &module.path, party, RUN_20, &[(12, 15), (3, 7)])?;
     }
     if matches!(seed, Seed::Groups | Seed::OwnedGroups | Seed::ListFormats) {
-        write_groups(&active, &module.path, &party)?;
+        write_groups(&active, &module.path, party)?;
     }
     if seed == Seed::History {
         write_history(&active, &module.path)?;
@@ -187,13 +188,13 @@ fn seed_campaigns(
         write_owned_groups(&active.path)?;
     }
     if seed == Seed::Loot {
-        write_loot(&active, &module.path, &party)?;
+        write_loot(&active, &module.path, party)?;
     }
     if matches!(seed, Seed::World | Seed::Formats) {
         write_world_notes(&active.path)?;
     }
     if seed == Seed::Plain {
-        write_plain(&active, &module.path, &party)?;
+        write_plain(&active, &module.path, party)?;
     }
     if seed == Seed::Formats {
         write_format_notes(&active.path)?;
@@ -238,21 +239,36 @@ pub(crate) fn module_entry_id(name: &str) -> uuid::Uuid {
     stable_id(&format!("visual:module:{name}"))
 }
 
+/// Only the relative name and the text determine the parse. Each world still reads
+/// and writes its own files, including when an earlier world used the same name.
+fn parsed_note(relative: &str, text: &str) -> Result<Entry, String> {
+    static NOTES: Memo<Result<Entry, String>> = Memo::new(64);
+    NOTES.get_or(&[relative.as_bytes(), text.as_bytes()], || {
+        Entry::parse(relative, text)
+    })
+}
+
+fn module_note(module: &Path, file: &str) -> Result<Entry, String> {
+    let text = fs::read_to_string(module.join(file)).map_err(|e| e.to_string())?;
+    parsed_note(file, &text)
+}
+
 /// Write a note's text as it is. The text must read as a note.
 fn write_note(root: &Path, relative: &str, text: &str) -> Result<(), String> {
     let path = root.join(relative);
     fs::create_dir_all(path.parent().ok_or("Missing folder")?).map_err(|e| e.to_string())?;
     splat_campaign::file_batch::outside::write(path, text).map_err(|e| e.to_string())?;
-    Entry::parse(relative, text).map(|_| ())
+    parsed_note(relative, text).map(|_| ())
 }
 
 /// Write a note from its model: `fields` as YAML, and the `body` below the properties.
 fn write_model(root: &Path, relative: &str, fields: &str, body: &str) -> Result<(), String> {
-    write_note(
-        root,
-        relative,
-        &splat::content::formats::fixture(relative, fields, body)?,
-    )
+    static MODELS: Memo<Result<String, String>> = Memo::new(64);
+    let text = MODELS.get_or(
+        &[relative.as_bytes(), fields.as_bytes(), body.as_bytes()],
+        || splat::content::formats::fixture(relative, fields, body),
+    )?;
+    write_note(root, relative, &text)
 }
 
 fn write_module(root: &Path) -> Result<Module, String> {
@@ -588,18 +604,7 @@ fn slot(key: &str, creature: uuid::Uuid, side: &str, role: &str) -> String {
     )
 }
 
-fn write_encounters(root: &Path, party: &[EntitySnapshot]) -> Result<(), String> {
-    let heroes: String = party
-        .iter()
-        .map(|hero| {
-            slot(
-                &format!("actor_hero_{}", hero.source.character_id),
-                hero.definition.splat_id,
-                "party",
-                "player",
-            )
-        })
-        .collect();
+fn write_encounters(root: &Path, heroes: &str) -> Result<(), String> {
     for (file, name, enemies, note) in [
         (
             "Encounters/Bridge Ambush.md",
@@ -693,11 +698,7 @@ fn write_owned_groups(root: &Path) -> Result<(), String> {
 }
 
 /// Two groups, and the same changes built in to an encounter's slot and to a run in progress.
-fn write_groups(
-    campaign: &Campaign,
-    module: &Path,
-    party: &[EntitySnapshot],
-) -> Result<(), String> {
+fn write_groups(campaign: &Campaign, module: &Path, party: &Party) -> Result<(), String> {
     const RIVAL_CHANGES: &str = "{name: Rival Captain, max_hp: {add: 10}, armor_class: {set: 15}, attack_bonus: {add: 1}, damage_bonus: {add: 1}, speed: {set: 40}, conditions: [Blessed], note: Gained a seal in the last round}";
     let root = &campaign.path;
     write_model(
@@ -743,17 +744,7 @@ fn write_groups(
         ),
         "",
     )?;
-    let heroes: String = party
-        .iter()
-        .map(|hero| {
-            slot(
-                &format!("actor_hero_{}", hero.source.character_id),
-                hero.definition.splat_id,
-                "party",
-                "player",
-            )
-        })
-        .collect();
+    let heroes = &party.slots;
     let rival = slot(
         "actor_rival",
         module_entry_id("ember_cultist"),
@@ -769,27 +760,14 @@ fn write_groups(
         ),
         "\nThe last fight of the season.\n",
     )?;
-    let mut participants = Vec::new();
-    for (index, hero) in party.iter().enumerate() {
-        participants.push((
-            Participant::new(
-                format!("actor_hero_{}", hero.source.character_id),
-                "party".into(),
-                hero.entry()?,
-                &Mapping::new(),
-                true,
-            )?,
-            18 - index as i64 * 2,
-        ));
-    }
-    let file = "Creatures/Ember Cultist.md";
-    let text = fs::read_to_string(module.join(file)).map_err(|e| e.to_string())?;
+    let mut participants = party.participants.clone();
+    let cultist = module_note(module, "Creatures/Ember Cultist.md")?;
     let changes: Mapping = serde_yaml_ng::from_str(RIVAL_CHANGES).map_err(|e| e.to_string())?;
     participants.push((
         Participant::with_overrides(
             "actor_rival".into(),
             "enemies".into(),
-            Entry::parse(file, &text)?,
+            cultist,
             &Mapping::new(),
             &Overrides::parse(&changes)?,
             true,
@@ -806,28 +784,15 @@ fn write_groups(
 
 /// A run in progress whose encounter has loot, with a guard at 0 HP that carries some, and the
 /// campaign table both roll on.
-fn write_loot(campaign: &Campaign, module: &Path, party: &[EntitySnapshot]) -> Result<(), String> {
+fn write_loot(campaign: &Campaign, module: &Path, party: &Party) -> Result<(), String> {
     // A plain world note, as Obsidian writes one.
     splat_campaign::file_batch::outside::write(
         campaign.path.join("Treasure.md"),
         "# Treasure\n\n<!-- splat:rolls key=gems dice=1d4 -->\n\n| d4 | Gem |\n| --- | --- |\n| 1 | A cracked garnet (10 gp) |\n| 2 | A river pearl (50 gp) |\n| 3 | A smoky quartz (50 gp) |\n| 4 | A star ruby (100 gp) |\n",
     )
     .map_err(|e| e.to_string())?;
-    let mut participants = Vec::new();
-    for (index, hero) in party.iter().enumerate() {
-        participants.push((
-            Participant::new(
-                format!("actor_hero_{}", hero.source.character_id),
-                "party".into(),
-                hero.entry()?,
-                &Mapping::new(),
-                true,
-            )?,
-            18 - index as i64 * 2,
-        ));
-    }
-    let file = "Creatures/Ember Cultist.md";
-    let text = fs::read_to_string(module.join(file)).map_err(|e| e.to_string())?;
+    let mut participants = party.participants.clone();
+    let cultist = module_note(module, "Creatures/Ember Cultist.md")?;
     let guard: Mapping = serde_yaml_ng::from_str("{name: Vault Guard, loot: Vault key; Roll gems}")
         .map_err(|e| e.to_string())?;
     let down: Mapping = serde_yaml_ng::from_str("{hp: 0}").map_err(|e| e.to_string())?;
@@ -835,20 +800,19 @@ fn write_loot(campaign: &Campaign, module: &Path, party: &[EntitySnapshot]) -> R
         Participant::with_overrides(
             "actor_guard".into(),
             "enemies".into(),
-            Entry::parse(file, &text)?,
+            cultist,
             &down,
             &Overrides::parse(&guard)?,
             true,
         )?,
         15,
     ));
-    let file = "Creatures/Cinder Wolf.md";
-    let text = fs::read_to_string(module.join(file)).map_err(|e| e.to_string())?;
+    let wolf = module_note(module, "Creatures/Cinder Wolf.md")?;
     participants.push((
         Participant::new(
             "actor_hound".into(),
             "enemies".into(),
-            Entry::parse(file, &text)?,
+            wolf,
             &Mapping::new(),
             true,
         )?,
@@ -869,42 +833,27 @@ fn write_loot(campaign: &Campaign, module: &Path, party: &[EntitySnapshot]) -> R
 fn write_run(
     campaign: &Campaign,
     module: &Path,
-    party: &[EntitySnapshot],
+    party: &Party,
     name: &str,
     enemies: &[(usize, i64)],
 ) -> Result<(), String> {
-    let mut participants = Vec::new();
-    for (index, hero) in party.iter().enumerate() {
-        participants.push((
-            Participant::new(
-                format!("actor_hero_{}", hero.source.character_id),
-                "party".into(),
-                hero.entry()?,
-                &Mapping::new(),
-                true,
-            )?,
-            18 - index as i64 * 2,
-        ));
-    }
+    let mut participants = party.participants.clone();
     let files = ["Creatures/Cinder Wolf.md", "Creatures/Ember Cultist.md"];
     for (kind, (&(count, total), file)) in enemies.iter().zip(files).enumerate() {
-        let text = fs::read_to_string(module.join(file)).map_err(|e| e.to_string())?;
+        let mut entry = module_note(module, file)?;
+        entry.fields.insert(
+            "splat_run_source_path".into(),
+            module.join(file).to_string_lossy().to_string().into(),
+        );
+        entry
+            .fields
+            .insert("splat_run_source_owner".into(), MODULE.into());
         for index in 0..count {
             participants.push((
                 Participant::new(
                     format!("actor_enemy_{kind}_{index}"),
                     "enemies".into(),
-                    {
-                        let mut entry = Entry::parse(file, &text)?;
-                        entry.fields.insert(
-                            "splat_run_source_path".into(),
-                            module.join(file).to_string_lossy().to_string().into(),
-                        );
-                        entry
-                            .fields
-                            .insert("splat_run_source_owner".into(), MODULE.into());
-                        entry
-                    },
+                    entry.clone(),
                     &Mapping::new(),
                     true,
                 )?,
@@ -933,13 +882,12 @@ fn write_history(campaign: &Campaign, module: &Path) -> Result<(), String> {
         ),
         "\nThey held the ford.\n",
     )?;
-    let file = "Creatures/Cinder Wolf.md";
-    let text = fs::read_to_string(module.join(file)).map_err(|e| e.to_string())?;
+    let definition = module_note(module, "Creatures/Cinder Wolf.md")?;
     let wolf = |key: &str| {
         Participant::new(
             key.into(),
             "enemies".into(),
-            Entry::parse(file, &text)?,
+            definition.clone(),
             &Mapping::new(),
             true,
         )
@@ -985,7 +933,7 @@ fn write_history(campaign: &Campaign, module: &Path) -> Result<(), String> {
 /// block, a session with a recap and one without, a Travel event, a long participant name,
 /// and 12 participants in one fight. G7 holds these files in its reference, so a change here
 /// shows as a difference of the fixture.
-fn write_plain(campaign: &Campaign, module: &Path, party: &[EntitySnapshot]) -> Result<(), String> {
+fn write_plain(campaign: &Campaign, module: &Path, party: &Party) -> Result<(), String> {
     // A long stat block, so these two readers scroll in Lookup at both sizes.
     const ACTIONS: &str = "Longsword. Melee Attack Roll: +5, reach 5 ft. Hit: 7 (1d8 + 3) Slashing damage.\n\n\
         Crossbow. Ranged Attack Roll: +4, range 80/320 ft. Hit: 6 (1d8 + 2) Piercing damage.\n\n\
@@ -1035,46 +983,31 @@ fn write_plain(campaign: &Campaign, module: &Path, party: &[EntitySnapshot]) -> 
         ),
         &format!("\n{loot}"),
     )?;
-    let heroes = || -> Result<Vec<(Participant, i64)>, String> {
+    let heroes = || {
         party
+            .participants
             .iter()
-            .enumerate()
-            .map(|(index, hero)| {
-                Ok((
-                    Participant::new(
-                        format!("actor_hero_{}", hero.source.character_id),
-                        "party".into(),
-                        hero.entry()?,
-                        &Mapping::new(),
-                        true,
-                    )?,
-                    18 - index as i64 * 2,
-                ))
-            })
-            .collect()
+            .map(|(hero, _)| hero.clone())
+            .collect::<Vec<_>>()
     };
-    let creature = |file: &str| -> Result<Entry, String> {
-        let text = fs::read_to_string(module.join(file)).map_err(|e| e.to_string())?;
-        Entry::parse(file, &text)
-    };
-    let wolf = "Creatures/Cinder Wolf.md";
+    let wolf = module_note(module, "Creatures/Cinder Wolf.md")?;
     let down: Mapping = serde_yaml_ng::from_str("{hp: 0}").map_err(|e| e.to_string())?;
-    let mut played: Vec<Participant> = heroes()?.into_iter().map(|(hero, _)| hero).collect();
+    let mut played = heroes();
     for index in 0..2 {
         played.push(Participant::new(
             format!("actor_ford_wolf_{index}"),
             "enemies".into(),
-            creature(wolf)?,
+            wolf.clone(),
             &down,
             true,
         )?);
     }
     // An older fight of the same session, played before it, with no encounter of its own.
-    let mut brawl: Vec<Participant> = heroes()?.into_iter().map(|(hero, _)| hero).collect();
+    let mut brawl = heroes();
     brawl.push(Participant::new(
         "actor_toll_wolf".into(),
         "enemies".into(),
-        creature(wolf)?,
+        wolf.clone(),
         &down,
         true,
     )?);
@@ -1098,7 +1031,7 @@ fn write_plain(campaign: &Campaign, module: &Path, party: &[EntitySnapshot]) -> 
     )?;
 
     // A fight in progress with 12 participants, a long name, and words typed as conditions.
-    let mut twelve = heroes()?;
+    let mut twelve = party.participants.clone();
     let long: Mapping = serde_yaml_ng::from_str(&format!("{{name: \"{PLAIN_LONG_NAME}\"}}"))
         .map_err(|e| e.to_string())?;
     for index in 0..5 {
@@ -1107,7 +1040,7 @@ fn write_plain(campaign: &Campaign, module: &Path, party: &[EntitySnapshot]) -> 
             Participant::with_overrides(
                 format!("actor_rope_wolf_{index}"),
                 "enemies".into(),
-                creature(wolf)?,
+                wolf.clone(),
                 &Mapping::new(),
                 &Overrides::parse(overrides)?,
                 true,
@@ -1115,12 +1048,13 @@ fn write_plain(campaign: &Campaign, module: &Path, party: &[EntitySnapshot]) -> 
             15,
         ));
     }
+    let cultist = module_note(module, "Creatures/Ember Cultist.md")?;
     for index in 0..2 {
         twelve.push((
             Participant::new(
                 format!("actor_rope_cultist_{index}"),
                 "enemies".into(),
-                creature("Creatures/Ember Cultist.md")?,
+                cultist.clone(),
                 &Mapping::new(),
                 true,
             )?,
@@ -1177,19 +1111,51 @@ fn write_plain(campaign: &Campaign, module: &Path, party: &[EntitySnapshot]) -> 
     Ok(())
 }
 
+/// The sheets use fixed source ids and a fixed fetch time. No campaign id, folder or
+/// roll goes into these values. Each fight takes its own copy of the participants.
+struct Party {
+    sheets: Vec<(Hero, EntitySnapshot)>,
+    slots: String,
+    participants: Vec<(Participant, i64)>,
+}
+
+impl Party {
+    fn build() -> Result<Self, String> {
+        let mut sheets = Vec::new();
+        let mut slots = String::new();
+        let mut participants = Vec::new();
+        for (index, hero) in HEROES.into_iter().enumerate() {
+            let record = hero.snapshot()?;
+            let key = format!("actor_hero_{}", record.source.character_id);
+            slots.push_str(&slot(&key, record.definition.splat_id, "party", "player"));
+            participants.push((
+                Participant::new(key, "party".into(), record.entry()?, &Mapping::new(), true)?,
+                18 - index as i64 * 2,
+            ));
+            sheets.push((hero, record));
+        }
+        Ok(Self {
+            sheets,
+            slots,
+            participants,
+        })
+    }
+}
+
 /// The cached sheets a player sees without a connection, and their campaign copies.
-fn party(
-    campaign_path: &Path,
-    cache: &Path,
-    campaign: uuid::Uuid,
-) -> Result<Vec<EntitySnapshot>, String> {
+fn party(active: &Campaign, cache: &Path) -> Result<&'static Party, String> {
+    static PARTY: OnceLock<Result<Party, String>> = OnceLock::new();
+    let party = PARTY
+        .get_or_init(Party::build)
+        .as_ref()
+        .map_err(Clone::clone)?;
     let cache = Cache::at(cache.to_path_buf());
     // This computer has saved these sheets for a while, so its turn has settled. The test
     // clock does not move, so a new claim would never settle.
     let (device, name) = crate::hermetic::device();
     let now = crate::hermetic::now();
     crate::sheet_writer::hold(
-        campaign_path,
+        &active.path,
         &crate::sheet_writer::Holder {
             device,
             name,
@@ -1197,18 +1163,18 @@ fn party(
             until: now + 300,
         },
     );
-    let mut party = Vec::new();
-    for hero in HEROES {
-        let record = hero.snapshot()?;
-        cache.save(campaign, &record)?;
+    // CampaignDocument::load checked the owner. Pass it to the same writer so each
+    // sheet need not scan the whole campaign to find its id again.
+    let destinations = Destinations::new(active.id, Vec::new());
+    for (hero, record) in &party.sheets {
+        cache.save(active.id, record)?;
         if let Some(url) = record.portrait_url() {
-            save_portrait(&cache, campaign, &hero, url)?;
+            save_portrait(&cache, active.id, hero, url)?;
         }
-        record.save_campaign_copy(campaign_path)?;
-        party.push(record);
+        record.save_campaign_copy_to(&active.path, &destinations)?;
     }
     cache.save_roster(
-        campaign,
+        active.id,
         REMOTE_CAMPAIGN,
         &HEROES.map(|hero| hero.id.to_string()),
     )?;
@@ -1251,7 +1217,7 @@ fn save_portrait(
 fn cached_art_is_byte_identical_and_world_files_remain_independent() {
     let first = tempfile::tempdir().unwrap();
     let second = tempfile::tempdir().unwrap();
-    write_art(first.path()).unwrap();
+    write_module(first.path()).unwrap();
     let wolf = picture_bytes(480, 640, [190, 96, 52]).unwrap();
     let humanoid = picture_bytes(320, 320, [84, 118, 170]).unwrap();
     assert_eq!(
@@ -1274,7 +1240,16 @@ fn cached_art_is_byte_identical_and_world_files_remain_independent() {
         b"edited by one scenario",
     )
     .unwrap();
-    write_art(second.path()).unwrap();
+    write_module(second.path()).unwrap();
+    // A changed file at the same relative path must get its own parse.
+    let file = "Creatures/Cinder Wolf.md";
+    let source = fs::read_to_string(first.path().join(file)).unwrap();
+    let changed = format!("{source}\nA second pack.\n");
+    splat_campaign::file_batch::outside::write(second.path().join(file), &changed).unwrap();
+    for (root, text) in [(&second, changed), (&first, source)] {
+        let actual = module_note(root.path(), file).unwrap();
+        assert_eq!(actual.body, Entry::parse(file, &text).unwrap().body);
+    }
     assert_eq!(
         fs::read(second.path().join("Art/cinder-wolf.png")).unwrap(),
         wolf

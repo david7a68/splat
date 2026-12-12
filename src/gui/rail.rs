@@ -48,6 +48,10 @@ pub fn render(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Stateful<Div> {
+    #[cfg(test)]
+    if root.pages.reader.isolated {
+        return div().id("rail").size_full();
+    }
     let c = colors();
     let page = match root.app.visible_page() {
         Some(Page::Run) => Some(Page::Encounters),
